@@ -406,6 +406,9 @@ use crate::{
         crate::endpoints::simulation::post_config,
         crate::endpoints::simulation::post_stimulus_schedule,
         crate::endpoints::simulation::delete_stimulus_schedule,
+        crate::endpoints::simulation::delete_stimulus_schedules_by_label,
+        crate::endpoints::simulation::post_stimulus_schedule_renew,
+        crate::endpoints::simulation::post_stimulus_schedule_renew_by_label,
         crate::endpoints::simulation::get_stimulus_schedules,
 
         // Training endpoints
@@ -506,6 +509,12 @@ use crate::{
             crate::v1::StimulusScheduleResponse,
             crate::v1::StimulusScheduleInfo,
             crate::v1::StimulusScheduleListResponse,
+            crate::v1::StimulusScheduleLabelQuery,
+            crate::v1::StimulusScheduleCancelByLabelResponse,
+            crate::v1::StimulusScheduleRenewRequest,
+            crate::v1::StimulusScheduleRenewByLabelRequest,
+            crate::v1::StimulusScheduleRenewResult,
+            crate::v1::StimulusScheduleRenewResponse,
 
             // Training
             crate::v1::ShockConfigRequest,
@@ -762,6 +771,21 @@ mod tests {
         assert!(components
             .schemas
             .contains_key("MemoryNeuronDetailResponse"));
+    }
+
+    #[test]
+    fn test_openapi_stimulus_schedule_lists_every_entry_potential() {
+        let json = serde_json::to_value(ApiDoc::openapi()).expect("serialize openapi");
+        let props = &json["components"]["schemas"]["StimulusScheduleResponse"]["properties"];
+        assert!(props["applied_potential"].is_object());
+        assert_eq!(props["applied_potentials"]["type"], "array");
+        let description = json["paths"]["/v1/simulation/stimulus_schedule"]["post"]["description"]
+            .as_str()
+            .unwrap_or("");
+        assert!(
+            description.contains("applied_potentials"),
+            "POST stimulus_schedule must document the per-entry echo. Got: {description}"
+        );
     }
 
     #[test]

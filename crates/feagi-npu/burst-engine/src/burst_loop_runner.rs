@@ -783,6 +783,10 @@ impl BurstLoopRunner {
         self.running.store(false, Ordering::Release);
         self.paused.store(false, Ordering::Release);
 
+        // Scheduled stimuli are indexed by burst of this run; none survives an engine stop.
+        // Cleared before the join so a loop that is slow to exit cannot fire stale entries.
+        self.stimulus_schedules.clear_all();
+
         if let Some(handle) = self.thread_handle.take() {
             // Use a timeout to prevent blocking indefinitely
             // The burst loop checks the flag every 50ms, so 2 seconds should be plenty

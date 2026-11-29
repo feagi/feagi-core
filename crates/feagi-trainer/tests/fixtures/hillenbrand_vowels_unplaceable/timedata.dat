@@ -1,0 +1,10 @@
+  Start = Start of vowel nucleus in milliseconds
+    End = End of vowel nucleus in milliseconds
+Center1 = Steady-state time from judge 1 in milliseconds
+Center2 = Steady-state time from judge 2 in milliseconds
+
+File   Start    End   Center1  Center2
+m01ae  10.0   40.0   20.0    25.0
+m02ae  10.0   40.0   20.0    25.0
+m09ae  10.0   40.0   20.0    25.0
+w01ae  10.0   40.0   20.0    25.0

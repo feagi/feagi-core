@@ -14,8 +14,8 @@ use feagi_brain_development::ConnectomeManager;
 use feagi_npu_burst_engine::backend::CPUBackend;
 use feagi_npu_burst_engine::modulator_engine::ModulatorBinding;
 use feagi_npu_burst_engine::{
-    DynamicNPU, TracingMutex, FIRE_KIND_CHAIN_RECALL, FIRE_KIND_EPISODIC_MEMORY,
-    FIRE_KIND_STDP_ELIGIBLE,
+    DynamicNPU, TracingMutex, FIRE_KIND_ASSOCIATIVE_RECALL, FIRE_KIND_CHAIN_RECALL,
+    FIRE_KIND_EPISODIC_MEMORY, FIRE_KIND_STDP_ELIGIBLE,
 };
 use feagi_npu_neural::synapse::{SYNAPSE_EDGE_ASSOCIATIVE_MEMORY, SYNAPSE_EDGE_SEQUENTIAL_MEMORY};
 use feagi_npu_neural::types::NeuronId;
@@ -304,6 +304,7 @@ impl Rig {
             graded: false,
             full_scale_potential: 0.0,
             driver_cortical_idx: driver_idx,
+            recency_window_bursts: None,
         }
     }
 
@@ -2158,5 +2159,47 @@ fn q1_the_index_is_rebuilt_after_a_service_export_and_import() {
         "q1g: after export/import E fires {} (kind {})",
         e_fires.len(),
         e_fires[0].1
+    );
+}
+
+#[test]
+fn an_associative_recall_cue_still_starts_a_chain() {
+    let mut rig = replay_rig(4, 50.0, vec![("capture_max_bursts", json!(200))], false);
+    rig.npu
+        .lock()
+        .unwrap()
+        .configure_fire_ledger_window(rig.mem_idx, 64)
+        .unwrap();
+    record(&mut rig, &[0, 1, 2, 3]);
+    let chain = rig.expected_chain();
+    rig.aux_on = true;
+    rig.quiet(2);
+    let cue_burst = rig.burst + 1;
+    rig.npu
+        .lock()
+        .unwrap()
+        .inject_memory_neuron_to_fcl_with_kind(
+            chain[0],
+            rig.mem_idx,
+            1.5,
+            FIRE_KIND_ASSOCIATIVE_RECALL,
+        );
+    rig.quiet(8);
+    let cue: Vec<(u64, u8)> = fire_kinds_of(&rig, chain[0])
+        .into_iter()
+        .filter(|(t, _)| *t >= cue_burst)
+        .collect();
+    assert_eq!(
+        cue.first().map(|(_, k)| *k),
+        Some(FIRE_KIND_ASSOCIATIVE_RECALL)
+    );
+    let step: Vec<u8> = fire_kinds_of(&rig, chain[1])
+        .into_iter()
+        .filter(|(t, _)| *t >= cue_burst)
+        .map(|(_, k)| k)
+        .collect();
+    assert!(
+        step.contains(&FIRE_KIND_CHAIN_RECALL),
+        "associative-recall cue did not start a chain: {step:?}"
     );
 }

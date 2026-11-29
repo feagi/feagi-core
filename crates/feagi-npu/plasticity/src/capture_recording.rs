@@ -112,6 +112,9 @@ pub struct CaptureRecording {
     closed: Vec<ClosedPiece>,
     /// Episode neuron ids the service made or restored (so a removal pass finds them quickly).
     episode_ids: HashSet<u32>,
+    /// Areas passed to [`Self::mark_dirty`] since [`Self::begin_pass`]. Not cleared by
+    /// [`Self::take_dirty`], so a pass can be checked after it returns.
+    marked_dirty: Vec<u32>,
 }
 
 impl CaptureRecording {
@@ -134,6 +137,7 @@ impl CaptureRecording {
             self.last_magnitudes.insert(*area, *magnitude);
         }
         self.magnitudes = magnitudes;
+        self.marked_dirty.clear();
         let split = self
             .pending
             .iter()
@@ -356,9 +360,27 @@ impl CaptureRecording {
 
     /// The ranking of the area changes with its neurons (activation, conversion, removal).
     pub fn mark_dirty(&mut self, area_idx: u32) {
+        self.marked_dirty.push(area_idx);
         if self.loops.contains(&area_idx) {
             self.dirty.insert(area_idx);
         }
+    }
+
+    /// Areas [`Self::mark_dirty`] was called for since the last [`Self::begin_pass`].
+    pub fn areas_marked_dirty(&self) -> &[u32] {
+        &self.marked_dirty
+    }
+
+    /// Member ids of pieces that are still open (the area is recording and the piece has not
+    /// closed). Forget spares these.
+    pub fn open_piece_member_ids(&self) -> HashSet<u32> {
+        let mut ids = HashSet::new();
+        for area in self.areas.values() {
+            if area.recording {
+                ids.extend(area.piece_members.iter().copied());
+            }
+        }
+        ids
     }
 
     /// Loop areas to rank now; clears the set.

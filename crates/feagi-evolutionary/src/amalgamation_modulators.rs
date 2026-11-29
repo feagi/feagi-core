@@ -103,6 +103,7 @@ fn write_from(
         graded: instance.graded,
         full_scale_potential: instance.full_scale_potential,
         driver_cortical_id: driver,
+        recency_window_bursts: instance.recency_window_bursts,
     }
 }
 
@@ -412,6 +413,7 @@ mod tests {
             graded: false,
             full_scale_potential: None,
             driver_cortical_id: driver,
+            recency_window_bursts: None,
         }
     }
 

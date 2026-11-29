@@ -39,6 +39,10 @@ pub enum ModulatorKind {
     /// Memory capture switch on a subscribed memory area. While the combined signal is
     /// above 0 the area is recording. Magnitude must be 1..=100.
     MemoryCapture,
+    /// Memory forget on a subscribed memory area. While the summed signal `s` is above 0,
+    /// unused short-term memory loses lifespan in proportion to `s`, and long-term memory
+    /// recalled inside the instance recency window is demoted. Magnitude must be 1..=100.
+    MemoryForget,
 }
 
 impl ModulatorKind {
@@ -55,6 +59,7 @@ impl ModulatorKind {
             Self::MemoryFormation => "memory.formation",
             Self::MemoryFreeze => "memory.freeze",
             Self::MemoryCapture => "memory.capture",
+            Self::MemoryForget => "memory.forget",
         }
     }
 
@@ -71,6 +76,7 @@ impl ModulatorKind {
             "memory.formation" => Ok(Self::MemoryFormation),
             "memory.freeze" => Ok(Self::MemoryFreeze),
             "memory.capture" => Ok(Self::MemoryCapture),
+            "memory.forget" => Ok(Self::MemoryForget),
             other => Err(format!("unknown modulator type '{other}'")),
         }
     }
@@ -88,6 +94,7 @@ impl ModulatorKind {
             Self::MemoryFormation,
             Self::MemoryFreeze,
             Self::MemoryCapture,
+            Self::MemoryForget,
         ]
     }
 
@@ -100,12 +107,15 @@ impl ModulatorKind {
     }
 
     /// Kinds that subscribe on cortical areas: `neuro.*`, `memory.formation`, `memory.freeze`,
-    /// `memory.capture`.
+    /// `memory.capture`, `memory.forget`.
     pub fn is_area_level(self) -> bool {
         self.is_neuromodulator()
             || matches!(
                 self,
-                Self::MemoryFormation | Self::MemoryFreeze | Self::MemoryCapture
+                Self::MemoryFormation
+                    | Self::MemoryFreeze
+                    | Self::MemoryCapture
+                    | Self::MemoryForget
             )
     }
 
@@ -254,8 +264,44 @@ pub fn scale_baseline(kind: ModulatorKind, baseline: f32, factor: f32) -> f32 {
         | ModulatorKind::Gate
         | ModulatorKind::MemoryFormation
         | ModulatorKind::MemoryFreeze
-        | ModulatorKind::MemoryCapture => value.max(0.0),
+        | ModulatorKind::MemoryCapture
+        | ModulatorKind::MemoryForget => value.max(0.0),
         ModulatorKind::Reward => value,
+    }
+}
+
+/// Short-term lifespan lost in one burst when `memory.forget` signal `s` is above 0.
+///
+/// `ceil(s * lifespan_current)` (f64), clamped to `1..=lifespan_current`. `s <= 0` or a
+/// lifespan of 0 returns 0 so the caller keeps the ordinary −1 age.
+pub fn memory_forget_loss(signal: f32, lifespan_current: u32) -> u32 {
+    if !signal.is_finite() || signal <= 0.0 || lifespan_current == 0 {
+        return 0;
+    }
+    let raw = (f64::from(signal) * f64::from(lifespan_current)).ceil();
+    let loss = if raw.is_finite() && raw > 0.0 {
+        raw as u32
+    } else {
+        1
+    };
+    loss.clamp(1, lifespan_current)
+}
+
+/// Lifespan of a long-term neuron just demoted by `memory.forget`.
+///
+/// `ceil((1 - min(s, 1)) * lifespan_initial)`, at least 1: a short-term neuron at lifespan 0
+/// is never aged out. `s >= 1` is 1, so the next age expires it.
+/// `lifespan_initial` is kept by the caller.
+pub fn memory_forget_demoted_lifespan(signal: f32, lifespan_initial: u32) -> u32 {
+    if signal >= 1.0 {
+        return 1;
+    }
+    let kept = 1.0 - f64::from(signal.min(1.0));
+    let life = (kept * f64::from(lifespan_initial)).ceil();
+    if life.is_finite() && life > 1.0 {
+        life as u32
+    } else {
+        1
     }
 }
 
@@ -342,6 +388,40 @@ mod tests {
         assert!(!memory_capture_active(&[]));
         assert!(!memory_capture_active(&[0.0]));
         assert!(memory_capture_active(&[0.5]));
+    }
+
+    #[test]
+    fn memory_forget_is_area_level_and_graded() {
+        assert_eq!(
+            ModulatorKind::parse("memory.forget").unwrap(),
+            ModulatorKind::MemoryForget
+        );
+        assert_eq!(ModulatorKind::MemoryForget.as_str(), "memory.forget");
+        assert!(ModulatorKind::all().contains(&ModulatorKind::MemoryForget));
+        assert!(ModulatorKind::MemoryForget.is_area_level());
+        assert!(!ModulatorKind::MemoryForget.is_synaptic());
+    }
+
+    #[test]
+    fn memory_forget_loss_scales_and_clears_at_full_strength() {
+        assert_eq!(memory_forget_loss(0.0, 20), 0);
+        assert_eq!(memory_forget_loss(-0.2, 20), 0);
+        assert_eq!(memory_forget_loss(1.0, 20), 20);
+        assert_eq!(memory_forget_loss(2.0, 20), 20);
+        assert_eq!(memory_forget_loss(0.5, 20), 10);
+        assert_eq!(memory_forget_loss(0.5, 21), 11);
+        assert_eq!(memory_forget_loss(0.01, 20), 1);
+        assert_eq!(memory_forget_loss(1.0, 0), 0);
+    }
+
+    #[test]
+    fn memory_forget_demoted_lifespan_is_one_at_full_strength() {
+        assert_eq!(memory_forget_demoted_lifespan(1.0, 20), 1);
+        assert_eq!(memory_forget_demoted_lifespan(1.5, 20), 1);
+        assert_eq!(memory_forget_demoted_lifespan(0.5, 20), 10);
+        assert_eq!(memory_forget_demoted_lifespan(0.5, 21), 11);
+        assert_eq!(memory_forget_demoted_lifespan(0.5, 0), 1);
+        assert_eq!(memory_forget_demoted_lifespan(0.0, 0), 1);
     }
 
     #[test]

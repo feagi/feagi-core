@@ -6,6 +6,11 @@
 //! is the input delayed by `window_size - hop_size` samples. Magnitude is exact
 //! up to f32; phase is quantized to `phase_steps`.
 //!
+//! Logarithmic columns normally collect every FFT bin whose center frequency
+//! falls in the column. A column narrower than one bin (`sample_rate / window`)
+//! contains no bin center, so it takes the whole bin nearest its own
+//! log-frequency centre. The codec assigns bins; it does not interpolate.
+//!
 //! @cursor:critical-path Runs once per FEAGI tick per audio channel. No heap
 //! allocation after construction.
 
@@ -129,6 +134,31 @@ fn column_of_each_bin(properties: &AudioSpectrumProperties) -> Vec<Option<usize>
     }
 }
 
+/// FFT bin nearest each logarithmic column's centre. Empty on the linear layout.
+///
+/// Column `i` covers the same log interval `column_of_each_bin` uses. Its centre
+/// is the frequency halfway through that interval. Bin `k` is the point frequency
+/// `k * sample_rate / window`, so the column takes bin `round(centre / bin_width)`
+/// whole. No interpolation: a column never blends two bins.
+fn centre_bin_of_each_log_column(properties: &AudioSpectrumProperties) -> Vec<usize> {
+    if properties.spacing != AudioFrequencySpacing::Logarithmic {
+        return Vec::new();
+    }
+    let bins = properties.window_size as usize / 2 + 1;
+    let min = properties.min_frequency_hz as f64;
+    let max = properties.max_frequency_hz as f64;
+    let columns = properties.bin_count as usize;
+    let bin_width = properties.sample_rate_hz as f64 / properties.window_size as f64;
+    let octaves = (max / min).ln();
+    (0..columns)
+        .map(|column| {
+            let centre = min * ((column as f64 + 0.5) / columns as f64 * octaves).exp();
+            let bin = (centre / bin_width).round() as usize;
+            bin.min(bins - 1)
+        })
+        .collect()
+}
+
 fn quantize_phase(phase: f32, steps: u32) -> u32 {
     let unit = (phase as f64 + PI) / (2.0 * PI);
     ((unit * steps as f64).floor() as u32) % steps
@@ -170,6 +200,11 @@ pub struct AudioSpectrumAnalyzer {
     /// Converts |X[k]| to the amplitude of a sinusoid at bin k.
     amplitude_scale: f32,
     column_of_bin: Vec<Option<usize>>,
+    /// Bin nearest each log column's centre. Empty on the linear layout, which
+    /// already gives every column its own bin.
+    column_centre_bin: Vec<usize>,
+    /// True when the current frame already summed at least one FFT bin into the column.
+    column_received_bin: Vec<bool>,
     column_energy: Vec<f32>,
     column_peak: Vec<(f32, f32)>,
     scratch_re: Vec<f32>,
@@ -191,6 +226,8 @@ impl AudioSpectrumAnalyzer {
             history: std::iter::repeat_n(0.0, size).collect(),
             samples_since_frame: 0,
             column_of_bin: column_of_each_bin(&properties),
+            column_centre_bin: centre_bin_of_each_log_column(&properties),
+            column_received_bin: vec![false; columns],
             column_energy: vec![0.0; columns],
             column_peak: vec![(0.0, 0.0); columns],
             scratch_re: vec![0.0; size],
@@ -235,10 +272,12 @@ impl AudioSpectrumAnalyzer {
 
         self.column_energy.fill(0.0);
         self.column_peak.fill((0.0, 0.0));
+        self.column_received_bin.fill(false);
         for (bin, column) in self.column_of_bin.iter().enumerate() {
             let Some(column) = *column else {
                 continue;
             };
+            self.column_received_bin[column] = true;
             let re = self.scratch_re[bin];
             let im = self.scratch_im[bin];
             let amplitude = (re * re + im * im).sqrt() * self.amplitude_scale;
@@ -246,6 +285,19 @@ impl AudioSpectrumAnalyzer {
             if amplitude > self.column_peak[column].0 {
                 self.column_peak[column] = (amplitude, im.atan2(re));
             }
+        }
+        // A log column narrower than one bin has no bin center in its interval.
+        // It takes the whole bin its centre falls in, the same point-frequency
+        // identity as `column_of_each_bin` (no interpolation between neighbours).
+        for (column, &bin) in self.column_centre_bin.iter().enumerate() {
+            if self.column_received_bin[column] {
+                continue;
+            }
+            let re = self.scratch_re[bin];
+            let im = self.scratch_im[bin];
+            let amplitude = (re * re + im * im).sqrt() * self.amplitude_scale;
+            self.column_energy[column] = amplitude * amplitude;
+            self.column_peak[column] = (amplitude, im.atan2(re));
         }
 
         let mut frame = AudioSpectrumFrame::new(&self.properties)?;
@@ -284,10 +336,25 @@ impl AudioSpectrumSynthesizer {
         let size = properties.window_size as usize;
         let window = periodic_hann(size);
         let window_sum: f32 = window.iter().sum();
+        let fft_bins = properties.window_size as usize / 2 + 1;
         let mut bins_of_column = vec![Vec::new(); properties.bin_count as usize];
+        let mut bin_claimed = vec![false; fft_bins];
         for (bin, column) in column_of_each_bin(&properties).into_iter().enumerate() {
             if let Some(column) = column {
                 bins_of_column[column].push(bin);
+                bin_claimed[bin] = true;
+            }
+        }
+        // A filled column whose centre bin no other column owns still has to be
+        // resynthesized. A bin another column already owns is left there, so the
+        // same bin is not written twice.
+        for (column, &bin) in centre_bin_of_each_log_column(&properties)
+            .iter()
+            .enumerate()
+        {
+            if bins_of_column[column].is_empty() && !bin_claimed[bin] {
+                bins_of_column[column].push(bin);
+                bin_claimed[bin] = true;
             }
         }
         Ok(AudioSpectrumSynthesizer {
@@ -611,6 +678,77 @@ mod tests {
         let samples = synthesizer.push_frame(&frame).unwrap();
         assert_eq!(samples.len(), 512);
         assert!(samples.iter().any(|s| s.abs() > 1e-3));
+    }
+
+    /// Column index of `frequency` under the same log map as `column_of_each_bin`.
+    fn log_column(frequency: f64, min: f64, max: f64, columns: usize) -> usize {
+        let position = (frequency / min).ln() / (max / min).ln();
+        ((position * columns as f64) as usize).min(columns - 1)
+    }
+
+    /// Deterministic full-scale noise so every FFT bin carries energy.
+    fn white_noise(count: usize) -> Vec<f32> {
+        let mut state = 0x00C0_FFEE_u32;
+        (0..count)
+            .map(|_| {
+                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                ((state >> 8) as f32 / (1u32 << 24) as f32) * 2.0 - 1.0
+            })
+            .collect()
+    }
+
+    #[test]
+    fn logarithmic_columns_narrower_than_a_bin_take_the_centre_bin() {
+        // 48 kHz, window 1024: bins are 46.875 Hz apart, wider than the low log columns.
+        let p =
+            AudioSpectrumProperties::new_logarithmic(48_000, 1024, 512, 64, 8, 80, 8000, -80, 0)
+                .unwrap();
+        let tone_column = log_column(200.0, 80.0, 8000.0, 64);
+        let mut analyzer = AudioSpectrumAnalyzer::new(p).unwrap();
+        let frame = analyzer
+            .push_samples(&sine(200.0, 0.5, 48_000, 8192))
+            .unwrap()
+            .pop()
+            .unwrap();
+        let magnitudes = frame.get_magnitudes();
+        assert!(
+            magnitudes[tone_column] > 0.0,
+            "column {tone_column} around 200 Hz is silent"
+        );
+        let peak = magnitudes
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap()
+            .0;
+        assert!(
+            peak.abs_diff(tone_column) <= 1,
+            "peak {peak}, column around 200 Hz is {tone_column}"
+        );
+
+        let noisy =
+            AudioSpectrumProperties::new_logarithmic(48_000, 1024, 512, 64, 8, 80, 8000, -160, 0)
+                .unwrap();
+        let mut noise_analyzer = AudioSpectrumAnalyzer::new(noisy).unwrap();
+        let noise = noise_analyzer
+            .push_samples(&white_noise(8192))
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert!(
+            noise
+                .get_magnitudes()
+                .iter()
+                .all(|magnitude| *magnitude > 0.0),
+            "a silent log column remained: {:?}",
+            noise
+                .get_magnitudes()
+                .iter()
+                .enumerate()
+                .filter(|(_, magnitude)| **magnitude <= 0.0)
+                .map(|(column, _)| column)
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]

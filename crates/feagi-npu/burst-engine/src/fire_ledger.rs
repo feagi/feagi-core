@@ -112,6 +112,50 @@ struct TrackedAreaHistory {
     kinds: VecDeque<FrameKinds>,
 }
 
+/// Why a `memory.forget` recall read could not stamp `last_recall_burst`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForgetRecallRead {
+    /// The area has no fire-ledger window. [`ensure_forget_recall_ledger`] is what prevents this
+    /// for a subscribed area; a plasticity pass that still sees it logs the error.
+    AreaNotTracked { cortical_idx: u32 },
+    /// The ledger could not be read, or the current burst's frame is not in it.
+    Unavailable(String),
+}
+
+impl std::fmt::Display for ForgetRecallRead {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AreaNotTracked { cortical_idx } => {
+                write!(f, "area {cortical_idx} is not tracked")
+            }
+            Self::Unavailable(message) => f.write_str(message),
+        }
+    }
+}
+
+/// Guarantee each `memory.forget` subscriber has a fire-ledger window of at least one frame.
+///
+/// Call this immediately before [`FireLedger::archive_burst`] of the current burst. An area
+/// that is already tracked keeps its window (this never shrinks one), and the archive that
+/// follows stores this burst so the plasticity pass can read the recall kinds. Areas that are
+/// not tracked are tracked at one frame. Errors are returned for the caller to log; this
+/// function does not skip them silently.
+pub fn ensure_forget_recall_ledger(ledger: &mut FireLedger, areas: &[u32]) -> Vec<FireLedgerError> {
+    let mut errors = Vec::new();
+    for &area in areas {
+        match ledger.get_tracked_window(area) {
+            Ok(_) => {}
+            Err(FireLedgerError::AreaNotTracked { cortical_idx }) => {
+                if let Err(err) = ledger.track_area(cortical_idx, 1) {
+                    errors.push(err);
+                }
+            }
+            Err(err) => errors.push(err),
+        }
+    }
+    errors
+}
+
 impl FireLedger {
     /// Create a new FireLedger.
     ///
@@ -991,5 +1035,37 @@ mod tests {
             .unwrap();
         let frames = ledger.get_recent_frames_with_kinds(1, 4).unwrap();
         assert_eq!(frames.last().unwrap().kind_of(10), FIRE_KIND_STDP_ELIGIBLE);
+    }
+
+    #[test]
+    fn ensure_forget_recall_ledger_tracks_at_least_one_frame_without_shrinking() {
+        let mut ledger = FireLedger::new(4);
+        let mut wide = FireLedger::new(4);
+        wide.track_area(3, 8).unwrap();
+        let errors = ensure_forget_recall_ledger(&mut ledger, &[9]);
+        assert!(errors.is_empty());
+        assert_eq!(ledger.get_tracked_window(9).unwrap(), 1);
+        let errors = ensure_forget_recall_ledger(&mut wide, &[3]);
+        assert!(errors.is_empty());
+        assert_eq!(wide.get_tracked_window(3).unwrap(), 8, "does not shrink");
+
+        let mut queue = FireQueue::new();
+        queue.add_neuron(FiringNeuron {
+            neuron_id: feagi_npu_neural::types::NeuronId(50_000_010),
+            membrane_potential: 1.0,
+            cortical_idx: 9,
+            x: 0,
+            y: 0,
+            z: 0,
+            fire_kind: 2,
+        });
+        ledger.archive_burst(4, &queue).unwrap();
+        let frames = ledger.get_recent_frames_with_kinds(9, 1).unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(
+            frames[0].timestep, 4,
+            "the archived burst is the current frame"
+        );
+        assert!(frames[0].kind_of(50_000_010) == 2);
     }
 }

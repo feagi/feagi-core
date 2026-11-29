@@ -1481,6 +1481,7 @@ pub async fn get_fire_history(
             feagi_npu_burst_engine::FIRE_KIND_STDP_ELIGIBLE.to_string(): "stdp_eligible",
             feagi_npu_burst_engine::FIRE_KIND_EPISODIC_MEMORY.to_string(): "episodic_memory",
             feagi_npu_burst_engine::FIRE_KIND_CHAIN_RECALL.to_string(): "chain_recall",
+            feagi_npu_burst_engine::FIRE_KIND_ASSOCIATIVE_RECALL.to_string(): "associative_recall",
         }),
     );
     response.insert("areas".to_string(), serde_json::Value::Object(areas));

@@ -1,11 +1,16 @@
 //! Built-in adapter implementations.
 
 pub mod class_keep;
+pub mod hillenbrand_vowels;
 pub mod image_folder_classification;
 pub mod image_folder_segmentation;
 pub mod sample_draw;
 pub mod tabular_csv;
 pub mod time_series;
+
+pub use hillenbrand_vowels::{
+    GroupHeldOut, HillenbrandVowelsAdapter, HillenbrandVowelsConfig, SpeakerGroup, VOWEL_CODES,
+};
 
 pub use image_folder_classification::{
     preview_image_classification, scan_image_classification_root, ClassVoxel, ImageClassCount,

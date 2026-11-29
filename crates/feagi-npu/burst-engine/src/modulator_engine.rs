@@ -45,6 +45,8 @@ pub struct ModulatorBinding {
     pub graded: bool,
     pub full_scale_potential: f32,
     pub driver_cortical_idx: u32,
+    /// `memory.forget` recency window. `None` for every other kind.
+    pub recency_window_bursts: Option<u32>,
 }
 
 /// Per-neuron baselines for one subscribed area. Allocated only while a
@@ -70,6 +72,20 @@ struct ActiveFactors {
     memory_freeze_by_area: AHashMap<u32, bool>,
     /// cortical idx -> whether a subscribed `memory.capture` signal sum is above 0.
     memory_capture_by_area: AHashMap<u32, bool>,
+    /// cortical idx -> committed `memory.forget` for subscribed areas.
+    memory_forget_by_area: AHashMap<u32, MemoryForgetCommit>,
+}
+
+/// `memory.forget` committed for one area at the end of a burst.
+///
+/// `signal` is the sum of instance signals. `explicit_window` is the max window among firing
+/// instances that set one. `uses_initial_lifespan` is set when a firing instance omitted the
+/// window; the plasticity pass resolves that to the area's `initial_lifespan` (not a frequency).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MemoryForgetCommit {
+    pub signal: f32,
+    pub explicit_window: Option<u32>,
+    pub uses_initial_lifespan: bool,
 }
 
 /// Burst-engine side of the modulator system.
@@ -211,6 +227,41 @@ impl ModulatorEngine {
             .get(&cortical_idx)
             .copied()
             .unwrap_or(false)
+    }
+
+    /// True when any cortical area subscribes to a `memory.forget` instance.
+    pub fn any_memory_forget_subscription(&self) -> bool {
+        self.area_subscriptions.values().any(|ids| {
+            ids.iter().any(|id| {
+                self.binding(id)
+                    .is_some_and(|binding| binding.kind == ModulatorKind::MemoryForget)
+            })
+        })
+    }
+
+    /// Cortical areas that subscribe to `memory.forget`, sorted.
+    pub fn memory_forget_subscribed_areas(&self) -> Vec<u32> {
+        let mut areas: Vec<u32> = self
+            .area_subscriptions
+            .iter()
+            .filter(|(_, ids)| {
+                ids.iter().any(|id| {
+                    self.binding(id)
+                        .is_some_and(|binding| binding.kind == ModulatorKind::MemoryForget)
+                })
+            })
+            .map(|(area, _)| *area)
+            .collect();
+        areas.sort_unstable();
+        areas
+    }
+
+    /// Committed forget signal for a subscribed area. `None` when the area does not subscribe.
+    pub fn memory_forget_commit(&self, cortical_idx: u32) -> Option<MemoryForgetCommit> {
+        self.active
+            .memory_forget_by_area
+            .get(&cortical_idx)
+            .copied()
     }
 
     /// `(area, capture active)` for every area that subscribes to a `memory.capture` modulator,
@@ -652,6 +703,48 @@ impl ModulatorEngine {
                     .insert(*area, memory_capture_active(&capture));
             }
         }
+        for (area, ids) in &self.area_subscriptions {
+            let mut signal_sum = 0.0_f32;
+            let mut explicit_window: Option<u32> = None;
+            let mut uses_initial_lifespan = false;
+            let mut any = false;
+            for id in ids {
+                let Some(binding) = self.binding(id) else {
+                    continue;
+                };
+                if binding.kind != ModulatorKind::MemoryForget {
+                    continue;
+                }
+                any = true;
+                let signal = signals
+                    .get(&binding.driver_cortical_idx)
+                    .copied()
+                    .unwrap_or(0.0);
+                signal_sum += signal;
+                if signal > 0.0 {
+                    match binding.recency_window_bursts {
+                        Some(window) => {
+                            explicit_window = Some(
+                                explicit_window
+                                    .map(|current| current.max(window))
+                                    .unwrap_or(window),
+                            );
+                        }
+                        None => uses_initial_lifespan = true,
+                    }
+                }
+            }
+            if any {
+                active.memory_forget_by_area.insert(
+                    *area,
+                    MemoryForgetCommit {
+                        signal: signal_sum,
+                        explicit_window,
+                        uses_initial_lifespan,
+                    },
+                );
+            }
+        }
         let needed = self.needed_params();
         for (area, params) in needed {
             for param in params {
@@ -967,6 +1060,8 @@ mod tests {
             graded: false,
             full_scale_potential: 1.0,
             driver_cortical_idx: 1,
+
+            recency_window_bursts: None,
         }]);
         let mut subs = AHashMap::new();
         subs.insert(7u32, vec!["hold".to_string()]);
@@ -986,6 +1081,8 @@ mod tests {
                 graded: false,
                 full_scale_potential: 1.0,
                 driver_cortical_idx: 1,
+
+                recency_window_bursts: None,
             },
             ModulatorBinding {
                 instance_id: "pain".into(),
@@ -994,6 +1091,8 @@ mod tests {
                 graded: false,
                 full_scale_potential: 1.0,
                 driver_cortical_idx: 2,
+
+                recency_window_bursts: None,
             },
             ModulatorBinding {
                 instance_id: "eta".into(),
@@ -1002,6 +1101,8 @@ mod tests {
                 graded: false,
                 full_scale_potential: 1.0,
                 driver_cortical_idx: 3,
+
+                recency_window_bursts: None,
             },
         ]);
         let group = engine.allocate_group(&["pleasure".into(), "pain".into(), "eta".into()]);
@@ -1049,6 +1150,7 @@ mod tests {
             graded: false,
             full_scale_potential: 1.0,
             driver_cortical_idx: 1,
+            recency_window_bursts: None,
         }
     }
 
@@ -1157,6 +1259,7 @@ mod tests {
             graded,
             full_scale_potential: 10.0,
             driver_cortical_idx: idx,
+            recency_window_bursts: None,
         }
     }
 
@@ -1207,6 +1310,8 @@ mod tests {
                 graded: false,
                 full_scale_potential: 1.0,
                 driver_cortical_idx: 2,
+
+                recency_window_bursts: None,
             },
         ]);
         let group = engine.allocate_group(&["g".into(), "gain".into()]);
@@ -1238,6 +1343,8 @@ mod tests {
                 graded: false,
                 full_scale_potential: 1.0,
                 driver_cortical_idx: 3,
+
+                recency_window_bursts: None,
             },
         ]);
         assert!(engine.ids_include_reward(&["pleasure".into()]));
@@ -1259,6 +1366,7 @@ mod tests {
             graded: false,
             full_scale_potential: 1.0,
             driver_cortical_idx: idx,
+            recency_window_bursts: None,
         }
     }
 

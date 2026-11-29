@@ -1063,6 +1063,8 @@ mod tests {
                 full_scale_potential: None,
                 driver_cortical_id:
                     feagi_structures::genomic::cortical_area::CorticalID::modulator_driver(0),
+
+                recency_window_bursts: None,
             },
         );
         let result = validate_genome(&genome);

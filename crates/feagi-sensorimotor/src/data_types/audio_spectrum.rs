@@ -25,8 +25,10 @@ pub enum AudioFrequencySpacing {
     /// rebuild the input waveform.
     Linear,
     /// Columns spaced evenly in pitch between the registered minimum and
-    /// maximum frequency. Several FFT bins share a column, so playback is a
-    /// resynthesis, not the input waveform.
+    /// maximum frequency. Several FFT bins share a wide column. A column
+    /// narrower than one FFT bin takes the bin its centre frequency falls in,
+    /// so that column is not left silent. Playback is a resynthesis, not the
+    /// input waveform.
     Logarithmic,
 }
 

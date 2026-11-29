@@ -296,9 +296,10 @@ fn a_link_outage_mid_attempt_discards_it_and_the_phase_finishes() {
         (discard.link_epoch_before, discard.link_epoch_after),
         (Some(1), Some(2))
     );
-    // The discarded seed was reset again after the link returned (epoch 3): 3 seeds + 1 re-run.
+    // Four attempt starts (3 seeds + the discarded seed re-run). Each start resets twice:
+    // the quiet hold, then the attempt (`quiet_hold_before_attempt`).
     let state = state.lock().expect("state");
-    assert_eq!(state.resets, 4);
+    assert_eq!(state.resets, 8);
     assert!(
         state.statuses >= 2,
         "the wait polled status: {}",
@@ -343,7 +344,9 @@ fn a_busy_physics_loop_is_ridden_out_as_one_discard() {
         "{}",
         discard.detail
     );
-    assert_eq!(state.lock().expect("state").resets, 3);
+    // Two seeds plus one discarded re-run, and each start is a quiet-hold reset plus the
+    // attempt reset.
+    assert_eq!(state.lock().expect("state").resets, 6);
 }
 
 #[test]

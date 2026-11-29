@@ -6801,6 +6801,8 @@ mod tests {
             graded: false,
             full_scale_potential: None,
             driver_cortical_id: CorticalID::modulator_driver(serial),
+
+            recency_window_bursts: None,
         };
         let mut modulators = feagi_evolutionary::ModulatorRegistry::new();
         modulators.insert("joy".to_string(), instance(ModulatorKind::Reward, 0));
@@ -10067,6 +10069,8 @@ mod tests {
                 graded: false,
                 full_scale_potential: None,
                 driver_cortical_id: driver_id,
+
+                recency_window_bursts: None,
             },
         );
         let genome = feagi_evolutionary::RuntimeGenome {
@@ -12018,6 +12022,8 @@ mod tests {
                 full_scale_potential: None,
                 // An existing area adopted as the gate's driver.
                 driver_cortical_id: src_id,
+
+                recency_window_bursts: None,
             },
         );
         let genome = feagi_evolutionary::RuntimeGenome {
@@ -12311,6 +12317,8 @@ mod tests {
                 full_scale_potential: None,
                 // An existing area adopted as the gate's driver.
                 driver_cortical_id: src_id,
+
+                recency_window_bursts: None,
             },
         );
         let genome = feagi_evolutionary::RuntimeGenome {

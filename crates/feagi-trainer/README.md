@@ -28,7 +28,8 @@ Current scope:
   `SamplerPlugin`, `MetricPackPlugin`.
 - `adapters` / `samplers` / `metrics`: `TabularCsvAdapter`,
   `ImageFolderSegmentationAdapter`, `TimeSeriesPackageAdapter` (WFDB + analog package),
-  `SequentialSampler`, classification and segmentation metric packs.
+  `HillenbrandVowelsAdapter`, `SequentialSampler`, classification, segmentation, and
+  spectral-sequence metric packs. Audio imitation phases live in `audio_imitation`.
 
 The FEAGI binding selectors (`EncoderPlugin` / `DecoderPlugin`), `RewardPolicy`, and run
 execution land next, behind a Trainer-owned runtime abstraction (remote/ZMQ path first,

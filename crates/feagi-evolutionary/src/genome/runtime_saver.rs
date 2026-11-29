@@ -98,6 +98,8 @@ mod tests {
                 graded: false,
                 full_scale_potential: None,
                 driver_cortical_id: driver,
+
+                recency_window_bursts: None,
             },
         );
         let genome = RuntimeGenome {

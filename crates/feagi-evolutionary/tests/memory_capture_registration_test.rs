@@ -82,6 +82,7 @@ fn capture_modulator() -> ModulatorInstance {
         graded: false,
         full_scale_potential: None,
         driver_cortical_id: CorticalID::modulator_driver(1),
+        recency_window_bursts: None,
     }
 }
 

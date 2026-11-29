@@ -12,6 +12,8 @@
 
 pub mod adapters;
 pub mod attempt_loop;
+pub mod audio_imitation;
+pub mod audio_imitation_session;
 pub mod balance_feet;
 pub mod balance_recovery;
 pub mod binding;

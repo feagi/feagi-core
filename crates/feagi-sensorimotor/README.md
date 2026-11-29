@@ -140,8 +140,10 @@ reference is `aud`, and the areas use the `Misc` configuration flag.
 `data_types::processing::AudioSpectrumAnalyzer` turns PCM into one frame per hop.
 `AudioSpectrumSynthesizer` turns frames back into PCM by overlap-add. On the linear layout the
 output is the input delayed by `window_size - hop_size` samples, with error set by the phase
-resolution. On the logarithmic layout several FFT bins share a column, so playback is a
-resynthesis of the spectrum, not the input waveform.
+resolution. On the logarithmic layout several FFT bins share a wide column. A column
+narrower than one FFT bin (`sample_rate_hz / window_size`) takes the whole bin nearest its
+log-frequency centre, so it is not left silent. Playback is a resynthesis of the spectrum,
+not the input waveform.
 
 ```rust
 use feagi_sensorimotor::data_types::processing::{AudioSpectrumAnalyzer, AudioSpectrumSynthesizer};

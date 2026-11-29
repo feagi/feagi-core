@@ -125,6 +125,8 @@ fn reward_subscribed_stdp_mapping_does_not_potentiate_without_reward() {
         graded: false,
         full_scale_potential: 1.0,
         driver_cortical_idx: 12,
+
+        recency_window_bursts: None,
     }]);
     let group = npu.allocate_modulation_group(&["pleasure".to_string()]);
     assert!(group > 0);
@@ -167,6 +169,8 @@ fn firing_probability_modulator_blocks_firing() {
         graded: false,
         full_scale_potential: 1.0,
         driver_cortical_idx: 12,
+
+        recency_window_bursts: None,
     }]);
     let mut subs = ahash::AHashMap::new();
     subs.insert(11u32, vec!["damp".to_string()]);

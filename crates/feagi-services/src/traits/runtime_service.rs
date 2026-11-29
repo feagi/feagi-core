@@ -52,13 +52,49 @@ pub struct StimulusScheduleEntry {
     pub areas: Vec<(String, StimulusVoxels)>,
 }
 
-/// Receipt for an accepted stimulus schedule (absolute burst indexes).
+/// How a repeating stimulus schedule ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StimulusRepeatEnd {
+    /// Last burst a replay may fire on (absolute, inclusive).
+    UntilBurst(u64),
+    /// Window of `n` bursts starting at the first entry's burst (a period-1 single-entry
+    /// schedule fires exactly `n` bursts).
+    ForBursts(u64),
+}
+
+/// Caps applied to a new stimulus schedule; the caller reads them from the central config.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StimulusScheduleLimits {
+    /// Most schedules active at once.
+    pub max_schedules: usize,
+    /// Most voxels one schedule may carry, summed over its entries and areas.
+    pub max_voxels_per_schedule: usize,
+}
+
+/// A stimulus schedule to register.
+#[derive(Debug, Clone)]
+pub struct StimulusScheduleRequest {
+    pub entries: Vec<StimulusScheduleEntry>,
+    /// Replay period in bursts; must be greater than the span of the offsets (last minus first
+    /// `burst_offset`).
+    pub repeat_period_bursts: Option<u64>,
+    /// End of the repeat; `None` repeats until cancelled. Requires `repeat_period_bursts`.
+    pub repeat_end: Option<StimulusRepeatEnd>,
+    /// Optional label (trimmed, 1..=64 characters).
+    pub label: Option<String>,
+    pub limits: StimulusScheduleLimits,
+}
+
+/// Receipt for an accepted stimulus schedule (absolute burst indexes).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StimulusScheduleReceipt {
     pub schedule_id: u64,
     pub start_burst: u64,
-    /// Absolute burst of the last entry; `None` for a repeating schedule.
+    /// Last burst the schedule can fire on; `None` for a repeat that runs until cancelled.
     pub end_burst: Option<u64>,
+    /// Inclusive repeat end; `None` unless the repeat is bounded.
+    pub repeat_until_burst: Option<u64>,
+    pub label: Option<String>,
 }
 
 /// An active stimulus schedule with its not-yet-fired entries.
@@ -66,13 +102,31 @@ pub struct StimulusScheduleReceipt {
 pub struct StimulusScheduleStatus {
     pub schedule_id: u64,
     pub start_burst: u64,
-    /// Absolute burst of the last entry; `None` for a repeating schedule.
+    /// Last burst the schedule can fire on; `None` for a repeat that runs until cancelled.
     pub end_burst: Option<u64>,
     pub remaining_entries: usize,
     /// Absolute burst of the next entry still to fire.
     pub next_burst: Option<u64>,
-    /// Replay period in bursts when the schedule repeats until cancelled.
+    /// Replay period in bursts when the schedule repeats.
     pub repeat_period_bursts: Option<u64>,
+    /// Inclusive repeat end; `None` unless the repeat is bounded.
+    pub repeat_until_burst: Option<u64>,
+    pub label: Option<String>,
+}
+
+/// Which stimulus schedules a renew applies to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StimulusRenewTarget {
+    Id(u64),
+    Label(String),
+}
+
+/// Renew outcome for one schedule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StimulusRenewResult {
+    pub schedule_id: u64,
+    /// `Ok(new inclusive end burst)`, or why this schedule was not renewed.
+    pub outcome: Result<u64, String>,
 }
 
 /// Runtime control service (transport-agnostic)
@@ -336,12 +390,15 @@ pub trait RuntimeService: Send + Sync {
 
     /// Schedule force-fire injections at burst offsets, resolved to absolute burst indexes now
     /// (offset 0 = next burst). Injection reuses the manual-stimulation force-fire path.
-    /// With `repeat_period_bursts` the entries replay every period until cancelled; the period
-    /// must be greater than the largest `burst_offset`.
+    /// With `repeat_period_bursts` the entries replay every period (greater than the span of the
+    /// `burst_offset` values, last minus first) until cancelled, or until `repeat_end` when one is given.
+    ///
+    /// # Errors
+    /// * `ServiceError::InvalidInput` - invalid schedule, label or repeat end, or a cap in
+    ///   `limits` would be exceeded
     async fn schedule_stimulus(
         &self,
-        _entries: Vec<StimulusScheduleEntry>,
-        _repeat_period_bursts: Option<u64>,
+        _request: StimulusScheduleRequest,
     ) -> ServiceResult<StimulusScheduleReceipt> {
         Err(ServiceError::NotImplemented(
             "stimulus schedules are not supported by this runtime service".to_string(),
@@ -350,6 +407,27 @@ pub trait RuntimeService: Send + Sync {
 
     /// Cancel a stimulus schedule; returns whether it was active.
     async fn cancel_stimulus_schedule(&self, _schedule_id: u64) -> ServiceResult<bool> {
+        Err(ServiceError::NotImplemented(
+            "stimulus schedules are not supported by this runtime service".to_string(),
+        ))
+    }
+
+    /// Cancel every stimulus schedule with `label`; returns the cancelled ids (empty when none
+    /// matched).
+    async fn cancel_stimulus_schedules_by_label(&self, _label: &str) -> ServiceResult<Vec<u64>> {
+        Err(ServiceError::NotImplemented(
+            "stimulus schedules are not supported by this runtime service".to_string(),
+        ))
+    }
+
+    /// Move the end of bounded repeating schedules to the current burst plus `bursts`
+    /// (inclusive). One result per matching schedule; a schedule that cannot be renewed
+    /// reports an error entry instead of failing the call. Empty when nothing matched.
+    async fn renew_stimulus_schedules(
+        &self,
+        _target: StimulusRenewTarget,
+        _bursts: u64,
+    ) -> ServiceResult<Vec<StimulusRenewResult>> {
         Err(ServiceError::NotImplemented(
             "stimulus schedules are not supported by this runtime service".to_string(),
         ))

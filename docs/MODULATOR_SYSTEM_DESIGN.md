@@ -89,6 +89,7 @@ effect of a magnitude is unambiguous.
 | Memory | Memory freeze (`memory.freeze`) | Whole lifecycle of a subscribed memory area | frozen while the summed signal is above 0; magnitude must be above 0 |
 | Memory | Memory capture (`memory.capture`) | Recording of episodes in a subscribed memory area | recording while the summed signal is above 0; magnitude must be 1..100 |
 | Memory | Memory formation (`memory.formation`) | New-memory-neuron creation in a subscribed memory area | factor `clamp(1 + m x strength, 0, 1)`; at 0 the area forms no new memory neurons |
+| Memory | Memory forget (`memory.forget`) | Short-term ageing and recent long-term recall in a subscribed memory area | summed signal `s = m/100 x strength` in `1..=100`; STM loss `ceil(s x lifespan)`; LTM recalled within `recency_window_bursts` (default: the area `initial_lifespan`) is demoted |
 
 ### Memory formation (`memory.formation`)
 
@@ -139,6 +140,31 @@ per-area key on the memory area (a burst count, so rescale it when the FEAGI ref
 changes). When the key is unset, the cap defaults to 5 seconds converted to bursts from the
 current refresh rate. See the memory area properties and `sequential_memory` mapping docs for
 the full rules.
+
+
+### Memory forget (`memory.forget`)
+
+Subscribes on a memory cortical area only. Magnitude is 1..=100. Instances on one area sum.
+The signal is committed at the end of the burst and applied by the plasticity pass for that
+burst. `s <= 0` ages short-term memory by 1 and demotes nothing.
+
+While `s > 0`, an eligible short-term neuron loses `ceil(s x lifespan_current)` bursts
+(at least 1, at most its whole lifespan). Long-term neurons recalled within the last N
+bursts (`current - last_recall_burst <= N`, and a recall burst of 0 means never recalled)
+are demoted: lifespan becomes `ceil((1 - min(s, 1)) x lifespan_initial)`, or 1 when `s >= 1`,
+and they expire on a later burst. N is the max `recency_window_bursts` among firing instances;
+an omitted window is the area `initial_lifespan` (already in bursts; the refresh rate is not
+read). Frozen areas, neurons matched this burst, open capture-piece members, episodes created
+this burst and their members, and neurons promoted this burst are spared.
+
+Recall stamps come from the fire ledger kinds `chain_recall` and `associative_recall` on that
+same burst. `associative_recall` is written only while some area subscribes, so the ledger
+does not store kind bitmaps for ordinary associative fires when forget is unused.
+`ensure_forget_recall_ledger` gives each subscribed area a window of at least one frame
+before the burst is archived. `AreaNotTracked` on the read is a logged error.
+
+Demotion counts in `memory_neurons_demoted` and marks the area dirty the way promotion does.
+A member that then expires deletes every episode that lists it, including a long-term episode.
 
 ### Learning rate at 0
 

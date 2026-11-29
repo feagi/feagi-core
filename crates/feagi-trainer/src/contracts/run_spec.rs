@@ -22,6 +22,9 @@ use super::common::{
 /// Wire/format version of the `RunSpec` contract.
 pub const SCHEMA_VERSION: u32 = 1;
 
+/// Evaluation protocol id for the audio-imitation task. One row per attempt is the score.
+pub const AUDIO_IMITATION_EVALUATION_PROTOCOL: &str = "audio-imitation-v1";
+
 /// How the run reaches the FEAGI runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

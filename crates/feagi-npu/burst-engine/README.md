@@ -92,3 +92,14 @@ saved in the genome as `snhold-b`.
 
 Part of the [FEAGI](https://github.com/feagi/feagi-core) ecosystem.
 
+## memory.forget and the fire ledger
+
+Associative-recall fires are tagged `associative_recall` (fire kind 3) only while some area
+subscribes to `memory.forget`. That kind is not the default, so the fire ledger stores a kind
+bitmap for it. With no subscription the same fires stay `stdp_eligible` and add no kind bitmap;
+`ensure_forget_recall_ledger` also does not track those areas. Subscribing tracks each
+subscribed memory area with a window of at least one frame, immediately before that burst is
+archived, so the plasticity pass can read the recall. That window, and the kind bitmaps, are
+the ledger cost of forget. They are not paid when forget is unused. An area that is already
+tracked keeps its larger window. If a subscribed area is still untracked when the pass reads
+it, that is logged (`AreaNotTracked`); the pass does not skip the error silently.

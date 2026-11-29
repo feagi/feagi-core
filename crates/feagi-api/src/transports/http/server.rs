@@ -1346,11 +1346,21 @@ fn create_v1_router() -> Router<ApiState> {
         )
         .route(
             "/simulation/stimulus_schedule",
-            get(simulation::get_stimulus_schedules).post(simulation::post_stimulus_schedule),
+            get(simulation::get_stimulus_schedules)
+                .post(simulation::post_stimulus_schedule)
+                .delete(simulation::delete_stimulus_schedules_by_label),
         )
         .route(
             "/simulation/stimulus_schedule/:schedule_id",
             axum::routing::delete(simulation::delete_stimulus_schedule),
+        )
+        .route(
+            "/simulation/stimulus_schedule/renew",
+            axum::routing::post(simulation::post_stimulus_schedule_renew_by_label),
+        )
+        .route(
+            "/simulation/stimulus_schedule/:schedule_id/renew",
+            axum::routing::post(simulation::post_stimulus_schedule_renew),
         )
         // ===== TRAINING MODULE (25 endpoints) =====
         .route("/training/shock", axum::routing::post(training::post_shock))

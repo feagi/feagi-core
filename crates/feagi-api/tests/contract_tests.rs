@@ -62,7 +62,7 @@ use feagi_services::change_ledger::{
 };
 use feagi_services::impls::{
     AnalyticsServiceImpl, ConnectomeServiceImpl, GenomeServiceImpl, NeuronServiceImpl,
-    SystemServiceImpl,
+    RuntimeServiceImpl, SystemServiceImpl,
 };
 use feagi_services::types::{CreateBrainRegionParams, CreateCorticalAreaParams};
 #[cfg(feature = "feagi-agent")]
@@ -1300,6 +1300,517 @@ async fn test_stimulus_schedule_rejects_invalid_potential() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Burst-indexed stimulus schedules: bounded repeats, labels, renew, caps, echo
+// ---------------------------------------------------------------------------
+
+struct ScheduleNoViz;
+impl feagi_npu_burst_engine::VisualizationPublisher for ScheduleNoViz {
+    fn publish_raw_fire_queue_for_agent(
+        &self,
+        _agent_id: &str,
+        _fire_data: feagi_npu_burst_engine::RawFireQueueSnapshot,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+struct ScheduleNoMotor;
+impl feagi_npu_burst_engine::MotorPublisher for ScheduleNoMotor {
+    fn publish_motor(&self, _agent_id: &str, _data: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// Router backed by the real `RuntimeServiceImpl` and a real (not started) burst runner, plus
+/// the base64 id of a custom area that exists in the connectome. The burst counter stays 0, so
+/// offset 0 resolves to absolute burst 1.
+async fn schedule_test_app() -> (axum::Router, String) {
+    let mut state = build_test_state();
+    let cortical_id = CorticalID::try_from_bytes(b"cstm0sch").unwrap();
+    state
+        .genome_service
+        .create_cortical_areas(vec![CreateCorticalAreaParams {
+            cortical_id: cortical_id.as_base_64(),
+            name: "schedule_target".to_string(),
+            dimensions: (4, 4, 1),
+            position: (0, 0, 0),
+            area_type: "custom".to_string(),
+            visible: Some(true),
+            sub_group: None,
+            neurons_per_voxel: Some(1),
+            postsynaptic_current: None,
+            plasticity_constant: None,
+            degeneration: None,
+            psp_uniform_distribution: None,
+            firing_threshold_increment: None,
+            firing_threshold_limit: None,
+            consecutive_fire_count: None,
+            snooze_period: None,
+            refractory_period: None,
+            leak_coefficient: None,
+            leak_variability: None,
+            burst_engine_active: None,
+            properties: None,
+        }])
+        .await
+        .expect("create schedule target area");
+    let npu = Arc::new(TracingMutex::new(
+        DynamicNPU::F32(RustNPU::new(StdRuntime, CPUBackend::new(), 1_000, 1_000, 10).unwrap()),
+        "api-schedule-test-npu",
+    ));
+    let runner = Arc::new(RwLock::new(feagi_npu_burst_engine::BurstLoopRunner::new::<
+        ScheduleNoViz,
+        ScheduleNoMotor,
+    >(npu, None, None, 100.0)));
+    state.runtime_service = Arc::new(RuntimeServiceImpl::new(runner))
+        as Arc<dyn feagi_services::RuntimeService + Send + Sync>;
+    (create_http_server(state), cortical_id.as_base_64())
+}
+
+fn schedule_body(area: &str, extra: Value) -> Value {
+    let mut body = json!({
+        "entries": [ { "burst_offset": 0, "stimulation": { area: [[0, 0, 0]] }, "potential": 5.0 } ]
+    });
+    for (key, value) in extra.as_object().unwrap() {
+        body[key] = value.clone();
+    }
+    body
+}
+
+async fn post_schedule(app: &axum::Router, body: Value) -> (StatusCode, Value) {
+    request_json(
+        app.clone(),
+        "POST",
+        "/v1/simulation/stimulus_schedule",
+        Some(body),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn test_stimulus_schedule_bounded_repeat_is_echoed_by_post_and_list() {
+    let (app, area) = schedule_test_app().await;
+    let body = schedule_body(
+        &area,
+        json!({ "repeat": { "period_bursts": 1 }, "repeat_bursts": 5, "label": "  hold-a " }),
+    );
+    let (status, resp) = post_schedule(&app, body).await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    // Window of 5 bursts from burst 1 ends (inclusive) at burst 5.
+    assert_eq!(resp["start_burst"], 1);
+    assert_eq!(resp["repeat_until_burst"], 5, "{resp}");
+    assert_eq!(resp["end_burst"], 5);
+    assert_eq!(resp["label"], "hold-a");
+    assert_eq!(resp["applied_potential"], 5.0);
+
+    let (status, resp) = post_schedule(
+        &app,
+        schedule_body(
+            &area,
+            json!({ "repeat": { "period_bursts": 2 }, "repeat_until_burst": 9 }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    assert_eq!(resp["repeat_until_burst"], 9);
+    assert_eq!(resp["end_burst"], 9);
+    assert!(resp["label"].is_null() && resp.as_object().unwrap().contains_key("label"));
+
+    // Unbounded repeat: keys present and null.
+    let (status, resp) = post_schedule(
+        &app,
+        schedule_body(&area, json!({ "repeat": { "period_bursts": 1 } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    assert!(resp.as_object().unwrap().contains_key("repeat_until_burst"));
+    assert!(resp["repeat_until_burst"].is_null() && resp["end_burst"].is_null());
+
+    let (status, list) = request_json(app, "GET", "/v1/simulation/stimulus_schedule", None).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let schedules = list["schedules"].as_array().unwrap();
+    assert_eq!(schedules.len(), 3);
+    assert_eq!(schedules[0]["repeat_until_burst"], 5);
+    assert_eq!(schedules[0]["end_burst"], 5);
+    assert_eq!(schedules[0]["label"], "hold-a");
+    assert_eq!(schedules[1]["repeat_until_burst"], 9);
+    assert!(schedules[1]["label"].is_null());
+    assert!(schedules[2]["repeat_until_burst"].is_null());
+    assert!(schedules[2]
+        .as_object()
+        .unwrap()
+        .contains_key("repeat_until_burst"));
+}
+
+#[tokio::test]
+async fn test_stimulus_schedule_delayed_hold_uses_offset_with_period_one() {
+    let (app, area) = schedule_test_app().await;
+    // Offset D with period 1 was a 400 under the old "period > largest offset" rule.
+    let delay = 7;
+    let body = json!({
+        "entries": [ { "burst_offset": delay, "stimulation": { area.clone(): [[0, 0, 0]] } } ],
+        "repeat": { "period_bursts": 1 },
+        "repeat_bursts": 4,
+    });
+    let (status, resp) = post_schedule(&app, body).await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    // Burst counter is 0: the next burst is 1, so the hold starts at 1 + D.
+    assert_eq!(resp["start_burst"], 1 + delay, "{resp}");
+    assert_eq!(resp["repeat_until_burst"], 1 + delay + 3);
+    assert_eq!(resp["end_burst"], 1 + delay + 3);
+    let (_, list) =
+        request_json(app.clone(), "GET", "/v1/simulation/stimulus_schedule", None).await;
+    assert_eq!(list["schedules"][0]["start_burst"], 1 + delay);
+    assert_eq!(list["schedules"][0]["next_burst"], 1 + delay);
+
+    // The period still has to exceed the span (last - first offset), and the error names it.
+    let two = json!({
+        "entries": [
+            { "burst_offset": 5, "stimulation": { area.clone(): [[0, 0, 0]] } },
+            { "burst_offset": 7, "stimulation": { area.clone(): [[0, 0, 0]] } },
+        ],
+        "repeat": { "period_bursts": 2 },
+    });
+    let (status, resp) = post_schedule(&app, two.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{resp}");
+    assert!(resp.to_string().contains("span"), "{resp}");
+    assert!(resp.to_string().contains("2 = 7 - 5"), "{resp}");
+    let mut ok = two;
+    ok["repeat"] = json!({ "period_bursts": 3 });
+    let (status, resp) = post_schedule(&app, ok).await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    assert_eq!(resp["start_burst"], 6);
+}
+
+#[tokio::test]
+async fn test_stimulus_schedule_rejects_invalid_repeat_end_and_label() {
+    let (app, area) = schedule_test_app().await;
+    let repeat = json!({ "period_bursts": 1 });
+    let cases = [
+        (
+            "both ends",
+            json!({ "repeat": repeat, "repeat_until_burst": 9, "repeat_bursts": 3 }),
+            "mutually exclusive",
+        ),
+        (
+            "until without repeat",
+            json!({ "repeat_until_burst": 9 }),
+            "require 'repeat'",
+        ),
+        (
+            "bursts without repeat",
+            json!({ "repeat_bursts": 3 }),
+            "require 'repeat'",
+        ),
+        (
+            "zero bursts",
+            json!({ "repeat": repeat, "repeat_bursts": 0 }),
+            "at least 1",
+        ),
+        (
+            "end before first entry",
+            json!({ "repeat": repeat, "repeat_until_burst": 0 }),
+            "first entry",
+        ),
+        ("empty label", json!({ "label": "   " }), "label"),
+        ("long label", json!({ "label": "x".repeat(65) }), "label"),
+    ];
+    for (name, extra, needle) in cases {
+        let (status, resp) = post_schedule(&app, schedule_body(&area, extra)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {resp}");
+        assert!(resp.to_string().contains(needle), "{name}: {resp}");
+    }
+    let (_, list) = request_json(app, "GET", "/v1/simulation/stimulus_schedule", None).await;
+    assert!(list["schedules"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn test_stimulus_schedule_caps_come_from_config_and_reject_with_a_clear_error() {
+    ensure_base_config_env();
+    let config = feagi_config::load_config(None, None).expect("load config");
+    let max_schedules = config.burst_engine.stimulus_schedule_max_schedules;
+    let max_voxels = config
+        .burst_engine
+        .stimulus_schedule_max_voxels_per_schedule;
+    let (app, area) = schedule_test_app().await;
+
+    // One voxel over the per-schedule cap.
+    let coords: Vec<Value> = (0..=max_voxels).map(|i| json!([i as u32, 0, 0])).collect();
+    let (status, resp) = post_schedule(
+        &app,
+        json!({ "entries": [ { "burst_offset": 0, "stimulation": { area.clone(): coords } } ] }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        resp.to_string().len()
+    );
+    assert!(
+        resp.to_string()
+            .contains("stimulus_schedule_max_voxels_per_schedule"),
+        "{resp}"
+    );
+    // Exactly at the cap is accepted.
+    let coords: Vec<Value> = (0..max_voxels).map(|i| json!([i as u32, 0, 0])).collect();
+    let (status, resp) = post_schedule(
+        &app,
+        json!({ "entries": [ { "burst_offset": 0, "stimulation": { area.clone(): coords } } ] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", resp.to_string().len());
+    let (status, _) = request_json(
+        app.clone(),
+        "DELETE",
+        &format!(
+            "/v1/simulation/stimulus_schedule/{}",
+            resp["schedule_id"].as_u64().unwrap()
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Schedule-count cap.
+    for i in 0..max_schedules {
+        let (status, resp) = post_schedule(&app, schedule_body(&area, json!({}))).await;
+        assert_eq!(status, StatusCode::OK, "schedule {i}: {resp}");
+    }
+    let (status, resp) = post_schedule(&app, schedule_body(&area, json!({}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{resp}");
+    assert!(
+        resp.to_string().contains("stimulus_schedule_max_schedules"),
+        "{resp}"
+    );
+}
+
+#[tokio::test]
+async fn test_stimulus_schedule_delete_by_label() {
+    let (app, area) = schedule_test_app().await;
+    let mut ids = Vec::new();
+    for label in ["a", "b", "a"] {
+        let (status, resp) = post_schedule(
+            &app,
+            schedule_body(
+                &area,
+                json!({ "repeat": { "period_bursts": 1 }, "label": label }),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{resp}");
+        ids.push(resp["schedule_id"].as_u64().unwrap());
+    }
+    let (status, resp) = request_json(
+        app.clone(),
+        "DELETE",
+        "/v1/simulation/stimulus_schedule?label=a",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    assert_eq!(resp["label"], "a");
+    assert_eq!(resp["cancelled"], json!([ids[0], ids[2]]));
+
+    // Nothing left under the label: 200 with an empty list.
+    let (status, resp) = request_json(
+        app.clone(),
+        "DELETE",
+        "/v1/simulation/stimulus_schedule?label=a",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    assert_eq!(resp["cancelled"], json!([]));
+
+    let (_, list) =
+        request_json(app.clone(), "GET", "/v1/simulation/stimulus_schedule", None).await;
+    let left: Vec<u64> = list["schedules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["schedule_id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(left, vec![ids[1]]);
+
+    for path in [
+        "/v1/simulation/stimulus_schedule?label=",
+        "/v1/simulation/stimulus_schedule?label=%20%20",
+        "/v1/simulation/stimulus_schedule",
+    ] {
+        let (status, resp) = request_json(app.clone(), "DELETE", path, None).await;
+        assert!(status.is_client_error(), "{path}: {status} {resp}");
+    }
+    // The id route still cancels by id.
+    let (status, _) = request_json(
+        app,
+        "DELETE",
+        &format!("/v1/simulation/stimulus_schedule/{}", ids[1]),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn test_stimulus_schedule_renew_by_id_and_by_label() {
+    let (app, area) = schedule_test_app().await;
+    let add = |extra: Value| {
+        let app = app.clone();
+        let area = area.clone();
+        async move {
+            let (status, resp) = post_schedule(&app, schedule_body(&area, extra)).await;
+            assert_eq!(status, StatusCode::OK, "{resp}");
+            resp["schedule_id"].as_u64().unwrap()
+        }
+    };
+    let bounded = add(json!({
+        "repeat": { "period_bursts": 1 }, "repeat_bursts": 3, "label": "grp"
+    }))
+    .await;
+    let unbounded = add(json!({ "repeat": { "period_bursts": 1 }, "label": "grp" })).await;
+    let one_shot = add(json!({ "label": "grp" })).await;
+
+    // By id: burst counter is 0, so the end moves to 0 + 40.
+    let (status, resp) = request_json(
+        app.clone(),
+        "POST",
+        &format!("/v1/simulation/stimulus_schedule/{bounded}/renew"),
+        Some(json!({ "bursts": 40 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    assert_eq!(
+        resp["results"],
+        json!([{ "schedule_id": bounded, "renewed": true, "repeat_until_burst": 40 }])
+    );
+    let (_, list) =
+        request_json(app.clone(), "GET", "/v1/simulation/stimulus_schedule", None).await;
+    assert_eq!(list["schedules"][0]["repeat_until_burst"], 40);
+    assert_eq!(list["schedules"][0]["end_burst"], 40);
+
+    // An unbounded schedule is an error entry, not a failed call.
+    let (status, resp) = request_json(
+        app.clone(),
+        "POST",
+        &format!("/v1/simulation/stimulus_schedule/{unbounded}/renew"),
+        Some(json!({ "bursts": 40 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    assert_eq!(resp["results"][0]["renewed"], false);
+    assert!(resp["results"][0]["error"]
+        .as_str()
+        .unwrap()
+        .contains("repeat end"));
+
+    // By label: one result per schedule, in id order.
+    let (status, resp) = request_json(
+        app.clone(),
+        "POST",
+        "/v1/simulation/stimulus_schedule/renew",
+        Some(json!({ "label": " grp ", "bursts": 7 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    let results = resp["results"].as_array().unwrap();
+    assert_eq!(results.len(), 3);
+    assert_eq!(results[0]["schedule_id"], bounded);
+    assert_eq!(results[0]["renewed"], true);
+    assert_eq!(results[0]["repeat_until_burst"], 7);
+    assert_eq!(results[1]["schedule_id"], unbounded);
+    assert_eq!(results[1]["renewed"], false);
+    assert_eq!(results[2]["schedule_id"], one_shot);
+    assert_eq!(results[2]["renewed"], false);
+
+    // Unmatched id or label: 404. Zero bursts: 400.
+    let (status, _) = request_json(
+        app.clone(),
+        "POST",
+        "/v1/simulation/stimulus_schedule/9999/renew",
+        Some(json!({ "bursts": 5 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = request_json(
+        app.clone(),
+        "POST",
+        "/v1/simulation/stimulus_schedule/renew",
+        Some(json!({ "label": "nope", "bursts": 5 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = request_json(
+        app.clone(),
+        "POST",
+        &format!("/v1/simulation/stimulus_schedule/{bounded}/renew"),
+        Some(json!({ "bursts": 0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = request_json(
+        app,
+        "POST",
+        "/v1/simulation/stimulus_schedule/renew",
+        Some(json!({ "label": "", "bursts": 5 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[test]
+fn test_stimulus_schedule_routes_are_in_the_openapi_document() {
+    let doc = serde_json::to_value(<feagi_api::openapi::ApiDoc as utoipa::OpenApi>::openapi())
+        .expect("openapi json");
+    let paths = &doc["paths"];
+    let schedule = &paths["/v1/simulation/stimulus_schedule"];
+    for method in ["get", "post", "delete"] {
+        assert!(schedule[method].is_object(), "{method} missing: {schedule}");
+    }
+    assert!(paths["/v1/simulation/stimulus_schedule/{schedule_id}"]["delete"].is_object());
+    assert!(paths["/v1/simulation/stimulus_schedule/{schedule_id}/renew"]["post"].is_object());
+    assert!(paths["/v1/simulation/stimulus_schedule/renew"]["post"].is_object());
+    let props = &doc["components"]["schemas"]["StimulusScheduleRequest"]["properties"];
+    for key in ["repeat_until_burst", "repeat_bursts", "label"] {
+        assert!(props[key].is_object(), "request field {key} missing");
+    }
+    let echo = &doc["components"]["schemas"]["StimulusScheduleResponse"]["properties"];
+    for key in [
+        "repeat_until_burst",
+        "label",
+        "end_burst",
+        "applied_potential",
+        "applied_potentials",
+    ] {
+        assert!(echo[key].is_object(), "response field {key} missing");
+    }
+    assert_eq!(echo["applied_potentials"]["type"], "array");
+}
+
+#[tokio::test]
+async fn test_stimulus_schedule_echoes_every_entry_potential() {
+    let (app, area) = schedule_test_app().await;
+    let body = json!({
+        "entries": [
+            { "burst_offset": 0, "stimulation": { area.clone(): [[0, 0, 0]] }, "potential": 5.0 },
+            { "burst_offset": 1, "stimulation": { area.clone(): [[1, 0, 0]] }, "potential": 7.5 },
+            { "burst_offset": 2, "stimulation": { area: [[2, 0, 0]] } }
+        ]
+    });
+    let (status, resp) = post_schedule(&app, body).await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    assert_eq!(resp["applied_potential"], 5.0);
+    assert_eq!(
+        resp["applied_potentials"],
+        json!([
+            5.0,
+            7.5,
+            feagi_services::traits::agent_service::DEFAULT_STIMULATION_POTENTIAL
+        ])
+    );
+}
+
 #[tokio::test]
 async fn test_modulator_by_id_routes_resolve() {
     // axum 0.7 path parameters are `:name`; a `{name}` segment is matched literally, so these
@@ -2155,7 +2666,9 @@ async fn test_auto_create_migrates_existing_depth_map_legacy_thresholds() {
         .create_cortical_areas(vec![CreateCorticalAreaParams {
             cortical_id: cortical_id.clone(),
             name: "legacy_depth".to_string(),
-            dimensions: (64, 64, 64),
+            // Same geometry the registration declares (template 64x64x1). A different
+            // size is a dimension conflict and is not rewritten; see the test below.
+            dimensions: (64, 64, 1),
             position: (-140, 30, 0),
             area_type: "sensory".to_string(),
             visible: None,
@@ -2195,8 +2708,9 @@ async fn test_auto_create_migrates_existing_depth_map_legacy_thresholds() {
         "Expected legacy depth map threshold to migrate to 0.0001"
     );
     assert_eq!(
-        depth_area.dimensions.2, 1,
-        "Expected legacy binned depth map to be resized to one layer"
+        depth_area.dimensions,
+        (64, 64, 1),
+        "Matching depth-map geometry is not resized while the threshold migrates"
     );
 }
 
@@ -2235,7 +2749,7 @@ async fn test_auto_create_migrates_depth_map_threshold_from_legacy_35() {
         .create_cortical_areas(vec![CreateCorticalAreaParams {
             cortical_id: cortical_id.clone(),
             name: "legacy_depth_35".to_string(),
-            dimensions: (64, 64, 64),
+            dimensions: (64, 64, 1),
             position: (-140, 30, 0),
             area_type: "sensory".to_string(),
             visible: None,
@@ -2273,6 +2787,74 @@ async fn test_auto_create_migrates_depth_map_threshold_from_legacy_35() {
     assert_eq!(
         depth_area.firing_threshold, 0.0001,
         "Expected legacy 35.0 depth map threshold to migrate to 0.0001"
+    );
+    assert_eq!(depth_area.dimensions, (64, 64, 1));
+}
+
+#[cfg(feature = "feagi-agent")]
+#[tokio::test]
+async fn test_auto_create_does_not_resize_or_migrate_a_depth_map_whose_dimensions_differ() {
+    let _guard = set_temp_config(true);
+    let state = build_test_state();
+    let registrations = sample_depth_map_device_registrations();
+    let sensory_ids = derive_sensory_cortical_ids_from_device_registrations(&registrations)
+        .expect("Failed deriving sensory cortical IDs for depth map");
+    let cortical_id = sensory_ids
+        .iter()
+        .next()
+        .cloned()
+        .expect("Expected derived depth map cortical ID");
+
+    let mut props: HashMap<String, serde_json::Value> = HashMap::new();
+    props.insert("firing_threshold".to_string(), serde_json::json!(150.0));
+    props.insert("dev_count".to_string(), serde_json::json!(1));
+    state
+        .genome_service
+        .create_cortical_areas(vec![CreateCorticalAreaParams {
+            cortical_id: cortical_id.clone(),
+            name: "legacy_binned_depth".to_string(),
+            dimensions: (64, 64, 64),
+            position: (-140, 30, 0),
+            area_type: "sensory".to_string(),
+            visible: None,
+            sub_group: None,
+            neurons_per_voxel: None,
+            postsynaptic_current: None,
+            plasticity_constant: None,
+            degeneration: None,
+            psp_uniform_distribution: None,
+            firing_threshold_increment: None,
+            firing_threshold_limit: None,
+            consecutive_fire_count: None,
+            snooze_period: None,
+            refractory_period: None,
+            leak_coefficient: None,
+            leak_variability: None,
+            burst_engine_active: None,
+            properties: Some(props),
+        }])
+        .await
+        .expect("Failed to pre-create a binned depth map");
+
+    auto_create_cortical_areas_from_device_registrations(&state, &registrations).await;
+
+    let areas = state
+        .connectome_service
+        .list_cortical_areas()
+        .await
+        .expect("Failed to list cortical areas");
+    let depth_area = areas
+        .iter()
+        .find(|area| area.cortical_id == cortical_id)
+        .expect("Expected depth map area to remain");
+    assert_eq!(
+        depth_area.firing_threshold, 150.0,
+        "A size mismatch is a registration conflict; auto-create must not migrate the threshold"
+    );
+    assert_eq!(
+        depth_area.dimensions,
+        (64, 64, 64),
+        "Registration does not resize an existing area"
     );
 }
 
@@ -2355,8 +2937,8 @@ async fn test_auto_create_updates_existing_sensory_area_dimensions_from_encoder_
 
     assert_eq!(
         resized.dimensions,
-        (128, 96, 4),
-        "Expected sensory area dimensions to expand to encoder properties"
+        (64, 64, 3),
+        "Registration does not resize an existing sensory area when the encoder disagrees"
     );
     assert_eq!(
         resized.position,
@@ -2541,20 +3123,16 @@ async fn test_auto_create_preserves_existing_motor_area_position_while_reconcili
 
     assert_eq!(
         reconciled.position, preserved_position,
-        "Existing motor area position must remain unchanged during auto-create reconciliation"
-    );
-    assert_ne!(
-        reconciled.dimensions,
-        (1, 1, 1),
-        "Expected motor dimensions to reconcile from registration while preserving position"
+        "Existing motor area position must remain unchanged"
     );
     assert_eq!(
-        reconciled
-            .properties
-            .get("dev_count")
-            .and_then(|v| v.as_u64()),
-        Some(2),
-        "Expected motor dev_count to reconcile from registration while preserving position"
+        reconciled.dimensions,
+        (1, 1, 1),
+        "Registration does not resize an existing motor area when the registration disagrees"
+    );
+    assert!(
+        !reconciled.properties.contains_key("dev_count"),
+        "A size mismatch skips the dev_count rewrite as well"
     );
 }
 
@@ -4894,7 +5472,7 @@ async fn test_burst_engine_fire_history_route_shape_and_limits() {
     assert_eq!(area["frames"][1]["memory_fire_kinds"], json!([1]));
     assert_eq!(
         body["fire_kind_names"],
-        json!({"0": "stdp_eligible", "1": "episodic_memory", "2": "chain_recall"})
+        json!({"0": "stdp_eligible", "1": "episodic_memory", "2": "chain_recall", "3": "associative_recall"})
     );
 
     // Default bursts, duplicate ids collapse to one area.

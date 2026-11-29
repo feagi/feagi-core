@@ -93,6 +93,8 @@ fn gate_mapping(npu: &mut RustNPU<StdRuntime, f32, CPUBackend>, graded: bool) {
         graded,
         full_scale_potential: 1.0,
         driver_cortical_idx: 12,
+
+        recency_window_bursts: None,
     }]);
     let group = npu.allocate_modulation_group(&["gate".to_string()]);
     assert!(group > 0);

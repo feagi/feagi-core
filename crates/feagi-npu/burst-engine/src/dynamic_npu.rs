@@ -836,6 +836,26 @@ where
         dispatch!(self, memory_freeze_active(cortical_idx))
     }
 
+    pub fn memory_forget_commit(
+        &self,
+        cortical_idx: u32,
+    ) -> Option<crate::modulator_engine::MemoryForgetCommit> {
+        dispatch!(self, memory_forget_commit(cortical_idx))
+    }
+
+    pub fn forget_recall_ids(
+        &self,
+        cortical_idx: u32,
+        timestep: u64,
+    ) -> std::result::Result<Vec<u32>, crate::fire_ledger::ForgetRecallRead> {
+        dispatch!(self, forget_recall_ids(cortical_idx, timestep))
+    }
+
+    /// Same mark reward-gated LTP writes, so a plasticity pass can promote the neuron.
+    pub fn mark_reward_consolidated_memory_neuron(&self, neuron_id: u32) {
+        dispatch!(self, mark_reward_consolidated_memory_neuron(neuron_id))
+    }
+
     pub fn memory_capture_active(&self, cortical_idx: u32) -> bool {
         dispatch!(self, memory_capture_active(cortical_idx))
     }

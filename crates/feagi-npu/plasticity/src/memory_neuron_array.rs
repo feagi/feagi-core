@@ -267,6 +267,9 @@ pub struct MemoryNeuronArray {
     // Temporal tracking
     creation_burst: Vec<u64>,
     last_activation_burst: Vec<u64>,
+    /// Burst of the last chain or associative recall. Forget is the only reader.
+    /// Writers run only while some area subscribes to `memory.forget`. Filled with 0.
+    last_recall_burst: Vec<u64>,
     activation_count: Vec<u32>,
 
     // Pattern association (xxHash64 for fast, deterministic pattern identification).
@@ -325,6 +328,16 @@ pub struct MemoryNeuronArray {
     reactivated: HashMap<u32, usize>,
 }
 
+/// One area's `memory.forget` for this plasticity pass.
+///
+/// `demoted` is filled by the age pass. The map that carries these values is the only counter.
+#[derive(Debug, Clone, Copy)]
+pub struct ForgetAreaApply {
+    pub signal: f32,
+    pub window: u32,
+    pub demoted: usize,
+}
+
 impl MemoryNeuronArray {
     /// Create a new memory neuron array
     pub fn new(capacity: usize) -> Self {
@@ -340,6 +353,7 @@ impl MemoryNeuronArray {
             is_longterm_memory: vec![false; capacity],
             creation_burst: vec![0; capacity],
             last_activation_burst: vec![0; capacity],
+            last_recall_burst: vec![0; capacity],
             activation_count: vec![0; capacity],
             pattern_hash_to_index: HashMap::new(),
             index_to_pattern_hash: HashMap::new(),
@@ -702,6 +716,7 @@ impl MemoryNeuronArray {
         // Initialize temporal tracking
         self.creation_burst[neuron_idx] = current_burst;
         self.last_activation_burst[neuron_idx] = current_burst;
+        self.last_recall_burst[neuron_idx] = 0;
         self.activation_count[neuron_idx] = 1;
 
         // Register pattern association
@@ -840,6 +855,165 @@ impl MemoryNeuronArray {
         }
 
         died_indices
+    }
+
+    /// Age like [`Self::age_memory_neurons_except`], and where `signal > 0` replace the −1 with
+    /// forget loss and demote recently recalled long-term neurons.
+    ///
+    /// `signal <= 0` keeps the −1 path and does not demote, and does not read `last_recall_burst`.
+    /// A neuron in `protected_ids` (promoted this pass, an open capture piece, an episode created
+    /// this burst and its members) takes no loss and is not demoted.
+    pub fn age_memory_neurons_with_forget(
+        &mut self,
+        current_burst: u64,
+        frozen_areas: &HashSet<u32>,
+        forget_by_area: &mut HashMap<u32, ForgetAreaApply>,
+        protected_ids: &HashSet<u32>,
+    ) -> Vec<usize> {
+        let n = self.next_available_index;
+        if n == 0 {
+            return Vec::new();
+        }
+        let mut died_indices = Vec::new();
+        let mut skipped = Vec::new();
+        let mut demoted_areas: Vec<u32> = Vec::new();
+
+        for i in 0..n {
+            if !self.is_active[i] {
+                continue;
+            }
+            let area = self.cortical_area_ids[i];
+            let (signal, window) = forget_by_area
+                .get(&area)
+                .map(|apply| (apply.signal, apply.window))
+                .unwrap_or((0.0, 0));
+            let forget_on = signal > 0.0;
+            let frozen = !frozen_areas.is_empty() && frozen_areas.contains(&area);
+
+            if self.is_longterm_memory[i] {
+                if !forget_on || frozen {
+                    continue;
+                }
+                let neuron_id = self.neuron_ids[i];
+                if protected_ids.contains(&neuron_id)
+                    || self.last_activation_burst[i] == current_burst
+                {
+                    continue;
+                }
+                let recalled = self.last_recall_burst[i];
+                // 0 is the prefilled "never recalled" column, not a recall on burst 0.
+                let inside =
+                    recalled > 0 && current_burst.saturating_sub(recalled) <= u64::from(window);
+                if !inside {
+                    continue;
+                }
+                let lifespan = feagi_structures::genomic::memory_forget_demoted_lifespan(
+                    signal,
+                    self.lifespan_initial[i],
+                );
+                self.demote_longterm_to_stm(i, lifespan);
+                demoted_areas.push(area);
+                skipped.push(i);
+                continue;
+            }
+
+            if self.lifespan_current[i] == 0 {
+                continue;
+            }
+            if self.last_activation_burst[i] == current_burst || frozen {
+                skipped.push(i);
+                continue;
+            }
+            if forget_on && protected_ids.contains(&self.neuron_ids[i]) {
+                skipped.push(i);
+                continue;
+            }
+            if forget_on {
+                let loss =
+                    feagi_structures::genomic::memory_forget_loss(signal, self.lifespan_current[i]);
+                if loss != 1 {
+                    self.order_remove(i);
+                    self.lifespan_current[i] = self.lifespan_current[i].saturating_sub(loss);
+                    if self.lifespan_current[i] == 0 {
+                        self.is_active[i] = false;
+                        died_indices.push(i);
+                    } else {
+                        skipped.push(i);
+                    }
+                    continue;
+                }
+            }
+            self.lifespan_current[i] -= 1;
+            if self.lifespan_current[i] == 0 {
+                self.is_active[i] = false;
+                died_indices.push(i);
+            }
+        }
+
+        for &i in &died_indices {
+            self.removed.push(RemovedMemoryNeuron {
+                neuron_id: self.neuron_ids[i],
+                area_idx: self.cortical_area_ids[i],
+                was_longterm: false,
+                reason: MemoryNeuronRemovalReason::Expired,
+                counted_in_stats: true,
+            });
+            self.cleanup_dead_neuron_internal(i);
+        }
+        for &i in &skipped {
+            self.order_remove(i);
+        }
+        self.age_epoch += 1;
+        for &i in &skipped {
+            self.order_insert(i);
+        }
+        for area in demoted_areas {
+            if let Some(apply) = forget_by_area.get_mut(&area) {
+                apply.demoted += 1;
+            }
+        }
+        died_indices
+    }
+
+    /// Leave long-term memory. The caller re-keys the short-term order after the age epoch moves.
+    fn demote_longterm_to_stm(&mut self, idx: usize, lifespan: u32) {
+        self.order_remove(idx);
+        if let Some(signature) = self.spatial_signature.get(&idx).copied() {
+            self.remove_spatial_ltm_index(idx, signature);
+        }
+        self.is_longterm_memory[idx] = false;
+        self.ltm_count = self.ltm_count.saturating_sub(1);
+        self.lifespan_current[idx] = lifespan;
+    }
+
+    /// Stamp a chain or associative recall. No-op for an id that is not an active memory neuron.
+    /// Does not touch lifespan or order keys.
+    pub fn stamp_last_recall_burst(&mut self, neuron_id: u32, burst: u64) -> bool {
+        let Some(idx) = self.find_neuron_index_by_global_id(neuron_id) else {
+            return false;
+        };
+        if !self.is_valid_index(idx) || !self.is_active[idx] {
+            return false;
+        }
+        self.last_recall_burst[idx] = burst;
+        true
+    }
+
+    /// Last chain or associative recall burst, if `neuron_id` is an active memory neuron.
+    pub fn last_recall_burst_of(&self, neuron_id: u32) -> Option<u64> {
+        let idx = self.find_neuron_index_by_global_id(neuron_id)?;
+        (self.is_valid_index(idx) && self.is_active[idx]).then_some(self.last_recall_burst[idx])
+    }
+
+    /// Episode neurons created on `burst`, and their member ids.
+    pub fn protect_fresh_episodes(&self, burst: u64, into: &mut HashSet<u32>) {
+        for (&idx, members) in &self.episode_members {
+            if self.is_valid_index(idx) && self.is_active[idx] && self.creation_burst[idx] == burst
+            {
+                into.insert(self.neuron_ids[idx]);
+                into.extend(members.iter().copied());
+            }
+        }
     }
 
     /// Promote an active short-term neuron to long-term memory by global id.
@@ -1477,6 +1651,7 @@ impl MemoryNeuronArray {
         self.is_longterm_memory[neuron_idx] = true;
         self.creation_burst[neuron_idx] = detail.creation_burst;
         self.last_activation_burst[neuron_idx] = detail.last_activation_burst;
+        self.last_recall_burst[neuron_idx] = 0;
         self.activation_count[neuron_idx] = detail.activation_count;
 
         if let Some(pattern_hash) = detail.pattern_hash {
@@ -1943,6 +2118,7 @@ impl MemoryNeuronArray {
             self.activation_count[neuron_idx] = 0;
             self.creation_burst[neuron_idx] = 0;
             self.last_activation_burst[neuron_idx] = 0;
+            self.last_recall_burst[neuron_idx] = 0;
 
             reset_count += 1;
         }
@@ -1964,6 +2140,7 @@ impl MemoryNeuronArray {
         self.is_longterm_memory.fill(false);
         self.creation_burst.fill(0);
         self.last_activation_burst.fill(0);
+        self.last_recall_burst.fill(0);
         self.activation_count.fill(0);
 
         self.pattern_hash_to_index.clear();
@@ -3531,5 +3708,217 @@ mod tests {
         let mut dropped = MemoryNeuronArray::new(64);
         dropped.restore_long_term_memory_neurons(&partial).unwrap();
         assert!(!dropped.is_active_memory_neuron(episode));
+    }
+}
+
+#[cfg(test)]
+mod forget_tests {
+    use super::*;
+
+    fn life(initial: u32, growth: f32, threshold: u32) -> MemoryNeuronLifecycleConfig {
+        MemoryNeuronLifecycleConfig {
+            initial_lifespan: initial,
+            lifespan_growth_rate: growth,
+            longterm_threshold: threshold,
+            ..MemoryNeuronLifecycleConfig::default()
+        }
+    }
+
+    fn make(
+        array: &mut MemoryNeuronArray,
+        hash: u64,
+        area: u32,
+        burst: u64,
+        cfg: &MemoryNeuronLifecycleConfig,
+    ) -> (usize, u32) {
+        let idx = array.create_memory_neuron(hash, area, burst, cfg).unwrap();
+        let id = array.get_neuron_id(idx).unwrap();
+        (idx, id)
+    }
+
+    fn retouch_activation(array: &mut MemoryNeuronArray, idx: usize, burst: u64) {
+        array.order_remove(idx);
+        array.last_activation_burst[idx] = burst;
+        array.order_insert(idx);
+    }
+
+    fn apply(signal: f32, window: u32) -> HashMap<u32, ForgetAreaApply> {
+        let mut map = HashMap::new();
+        map.insert(
+            1,
+            ForgetAreaApply {
+                signal,
+                window,
+                demoted: 0,
+            },
+        );
+        map
+    }
+
+    #[test]
+    fn full_strength_clears_unmatched_short_term_and_half_scales() {
+        let mut array = MemoryNeuronArray::new(32);
+        let cfg = life(20, 1.0, 1000);
+        let (a, _) = make(&mut array, 1, 1, 1, &cfg);
+        let (b, _) = make(&mut array, 2, 1, 1, &cfg);
+        array.order_remove(b);
+        array.lifespan_current[b] = 21;
+        array.order_insert(b);
+        let mut forget = apply(0.5, 4);
+        array.age_memory_neurons_with_forget(5, &HashSet::new(), &mut forget, &HashSet::new());
+        assert_eq!(array.lifespan_current[a], 10);
+        assert_eq!(array.lifespan_current[b], 10);
+        assert!(array.is_active[a] && array.is_active[b]);
+
+        let mut array = MemoryNeuronArray::new(8);
+        let (idx, id) = make(&mut array, 3, 1, 1, &life(8, 1.0, 1000));
+        let mut forget = apply(1.0, 4);
+        let died =
+            array.age_memory_neurons_with_forget(4, &HashSet::new(), &mut forget, &HashSet::new());
+        assert_eq!(died, vec![idx]);
+        assert!(!array.is_active_memory_neuron(id));
+        assert_eq!(forget.get(&1).unwrap().demoted, 0);
+    }
+
+    #[test]
+    fn frozen_area_ignores_forget_and_a_protected_slot_is_not_demoted() {
+        let mut array = MemoryNeuronArray::new(16);
+        let cfg = life(12, 1.0, 1000);
+        let (stm, _) = make(&mut array, 1, 1, 1, &cfg);
+        let (ltm, ltm_id) = make(&mut array, 2, 1, 1, &cfg);
+        array.promote_to_longterm_by_id(ltm_id).unwrap();
+        retouch_activation(&mut array, ltm, 1);
+        array.last_recall_burst[ltm] = 10;
+        let mut frozen = HashSet::new();
+        frozen.insert(1);
+        let before = array.lifespan_current[stm];
+        let mut forget = apply(1.0, 20);
+        array.age_memory_neurons_with_forget(12, &frozen, &mut forget, &HashSet::new());
+        assert_eq!(array.lifespan_current[stm], before);
+        assert!(array.is_longterm_memory[ltm]);
+        assert_eq!(forget.get(&1).unwrap().demoted, 0);
+
+        let mut array = MemoryNeuronArray::new(8);
+        let (idx, id) = make(&mut array, 4, 1, 1, &cfg);
+        array.promote_to_longterm_by_id(id).unwrap();
+        retouch_activation(&mut array, idx, 1);
+        array.last_recall_burst[idx] = 10;
+        let mut protected = HashSet::new();
+        protected.insert(id);
+        let mut forget = apply(1.0, 20);
+        array.age_memory_neurons_with_forget(12, &HashSet::new(), &mut forget, &protected);
+        assert!(array.is_longterm_memory[idx]);
+        assert_eq!(forget.get(&1).unwrap().demoted, 0);
+    }
+
+    #[test]
+    fn recall_inside_the_window_demotes_and_one_burst_older_does_not() {
+        let mut array = MemoryNeuronArray::new(8);
+        let cfg = life(20, 1.0, 1000);
+        let (inside, inside_id) = make(&mut array, 1, 1, 1, &cfg);
+        let (outside, outside_id) = make(&mut array, 2, 1, 1, &cfg);
+        array.promote_to_longterm_by_id(inside_id).unwrap();
+        array.promote_to_longterm_by_id(outside_id).unwrap();
+        retouch_activation(&mut array, inside, 1);
+        retouch_activation(&mut array, outside, 1);
+        let current = 100u64;
+        let window = 5u32;
+        array.last_recall_burst[inside] = current - u64::from(window);
+        array.last_recall_burst[outside] = current - u64::from(window) - 1;
+        let mut forget = apply(0.5, window);
+        array.age_memory_neurons_with_forget(
+            current,
+            &HashSet::new(),
+            &mut forget,
+            &HashSet::new(),
+        );
+        assert!(!array.is_longterm_memory[inside]);
+        assert_eq!(array.lifespan_current[inside], 10);
+        assert!(array.is_longterm_memory[outside]);
+        assert_eq!(forget.get(&1).unwrap().demoted, 1);
+        let exported = array.export_long_term_memory_neurons();
+        let ids: Vec<u32> = exported.iter().map(|d| d.neuron_id).collect();
+        assert!(!ids.contains(&inside_id));
+        assert!(ids.contains(&outside_id));
+    }
+
+    #[test]
+    fn full_strength_demotion_expires_on_the_next_age() {
+        let mut array = MemoryNeuronArray::new(8);
+        let (idx, id) = make(&mut array, 1, 1, 1, &life(20, 1.0, 1000));
+        array.promote_to_longterm_by_id(id).unwrap();
+        retouch_activation(&mut array, idx, 1);
+        array.last_recall_burst[idx] = 8;
+        let mut forget = apply(1.0, 10);
+        array.age_memory_neurons_with_forget(10, &HashSet::new(), &mut forget, &HashSet::new());
+        assert!(!array.is_longterm_memory[idx]);
+        assert_eq!(array.lifespan_current[idx], 1);
+        let died = array.age_memory_neurons(11);
+        assert_eq!(died, vec![idx]);
+        assert!(!array.is_active_memory_neuron(id));
+    }
+
+    #[test]
+    fn small_loss_then_reactivation_still_crosses_the_long_term_threshold() {
+        let mut array = MemoryNeuronArray::new(8);
+        let cfg = life(20, 20.0, 30);
+        let (idx, id) = make(&mut array, 1, 1, 1, &cfg);
+        let mut forget = apply(0.01, 4);
+        array.age_memory_neurons_with_forget(3, &HashSet::new(), &mut forget, &HashSet::new());
+        assert_eq!(array.lifespan_current[idx], 19);
+        assert!(array.reactivate_memory_neuron(idx, 4));
+        let converted = array.check_longterm_conversion(30);
+        assert_eq!(converted, vec![idx]);
+        assert!(array.is_longterm_memory[idx]);
+        assert!(array.is_active_memory_neuron(id));
+    }
+
+    #[test]
+    fn a_zero_signal_does_not_move_replayed_short_term_order_keys() {
+        let mut array = MemoryNeuronArray::new(8);
+        let cfg = life(10, 1.0, 1000);
+        let (played, _) = make(&mut array, 1, 1, 1, &cfg);
+        let (twin, _) = make(&mut array, 2, 1, 1, &cfg);
+        array.last_recall_burst[played] = 2;
+        let mut forget = apply(0.0, 8);
+        array.age_memory_neurons_with_forget(5, &HashSet::new(), &mut forget, &HashSet::new());
+        assert_eq!(array.lifespan_current[played], 9);
+        assert_eq!(array.lifespan_current[twin], 9);
+        assert_eq!(array.order_key[played], array.order_key[twin]);
+        assert_eq!(forget.get(&1).unwrap().demoted, 0);
+    }
+
+    #[test]
+    fn an_expired_member_deletes_its_long_term_episode() {
+        let mut array = MemoryNeuronArray::new(16);
+        let cfg = life(4, 1.0, 1000);
+        let members: Vec<u32> = (0..2)
+            .map(|h| make(&mut array, 10 + h, 1, 1, &cfg).1)
+            .collect();
+        let created = array.create_episode_neuron(&members, 1, 2, &cfg, &HashSet::new());
+        let EpisodeCreate::Created(episode_idx) = created else {
+            panic!("{created:?}");
+        };
+        let episode = array.get_neuron_id(episode_idx).unwrap();
+        // An episode becomes long-term only once every member is. Demote one member back to a
+        // one-burst short-term life, then let that member expire.
+        for id in &members {
+            array.promote_to_longterm_by_id(*id).unwrap();
+        }
+        array.promote_to_longterm_by_id(episode).unwrap();
+        let member_idx = array.find_neuron_index_by_global_id(members[0]).unwrap();
+        retouch_activation(&mut array, member_idx, 1);
+        array.last_recall_burst[member_idx] = 8;
+        let mut forget = apply(1.0, 10);
+        array.age_memory_neurons_with_forget(10, &HashSet::new(), &mut forget, &HashSet::new());
+        assert!(!array.is_longterm_memory[member_idx]);
+        assert_eq!(array.lifespan_current[member_idx], 1);
+        array.age_memory_neurons(11);
+        assert!(!array.is_active_memory_neuron(members[0]));
+        assert!(!array.is_active_memory_neuron(episode));
+        let removed = array.drain_removed_neurons();
+        assert!(removed.iter().any(|r| {
+            r.neuron_id == episode && r.reason == MemoryNeuronRemovalReason::MemberRemoved
+        }));
     }
 }

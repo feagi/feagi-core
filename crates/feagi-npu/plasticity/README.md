@@ -39,3 +39,12 @@ use feagi_plasticity::service::{PlasticityService, PlasticityConfig};
 
 Part of the [FEAGI](https://github.com/feagi/feagi-core) ecosystem.
 
+## memory.forget
+
+`memory.forget` is an area modulator on memory areas. While its summed signal is above 0,
+unused short-term memory loses lifespan in proportion to the signal, and long-term memory
+recalled inside the recency window is demoted to short-term. The ledger cost of that recall
+read is paid only while an area subscribes: associative recall stays the default fire kind
+otherwise, and `ensure_forget_recall_ledger` (burst engine, immediately before the burst is
+archived) is what gives each subscribed area a window of at least one frame. A missing window
+is logged, not skipped. The omitted recency window is the area `initial_lifespan` in bursts.

@@ -140,6 +140,8 @@ fn run_trace(name: &str, s: Settings) -> Trace {
             graded: false,
             full_scale_potential: 1.0,
             driver_cortical_idx: DRIVER_AREA,
+
+            recency_window_bursts: None,
         }]);
         let mut subs = AHashMap::new();
         subs.insert(AREA, vec!["no_new_memory".to_string()]);

@@ -1273,45 +1273,48 @@ pub async fn post_cortical_area(
     // Determine number of units and get topology. `resolved_sensory_unit` is carried into the
     // per-subunit loop below so IPU creation can apply the unit's template-defined neural
     // tunables (firing threshold / increment) instead of generic zeros.
-    let (num_units, unit_topology, resolved_sensory_unit) = if cortical_type_str == "IPU" {
-        // Find the matching sensory cortical unit
-        let unit = *SensoryCorticalUnit::list_all()
-            .iter()
-            .find(|u| {
-                let id_ref = u.get_cortical_id_unit_reference();
-                let key = format!("i{}", std::str::from_utf8(&id_ref).unwrap_or(""));
-                key == cortical_type_key
-            })
-            .ok_or_else(|| {
-                ApiError::invalid_input(format!("Unknown IPU type: {}", cortical_type_key))
-            })?;
+    let (num_units, unit_topology, resolved_sensory_unit, default_mp_driven_psp) =
+        if cortical_type_str == "IPU" {
+            // Find the matching sensory cortical unit
+            let unit = *SensoryCorticalUnit::list_all()
+                .iter()
+                .find(|u| {
+                    let id_ref = u.get_cortical_id_unit_reference();
+                    let key = format!("i{}", std::str::from_utf8(&id_ref).unwrap_or(""));
+                    key == cortical_type_key
+                })
+                .ok_or_else(|| {
+                    ApiError::invalid_input(format!("Unknown IPU type: {}", cortical_type_key))
+                })?;
 
-        (
-            unit.get_number_cortical_areas(),
-            unit.get_unit_default_topology(),
-            Some(unit),
-        )
-    } else if cortical_type_str == "OPU" {
-        // Find the matching motor cortical unit
-        let unit = MotorCorticalUnit::list_all()
-            .iter()
-            .find(|u| {
-                let id_ref = u.get_cortical_id_unit_reference();
-                let key = format!("o{}", std::str::from_utf8(&id_ref).unwrap_or(""));
-                key == cortical_type_key
-            })
-            .ok_or_else(|| {
-                ApiError::invalid_input(format!("Unknown OPU type: {}", cortical_type_key))
-            })?;
+            (
+                unit.get_number_cortical_areas(),
+                unit.get_unit_default_topology(),
+                Some(unit),
+                unit.get_default_mp_driven_psp(),
+            )
+        } else if cortical_type_str == "OPU" {
+            // Find the matching motor cortical unit
+            let unit = MotorCorticalUnit::list_all()
+                .iter()
+                .find(|u| {
+                    let id_ref = u.get_cortical_id_unit_reference();
+                    let key = format!("o{}", std::str::from_utf8(&id_ref).unwrap_or(""));
+                    key == cortical_type_key
+                })
+                .ok_or_else(|| {
+                    ApiError::invalid_input(format!("Unknown OPU type: {}", cortical_type_key))
+                })?;
 
-        (
-            unit.get_number_cortical_areas(),
-            unit.get_unit_default_topology(),
-            None,
-        )
-    } else {
-        return Err(ApiError::invalid_input("cortical_type must be IPU or OPU"));
-    };
+            (
+                unit.get_number_cortical_areas(),
+                unit.get_unit_default_topology(),
+                None,
+                unit.get_default_mp_driven_psp(),
+            )
+        } else {
+            return Err(ApiError::invalid_input("cortical_type must be IPU or OPU"));
+        };
 
     tracing::info!(
         "Creating {} units for cortical type: {}",
@@ -1460,6 +1463,12 @@ pub async fn post_cortical_area(
                 serde_json::json!(sensory_unit.get_default_sensory_hold_last_frame()),
             );
         }
+        // Creation default only. The area property is editable and is what the
+        // genome saves; this insert does not run for an area that already exists.
+        properties.insert(
+            "mp_driven_psp".to_string(),
+            serde_json::json!(default_mp_driven_psp),
+        );
 
         let area_name = request
             .get("cortical_name")
@@ -2792,6 +2801,8 @@ async fn ensure_answer_modulator(
         graded: false,
         full_scale_potential: None,
         driver_cortical_id: Some(area_id.to_string()),
+
+        recency_window_bursts: None,
     };
     let mut id = name.clone();
     let mut attempt = 1;
@@ -5082,7 +5093,8 @@ mod classifier_area_id_tests {
 /// out of it do not learn, and its memory neurons keep their snapshot (no creation, ageing,
 /// eviction or conversion). Brain-instance runtime state, saved with the connectome and never
 /// in the genome. A `memory.freeze` modulator has the same effect while it is active. A `memory.capture`
-/// modulator only marks the area as recording; it does not freeze learning.
+/// modulator only marks the area as recording; it does not freeze learning. A `memory.forget`
+/// modulator fades unused short-term memory and demotes recently recalled long-term memory.
 ///
 /// Body: `{"cortical_area": <base64>, "frozen": <bool>}`.
 /// Response: `{"cortical_area", "frozen"}`; 400 when the area is unknown or not a memory area.

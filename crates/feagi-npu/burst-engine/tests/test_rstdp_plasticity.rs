@@ -104,6 +104,8 @@ fn create_rstdp_network() -> RstdpTestNetwork {
             graded: false,
             full_scale_potential: 1.0,
             driver_cortical_idx: 12,
+
+            recency_window_bursts: None,
         },
         ModulatorBinding {
             instance_id: "pain".to_string(),
@@ -112,6 +114,8 @@ fn create_rstdp_network() -> RstdpTestNetwork {
             graded: false,
             full_scale_potential: 1.0,
             driver_cortical_idx: 13,
+
+            recency_window_bursts: None,
         },
     ]);
     let group = npu.allocate_modulation_group(&["pleasure".to_string(), "pain".to_string()]);
@@ -1117,6 +1121,8 @@ fn add_learning_stop(
         graded: false,
         full_scale_potential: 1.0,
         driver_cortical_idx: 14,
+
+        recency_window_bursts: None,
     }];
     let mut ids = vec!["stop".to_string()];
     if with_reward {
@@ -1127,6 +1133,8 @@ fn add_learning_stop(
             graded: false,
             full_scale_potential: 1.0,
             driver_cortical_idx: 12,
+
+            recency_window_bursts: None,
         });
         ids.push("pleasure".to_string());
     }

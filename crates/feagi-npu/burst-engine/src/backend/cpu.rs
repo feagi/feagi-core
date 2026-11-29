@@ -123,6 +123,7 @@ impl<T: NeuralValue, N: NeuronStorage<Value = T>, S: SynapseStorage> ComputeBack
             None,
             neuron_storage,
             burst_count,
+            false,
         )?;
 
         // Extract neuron IDs from fire queue

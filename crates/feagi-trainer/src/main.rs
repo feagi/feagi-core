@@ -52,7 +52,8 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
         },
         DatasetAdapterConfig::ImageFolder(_)
         | DatasetAdapterConfig::ImageClassification(_)
-        | DatasetAdapterConfig::TimeSeries(_) => DatasetSource {
+        | DatasetAdapterConfig::TimeSeries(_)
+        | DatasetAdapterConfig::Hillenbrand(_) => DatasetSource {
             uri: config.dataset.path.clone(),
             bytes: Vec::new(),
         },

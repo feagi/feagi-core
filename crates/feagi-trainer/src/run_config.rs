@@ -16,9 +16,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::adapters::{
-    ImageFolderClassificationAdapter, ImageFolderClassificationConfig,
-    ImageFolderSegmentationAdapter, ImageFolderSegmentationConfig, TabularCsvAdapter,
-    TabularCsvConfig, TimeSeriesPackageAdapter, TimeSeriesPackageConfig,
+    HillenbrandVowelsAdapter, HillenbrandVowelsConfig, ImageFolderClassificationAdapter,
+    ImageFolderClassificationConfig, ImageFolderSegmentationAdapter, ImageFolderSegmentationConfig,
+    TabularCsvAdapter, TabularCsvConfig, TimeSeriesPackageAdapter, TimeSeriesPackageConfig,
 };
 use crate::binding::profile::{DecoderBindingProfile, EncoderBindingProfile};
 use crate::contracts::{
@@ -61,6 +61,8 @@ pub enum DatasetAdapterConfig {
     ImageClassification(ImageFolderClassificationConfig),
     /// Annotated analog time series (`source_kind` discriminates this variant).
     TimeSeries(TimeSeriesPackageConfig),
+    /// Hillenbrand vowel tokens (`speaker_groups` discriminates this variant).
+    Hillenbrand(HillenbrandVowelsConfig),
 }
 
 /// Where the dataset bytes come from and how the adapter parses them.
@@ -115,6 +117,10 @@ pub struct RunConfig {
     pub segmentation_iou_threshold: Option<f64>,
     /// Locally-unknowable scorecard provenance fields.
     pub scorecard: ScorecardInput,
+    /// Audio-imitation phase, reward, and spectral score. Required for the Hillenbrand
+    /// adapter and rejected for every other adapter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_imitation: Option<crate::audio_imitation_session::AudioImitationSession>,
 }
 
 impl RunConfig {
@@ -158,6 +164,13 @@ impl RunConfig {
         };
 
         self.sampler_order_check()?;
+        if self.audio_imitation.is_some()
+            && spec.adapter.id.0 != HillenbrandVowelsAdapter::PLUGIN_ID
+        {
+            return Err(TrainerError::Config(
+                "audio_imitation is only valid when the adapter is hillenbrand_vowels".to_string(),
+            ));
+        }
 
         match spec.adapter.id.0.as_str() {
             TabularCsvAdapter::PLUGIN_ID => {
@@ -352,6 +365,64 @@ impl RunConfig {
                     }
                 }
             }
+            HillenbrandVowelsAdapter::PLUGIN_ID => {
+                let DatasetAdapterConfig::Hillenbrand(vowels) = &self.dataset.adapter else {
+                    return Err(TrainerError::Config(
+                        "hillenbrand_vowels requires a Hillenbrand dataset adapter".to_string(),
+                    ));
+                };
+                vowels.validate().map_err(TrainerError::Config)?;
+                let task = self.audio_imitation.as_ref().ok_or_else(|| {
+                    TrainerError::Config(
+                        "hillenbrand_vowels requires audio_imitation (schedule, reward, score, body_source_id)"
+                            .to_string(),
+                    )
+                })?;
+                task.reward.validate()?;
+                if task.body_source_id.trim().is_empty() {
+                    return Err(TrainerError::Config(
+                        "audio_imitation.body_source_id must be non-empty".to_string(),
+                    ));
+                }
+                for (label, seconds) in [
+                    ("target_s", task.schedule.target_s),
+                    ("gap_s", task.schedule.gap_s),
+                    ("attempt_s", task.schedule.attempt_s),
+                    ("rest_s", task.schedule.rest_s),
+                ] {
+                    if !seconds.is_finite() || seconds <= 0.0 {
+                        return Err(TrainerError::Config(format!(
+                            "audio_imitation.schedule.{label} must be a finite value > 0"
+                        )));
+                    }
+                }
+                check(
+                    "metric pack",
+                    &spec.metric_pack.id.0,
+                    crate::audio_imitation_session::AUDIO_IMITATION_METRIC_PACK_ID,
+                )?;
+                check(
+                    "reward policy",
+                    &spec.reward_policy.plugin.id.0,
+                    SUPPORTED_NONE_REWARD_ID,
+                )?;
+                self.reject_trainer_reward()?;
+                check(
+                    "encoder coder",
+                    &spec.binding.encoder.coder_id,
+                    SUPPORTED_MISC_STREAM_ENCODER_CODER_ID,
+                )?;
+                check(
+                    "decoder coder",
+                    &spec.binding.decoder.coder_id,
+                    SUPPORTED_MISC_CLASS_DECODER_CODER_ID,
+                )?;
+                if self.segmentation_iou_threshold.is_some() {
+                    return Err(TrainerError::Config(
+                        "audio imitation must not set segmentation_iou_threshold".to_string(),
+                    ));
+                }
+            }
             other => {
                 return Err(TrainerError::Config(format!(
                     "unsupported adapter '{other}'"
@@ -438,6 +509,14 @@ impl RunConfig {
             DatasetAdapterConfig::TimeSeries(config) => {
                 progress("Loading time-series records", None, None);
                 let adapter = TimeSeriesPackageAdapter::new(config.clone());
+                let (manifest, samples) =
+                    Self::plan_with_adapter(&adapter, source, &self.run_spec.split_id)?;
+                progress("Ordering samples", None, None);
+                Ok((manifest, self.order_memory_samples(samples)))
+            }
+            DatasetAdapterConfig::Hillenbrand(config) => {
+                progress("Loading vowel tokens", None, None);
+                let adapter = HillenbrandVowelsAdapter::new(config.clone());
                 let (manifest, samples) =
                     Self::plan_with_adapter(&adapter, source, &self.run_spec.split_id)?;
                 progress("Ordering samples", None, None);
@@ -531,6 +610,7 @@ impl RunConfig {
             DatasetAdapterConfig::ImageFolder(config) => {
                 (config.max_samples, config.sample_draw_seed)
             }
+            DatasetAdapterConfig::Hillenbrand(_) => (None, None),
         };
         max_samples.and(seed)
     }
@@ -1045,6 +1125,7 @@ mod tests {
                 backend_descriptor: "stub-cpu".to_string(),
                 feagi_core_version: "0.0.12".to_string(),
             },
+            audio_imitation: None,
         }
     }
 

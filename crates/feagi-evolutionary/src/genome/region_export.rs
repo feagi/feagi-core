@@ -1014,6 +1014,8 @@ mod tests {
                 graded: false,
                 full_scale_potential: None,
                 driver_cortical_id: answer_id,
+
+                recency_window_bursts: None,
             },
         );
 

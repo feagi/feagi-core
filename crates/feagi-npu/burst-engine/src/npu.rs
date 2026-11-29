@@ -33,8 +33,8 @@
 use crate::chain_latency_trace::{emit_area_cortical_fire_detail, emit_chain_latency_trace};
 use crate::fire_ledger::FireLedger;
 use crate::fire_structures::{
-    FireQueue, FiringNeuron, FIRE_KIND_CHAIN_RECALL, FIRE_KIND_EPISODIC_MEMORY,
-    FIRE_KIND_STDP_ELIGIBLE,
+    FireQueue, FiringNeuron, FIRE_KIND_ASSOCIATIVE_RECALL, FIRE_KIND_CHAIN_RECALL,
+    FIRE_KIND_EPISODIC_MEMORY, FIRE_KIND_STDP_ELIGIBLE,
 };
 use crate::fq_sampler::{FQSampler, SamplingMode};
 use crate::modulator_engine::ModulatorEngine;
@@ -2779,7 +2779,10 @@ impl<
             let mut cues: Vec<u32> = neurons
                 .iter()
                 .filter(|n| {
-                    n.fire_kind == FIRE_KIND_STDP_ELIGIBLE
+                    // Associative recall stays stdp_eligible until some area subscribes to
+                    // memory.forget. Both kinds are cues, so a tagged recall still starts a chain.
+                    (n.fire_kind == FIRE_KIND_STDP_ELIGIBLE
+                        || n.fire_kind == FIRE_KIND_ASSOCIATIVE_RECALL)
                         && n.neuron_id.0 >= MEMORY_NEURON_ID_START
                 })
                 .map(|n| n.neuron_id.0)
@@ -2973,8 +2976,9 @@ impl<
         let mut scheduled = 0usize;
         for (cortical_idx, neurons) in &fire_queue.neurons_by_area {
             // `replay_trigger = "recall_only"`: episodic pattern-match / encoding injections
-            // (FIRE_KIND_EPISODIC_MEMORY) do not replay. Associative recall and the legacy
-            // force-fire share FIRE_KIND_STDP_ELIGIBLE in the queue, so they cannot be told apart.
+            // (FIRE_KIND_EPISODIC_MEMORY) do not replay. Associative recall (stdp_eligible, or
+            // associative_recall when memory.forget is subscribed) and the legacy force-fire
+            // both replay.
             let recall_only = fire_structures
                 .memory_associative_lif_params
                 .get(cortical_idx)
@@ -3338,6 +3342,16 @@ impl<
                 memory_associative_lif_params,
                 ..
             } = &mut *fire_structures;
+            let tag_associative_recall = match self.modulator_engine.lock() {
+                Ok(engine) => engine.any_memory_forget_subscription(),
+                Err(err) => {
+                    tracing::error!(
+                        target: "feagi-npu",
+                        "memory.forget subscription gate unreadable ({err}); associative recall stays stdp_eligible"
+                    );
+                    false
+                }
+            };
             process_neural_dynamics(
                 fire_candidate_list,
                 Some(memory_candidate_cortical_idx),
@@ -3347,6 +3361,7 @@ impl<
                 Some(memory_associative_lif_params),
                 &mut *neuron_storage,
                 burst_count,
+                tag_associative_recall,
             )?
         };
         let pending_auth = std::mem::take(&mut fire_structures.pending_authoritative_fq);
@@ -3483,6 +3498,27 @@ impl<
         // Phase 3: Archival (ZERO-COPY archive to Fire Ledger)
         let phase3_start = std::time::Instant::now();
         let stdp_fire_queue = dynamics_result.fire_queue.clone_for_stdp_fire_ledger();
+        // ensure_forget_recall_ledger: each forget-subscribed area has a window of at least
+        // one frame before this burst is archived, so the plasticity pass can read it.
+        let forget_areas = match self.modulator_engine.lock() {
+            Ok(engine) => engine.memory_forget_subscribed_areas(),
+            Err(err) => {
+                tracing::error!(
+                    target: "feagi-npu",
+                    "ensure_forget_recall_ledger skipped: modulator engine lock failed ({err})"
+                );
+                Vec::new()
+            }
+        };
+        for err in crate::fire_ledger::ensure_forget_recall_ledger(
+            &mut fire_structures.fire_ledger,
+            &forget_areas,
+        ) {
+            tracing::error!(
+                target: "feagi-npu",
+                "ensure_forget_recall_ledger: {err}"
+            );
+        }
         fire_structures
             .fire_ledger
             .archive_burst(burst_count, &stdp_fire_queue)
@@ -5246,6 +5282,55 @@ impl<
             .lock()
             .map(|m| m.memory_freeze_active(cortical_idx))
             .unwrap_or(false)
+    }
+
+    /// Committed `memory.forget` signal for this area, if it subscribes.
+    pub fn memory_forget_commit(
+        &self,
+        cortical_idx: u32,
+    ) -> Option<crate::modulator_engine::MemoryForgetCommit> {
+        self.modulator_engine
+            .lock()
+            .ok()
+            .and_then(|m| m.memory_forget_commit(cortical_idx))
+    }
+
+    /// Neuron ids in `cortical_idx` whose fire on `timestep` is a chain recall or an
+    /// associative recall. `AreaNotTracked` means [`crate::fire_ledger::ensure_forget_recall_ledger`]
+    /// did not run before the archive the plasticity pass is reading.
+    pub fn forget_recall_ids(
+        &self,
+        cortical_idx: u32,
+        timestep: u64,
+    ) -> std::result::Result<Vec<u32>, crate::fire_ledger::ForgetRecallRead> {
+        use crate::fire_ledger::{FireLedgerError, ForgetRecallRead};
+        let structures = self
+            .fire_structures
+            .lock()
+            .map_err(|err| ForgetRecallRead::Unavailable(format!("fire structures lock: {err}")))?;
+        let frames = structures
+            .fire_ledger
+            .get_recent_frames_with_kinds(cortical_idx, 1)
+            .map_err(|err| match err {
+                FireLedgerError::AreaNotTracked { cortical_idx } => {
+                    ForgetRecallRead::AreaNotTracked { cortical_idx }
+                }
+                other => ForgetRecallRead::Unavailable(other.to_string()),
+            })?;
+        let Some(frame) = frames.iter().find(|frame| frame.timestep == timestep) else {
+            return Err(ForgetRecallRead::Unavailable(format!(
+                "fire ledger has no frame for burst {timestep} in area {cortical_idx}"
+            )));
+        };
+        let mut ids = Vec::new();
+        for (kind, bitmap) in &frame.kinds {
+            if *kind == FIRE_KIND_CHAIN_RECALL || *kind == FIRE_KIND_ASSOCIATIVE_RECALL {
+                ids.extend(bitmap.iter());
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        Ok(ids)
     }
 
     /// Advance the recording state of every capture-subscribed memory area to `burst`.
@@ -7398,6 +7483,11 @@ impl<
 
     /// Record memory-neuron endpoints of a synapse that just committed reward-gated LTP.
     /// Ids below `MEMORY_NEURON_ID_START` (dense placeholder neurons) are ignored.
+    /// Mark one memory neuron the way a positive reward-gated LTP commit does.
+    pub fn mark_reward_consolidated_memory_neuron(&self, neuron_id: u32) {
+        self.note_reward_consolidated(neuron_id, neuron_id);
+    }
+
     fn note_reward_consolidated(&self, src_neuron: u32, dst_neuron: u32) {
         let mut set = self.reward_consolidated_memory_neurons.lock().unwrap();
         for id in [src_neuron, dst_neuron] {

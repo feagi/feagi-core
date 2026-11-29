@@ -133,6 +133,8 @@ fn run_trace(name: &str, s: Settings) -> Trace {
             graded: m.graded,
             full_scale_potential: m.full_scale_potential,
             driver_cortical_idx: i as u32 + 1,
+
+            recency_window_bursts: None,
         })
         .collect();
     let ids: Vec<String> = bindings.iter().map(|b| b.instance_id.clone()).collect();

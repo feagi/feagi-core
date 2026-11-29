@@ -610,6 +610,8 @@ fn modulated_npu<T: NeuralValue>(
         graded: false,
         full_scale_potential: 1.0,
         driver_cortical_idx: DRIVER_AREA,
+
+        recency_window_bursts: None,
     }]);
     let mut subs = ahash::AHashMap::new();
     subs.insert(AREA, vec!["m".to_string()]);

@@ -5686,6 +5686,7 @@ impl ConnectomeManager {
                 graded: instance.graded,
                 full_scale_potential,
                 driver_cortical_idx,
+                recency_window_bursts: instance.recency_window_bursts,
             });
         }
         let mut area_subscriptions = ahash::AHashMap::new();
@@ -17235,6 +17236,8 @@ pub(crate) mod tests {
             graded: false,
             full_scale_potential: 1.0,
             driver_cortical_idx: idx,
+
+            recency_window_bursts: None,
         };
         npu.lock().unwrap().set_modulator_bindings(vec![
             binding("pleasure", ModulatorKind::Reward, 20),

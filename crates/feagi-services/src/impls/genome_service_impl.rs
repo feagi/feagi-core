@@ -1395,7 +1395,7 @@ impl GenomeService for GenomeServiceImpl {
                     Some(kind) if !kind.is_area_level() => {
                         return Err(ServiceError::InvalidInput(format!(
                             "modulator '{id}' ({}) on area {cortical_id} is synaptic; areas \
-                             subscribe to `neuro.*`, `memory.formation`, `memory.freeze` and `memory.capture` modulators only. Put it \
+                             subscribe to `neuro.*`, `memory.formation`, `memory.freeze`, `memory.capture` and `memory.forget` modulators only. Put it \
                              on a mapping rule instead.",
                             kind.as_str()
                         )));
@@ -1403,7 +1403,8 @@ impl GenomeService for GenomeServiceImpl {
                     Some(
                         feagi_structures::genomic::ModulatorKind::MemoryFormation
                         | feagi_structures::genomic::ModulatorKind::MemoryFreeze
-                        | feagi_structures::genomic::ModulatorKind::MemoryCapture,
+                        | feagi_structures::genomic::ModulatorKind::MemoryCapture
+                        | feagi_structures::genomic::ModulatorKind::MemoryForget,
                     ) if !area_is_memory(genome.as_ref(), &cortical_id_typed_for_lock) => {
                         return Err(ServiceError::InvalidInput(format!(
                             "modulator '{id}' ({}) cannot subscribe area \
@@ -6139,6 +6140,107 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn genome_load_and_connectome_reset_clear_stimulus_schedules() {
+        use super::GenomeServiceImpl;
+        use crate::traits::GenomeService;
+        use crate::types::LoadGenomeParams;
+        use feagi_brain_development::ConnectomeManager;
+        use feagi_npu_burst_engine::backend::CPUBackend;
+        use feagi_npu_burst_engine::stimulus_schedule::{
+            NewStimulusSchedule, ScheduledStimulus, StimulusScheduleLimits,
+        };
+        use feagi_npu_burst_engine::{
+            BurstLoopRunner, DynamicNPU, MotorPublisher, RawFireQueueSnapshot, RustNPU,
+            TracingMutex, VisualizationPublisher,
+        };
+        use feagi_npu_runtime::StdRuntime;
+        use parking_lot::RwLock;
+        use std::sync::Arc;
+
+        struct NoViz;
+        impl VisualizationPublisher for NoViz {
+            fn publish_raw_fire_queue_for_agent(
+                &self,
+                _agent_id: &str,
+                _fire_data: RawFireQueueSnapshot,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        struct NoMotor;
+        impl MotorPublisher for NoMotor {
+            fn publish_motor(&self, _agent_id: &str, _data: &[u8]) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        fn test_npu(name: &'static str) -> Arc<TracingMutex<DynamicNPU>> {
+            let npu = RustNPU::new(StdRuntime, CPUBackend::new(), 100_000, 1_000_000, 10)
+                .expect("npu construct");
+            Arc::new(TracingMutex::new(DynamicNPU::F32(npu), name))
+        }
+
+        let _state_guard = crate::impls::GENOME_STATE_TEST_LOCK.lock().await;
+        {
+            let singleton = ConnectomeManager::instance();
+            let mut singleton = singleton.write();
+            if singleton.get_npu().is_none() {
+                singleton.set_npu(test_npu("stimulus-clear-test-singleton-npu"));
+            }
+        }
+        let npu = test_npu("stimulus-clear-test-npu");
+        let manager = Arc::new(RwLock::new(ConnectomeManager::new_for_testing_with_npu(
+            Arc::clone(&npu),
+        )));
+        let runner = Arc::new(RwLock::new(BurstLoopRunner::new::<NoViz, NoMotor>(
+            npu, None, None, 10.0,
+        )));
+        let mut service = GenomeServiceImpl::new(manager);
+        service.set_burst_runner(Arc::clone(&runner));
+        let store = runner.read().stimulus_schedules();
+
+        let area =
+            feagi_structures::genomic::cortical_area::CorticalID::try_from_bytes(b"cstm0c1r")
+                .unwrap();
+        let add_schedule = || {
+            store
+                .add_schedule(
+                    NewStimulusSchedule {
+                        entries: vec![ScheduledStimulus {
+                            burst: 1_000,
+                            areas: vec![(area, vec![(0, 0, 0, 1.0)])],
+                        }],
+                        repeat_period: Some(1),
+                        repeat_end: None,
+                        label: Some("held".to_string()),
+                    },
+                    &StimulusScheduleLimits {
+                        max_schedules: 4,
+                        max_voxels_per_schedule: 4,
+                    },
+                )
+                .unwrap();
+        };
+
+        add_schedule();
+        assert_eq!(store.list().len(), 1);
+        let genome = feagi_evolutionary::templates::create_genome_with_core_areas(
+            "stimulus-clear-test".to_string(),
+            "stimulus-clear-test".to_string(),
+        );
+        let json_str = feagi_evolutionary::save_genome_to_json(&genome).expect("genome json");
+        service
+            .load_genome(LoadGenomeParams { json_str })
+            .await
+            .expect("load genome");
+        assert!(store.list().is_empty(), "genome load clears schedules");
+
+        add_schedule();
+        assert_eq!(store.list().len(), 1);
+        service.reset_connectome().await.expect("reset connectome");
+        assert!(store.list().is_empty(), "connectome reset clears schedules");
+    }
+
     #[test]
     fn precision_import_warning_reason_flags_unknown_and_mismatch() {
         assert_eq!(
@@ -7020,6 +7122,8 @@ mod tests {
                 graded: false,
                 full_scale_potential: None,
                 driver_cortical_id: driver_id,
+
+                recency_window_bursts: None,
             },
         );
         let genome = feagi_evolutionary::RuntimeGenome {
@@ -7337,6 +7441,8 @@ mod tests {
             graded: false,
             full_scale_potential: None,
             driver_cortical_id,
+
+            recency_window_bursts: None,
         };
         let mut modulators = feagi_evolutionary::ModulatorRegistry::new();
         modulators.insert(
@@ -7508,6 +7614,8 @@ mod tests {
             graded: false,
             full_scale_potential: None,
             driver_cortical_id: Some(area_id.as_base_64()),
+
+            recency_window_bursts: None,
         };
         let err = svc
             .create_modulator("slow".to_string(), write(3))
@@ -7683,6 +7791,8 @@ mod tests {
                     full_scale_potential: None,
                     driver_cortical_id:
                         feagi_structures::genomic::cortical_area::CorticalID::modulator_driver(1),
+
+                    recency_window_bursts: None,
                 },
             );
         }
@@ -7727,6 +7837,8 @@ mod tests {
                     full_scale_potential: None,
                     driver_cortical_id:
                         feagi_structures::genomic::cortical_area::CorticalID::modulator_driver(1),
+
+                    recency_window_bursts: None,
                 },
             );
         }
@@ -7772,6 +7884,8 @@ mod tests {
                     full_scale_potential: None,
                     driver_cortical_id:
                         feagi_structures::genomic::cortical_area::CorticalID::modulator_driver(1),
+
+                    recency_window_bursts: None,
                 },
             );
         }
@@ -7789,6 +7903,52 @@ mod tests {
             ServiceError::InvalidInput(message) => {
                 assert!(message.contains("not a memory area"), "{message}");
                 assert!(message.contains("memory.capture"), "{message}");
+            }
+            other => panic!("expected InvalidInput, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn memory_forget_is_listed_and_rejected_on_non_memory_areas() {
+        use crate::traits::GenomeService;
+        use crate::types::ServiceError;
+
+        let (svc, _npu, area_id, _idx) = modulator_runtime_fixture();
+        let types = svc.list_modulator_types().await.unwrap();
+        assert!(types.contains(&"memory.forget".to_string()), "{types:?}");
+        {
+            let arc = svc.get_current_genome_arc();
+            let mut guard = arc.write();
+            let genome = guard.as_mut().unwrap();
+            genome.modulators.insert(
+                "fade".to_string(),
+                feagi_evolutionary::ModulatorInstance {
+                    kind: feagi_structures::genomic::ModulatorKind::MemoryForget,
+                    magnitude_percent: 40.0,
+                    effect_duration_bursts: 1,
+                    rest_bursts: 0,
+                    graded: false,
+                    full_scale_potential: None,
+                    driver_cortical_id:
+                        feagi_structures::genomic::cortical_area::CorticalID::modulator_driver(1),
+                    recency_window_bursts: Some(5),
+                },
+            );
+        }
+        let err = svc
+            .update_cortical_area(
+                &area_id.as_base_64(),
+                std::collections::HashMap::from([(
+                    "modulators".to_string(),
+                    serde_json::json!(["fade"]),
+                )]),
+            )
+            .await
+            .expect_err("a non-memory area must not subscribe to memory.forget");
+        match err {
+            ServiceError::InvalidInput(message) => {
+                assert!(message.contains("not a memory area"), "{message}");
+                assert!(message.contains("memory.forget"), "{message}");
             }
             other => panic!("expected InvalidInput, got {other:?}"),
         }

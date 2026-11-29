@@ -737,6 +737,8 @@ impl Rig {
             graded: false,
             full_scale_potential: 0.0,
             driver_cortical_idx: driver_idx,
+
+            recency_window_bursts: None,
         }]);
         let mut subs = AHashMap::new();
         subs.insert(self.mem_idx, vec![id.to_string()]);
@@ -1036,6 +1038,8 @@ fn rig_assoc_rstdp() -> Value {
             graded: false,
             full_scale_potential: 1.0,
             driver_cortical_idx: reward_idx,
+
+            recency_window_bursts: None,
         }]);
     }
     let mem_id = rig.mem_id;

@@ -350,6 +350,26 @@ pub fn resolve_sensory_hold_last_frame(
 }
 
 impl SensoryCorticalUnit {
+    /// Consecutive-fire limit written only when a visual input area is first created.
+    /// `None` means this unit has no override. `Some(0)` means unlimited.
+    /// A value already stored on an area, including a non-zero one, is left alone.
+    pub const fn get_default_consecutive_fire_count(&self) -> Option<u32> {
+        match self {
+            SensoryCorticalUnit::Vision
+            | SensoryCorticalUnit::SegmentedVision
+            | SensoryCorticalUnit::DepthMap
+            | SensoryCorticalUnit::ObjectSegmentationInput => Some(0),
+            _ => None,
+        }
+    }
+
+    /// Value written only when an input area is first created.
+    /// A later edit, including turning it off, is stored on the area and reloaded
+    /// from the genome. Re-registration of an existing area must not call this.
+    pub const fn get_default_mp_driven_psp(&self) -> bool {
+        true
+    }
+
     /// Display names of the areas of a unit whose areas have distinct roles, in
     /// sub-unit order. `None` for units that do not name their areas.
     pub const fn get_sub_unit_display_names(&self) -> Option<&'static [&'static str]> {

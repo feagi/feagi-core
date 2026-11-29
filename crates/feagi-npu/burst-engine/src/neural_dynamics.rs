@@ -313,6 +313,7 @@ pub fn process_neural_dynamics<T: NeuralValue>(
     memory_associative_lif_params: Option<&MemoryAssociativeLifParamsByArea>,
     neuron_array: &mut impl NeuronStorage<Value = T>,
     burst_count: u64,
+    tag_associative_recall: bool,
 ) -> Result<DynamicsResult> {
     let profile_enabled = tracing::enabled!(tracing::Level::DEBUG);
     let dynamics_start = profile_enabled.then(std::time::Instant::now);
@@ -354,6 +355,7 @@ pub fn process_neural_dynamics<T: NeuralValue>(
                     memory_associative_lif_params,
                     neuron_array,
                     burst_count,
+                    tag_associative_recall,
                 )
             } else {
                 // Sequential processing for small candidate counts (< 10k)
@@ -387,6 +389,7 @@ pub fn process_neural_dynamics<T: NeuralValue>(
                             memory_associative_psp,
                             sparse_memory_associative_lif,
                             memory_associative_lif_params,
+                            tag_associative_recall,
                         ) {
                             results.push(n);
                             memory_fired += 1;
@@ -496,6 +499,7 @@ fn process_candidates_with_simd_batching<T: NeuralValue>(
     memory_associative_lif_params: Option<&MemoryAssociativeLifParamsByArea>,
     neuron_array: &mut impl NeuronStorage<Value = T>,
     burst_count: u64,
+    tag_associative_recall: bool,
 ) -> (Vec<FiringNeuron>, usize) {
     const MEMORY_NEURON_ID_START: u32 = 50_000_000;
     const SIMD_BATCH_SIZE: usize = 10_000; // Process in chunks for cache locality and SIMD efficiency
@@ -566,6 +570,7 @@ fn process_candidates_with_simd_batching<T: NeuralValue>(
             memory_associative_psp,
             sparse_memory_associative_lif,
             memory_associative_lif_params,
+            tag_associative_recall,
         ) {
             results.push(n);
             memory_fired += 1;
@@ -1155,6 +1160,7 @@ mod tests {
             None,
             &mut neurons,
             0,
+            false,
         )
         .unwrap();
 
@@ -1202,6 +1208,7 @@ mod tests {
             None,
             &mut neurons,
             0,
+            false,
         )
         .unwrap();
         assert_eq!(result0.neurons_fired, 1);
@@ -1216,6 +1223,7 @@ mod tests {
             None,
             &mut neurons,
             1,
+            false,
         )
         .unwrap();
         assert_eq!(result1.neurons_fired, 1);
@@ -1257,6 +1265,7 @@ mod tests {
             None,
             &mut neurons,
             0,
+            false,
         )
         .unwrap();
 
@@ -1302,6 +1311,7 @@ mod tests {
             None,
             &mut neurons,
             0,
+            false,
         )
         .unwrap();
         assert_eq!(result.neurons_fired, 0);
@@ -1345,6 +1355,7 @@ mod tests {
             None,
             &mut neurons,
             0,
+            false,
         )
         .unwrap();
         assert_eq!(result.neurons_fired, 0);
@@ -1390,6 +1401,7 @@ mod tests {
             None,
             &mut neurons,
             0,
+            false,
         )
         .unwrap();
 
@@ -1441,6 +1453,7 @@ mod tests {
             None,
             &mut neurons,
             0,
+            false,
         )
         .unwrap();
         assert_eq!(result.neurons_processed, 0);
@@ -1488,6 +1501,7 @@ mod tests {
             None,
             &mut neurons,
             1,
+            false,
         )
         .unwrap();
 
@@ -1540,6 +1554,7 @@ mod tests {
             None,
             &mut neurons,
             0,
+            false,
         )
         .unwrap();
 
@@ -1583,6 +1598,7 @@ mod tests {
             None,
             &mut neurons,
             0,
+            false,
         )
         .unwrap();
 
@@ -1619,6 +1635,7 @@ mod tests {
             None,
             &mut neurons,
             7,
+            false,
         )
         .unwrap();
 
@@ -1655,6 +1672,7 @@ mod tests {
             None,
             &mut neurons,
             1,
+            false,
         )
         .unwrap();
         assert_eq!(result.fire_queue.total_neurons(), 1);
@@ -1695,6 +1713,7 @@ mod tests {
             Some(&lif_params),
             &mut neurons,
             0,
+            false,
         )
         .unwrap();
 
@@ -1736,6 +1755,7 @@ mod tests {
                 Some(&lif_params),
                 &mut neurons,
                 burst,
+                false,
             )
             .unwrap();
             fired_per_burst.push(result.neurons_fired);
@@ -1777,6 +1797,7 @@ mod tests {
             Some(&lif_params),
             &mut neurons,
             0,
+            false,
         )
         .unwrap();
 
@@ -1820,6 +1841,7 @@ mod tests {
             Some(&lif_params),
             &mut neurons,
             0,
+            false,
         )
         .unwrap();
 
@@ -1859,9 +1881,19 @@ mod tests {
         let mut sparse = empty_assoc_sparse();
         let mut fcl = FireCandidateList::new();
         fcl.add_candidate(NeuronId(0), input);
-        process_neural_dynamics(&fcl, None, None, None, &mut sparse, None, neurons, burst)
-            .unwrap()
-            .neurons_fired
+        process_neural_dynamics(
+            &fcl,
+            None,
+            None,
+            None,
+            &mut sparse,
+            None,
+            neurons,
+            burst,
+            false,
+        )
+        .unwrap()
+        .neurons_fired
             == 1
     }
 
@@ -1989,8 +2021,18 @@ mod tests {
             for id in 0..n {
                 fcl.add_candidate(NeuronId(id as u32), input);
             }
-            process_neural_dynamics(&fcl, None, None, None, &mut sparse, None, &mut batch, t)
-                .unwrap();
+            process_neural_dynamics(
+                &fcl,
+                None,
+                None,
+                None,
+                &mut sparse,
+                None,
+                &mut batch,
+                t,
+                false,
+            )
+            .unwrap();
             lif_burst(&mut scalar, t, input);
             let b = (batch.membrane_potentials[7] + batch.membrane_fractions[7]) as f64;
             assert!(

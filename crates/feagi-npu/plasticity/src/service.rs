@@ -29,8 +29,8 @@ use crate::episodic_scan::{
 };
 use crate::log_rate_limiter::{BurstLogRateLimiter, TimeLogRateLimiter};
 use crate::memory_neuron_array::{
-    ChangeEntry, EpisodeCreate, LifespanBoost, MemoryChangeRecord, MemoryNeuronArray,
-    MemoryNeuronDetail, MemoryNeuronLifecycleConfig, MemoryNeuronRemovalReason,
+    ChangeEntry, EpisodeCreate, ForgetAreaApply, LifespanBoost, MemoryChangeRecord,
+    MemoryNeuronArray, MemoryNeuronDetail, MemoryNeuronLifecycleConfig, MemoryNeuronRemovalReason,
     RemovedMemoryNeuron, SuccessorStrength,
 };
 use crate::memory_stats_cache::{self, MemoryPoolCounters, MemoryPoolSnapshot, MemoryStatsCache};
@@ -364,7 +364,7 @@ impl MemoryCorticalAreaRuntimeInfo {
 }
 
 /// Plasticity service statistics
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PlasticityStats {
     pub memory_patterns_detected: usize,
     pub memory_neurons_created: usize,
@@ -373,6 +373,9 @@ pub struct PlasticityStats {
     pub memory_neurons_converted_ltm: usize,
     /// Subset of `memory_neurons_converted_ltm` promoted by reward consolidation.
     pub memory_neurons_reward_consolidated: usize,
+    /// Long-term neurons demoted to short-term by `memory.forget` this process.
+    #[serde(default)]
+    pub memory_neurons_demoted: usize,
     pub plasticity_commands_enqueued: usize,
     pub plasticity_commands_dropped: usize,
 }
@@ -424,6 +427,21 @@ pub struct PlasticityService {
 
 /// Single entry point for "this memory area is a full snapshot right now". The NPU decides:
 /// an active `memory.freeze` modulator or the brain's learning-frozen area switch.
+/// Recency window for one committed `memory.forget`.
+///
+/// An omitted window is the area `initial_lifespan` (already in bursts). `sim_timestep` is not
+/// read. Firing instances combine by the max window.
+pub fn forget_recency_window(
+    commit: &feagi_npu_burst_engine::modulator_engine::MemoryForgetCommit,
+    initial_lifespan: u32,
+) -> u32 {
+    match (commit.explicit_window, commit.uses_initial_lifespan) {
+        (Some(window), true) => window.max(initial_lifespan),
+        (Some(window), false) => window,
+        (None, _) => initial_lifespan,
+    }
+}
+
 pub fn is_memory_area_learning_frozen(
     npu: &feagi_npu_burst_engine::DynamicNPU,
     cortical_idx: u32,
@@ -698,6 +716,10 @@ impl PlasticityService {
             Self::promote_reward_consolidated(&mut array, &reward_consolidated_ids, &frozen_areas);
         let reward_consolidated_count = reward_consolidated.len();
         converted_neurons.extend(reward_consolidated);
+        let protected_promoted: HashSet<u32> = converted_neurons
+            .iter()
+            .filter_map(|&idx| array.get_neuron_id(idx))
+            .collect();
         if !converted_neurons.is_empty() {
             let mut s = stats.lock().unwrap();
             s.memory_neurons_converted_ltm += converted_neurons.len();
@@ -1406,11 +1428,84 @@ impl PlasticityService {
 
         // Step 3: Age short-term neurons. Runs after every create and reactivate so a
         // neuron matched this burst is not aged out before it can be matched.
-        let died_neurons = array.age_memory_neurons_except(current_timestep, &frozen_areas);
-        if !died_neurons.is_empty() {
+        // `memory.forget` is committed at burst end and read here. No subscription keeps the
+        // original age path, so order keys stay as they are when forget is unused.
+        let mut forget_by_area: HashMap<u32, ForgetAreaApply> = HashMap::new();
+        {
+            let npu_lock = npu.lock().unwrap();
+            let lifecycle = memory_lifecycle_configs.lock().unwrap();
+            for &area in memory_areas_snapshot.keys() {
+                let Some(commit) = npu_lock.memory_forget_commit(area) else {
+                    continue;
+                };
+                let initial = lifecycle
+                    .get(&area)
+                    .map(|cfg| cfg.initial_lifespan)
+                    .unwrap_or(config.memory_lifecycle_config.initial_lifespan);
+                forget_by_area.insert(
+                    area,
+                    ForgetAreaApply {
+                        signal: commit.signal,
+                        window: forget_recency_window(&commit, initial),
+                        demoted: 0,
+                    },
+                );
+            }
+            let subscribed: Vec<u32> = forget_by_area.keys().copied().collect();
+            for area in subscribed {
+                if frozen_areas.contains(&area) {
+                    continue;
+                }
+                match npu_lock.forget_recall_ids(area, current_timestep) {
+                    Ok(ids) => {
+                        for id in ids {
+                            array.stamp_last_recall_burst(id, current_timestep);
+                        }
+                    }
+                    Err(feagi_npu_burst_engine::ForgetRecallRead::AreaNotTracked {
+                        cortical_idx,
+                    }) => {
+                        tracing::error!(
+                            target: "plasticity",
+                            "memory.forget area {cortical_idx} is not on the fire ledger; ensure_forget_recall_ledger should have tracked it before burst {current_timestep} was archived. Recall on this pass was not stamped"
+                        );
+                    }
+                    Err(feagi_npu_burst_engine::ForgetRecallRead::Unavailable(message)) => {
+                        tracing::error!(
+                            target: "plasticity",
+                            "memory.forget recall read for area {area} on burst {current_timestep} failed: {message}"
+                        );
+                    }
+                }
+            }
+        }
+        let any_positive = forget_by_area.values().any(|apply| apply.signal > 0.0);
+        let died_neurons = if any_positive {
+            let mut protected = protected_promoted;
+            protected.extend(capture.lock().unwrap().open_piece_member_ids());
+            array.protect_fresh_episodes(current_timestep, &mut protected);
+            array.age_memory_neurons_with_forget(
+                current_timestep,
+                &frozen_areas,
+                &mut forget_by_area,
+                &protected,
+            )
+        } else {
+            array.age_memory_neurons_except(current_timestep, &frozen_areas)
+        };
+        if any_positive {
+            let mut recording = capture.lock().unwrap();
+            for (area, apply) in &forget_by_area {
+                if apply.demoted > 0 {
+                    recording.mark_dirty(*area);
+                }
+            }
+        }
+        let demoted: usize = forget_by_area.values().map(|apply| apply.demoted).sum();
+        if !died_neurons.is_empty() || demoted > 0 {
             let mut s = stats.lock().unwrap();
             s.memory_neurons_aged += died_neurons.len();
-            drop(s);
+            s.memory_neurons_demoted += demoted;
         }
 
         // Every neuron removed this burst (expired above, evicted during creation) leaves
@@ -3716,6 +3811,8 @@ mod tests {
                 graded: false,
                 full_scale_potential: 0.0,
                 driver_cortical_idx: pain_idx,
+
+                recency_window_bursts: None,
             },
             ModulatorBinding {
                 instance_id: "classifier_pleasure".to_string(),
@@ -3724,6 +3821,8 @@ mod tests {
                 graded: false,
                 full_scale_potential: 0.0,
                 driver_cortical_idx: pleasure_idx,
+
+                recency_window_bursts: None,
             },
         ]);
     }
@@ -5296,6 +5395,8 @@ mod tests {
                 graded: false,
                 full_scale_potential: 0.0,
                 driver_cortical_idx: DOWNSTREAM_IDX,
+
+                recency_window_bursts: None,
             }]);
             let mut subs = ahash::AHashMap::new();
             if subscribe {
@@ -5315,10 +5416,51 @@ mod tests {
                 graded: false,
                 full_scale_potential: 0.0,
                 driver_cortical_idx: DOWNSTREAM_IDX,
+
+                recency_window_bursts: None,
             }]);
             let mut subs = ahash::AHashMap::new();
             subs.insert(MEM_IDX, vec!["hold".to_string()]);
             guard.set_modulator_area_subscriptions(subs);
+        }
+
+        fn bind_forget(&self, magnitude: f32, window: Option<u32>) {
+            use feagi_npu_burst_engine::modulator_engine::ModulatorBinding;
+            let guard = self.npu.lock().unwrap();
+            guard.set_modulator_bindings(vec![ModulatorBinding {
+                instance_id: "fade".to_string(),
+                kind: feagi_structures::genomic::ModulatorKind::MemoryForget,
+                magnitude_percent: magnitude,
+                graded: false,
+                full_scale_potential: 0.0,
+                driver_cortical_idx: DOWNSTREAM_IDX,
+                recency_window_bursts: window,
+            }]);
+            let mut subs = ahash::AHashMap::new();
+            subs.insert(MEM_IDX, vec!["fade".to_string()]);
+            guard.set_modulator_area_subscriptions(subs);
+        }
+
+        fn after_burst(&self, burst: u64) {
+            let limiter = Arc::clone(&self.service.creation_failure_warn_limiter);
+            let pool = Arc::clone(&self.service.pool_counters);
+            PlasticityService::compute_plasticity(
+                burst,
+                &self.service.npu,
+                &self.service.memory_neuron_array,
+                &self.service.memory_areas,
+                &self.service.memory_lifecycle_configs,
+                &self.service.memory_area_names,
+                &self.service.pattern_detector,
+                &self.service.command_queue,
+                &self.service.stats,
+                &self.service.config,
+                &self.service.memory_stats_cache,
+                &self.service.mp_window_warn_limiter,
+                &limiter,
+                &pool,
+                &self.service.capture,
+            );
         }
 
         /// Everything a full snapshot must keep: per-neuron lifecycle fields plus counters.
@@ -6380,5 +6522,279 @@ mod tests {
             .expect("call site");
         let call = &production[call_site.saturating_sub(40)..call_site + 80];
         assert!(!call.contains("npu"), "call site passes an NPU handle");
+    }
+
+    #[test]
+    fn a_recall_fire_on_burst_t_is_stamped_on_that_same_pass() {
+        use feagi_npu_burst_engine::{FIRE_KIND_ASSOCIATIVE_RECALL, FIRE_KIND_CHAIN_RECALL};
+        let rig = eviction_rig(cfg(0, LtmEviction::Lru, 20));
+        rig.burst(Some(0));
+        rig.burst(Some(1));
+        let mut ids = rig.active_ids();
+        ids.sort_unstable();
+        assert_eq!(ids.len(), 2);
+        rig.bind_forget(50.0, Some(6));
+        let burst = {
+            let mut guard = rig.npu.lock().unwrap();
+            guard.inject_memory_neuron_to_fcl_with_kind(
+                ids[0],
+                MEM_IDX,
+                1.5,
+                FIRE_KIND_CHAIN_RECALL,
+            );
+            guard.inject_memory_neuron_to_fcl_with_kind(
+                ids[1],
+                MEM_IDX,
+                1.5,
+                FIRE_KIND_ASSOCIATIVE_RECALL,
+            );
+            let burst = guard.process_burst().unwrap().burst;
+            drop(guard);
+            rig.after_burst(burst);
+            burst
+        };
+        let array = rig.service.memory_neuron_array.lock().unwrap();
+        assert_eq!(array.last_recall_burst_of(ids[0]), Some(burst));
+        assert_eq!(array.last_recall_burst_of(ids[1]), Some(burst));
+    }
+
+    #[test]
+    fn forget_window_uses_initial_lifespan_and_not_a_frequency() {
+        use feagi_npu_burst_engine::modulator_engine::MemoryForgetCommit;
+        let commit = MemoryForgetCommit {
+            signal: 1.0,
+            explicit_window: None,
+            uses_initial_lifespan: true,
+        };
+        assert_eq!(forget_recency_window(&commit, 7), 7);
+        let mixed = MemoryForgetCommit {
+            signal: 1.0,
+            explicit_window: Some(3),
+            uses_initial_lifespan: true,
+        };
+        assert_eq!(forget_recency_window(&mixed, 9), 9);
+        let explicit = MemoryForgetCommit {
+            signal: 1.0,
+            explicit_window: Some(4),
+            uses_initial_lifespan: false,
+        };
+        assert_eq!(forget_recency_window(&explicit, 9), 4);
+    }
+
+    #[test]
+    fn full_strength_erases_unmatched_stm_and_leaves_unrecalled_ltm() {
+        let rig = eviction_rig(cfg(0, LtmEviction::Lru, 8));
+        rig.burst(Some(0));
+        rig.burst(Some(1));
+        let ids = rig.active_ids();
+        {
+            let mut array = rig.service.memory_neuron_array.lock().unwrap();
+            array.promote_to_longterm_by_id(ids[1]).unwrap();
+        }
+        rig.bind_forget(100.0, Some(2));
+        rig.burst_driving(None, true);
+        let left = rig.active_ids();
+        assert_eq!(left, vec![ids[1]]);
+        let array = rig.service.memory_neuron_array.lock().unwrap();
+        assert!(
+            array
+                .get_memory_neuron_detail(ids[1])
+                .unwrap()
+                .is_longterm_memory
+        );
+        assert_eq!(rig.service.get_stats().memory_neurons_demoted, 0);
+    }
+
+    #[test]
+    fn an_idle_forget_driver_ages_by_one_only() {
+        let rig = eviction_rig(cfg(0, LtmEviction::Lru, 8));
+        rig.burst(Some(0));
+        let id = rig.active_ids()[0];
+        rig.bind_forget(100.0, Some(4));
+        rig.burst_driving(None, false);
+        let life = rig
+            .service
+            .memory_neuron_array
+            .lock()
+            .unwrap()
+            .get_memory_neuron_detail(id)
+            .unwrap()
+            .lifespan_current;
+        assert_eq!(life, 7);
+    }
+
+    #[test]
+    fn reward_promotion_is_spared_then_a_later_recall_demotes_it() {
+        let rig = eviction_rig(cfg(0, LtmEviction::Lru, 30));
+        rig.burst(Some(0));
+        let id = rig.active_ids()[0];
+        rig.bind_forget(100.0, Some(8));
+        {
+            let mut array = rig.service.memory_neuron_array.lock().unwrap();
+            array.stamp_last_recall_burst(id, 1);
+        }
+        rig.npu
+            .lock()
+            .unwrap()
+            .mark_reward_consolidated_memory_neuron(id);
+        let promoted = rig.burst_driving(None, true);
+        {
+            let array = rig.service.memory_neuron_array.lock().unwrap();
+            assert!(
+                array
+                    .get_memory_neuron_detail(id)
+                    .unwrap()
+                    .is_longterm_memory
+            );
+        }
+        {
+            let mut array = rig.service.memory_neuron_array.lock().unwrap();
+            array.stamp_last_recall_burst(id, promoted);
+        }
+        rig.burst_driving(None, true);
+        let detail = rig
+            .service
+            .memory_neuron_array
+            .lock()
+            .unwrap()
+            .get_memory_neuron_detail(id)
+            .unwrap();
+        assert!(!detail.is_longterm_memory);
+        assert_eq!(detail.lifespan_current, 1);
+        assert_eq!(rig.service.get_stats().memory_neurons_demoted, 1);
+        assert!(rig
+            .service
+            .capture
+            .lock()
+            .unwrap()
+            .areas_marked_dirty()
+            .contains(&MEM_IDX));
+    }
+
+    #[test]
+    fn an_open_piece_member_and_a_fresh_episode_survive_full_strength() {
+        use feagi_npu_burst_engine::{CaptureEvent, CaptureEventKind};
+        let rig = eviction_rig(cfg(0, LtmEviction::Lru, 6));
+        rig.burst(Some(0));
+        rig.burst(Some(1));
+        rig.burst(Some(2));
+        let ids = rig.active_ids();
+        let open_member = ids[0];
+        let episode_member = ids[1];
+        let other = ids[2];
+        let next = rig.npu.lock().unwrap().get_burst_count() + 1;
+        {
+            let mut capture = rig.service.capture.lock().unwrap();
+            capture.begin_pass(
+                next,
+                vec![CaptureEvent {
+                    area_idx: MEM_IDX,
+                    kind: CaptureEventKind::SessionStart,
+                    session: 1,
+                    piece: 0,
+                    burst: next,
+                }],
+                std::iter::empty(),
+                std::collections::HashMap::new(),
+            );
+            capture.note_state(MEM_IDX, open_member, next);
+        }
+        {
+            let mut array = rig.service.memory_neuron_array.lock().unwrap();
+            let cfg = cfg(0, LtmEviction::Lru, 6);
+            let created = array.create_episode_neuron(
+                &[episode_member],
+                MEM_IDX,
+                next,
+                &cfg,
+                &std::collections::HashSet::new(),
+            );
+            assert!(matches!(
+                created,
+                crate::memory_neuron_array::EpisodeCreate::Created(_)
+            ));
+        }
+        rig.bind_forget(100.0, Some(4));
+        rig.burst_driving(None, true);
+        let array = rig.service.memory_neuron_array.lock().unwrap();
+        assert!(array.is_active_memory_neuron(open_member));
+        assert!(array.is_active_memory_neuron(episode_member));
+        assert!(!array.is_active_memory_neuron(other));
+    }
+
+    #[test]
+    fn active_freeze_blocks_forget_loss_and_demotion() {
+        use feagi_npu_burst_engine::modulator_engine::ModulatorBinding;
+        let rig = eviction_rig(cfg(0, LtmEviction::Lru, 8));
+        rig.burst(Some(0));
+        let id = rig.active_ids()[0];
+        {
+            let mut array = rig.service.memory_neuron_array.lock().unwrap();
+            array.promote_to_longterm_by_id(id).unwrap();
+            array.stamp_last_recall_burst(id, 1);
+        }
+        {
+            let guard = rig.npu.lock().unwrap();
+            guard.set_modulator_bindings(vec![
+                ModulatorBinding {
+                    instance_id: "hold".to_string(),
+                    kind: feagi_structures::genomic::ModulatorKind::MemoryFreeze,
+                    magnitude_percent: 100.0,
+                    graded: false,
+                    full_scale_potential: 0.0,
+                    driver_cortical_idx: DOWNSTREAM_IDX,
+                    recency_window_bursts: None,
+                },
+                ModulatorBinding {
+                    instance_id: "fade".to_string(),
+                    kind: feagi_structures::genomic::ModulatorKind::MemoryForget,
+                    magnitude_percent: 100.0,
+                    graded: false,
+                    full_scale_potential: 0.0,
+                    driver_cortical_idx: DOWNSTREAM_IDX,
+                    recency_window_bursts: Some(20),
+                },
+            ]);
+            let mut subs = ahash::AHashMap::new();
+            subs.insert(MEM_IDX, vec!["hold".to_string(), "fade".to_string()]);
+            guard.set_modulator_area_subscriptions(subs);
+        }
+        let before = rig.snapshot();
+        rig.burst_driving(None, true);
+        assert_eq!(rig.snapshot().0, before.0);
+        assert_eq!(rig.service.get_stats().memory_neurons_demoted, 0);
+    }
+
+    #[test]
+    fn omitted_window_matches_the_area_initial_lifespan() {
+        let rig = eviction_rig(cfg(0, LtmEviction::Lru, 4));
+        rig.burst(Some(0));
+        rig.burst(Some(1));
+        let ids = rig.active_ids();
+        {
+            let mut array = rig.service.memory_neuron_array.lock().unwrap();
+            array.promote_to_longterm_by_id(ids[0]).unwrap();
+            array.promote_to_longterm_by_id(ids[1]).unwrap();
+        }
+        for _ in 0..6 {
+            rig.burst(None);
+        }
+        rig.bind_forget(100.0, None);
+        let burst = rig.burst_driving(None, true);
+        let upcoming = burst + 1;
+        {
+            let mut array = rig.service.memory_neuron_array.lock().unwrap();
+            array.stamp_last_recall_burst(ids[0], upcoming - 4);
+            array.stamp_last_recall_burst(ids[1], upcoming - 5);
+        }
+        rig.burst_driving(None, true);
+        let array = rig.service.memory_neuron_array.lock().unwrap();
+        let inside = array.get_memory_neuron_detail(ids[0]).unwrap();
+        let outside = array.get_memory_neuron_detail(ids[1]).unwrap();
+        assert!(
+            !inside.is_longterm_memory,
+            "current-N is inside initial_lifespan"
+        );
+        assert!(outside.is_longterm_memory, "current-N-1 is outside");
     }
 }

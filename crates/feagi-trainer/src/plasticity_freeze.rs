@@ -3,12 +3,15 @@
 //! FEAGI keeps learning-freeze switches as brain-instance runtime state (never in the genome):
 //! `PUT /v1/cortical_mapping/plasticity_frozen` per mapping, `PUT /v1/cortical_area/learning_frozen`
 //! per memory area, and `GET /v1/connectome/learning_frozen` for every switch that is on.
-//! [`LearningFreeze`] reads the prior switches, freezes every plastic mapping and every memory
-//! area, and on [`PlasticityControl::restore`] (or drop) switches back exactly what it froze, so
+//! [`LearningFreeze`] reads the prior switches, freezes every plastic mapping and, unless the
+//! scope is [`LearningFreezeScope::MappingsOnly`], every memory area, and on
+//! [`PlasticityControl::restore`] (or drop) switches back exactly what it froze, so
 //! a switch that was already on before the phase stays on. No rule or genome is rewritten, and
 //! learned weights and memory neurons are kept.
 
 use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
 
 use crate::error::TrainerError;
 
@@ -20,6 +23,20 @@ pub trait PlasticityControl {
 
     /// Undo [`PlasticityControl::freeze`]. A no-op when nothing is frozen.
     fn restore(&mut self) -> Result<(), TrainerError>;
+}
+
+/// Which learning switches a freeze turns off.
+///
+/// `All` is the existing evaluation freeze: every plastic mapping and every memory area.
+/// `MappingsOnly` freezes plastic mappings and leaves memory areas learning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LearningFreezeScope {
+    /// Freeze every plastic mapping and every memory area.
+    #[default]
+    All,
+    /// Freeze plastic mappings. Memory areas keep learning.
+    MappingsOnly,
 }
 
 /// What a successful freeze did.
@@ -69,15 +86,22 @@ pub trait FeagiLearningApi {
 /// [`FeagiLearningApi`] and restores only the switches it turned on.
 pub struct LearningFreeze<A: FeagiLearningApi> {
     api: A,
+    scope: LearningFreezeScope,
     froze_mappings: Vec<(String, String)>,
     froze_areas: Vec<String>,
 }
 
 impl<A: FeagiLearningApi> LearningFreeze<A> {
-    /// Control over `api` with nothing frozen.
+    /// Control over `api` with nothing frozen. Scope is [`LearningFreezeScope::All`].
     pub fn new(api: A) -> Self {
+        Self::with_scope(api, LearningFreezeScope::All)
+    }
+
+    /// Control over `api` with nothing frozen and an explicit [`LearningFreezeScope`].
+    pub fn with_scope(api: A, scope: LearningFreezeScope) -> Self {
         Self {
             api,
+            scope,
             froze_mappings: Vec::new(),
             froze_areas: Vec::new(),
         }
@@ -86,6 +110,27 @@ impl<A: FeagiLearningApi> LearningFreeze<A> {
     /// The wrapped API.
     pub fn api(&self) -> &A {
         &self.api
+    }
+
+    /// Mutable access to the wrapped API while this control still owns it.
+    pub fn api_mut(&mut self) -> &mut A {
+        &mut self.api
+    }
+
+    /// Scope the next [`PlasticityControl::freeze`] will apply.
+    pub fn scope(&self) -> LearningFreezeScope {
+        self.scope
+    }
+
+    /// Changes the scope used by the next freeze. Refused while a freeze is still on.
+    pub fn set_scope(&mut self, scope: LearningFreezeScope) -> Result<(), TrainerError> {
+        if self.frozen_count() > 0 {
+            return Err(TrainerError::Runtime(
+                "cannot change learning-freeze scope while this control is frozen".to_string(),
+            ));
+        }
+        self.scope = scope;
+        Ok(())
     }
 
     /// Switches currently turned on by this control (mappings plus memory areas).
@@ -113,17 +158,31 @@ impl<A: FeagiLearningApi> PlasticityControl for LearningFreeze<A> {
                 self.froze_mappings.push((src.clone(), dst.clone()));
                 self.api.set_mapping_frozen(src, dst, true)?;
             }
-            for area in &areas {
-                if prior.memory_areas.contains(area) {
-                    continue;
+            let (memory_areas_frozen, memory_formation_paused) = match self.scope {
+                LearningFreezeScope::All => {
+                    for area in &areas {
+                        if prior.memory_areas.contains(area) {
+                            continue;
+                        }
+                        self.froze_areas.push(area.clone());
+                        self.api.set_memory_area_frozen(area, true)?;
+                    }
+                    (areas.len() as u32, true)
                 }
-                self.froze_areas.push(area.clone());
-                self.api.set_memory_area_frozen(area, true)?;
-            }
+                LearningFreezeScope::MappingsOnly => {
+                    let already = areas
+                        .iter()
+                        .filter(|area| prior.memory_areas.contains(*area))
+                        .count() as u32;
+                    let paused = !areas.is_empty()
+                        && areas.iter().all(|area| prior.memory_areas.contains(area));
+                    (already, paused)
+                }
+            };
             Ok(PlasticityFreezeOutcome {
                 mappings_frozen: mappings.len() as u32,
-                memory_areas_frozen: areas.len() as u32,
-                memory_formation_paused: true,
+                memory_areas_frozen,
+                memory_formation_paused,
             })
         })();
         match result {
@@ -346,5 +405,42 @@ mod tests {
         let mut control = LearningFreeze::new(MockFeagi::standard());
         control.freeze().expect("freeze");
         assert!(control.freeze().is_err());
+    }
+
+    #[test]
+    fn mappings_only_does_not_freeze_memory_areas() {
+        let mut control =
+            LearningFreeze::with_scope(MockFeagi::standard(), LearningFreezeScope::MappingsOnly);
+        let outcome = control.freeze().expect("freeze");
+        assert_eq!(outcome.mappings_frozen, 3);
+        assert_eq!(outcome.memory_areas_frozen, 0);
+        assert!(!outcome.memory_formation_paused);
+        assert!(control.api().state.memory_areas.is_empty());
+        assert!(control
+            .api()
+            .log
+            .iter()
+            .all(|line| !line.starts_with("mem ")));
+        assert_eq!(control.api().state.mappings.len(), 3);
+        control.restore().expect("restore");
+        assert!(control.api().state.mappings.is_empty());
+    }
+
+    #[test]
+    fn mappings_only_leaves_a_memory_area_that_was_already_frozen() {
+        let mut control = LearningFreeze::with_scope(
+            MockFeagi::standard().with_prior(),
+            LearningFreezeScope::MappingsOnly,
+        );
+        let outcome = control.freeze().expect("freeze");
+        assert_eq!(outcome.memory_areas_frozen, 1, "only the prior freeze");
+        assert!(!outcome.memory_formation_paused);
+        assert!(control.api().state.memory_areas.contains("m2"));
+        assert!(!control.api().state.memory_areas.contains("m1"));
+        assert!(control
+            .api()
+            .log
+            .iter()
+            .all(|line| !line.starts_with("mem ")));
     }
 }
