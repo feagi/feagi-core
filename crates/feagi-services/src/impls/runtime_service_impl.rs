@@ -20,7 +20,8 @@ use parking_lot::RwLock;
 use tracing::{debug, info, warn};
 
 use crate::traits::runtime_service::{
-    ManualStimulationMode, StimulusScheduleEntry, StimulusScheduleReceipt, StimulusScheduleStatus,
+    ManualStimulationMode, StimulusRenewResult, StimulusRenewTarget, StimulusRepeatEnd,
+    StimulusScheduleReceipt, StimulusScheduleRequest, StimulusScheduleStatus,
     FIRE_HISTORY_SUBSCRIPTION_TTL,
 };
 use crate::traits::RuntimeService;
@@ -670,22 +671,34 @@ impl RuntimeService for RuntimeServiceImpl {
 
     async fn schedule_stimulus(
         &self,
-        entries: Vec<StimulusScheduleEntry>,
-        repeat_period_bursts: Option<u64>,
+        request: StimulusScheduleRequest,
     ) -> ServiceResult<StimulusScheduleReceipt> {
-        use feagi_npu_burst_engine::stimulus_schedule::ScheduledStimulus;
+        use feagi_npu_burst_engine::stimulus_schedule::{
+            NewStimulusSchedule, RepeatEnd, ScheduledStimulus, StimulusScheduleLimits,
+        };
 
+        let StimulusScheduleRequest {
+            entries,
+            repeat_period_bursts,
+            repeat_end,
+            label,
+            limits,
+        } = request;
         if entries.is_empty() {
             return Err(ServiceError::InvalidInput(
                 "stimulus schedule needs at least one entry".to_string(),
             ));
         }
         if let Some(period) = repeat_period_bursts {
+            // Cycles must not overlap: the period exceeds the span of the offsets (last minus
+            // first), so a delayed hold needs only a period of 1 or more.
             let max_offset = entries.iter().map(|e| e.burst_offset).max().unwrap_or(0);
-            if period == 0 || period <= max_offset {
+            let min_offset = entries.iter().map(|e| e.burst_offset).min().unwrap_or(0);
+            let span = max_offset - min_offset;
+            if period == 0 || period <= span {
                 return Err(ServiceError::InvalidInput(format!(
-                    "repeat period_bursts ({period}) must be greater than the largest \
-                     burst_offset ({max_offset})"
+                    "repeat period_bursts ({period}) must be greater than the span of the \
+                     entries' burst_offset values ({span} = {max_offset} - {min_offset})"
                 )));
             }
         }
@@ -714,14 +727,30 @@ impl RuntimeService for RuntimeServiceImpl {
                 areas,
             })
             .collect();
-        let (schedule_id, start_burst, end_burst) = runner
+        let added = runner
             .stimulus_schedules()
-            .add_with_repeat(scheduled, repeat_period_bursts)
-            .ok_or_else(|| ServiceError::InvalidInput("empty stimulus schedule".to_string()))?;
+            .add_schedule(
+                NewStimulusSchedule {
+                    entries: scheduled,
+                    repeat_period: repeat_period_bursts,
+                    repeat_end: repeat_end.map(|end| match end {
+                        StimulusRepeatEnd::UntilBurst(burst) => RepeatEnd::UntilBurst(burst),
+                        StimulusRepeatEnd::ForBursts(count) => RepeatEnd::ForBursts(count),
+                    }),
+                    label,
+                },
+                &StimulusScheduleLimits {
+                    max_schedules: limits.max_schedules,
+                    max_voxels_per_schedule: limits.max_voxels_per_schedule,
+                },
+            )
+            .map_err(|e| ServiceError::InvalidInput(e.to_string()))?;
         Ok(StimulusScheduleReceipt {
-            schedule_id,
-            start_burst,
-            end_burst,
+            schedule_id: added.schedule_id,
+            start_burst: added.start_burst,
+            end_burst: added.end_burst,
+            repeat_until_burst: added.repeat_until_burst,
+            label: added.label,
         })
     }
 
@@ -731,6 +760,50 @@ impl RuntimeService for RuntimeServiceImpl {
             .read()
             .stimulus_schedules()
             .cancel(schedule_id))
+    }
+
+    async fn cancel_stimulus_schedules_by_label(&self, label: &str) -> ServiceResult<Vec<u64>> {
+        self.burst_runner
+            .read()
+            .stimulus_schedules()
+            .cancel_by_label(label)
+            .map_err(|e| ServiceError::InvalidInput(e.to_string()))
+    }
+
+    async fn renew_stimulus_schedules(
+        &self,
+        target: StimulusRenewTarget,
+        bursts: u64,
+    ) -> ServiceResult<Vec<StimulusRenewResult>> {
+        if bursts == 0 {
+            return Err(ServiceError::InvalidInput(
+                "'bursts' must be at least 1".to_string(),
+            ));
+        }
+        let runner = self.burst_runner.read();
+        // Bursts already processed; the renewed schedule fires on the next `bursts` bursts.
+        let current_burst = runner.get_burst_count();
+        let store = runner.stimulus_schedules();
+        let results = match target {
+            StimulusRenewTarget::Id(schedule_id) => {
+                match store.renew(schedule_id, current_burst, bursts) {
+                    Err(feagi_npu_burst_engine::stimulus_schedule::RenewError::NotFound) => {
+                        Vec::new()
+                    }
+                    outcome => vec![(schedule_id, outcome)],
+                }
+            }
+            StimulusRenewTarget::Label(label) => store
+                .renew_by_label(&label, current_burst, bursts)
+                .map_err(|e| ServiceError::InvalidInput(e.to_string()))?,
+        };
+        Ok(results
+            .into_iter()
+            .map(|(schedule_id, outcome)| StimulusRenewResult {
+                schedule_id,
+                outcome: outcome.map_err(|e| e.to_string()),
+            })
+            .collect())
     }
 
     async fn list_stimulus_schedules(&self) -> ServiceResult<Vec<StimulusScheduleStatus>> {
@@ -747,6 +820,8 @@ impl RuntimeService for RuntimeServiceImpl {
                 remaining_entries: s.remaining_entries,
                 next_burst: s.next_burst,
                 repeat_period_bursts: s.repeat_period_bursts,
+                repeat_until_burst: s.repeat_until_burst,
+                label: s.label,
             })
             .collect())
     }

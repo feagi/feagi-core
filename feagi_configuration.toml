@@ -265,6 +265,11 @@ memory_area_multiplier = 2.0          # Memory areas can expand beyond base geno
 # one burst of latency.
 sequential_ingest_max_frames = 10
 
+# Burst-indexed stimulus schedules (POST /v1/simulation/stimulus_schedule). A schedule beyond
+# either cap is refused with a 400 that names the key.
+stimulus_schedule_max_schedules = 32                 # Schedules active at once
+stimulus_schedule_max_voxels_per_schedule = 65536    # Voxels one schedule may carry (all entries and areas)
+
 # Performance tuning
 enable_preallocation = true           # Pre-allocate all arrays at genome load (Rust-compatible)
 enable_capacity_warnings = true       # Warn if approaching capacity limits during operation

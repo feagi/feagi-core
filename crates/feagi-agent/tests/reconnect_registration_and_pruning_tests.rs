@@ -6,12 +6,12 @@
 //! still queued when the socket is disconnected (linger 0), which is the behaviour the rebuild
 //! ordering must survive; the WebSocket client sends synchronously and cannot show it.
 //!
-//! Registration: the server rejects a registration for a descriptor that already has a session
-//! with `AlreadyRegistered` while that session's last command/control message is younger than
-//! twice `stale_check_interval`. A client that rebuilds its session on a new socket must therefore
-//! deregister the old session and wait for the acknowledgement before it registers again. If the
-//! link is dead and no acknowledgement ever arrives, the new registration replaces the old session
-//! once the guard window has passed.
+//! Registration: a registration for a descriptor that already has a session replaces that
+//! session and answers the new one, including while that session's last command/control
+//! message is younger than twice `stale_check_interval`. A known session that sends
+//! registration again is answered the same way. `RegistrationResponse::AlreadyRegistered`
+//! remains in the protocol for clients; this server does not emit it for a duplicate
+//! descriptor.
 //!
 //! Pruning: the stale pruner counts only what the client sends to FEAGI. Data FEAGI pushes to the
 //! client must not keep a dead client registered, and a client that streams sensory data must stay
@@ -24,6 +24,8 @@
 ))]
 
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -33,7 +35,7 @@ use feagi_agent::clients::recovery::{
 };
 use feagi_agent::clients::{AgentRegistrationStatus, CommandControlAgent};
 use feagi_agent::command_and_control::agent_registration_message::{
-    AgentRegistrationMessage, DeregistrationResponse,
+    AgentRegistrationMessage, DeregistrationResponse, RegistrationResponse,
 };
 use feagi_agent::command_and_control::FeagiMessage;
 use feagi_agent::server::auth::DummyAuth;
@@ -45,8 +47,14 @@ use feagi_io::protocol_implementations::zmq::{
     FeagiZmqServerRouterProperties,
 };
 use feagi_io::traits_and_enums::client::FeagiClientPusherProperties;
-use feagi_io::traits_and_enums::shared::{FeagiEndpointState, TransportProtocolEndpoint};
+use feagi_io::traits_and_enums::server::{
+    FeagiServer, FeagiServerPuller, FeagiServerPullerProperties,
+};
+use feagi_io::traits_and_enums::shared::{
+    FeagiEndpointState, TransportProtocolEndpoint, TransportProtocolImplementation,
+};
 use feagi_io::AgentID;
+use feagi_io::FeagiNetworkError;
 use feagi_serialization::FeagiByteContainer;
 use feagi_structures::FeagiJSON;
 
@@ -55,8 +63,8 @@ const STEP: Duration = Duration::from_millis(2);
 /// Upper bound for any single wait in these tests.
 const WAIT_LIMIT: Duration = Duration::from_secs(5);
 
-/// Server-side timing used by the registration tests. The duplicate-registration guard window is
-/// twice the stale scan interval, so every wait derived from it comes from this one value.
+/// Server-side stale-scan interval for the registration tests. `guard_window` is twice this
+/// interval: the dead-link test still waits that long before registering again.
 const REGISTRATION_STALE_CHECK_INTERVAL: Duration = Duration::from_millis(500);
 
 fn guard_window() -> Duration {
@@ -182,6 +190,45 @@ impl TestServer {
         }
     }
 
+    /// Register on a socket that is already connected. `register` calls `request_connect`,
+    /// which refuses a socket that is already active.
+    fn register_on_open_socket(
+        &mut self,
+        client: &mut CommandControlAgent,
+        descriptor: &AgentDescriptor,
+        capabilities: Vec<AgentCapabilities>,
+    ) -> Result<(AgentID, Vec<(AgentCapabilities, TransportProtocolEndpoint)>), FeagiAgentError>
+    {
+        client.request_registration(descriptor.clone(), AuthToken::new([0u8; 32]), capabilities)?;
+        let deadline = Instant::now() + WAIT_LIMIT;
+        loop {
+            self.step();
+            let (_, message) = client.poll_for_messages()?;
+            if let Some(FeagiMessage::AgentRegistration(
+                AgentRegistrationMessage::ServerRespondsRegistration(response),
+            )) = message
+            {
+                return match response {
+                    RegistrationResponse::Success(agent_id, endpoints) => {
+                        let endpoints = endpoints
+                            .iter()
+                            .map(|(capability, endpoint)| (*capability, endpoint.clone()))
+                            .collect();
+                        Ok((agent_id, endpoints))
+                    }
+                    other => Err(FeagiAgentError::ConnectionFailed(format!(
+                        "registration rejected: {other:?}"
+                    ))),
+                };
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for a registration response"
+            );
+            sleep(STEP);
+        }
+    }
+
     /// Send one heartbeat and step until the server's reply reaches the client, so the server
     /// has certainly recorded the command/control activity.
     fn heartbeat(&mut self, client: &mut CommandControlAgent) {
@@ -246,35 +293,48 @@ const VIZ: AgentCapabilities = AgentCapabilities::ReceiveNeuronVisualizations;
 //region Registration ordering on reconnect
 
 #[test]
-fn registration_handled_before_the_old_deregistration_is_rejected_as_already_registered() {
+fn second_registration_within_the_old_window_replaces_the_existing_session() {
     let mut server = TestServer::new(registration_config(), false, true);
     let agent = descriptor("rebuild-order-old");
 
     let mut old_client = server.new_client();
-    server
+    let (old_id, _) = server
         .register(&mut old_client, &agent, vec![VIZ])
         .expect("first registration");
-    // A heartbeat is in flight right before the rebuild, so the old session is fresh.
+    // A heartbeat is in flight right before the second registration, so the old session is
+    // inside the window that used to reject duplicates.
     server.heartbeat(&mut old_client);
 
-    // The previous rebuild queued the deregistration, did not wait for its acknowledgement and
-    // registered again on a fresh socket. The two sockets have no ordering at the server, so
-    // the new registration can be handled while the old session is still registered and fresh.
-    // That interleaving is modelled deterministically here: the new registration is handled
-    // first, and the old session's deregistration only follows afterwards.
     let mut new_client = server.new_client();
-    let outcome = server.register(&mut new_client, &agent, vec![VIZ]);
+    let (new_id, _) = server
+        .register(&mut new_client, &agent, vec![VIZ])
+        .expect("a second registration inside the old window must replace the session");
 
-    let error = outcome.expect_err("a registration inside the guard window must be rejected");
-    assert!(
-        error.to_string().contains("already registered"),
-        "expected AlreadyRegistered, got: {error}"
-    );
+    assert_ne!(old_id, new_id);
     assert_eq!(
-        server.registered_ids().len(),
-        1,
-        "the rejected registration must not create a second session"
+        server.registered_ids(),
+        vec![new_id],
+        "the old session must be replaced, not kept alongside"
     );
+}
+
+#[test]
+fn known_session_reregistration_receives_a_registration_reply() {
+    let mut server = TestServer::new(registration_config(), false, true);
+    let agent = descriptor("known-reregister");
+    let mut client = server.new_client();
+    let (agent_id, _) = server
+        .register(&mut client, &agent, vec![VIZ])
+        .expect("first registration");
+    server.heartbeat(&mut client);
+
+    let (replied_id, endpoints) = server
+        .register_on_open_socket(&mut client, &agent, vec![VIZ])
+        .expect("a known session's re-registration must be answered");
+
+    assert!(!endpoints.is_empty(), "the reply must carry endpoints");
+    assert_eq!(replied_id, agent_id);
+    assert_eq!(server.registered_ids(), vec![agent_id]);
 }
 
 #[test]
@@ -339,6 +399,222 @@ fn dead_link_registration_replaces_the_old_session_after_the_ack_budget() {
         vec![new_id],
         "the old session must be replaced, not kept alongside"
     );
+}
+
+/// Real ZMQ PULL around a flag the test sets. A peer disconnect does not move a PULL
+/// socket to `Errored` (recv returns EAGAIN), so the test trips `poll` into that state.
+/// `confirm_error_and_close` then unbinds, and the recycled properties mint a new puller.
+struct TrippingPullerProperties {
+    local: String,
+    remote: String,
+    trip: Arc<AtomicBool>,
+}
+
+struct TrippingPuller {
+    inner: Box<dyn FeagiServerPuller>,
+    trip: Arc<AtomicBool>,
+    override_state: Option<FeagiEndpointState>,
+    local: String,
+    remote: String,
+}
+
+impl FeagiServerPullerProperties for TrippingPullerProperties {
+    fn as_boxed_server_puller(&self) -> Box<dyn FeagiServerPuller> {
+        let inner_props = FeagiZmqServerPullerProperties::new(&self.local, &self.remote)
+            .expect("puller properties");
+        Box::new(TrippingPuller {
+            inner: inner_props.as_boxed_server_puller(),
+            trip: self.trip.clone(),
+            override_state: None,
+            local: self.local.clone(),
+            remote: self.remote.clone(),
+        })
+    }
+
+    fn get_bind_point(&self) -> TransportProtocolEndpoint {
+        FeagiZmqServerPullerProperties::new(&self.local, &self.remote)
+            .expect("puller properties")
+            .get_bind_point()
+    }
+
+    fn get_agent_endpoint(&self) -> TransportProtocolEndpoint {
+        FeagiZmqServerPullerProperties::new(&self.local, &self.remote)
+            .expect("puller properties")
+            .get_agent_endpoint()
+    }
+
+    fn get_protocol(&self) -> TransportProtocolImplementation {
+        TransportProtocolImplementation::Zmq
+    }
+}
+
+impl FeagiServer for TrippingPuller {
+    fn poll(&mut self) -> &FeagiEndpointState {
+        if self.trip.load(Ordering::Relaxed) {
+            self.override_state = Some(FeagiEndpointState::Errored(
+                FeagiNetworkError::ReceiveFailed("injected sensor socket failure".to_string()),
+            ));
+            return self
+                .override_state
+                .as_ref()
+                .expect("tripped sensor state is set above");
+        }
+        self.override_state = None;
+        self.inner.poll()
+    }
+
+    fn request_start(&mut self) -> Result<(), FeagiNetworkError> {
+        self.inner.request_start()
+    }
+
+    fn request_stop(&mut self) -> Result<(), FeagiNetworkError> {
+        self.inner.request_stop()
+    }
+
+    fn confirm_error_and_close(&mut self) -> Result<(), FeagiNetworkError> {
+        if self.override_state.take().is_some() {
+            let state = self.inner.poll().clone();
+            return match state {
+                FeagiEndpointState::ActiveWaiting | FeagiEndpointState::ActiveHasData => {
+                    self.inner.request_stop()
+                }
+                FeagiEndpointState::Errored(_) => self.inner.confirm_error_and_close(),
+                FeagiEndpointState::Inactive => Ok(()),
+                FeagiEndpointState::Pending => self.inner.request_stop(),
+            };
+        }
+        self.inner.confirm_error_and_close()
+    }
+
+    fn get_bind_point(&self) -> TransportProtocolEndpoint {
+        self.inner.get_bind_point()
+    }
+
+    fn get_agent_endpoint(&self) -> TransportProtocolEndpoint {
+        self.inner.get_agent_endpoint()
+    }
+
+    fn get_protocol(&self) -> TransportProtocolImplementation {
+        self.inner.get_protocol()
+    }
+}
+
+impl FeagiServerPuller for TrippingPuller {
+    fn consume_retrieved_data(&mut self) -> Result<&[u8], FeagiNetworkError> {
+        self.inner.consume_retrieved_data()
+    }
+
+    fn as_boxed_puller_properties(&self) -> Box<dyn FeagiServerPullerProperties> {
+        Box::new(TrippingPullerProperties {
+            local: self.local.clone(),
+            remote: self.remote.clone(),
+            trip: self.trip.clone(),
+        })
+    }
+}
+
+#[test]
+fn sensor_socket_error_deregisters_despite_heartbeats_then_reregistration_receives_frames() {
+    let trip = Arc::new(AtomicBool::new(false));
+    let mut server = TestServer::new(registration_config(), false, false);
+    let port = reserve_free_port();
+    let url = format!("tcp://127.0.0.1:{port}");
+    server
+        .handler
+        .add_puller_server(Box::new(TrippingPullerProperties {
+            local: url.clone(),
+            remote: url,
+            trip: trip.clone(),
+        }));
+
+    let agent = descriptor("sensor-socket-error");
+    let mut client = server.new_client();
+    let (agent_id, _) = server
+        .register(&mut client, &agent, vec![AgentCapabilities::SendSensorData])
+        .expect("registration");
+    server.heartbeat(&mut client);
+
+    trip.store(true, Ordering::Relaxed);
+    // Heartbeats still succeed. That must not keep the dead sensor session registered.
+    server.heartbeat(&mut client);
+    server.handler.poll_agent_sensors().expect("poll sensors");
+    assert!(
+        !server.registered_ids().contains(&agent_id),
+        "a sensor socket error must deregister the session while heartbeats continue"
+    );
+
+    client.send_heartbeat().expect("heartbeat after deregister");
+    let deadline = Instant::now() + WAIT_LIMIT;
+    let mut answer = None;
+    while Instant::now() < deadline && answer.is_none() {
+        server.step();
+        let (_, message) = client.poll_for_messages().expect("client poll");
+        if message.is_some() {
+            answer = message;
+        }
+        sleep(STEP);
+    }
+    assert_eq!(
+        answer,
+        Some(FeagiMessage::AgentRegistration(
+            AgentRegistrationMessage::ServerRespondsDeregistration(
+                DeregistrationResponse::NotRegistered
+            )
+        )),
+        "the next heartbeat must be told the session is gone"
+    );
+    assert!(
+        matches!(
+            client.registration_status(),
+            AgentRegistrationStatus::NotRegistered
+        ),
+        "the client must clear its registered state on NotRegistered"
+    );
+
+    trip.store(false, Ordering::Relaxed);
+    let (new_id, endpoints) = server
+        .register_on_open_socket(&mut client, &agent, vec![AgentCapabilities::SendSensorData])
+        .expect("client re-registers");
+    assert_eq!(server.registered_ids(), vec![new_id]);
+
+    let sensory_endpoint = endpoints
+        .iter()
+        .find(|(capability, _)| *capability == AgentCapabilities::SendSensorData)
+        .map(|(_, endpoint)| endpoint_url(endpoint))
+        .expect("sensory endpoint in the registration response");
+    let mut pusher = FeagiZmqClientPusherProperties::new(&sensory_endpoint)
+        .expect("pusher properties")
+        .as_boxed_client_pusher();
+    pusher.request_connect().expect("sensory connect");
+
+    let mut frame = FeagiByteContainer::new_empty();
+    frame
+        .overwrite_byte_data_with_single_struct_data(&FeagiJSON::new_empty(), 0)
+        .expect("build sensory frame");
+    let mut frames_received = 0usize;
+    let end = Instant::now() + WAIT_LIMIT;
+    while Instant::now() < end && frames_received == 0 {
+        server.step();
+        if matches!(pusher.poll(), FeagiEndpointState::ActiveWaiting) {
+            pusher
+                .publish_data(frame.get_byte_ref())
+                .expect("publish sensory frame");
+        }
+        if server
+            .handler
+            .poll_agent_sensors()
+            .expect("poll sensors")
+            .is_some()
+        {
+            frames_received += 1;
+        }
+        sleep(STEP);
+    }
+    assert!(
+        frames_received > 0,
+        "sensor frames must reach poll_agent_sensors after re-registration"
+    );
+    assert!(server.registered_ids().contains(&new_id));
 }
 
 //endregion

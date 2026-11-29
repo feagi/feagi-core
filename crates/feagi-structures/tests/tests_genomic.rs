@@ -1752,6 +1752,57 @@ mod test_sensory_cortical_unit {
         }
 
         #[test]
+        fn test_visual_io_units_default_consecutive_fire_count_to_unlimited() {
+            for unit in [
+                SensoryCorticalUnit::Vision,
+                SensoryCorticalUnit::SegmentedVision,
+                SensoryCorticalUnit::DepthMap,
+                SensoryCorticalUnit::ObjectSegmentationInput,
+            ] {
+                assert_eq!(
+                    unit.get_default_consecutive_fire_count(),
+                    Some(0),
+                    "{unit:?}"
+                );
+            }
+            for unit in [
+                MotorCorticalUnit::SimpleVisionOutput,
+                MotorCorticalUnit::ObjectSegmentation,
+                MotorCorticalUnit::PoseEstimation,
+            ] {
+                assert_eq!(
+                    unit.get_default_consecutive_fire_count(),
+                    Some(0),
+                    "{unit:?}"
+                );
+            }
+            assert_eq!(
+                SensoryCorticalUnit::Infrared.get_default_consecutive_fire_count(),
+                None
+            );
+            assert_eq!(
+                MotorCorticalUnit::RotaryMotor.get_default_consecutive_fire_count(),
+                None
+            );
+        }
+
+        #[test]
+        fn test_every_io_unit_creation_default_is_mp_driven_psp_on() {
+            for unit in SensoryCorticalUnit::list_all() {
+                assert!(
+                    unit.get_default_mp_driven_psp(),
+                    "input unit {unit:?} should default MP-driven PSP on"
+                );
+            }
+            for unit in MotorCorticalUnit::list_all() {
+                assert!(
+                    unit.get_default_mp_driven_psp(),
+                    "output unit {unit:?} should default MP-driven PSP on"
+                );
+            }
+        }
+
+        #[test]
         fn test_miscellaneous_io_depth_is_adjustable() {
             let input_topology = SensoryCorticalUnit::MiscData.get_unit_default_topology();
             let input = input_topology

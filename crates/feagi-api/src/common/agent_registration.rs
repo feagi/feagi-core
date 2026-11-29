@@ -1661,6 +1661,12 @@ async fn reconcile_device_registrations(
                             serde_json::Value::String(rid.clone()),
                         );
                     }
+                    // Creation default only. An existing area keeps the value stored
+                    // on it, including off.
+                    properties.insert(
+                        "mp_driven_psp".to_string(),
+                        serde_json::json!(motor_unit.get_default_mp_driven_psp()),
+                    );
 
                     to_create.push(CreateCorticalAreaParams {
                         cortical_id: cortical_id_b64.clone(),
@@ -1677,7 +1683,7 @@ async fn reconcile_device_registrations(
                         psp_uniform_distribution: None,
                         firing_threshold_increment: None,
                         firing_threshold_limit: None,
-                        consecutive_fire_count: None,
+                        consecutive_fire_count: motor_unit.get_default_consecutive_fire_count(),
                         snooze_period: None,
                         refractory_period: None,
                         leak_coefficient: None,
@@ -2211,6 +2217,12 @@ async fn reconcile_device_registrations(
                             serde_json::json!(default_mp_charge_accumulation),
                         );
                     }
+                    // Creation default only. An existing area keeps the value stored
+                    // on it, including off.
+                    properties.insert(
+                        "mp_driven_psp".to_string(),
+                        serde_json::json!(sensory_unit.get_default_mp_driven_psp()),
+                    );
                     // Sensor cadence hold: scalar sensors hold their last frame for one burst. A
                     // controller may declare the choice per registered unit.
                     properties.insert(
@@ -2234,7 +2246,7 @@ async fn reconcile_device_registrations(
                         psp_uniform_distribution: None,
                         firing_threshold_increment: None,
                         firing_threshold_limit: None,
-                        consecutive_fire_count: None,
+                        consecutive_fire_count: sensory_unit.get_default_consecutive_fire_count(),
                         snooze_period: None,
                         refractory_period: None,
                         leak_coefficient: None,

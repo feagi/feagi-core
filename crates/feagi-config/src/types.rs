@@ -574,6 +574,12 @@ pub struct BurstEngineConfig {
     /// The queue absorbs two frames landing in one burst. Latency grows by one burst
     /// per queued frame, so keep it small.
     pub sequential_ingest_max_frames: usize,
+    /// Most burst-indexed stimulus schedules (`/v1/simulation/stimulus_schedule`) active at
+    /// once. A new schedule beyond this is refused with a 400.
+    pub stimulus_schedule_max_schedules: usize,
+    /// Most force-fire voxels one stimulus schedule may carry, summed over its entries and
+    /// areas. A larger schedule is refused with a 400.
+    pub stimulus_schedule_max_voxels_per_schedule: usize,
     pub sleep: BurstEngineSleepConfig,
 }
 
@@ -587,6 +593,8 @@ impl Default for BurstEngineConfig {
             enable_preallocation: true,
             enable_capacity_warnings: true,
             sequential_ingest_max_frames: 10,
+            stimulus_schedule_max_schedules: 32,
+            stimulus_schedule_max_voxels_per_schedule: 65536,
             sleep: BurstEngineSleepConfig::default(),
         }
     }
