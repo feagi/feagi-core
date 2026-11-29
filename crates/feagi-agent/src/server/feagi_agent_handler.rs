@@ -109,48 +109,6 @@ pub struct FeagiAgentHandler {
 }
 
 impl FeagiAgentHandler {
-    #[allow(dead_code)]
-    fn capabilities_equivalent(
-        existing: &[AgentCapabilities],
-        requested: &[AgentCapabilities],
-    ) -> bool {
-        existing.len() == requested.len()
-            && existing
-                .iter()
-                .all(|capability| requested.contains(capability))
-    }
-
-    /// Returns true when an existing descriptor session should be replaced by a new registration.
-    ///
-    /// This suppresses immediate descriptor-replacement churn caused by duplicate
-    /// registration packets that arrive within a very short window for the same
-    /// live agent session.
-    ///
-    /// Uses [`Self::last_command_control_activity_by_agent`] (not
-    /// [`Self::last_inbound_activity_by_agent`]) so outbound motor/visualization traffic
-    /// from FEAGI does not keep a dead client's descriptor session stuck inside
-    /// the duplicate guard forever.
-    #[allow(dead_code)]
-    fn should_replace_existing_descriptor_session(&self, existing_agent_id: AgentID) -> bool {
-        let Some(last_seen) = self
-            .last_command_control_activity_by_agent
-            .get(&existing_agent_id)
-        else {
-            // Missing liveness state is treated as stale and replaceable.
-            return true;
-        };
-
-        let duplicate_guard_window = self
-            .liveness_config
-            .stale_check_interval
-            .checked_mul(2)
-            .unwrap_or(self.liveness_config.stale_check_interval);
-
-        // If the existing session is still very fresh, treat incoming registration
-        // as duplicate/in-flight reconnect noise and keep the existing mapping.
-        last_seen.elapsed() > duplicate_guard_window
-    }
-
     pub fn new(agent_auth_backend: Box<dyn AgentAuth>) -> FeagiAgentHandler {
         Self::new_with_liveness_config(agent_auth_backend, AgentLivenessConfig::default())
     }
@@ -532,6 +490,16 @@ impl FeagiAgentHandler {
 
     //region Agents
 
+    /// Next round-robin slot. An empty map resets the cursor so a later
+    /// registration does not index off the end of the new set.
+    fn next_poll_cursor(index: usize, remaining: usize) -> usize {
+        if remaining == 0 {
+            0
+        } else {
+            (index + 1) % remaining
+        }
+    }
+
     pub fn poll_agent_sensors(&mut self) -> Result<Option<FeagiByteContainer>, FeagiAgentError> {
         let mut sensor_ids: Vec<AgentID> = self.sensors.keys().copied().collect();
         if sensor_ids.is_empty() {
@@ -542,36 +510,74 @@ impl FeagiAgentHandler {
         let count = sensor_ids.len();
         let start = self.sensor_poll_cursor % count;
 
+        // One agent's socket error must not skip the rest of the round.
+        let mut errored: Vec<(AgentID, String)> = Vec::new();
+        let mut delivered: Option<(usize, FeagiByteContainer)> = None;
         for offset in 0..count {
             let idx = (start + offset) % count;
             let agent_id = sensor_ids[idx];
-            let polled_data = if let Some(translator) = self.sensors.get_mut(&agent_id) {
-                translator.poll_sensor_server()?.cloned()
-            } else {
-                None
+            let Some(translator) = self.sensors.get_mut(&agent_id) else {
+                continue;
             };
-
-            if let Some(data) = polled_data {
-                self.sensor_poll_cursor = (idx + 1) % count;
-                self.refresh_inbound_activity(agent_id);
-                return Ok(Some(data));
+            match translator.poll_sensor_server() {
+                Ok(Some(data)) => {
+                    if delivered.is_none() {
+                        delivered = Some((idx, data.clone()));
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => errored.push((agent_id, error.to_string())),
             }
         }
 
-        self.sensor_poll_cursor = (start + 1) % count;
+        for (agent_id, error) in &errored {
+            let reason = format!("sensor socket error: {error}");
+            self.deregister_agent_internal(*agent_id, &reason);
+        }
+
+        if let Some((idx, data)) = delivered {
+            let agent_id = sensor_ids[idx];
+            if self.sensors.contains_key(&agent_id) {
+                self.refresh_inbound_activity(agent_id);
+            }
+            self.sensor_poll_cursor = Self::next_poll_cursor(idx, self.sensors.len());
+            return Ok(Some(data));
+        }
+
+        self.sensor_poll_cursor = Self::next_poll_cursor(start, self.sensors.len());
         Ok(None)
     }
 
     pub fn poll_agent_motors(&mut self) -> Result<(), FeagiAgentError> {
-        for translator in self.motors.values_mut() {
-            translator.poll_motor_server()?;
+        let motor_ids: Vec<AgentID> = self.motors.keys().copied().collect();
+        let mut errored: Vec<(AgentID, String)> = Vec::new();
+        for agent_id in motor_ids {
+            if let Some(translator) = self.motors.get_mut(&agent_id) {
+                if let Err(error) = translator.poll_motor_server() {
+                    errored.push((agent_id, error.to_string()));
+                }
+            }
+        }
+        for (agent_id, error) in &errored {
+            let reason = format!("motor socket error: {error}");
+            self.deregister_agent_internal(*agent_id, &reason);
         }
         Ok(())
     }
 
     pub fn poll_agent_visualizers(&mut self) -> Result<(), FeagiAgentError> {
-        for translator in self.visualizations.values_mut() {
-            translator.poll_visualization_server()?;
+        let visualizer_ids: Vec<AgentID> = self.visualizations.keys().copied().collect();
+        let mut errored: Vec<(AgentID, String)> = Vec::new();
+        for agent_id in visualizer_ids {
+            if let Some(translator) = self.visualizations.get_mut(&agent_id) {
+                if let Err(error) = translator.poll_visualization_server() {
+                    errored.push((agent_id, error.to_string()));
+                }
+            }
+        }
+        for (agent_id, error) in &errored {
+            let reason = format!("visualization socket error: {error}");
+            self.deregister_agent_internal(*agent_id, &reason);
         }
         Ok(())
     }
@@ -721,66 +727,18 @@ impl FeagiAgentHandler {
                             return Ok(None);
                         }
                         // auth passed; if the same descriptor is already connected, replace it
-                        // first so reconnects can reclaim resources immediately.
-                        //
-                        // When capabilities differ (e.g. sensory-only bridge then sensory+motor),
-                        // the same embodied agent is reconfiguring: evict the old session so the
-                        // new registration succeeds. The previous "reject" behavior produced
-                        // `AlreadyRegistered` and blocked ROS connector hot-restarts.
-                        //
-                        // Equivalent-capability duplicates still use `should_replace_existing_descriptor_session`
-                        // to suppress in-flight duplicate registration noise.
+                        // before this registration so the new session always gets a reply
+                        // and the sensor endpoint that goes with it. A fresh heartbeat on
+                        // the old session must not keep that session (and a dead sensor
+                        // socket) registered.
                         if let Some(existing_agent_id) = self
                             .find_agent_id_by_descriptor(registration_request.agent_descriptor())
                         {
-                            if let Some((_, existing_capabilities)) =
-                                self.all_registered_agents.get(&existing_agent_id)
-                            {
-                                if !Self::capabilities_equivalent(
-                                    existing_capabilities,
-                                    registration_request.requested_capabilities(),
-                                ) {
-                                    info!(
-                                        target: "feagi-agent",
-                                        "Replacing session {} for descriptor {:?}: capability set changed (reconfigure)",
-                                        existing_agent_id.to_base64(),
-                                        registration_request.agent_descriptor(),
-                                    );
-                                    self.deregister_agent_internal(
-                                        existing_agent_id,
-                                        "re-registration with different capabilities for same AgentDescriptor",
-                                    );
-                                } else if !self
-                                    .should_replace_existing_descriptor_session(existing_agent_id)
-                                {
-                                    debug!(
-                                        target: "feagi-agent",
-                                        "Ignoring duplicate registration for descriptor {:?}: existing session {} remains active",
-                                        registration_request.agent_descriptor(),
-                                        existing_agent_id.to_base64()
-                                    );
-                                    self.send_message_via_command_server(
-                                        command_control_index,
-                                        agent_id,
-                                        FeagiMessage::AgentRegistration(
-                                            AgentRegistrationMessage::ServerRespondsRegistration(
-                                                RegistrationResponse::AlreadyRegistered,
-                                            ),
-                                        ),
-                                        0,
-                                    )?;
-                                    return Ok(None);
-                                } else {
-                                    let replacement_reason = format!(
-                                        "descriptor replacement by new registration session={}",
-                                        agent_id.to_base64()
-                                    );
-                                    self.deregister_agent_internal(
-                                        existing_agent_id,
-                                        &replacement_reason,
-                                    );
-                                }
-                            }
+                            let replacement_reason = format!(
+                                "replaced by registration session={}",
+                                agent_id.to_base64()
+                            );
+                            self.deregister_agent_internal(existing_agent_id, &replacement_reason);
                         }
 
                         // register and always respond deterministically (avoid client timeouts).
@@ -814,6 +772,13 @@ impl FeagiAgentHandler {
                         };
 
                         let mapped_caps: Vec<_> = mappings.keys().cloned().collect();
+                        let sensor_endpoint = mappings.get(&AgentCapabilities::SendSensorData);
+                        info!(
+                            target: "feagi-agent",
+                            "registration accepted: session={} sensor_endpoint={:?}",
+                            agent_id.to_base64(),
+                            sensor_endpoint
+                        );
                         let response = RegistrationResponse::Success(agent_id, mappings);
                         let response_message = FeagiMessage::AgentRegistration(
                             AgentRegistrationMessage::ServerRespondsRegistration(response),
@@ -904,9 +869,26 @@ impl FeagiAgentHandler {
                         self.deregister_agent_internal(agent_id, &dereg_reason);
                         Ok(None)
                     }
+                    AgentRegistrationMessage::ClientRequestRegistration(_) => {
+                        // Same socket, already known. Replace through the registration
+                        // path so the client always gets Success or a failure, not silence.
+                        let command_control_index = self
+                            .agent_mapping_to_command_control_server_index
+                            .get(&agent_id)
+                            .copied()
+                            .ok_or_else(|| {
+                                FeagiAgentError::Other(
+                                    "No command server index for registered agent".to_string(),
+                                )
+                            })?;
+                        self.handle_messages_from_unknown_agent_ids(
+                            agent_id,
+                            &message,
+                            command_control_index,
+                        )
+                    }
                     _ => {
-                        // Already registered? dont dont register again
-                        // TODO any special exceptions?
+                        // Server-originated registration messages are not requests.
                         Ok(None)
                     }
                 }

@@ -22,7 +22,7 @@ use feagi_evolutionary::templates::create_genome_with_core_areas;
 use feagi_evolutionary::{
     GenomeMetadata, GenomeSignatures, GenomeStats, ModulatorInstance, ModulatorRegistry,
     ModulatorWrite, Morphology, MorphologyParameters, MorphologyRegistry, MorphologyType,
-    PhysiologyConfig, RuntimeGenome,
+    PhysiologyConfig, PlanMorphology, RuntimeGenome,
 };
 use feagi_npu_burst_engine::backend::CPUBackend;
 use feagi_npu_burst_engine::{DynamicNPU, RustNPU, TracingMutex};
@@ -206,6 +206,7 @@ fn modulator_write(kind: ModulatorKind) -> ModulatorWrite {
         graded: false,
         full_scale_potential: None,
         driver_cortical_id: None,
+        recency_window_bursts: None,
     }
 }
 
@@ -724,6 +725,8 @@ fn add_owned_modulator(
             graded: false,
             full_scale_potential: None,
             driver_cortical_id: driver,
+
+            recency_window_bursts: None,
         },
     );
     add_mapping(genome, src, dst, "projector", &[name]);
@@ -2473,4 +2476,321 @@ async fn adapter_marker_stamp_and_block_remap_survive_save_and_load() {
     assert_eq!(block.properties["published_to_live"], published_to_live);
     assert_eq!(block.properties["source_release_id"], json!("release-1"));
     assert_eq!(block.properties["source_catalog"], json!("staging"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Replacing an adapter leaves everything outside it unchanged
+// ---------------------------------------------------------------------------------------------
+
+/// A second adapter area, so a replacement can change the adapter's shape.
+fn second_adapter_id() -> CorticalID {
+    cortical_id(b'c', b'y')
+}
+
+/// Adapter variant one: a single adapter area between the block port and the host IO.
+fn adapter_request_one(added: &Added) -> Value {
+    wiring_request(added, strip_rows(14))
+}
+
+/// Adapter variant two: renamed region, renamed first area, a second area chained after it, a
+/// different stamp and a permuted row set. Every mapping still carries 14 synapses.
+fn adapter_request_two(added: &Added) -> Value {
+    let first = adapter_id().as_base_64();
+    let second = second_adapter_id().as_base_64();
+    json!({
+        "block_region_id": added.block_region_id,
+        "adapter": {
+            "region_name": "rewired_adapter",
+            "areas": [
+                { "cortical_id": first, "name": "adapter_a_renamed", "dimensions": [14, 1, 1] },
+                { "cortical_id": second, "name": "adapter_b", "dimensions": [14, 1, 1] },
+            ],
+        },
+        "morphologies": [{ "name": STRIP, "patterns": permuted_rows() }],
+        "mappings": [
+            { "src": added.port, "dst": first, "rules": [rule()] },
+            { "src": first, "dst": second, "rules": [rule()] },
+            { "src": second, "dst": added.io, "rules": [rule()] },
+        ],
+        "stamp": { "role": "body", "sizes": [14, 1], "revision": 2 },
+    })
+}
+
+/// Same request as `request`, asking to replace the adapter region `old_id`.
+fn replacing(mut request: Value, old_id: &str) -> Value {
+    request["replaces_adapter_region_id"] = json!(old_id);
+    request
+}
+
+/// An area's `cortical_mapping_dst` as text, with the adapter's own destination keys removed so
+/// states with and without an adapter compare on what the host and the block hold themselves.
+fn mapping_without_adapter(text: &str, adapter_ids: &[String]) -> String {
+    let mut value: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+    if let Some(map) = value.as_object_mut() {
+        for id in adapter_ids {
+            map.remove(id);
+        }
+        if map.is_empty() {
+            return "null".to_string();
+        }
+    }
+    value.to_string()
+}
+
+/// Mappings (adapter keys removed) and outgoing synapse counts of the given areas.
+fn area_view(
+    snapshot: &HostSnapshot,
+    ids: &[String],
+    adapter_ids: &[String],
+) -> std::collections::BTreeMap<String, (String, usize)> {
+    ids.iter()
+        .map(|id| {
+            (
+                id.clone(),
+                (
+                    mapping_without_adapter(&snapshot.mappings[id], adapter_ids),
+                    snapshot.outgoing_synapses[id],
+                ),
+            )
+        })
+        .collect()
+}
+
+/// What an adapter region holds, read back through the services: member areas with their name,
+/// width and outgoing synapses, the region name and stamp, and the morphology rows.
+async fn adapter_view(brain: &TestBrain, region_id: &str) -> Value {
+    let connectome = &brain.state.connectome_service;
+    let region = connectome
+        .get_brain_region(region_id)
+        .await
+        .expect("adapter region");
+    let mut members = region.cortical_areas.clone();
+    members.sort();
+    let mut areas = serde_json::Map::new();
+    for id in &members {
+        let info = connectome.get_cortical_area(id).await.expect("area");
+        areas.insert(
+            id.clone(),
+            json!([info.name, info.dimensions.0, info.outgoing_synapse_count]),
+        );
+    }
+    let morphologies = connectome.get_morphologies().await.expect("morphologies");
+    json!({
+        "name": region.name,
+        "stamp": region.properties["stamp"],
+        "adapter_for": region.properties["adapter_for"],
+        "areas": areas,
+        "rows": format!("{:?}", morphologies[STRIP].parameters),
+    })
+}
+
+/// A replace deletes and recreates the adapter's areas under a new region id, and must leave the
+/// block's internal areas and mappings, the unrelated region and every other area, region,
+/// morphology and synapse count unchanged. Posting the same adapter again as a replace is
+/// idempotent, and a changed adapter is reflected in the adapter region only.
+#[tokio::test]
+async fn replacing_an_adapter_leaves_everything_outside_it_unchanged() {
+    let brain = build_host(1_000_000).await;
+    let added = add_block(&brain).await;
+    let connectome = &brain.state.connectome_service;
+    let block = brain.region_by_name(GUEST_TITLE).await;
+    assert_eq!(block.cortical_areas.len(), 2, "block has two areas");
+    let other = block
+        .cortical_areas
+        .iter()
+        .find(|id| **id != added.port)
+        .expect("second block area")
+        .clone();
+
+    // The block's internal mapping gets a pattern morphology so it holds real synapses (3).
+    connectome
+        .create_morphology(
+            "block_internal_strip".to_string(),
+            PlanMorphology {
+                name: "block_internal_strip".to_string(),
+                patterns: (0..3).map(|i| [[i, 0, 0], [i, 0, 0]]).collect(),
+            }
+            .to_morphology(),
+        )
+        .await
+        .expect("block morphology");
+    let internal = connectome
+        .update_cortical_mapping(
+            added.port.clone(),
+            other.clone(),
+            vec![json!({ "morphology_id": "block_internal_strip" })],
+        )
+        .await
+        .expect("block internal mapping");
+    assert_eq!(internal, 3, "block internal synapses");
+
+    // The unrelated region (two areas, one mapping with one synapse).
+    connectome
+        .create_morphology(
+            "unrelated_strip".to_string(),
+            PlanMorphology {
+                name: "unrelated_strip".to_string(),
+                patterns: vec![[[0, 0, 0], [0, 0, 0]]],
+            }
+            .to_morphology(),
+        )
+        .await
+        .expect("unrelated morphology");
+    let unrelated = connectome
+        .update_cortical_mapping(
+            brain.host_area_ids[0].clone(),
+            brain.host_area_ids[1].clone(),
+            vec![json!({ "morphology_id": "unrelated_strip" })],
+        )
+        .await
+        .expect("unrelated mapping");
+    assert_eq!(unrelated, 1, "unrelated synapses");
+    let unrelated_region = brain.region_by_name("host_circuit").await;
+
+    let adapter_ids = vec![adapter_id().as_base_64(), second_adapter_id().as_base_64()];
+    let untouched: Vec<String> = brain
+        .host_area_ids
+        .iter()
+        .cloned()
+        .chain([added.io.clone(), other.clone()])
+        .collect();
+    let block_and_port: Vec<String> = untouched
+        .iter()
+        .cloned()
+        .chain([added.port.clone()])
+        .collect();
+    let before = brain.snapshot().await;
+    assert_eq!(before.outgoing_synapses[&added.port], 3);
+
+    // Adapter one, then the same adapter again as a replace: a new region id, the same result.
+    let first = wire(&brain, adapter_request_one(&added))
+        .await
+        .expect("adapter posted");
+    let first_id = region_id_of(&first);
+    let one = brain.snapshot().await;
+    let one_view = adapter_view(&brain, &first_id).await;
+    assert_eq!(
+        one.outgoing_synapses[&added.port], 17,
+        "3 internal + 14 adapter"
+    );
+
+    let again = wire(&brain, replacing(adapter_request_one(&added), &first_id))
+        .await
+        .expect("identical adapter replaces");
+    let again_id = region_id_of(&again);
+    assert_ne!(again_id, first_id, "a replace creates a new region id");
+    assert_eq!(again["replaced_adapter_region_id"], json!(first_id));
+    assert!(connectome.get_brain_region(&first_id).await.is_err());
+    let two = brain.snapshot().await;
+    assert_eq!(
+        adapter_view(&brain, &again_id).await,
+        one_view,
+        "idempotent adapter"
+    );
+    assert_eq!(
+        area_view(&two, &block_and_port, &[]),
+        area_view(&one, &block_and_port, &[]),
+        "idempotent replace changed block or host areas"
+    );
+    assert_eq!(two.areas, one.areas);
+    assert_eq!(two.morphologies, one.morphologies);
+    assert_eq!(two.modulators, one.modulators);
+    assert_eq!(two.classifiers, one.classifiers);
+    assert_eq!(
+        two.mappings, one.mappings,
+        "idempotent replace changed a mapping"
+    );
+    assert_eq!(two.outgoing_synapses, one.outgoing_synapses);
+    assert_eq!(two.region_members.len(), one.region_members.len());
+
+    // A changed adapter replaces the adapter and nothing else.
+    let changed = wire(&brain, replacing(adapter_request_two(&added), &again_id))
+        .await
+        .expect("changed adapter replaces");
+    let changed_id = region_id_of(&changed);
+    assert_eq!(changed["replaced_adapter_region_id"], json!(again_id));
+    assert!(connectome.get_brain_region(&again_id).await.is_err());
+    let three = brain.snapshot().await;
+    let changed_view = adapter_view(&brain, &changed_id).await;
+    assert_eq!(changed_view["name"], json!("rewired_adapter"));
+    assert_eq!(changed_view["stamp"]["revision"], json!(2));
+    assert_eq!(changed_view["adapter_for"], json!(added.block_region_id));
+    let areas = changed_view["areas"].as_object().expect("areas");
+    assert_eq!(areas.len(), 2, "both adapter areas present");
+    assert_eq!(
+        areas[&adapter_ids[0]],
+        json!(["adapter_a_renamed", 14, 14]),
+        "first adapter area renamed, chained to the second"
+    );
+    assert_eq!(areas[&adapter_ids[1]], json!(["adapter_b", 14, 14]));
+    assert_ne!(changed_view["rows"], one_view["rows"], "rows replaced");
+
+    // Outside the adapter: block, port and unrelated areas hold the same mappings and synapses
+    // after the changed replace as after the first post, and the unrelated region and block
+    // internals also equal the state before any adapter.
+    assert_eq!(
+        area_view(&three, &block_and_port, &[]),
+        area_view(&one, &block_and_port, &[]),
+        "changed replace altered block, port or host areas"
+    );
+    assert_eq!(
+        area_view(&three, &untouched, &adapter_ids),
+        area_view(&before, &untouched, &adapter_ids),
+        "block internals or unrelated areas differ from before the adapter"
+    );
+    assert_eq!(
+        mapping_without_adapter(&three.mappings[&added.port], &adapter_ids),
+        mapping_without_adapter(&before.mappings[&added.port], &adapter_ids),
+        "block internal mapping on the port"
+    );
+    assert_eq!(three.outgoing_synapses[&other], 0);
+    assert_eq!(three.outgoing_synapses[&added.port], 17);
+    assert_eq!(
+        three.outgoing_synapses[&brain.host_area_ids[0]], 1,
+        "unrelated synapses"
+    );
+    for region in [
+        &unrelated_region.region_id,
+        &added.block_region_id,
+        &brain.root_id,
+    ] {
+        let members = |s: &HostSnapshot| s.region_members.get(region).cloned();
+        let strip = |members: Option<Vec<String>>| {
+            members.map(|m| {
+                m.into_iter()
+                    .filter(|id| !adapter_ids.contains(id))
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(
+            strip(members(&three)),
+            strip(members(&before)),
+            "members of {region}"
+        );
+    }
+    assert_eq!(
+        three.morphologies.len(),
+        before.morphologies.len() + 1,
+        "only the strip is new"
+    );
+    assert!(three.morphologies.contains(STRIP));
+    assert_eq!(three.modulators, before.modulators);
+    assert_eq!(three.classifiers, before.classifiers);
+    let regions_now: BTreeSet<String> = three
+        .regions
+        .iter()
+        .filter(|id| **id != changed_id)
+        .cloned()
+        .collect();
+    assert_eq!(
+        regions_now, before.regions,
+        "only the adapter region is new"
+    );
+    let areas_now: BTreeSet<String> = three
+        .areas
+        .iter()
+        .filter(|id| !adapter_ids.contains(id))
+        .cloned()
+        .collect();
+    assert_eq!(areas_now, before.areas, "only the adapter areas are new");
 }
