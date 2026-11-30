@@ -3,7 +3,6 @@
 //! adding / removing cortical areas (these types of edits are considered "reshaping" and require
 //! the flag for this to be enabled and requires alloc).
 
-use std::marker::PhantomData;
 use connectome_basis::neuron_model::wrapped_indexing::CorticalAreaEngineIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepEnum, ConnectomeReshapeStepResultantEnum};
@@ -29,9 +28,9 @@ pub trait ConnectomeEditHandler<FIQ: FeagiIndexQuantization, Command: Connectome
 
 //region Grouped via Enums
 
-pub trait ConnectomeEditEnumHandler<FIQ: FeagiIndexQuantization>:
-    Sized + ConnectomeEditHandler<FIQ, ConnectomeEditNothing<FIQ>>
-+ ConnectomeEditHandler<FIQ, ConnectomeEditReshapeStep<FIQ>>
+pub trait ConnectomeEditEnumHandler<FIQ: FeagiIndexQuantization>: 
+Sized
++ ConnectomeEditHandler<FIQ, ConnectomeEditNothing<FIQ>>
 {
     /// Has the burst engine run some edit
     async fn handle_connectome_edit_enum(
@@ -52,13 +51,13 @@ pub enum ConnectomeEditEnum<FIQ: FeagiIndexQuantization> {
     Nothing(ConnectomeEditNothing<FIQ>),
     // TODO more (in memory stuff)
     #[cfg(feature = "allow-reshape-edits")]
-    EditConnectomeStep(ConnectomeEditReshapeStep<FIQ>),
+    EditConnectomeStep(ConnectomeReshapeStepEnum<FIQ>),
 }
 
 pub enum ConnectomeEditResultantEnum<FIQ: FeagiIndexQuantization> {
     Nothing(ConnectomeEditResultantNothing<FIQ>),
     #[cfg(feature = "allow-reshape-edits")]
-    EditConnectomeStep(ConnectomeEditReshapeStepResultant<FIQ>),
+    EditConnectomeStep(ConnectomeReshapeStepResultantEnum<FIQ>),
 }
 
 //endregion
@@ -107,33 +106,32 @@ impl<FIQ: FeagiIndexQuantization> Into<ConnectomeEditResultantEnum<FIQ>> for Con
 
 // TODO Probes
 
-//region Connectome Reshaping
+/// Edits that require memory reallocation
+#[cfg(feature = "allow-reshape-edits")]
+pub mod reshape {
+    use connectome_basis::quantization_levels::FeagiIndexQuantization;
+    use crate::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultant, ConnectomeEditResultantEnum, ConnectomeEditStep};
+    use crate::connectome_reshaping::{ConnectomeReshapeStepEnum, ConnectomeReshapeStepResultantEnum};
 
-// NOTE: ConnectomeReshapeStepEnum<FIQ> if from another mod, as is ConnectomeEditStepResultantEnum<FIQ
+    impl<FIQ: FeagiIndexQuantization> ConnectomeEditStep<FIQ> for ConnectomeReshapeStepEnum<FIQ> {
+        type Resultant = ConnectomeReshapeStepResultantEnum<FIQ>;
+    }
 
-pub type ConnectomeEditReshapeStep<FIQ: FeagiIndexQuantization> = ConnectomeReshapeStepEnum<FIQ>;
+    impl<FIQ: FeagiIndexQuantization> Into<ConnectomeEditEnum<FIQ>> for ConnectomeReshapeStepEnum<FIQ> {
+        fn into(self) -> ConnectomeEditEnum<FIQ> {
+            ConnectomeEditEnum::EditConnectomeStep(self)
+        }
+    }
 
-impl<FIQ: FeagiIndexQuantization> ConnectomeEditStep<FIQ> for ConnectomeEditReshapeStep<FIQ> {
-    type Resultant = ConnectomeEditReshapeStepResultant<FIQ>;
-}
+    impl<FIQ: FeagiIndexQuantization> ConnectomeEditResultant<FIQ> for ConnectomeReshapeStepResultantEnum<FIQ> {}
 
-impl<FIQ: FeagiIndexQuantization> Into<ConnectomeEditEnum<FIQ>> for ConnectomeEditReshapeStep<FIQ> {
-    fn into(self) -> ConnectomeEditEnum<FIQ> {
-        ConnectomeEditEnum::EditConnectomeStep(self)
+    impl<FIQ: FeagiIndexQuantization> Into<ConnectomeEditResultantEnum<FIQ>> for ConnectomeReshapeStepResultantEnum<FIQ> {
+        fn into(self) -> ConnectomeEditResultantEnum<FIQ> {
+            ConnectomeEditResultantEnum::EditConnectomeStep(self)
+        }
     }
 }
 
-type ConnectomeEditReshapeStepResultant<FIQ: FeagiIndexQuantization> = ConnectomeReshapeStepResultantEnum<FIQ>;
-
-impl<FIQ: FeagiIndexQuantization> ConnectomeEditResultant<FIQ> for ConnectomeReshapeStepResultantEnum<FIQ> {}
-
-impl<FIQ: FeagiIndexQuantization> Into<ConnectomeEditResultantEnum<FIQ>> for ConnectomeReshapeStepResultantEnum<FIQ> {
-    fn into(self) -> ConnectomeEditResultantEnum<FIQ> {
-        ConnectomeEditResultantEnum::EditConnectomeStep(self)
-    }
-}
-
-//endregion
 
 //endregion
 

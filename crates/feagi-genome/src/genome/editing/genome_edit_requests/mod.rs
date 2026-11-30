@@ -4,6 +4,8 @@ use serde::Serialize;
 use std::fmt::Debug;
 use steps::GenomeEditStepEnum;
 
+// TODO stop using steps here. Just have these be group requests that can be validated and translated to genome edit commands (plural)
+
 pub mod load_genome;
 pub mod amalgamate_genome;
 pub mod edit_genome;
