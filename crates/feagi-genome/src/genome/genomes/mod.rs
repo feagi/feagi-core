@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
+use crate::basis::brain_region::{BrainRegionID};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::genome::genomes::brain_region::{BrainRegionGenomeContext, BrainRegionContainer, BrainRegionContainerRef, BrainRegionHierarchyContextRoot, BrainRegionSet, BrainRegionSetError};
 use crate::genome::genomes::cortical_area::{CorticalAreaSet, GenomeCorticalAreaContext};
@@ -17,11 +17,14 @@ pub trait GenomePublicInterface<FIQ: FeagiIndexQuantization> {
     type BrainRegionSet: BrainRegionSet<BrainRegionContext=Self::BrainRegionContext>;
     type BrainRegionContext: BrainRegionGenomeContext;
     type CorticalAreaSet: CorticalAreaSet<FIQ>;
-    
-    fn get_brain_region_set(&self) -> &Self::BrainRegionSet;
-    
-    fn get_cortical_area_set(&self) -> &Self::CorticalAreaSet;
 
+    fn get_root_brain_region(&self) -> ();
+
+    fn get_inner_brain_regions(&self) -> ();
+
+    fn get_cortical_areas(&self) -> ();
+
+    
     //fn get_connectivity_rule_context(&self) -> Result<(), ()>;
 
     //fn get_cortical_mapping_set(&self) -> Result<(), ()>;

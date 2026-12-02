@@ -7,6 +7,105 @@ use connectome_basis::neuron_model::wrapped_indexing::CorticalAreaEngineIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepEnum, ConnectomeReshapeStepResultantEnum};
 
+macro_rules! _impl_connectome_edit_step_requirements {
+    {$StepSpecificName:ident $(<$Generic:ident>)?} => {
+        paste::paste! {
+
+            impl<FIQ: FeagiIndexQuantization> ConnectomeEditStep<FIQ> for [<ConnectomeEdit $StepSpecificName>]$(<$Generic>)? {
+                type Resultant = [<ConnectomeEditResultant $StepSpecificName>]$(<$Generic>)?;
+            }
+
+            impl<FIQ: FeagiIndexQuantization> ConnectomeEditResultant<FIQ> for [<ConnectomeEditResultant $StepSpecificName>]$(<$Generic>)? {}
+
+            impl<FIQ: FeagiIndexQuantization> From<[<ConnectomeEdit $StepSpecificName>]$(<$Generic>)?> for ConnectomeEditEnum<FIQ> {
+                fn from(value: [<ConnectomeEdit $StepSpecificName>]$(<$Generic>)?) -> Self {
+                    ConnectomeEditEnum::$StepSpecificName(value)
+                }
+            }
+
+            impl<FIQ: FeagiIndexQuantization> From<[<ConnectomeEditResultant $StepSpecificName>]$(<$Generic>)?> for ConnectomeEditResultantEnum<FIQ> {
+                fn from(value: [<ConnectomeEditResultant $StepSpecificName>]$(<$Generic>)?) -> Self {
+                    ConnectomeEditResultantEnum::$StepSpecificName(value)
+                }
+            }
+        }
+    };
+}
+
+macro_rules! create_step_and_result_enums {
+    {
+        $($StepSpecificName:ident $(<$Generic:ident>)?, )+
+    } => {
+
+        paste::paste! {
+
+            /// Commands relevant to a specific burst engine as a passable enum
+            pub enum ConnectomeEditEnum<FIQ: FeagiIndexQuantization> {
+                $($StepSpecificName([<ConnectomeEdit $StepSpecificName>]$(<$Generic>)?),)+
+                #[cfg(feature = "allow-reshape-edits")]
+                EditConnectomeStep(ConnectomeReshapeStepEnum<FIQ>),
+            }
+
+            pub enum ConnectomeEditResultantEnum<FIQ: FeagiIndexQuantization> {
+                $($StepSpecificName([<ConnectomeEditResultant $StepSpecificName>]$(<$Generic>)?),)+
+                #[cfg(feature = "allow-reshape-edits")]
+                EditConnectomeStep(ConnectomeReshapeStepResultantEnum<FIQ>),
+            }
+
+            /// Implemented by burst engines that can handle every edit
+            #[cfg(feature = "allow-reshape-edits")]
+            pub trait ConnectomeEditEnumHandler<FIQ: FeagiIndexQuantization>:
+            Sized
+            $(+ ConnectomeEditHandler<FIQ, [<ConnectomeEdit $StepSpecificName>]$(<$Generic>)?>)+
+            + ConnectomeEditHandler<FIQ, ConnectomeReshapeStepEnum<FIQ>>
+            {
+                /// Has the burst engine run some edit
+                async fn handle_connectome_edit_enum(&mut self, edit: ConnectomeEditEnum<FIQ>)
+                    -> Result<ConnectomeEditResultantEnum<FIQ>, ConnectomeEditError<FIQ>> {
+
+                    match edit {
+                        $(
+                            ConnectomeEditEnum::$StepSpecificName(edit) => {
+                                <Self as ConnectomeEditHandler<FIQ, [<ConnectomeEdit $StepSpecificName>]$(<$Generic>)?>>
+                                    ::handle_edit(self, edit).await.map(Into::into)
+                            }
+                        )+
+                        ConnectomeEditEnum::EditConnectomeStep(edit) => {
+                            <Self as ConnectomeEditHandler<FIQ, ConnectomeReshapeStepEnum<FIQ>>>
+                                ::handle_edit(self, edit).await.map(Into::into)
+                        }
+                    }
+                }
+            }
+
+            /// Implemented by burst engines that can handle every edit
+            #[cfg(not(feature = "allow-reshape-edits"))]
+            pub trait ConnectomeEditEnumHandler<FIQ: FeagiIndexQuantization>:
+            Sized
+            $(+ ConnectomeEditHandler<FIQ, [<ConnectomeEdit $StepSpecificName>]$(<$Generic>)?>)+
+            {
+                /// Has the burst engine run some edit
+                async fn handle_connectome_edit_enum(&mut self, edit: ConnectomeEditEnum<FIQ>)
+                    -> Result<ConnectomeEditResultantEnum<FIQ>, ConnectomeEditError<FIQ>> {
+
+                    match edit {
+                        $(
+                            ConnectomeEditEnum::$StepSpecificName(edit) => {
+                                <Self as ConnectomeEditHandler<FIQ, [<ConnectomeEdit $StepSpecificName>]$(<$Generic>)?>>
+                                    ::handle_edit(self, edit).await.map(Into::into)
+                            }
+                        )+
+                    }
+                }
+            }
+
+            $( _impl_connectome_edit_step_requirements!($StepSpecificName $(<$Generic>)?); )+
+
+        }
+
+    }
+}
+
 //region Root Traits
 
 /// Commands relevant to a specific burst engine
@@ -26,43 +125,14 @@ pub trait ConnectomeEditHandler<FIQ: FeagiIndexQuantization, Command: Connectome
 
 //endregion
 
-//region Grouped via Enums
-
-pub trait ConnectomeEditEnumHandler<FIQ: FeagiIndexQuantization>: 
-Sized
-+ ConnectomeEditHandler<FIQ, ConnectomeEditNothing<FIQ>>
-{
-    /// Has the burst engine run some edit
-    async fn handle_connectome_edit_enum(
-        &mut self,
-        edit: ConnectomeEditEnum<FIQ>,
-    ) -> Result<ConnectomeEditResultantEnum<FIQ>, ConnectomeEditError<FIQ>> {
-        match edit {
-            ConnectomeEditEnum::Nothing(a) => Ok(self.handle_edit(a).await?.into()),
-
-            #[cfg(feature = "allow-reshape-edits")]
-            ConnectomeEditEnum::EditConnectomeStep(a) => Ok(self.handle_edit(a).await?.into()),
-        }
-    }
+// Generate `ConnectomeEditEnum`, `ConnectomeEditResultantEnum`, `ConnectomeEditEnumHandler`,
+// and the trait / conversion impls for each edit. Append `<FIQ>` if the edit structs are generic over FIQ.
+// The feature gated `EditConnectomeStep` (reshape) variant is added automatically.
+create_step_and_result_enums! {
+    Nothing<FIQ>,
 }
 
-/// Commands relevant to a specific burst engine as a passable enum
-pub enum ConnectomeEditEnum<FIQ: FeagiIndexQuantization> {
-    Nothing(ConnectomeEditNothing<FIQ>),
-    // TODO more (in memory stuff)
-    #[cfg(feature = "allow-reshape-edits")]
-    EditConnectomeStep(ConnectomeReshapeStepEnum<FIQ>),
-}
-
-pub enum ConnectomeEditResultantEnum<FIQ: FeagiIndexQuantization> {
-    Nothing(ConnectomeEditResultantNothing<FIQ>),
-    #[cfg(feature = "allow-reshape-edits")]
-    EditConnectomeStep(ConnectomeReshapeStepResultantEnum<FIQ>),
-}
-
-//endregion
-
-//region Edits and Resulants
+//region Steps
 
 //region Nothing
 
@@ -75,28 +145,10 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditNothing<FIQ> {
     pub fn new() -> Self { Self(core::marker::PhantomData) }
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectomeEditStep<FIQ> for ConnectomeEditNothing<FIQ> {
-    type Resultant = ConnectomeEditResultantNothing<FIQ>;
-}
-
-impl<FIQ: FeagiIndexQuantization> Into<ConnectomeEditEnum<FIQ>> for ConnectomeEditNothing<FIQ> {
-    fn into(self) -> ConnectomeEditEnum<FIQ> {
-        ConnectomeEditEnum::Nothing(self)
-    }
-}
-
-
 
 /// Response to a Nothing Command. No possible error
 pub struct ConnectomeEditResultantNothing<FIQ: FeagiIndexQuantization>(core::marker::PhantomData<FIQ>);
 
-impl<FIQ: FeagiIndexQuantization> ConnectomeEditResultant<FIQ> for ConnectomeEditResultantNothing<FIQ> {}
-
-impl<FIQ: FeagiIndexQuantization> Into<ConnectomeEditResultantEnum<FIQ>> for ConnectomeEditResultantNothing<FIQ> {
-    fn into(self) -> ConnectomeEditResultantEnum<FIQ> {
-        ConnectomeEditResultantEnum::Nothing(self)
-    }
-}
 
 //endregion
 

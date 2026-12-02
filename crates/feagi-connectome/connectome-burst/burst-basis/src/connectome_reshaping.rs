@@ -3,6 +3,7 @@
 
 use connectome_basis::neuron_model::wrapped_indexing::CorticalAreaEngineIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use connectome_basis::synapse_model::wrapped_indexing::AxonBundleEngineIndex;
 use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
 use connectome_models::neuron_models::models::{NMModeled, NMNeurogenesisStorageOrGenerator};
 
@@ -79,6 +80,8 @@ macro_rules! create_step_and_result_enums {
     }
 }
 
+//region Root Traits
+
 /// Defines some sort of reshape step for the connectome, and the result that should be returned
 pub trait ConnectomeReshapeStep<FIQ: FeagiIndexQuantization>: Sized + Into<ConnectomeReshapeStepEnum<FIQ>> {
     /// What would be returned if everything went fine
@@ -94,21 +97,18 @@ pub trait ConnectomeReshapeStepHandler<FIQ: FeagiIndexQuantization, Reshape: Con
     async fn handle_reshape(&mut self, step: Reshape) -> Result<Reshape::Resultant, ConnectomeReshapeError<FIQ>>;
 }
 
+//endregion
+
 // Generate `ConnectomeReshapeStepEnum`, `ConnectomeReshapeStepResultantEnum`, `ConnectomeReshapeStepEnumHandler`,
 // and the trait / conversion impls for each step. Append `<FIQ>` if the step structs are generic over FIQ.
 create_step_and_result_enums! {
     CorticalAreaAdd<FIQ>,
+    CorticalMappingAdd<FIQ>,
 }
 
 //region Steps
 
-//region Nothing
-
-//endregion
-
-//region Cortical Areas
-
-//region Add
+//region Add Cortical Area
 
 pub struct ConnectomeReshapeStepCorticalAreaAdd<FIQ: FeagiIndexQuantization> {
     pub cortical_area_neurogenesis: NMModeled<NMNeurogenesisStorageOrGenerator<FIQ>>,
@@ -122,19 +122,33 @@ pub struct ConnectomeReshapeResultantCorticalAreaAdd<FIQ: FeagiIndexQuantization
 
 //endregion
 
-// TODO DELETE
+// TODO DELETE Cortical Area
 
-// TODO RESIZE
+// TODO DOWNLOAD Cortical Area (good for backing up before deletion)
+
+// TODO RESIZE Cortical Area (grow?)
+
+//region Add Cortical Mapping
+
+pub struct ConnectomeReshapeStepCorticalMappingAdd<FIQ: FeagiIndexQuantization> {
+    pub source_index: CorticalAreaEngineIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub destination_index: CorticalAreaEngineIndex<FIQ::CorticalAreaIndexCountQuant>,
+    // TODO mapping properties
+}
+
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantCorticalMappingAdd<FIQ: FeagiIndexQuantization> {
+    // TODO
+    pub mapping_axon_index: AxonBundleEngineIndex<FIQ::CorticalMappingEntryIndexCountQuant>
+}
 
 //endregion
 
-//region Cortical Mappings
+// TODO ADD Cortical Mappings
 
-// TODO ADD
+// TODO DELETE Cortical Mappings
 
-// TODO DELETE
-
-//endregion
+// TODO GROW Cortical Mappings
 
 //endregion
 
