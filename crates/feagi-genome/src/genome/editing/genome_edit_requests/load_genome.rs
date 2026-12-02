@@ -1,73 +1,78 @@
-use crate::basis::brain_region::BrainRegionIdAndAncestryConstructor;
-use crate::genome::editing::genome_edit_requests::steps::GenomeEditStepEnumAdditive;
-use crate::genome::editing::genome_edit_requests::{GenomeEditRequests, GenomeEditSequenceIntensity};
-use crate::genome::genome_object::GenomeObjectMetadata;
+use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
+use crate::basis::cortical_area::cortical_identifiers::FauxCorticalIdentifier;
+use crate::basis::cortical_area::CorticalTypedSpawningRequest;
+use crate::genome::genome_object::{GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::{Deserialize, Serialize};
 
 
-/// A Genome Edit Sequence specific for loading a new genome. Will cause a genome reload.
-/// Can be sent empty without further steps to load a void genome. Steps can only add data, not
-/// edit or remove anything
+/// Edit Request for loading a genome, replacing whatever was currently loaded
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(bound = "")]
-pub struct GenomeEditRequestsLoadGenome<FIQ: FeagiIndexQuantization> {
+pub struct GenomeEditRequestLoadGenome<FIQ: FeagiIndexQuantization> {
+    root_region_id: BrainRegionID,
+    root_ancestry_id: BrainRegionAncestryID,
     genome_metadata: GenomeObjectMetadata,
     target_burst_rate: TargetFrequency,
-    new_root_ids: BrainRegionIdAndAncestryConstructor,
-    steps: Vec<GenomeEditStepEnumAdditive<FIQ>>
+    steps: Vec<GenomeEditRequestLoadGenomeSteps<FIQ>>,
 }
 
-impl<FIQ: FeagiIndexQuantization> GenomeEditRequestsLoadGenome<FIQ> {
-
-    //region Default Genome Reloads
+impl<FIQ: FeagiIndexQuantization> GenomeEditRequestLoadGenome<FIQ> {
+    pub(crate) fn new(
+        root_region_id: BrainRegionID,
+        root_ancestry_id: BrainRegionAncestryID,
+        genome_metadata: GenomeObjectMetadata,
+        target_burst_rate: TargetFrequency,
+        steps: Vec<GenomeEditRequestLoadGenomeSteps<FIQ>>,
+    ) -> Self {
+        Self {
+            root_region_id,
+            root_ancestry_id,
+            genome_metadata,
+            target_burst_rate,
+            steps,
+        }
+    }
 
     // TODO potentially make this one private, we may not want to allow building void genomes but this is a good start point
     /// Builds a new request to reset to a void empty genome, with nothing but the root
     /// brain region. No Cortical areas, No Mappings, No Connectivity Rules
-    pub fn request_reload_to_void_genome(
-        genome_metadata: GenomeObjectMetadata,
-        target_burst_rate: TargetFrequency,
-        new_root_ids: BrainRegionIdAndAncestryConstructor,
-    ) -> Self {
+    pub fn new_void_genome(genome_metadata: GenomeObjectMetadata, target_burst_rate: TargetFrequency) -> Self {
+        let root_region_id = BrainRegionID::new_now();
+        let root_ancestry_id = root_region_id.clone().into();
+
         Self {
+            root_region_id,
+            root_ancestry_id,
             genome_metadata,
             target_burst_rate,
-            new_root_ids,
             steps: vec![],
         }
     }
 
-    // TODO barebones, other setups?
-
-    //endregion
-
-    pub fn genome_metadata(&self) -> &GenomeObjectMetadata {
-        &self.genome_metadata
-    }
-
-    pub fn target_burst_rate(&self) -> TargetFrequency {
-        self.target_burst_rate
-    }
-
-    pub fn new_root_ids(&self) -> &BrainRegionIdAndAncestryConstructor {
-        &self.new_root_ids
-    }
+    // TODO from storage genome
 }
 
-impl<FIQ: FeagiIndexQuantization> GenomeEditRequests<FIQ> for GenomeEditRequestsLoadGenome<FIQ> {
-    type EditStepEnum = GenomeEditStepEnumAdditive<FIQ>;
-
-    fn get_intensity(&self) -> GenomeEditSequenceIntensity {
-        GenomeEditSequenceIntensity::ConnectomeReloading // This always reloads
-    }
-
-    fn add_step(&mut self, step: impl Into<Self::EditStepEnum>) {
-        self.steps.push(step.into())
-    }
-
-    fn iter_steps(&self) -> impl Iterator<Item = &Self::EditStepEnum> {
-        self.steps.iter()
-    }
+/// A step for loading a genome
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound = "")]
+pub(crate) enum GenomeEditRequestLoadGenomeSteps<FIQ: FeagiIndexQuantization> {
+    AddBrainRegion {
+        parent_id: BrainRegionID,
+        id: BrainRegionID,
+        ancestry_id: BrainRegionAncestryID,
+        metadata: GenomeObjectMetadata,
+        positioning: GenomeObjectPositioning,
+    },
+    AddCorticalArea {
+        parent_id: BrainRegionID,
+        faux_id: FauxCorticalIdentifier,
+        metadata: GenomeObjectMetadata,
+        positioning: GenomeObjectPositioning,
+        spawner: CorticalTypedSpawningRequest<FIQ>,
+    },
+    //AddConnectivityRule(),
+    //AddCorticalMapping(),
 }
+

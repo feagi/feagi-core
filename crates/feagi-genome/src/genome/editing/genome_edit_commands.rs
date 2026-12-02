@@ -6,7 +6,9 @@ use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_area::CorticalTypedSpawningValidated;
 use crate::genome::genome_object::{GenomeObjectMetadata, GenomeObjectPositioning};
 
-pub trait GenomeEditCommandStep<FIQ: FeagiIndexQuantization>: {
+
+/// One step of editing the genome, with or without connectome consequences
+pub(crate) trait GenomeEditCommandStep<FIQ: FeagiIndexQuantization>: {
 
     /// What Edit should be ran
     type ConnectomeStep: ConnectomeEditStep<FIQ>;
@@ -18,9 +20,8 @@ pub trait GenomeEditCommandStep<FIQ: FeagiIndexQuantization>: {
     fn apply_command_to_designer_genome(self, connectome_response: <Self::ConnectomeStep as ConnectomeEditStep<FIQ>>::Resultant,  designer_genome: ());
 
     // TODO add to genomes (specific types, with or without connectome result)
-
-
 }
+
 
 pub enum GenomeEditCommandStepEnum<FIQ: FeagiIndexQuantization> {
     BrainRegionAdd(GenomeEditCommandStepBrainRegionAdd),
@@ -34,6 +35,8 @@ pub enum GenomeEditCommandStepEnum<FIQ: FeagiIndexQuantization> {
     //CorticalAreaDelete
     //Mappings renable...
 }
+
+
 
 //region Brain Region Add
 /// Command for adding an empty brain region to an existing genome

@@ -79,32 +79,12 @@ where
 
 
 
-impl<FIQ, VIS> ConnectomeEditEnumHandler<FIQ> for BurstEngineCPUPlacebo<FIQ, VIS>
-where
-    FIQ: FeagiIndexQuantization,
-    VIS: BurstEngineVisualizationSupport
-{
-
-}
-
-
 impl<FIQ, VIS> ConnectomeEditHandler<FIQ, ConnectomeEditNothing<FIQ>> for BurstEngineCPUPlacebo<FIQ, VIS>
 where
     FIQ: FeagiIndexQuantization,
     VIS: BurstEngineVisualizationSupport
 {
     async fn handle_edit(&mut self, edit: ConnectomeEditNothing<FIQ>) -> Result<<burst_basis::connectome_editing::ConnectomeEditNothing<FIQ> as burst_basis::connectome_editing::ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
-        todo!()
-    }
-}
-
-#[cfg(feature = "allow-reshape-edits")]
-impl<FIQ, VIS> ConnectomeEditHandler<FIQ, burst_basis::connectome_editing::ConnectomeEditReshapeStep<FIQ>> for BurstEngineCPUPlacebo<FIQ, VIS>
-where
-    FIQ: FeagiIndexQuantization,
-    VIS: BurstEngineVisualizationSupport
-{
-    async fn handle_edit(&mut self, edit: burst_basis::connectome_editing::ConnectomeEditReshapeStep<FIQ>) -> Result<<burst_basis::connectome_editing::ConnectomeEditReshapeStep<FIQ> as burst_basis::connectome_editing::ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
         todo!()
     }
 }
