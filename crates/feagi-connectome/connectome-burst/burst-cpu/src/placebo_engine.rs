@@ -3,6 +3,7 @@
 
 use burst_basis::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditEnumHandler, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing};
+use burst_basis::connectome_reshaping::ConnectomeReshapeStepEnum;
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::visualization::BurstEngineVisualizationSupport;
 use connectome_basis::neuron_model::wrapped_indexing::CorticalAreaEngineIndex;
@@ -18,6 +19,18 @@ where
     next_cortical_index: CorticalAreaEngineIndex<FIQ::CorticalAreaIndexCountQuant>,
     _t: VIS::VisualizationTransmitter,
     _p: core::marker::PhantomData<VIS>
+}
+
+impl<FIQ, VIS> ConnectomeEditEnumHandler<FIQ> for BurstEngineCPUPlacebo<FIQ, VIS> where FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport, {}
+
+impl<FIQ, VIS> ConnectomeEditHandler<FIQ, ConnectomeReshapeStepEnum<FIQ>> for BurstEngineCPUPlacebo<FIQ, VIS>
+where
+    FIQ: FeagiIndexQuantization,
+    VIS: BurstEngineVisualizationSupport,
+{
+    async fn handle_edit(&mut self, edit: ConnectomeReshapeStepEnum<FIQ>) -> Result<ConnectomeReshapeStepEnum<FIQ>::Resultant, ConnectomeEditError<FIQ>> {
+        todo!()
+    }
 }
 
 impl<FIQ, VIS> BurstEngine<FIQ, VIS> for BurstEngineCPUPlacebo<FIQ, VIS>
