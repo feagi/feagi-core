@@ -4,8 +4,8 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::genome::genome_object::{GenomeObjectMetadata, GenomeObjectPositioning};
-use crate::genome::genomes::brain_region::{BrainRegionGenomeContext, BrainRegionContainer, BrainRegionContainerRef, BrainRegionHierarchyContextRoot, BrainRegionSet, BrainRegionSetError, BrainRegionHierarchyContextInner, BrainRegionContainerRefMut};
-use crate::genome::genomes::cortical_area::{CorticalAreaContainer, CorticalAreaSet, GenomeCorticalAreaContext, StoredNeuronDataContext};
+use crate::genome::genomes::brain_region::{BrainRegionGenomeContext, BrainRegionContainer, BrainRegionContainerRef, BrainRegionHierarchyContextRoot, BrainRegionHierarchyContextInner, BrainRegionContainerRefMut, BrainRegionContainerUniversalMut};
+use crate::genome::genomes::cortical_area::{CorticalAreaContainer, GenomeCorticalAreaContext, NeuroGenesisContext};
 
 pub mod designer;
 pub mod brain_region;
@@ -15,27 +15,11 @@ pub mod cortical_area;
 /// Allows access to internal data states of a Genome Implementation
 pub trait GenomePublicInterface<FIQ: FeagiIndexQuantization>: GenomeInternalInterface<FIQ> {
 
+    //region Brain Region
+
     fn get_root_brain_region(&self) -> &BrainRegionContainer<Self::BrainRegionContext, BrainRegionHierarchyContextRoot>;
 
     fn get_inner_brain_regions(&self) -> &HashMap<BrainRegionID, BrainRegionContainer<Self::BrainRegionContext, BrainRegionHierarchyContextInner>>;
-
-    fn get_cortical_areas(&self) -> &HashMap<CorticalIdentifier, CorticalAreaContainer<FIQ, Self::CorticalAreaContext, Self::StoredNeuronDataContext>>;
-
-    // TODO
-
-    //fn get_connectivity_rules(&self) -> Result<(), ()>;
-
-    //fn get_cortical_mapping(&self) -> Result<(), ()>;
-
-    //fn get_mapping_entry(&self) -> Result<(), ()>;
-
-    //fn get_brain_region_ids_contained_by_region(&self) -> &HashSet<BrainRegionID>;
-
-    //fn get_area_ids_contained_by_region(&self) -> &HashSet<CorticalIdentifier>;
-
-    //region default impls
-
-    //region BrainRegion
 
     /// Returns true if the given brain region ID is contained by the genome
     fn contains_brain_region_id(&self, region_id: &BrainRegionID) -> bool {
@@ -67,19 +51,32 @@ pub trait GenomePublicInterface<FIQ: FeagiIndexQuantization>: GenomeInternalInte
 
     //region Cortical Area
 
+    fn get_cortical_areas(&self) -> &HashMap<CorticalIdentifier, CorticalAreaContainer<FIQ, Self::CorticalAreaContext, Self::NeuroGenesisContext>>;
+
     /// Returns true if the given cortical identifier has a cortical area
     fn contains_cortical_area_id(&self, cortical_identifier: &CorticalIdentifier) -> bool {
         self.get_cortical_areas().contains_key(cortical_identifier)
     }
 
     /// Gets the cortical area by identifier if it exists
-    fn get_cortical_area(&self, cortical_identifier: &CorticalIdentifier) -> Option<&CorticalAreaContainer<FIQ, Self::CorticalAreaContext, Self::StoredNeuronDataContext>> {
+    fn get_cortical_area(&self, cortical_identifier: &CorticalIdentifier) -> Option<&CorticalAreaContainer<FIQ, Self::CorticalAreaContext, Self::NeuroGenesisContext>> {
         self.get_cortical_areas().get(cortical_identifier)
     }
 
     //endregion
 
-    //endregion
+    // TODO
+
+    //fn get_connectivity_rules(&self) -> Result<(), ()>;
+
+    //fn get_cortical_mapping(&self) -> Result<(), ()>;
+
+    //fn get_mapping_entry(&self) -> Result<(), ()>;
+
+    //fn get_brain_region_ids_contained_by_region(&self) -> &HashSet<BrainRegionID>;
+
+    //fn get_area_ids_contained_by_region(&self) -> &HashSet<CorticalIdentifier>;
+
 }
 
 /// Allows direct modification to genome structures that are accompanied by connectome level
@@ -92,50 +89,15 @@ pub(crate) trait GenomeInternalInterface<FIQ: FeagiIndexQuantization> {
     /// Specific Genome implementations of a cortical area
     type CorticalAreaContext: GenomeCorticalAreaContext;
     /// What type of neurogenesis is stored per cortical area (storage, Generator, or Either)
-    type StoredNeuronDataContext: StoredNeuronDataContext<FIQ>;
+    type NeuroGenesisContext: NeuroGenesisContext<FIQ>;
+
+    // TODO expose corruption errors
 
     //region Brain Region
 
     fn get_root_brain_region_mut(&mut self) -> &mut BrainRegionContainer<Self::BrainRegionContext, BrainRegionHierarchyContextRoot>;
 
     fn get_inner_brain_regions_mut(&mut self) -> &mut HashMap<BrainRegionID, BrainRegionContainer<Self::BrainRegionContext, BrainRegionHierarchyContextInner>>;
-    
-    /// assuming valid parameters, adds a brain region
-    fn add_new_inner_brain_region(&mut self,
-                              ancestor_id: BrainRegionAncestryID,
-                              metadata: GenomeObjectMetadata,
-                              positioning: GenomeObjectPositioning,
-                              parent_region: BrainRegionID,
-    ) {
-        let new_id = BrainRegionID::new_now(); // assuming odds of collision is nil...
-        
-        
-        let container = BrainRegionContainer::new_inner(
-            ancestor_id,
-            metadata,
-            positioning,
-            parent_region.clone(),
-        );
-    }
-    
-    //endregion
-
-
-    fn get_cortical_areas_mut(&mut self) -> &mut HashMap<CorticalIdentifier, CorticalAreaContainer<FIQ, Self::CorticalAreaContext, Self::StoredNeuronDataContext>>;
-
-    // TODO
-
-    //fn get_connectivity_rules_mut(&mut self) -> Result<(), ()>;
-
-    //fn get_cortical_mapping_mut(&mut self) -> Result<(), ()>;
-
-    //fn get_mapping_entry_mut(&mut self) -> Result<(), ()>;
-
-
-
-    //region Default Impls
-
-    //region BrainRegion
 
     /// Returns the brain region ref for a root or inner region by id
     fn get_brain_region_any_mut(&mut self, region_id: &BrainRegionID) -> Option<BrainRegionContainerRefMut<Self::BrainRegionContext>> {
@@ -149,20 +111,71 @@ pub(crate) trait GenomeInternalInterface<FIQ: FeagiIndexQuantization> {
         }
     }
 
+    /// assuming valid parameters, adds a brain region to the genome
+    fn add_new_inner_brain_region_to_genome(&mut self,
+                                            ancestor_id: BrainRegionAncestryID,
+                                            metadata: GenomeObjectMetadata,
+                                            positioning: GenomeObjectPositioning,
+                                            parent_region: BrainRegionID,
+    ) -> BrainRegionID {
+        let new_id = BrainRegionID::new_now(); // assuming odds of collision is nil...
+
+        let mut parent = self.get_brain_region_any_mut(&parent_region).unwrap(); // TODO Error Handling
+        parent.get_genome_context_mut().add_region_as_child(new_id.clone()).unwrap(); // TODO Error
+
+        let container = BrainRegionContainer::new_inner(
+            ancestor_id,
+            metadata,
+            positioning,
+            parent_region,
+        );
+
+        self.get_inner_brain_regions_mut().insert(new_id.clone(), container); // TODO Error
+        new_id
+    }
+
     //endregion
 
     //region Cortical Area
 
+    fn get_cortical_areas_mut(&mut self) -> &mut HashMap<CorticalIdentifier, CorticalAreaContainer<FIQ, Self::CorticalAreaContext, Self::NeuroGenesisContext>>;
+
+    /// assuming valid parameters, adds a cortical area to the genome (does NOT do anything to connectome!)
+    fn add_new_cortical_area_to_genome(&mut self,
+                                       metadata: GenomeObjectMetadata,
+                                       positioning: GenomeObjectPositioning,
+                                       parent_id: BrainRegionID,
+                                       cortical_id: CorticalIdentifier,
+                                       neurogenesis: Self::NeuroGenesisContext,
+                                       genome_context: Self::CorticalAreaContext,
+    ) {
+
+        let mut parent_region = self.get_brain_region_any_mut(&parent_id).unwrap(); // TODO Error Handling
+
+        parent_region.get_genome_context_mut().add_area_as_child(cortical_id.clone()).unwrap(); // TODO Error
+
+        let container = CorticalAreaContainer::new(
+            metadata,
+            positioning,
+            parent_id,
+            neurogenesis,
+            genome_context
+        );
+
+        self.get_cortical_areas_mut().insert(cortical_id, container).unwrap(); // TODO Error
+    }
+
     //endregion
 
+    // TODO
 
+    //fn get_connectivity_rules_mut(&mut self) -> Result<(), ()>;
 
-    //endregion
+    //fn get_cortical_mapping_mut(&mut self) -> Result<(), ()>;
+
+    //fn get_mapping_entry_mut(&mut self) -> Result<(), ()>;
 
 }
-
-
-
 
 
 

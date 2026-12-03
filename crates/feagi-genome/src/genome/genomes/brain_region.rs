@@ -12,12 +12,12 @@ pub trait BrainRegionGenomeContext: Default {
     /// Adds a given region as a child under this region
     fn add_region_as_child(&mut self, id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError>;
 
-    fn remove_region_as_child(&mut self, id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError>;
+    fn remove_region_as_child(&mut self, id: &BrainRegionID) -> Result<(), BrainRegionGenomeContextError>;
 
     /// Adds a given cortical area as a child under this region
-    fn add_area_as_child(&mut self, id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError>;
+    fn add_area_as_child(&mut self, id: CorticalIdentifier) -> Result<(), BrainRegionGenomeContextError>;
 
-    fn remove_area_as_child(&mut self, id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError>;
+    fn remove_area_as_child(&mut self, id: &CorticalIdentifier) -> Result<(), BrainRegionGenomeContextError>;
 }
 
 /// Some error when modifying specific context data for a brain region. Any error here
@@ -28,8 +28,6 @@ pub enum BrainRegionGenomeContextError {
     CannotAddDuplicateChildBrainRegionID,
     #[error("Cannot remove non-child Brain Region ID!")]
     CannotRemoveNonChildBrainRegionID,
-    #[error("Cannot Add the own ID as a child!")]
-    CannotAddSelfAsChild,
     #[error("Cannot Add Duplicate Cortical Area ID as a child again!")]
     CannotAddDuplicateChildCorticalArea,
     #[error("Cannot remove non-child Cortical Area ID!")]
@@ -43,20 +41,20 @@ pub enum BrainRegionGenomeContextError {
 pub struct BrainRegionContextStorage;
 
 impl BrainRegionGenomeContext for BrainRegionContextStorage {
-    fn add_region_as_child(&mut self, id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
-        todo!()
+    fn add_region_as_child(&mut self, _id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
+        Ok(())
     }
 
-    fn remove_region_as_child(&mut self, id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
-        todo!()
+    fn remove_region_as_child(&mut self, _id: &BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
+        Ok(())
     }
 
-    fn add_area_as_child(&mut self, id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
-        todo!()
+    fn add_area_as_child(&mut self, _id: CorticalIdentifier) -> Result<(), BrainRegionGenomeContextError> {
+        Ok(())
     }
 
-    fn remove_area_as_child(&mut self, id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
-        todo!()
+    fn remove_area_as_child(&mut self, _id: &CorticalIdentifier) -> Result<(), BrainRegionGenomeContextError> {
+        Ok(())
     }
 }
 
@@ -71,19 +69,35 @@ pub struct BrainRegionContextDesigner {
 
 impl BrainRegionGenomeContext for BrainRegionContextDesigner {
     fn add_region_as_child(&mut self, id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
-        todo!()
+        if self.contained_brain_regions.insert(id) {
+            Ok(())
+        } else {
+            Err(BrainRegionGenomeContextError::CannotAddDuplicateChildBrainRegionID)
+        }
     }
 
-    fn remove_region_as_child(&mut self, id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
-        todo!()
+    fn remove_region_as_child(&mut self, id: &BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
+        if self.contained_brain_regions.remove(&id) {
+            Ok(())
+        } else {
+            Err(BrainRegionGenomeContextError::CannotRemoveNonChildBrainRegionID)
+        }
     }
 
-    fn add_area_as_child(&mut self, id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
-        todo!()
+    fn add_area_as_child(&mut self, id: CorticalIdentifier) -> Result<(), BrainRegionGenomeContextError> {
+        if self.contained_cortical_areas.insert(id) {
+            Ok(())
+        } else {
+            Err(BrainRegionGenomeContextError::CannotAddDuplicateChildCorticalArea)
+        }
     }
 
-    fn remove_area_as_child(&mut self, id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
-        todo!()
+    fn remove_area_as_child(&mut self, id: &CorticalIdentifier) -> Result<(), BrainRegionGenomeContextError> {
+        if self.contained_cortical_areas.remove(&id) {
+            Ok(())
+        } else {
+            Err(BrainRegionGenomeContextError::CannotRemoveNonChildCorticalArea)
+        }
     }
 }
 
@@ -121,15 +135,17 @@ impl BrainRegionHierarchyContext for BrainRegionHierarchyContextInner {
 //region Data
 
 /// Methods expected for any container type, all brain regions will have these immut methods
-pub trait BrainRegionContainerUniversal {
+pub trait BrainRegionContainerUniversal<CachingContext: BrainRegionGenomeContext> {
     fn get_ancestor_id(&self) -> &BrainRegionAncestryID;
     fn get_metadata(&self) -> &GenomeObjectMetadata;
     fn is_root_region(&self) -> bool;
+    fn get_genome_context(&self) -> &CachingContext;
 }
 
 /// Methods expected for any mut container type, all brain regions will have these mut methods
-pub trait BrainRegionContainerUniversalMut: BrainRegionContainerUniversal {
+pub trait BrainRegionContainerUniversalMut<CachingContext: BrainRegionGenomeContext>: BrainRegionContainerUniversal<CachingContext> {
     fn get_metadata_mut(&mut self) -> &mut GenomeObjectMetadata;
+    fn get_genome_context_mut(&mut self) -> &mut CachingContext;
 }
 
 //region Container
@@ -142,7 +158,7 @@ pub struct BrainRegionContainer<BrainRegionContext: BrainRegionGenomeContext, Hi
     context: BrainRegionContext,
 }
 
-impl<CachingContext: BrainRegionGenomeContext, HierarchyContext: BrainRegionHierarchyContext> BrainRegionContainerUniversal
+impl<CachingContext: BrainRegionGenomeContext, HierarchyContext: BrainRegionHierarchyContext> BrainRegionContainerUniversal<CachingContext>
     for BrainRegionContainer<CachingContext, HierarchyContext>
 {
     fn get_ancestor_id(&self) -> &BrainRegionAncestryID {
@@ -152,14 +168,17 @@ impl<CachingContext: BrainRegionGenomeContext, HierarchyContext: BrainRegionHier
         &self.metadata
     }
     fn is_root_region(&self) -> bool { HierarchyContext::IS_ROOT }
+    fn get_genome_context(&self) -> &CachingContext { &self.context }
 }
 
-impl<CachingContext: BrainRegionGenomeContext, HierarchyContext: BrainRegionHierarchyContext> BrainRegionContainerUniversalMut
+impl<CachingContext: BrainRegionGenomeContext, HierarchyContext: BrainRegionHierarchyContext> BrainRegionContainerUniversalMut<CachingContext>
     for BrainRegionContainer<CachingContext, HierarchyContext>
 {
     fn get_metadata_mut(&mut self) -> &mut GenomeObjectMetadata {
         &mut self.metadata
     }
+
+    fn get_genome_context_mut(&mut self) -> &mut CachingContext {&mut self.context}
 }
 
 impl<CachingContext: BrainRegionGenomeContext> BrainRegionContainer<CachingContext, BrainRegionHierarchyContextRoot> {
@@ -210,7 +229,7 @@ pub enum BrainRegionContainerRef<'a, CachingContext: BrainRegionGenomeContext> {
     Inner(&'a BrainRegionContainer<CachingContext, BrainRegionHierarchyContextInner>),
 }
 
-impl<'a, CachingContext: BrainRegionGenomeContext> BrainRegionContainerUniversal for BrainRegionContainerRef<'a, CachingContext> {
+impl<'a, CachingContext: BrainRegionGenomeContext> BrainRegionContainerUniversal<CachingContext> for BrainRegionContainerRef<'a, CachingContext> {
     fn get_ancestor_id(&self) -> &BrainRegionAncestryID {
         match self {
             BrainRegionContainerRef::Root(region) => region.get_ancestor_id(),
@@ -231,6 +250,13 @@ impl<'a, CachingContext: BrainRegionGenomeContext> BrainRegionContainerUniversal
             BrainRegionContainerRef::Inner(_) => {false}
         }
     }
+
+    fn get_genome_context(&self) -> &CachingContext {
+        match self {
+            BrainRegionContainerRef::Root(region) => &region.context,
+            BrainRegionContainerRef::Inner(region) => &region.context,
+        }
+    }
 }
 
 pub enum BrainRegionContainerRefMut<'a, CachingContext: BrainRegionGenomeContext> {
@@ -238,7 +264,7 @@ pub enum BrainRegionContainerRefMut<'a, CachingContext: BrainRegionGenomeContext
     Inner(&'a mut BrainRegionContainer<CachingContext, BrainRegionHierarchyContextInner>),
 }
 
-impl<'a, CachingContext: BrainRegionGenomeContext> BrainRegionContainerUniversal for BrainRegionContainerRefMut<'a, CachingContext> {
+impl<'a, CachingContext: BrainRegionGenomeContext> BrainRegionContainerUniversal<CachingContext> for BrainRegionContainerRefMut<'a, CachingContext> {
     fn get_ancestor_id(&self) -> &BrainRegionAncestryID {
         match self {
             BrainRegionContainerRefMut::Root(region) => region.get_ancestor_id(),
@@ -259,13 +285,27 @@ impl<'a, CachingContext: BrainRegionGenomeContext> BrainRegionContainerUniversal
             BrainRegionContainerRefMut::Inner(_) => {false}
         }
     }
+
+    fn get_genome_context(&self) -> &CachingContext {
+        match self {
+            BrainRegionContainerRefMut::Root(region) => &region.context,
+            BrainRegionContainerRefMut::Inner(region) => &region.context,
+        }
+    }
 }
 
-impl<'a, CachingContext: BrainRegionGenomeContext> BrainRegionContainerUniversalMut for BrainRegionContainerRefMut<'a, CachingContext> {
+impl<'a, CachingContext: BrainRegionGenomeContext> BrainRegionContainerUniversalMut<CachingContext> for BrainRegionContainerRefMut<'a, CachingContext> {
     fn get_metadata_mut(&mut self) -> &mut GenomeObjectMetadata {
         match self {
             BrainRegionContainerRefMut::Root(region) => region.get_metadata_mut(),
             BrainRegionContainerRefMut::Inner(region) => region.get_metadata_mut(),
+        }
+    }
+
+    fn get_genome_context_mut(&mut self) -> &mut CachingContext {
+        match self {
+            BrainRegionContainerRefMut::Root(region) => &mut region.context,
+            BrainRegionContainerRefMut::Inner(region) => &mut region.context,
         }
     }
 }

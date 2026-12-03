@@ -5,50 +5,13 @@ use crate::genome::genome_object::{GenomeObjectMetadata, GenomeObjectPositioning
 use feagi_connectome::connectome_basis::neuron_model::wrapped_indexing::CorticalAreaEngineIndex;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, NeuronVisualizationVoxelByteIndex};
-use std::collections::{HashMap, HashSet};
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
+use std::collections::{HashSet};
 
-pub trait CorticalAreaSet<FIQ: FeagiIndexQuantization> {
-    type GenomeContext: GenomeCorticalAreaContext;
-    type NeuronContext: StoredNeuronDataContext<FIQ>;
+//region Contexts
 
-    fn new() -> Self;
-
-    fn get_cortical_area(&self, cortical_id: &CorticalIdentifier) -> Option<&CorticalAreaContainer<FIQ, Self::GenomeContext, Self::NeuronContext>>;
-
-    fn get_cortical_area_mut(
-        &mut self,
-        cortical_id: &CorticalIdentifier,
-    ) -> Option<&mut CorticalAreaContainer<FIQ, Self::GenomeContext, Self::NeuronContext>>;
-}
-
+/// Specific Data for specific Genome Contexts
 pub trait GenomeCorticalAreaContext {}
-
-//region Designer
-
-pub struct CorticalAreaSetDesigner<FIQ: FeagiIndexQuantization> {
-    areas: HashMap<CorticalIdentifier, CorticalAreaContainer<FIQ, GenomeCorticalAreaContextDesigner<FIQ>, CorticalTypedGenerator<FIQ>>>,
-}
-
-impl<FIQ: FeagiIndexQuantization> CorticalAreaSet<FIQ> for CorticalAreaSetDesigner<FIQ> {
-    type GenomeContext = GenomeCorticalAreaContextDesigner<FIQ>;
-    type NeuronContext = CorticalTypedGenerator<FIQ>;
-
-    fn new() -> Self {
-        Self { areas: Default::default() }
-    }
-
-    fn get_cortical_area(&self, cortical_id: &CorticalIdentifier) -> Option<&CorticalAreaContainer<FIQ, Self::GenomeContext, Self::NeuronContext>> {
-        self.areas.get(cortical_id)
-    }
-
-    fn get_cortical_area_mut(
-        &mut self,
-        cortical_id: &CorticalIdentifier,
-    ) -> Option<&mut CorticalAreaContainer<FIQ, Self::GenomeContext, Self::NeuronContext>> {
-        self.areas.get_mut(cortical_id)
-    }
-}
 
 /// In the case of runtime, we will use memory to offer rapid lookups along with npu data caching
 pub struct GenomeCorticalAreaContextDesigner<FIQ: FeagiIndexQuantization> {
@@ -64,42 +27,63 @@ pub struct GenomeCorticalAreaContextDesigner<FIQ: FeagiIndexQuantization> {
 
 impl<FIQ: FeagiIndexQuantization> GenomeCorticalAreaContext for GenomeCorticalAreaContextDesigner<FIQ> {}
 
-//endregion
-
-//region Storage
-
 /// In the case of dense storage, we dont want to store additional data
 #[derive(Default, Clone)]
 pub struct GenomeCorticalAreaContextStorage;
 
 impl GenomeCorticalAreaContext for GenomeCorticalAreaContextStorage {}
 
-//endregion
-
-//region Contexts
 
 /// If we only allow storage, Generator, or Either
-pub trait StoredNeuronDataContext<FIQ: FeagiIndexQuantization> {}
+pub trait NeuroGenesisContext<FIQ: FeagiIndexQuantization> {
+    // TODO Get / Set Properties
+}
 
-impl<FIQ: FeagiIndexQuantization> StoredNeuronDataContext<FIQ> for CorticalTypedGenerator<FIQ> {}
+impl<FIQ: FeagiIndexQuantization> NeuroGenesisContext<FIQ> for CorticalTypedGenerator<FIQ> {}
 
-impl<FIQ: FeagiIndexQuantization> StoredNeuronDataContext<FIQ> for CorticalTypedStorage<FIQ> {}
+impl<FIQ: FeagiIndexQuantization> NeuroGenesisContext<FIQ> for CorticalTypedStorage<FIQ> {}
 
-impl<FIQ: FeagiIndexQuantization> StoredNeuronDataContext<FIQ> for CorticalTypedStorageOrGenerator<FIQ> {}
+impl<FIQ: FeagiIndexQuantization> NeuroGenesisContext<FIQ> for CorticalTypedStorageOrGenerator<FIQ> {}
+
+
 
 //endregion
 
 #[derive(Debug)]
-pub struct CorticalAreaContainer<FIQ, CachingContext, NeuronDataContext>
+pub struct CorticalAreaContainer<FIQ, GenomeContext, NeuronGenesisContext>
 where
     FIQ: FeagiIndexQuantization,
-    CachingContext: GenomeCorticalAreaContext,
-    NeuronDataContext: StoredNeuronDataContext<FIQ>,
+    GenomeContext: GenomeCorticalAreaContext,
+    NeuronGenesisContext: NeuroGenesisContext<FIQ>,
 {
     metadata: GenomeObjectMetadata,
     positioning: GenomeObjectPositioning,
     parent_id: BrainRegionID,
-    cortical_data: NeuronDataContext,
-    caching: CachingContext,
+    neurogenesis: NeuronGenesisContext,
+    genome_context: GenomeContext,
     _p: core::marker::PhantomData<FIQ>,
+}
+
+impl<FIQ, GenomeContext, NeuronGenesisContext> CorticalAreaContainer<FIQ, GenomeContext, NeuronGenesisContext>
+where
+    FIQ: FeagiIndexQuantization,
+    GenomeContext: GenomeCorticalAreaContext,
+    NeuronGenesisContext: NeuroGenesisContext<FIQ>,
+{
+    pub fn new(
+        metadata: GenomeObjectMetadata,
+        positioning: GenomeObjectPositioning,
+        parent_id: BrainRegionID,
+        neurogenesis: NeuronGenesisContext,
+        genome_context: GenomeContext,
+    ) -> Self {
+        Self {
+            metadata,
+            positioning,
+            parent_id,
+            neurogenesis,
+            genome_context,
+            _p: Default::default()
+        }
+    }
 }
