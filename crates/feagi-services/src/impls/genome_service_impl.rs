@@ -6122,7 +6122,6 @@ mod tests {
         use feagi_npu_burst_engine::{DynamicNPU, RustNPU, TracingMutex};
         use feagi_npu_runtime::StdRuntime;
         use feagi_state_manager::{GenomeState, StateManager};
-        use parking_lot::RwLock;
         use std::sync::Arc;
 
         fn test_npu(name: &'static str) -> Arc<TracingMutex<DynamicNPU>> {
@@ -6133,18 +6132,16 @@ mod tests {
 
         let _state_guard = crate::impls::GENOME_STATE_TEST_LOCK.lock().await;
 
-        // Neuroembryogenesis develops into the process-wide ConnectomeManager, which
-        // has no NPU in a unit test until one is attached.
+        // Neuroembryogenesis develops into the process-wide ConnectomeManager, so the
+        // service must prepare that same manager. A private one leaves core areas in
+        // place and the load fails with "already exists".
+        let manager = ConnectomeManager::instance();
         {
-            let singleton = ConnectomeManager::instance();
-            let mut singleton = singleton.write();
+            let mut singleton = manager.write();
             if singleton.get_npu().is_none() {
                 singleton.set_npu(test_npu("genome-state-test-singleton-npu"));
             }
         }
-        let manager = Arc::new(RwLock::new(ConnectomeManager::new_for_testing_with_npu(
-            test_npu("genome-state-test-npu"),
-        )));
         let service = GenomeServiceImpl::new(manager);
 
         let genome = feagi_evolutionary::templates::create_genome_with_core_areas(
@@ -6220,17 +6217,16 @@ mod tests {
         }
 
         let _state_guard = crate::impls::GENOME_STATE_TEST_LOCK.lock().await;
+        // Same singleton as load_genome develops into, so a prior test's core areas
+        // are cleared by prepare_for_new_genome instead of failing the load.
+        let manager = ConnectomeManager::instance();
         {
-            let singleton = ConnectomeManager::instance();
-            let mut singleton = singleton.write();
+            let mut singleton = manager.write();
             if singleton.get_npu().is_none() {
                 singleton.set_npu(test_npu("stimulus-clear-test-singleton-npu"));
             }
         }
         let npu = test_npu("stimulus-clear-test-npu");
-        let manager = Arc::new(RwLock::new(ConnectomeManager::new_for_testing_with_npu(
-            Arc::clone(&npu),
-        )));
         let runner = Arc::new(RwLock::new(BurstLoopRunner::new::<NoViz, NoMotor>(
             npu, None, None, 10.0,
         )));
