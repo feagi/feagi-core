@@ -22,6 +22,7 @@ use crate::fire_structures::FireQueue;
 enum NeuronParam {
     Threshold,
     Leak,
+    ConstantLeak,
     Excitability,
 }
 
@@ -30,6 +31,7 @@ impl NeuronParam {
         match kind {
             ModulatorKind::FiringThreshold => Some(Self::Threshold),
             ModulatorKind::Leak => Some(Self::Leak),
+            ModulatorKind::ConstantLeak => Some(Self::ConstantLeak),
             ModulatorKind::FiringProbability => Some(Self::Excitability),
             _ => None,
         }
@@ -56,6 +58,7 @@ struct AreaBaseline {
     neuron_indices: Vec<usize>,
     threshold: Option<Vec<f32>>,
     leak: Option<Vec<f32>>,
+    constant_leak: Option<Vec<f32>>,
     excitability: Option<Vec<f32>>,
 }
 
@@ -501,16 +504,17 @@ impl ModulatorEngine {
         }
         let signals = self.driver_signals(fire_queue);
         self.active = self.factors_from(&signals);
-        self.apply_area_factors(storage);
+        self.apply_area_factors(storage, fire_queue.timestep);
     }
 
     /// Copy the current neuron values into baselines, then reapply the active factor.
-    /// Called after a genome or API write of the raw property.
+    /// Called after a genome or API write of the raw property; `burst` is the current burst.
     pub fn rebase_area_param<N: NeuronStorage>(
         &mut self,
         storage: &mut N,
         cortical_idx: u32,
         kind: ModulatorKind,
+        burst: u64,
     ) {
         let Some(param) = NeuronParam::from_kind(kind) else {
             return;
@@ -531,7 +535,7 @@ impl ModulatorEngine {
             .get(&(cortical_idx, param))
             .copied()
             .unwrap_or(1.0);
-        self.write_param(storage, cortical_idx, param, factor);
+        self.write_param(storage, cortical_idx, param, factor, burst);
         self.last_area_factor.insert((cortical_idx, param), factor);
     }
 
@@ -544,13 +548,14 @@ impl ModulatorEngine {
     }
 
     /// Restore baselines and drop them when an area no longer subscribes to a parameter.
-    pub fn release_unused_baselines<N: NeuronStorage>(&mut self, storage: &mut N) {
+    pub fn release_unused_baselines<N: NeuronStorage>(&mut self, storage: &mut N, burst: u64) {
         let needed = self.needed_params();
         let areas: Vec<u32> = self.baselines.keys().copied().collect();
         for area in areas {
             for param in [
                 NeuronParam::Threshold,
                 NeuronParam::Leak,
+                NeuronParam::ConstantLeak,
                 NeuronParam::Excitability,
             ] {
                 if needed
@@ -560,12 +565,13 @@ impl ModulatorEngine {
                 {
                     continue;
                 }
-                self.restore_param(storage, area, param);
+                self.restore_param(storage, area, param, burst);
                 self.last_area_factor.remove(&(area, param));
                 if let Some(baseline) = self.baselines.get_mut(&area) {
                     match param {
                         NeuronParam::Threshold => baseline.threshold = None,
                         NeuronParam::Leak => baseline.leak = None,
+                        NeuronParam::ConstantLeak => baseline.constant_leak = None,
                         NeuronParam::Excitability => baseline.excitability = None,
                     }
                 }
@@ -573,7 +579,12 @@ impl ModulatorEngine {
             if self
                 .baselines
                 .get(&area)
-                .map(|b| b.threshold.is_none() && b.leak.is_none() && b.excitability.is_none())
+                .map(|b| {
+                    b.threshold.is_none()
+                        && b.leak.is_none()
+                        && b.constant_leak.is_none()
+                        && b.excitability.is_none()
+                })
                 .unwrap_or(false)
             {
                 self.baselines.remove(&area);
@@ -803,14 +814,18 @@ impl ModulatorEngine {
 
     /// Put homeostatic leak areas back on their baseline so the leak update
     /// edits the baseline, not an already-scaled value.
-    pub fn restore_homeostatic_leak_baselines<N: NeuronStorage>(&self, storage: &mut N) {
+    pub fn restore_homeostatic_leak_baselines<N: NeuronStorage>(
+        &self,
+        storage: &mut N,
+        burst: u64,
+    ) {
         let areas: Vec<u32> = self.homeostatic_leak_areas.iter().copied().collect();
         for area in areas {
-            self.restore_param(storage, area, NeuronParam::Leak);
+            self.restore_param(storage, area, NeuronParam::Leak, burst);
         }
     }
 
-    fn apply_area_factors<N: NeuronStorage>(&mut self, storage: &mut N) {
+    fn apply_area_factors<N: NeuronStorage>(&mut self, storage: &mut N, burst: u64) {
         let planned: Vec<((u32, NeuronParam), f32)> = self
             .active
             .area_factor
@@ -825,7 +840,7 @@ impl ModulatorEngine {
             if previous == Some(factor) && !refresh_leak {
                 continue;
             }
-            self.write_param(storage, area, param, factor);
+            self.write_param(storage, area, param, factor, burst);
             self.last_area_factor.insert((area, param), factor);
         }
     }
@@ -861,6 +876,7 @@ impl ModulatorEngine {
         match param {
             NeuronParam::Threshold => baseline.threshold = Some(values),
             NeuronParam::Leak => baseline.leak = Some(values),
+            NeuronParam::ConstantLeak => baseline.constant_leak = Some(values),
             NeuronParam::Excitability => baseline.excitability = Some(values),
         }
     }
@@ -871,6 +887,7 @@ impl ModulatorEngine {
         cortical_idx: u32,
         param: NeuronParam,
         factor: f32,
+        burst: u64,
     ) {
         let Some(baseline) = self.baselines.get(&cortical_idx) else {
             return;
@@ -883,6 +900,7 @@ impl ModulatorEngine {
         let kind = match param {
             NeuronParam::Threshold => ModulatorKind::FiringThreshold,
             NeuronParam::Leak => ModulatorKind::Leak,
+            NeuronParam::ConstantLeak => ModulatorKind::ConstantLeak,
             NeuronParam::Excitability => ModulatorKind::FiringProbability,
         };
         for (offset, &idx) in indices.iter().enumerate() {
@@ -892,7 +910,13 @@ impl ModulatorEngine {
             if idx >= storage.count() {
                 continue;
             }
-            store_param(storage, idx, param, scale_baseline(kind, base, factor));
+            store_param(
+                storage,
+                idx,
+                param,
+                scale_baseline(kind, base, factor),
+                burst,
+            );
         }
     }
 
@@ -901,6 +925,7 @@ impl ModulatorEngine {
         storage: &mut N,
         cortical_idx: u32,
         param: NeuronParam,
+        burst: u64,
     ) {
         let Some(baseline) = self.baselines.get(&cortical_idx) else {
             return;
@@ -917,7 +942,7 @@ impl ModulatorEngine {
             if idx >= storage.count() {
                 continue;
             }
-            store_param(storage, idx, param, base);
+            store_param(storage, idx, param, base, burst);
         }
     }
 }
@@ -926,6 +951,7 @@ fn param_slot(baseline: &AreaBaseline, param: NeuronParam) -> Option<&Vec<f32>> 
     match param {
         NeuronParam::Threshold => baseline.threshold.as_ref(),
         NeuronParam::Leak => baseline.leak.as_ref(),
+        NeuronParam::ConstantLeak => baseline.constant_leak.as_ref(),
         NeuronParam::Excitability => baseline.excitability.as_ref(),
     }
 }
@@ -944,6 +970,7 @@ fn read_one<N: NeuronStorage>(storage: &N, idx: usize, param: NeuronParam) -> f3
     match param {
         NeuronParam::Threshold => storage.thresholds()[idx].to_f32(),
         NeuronParam::Leak => storage.leak_coefficients()[idx],
+        NeuronParam::ConstantLeak => storage.constant_leaks()[idx],
         NeuronParam::Excitability => storage.excitabilities()[idx],
     }
 }
@@ -955,10 +982,21 @@ fn read_param<N: NeuronStorage>(storage: &N, indices: &[usize], param: NeuronPar
         .collect()
 }
 
-fn store_param<N: NeuronStorage>(storage: &mut N, idx: usize, param: NeuronParam, value: f32) {
+fn store_param<N: NeuronStorage>(
+    storage: &mut N,
+    idx: usize,
+    param: NeuronParam,
+    value: f32,
+    burst: u64,
+) {
     match param {
         NeuronParam::Threshold => storage.thresholds_mut()[idx] = N::Value::from_f32(value),
-        NeuronParam::Leak => storage.leak_coefficients_mut()[idx] = value,
+        NeuronParam::Leak => {
+            crate::neural_dynamics::set_leak_with_catch_up(storage, idx, value, burst)
+        }
+        NeuronParam::ConstantLeak => {
+            crate::neural_dynamics::set_constant_leak_with_catch_up(storage, idx, value, burst)
+        }
         NeuronParam::Excitability => storage.excitabilities_mut()[idx] = value,
     }
 }
@@ -1126,6 +1164,7 @@ mod tests {
                     f32::MAX,
                     leak,
                     0.0,
+                    0.0,
                     0,
                     0,
                     1.0,
@@ -1175,7 +1214,7 @@ mod tests {
             .active
             .area_factor
             .insert((AREA, NeuronParam::Leak), 1.1);
-        engine.rebase_area_param(&mut storage, AREA, ModulatorKind::Leak);
+        engine.rebase_area_param(&mut storage, AREA, ModulatorKind::Leak, 0);
         for idx in 0..2 {
             assert!((storage.leak_coefficients()[idx] - 0.0902).abs() < 1e-6);
         }
@@ -1185,7 +1224,7 @@ mod tests {
         );
         // Factor released: the edit, not the old 0.088, is what comes back.
         engine.active.area_factor.clear();
-        engine.write_param(&mut storage, AREA, NeuronParam::Leak, 1.0);
+        engine.write_param(&mut storage, AREA, NeuronParam::Leak, 1.0, 0);
         assert!((storage.leak_coefficients()[0] - 0.082).abs() < 1e-6);
     }
 
@@ -1193,13 +1232,13 @@ mod tests {
     fn rebase_without_baseline_is_noop() {
         let mut engine = ModulatorEngine::default();
         let mut storage = storage_with_leak(0.088, 1.0);
-        engine.rebase_area_param(&mut storage, AREA, ModulatorKind::Leak);
+        engine.rebase_area_param(&mut storage, AREA, ModulatorKind::Leak, 0);
         assert!(engine.baselines.is_empty());
         assert!(engine.last_area_factor.is_empty());
 
         // A leak baseline exists; a threshold rebase must not create a threshold baseline.
         engine.capture_baseline(&storage, AREA, NeuronParam::Leak, false);
-        engine.rebase_area_param(&mut storage, AREA, ModulatorKind::FiringThreshold);
+        engine.rebase_area_param(&mut storage, AREA, ModulatorKind::FiringThreshold, 0);
         let baseline = engine.baselines.get(&AREA).unwrap();
         assert!(baseline.leak.is_some());
         assert!(baseline.threshold.is_none());
@@ -1215,20 +1254,20 @@ mod tests {
         subscribe_leak(&mut engine);
         let mut storage = storage_with_leak(0.088, 1.0);
         engine.capture_baseline(&storage, AREA, NeuronParam::Leak, false);
-        engine.write_param(&mut storage, AREA, NeuronParam::Leak, 2.0);
+        engine.write_param(&mut storage, AREA, NeuronParam::Leak, 2.0, 0);
         engine
             .last_area_factor
             .insert((AREA, NeuronParam::Leak), 2.0);
         assert!((storage.leak_coefficients()[0] - 0.176).abs() < 1e-6);
 
         // Still subscribed: nothing changes.
-        engine.release_unused_baselines(&mut storage);
+        engine.release_unused_baselines(&mut storage, 0);
         assert!((storage.leak_coefficients()[0] - 0.176).abs() < 1e-6);
         assert!(engine.baselines.contains_key(&AREA));
 
         // Unsubscribe: the parameter is restored and the entry is dropped.
         engine.set_area_subscriptions(AHashMap::new());
-        engine.release_unused_baselines(&mut storage);
+        engine.release_unused_baselines(&mut storage, 0);
         assert!((storage.leak_coefficients()[0] - 0.088).abs() < 1e-6);
         assert!(engine.baselines.is_empty());
         assert!(engine.last_area_factor.is_empty());
@@ -1240,7 +1279,7 @@ mod tests {
         subscribe_leak(&mut engine);
         let mut storage = storage_with_leak(0.088, 1.0);
         engine.capture_baseline(&storage, AREA, NeuronParam::Leak, false);
-        engine.write_param(&mut storage, AREA, NeuronParam::Leak, 2.0);
+        engine.write_param(&mut storage, AREA, NeuronParam::Leak, 2.0, 0);
         engine
             .last_area_factor
             .insert((AREA, NeuronParam::Leak), 2.0);
@@ -1249,6 +1288,180 @@ mod tests {
         assert!(engine.last_area_factor.is_empty());
         // Storage is left as it was: no restore.
         assert!((storage.leak_coefficients()[0] - 0.176).abs() < 1e-6);
+    }
+
+    /// Charge the first neuron at `t0`, rewrite the area leak through `write` at `t1`, and
+    /// return its membrane read at `t2`.
+    fn membrane_after_leak_write<T: feagi_npu_neural::types::NeuralValue>(
+        charge: f32,
+        old_leak: f32,
+        t0: u64,
+        t1: u64,
+        t2: u64,
+        write: impl FnOnce(&mut feagi_npu_runtime::StdNeuronArray<T>, u64),
+    ) -> f32 {
+        let mut storage = feagi_npu_runtime::StdNeuronArray::<T>::new(4);
+        storage
+            .add_neuron(
+                T::from_f32(1000.0),
+                T::from_f32(f32::MAX),
+                old_leak,
+                0.0,
+                T::zero(),
+                0,
+                0,
+                1.0,
+                u16::MAX,
+                0,
+                true,
+                AREA,
+                0,
+                0,
+                0,
+            )
+            .unwrap();
+        let (level, fraction) = T::split_charge(charge);
+        storage.membrane_potentials_mut()[0] = level;
+        storage.membrane_fractions_mut()[0] = fraction;
+        storage.last_update_bursts_mut()[0] = t0;
+        write(&mut storage, t1);
+        crate::neural_dynamics::caught_up_membrane_charge(&storage, 0, t2)
+    }
+
+    #[test]
+    fn modulator_write_param_catches_up_with_old_leak() {
+        let (v, g_old, g_new) = (40.0_f32, 0.1_f32, 0.3_f32);
+        let (t0, t1, t2) = (10_u64, 14_u64, 19_u64);
+        let membrane = membrane_after_leak_write::<f32>(v, g_old, t0, t1, t2, |storage, burst| {
+            let mut engine = ModulatorEngine::default();
+            subscribe_leak(&mut engine);
+            engine.capture_baseline(storage, AREA, NeuronParam::Leak, false);
+            // Factor 3.0 on the 0.1 baseline writes 0.3.
+            engine.write_param(storage, AREA, NeuronParam::Leak, 3.0, burst);
+        });
+        let expected =
+            v * (1.0 - g_old).powi((t1 - t0) as i32) * (1.0 - g_new).powi((t2 - t1) as i32);
+        assert!(
+            (membrane - expected).abs() < 1e-4,
+            "{membrane} vs {expected}"
+        );
+    }
+
+    #[test]
+    fn modulator_restore_catches_up_with_scaled_leak() {
+        let (v, g_base, g_scaled) = (40.0_f32, 0.1_f32, 0.3_f32);
+        let (t0, t1, t2) = (10_u64, 14_u64, 19_u64);
+        let membrane =
+            membrane_after_leak_write::<f32>(v, g_scaled, t0, t1, t2, |storage, burst| {
+                let mut engine = ModulatorEngine::default();
+                subscribe_leak(&mut engine);
+                // The baseline holds 0.1 while storage carries the scaled 0.3.
+                engine.baselines.insert(
+                    AREA,
+                    AreaBaseline {
+                        neuron_indices: vec![0],
+                        leak: Some(vec![g_base]),
+                        ..AreaBaseline::default()
+                    },
+                );
+                engine.restore_param(storage, AREA, NeuronParam::Leak, burst);
+            });
+        let expected =
+            v * (1.0 - g_scaled).powi((t1 - t0) as i32) * (1.0 - g_base).powi((t2 - t1) as i32);
+        assert!(
+            (membrane - expected).abs() < 1e-4,
+            "{membrane} vs {expected}"
+        );
+    }
+
+    #[test]
+    fn constant_leak_modulator_scales_baseline_catches_up_and_stays_non_negative() {
+        let (v, g, c_base) = (40.0_f32, 0.1_f32, 0.2_f32);
+        let (t0, t1, t2) = (10_u64, 14_u64, 19_u64);
+        let mut storage = feagi_npu_runtime::StdNeuronArray::<f32>::new(4);
+        storage
+            .add_neuron(
+                1000.0,
+                f32::MAX,
+                g,
+                c_base,
+                0.0,
+                0,
+                0,
+                1.0,
+                u16::MAX,
+                0,
+                true,
+                AREA,
+                0,
+                0,
+                0,
+            )
+            .unwrap();
+        storage.membrane_potentials_mut()[0] = v;
+        storage.last_update_bursts_mut()[0] = t0;
+        let mut engine = ModulatorEngine::default();
+        engine.capture_baseline(&storage, AREA, NeuronParam::ConstantLeak, false);
+
+        // Factor 3.0 on the 0.2 baseline writes 0.6, after catching up with 0.2.
+        engine.write_param(&mut storage, AREA, NeuronParam::ConstantLeak, 3.0, t1);
+        assert!((storage.constant_leaks()[0] - 0.6).abs() < 1e-6);
+        assert_eq!(storage.last_update_bursts()[0], t1);
+        let brute = |v0: f64, c: f64, n: u32| {
+            let mut x = v0;
+            for _ in 0..n {
+                x *= 0.9;
+                x -= c.min(x.max(0.0));
+            }
+            x
+        };
+        let at_t1 = brute(v as f64, c_base as f64, (t1 - t0) as u32);
+        let read = crate::neural_dynamics::caught_up_membrane_charge(&storage, 0, t2) as f64;
+        assert!((read - brute(at_t1, 0.6, (t2 - t1) as u32)).abs() < 1e-4);
+
+        // No factor, however negative, drives the constant leak below 0.
+        engine.write_param(&mut storage, AREA, NeuronParam::ConstantLeak, -4.0, t2);
+        assert_eq!(storage.constant_leaks()[0], 0.0);
+        // A large factor has no upper clamp.
+        engine.write_param(&mut storage, AREA, NeuronParam::ConstantLeak, 50.0, t2);
+        assert!((storage.constant_leaks()[0] - 10.0).abs() < 1e-5);
+
+        // Restoring puts the baseline back, catching up with the scaled value first.
+        engine.restore_param(&mut storage, AREA, NeuronParam::ConstantLeak, t2 + 1);
+        assert!((storage.constant_leaks()[0] - c_base).abs() < 1e-6);
+    }
+
+    #[test]
+    fn commit_burst_leak_write_catches_up_at_the_queue_burst() {
+        use crate::fire_structures::{FiringNeuron, FIRE_KIND_STDP_ELIGIBLE};
+        use feagi_npu_neural::types::NeuronId;
+
+        let (v, g_old) = (40.0_f32, 0.1_f32);
+        let (t0, t1, t2) = (10_u64, 14_u64, 19_u64);
+        let factor = 1.0 + leak_binding().magnitude_percent / 100.0;
+        let membrane = membrane_after_leak_write::<f32>(v, g_old, t0, t1, t2, |storage, burst| {
+            let mut engine = ModulatorEngine::default();
+            subscribe_leak(&mut engine);
+            let mut fq = FireQueue::new();
+            fq.set_timestep(burst);
+            fq.add_neuron(FiringNeuron {
+                neuron_id: NeuronId(1000),
+                membrane_potential: 1.0,
+                cortical_idx: 1,
+                x: 0,
+                y: 0,
+                z: 0,
+                fire_kind: FIRE_KIND_STDP_ELIGIBLE,
+            });
+            engine.commit_burst(storage, &fq);
+        });
+        let g_new = g_old * factor;
+        let expected =
+            v * (1.0 - g_old).powi((t1 - t0) as i32) * (1.0 - g_new).powi((t2 - t1) as i32);
+        assert!(
+            (membrane - expected).abs() < 1e-4,
+            "{membrane} vs {expected}"
+        );
     }
 
     fn gate_binding(id: &str, idx: u32, graded: bool) -> ModulatorBinding {

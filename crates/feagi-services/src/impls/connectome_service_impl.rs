@@ -1149,6 +1149,12 @@ impl ConnectomeService for ConnectomeServiceImpl {
                 serde_json::json!(leak_variability),
             );
         }
+        if let Some(constant_leak) = params.neuron_constant_leak {
+            area.add_property_mut(
+                "neuron_constant_leak".to_string(),
+                serde_json::json!(constant_leak),
+            );
+        }
         if let Some(burst_engine_active) = params.burst_engine_active {
             area.add_property_mut(
                 "burst_engine_active".to_string(),
@@ -1749,6 +1755,7 @@ impl ConnectomeService for ConnectomeServiceImpl {
             "snooze_period",
             "leak_coefficient",
             "leak_variability",
+            "neuron_constant_leak",
             "mp_charge_accumulation",
             "mp_driven_psp",
             "neuron_excitability",
@@ -1829,6 +1836,7 @@ impl ConnectomeService for ConnectomeServiceImpl {
             refractory_period: area.refractory_period() as u32,
             leak_coefficient: area.get_f64_property("leak_coefficient", 0.0),
             leak_variability: area.get_f64_property("leak_variability", 0.0),
+            constant_leak: area.get_f64_property("neuron_constant_leak", 0.0),
             mp_charge_accumulation: area.mp_charge_accumulation(),
             neuron_excitability: area.get_f64_property("neuron_excitability", 1.0),
             burst_engine_active: area.burst_engine_active(),
@@ -6153,6 +6161,55 @@ mod tests {
             "connectome-import-test-npu",
         ));
         ConnectomeManager::new_for_testing_with_npu(dyn_npu)
+    }
+
+    /// The area read exposes the stored constant leak under its parameter name, 0 when unset.
+    #[tokio::test]
+    async fn get_cortical_area_reports_the_constant_leak() {
+        use crate::traits::ConnectomeService;
+        use feagi_structures::genomic::cortical_area::{
+            CorticalArea, CorticalAreaDimensions, CorticalAreaType, CustomCorticalType,
+        };
+
+        let manager = Arc::new(RwLock::new(ConnectomeManager::new_for_testing()));
+        let mut ids = Vec::new();
+        for (bytes, constant_leak) in [(b"cclkget1", Some(0.75)), (b"cclkget2", None)] {
+            let id = CorticalID::try_from_bytes(bytes).unwrap();
+            let mut area = CorticalArea::new(
+                id,
+                0,
+                "get-constant-leak".to_string(),
+                CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+                (0, 0, 0).into(),
+                CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+            )
+            .unwrap();
+            if let Some(v) = constant_leak {
+                area.properties
+                    .insert("neuron_constant_leak".to_string(), serde_json::json!(v));
+            }
+            manager.write().add_cortical_area(area).unwrap();
+            ids.push(id);
+        }
+        let service = ConnectomeServiceImpl::new(manager, Arc::new(RwLock::new(None)));
+        let with = service
+            .get_cortical_area(&ids[0].as_base_64())
+            .await
+            .unwrap();
+        let without = service
+            .get_cortical_area(&ids[1].as_base_64())
+            .await
+            .unwrap();
+        assert_eq!(with.constant_leak, 0.75);
+        assert_eq!(without.constant_leak, 0.0);
+        let json = serde_json::to_value(&with).unwrap();
+        assert_eq!(json["neuron_constant_leak"], serde_json::json!(0.75));
+        assert!(
+            json["properties"]
+                .as_object()
+                .is_none_or(|p| !p.contains_key("neuron_constant_leak")),
+            "the typed field is not repeated in the properties map"
+        );
     }
 
     #[test]

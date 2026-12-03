@@ -5705,7 +5705,10 @@ impl ConnectomeManager {
                 spike_train_areas.insert(cortical_idx);
             }
             if let Some(value) = area.properties.get("rate_modulated_leak") {
-                if feagi_npu_burst_engine::rate_modulated_leak::RateModulatedLeakConfig::parse_from_cortical_property(value).is_some()
+                // Leak-current areas never write the leak coefficient, so they are not modulator
+                // baseline owners.
+                if feagi_npu_burst_engine::rate_modulated_leak::RateModulatedLeakConfig::parse_from_cortical_property(value)
+                    .is_some_and(|c| c.leak_target == feagi_npu_burst_engine::rate_modulated_leak::LeakTarget::Coefficient)
                 {
                     homeostatic_leak_areas.insert(cortical_idx);
                 }
@@ -7567,7 +7570,7 @@ impl ConnectomeManager {
                 area.leak_coefficient(),
                 idxs,
             );
-            if npu_lock.has_rate_modulated_leak(area.cortical_idx) {
+            if npu_lock.is_homeostatic_leak_area(area.cortical_idx) {
                 homeostatic_areas.insert(area.cortical_idx);
             }
         }
@@ -8619,6 +8622,7 @@ impl ConnectomeManager {
         }
 
         let leak_coefficient = area.leak_coefficient();
+        let constant_leak = area.constant_leak();
         let excitability = area.neuron_excitability();
         let refractory_period = area.refractory_period();
         // SIMD-friendly encoding: 0 means no limit, convert to MAX
@@ -8669,6 +8673,7 @@ impl ConnectomeManager {
                     firing_threshold_increment_z,
                     firing_threshold_limit,
                     leak_coefficient,
+                    constant_leak,
                     0.0, // resting_potential (LIF default)
                     0,   // neuron_type (excitatory)
                     refractory_period,
@@ -8894,12 +8899,22 @@ impl ConnectomeManager {
             .lock()
             .map_err(|e| BduError::Internal(format!("Failed to lock NPU: {}", e)))?;
 
+        // The constant leak is an area parameter: a neuron takes its area's value.
+        let constant_leak = {
+            use crate::models::CorticalAreaExt;
+            self.cortical_areas
+                .get(cortical_id)
+                .map(|area| area.constant_leak())
+                .unwrap_or(0.0)
+        };
+
         // Add neuron via NPU
         let neuron_id = npu_lock
             .add_neuron(
                 firing_threshold,
                 firing_threshold_limit,
                 leak_coefficient,
+                constant_leak,
                 resting_potential,
                 neuron_type as i32,
                 refractory_period,
@@ -10618,6 +10633,10 @@ impl ConnectomeManager {
         let cortical_idx = area.cortical_idx;
 
         let count = neurons.len();
+        let area_constant_leak = {
+            use crate::models::CorticalAreaExt;
+            area.constant_leak()
+        };
 
         // Extract parameters into separate vectors for batch operation
         let mut x_coords = Vec::with_capacity(count);
@@ -10681,6 +10700,7 @@ impl ConnectomeManager {
             firing_thresholds_t,
             threshold_limits_t,
             leak_coeffs,
+            vec![area_constant_leak; count],
             resting_potentials_t,
             neuron_types,
             refractory_periods,
@@ -14063,6 +14083,79 @@ pub(crate) mod tests {
             CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
         )
         .unwrap()
+    }
+
+    /// The area's `neuron_constant_leak` reaches every way a neuron is created, and an in-place
+    /// update reaches the live neurons.
+    #[test]
+    fn area_constant_leak_reaches_created_neurons_and_live_updates() {
+        let (mut manager, dyn_npu) = manager_with_npu();
+        let mut area = custom_area_1x1x1(b"cclkbld1", "pacer");
+        area.dimensions =
+            feagi_structures::genomic::cortical_area::CorticalAreaDimensions::new(2, 1, 1).unwrap();
+        area.properties
+            .insert("leak_coefficient".to_string(), serde_json::json!(0.0));
+        area.properties
+            .insert("neuron_constant_leak".to_string(), serde_json::json!(0.3));
+        area.properties
+            .insert("firing_threshold".to_string(), serde_json::json!(100.0));
+        area.properties.insert(
+            "mp_charge_accumulation".to_string(),
+            serde_json::json!(true),
+        );
+        let area_id = area.cortical_id;
+        let idx = manager.add_cortical_area(area).unwrap();
+        manager.create_neurons_for_area(&area_id).unwrap();
+        let single = manager
+            .add_neuron(
+                &area_id, 5, 0, 0, 100.0, 0.0, 0.0, 0.0, 0, 0, 1.0, 0, 0, true,
+            )
+            .unwrap() as u32;
+        let batch = manager
+            .batch_create_neurons(
+                &area_id,
+                vec![(6, 0, 0, 100.0, 0.0, 0.0, 0.0, 0, 0, 1.0, 0, 0, true)],
+            )
+            .unwrap()[0] as u32;
+        let mut ids = dyn_npu.lock().unwrap().get_neurons_in_cortical_area(idx);
+        assert!(ids.contains(&single) && ids.contains(&batch));
+        ids.sort_unstable();
+
+        // Charge every neuron at burst 1; with g = 0 the membrane falls by c per idle burst.
+        let membrane_at = |burst: u64, id: u32| -> f32 {
+            let npu = dyn_npu.lock().unwrap();
+            while npu.get_burst_count() < burst {
+                npu.process_burst().unwrap();
+            }
+            npu.get_neuron_property_by_index(id as usize, "membrane_potential")
+                .unwrap()
+        };
+        {
+            let mut npu = dyn_npu.lock().unwrap();
+            let pairs: Vec<(feagi_npu_neural::types::NeuronId, f32)> = ids
+                .iter()
+                .map(|&id| (feagi_npu_neural::types::NeuronId(id), 5.0))
+                .collect();
+            npu.inject_sensory_with_potentials(&pairs);
+            npu.process_burst().unwrap();
+        }
+        for &id in &ids {
+            let v = membrane_at(4, id);
+            assert!((v - (5.0 - 3.0 * 0.3)).abs() < 1e-5, "{id}: {v}");
+        }
+
+        // A live update catches up with 0.3 first, then applies 0.0 from the same burst.
+        let updated = dyn_npu
+            .lock()
+            .unwrap()
+            .update_cortical_area_constant_leak(idx, 0.0);
+        assert_eq!(updated, ids.len());
+        for &id in &ids {
+            assert!(
+                (membrane_at(8, id) - (5.0 - 3.0 * 0.3)).abs() < 1e-5,
+                "{id}"
+            );
+        }
     }
 
     /// Item 6: a `cortical_mapping_dst` entry whose destination was dropped from the index

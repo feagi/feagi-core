@@ -39,14 +39,46 @@ fn create_stdp_network() -> (
 
     for i in 0..3 {
         let neuron = npu
-            .add_neuron(1.0, f32::MAX, 0.1, 0.0, 0, 0, 1.0, 0, 0, true, 10, i, 0, 0)
+            .add_neuron(
+                1.0,
+                f32::MAX,
+                0.1,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                10,
+                i,
+                0,
+                0,
+            )
             .unwrap();
         src_neurons.push(neuron);
     }
 
     for i in 0..3 {
         let neuron = npu
-            .add_neuron(1.0, f32::MAX, 0.1, 0.0, 0, 0, 1.0, 0, 0, true, 11, i, 0, 0)
+            .add_neuron(
+                1.0,
+                f32::MAX,
+                0.1,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                11,
+                i,
+                0,
+                0,
+            )
             .unwrap();
         dst_neurons.push(neuron);
     }

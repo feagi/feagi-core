@@ -114,6 +114,7 @@ where
         threshold: f32,
         threshold_limit: f32,
         leak_coefficient: f32,
+        constant_leak: f32,
         resting_potential: f32,
         neuron_type: i32,
         refractory_period: u16,
@@ -131,6 +132,7 @@ where
                 threshold,
                 threshold_limit,
                 leak_coefficient,
+                constant_leak,
                 resting_potential,
                 neuron_type,
                 refractory_period,
@@ -148,6 +150,7 @@ where
                     INT8Value::split_charge(threshold).0,
                     INT8Value::from_f32(threshold_limit),
                     leak_coefficient,
+                    constant_leak,
                     INT8Value::from_f32(resting_potential),
                     neuron_type,
                     refractory_period,
@@ -172,6 +175,7 @@ where
         thresholds: Vec<f32>,
         threshold_limits: Vec<f32>,
         leak_coefficients: Vec<f32>,
+        constant_leaks: Vec<f32>,
         resting_potentials: Vec<f32>,
         neuron_types: Vec<i32>,
         refractory_periods: Vec<u16>,
@@ -192,6 +196,7 @@ where
                     thresholds,
                     threshold_limits,
                     leak_coefficients,
+                    constant_leaks,
                     resting_potentials,
                     neuron_types,
                     refractory_periods,
@@ -228,6 +233,7 @@ where
                     thresholds_int8,
                     threshold_limits_int8,
                     leak_coefficients,
+                    constant_leaks,
                     resting_int8,
                     neuron_types,
                     refractory_periods,
@@ -421,6 +427,7 @@ where
         threshold_increment_z: f32,
         default_threshold_limit: f32,
         default_leak_coefficient: f32,
+        default_constant_leak: f32,
         default_resting_potential: f32,
         default_neuron_type: i32,
         default_refractory_period: u16,
@@ -442,6 +449,7 @@ where
             threshold_increment_z,
             default_threshold_limit,
             default_leak_coefficient,
+            default_constant_leak,
             default_resting_potential,
             default_neuron_type,
             default_refractory_period,
@@ -469,6 +477,7 @@ where
         threshold_increment_z: f32,
         default_threshold_limit: f32,
         default_leak_coefficient: f32,
+        default_constant_leak: f32,
         default_resting_potential: f32,
         default_neuron_type: i32,
         default_refractory_period: u16,
@@ -491,6 +500,7 @@ where
             threshold_increment_z,
             default_threshold_limit,
             default_leak_coefficient,
+            default_constant_leak,
             default_resting_potential,
             default_neuron_type,
             default_refractory_period,
@@ -520,6 +530,7 @@ where
         threshold_increment_z: f32,
         default_threshold_limit: f32,
         default_leak_coefficient: f32,
+        default_constant_leak: f32,
         default_resting_potential: f32,
         default_neuron_type: i32,
         default_refractory_period: u16,
@@ -543,6 +554,7 @@ where
                 threshold_increment_z,
                 default_threshold_limit,
                 default_leak_coefficient,
+                default_constant_leak,
                 default_resting_potential,
                 default_neuron_type,
                 default_refractory_period,
@@ -565,6 +577,7 @@ where
                 threshold_increment_z,
                 default_threshold_limit,
                 default_leak_coefficient,
+                default_constant_leak,
                 default_resting_potential,
                 default_neuron_type,
                 default_refractory_period,
@@ -635,6 +648,17 @@ where
 
     pub fn update_cortical_area_leak(&mut self, cortical_area: u32, leak: f32) -> usize {
         dispatch_mut!(self, update_cortical_area_leak(cortical_area, leak))
+    }
+
+    pub fn update_cortical_area_constant_leak(
+        &mut self,
+        cortical_area: u32,
+        constant_leak: f32,
+    ) -> usize {
+        dispatch_mut!(
+            self,
+            update_cortical_area_constant_leak(cortical_area, constant_leak)
+        )
     }
 
     /// See [`crate::rate_modulated_leak`].

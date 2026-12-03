@@ -24,7 +24,7 @@ pub const EXCITABILITY_MIN: f64 = 0.0;
 pub const EXCITABILITY_MAX: f64 = 1.0;
 
 pub use feagi_evolutionary::validator::{
-    CONSECUTIVE_FIRE_COUNT_MAX, LEAK_FRACTION_MAX, LEAK_FRACTION_MIN,
+    CONSECUTIVE_FIRE_COUNT_MAX, CONSTANT_LEAK_MIN, LEAK_FRACTION_MAX, LEAK_FRACTION_MIN,
 };
 
 const ALL_AREAS: &[&str] = &["IPU", "OPU", "CORE", "CUSTOM", "MEMORY"];
@@ -199,6 +199,12 @@ fn rate_modulated_leak_fields() -> Vec<AreaParameterSchemaEntry> {
             .unit("levels").hard(Some(2.0), None).nullable(),
         E::new("counter_timeout_bursts", "Counter timeout", "integer", "counter only (required): silent bursts that cost one down-step of the leak code. The equilibrium firing rate is about 1 / this value per burst.")
             .unit("bursts").hard(Some(1.0), None).nullable(),
+        E::new("leak_target", "Homeostat controls", "enum", "What the homeostat drives. coefficient (shown as \"Leak fraction\") moves the leak fraction between leak_min and leak_max, as before. current (shown as \"Leak current\") drives a leak current that adds to the area's constant leak, between leak_current_min and leak_current_max; the leak fraction and the constant leak are left alone, and the area starts at the midpoint of that range. CPU only.")
+            .values(&["coefficient", "current"]).default_value(json!("coefficient")),
+        E::new("leak_current_min", "Leak current min", "number", "current only (required): lowest leak current the homeostat may set. Must be <= leak_current_max.")
+            .unit("charge per burst").hard(Some(0.0), None).nullable(),
+        E::new("leak_current_max", "Leak current max", "number", "current only (required): highest leak current the homeostat may set. Must be >= leak_current_min. No upper bound.")
+            .unit("charge per burst").hard(Some(0.0), None).nullable(),
     ]
 }
 
@@ -271,6 +277,7 @@ fn category_for(key: &str) -> &'static str {
         | "neuron_refractory_period"
         | "neuron_leak_coefficient"
         | "neuron_leak_variability"
+        | "neuron_constant_leak"
         | "neuron_consecutive_fire_count"
         | "neuron_snooze_period"
         | "neuron_excitability"
@@ -309,6 +316,8 @@ fn raw_specs() -> Vec<AreaParameterSchemaEntry> {
             .alias(&["leak_coefficient", "leak"]).unit("fraction per burst").hard(Some(LEAK_FRACTION_MIN), Some(LEAK_FRACTION_MAX)),
         E::new("neuron_leak_variability", "Leak variability", "number", "Random spread of the leak across neurons; changing it rebuilds neuron state.")
             .alias(&["leak_variability"]).unit("fraction").hard(Some(LEAK_FRACTION_MIN), Some(LEAK_FRACTION_MAX)),
+        E::new("neuron_constant_leak", "Constant leak", "number", "Charge removed from the membrane each burst, independent of its level, in the same units as threshold and PSP; never drives the membrane below 0; 0 disables it.")
+            .unit("membrane potential per burst").hard(Some(CONSTANT_LEAK_MIN), None),
         E::new("neuron_consecutive_fire_count", "Consecutive fire limit", "integer", "How many bursts in a row a neuron may fire before it is snoozed (0 means unlimited).")
             .alias(&["consecutive_fire_cnt_max", "consecutive_fire_count"]).unit("bursts").hard(Some(0.0), Some(CONSECUTIVE_FIRE_COUNT_MAX)).suggest(0.0, 64.0),
         E::new("neuron_snooze_period", "Snooze period", "integer", "Bursts a neuron waits after reaching the consecutive-fire limit.")
@@ -696,6 +705,18 @@ mod tests {
     }
 
     #[test]
+    fn constant_leak_has_a_lower_bound_and_no_upper_bound() {
+        let e = find_parameter("neuron_constant_leak").unwrap();
+        assert_eq!((e.min, e.max), (Some(0.0), None));
+        assert_eq!(e.label, "Constant leak");
+        assert!(e.live_updatable && e.update_class == "parameter");
+        assert!(validate_hard_bounds("neuron_constant_leak", &json!(0)).is_ok());
+        assert!(validate_hard_bounds("neuron_constant_leak", &json!(1000.0)).is_ok());
+        let err = validate_hard_bounds("neuron_constant_leak", &json!(-0.01)).unwrap_err();
+        assert!(err.contains("neuron_constant_leak"), "{err}");
+    }
+
+    #[test]
     fn rate_modulated_leak_fields_match_burst_engine_validation() {
         use feagi_npu_burst_engine::rate_modulated_leak::RateModulatedLeakConfig as C;
         let rml = find_parameter("rate_modulated_leak").unwrap();
@@ -713,6 +734,13 @@ mod tests {
             o["update_rule"] = json!("counter");
             o["leak_levels"] = json!(4);
             o["counter_timeout_bursts"] = json!(5);
+            // The leak-current fields are only checked in current mode (leak_min/leak_max are
+            // not used there, so they are left out of that object).
+            if field == "leak_target" || field.starts_with("leak_current_") {
+                o = json!({"enabled": true, "update_rule": "counter", "leak_levels": 4,
+                    "counter_timeout_bursts": 5, "leak_target": "current",
+                    "leak_current_min": 0.0, "leak_current_max": 2.0});
+            }
             o[field] = v;
             o
         };

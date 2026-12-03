@@ -231,6 +231,8 @@ pub struct CorticalAreaInfo {
     pub leak_coefficient: f64,
     #[serde(rename = "neuron_leak_variability")]
     pub leak_variability: f64,
+    #[serde(rename = "neuron_constant_leak")]
+    pub constant_leak: f64,
     #[serde(rename = "neuron_mp_charge_accumulation")]
     pub mp_charge_accumulation: bool,
     #[serde(rename = "neuron_excitability")]
@@ -413,6 +415,7 @@ pub struct CreateCorticalAreaParams {
     pub refractory_period: Option<u32>,
     pub leak_coefficient: Option<f64>,
     pub leak_variability: Option<f64>,
+    pub neuron_constant_leak: Option<f64>,
     pub burst_engine_active: Option<bool>,
     pub properties: Option<HashMap<String, serde_json::Value>>,
 }

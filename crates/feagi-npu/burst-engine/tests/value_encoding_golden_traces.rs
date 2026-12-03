@@ -100,6 +100,7 @@ fn fired_bins(potential: f32, levels: u32, value_max: f32) -> Vec<u32> {
                 0.0,
                 0.0,
                 0.0,
+                0.0,
                 potential,
                 1,
             )

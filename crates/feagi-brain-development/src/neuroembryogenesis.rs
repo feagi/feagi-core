@@ -263,6 +263,7 @@ impl Neuroembryogenesis {
         );
         npu_lock.update_cortical_area_threshold_limit(cortical_idx, area.firing_threshold_limit());
         npu_lock.update_cortical_area_leak(cortical_idx, area.leak_coefficient());
+        npu_lock.update_cortical_area_constant_leak(cortical_idx, area.constant_leak());
         npu_lock.update_cortical_area_excitability(cortical_idx, area.neuron_excitability());
         npu_lock.update_cortical_area_refractory_period(cortical_idx, area.refractory_period());
         npu_lock.update_cortical_area_consecutive_fire_limit(

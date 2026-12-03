@@ -53,6 +53,12 @@ pub trait CorticalAreaExt {
     /// The NPU applies it lazily: at the next input, `V = V * (1 - g)^(t - t_last)` before adding `I`.
     fn leak_coefficient(&self) -> f32;
 
+    /// Get neuron_constant_leak from properties (defaults to 0.0, which disables it).
+    ///
+    /// Charge removed from the membrane each burst, independent of its level, in the same
+    /// units as threshold and PSP. It never drives the membrane below 0.
+    fn constant_leak(&self) -> f32;
+
     /// Get firing_threshold from properties (defaults to 1.0)
     fn firing_threshold(&self) -> f32;
 
@@ -234,6 +240,10 @@ impl CorticalAreaExt for CorticalArea {
 
     fn leak_coefficient(&self) -> f32 {
         self.get_f32_property("leak_coefficient", 0.0)
+    }
+
+    fn constant_leak(&self) -> f32 {
+        self.get_f32_property("neuron_constant_leak", 0.0)
     }
 
     fn firing_threshold(&self) -> f32 {

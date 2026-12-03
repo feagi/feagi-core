@@ -910,6 +910,7 @@ impl<
         threshold: T,          // Quantized threshold
         threshold_limit: T,    // Quantized threshold limit (MAX = no limit, SIMD-friendly encoding)
         leak_coefficient: f32, // Kept as f32 for precision
+        constant_leak: f32,    // Charge removed per burst, independent of V (0 disables)
         resting_potential: T,  // Quantized resting potential
         neuron_type: i32,
         refractory_period: u16,
@@ -930,6 +931,7 @@ impl<
                 threshold,
                 threshold_limit,
                 leak_coefficient,
+                constant_leak,
                 resting_potential,
                 neuron_type,
                 refractory_period,
@@ -1022,6 +1024,7 @@ impl<
         thresholds: Vec<T>,          // Quantized thresholds
         threshold_limits: Vec<T>, // Quantized threshold limits (MAX = no limit, SIMD-friendly encoding)
         leak_coefficients: Vec<f32>, // Kept as f32 for precision
+        constant_leaks: Vec<f32>, // Charge removed per burst, independent of V (0 disables)
         resting_potentials: Vec<T>, // Quantized resting potentials
         neuron_types: Vec<i32>,
         refractory_periods: Vec<u16>,
@@ -1044,6 +1047,7 @@ impl<
             &thresholds,
             &threshold_limits,
             &leak_coefficients,
+            &constant_leaks,
             &resting_potentials,
             &neuron_types,
             &refractory_periods,
@@ -1156,6 +1160,7 @@ impl<
     /// * `threshold_increment_z` - Threshold increment per Z position
     /// * `default_threshold_limit` - Default firing threshold limit (maximum MP to fire, MAX = no limit, SIMD-friendly encoding)
     /// * `default_leak_coefficient` - Default leak `g` (fraction of V lost per burst): `V_t = V_{t-1} * (1 - g) + I_t`, applied lazily as `V * (1 - g)^(t - t_last)` at the next input
+    /// * `default_constant_leak` - Default constant leak `c` (charge removed per burst, independent of V, never below 0; 0 disables)
     /// * `default_resting_potential` - Default resting potential
     /// * `default_neuron_type` - Default neuron type
     /// * `default_refractory_period` - Default refractory period
@@ -1181,6 +1186,7 @@ impl<
         threshold_increment_z: f32,
         default_threshold_limit: f32,
         default_leak_coefficient: f32,
+        default_constant_leak: f32,
         default_resting_potential: f32,
         default_neuron_type: i32,
         default_refractory_period: u16,
@@ -1202,6 +1208,7 @@ impl<
             threshold_increment_z,
             default_threshold_limit,
             default_leak_coefficient,
+            default_constant_leak,
             default_resting_potential,
             default_neuron_type,
             default_refractory_period,
@@ -1231,6 +1238,7 @@ impl<
         threshold_increment_z: f32,
         default_threshold_limit: f32,
         default_leak_coefficient: f32,
+        default_constant_leak: f32,
         default_resting_potential: f32,
         default_neuron_type: i32,
         default_refractory_period: u16,
@@ -1253,6 +1261,7 @@ impl<
             threshold_increment_z,
             default_threshold_limit,
             default_leak_coefficient,
+            default_constant_leak,
             default_resting_potential,
             default_neuron_type,
             default_refractory_period,
@@ -1283,6 +1292,7 @@ impl<
         threshold_increment_z: f32,
         default_threshold_limit: f32,
         default_leak_coefficient: f32,
+        default_constant_leak: f32,
         default_resting_potential: f32,
         default_neuron_type: i32,
         default_refractory_period: u16,
@@ -1366,6 +1376,7 @@ impl<
 
         // ✅ SIMD-OPTIMIZED: Fill uniform values with bulk operations (LLVM auto-vectorizes!)
         let leak_coefficients = vec![default_leak_coefficient; total_neurons];
+        let constant_leaks = vec![default_constant_leak; total_neurons];
         let resting_potentials = vec![T::from_f32(default_resting_potential); total_neurons];
         let neuron_types = vec![default_neuron_type; total_neurons];
         let refractory_periods = vec![default_refractory_period; total_neurons];
@@ -1409,6 +1420,7 @@ impl<
             thresholds,
             threshold_limits,
             leak_coefficients,
+            constant_leaks,
             resting_potentials,
             neuron_types,
             refractory_periods,
@@ -3550,7 +3562,7 @@ impl<
                     if let (Ok(modulators), Ok(mut ns)) =
                         (self.modulator_engine.lock(), self.neuron_storage.write())
                     {
-                        modulators.restore_homeostatic_leak_baselines(&mut *ns);
+                        modulators.restore_homeostatic_leak_baselines(&mut *ns, burst_count);
                     }
                 }
             }
@@ -3566,12 +3578,26 @@ impl<
                     // Per-neuron leak changes: decay each idle neuron with the leak it had
                     // (lazy leak stays exact), then the new leak applies from the next burst.
                     rml.drain_leak_changes(|idx, old_leak| {
+                        let constant_leak = crate::neural_dynamics::total_constant_leak(&*ns, idx);
                         crate::neural_dynamics::catch_up_before_leak_change(
                             &mut *ns,
                             idx,
                             old_leak,
+                            constant_leak,
                             burst_count,
                         );
+                    });
+                    // Leak-current areas: every h change catches the neuron up with the old
+                    // (g, c + h) before the new h applies from the next burst.
+                    rml.drain_leak_current_changes(|idx, new_h| {
+                        if idx < ns.count() {
+                            crate::neural_dynamics::set_homeostatic_leak_current_with_catch_up(
+                                &mut *ns,
+                                idx,
+                                new_h,
+                                burst_count,
+                            );
+                        }
                     });
                 }
             }
@@ -3780,11 +3806,12 @@ impl<
                     .add_neuron(
                         T::from_f32(1.0), // threshold
                         T::max_value(), // threshold_limit (MAX = no limit, SIMD-friendly encoding)
-                        0.1,            // leak_coefficient
+                        0.1,
+                        0.0,
                         T::from_f32(0.0), // resting_potential
-                        0,              // neuron_type
-                        5,              // refractory_period
-                        1.0,            // excitability
+                        0,                // neuron_type
+                        5,                // refractory_period
+                        1.0,              // excitability
                         u16::MAX, // consecutive_fire_limit (MAX = unlimited, SIMD-friendly encoding)
                         0,        // snooze_period
                         true,     // mp_charge_accumulation
@@ -4448,6 +4475,7 @@ impl<
             consecutive_fire_limits: neuron_storage.consecutive_fire_limits().to_vec(),
             snooze_periods: neuron_storage.snooze_periods().to_vec(),
             mp_charge_accumulation: neuron_storage.mp_charge_accumulation().to_vec(),
+            constant_leaks: neuron_storage.constant_leaks().to_vec(),
         };
         drop(neuron_storage); // Release lock
 
@@ -4576,6 +4604,7 @@ impl<
                 thresholds,
                 threshold_limits,
                 pad_f32(&snapshot.neurons.leak_coefficients, 0.0),
+                pad_f32(&snapshot.neurons.constant_leaks, 0.0),
                 resting,
                 snapshot.neurons.neuron_types.clone(),
                 snapshot.neurons.refractory_periods.clone(),
@@ -4941,8 +4970,13 @@ impl<
             return false;
         }
 
-        self.neuron_storage.write().unwrap().leak_coefficients_mut()[idx] =
-            leak_coefficient.clamp(0.0, 1.0);
+        let burst = self.get_burst_count();
+        crate::neural_dynamics::set_leak_with_catch_up(
+            &mut *self.neuron_storage.write().unwrap(),
+            idx,
+            leak_coefficient.clamp(0.0, 1.0),
+            burst,
+        );
         true
     }
 
@@ -5191,6 +5225,8 @@ impl<
     /// Update leak coefficient for all neurons in a cortical area (bulk parameter change)
     pub fn update_cortical_area_leak(&mut self, cortical_area: u32, leak: f32) -> usize {
         let mut updated_count = 0;
+        let leak = leak.clamp(0.0, 1.0);
+        let burst = self.get_burst_count();
 
         // CRITICAL: Acquire write lock ONCE, not per-neuron (huge performance gain)
         let mut neuron_storage_write = self.neuron_storage.write().unwrap();
@@ -5200,7 +5236,12 @@ impl<
             if neuron_storage_write.valid_mask()[idx]
                 && neuron_storage_write.cortical_areas()[idx] == cortical_area
             {
-                neuron_storage_write.leak_coefficients_mut()[idx] = leak;
+                crate::neural_dynamics::set_leak_with_catch_up(
+                    &mut *neuron_storage_write,
+                    idx,
+                    leak,
+                    burst,
+                );
                 updated_count += 1;
             }
         }
@@ -5219,6 +5260,42 @@ impl<
             feagi_structures::genomic::ModulatorKind::Leak,
         );
 
+        updated_count
+    }
+
+    /// Update the constant leak for all neurons in a cortical area (bulk parameter change).
+    ///
+    /// A negative or non-finite value changes nothing and returns 0.
+    pub fn update_cortical_area_constant_leak(
+        &mut self,
+        cortical_area: u32,
+        constant_leak: f32,
+    ) -> usize {
+        if !constant_leak.is_finite() || constant_leak < 0.0 {
+            return 0;
+        }
+        let mut updated_count = 0;
+        let burst = self.get_burst_count();
+        let mut neuron_storage_write = self.neuron_storage.write().unwrap();
+        for idx in 0..neuron_storage_write.count() {
+            if neuron_storage_write.valid_mask()[idx]
+                && neuron_storage_write.cortical_areas()[idx] == cortical_area
+            {
+                crate::neural_dynamics::set_constant_leak_with_catch_up(
+                    &mut *neuron_storage_write,
+                    idx,
+                    constant_leak,
+                    burst,
+                );
+                updated_count += 1;
+            }
+        }
+        drop(neuron_storage_write);
+        // The edit is the new baseline for any subscribed modulator.
+        self.rebase_modulated_area_param(
+            cortical_area,
+            feagi_structures::genomic::ModulatorKind::ConstantLeak,
+        );
         updated_count
     }
 
@@ -5891,7 +5968,7 @@ impl<
         if let (Ok(mut engine), Ok(mut storage)) =
             (self.modulator_engine.lock(), self.neuron_storage.write())
         {
-            engine.rebase_area_param(&mut *storage, cortical_idx, kind);
+            engine.rebase_area_param(&mut *storage, cortical_idx, kind, self.get_burst_count());
         }
     }
 
@@ -5900,7 +5977,7 @@ impl<
         if let (Ok(mut engine), Ok(mut storage)) =
             (self.modulator_engine.lock(), self.neuron_storage.write())
         {
-            engine.release_unused_baselines(&mut *storage);
+            engine.release_unused_baselines(&mut *storage, self.get_burst_count());
         }
     }
 
@@ -5916,11 +5993,11 @@ impl<
         base_leak: f32,
         neuron_global_indices: Vec<usize>,
     ) {
-        let was_registered = self
+        let prev_target = self
             .rate_modulated_leak
             .lock()
-            .map(|g| g.contains(cortical_idx))
-            .unwrap_or(false);
+            .ok()
+            .and_then(|g| g.leak_target(cortical_idx));
 
         let registered = match self.rate_modulated_leak.lock() {
             Ok(mut g) => {
@@ -5932,8 +6009,21 @@ impl<
 
         // If the area was registered before and is now de-registered, reset per-neuron leaks
         // to the area's base leak so the homeostat's last adjustments do not persist.
-        if was_registered && !registered {
+        let now_target = self
+            .rate_modulated_leak
+            .lock()
+            .ok()
+            .and_then(|g| g.leak_target(cortical_idx));
+        use crate::rate_modulated_leak::LeakTarget;
+        // Leaving coefficient mode (disabled, or switched to leak current): put g back to base.
+        if prev_target == Some(LeakTarget::Coefficient)
+            && now_target != Some(LeakTarget::Coefficient)
+        {
             self.update_cortical_area_leak(cortical_idx, base_leak);
+        }
+        // Leaving current mode: the leak current goes back to 0.
+        if prev_target == Some(LeakTarget::Current) && now_target != Some(LeakTarget::Current) {
+            self.zero_area_homeostatic_leak_currents(cortical_idx);
         }
         // The homeostat reads firing from the main fire ledger, so the area must be tracked.
         // Registry lock is released first: the burst path locks fire_structures, then the registry.
@@ -5954,7 +6044,8 @@ impl<
         // Keep the modulator engine's homeostatic set in step with the registry so leak
         // modulators see a refreshed baseline. Locked alone, after the locks above ended.
         if let Ok(mut m) = self.modulator_engine.lock() {
-            if registered {
+            // Current mode never writes g, so it is not a homeostatic leak area.
+            if registered && now_target == Some(LeakTarget::Coefficient) {
                 m.add_homeostatic_leak_area(cortical_idx);
             } else {
                 m.remove_homeostatic_leak_area(cortical_idx);
@@ -6031,6 +6122,7 @@ impl<
                     } else {
                         0.0
                     }),
+                    F::HomeostaticLeakCurrent => Some(ns.homeostatic_leak_currents()[i]),
                     F::RateEma => homeostat
                         .as_ref()
                         .and_then(|m| m.get(&i).map(|h| h.rate_ema)),
@@ -6063,10 +6155,38 @@ impl<
             .unwrap_or(false)
     }
 
+    /// Set the homeostatic leak current `h` of every neuron of an area back to 0 (catching up
+    /// each neuron with the old `c + h` first).
+    pub(crate) fn zero_area_homeostatic_leak_currents(&self, cortical_idx: u32) {
+        let burst = self.get_burst_count();
+        if let Ok(mut ns) = self.neuron_storage.write() {
+            for idx in 0..ns.count() {
+                if ns.cortical_areas()[idx] == cortical_idx
+                    && ns.homeostatic_leak_currents()[idx] != 0.0
+                {
+                    crate::neural_dynamics::set_homeostatic_leak_current_with_catch_up(
+                        &mut *ns, idx, 0.0, burst,
+                    );
+                }
+            }
+        }
+    }
+
     /// Clear the whole rate-modulated leak registry (e.g. before re-registering after an import).
+    /// Leak currents `h` already in storage go back to 0.
     pub fn clear_rate_modulated_leak(&mut self) {
         if let Ok(mut g) = self.rate_modulated_leak.lock() {
             g.clear();
+        }
+        let burst = self.get_burst_count();
+        if let Ok(mut ns) = self.neuron_storage.write() {
+            for idx in 0..ns.count() {
+                if ns.homeostatic_leak_currents()[idx] != 0.0 {
+                    crate::neural_dynamics::set_homeostatic_leak_current_with_catch_up(
+                        &mut *ns, idx, 0.0, burst,
+                    );
+                }
+            }
         }
     }
 
@@ -6079,11 +6199,19 @@ impl<
     /// the current per-neuron leaks in place rather than resetting them.
     pub fn remove_rate_modulated_leak(&mut self, cortical_idx: u32) {
         // Read the stored base_leak before dropping the registry entry.
-        let base = self
-            .rate_modulated_leak
-            .lock()
-            .ok()
-            .and_then(|g| g.base_leak(cortical_idx));
+        let (target, base) = match self.rate_modulated_leak.lock() {
+            Ok(g) => (g.leak_target(cortical_idx), g.base_leak(cortical_idx)),
+            Err(_) => (None, None),
+        };
+        if target == Some(crate::rate_modulated_leak::LeakTarget::Current) {
+            // Current mode never wrote g: only h goes back to 0.
+            self.zero_area_homeostatic_leak_currents(cortical_idx);
+        }
+        let base = if target == Some(crate::rate_modulated_leak::LeakTarget::Current) {
+            None
+        } else {
+            base
+        };
         if let Some(leak) = base {
             // Reset all per-neuron leaks to the area's base leak.
             // update_cortical_area_leak also calls reseed_leak (no-op for the entry we are
@@ -6247,8 +6375,12 @@ impl<
             if idx < self.neuron_storage.read().unwrap().count()
                 && self.neuron_storage.read().unwrap().valid_mask()[idx]
             {
-                self.neuron_storage.write().unwrap().leak_coefficients_mut()[idx] =
-                    value.clamp(0.0, 1.0);
+                crate::neural_dynamics::set_leak_with_catch_up(
+                    &mut *self.neuron_storage.write().unwrap(),
+                    idx,
+                    value.clamp(0.0, 1.0),
+                    self.get_burst_count(),
+                );
                 updated_count += 1;
             }
         }
@@ -8920,10 +9052,14 @@ mod tests {
         let area = 7u32;
         npu.register_cortical_area(area, CoreCorticalType::Death.to_cortical_id().as_base_64());
         let a = npu
-            .add_neuron(1.0, 0.0, 0.25, 0.0, 0, 0, 1.0, 1, 0, true, area, 0, 0, 0)
+            .add_neuron(
+                1.0, 0.0, 0.25, 0.0, 0.0, 0, 0, 1.0, 1, 0, true, area, 0, 0, 0,
+            )
             .unwrap();
         let _b = npu
-            .add_neuron(1.0, 0.0, 0.25, 0.0, 0, 0, 1.0, 1, 0, true, area, 1, 0, 0)
+            .add_neuron(
+                1.0, 0.0, 0.25, 0.0, 0.0, 0, 0, 1.0, 1, 0, true, area, 1, 0, 0,
+            )
             .unwrap();
         let fields = [
             F::LeakCoefficient,
@@ -9129,6 +9265,7 @@ mod tests {
                 f32::MAX,
                 0.1,
                 0.0,
+                0.0,
                 0,
                 1,
                 1.0,
@@ -9146,6 +9283,7 @@ mod tests {
                 1.0,
                 f32::MAX,
                 0.1,
+                0.0,
                 0.0,
                 0,
                 1,
@@ -9218,6 +9356,7 @@ mod tests {
                 f32::MAX,
                 0.1,
                 0.0,
+                0.0,
                 0,
                 5,
                 1.0,
@@ -9235,6 +9374,7 @@ mod tests {
                 1.0,
                 f32::MAX,
                 0.1,
+                0.0,
                 0.0,
                 0,
                 5,
@@ -9269,6 +9409,7 @@ mod tests {
                     f32::MAX,
                     0.1,
                     0.0,
+                    0.0,
                     0,
                     5,
                     1.0,
@@ -9301,6 +9442,7 @@ mod tests {
                 1.0,
                 f32::MAX,
                 0.1,
+                0.0,
                 0.0,
                 0,
                 5,
@@ -9353,6 +9495,7 @@ mod tests {
                 100.0,
                 f32::MAX,
                 0.5,
+                0.0,
                 0.0,
                 0,
                 0,
@@ -9408,6 +9551,7 @@ mod tests {
                 f32::MAX,
                 0.0,
                 0.0,
+                0.0,
                 0,
                 0,
                 1.0,
@@ -9423,17 +9567,19 @@ mod tests {
 
         // High leak
         let _n2 = npu
-            .add_neuron(1.0, 0.0, 0.9, 0.0, 0, 0, 1.0, 0, 0, true, 10, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.9, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 10, 1, 0, 0)
             .unwrap();
 
         // Long refractory period
         let _n3 = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 100, 1.0, 0, 0, true, 10, 2, 0, 0)
+            .add_neuron(
+                1.0, 0.0, 0.1, 0.0, 0.0, 0, 100, 1.0, 0, 0, true, 10, 2, 0, 0,
+            )
             .unwrap();
 
         // Low excitability
         let _n4 = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 0.1, 0, 0, true, 10, 3, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 0.1, 0, 0, true, 10, 3, 0, 0)
             .unwrap();
 
         assert_eq!(npu.get_neuron_count(), 4);
@@ -9451,13 +9597,13 @@ mod tests {
         npu.register_cortical_area(12, CoreCorticalType::Death.to_cortical_id().as_base_64());
 
         let _power = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 10, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 10, 0, 0, 0)
             .unwrap();
         let _area2 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 11, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 11, 0, 0, 0)
             .unwrap();
         let _area3 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 12, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 12, 0, 0, 0)
             .unwrap();
 
         assert_eq!(npu.get_neuron_count(), 3);
@@ -9472,7 +9618,9 @@ mod tests {
         npu.register_cortical_area(10, CoreCorticalType::Death.to_cortical_id().as_base_64());
 
         let _n1 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 10, 5, 10, 15)
+            .add_neuron(
+                1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 10, 5, 10, 15,
+            )
             .unwrap();
 
         assert_eq!(npu.get_neuron_count(), 1);
@@ -9492,6 +9640,7 @@ mod tests {
                 1000.0,
                 f32::MAX,
                 0.1,
+                0.0,
                 0.0,
                 0,
                 0,
@@ -9569,6 +9718,7 @@ mod tests {
                 f32::MAX,
                 0.1,
                 0.0,
+                0.0,
                 0,
                 0,
                 1.0,
@@ -9623,6 +9773,7 @@ mod tests {
             .add_neuron(
                 100.0,
                 f32::MAX,
+                0.0,
                 0.0,
                 0.0,
                 0,
@@ -9683,10 +9834,10 @@ mod tests {
         npu.register_cortical_area(1, CoreCorticalType::Power.to_cortical_id().as_base_64());
 
         let n1 = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
         let n2 = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
             .unwrap();
 
         npu.add_synapse(
@@ -9712,13 +9863,13 @@ mod tests {
         npu.register_cortical_area(1, CoreCorticalType::Power.to_cortical_id().as_base_64());
 
         let n1 = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
         let n2 = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
             .unwrap();
         let n3 = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 2, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 2, 0, 0)
             .unwrap();
 
         npu.add_synapse(
@@ -9764,10 +9915,10 @@ mod tests {
         npu.register_cortical_area(1, CoreCorticalType::Power.to_cortical_id().as_base_64());
 
         let n1 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
         let n2 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
             .unwrap();
 
         npu.add_synapse(
@@ -9793,10 +9944,10 @@ mod tests {
         npu.register_cortical_area(1, CoreCorticalType::Power.to_cortical_id().as_base_64());
 
         let n1 = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
         let n2 = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
             .unwrap();
 
         npu.add_synapse(
@@ -9824,10 +9975,10 @@ mod tests {
         npu.register_cortical_area(1, CoreCorticalType::Power.to_cortical_id().as_base_64());
 
         let n1 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
         let n2 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
             .unwrap();
 
         assert!(!npu.remove_synapse(n1, n2));
@@ -9842,13 +9993,13 @@ mod tests {
         npu.register_cortical_area(1, CoreCorticalType::Power.to_cortical_id().as_base_64());
 
         let source = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
         let deleted = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
             .unwrap();
         let target = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 2, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 2, 0, 0)
             .unwrap();
 
         for (from, to) in [(source, deleted), (deleted, target), (source, target)] {
@@ -9881,16 +10032,16 @@ mod tests {
         npu.register_cortical_area(1, CoreCorticalType::Power.to_cortical_id().as_base_64());
 
         let keep_a = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
         let drop_a = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
             .unwrap();
         let drop_b = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 2, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 2, 0, 0)
             .unwrap();
         let keep_b = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 3, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 3, 0, 0)
             .unwrap();
 
         for (from, to) in [
@@ -9932,23 +10083,23 @@ mod tests {
         npu.register_cortical_area(1, CoreCorticalType::Power.to_cortical_id().as_base_64());
 
         let src_a = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
         let src_b = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
         let src_keep = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
 
         let dst_a = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
             .unwrap();
         let dst_b = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
             .unwrap();
         let dst_keep = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
             .unwrap();
 
         // 4 candidate synapses should be removed (2x2 cross-product).
@@ -10046,6 +10197,7 @@ mod tests {
                 f32::MAX,
                 0.0,
                 0.0,
+                0.0,
                 0,
                 5,
                 1.0,
@@ -10065,6 +10217,7 @@ mod tests {
             npu.add_neuron(
                 1.0,
                 f32::MAX,
+                0.0,
                 0.0,
                 0.0,
                 0,
@@ -10125,6 +10278,7 @@ mod tests {
                 1.0,      // threshold
                 f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
                 0.0,      // leak_coefficient (no leak)
+                0.0,      // constant leak
                 0.0,      // resting_potential
                 0,        // neuron_type
                 0,        // refractory_period (fire every burst)
@@ -10145,6 +10299,7 @@ mod tests {
                 1.1,      // threshold (HIGHER than PSP)
                 f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
                 0.0,      // leak_coefficient (no leak)
+                0.0,      // constant leak
                 0.0,      // resting_potential
                 0,        // neuron_type
                 0,        // refractory_period
@@ -10264,10 +10419,42 @@ mod tests {
         npu.register_cortical_area(11, CoreCorticalType::Death.to_cortical_id().as_base_64());
 
         let n_area5 = npu
-            .add_neuron(10.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 10, 0, 0, 0)
+            .add_neuron(
+                10.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                10,
+                0,
+                0,
+                0,
+            )
             .unwrap();
         let n_area6 = npu
-            .add_neuron(10.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 11, 0, 0, 0)
+            .add_neuron(
+                10.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                11,
+                0,
+                0,
+                0,
+            )
             .unwrap();
 
         npu.inject_sensory_with_potentials(&[(n_area5, 5.0)]);
@@ -10322,6 +10509,7 @@ mod tests {
             npu.add_neuron(
                 10.0,
                 f32::MAX,
+                0.0,
                 0.0,
                 0.0,
                 0,
@@ -10401,7 +10589,23 @@ mod tests {
             );
         npu.register_cortical_area(5, CoreCorticalType::Death.to_cortical_id().as_base_64());
         let n_id = npu
-            .add_neuron(10.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 5, 0, 0, 0)
+            .add_neuron(
+                10.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                5,
+                0,
+                0,
+                0,
+            )
             .unwrap();
         npu.inject_sensory_with_potentials(&[(n_id, 5.0)]);
         npu.process_burst().unwrap();
@@ -10532,10 +10736,42 @@ mod tests {
         npu.register_cortical_area(10, dense_area.as_base_64());
         npu.register_cortical_area(20, memory_area.as_base_64());
         let dense_a = npu
-            .add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 10, 0, 0, 0)
+            .add_neuron(
+                1.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                10,
+                0,
+                0,
+                0,
+            )
             .unwrap();
         let dense_b = npu
-            .add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 10, 1, 0, 0)
+            .add_neuron(
+                1.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                10,
+                1,
+                0,
+                0,
+            )
             .unwrap();
         let mem_a = 50_000_000u32;
         let mem_b = 50_000_001u32;
@@ -10597,6 +10833,7 @@ mod tests {
             npu.add_neuron(
                 1.0,
                 f32::MAX,
+                0.0,
                 0.0,
                 0.0,
                 0,
@@ -10753,7 +10990,23 @@ mod tests {
             );
         npu.register_cortical_area(5, CoreCorticalType::Death.to_cortical_id().as_base_64());
         let n_id = npu
-            .add_neuron(10.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 5, 0, 0, 0)
+            .add_neuron(
+                10.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                5,
+                0,
+                0,
+                0,
+            )
             .unwrap();
         {
             let mut fs = npu.fire_structures.lock().unwrap();
@@ -10792,10 +11045,42 @@ mod tests {
         npu.register_cortical_area(6, dst_id.as_base_64());
 
         let source = npu
-            .add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 5, 0, 0, 0)
+            .add_neuron(
+                1.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                5,
+                0,
+                0,
+                0,
+            )
             .unwrap();
         let target = npu
-            .add_neuron(0.8, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 6, 0, 0, 0)
+            .add_neuron(
+                0.8,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                6,
+                0,
+                0,
+                0,
+            )
             .unwrap();
 
         npu.add_synapse(
@@ -10860,6 +11145,7 @@ mod tests {
                 1.0,      // threshold
                 f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
                 0.0,      // leak_coefficient
+                0.0,      // constant leak
                 0.0,      // resting_potential
                 0,        // neuron_type
                 0,        // refractory_period
@@ -10881,6 +11167,7 @@ mod tests {
                 100.0,    // threshold
                 f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
                 0.0,      // leak_coefficient
+                0.0,      // constant leak
                 0.0,      // resting_potential
                 0,        // neuron_type
                 0,        // refractory_period
@@ -10950,10 +11237,42 @@ mod tests {
         npu.register_cortical_area(11, dst_id.as_base_64());
 
         let source = npu
-            .add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 10, 0, 0, 0)
+            .add_neuron(
+                1.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                10,
+                0,
+                0,
+                0,
+            )
             .unwrap();
         let target = npu
-            .add_neuron(0.8, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 11, 0, 0, 0)
+            .add_neuron(
+                0.8,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                11,
+                0,
+                0,
+                0,
+            )
             .unwrap();
 
         npu.add_synapse(
@@ -11006,6 +11325,7 @@ mod tests {
             f32::MAX,
             0.0,
             0.0,
+            0.0,
             0,
             5,
             1.0,
@@ -11052,6 +11372,7 @@ mod tests {
                 f32::MAX,
                 0.0,
                 0.0,
+                0.0,
                 0,
                 5,
                 1.0,
@@ -11095,7 +11416,7 @@ mod tests {
         npu.register_cortical_area(2, CoreCorticalType::Death.to_cortical_id().as_base_64());
 
         let neuron = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, 0, 0, 0)
             .unwrap();
 
         npu.inject_sensory_with_potentials(&[(neuron, 0.5)]);
@@ -11114,13 +11435,13 @@ mod tests {
         npu.register_cortical_area(2, CoreCorticalType::Death.to_cortical_id().as_base_64());
 
         let n1 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, 0, 0, 0)
             .unwrap();
         let n2 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, 1, 0, 0)
             .unwrap();
         let n3 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, 2, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, 2, 0, 0)
             .unwrap();
 
         npu.inject_sensory_with_potentials(&[(n1, 0.5), (n2, 0.3), (n3, 0.8)]);
@@ -11138,7 +11459,7 @@ mod tests {
         npu.register_cortical_area(2, CoreCorticalType::Death.to_cortical_id().as_base_64());
 
         let neuron = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, 0, 0, 0)
             .unwrap();
 
         npu.inject_sensory_with_potentials(&[(neuron, 0.3)]);
@@ -11163,7 +11484,7 @@ mod tests {
         npu.configure_fire_ledger_window(1, 10).unwrap();
 
         let _neuron = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
 
         // Process burst
@@ -11203,6 +11524,7 @@ mod tests {
         npu.add_neuron(
             1.0,
             f32::MAX,
+            0.0,
             0.0,
             0.0,
             0,
@@ -11272,6 +11594,7 @@ mod tests {
         npu.add_neuron(
             1.0,
             f32::MAX,
+            0.0,
             0.0,
             0.0,
             0,
@@ -11388,10 +11711,42 @@ mod tests {
         npu.register_cortical_area(1, area_name);
 
         let src = npu
-            .add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, false, 1, 0, 0, 0)
+            .add_neuron(
+                1.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                false,
+                1,
+                0,
+                0,
+                0,
+            )
             .unwrap();
         let dst = npu
-            .add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, false, 1, 1, 0, 0)
+            .add_neuron(
+                1.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                false,
+                1,
+                1,
+                0,
+                0,
+            )
             .unwrap();
         npu.add_synapse(
             src,
@@ -11479,7 +11834,7 @@ mod tests {
         npu.register_cortical_area(1, CoreCorticalType::Power.to_cortical_id().as_base_64());
 
         let n1 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
         let nonexistent = NeuronId(999);
 
@@ -11527,7 +11882,7 @@ mod tests {
         let mut neurons = Vec::new();
         for i in 0..100 {
             let neuron = npu
-                .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, i, 0, 0)
+                .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, i, 0, 0)
                 .unwrap();
             neurons.push((neuron, 0.5));
         }
@@ -11552,6 +11907,7 @@ mod tests {
             .add_neuron(
                 1.0,
                 10.0,
+                0.0,
                 0.0,
                 0.0,
                 0,

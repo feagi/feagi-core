@@ -21,7 +21,8 @@ platform-no-std = []
 platform-wasm = []
 
 zmq-transport = ["dep:zmq"]
-websocket-transport-std = ["dep:tungstenite"] # Poll-based WebSocket using non-blocking sockets
+websocket-endpoint = [] # Data-only: WebSocketUrl + TransportProtocolEndpoint::WebSocket, no socket code
+websocket-transport-std = ["websocket-endpoint", "dep:tungstenite"] # Poll-based WebSocket using non-blocking sockets
 shm-transport = [] # Shared memory
 bluetooth-transport = [] # Serial over bluetooth
 # WASM features cannot be mixed with any of the default ones

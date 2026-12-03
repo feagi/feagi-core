@@ -37,7 +37,7 @@ use std::sync::{Once, OnceLock};
 use tracing::debug;
 
 // Use platform-agnostic core algorithms (Phase 1 - NO DUPLICATION)
-use feagi_npu_neural::{decayed_charge, excitability_random, update_neurons_lif_batch};
+use feagi_npu_neural::{caught_up_charge, excitability_random, update_neurons_lif_batch};
 
 // SIMD support (architecture-agnostic)
 // Note: Using LLVM auto-vectorization for now (architecture-agnostic)
@@ -240,31 +240,62 @@ pub fn finish_burst_refractory_period<T: NeuralValue>(
     }
 }
 
+/// Total constant leak of neuron `idx`: the area's constant leak `c` plus the homeostat's leak
+/// current `h` (separate slots). The one place the two are summed for the LIF step.
+#[inline]
+pub(crate) fn total_constant_leak<T: NeuralValue>(
+    neuron_array: &impl NeuronStorage<Value = T>,
+    idx: usize,
+) -> f32 {
+    neuron_array.constant_leaks()[idx] + neuron_array.homeostatic_leak_currents()[idx]
+}
+
+/// Store the homeostatic leak current `new_h` for neuron `idx` after decaying its idle stretch
+/// with the leaks in force (old `g`, old `c + h`). An unchanged value stores nothing.
+pub(crate) fn set_homeostatic_leak_current_with_catch_up<T: NeuralValue>(
+    neuron_array: &mut impl NeuronStorage<Value = T>,
+    idx: usize,
+    new_h: f32,
+    burst: u64,
+) {
+    let old_total = total_constant_leak(neuron_array, idx);
+    if neuron_array.homeostatic_leak_currents()[idx] != new_h {
+        let old_leak = neuron_array.leak_coefficients()[idx];
+        catch_up_before_leak_change(neuron_array, idx, old_leak, old_total, burst);
+    }
+    neuron_array.homeostatic_leak_currents_mut()[idx] = new_h;
+}
+
 /// Membrane charge of neuron `idx` as of `burst`, without mutating storage.
 ///
 /// Neurons are only updated when they receive input, so the stored value is the charge at
 /// `last_update_burst`. Readers apply the same lazy leak the burst step uses:
-/// `V * (1 - g) ^ (burst - last_update_burst)`.
+/// `V * (1 - g) ^ (burst - last_update_burst)`, with the constant leak of the same stretch
+/// removed as in [`caught_up_charge`].
 pub(crate) fn caught_up_membrane_charge<T: NeuralValue>(
     neuron_array: &impl NeuronStorage<Value = T>,
     idx: usize,
     burst: u64,
 ) -> f32 {
-    decayed_charge(
+    caught_up_charge(
         neuron_array.membrane_potentials()[idx].to_f32() + neuron_array.membrane_fractions()[idx],
         neuron_array.leak_coefficients()[idx],
+        total_constant_leak(neuron_array, idx),
         burst.saturating_sub(neuron_array.last_update_bursts()[idx]),
     )
 }
 
-/// Apply the lazy leak of the idle stretch with `old_leak` and stamp `burst` as the last update.
+/// Apply the lazy leak of the idle stretch with `old_leak` and `old_constant_leak`, and stamp
+/// `burst` as the last update.
 ///
-/// Call before changing a neuron's leak coefficient outside the LIF step, so the idle stretch
-/// decays with the leak that was in force, not the new one. No-op when already current.
+/// Call before changing a neuron's leak coefficient or constant leak outside the LIF step, so
+/// the idle stretch decays with the leaks that were in force, not the new ones. No-op when
+/// already current.
 pub(crate) fn catch_up_before_leak_change<T: NeuralValue>(
     neuron_array: &mut impl NeuronStorage<Value = T>,
     idx: usize,
     old_leak: f32,
+    old_constant_leak: f32,
     burst: u64,
 ) {
     if idx >= neuron_array.count() {
@@ -277,12 +308,47 @@ pub(crate) fn catch_up_before_leak_change<T: NeuralValue>(
     let charge =
         neuron_array.membrane_potentials()[idx].to_f32() + neuron_array.membrane_fractions()[idx];
     if charge != 0.0 {
-        let decayed = decayed_charge(charge, old_leak, elapsed);
+        let decayed = caught_up_charge(charge, old_leak, old_constant_leak, elapsed);
         let (p, f) = T::zero().integrate_charge(decayed, 0.0);
         neuron_array.membrane_potentials_mut()[idx] = p;
         neuron_array.membrane_fractions_mut()[idx] = f;
     }
     neuron_array.last_update_bursts_mut()[idx] = burst;
+}
+
+/// Store `new_leak` for neuron `idx` after decaying its idle stretch with the leak in force.
+///
+/// Every leak write outside the LIF step goes through here, so the new coefficient never
+/// applies retroactively. An unchanged value stores nothing and leaves the neuron untouched.
+pub(crate) fn set_leak_with_catch_up<T: NeuralValue>(
+    neuron_array: &mut impl NeuronStorage<Value = T>,
+    idx: usize,
+    new_leak: f32,
+    burst: u64,
+) {
+    let old_leak = neuron_array.leak_coefficients()[idx];
+    if old_leak != new_leak {
+        let old_constant_leak = total_constant_leak(neuron_array, idx);
+        catch_up_before_leak_change(neuron_array, idx, old_leak, old_constant_leak, burst);
+    }
+    neuron_array.leak_coefficients_mut()[idx] = new_leak;
+}
+
+/// Store `new_constant_leak` for neuron `idx` after decaying its idle stretch with the leaks in
+/// force. Shares the catch-up of [`set_leak_with_catch_up`]; an unchanged value stores nothing.
+pub(crate) fn set_constant_leak_with_catch_up<T: NeuralValue>(
+    neuron_array: &mut impl NeuronStorage<Value = T>,
+    idx: usize,
+    new_constant_leak: f32,
+    burst: u64,
+) {
+    let old_constant_leak = neuron_array.constant_leaks()[idx];
+    if old_constant_leak != new_constant_leak {
+        let old_leak = neuron_array.leak_coefficients()[idx];
+        let old_total = old_constant_leak + neuron_array.homeostatic_leak_currents()[idx];
+        catch_up_before_leak_change(neuron_array, idx, old_leak, old_total, burst);
+    }
+    neuron_array.constant_leaks_mut()[idx] = new_constant_leak;
 }
 
 /// Process neural dynamics for all candidate neurons
@@ -292,7 +358,7 @@ pub(crate) fn catch_up_before_leak_change<T: NeuralValue>(
 /// ## Algorithm (standard per-burst LIF, leak applied lazily):
 /// Per burst `V_t = V_{t-1} * (1 - g) + I_t`. Only FCL candidates are touched; each neuron
 /// stores the burst of its last update, so the leak of the idle stretch is applied in one step.
-/// 1. Catch up leak: `V = V * (1 - g) ^ (burst - last_update_burst)` (non-refractory FCL neurons)
+/// 1. Catch up leak: `V = V * (1 - g) ^ (burst - last_update_burst)`, less the constant leak (non-refractory FCL neurons)
 /// 2. Add candidate potentials from FCL (skipped when refractory — Option B freeze)
 /// 3. Check firing thresholds (with refractory period); firing resets `V` to 0
 /// 4. Apply probabilistic excitability
@@ -604,6 +670,7 @@ fn process_candidates_with_simd_batching<T: NeuralValue>(
         let mut batch_threshold_fractions = Vec::with_capacity(batch_size);
         let mut batch_threshold_limits = Vec::with_capacity(batch_size);
         let mut batch_leaks = Vec::with_capacity(batch_size);
+        let mut batch_constant_leaks = Vec::with_capacity(batch_size);
         let mut batch_elapsed: Vec<u64> = Vec::with_capacity(batch_size);
         let mut batch_candidates = Vec::with_capacity(batch_size);
         let mut batch_consecutive_fire_counts = Vec::with_capacity(batch_size);
@@ -619,6 +686,7 @@ fn process_candidates_with_simd_batching<T: NeuralValue>(
             batch_threshold_fractions.push(neuron_array.threshold_fractions()[idx]);
             batch_threshold_limits.push(neuron_array.threshold_limits()[idx]);
             batch_leaks.push(neuron_array.leak_coefficients()[idx]);
+            batch_constant_leaks.push(total_constant_leak(neuron_array, idx));
             batch_elapsed.push(burst_count.saturating_sub(neuron_array.last_update_bursts()[idx]));
             let mut cand = candidate_potential;
             if neuron_array.mp_charge_accumulation()[idx] && cand < 0.0 {
@@ -643,9 +711,10 @@ fn process_candidates_with_simd_batching<T: NeuralValue>(
         // used for firing-time reporting and constraint checks is the caught-up charge.
         let batch_charge_decayed: Vec<f32> = (0..batch_size)
             .map(|i| {
-                decayed_charge(
+                caught_up_charge(
                     batch_mp[i].to_f32() + batch_mp_fractions[i],
                     batch_leaks[i],
+                    batch_constant_leaks[i],
                     batch_elapsed[i],
                 )
             })
@@ -657,6 +726,7 @@ fn process_candidates_with_simd_batching<T: NeuralValue>(
             &batch_thresholds,
             &batch_threshold_fractions,
             &batch_leaks,
+            &batch_constant_leaks,
             &batch_candidates,
             &batch_elapsed,
             &mut fired_mask,
@@ -905,9 +975,10 @@ fn process_single_neuron<T: NeuralValue>(
     let old_fraction = neuron_array.membrane_fractions()[idx];
     let leak_coefficient = neuron_array.leak_coefficients()[idx];
     let elapsed = burst_count.saturating_sub(neuron_array.last_update_bursts()[idx]);
-    let decayed = decayed_charge(
+    let decayed = caught_up_charge(
         old_potential.to_f32() + old_fraction,
         leak_coefficient,
+        total_constant_leak(neuron_array, idx),
         elapsed,
     );
     let (current_potential, current_fraction) =
@@ -1132,6 +1203,7 @@ mod tests {
                 1.0,      // threshold
                 f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
                 0.0,      // leak_coefficient
+                0.0,      // constant leak
                 0.0,      // resting_potential
                 0,        // neuron_type
                 5,        // refractory_period
@@ -1181,6 +1253,7 @@ mod tests {
                 1.0,      // threshold
                 f32::MAX, // threshold_limit (MAX = no limit)
                 0.0,      // leak_coefficient
+                0.0,      // constant leak
                 0.0,      // resting_potential
                 0,        // neuron_type
                 0,        // refractory_period (so we can fire back-to-back)
@@ -1240,6 +1313,7 @@ mod tests {
                 f32::MAX,
                 0.1,
                 0.0,
+                0.0,
                 0,
                 5,
                 1.0,
@@ -1283,7 +1357,8 @@ mod tests {
                 100.0,    // threshold — no fire
                 f32::MAX, // threshold_limit
                 0.0,      // leak_coefficient
-                0.0,
+                0.0,      // constant leak
+                0.0,      // constant leak
                 0,
                 5,
                 1.0,
@@ -1326,6 +1401,7 @@ mod tests {
             .add_neuron(
                 100.0,
                 f32::MAX,
+                0.0,
                 0.0,
                 0.0,
                 0,
@@ -1371,6 +1447,7 @@ mod tests {
             .add_neuron(
                 1.0,
                 f32::MAX,
+                0.0,
                 0.0,
                 0.0,
                 0,
@@ -1428,6 +1505,7 @@ mod tests {
                 f32::MAX,
                 0.0,
                 0.0,
+                0.0,
                 0,
                 5,
                 1.0,
@@ -1473,6 +1551,7 @@ mod tests {
                 10.0, // High threshold (won't fire)
                 0.0,  // threshold_limit
                 0.5,  // leak_coefficient (50% leak toward resting)
+                0.0,  // constant leak
                 0.0,  // resting_potential
                 0,    // neuron_type
                 0,    // refractory_period
@@ -1523,6 +1602,7 @@ mod tests {
                     1.0,
                     f32::MAX,
                     0.1,
+                    0.0,
                     0.0,
                     0,
                     5,
@@ -1575,6 +1655,7 @@ mod tests {
                     1.0,  // threshold
                     1.5,  // threshold_limit (cap)
                     0.0,  // leak_coefficient (keep MP unchanged on no-fire)
+                    0.0,  // constant leak
                     0.0,  // resting_potential
                     0,    // neuron_type
                     0,    // refractory_period
@@ -1861,6 +1942,7 @@ mod tests {
                 f32::MAX, // no upper limit
                 leak,
                 0.0,
+                0.0,
                 0,
                 0, // no refractory
                 1.0,
@@ -2001,6 +2083,7 @@ mod tests {
                     f32::MAX,
                     g,
                     0.0,
+                    0.0,
                     0,
                     0,
                     1.0,
@@ -2045,6 +2128,124 @@ mod tests {
     }
 
     #[test]
+    fn constant_leak_simd_batch_path_matches_scalar_path() {
+        // The batch path (10_000+ candidates) and the scalar path share one catch-up.
+        let (g, c, input) = (0.15_f32, 0.05_f32, 0.4_f32);
+        let n = 10_050usize;
+        let mut batch = StdNeuronArray::<f32>::new(n);
+        for _ in 0..n {
+            batch
+                .add_neuron(
+                    1000.0,
+                    f32::MAX,
+                    g,
+                    c,
+                    0.0,
+                    0,
+                    0,
+                    1.0,
+                    u16::MAX,
+                    0,
+                    true,
+                    1,
+                    0,
+                    0,
+                    0,
+                )
+                .unwrap();
+        }
+        let mut scalar = lif_test_neuron(1000.0, g);
+        scalar.constant_leaks_mut()[0] = c;
+        for t in (5..=50u64).step_by(5) {
+            let mut sparse = empty_assoc_sparse();
+            let mut fcl = FireCandidateList::new();
+            for id in 0..n {
+                fcl.add_candidate(NeuronId(id as u32), input);
+            }
+            process_neural_dynamics(
+                &fcl,
+                None,
+                None,
+                None,
+                &mut sparse,
+                None,
+                &mut batch,
+                t,
+                false,
+            )
+            .unwrap();
+            lif_burst(&mut scalar, t, input);
+            let b = (batch.membrane_potentials[7] + batch.membrane_fractions[7]) as f64;
+            assert!(
+                (b - stored_v(&scalar)).abs() < 1e-6,
+                "burst {t}: batch {b} scalar {}",
+                stored_v(&scalar)
+            );
+        }
+    }
+
+    /// The lazy catch-up across several `h` changes equals the per-burst loop with `c + h` in
+    /// force each burst, and `c` itself is never touched.
+    #[test]
+    fn homeostatic_leak_current_catch_up_equals_per_burst_loop() {
+        let (g, c) = (0.1_f32, 0.2_f32);
+        let mut neurons = lif_test_neuron(1000.0, g);
+        neurons.constant_leaks_mut()[0] = c;
+        lif_burst(&mut neurons, 10, 5.0);
+        // (burst of the change, new h)
+        let changes = [(13_u64, 0.5_f32), (16, 0.1), (21, 0.0)];
+        let mut h = 0.0_f32;
+        let mut v = 5.0_f64;
+        let mut t = 10_u64;
+        for &(at, new_h) in &changes {
+            for _ in t..at {
+                v *= 1.0 - g as f64;
+                v -= ((c + h) as f64).min(v.max(0.0));
+            }
+            t = at;
+            set_homeostatic_leak_current_with_catch_up(&mut neurons, 0, new_h, at);
+            h = new_h;
+            assert_eq!(neurons.homeostatic_leak_currents()[0], h);
+            assert_eq!(neurons.constant_leaks()[0], c);
+        }
+        for _ in t..30 {
+            v *= 1.0 - g as f64;
+            v -= ((c + h) as f64).min(v.max(0.0));
+        }
+        let lazy = caught_up_membrane_charge(&neurons, 0, 30) as f64;
+        assert!((lazy - v).abs() < 1e-4, "{lazy} vs {v}");
+    }
+
+    #[test]
+    fn set_constant_leak_with_catch_up_decays_with_the_old_pair() {
+        let (g, c_old, c_new) = (0.1_f32, 0.2_f32, 0.7_f32);
+        let mut neurons = lif_test_neuron(1000.0, g);
+        neurons.constant_leaks_mut()[0] = c_old;
+        lif_burst(&mut neurons, 10, 5.0);
+        set_constant_leak_with_catch_up(&mut neurons, 0, c_new, 13);
+        assert_eq!(neurons.constant_leaks()[0], c_new);
+        assert_eq!(neurons.last_update_bursts()[0], 13);
+        let stored = (neurons.membrane_potentials()[0] + neurons.membrane_fractions()[0]) as f64;
+        let expected = {
+            let mut v = 5.0_f64;
+            for _ in 0..3 {
+                v *= 0.9;
+                v -= (c_old as f64).min(v.max(0.0));
+            }
+            v
+        };
+        assert!((stored - expected).abs() < 1e-5, "{stored} vs {expected}");
+        // The new constant leak applies only from the catch-up point.
+        let later = caught_up_membrane_charge(&neurons, 0, 15) as f64;
+        let mut v = expected;
+        for _ in 0..2 {
+            v *= 0.9;
+            v -= (c_new as f64).min(v.max(0.0));
+        }
+        assert!((later - v).abs() < 1e-5, "{later} vs {v}");
+    }
+
+    #[test]
     fn caught_up_reader_decays_without_mutating() {
         let g = 0.1_f32;
         let mut neurons = lif_test_neuron(1000.0, g);
@@ -2074,7 +2275,7 @@ mod tests {
         let mut neurons = lif_test_neuron(1000.0, 0.1);
         lif_burst(&mut neurons, 10, 5.0);
         // Homeostat changes the leak at burst 13; the idle stretch must decay with 0.1.
-        catch_up_before_leak_change(&mut neurons, 0, 0.1, 13);
+        catch_up_before_leak_change(&mut neurons, 0, 0.1, 0.0, 13);
         neurons.leak_coefficients[0] = 0.5;
         assert_eq!(neurons.last_update_bursts[0], 13);
         let v13 = caught_up_membrane_charge(&neurons, 0, 13);
@@ -2086,7 +2287,7 @@ mod tests {
             "v14 {v14}"
         );
         // Already current: no-op.
-        catch_up_before_leak_change(&mut neurons, 0, 0.9, 13);
+        catch_up_before_leak_change(&mut neurons, 0, 0.9, 0.0, 13);
         assert!((caught_up_membrane_charge(&neurons, 0, 13) - v13).abs() < 1e-7);
     }
 }

@@ -57,6 +57,29 @@ pub struct RateModulatedLeakConfig {
     /// `counter` only (required): silent bursts that cost one down-step (>= 1).
     #[serde(default)]
     pub counter_timeout_bursts: Option<u32>,
+    /// What the homeostat drives: the leak coefficient (default, unchanged) or a leak current
+    /// added to the area's constant leak.
+    #[serde(default)]
+    pub leak_target: LeakTarget,
+    /// `leak_target: "current"` only (required): lowest leak current (charge per burst, >= 0).
+    #[serde(default)]
+    pub leak_current_min: Option<f32>,
+    /// `leak_target: "current"` only (required): highest leak current (charge per burst, >= 0,
+    /// no upper bound).
+    #[serde(default)]
+    pub leak_current_max: Option<f32>,
+}
+
+/// Which leak quantity the homeostat drives.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeakTarget {
+    /// The per-neuron leak coefficient `g` (`leak_min`..`leak_max`), as before.
+    #[default]
+    Coefficient,
+    /// A per-neuron leak current `h` (`leak_current_min`..`leak_current_max`) that adds to the
+    /// area's constant leak `c`; `g` and `c` are left alone.
+    Current,
 }
 
 /// Leak update rule.
@@ -167,12 +190,20 @@ struct AreaState {
     level: Vec<u32>,
     /// Bursts since the neuron's last spike or down-step (counter rule only).
     since_spike: Vec<u32>,
+    // --- leak_target: current ---
+    /// Last `h` handed to the caller per neuron (NaN: nothing handed yet), to detect changes.
+    h_written: Vec<f32>,
 }
 
 /// Leak value of grid level `i` of `levels` between `lo` and `hi`.
 fn grid_leak(lo: f32, hi: f32, levels: u32, i: u32) -> f32 {
+    grid_value(lo, hi, levels, i).clamp(0.0, 1.0)
+}
+
+/// Unclamped value of grid level `i` (leak-current mode; `lo >= 0` keeps it non-negative).
+fn grid_value(lo: f32, hi: f32, levels: u32, i: u32) -> f32 {
     let steps = levels.saturating_sub(1).max(1) as f32;
-    (lo + (i as f32) * (hi - lo) / steps).clamp(0.0, 1.0)
+    lo + (i as f32) * (hi - lo) / steps
 }
 
 /// Grid level nearest to `leak`.
@@ -194,15 +225,31 @@ impl AreaState {
         self.config.update_rule == UpdateRule::Counter
     }
 
+    fn is_current(&self) -> bool {
+        self.config.leak_target == LeakTarget::Current
+    }
+
+    /// Bounds of the driven quantity: `leak_min..leak_max` (coefficient) or
+    /// `leak_current_min..leak_current_max` (current).
+    fn bounds(&self) -> (f32, f32) {
+        if self.is_current() {
+            (
+                self.config.leak_current_min.unwrap_or(0.0).max(0.0),
+                self.config.leak_current_max.unwrap_or(0.0).max(0.0),
+            )
+        } else {
+            (
+                self.config.leak_min.clamp(0.0, 1.0),
+                self.config.leak_max.clamp(0.0, 1.0),
+            )
+        }
+    }
+
     /// Counter rule: grid level nearest the area's base leak.
     fn base_level(&self) -> u32 {
         let l = self.config.leak_levels.unwrap_or(2);
-        nearest_level(
-            self.config.leak_min,
-            self.config.leak_max,
-            l,
-            self.base_leak,
-        )
+        let (lo, hi) = self.bounds();
+        nearest_level(lo, hi, l, self.base_leak)
     }
 
     /// Counter rule: every neuron back to the base-leak level with a zero counter.
@@ -237,6 +284,9 @@ pub struct RateModulatedLeakRegistry {
     /// The caller catches their membrane charge up with the previous leak (see
     /// [`Self::drain_leak_changes`]) so the lazy per-burst leak stays exact.
     leak_changes: Vec<(usize, f32)>,
+    /// `(neuron storage index, new h)` for neurons of `leak_target: "current"` areas whose leak
+    /// current differs from the last value handed out (see [`Self::drain_leak_current_changes`]).
+    h_changes: Vec<(usize, f32)>,
 }
 
 impl RateModulatedLeakConfig {
@@ -277,6 +327,16 @@ impl RateModulatedLeakConfig {
                 _ => {
                     return Err(format!(
                         "rate_modulated_leak.update_rule must be \"proportional\" or \"counter\" (got {rule})"
+                    ))
+                }
+            }
+        }
+        if let Some(t) = obj.get("leak_target") {
+            match t.as_str() {
+                Some("coefficient") | Some("current") => {}
+                _ => {
+                    return Err(format!(
+                        "rate_modulated_leak.leak_target must be \"coefficient\" or \"current\" (got {t})"
                     ))
                 }
             }
@@ -329,23 +389,48 @@ impl RateModulatedLeakConfig {
                 cfg.target_firing_per_burst
             ));
         }
-        if !(0.0..=1.0).contains(&cfg.leak_min) {
-            return Err(format!(
-                "rate_modulated_leak.leak_min must be finite and in [0, 1] (got {})",
-                cfg.leak_min
-            ));
-        }
-        if !(0.0..=1.0).contains(&cfg.leak_max) {
-            return Err(format!(
-                "rate_modulated_leak.leak_max must be finite and in [0, 1] (got {})",
-                cfg.leak_max
-            ));
-        }
-        if cfg.leak_min > cfg.leak_max {
-            return Err(format!(
-                "rate_modulated_leak.leak_min ({}) must be <= leak_max ({})",
-                cfg.leak_min, cfg.leak_max
-            ));
+        if cfg.leak_target == LeakTarget::Current {
+            let (Some(lo), Some(hi)) = (cfg.leak_current_min, cfg.leak_current_max) else {
+                return Err(
+                    "rate_modulated_leak.leak_current_min and leak_current_max are required when leak_target is \"current\""
+                        .to_string(),
+                );
+            };
+            if !lo.is_finite() || lo < 0.0 {
+                return Err(format!(
+                    "rate_modulated_leak.leak_current_min must be finite and >= 0 (got {lo})"
+                ));
+            }
+            if !hi.is_finite() || hi < 0.0 {
+                return Err(format!(
+                    "rate_modulated_leak.leak_current_max must be finite and >= 0 (got {hi})"
+                ));
+            }
+            if lo > hi {
+                return Err(format!(
+                    "rate_modulated_leak.leak_current_min ({lo}) must be <= leak_current_max ({hi})"
+                ));
+            }
+            // leak_min / leak_max (coefficient bounds) are not used in current mode.
+        } else {
+            if !(0.0..=1.0).contains(&cfg.leak_min) {
+                return Err(format!(
+                    "rate_modulated_leak.leak_min must be finite and in [0, 1] (got {})",
+                    cfg.leak_min
+                ));
+            }
+            if !(0.0..=1.0).contains(&cfg.leak_max) {
+                return Err(format!(
+                    "rate_modulated_leak.leak_max must be finite and in [0, 1] (got {})",
+                    cfg.leak_max
+                ));
+            }
+            if cfg.leak_min > cfg.leak_max {
+                return Err(format!(
+                    "rate_modulated_leak.leak_min ({}) must be <= leak_max ({})",
+                    cfg.leak_min, cfg.leak_max
+                ));
+            }
         }
         if cfg.arm_bursts == 0 {
             return Err("rate_modulated_leak.arm_bursts must be >= 1".to_string());
@@ -453,10 +538,27 @@ impl RateModulatedLeakRegistry {
         }
     }
 
+    /// Hand each `(neuron index, new h)` recorded by the last pass to `f` and clear the list
+    /// (`leak_target: "current"` areas). The caller stores `h` in its own slot after catching the
+    /// neuron's charge up with the old `(g, c + h)`.
+    pub fn drain_leak_current_changes(&mut self, mut f: impl FnMut(usize, f32)) {
+        for (idx, h) in self.h_changes.drain(..) {
+            f(idx, h);
+        }
+    }
+
+    /// What the area's homeostat drives, or `None` when the area is not registered.
+    pub fn leak_target(&self, cortical_idx: u32) -> Option<LeakTarget> {
+        self.areas
+            .get(&cortical_idx)
+            .map(|st| st.config.leak_target)
+    }
+
     /// Drop every registration.
     pub fn clear(&mut self) {
         self.areas.clear();
         self.leak_changes.clear();
+        self.h_changes.clear();
     }
 
     /// The area's stored `base_leak` (the area's `leak_coefficient` at last sync or reseed),
@@ -473,6 +575,11 @@ impl RateModulatedLeakRegistry {
             return;
         }
         if let Some(st) = self.areas.get_mut(&cortical_idx) {
+            // Current mode leaves the leak coefficient alone: an edit of it is not the homeostat's
+            // starting point.
+            if st.is_current() {
+                return;
+            }
             let g = leak.clamp(0.0, 1.0);
             st.g_leak.iter_mut().for_each(|x| *x = g);
             st.base_leak = g;
@@ -497,8 +604,17 @@ impl RateModulatedLeakRegistry {
             return;
         }
         let n = neuron_global_indices.len();
-        let g0 = base_leak.clamp(0.0, 1.0);
         let per_neuron = cfg.target_mode == TargetMode::PerNeuron;
+        // Start level. Coefficient mode: the area's leak coefficient. Current mode: the midpoint
+        // of [leak_current_min, leak_current_max] (the area's coefficient has no meaning for h);
+        // one-sided neurons relax back to it. The counter grid starts at the level nearest it.
+        let g0 = if cfg.leak_target == LeakTarget::Current {
+            let lo = cfg.leak_current_min.unwrap_or(0.0).max(0.0);
+            let hi = cfg.leak_current_max.unwrap_or(0.0).max(0.0);
+            0.5 * (lo + hi)
+        } else {
+            base_leak.clamp(0.0, 1.0)
+        };
         // A re-sync that keeps the same neurons, mode and `arm_epoch` keeps the armed targets
         // and their state; only parameters change. A new `arm_epoch` (or any other change of
         // mode or neuron set) restarts arming.
@@ -507,12 +623,15 @@ impl RateModulatedLeakRegistry {
                 && prev.config.target_mode == TargetMode::PerNeuron
                 && prev.config.arm_epoch == cfg.arm_epoch
                 && prev.config.arm_bursts == cfg.arm_bursts
+                && prev.config.leak_target == cfg.leak_target
                 && prev.neuron_idx == neuron_global_indices
             {
                 let counter_changed = prev.config.update_rule != cfg.update_rule
                     || prev.config.leak_levels != cfg.leak_levels
                     || prev.config.leak_min != cfg.leak_min
-                    || prev.config.leak_max != cfg.leak_max;
+                    || prev.config.leak_max != cfg.leak_max
+                    || prev.config.leak_current_min != cfg.leak_current_min
+                    || prev.config.leak_current_max != cfg.leak_current_max;
                 prev.config = cfg;
                 prev.base_leak = g0;
                 if counter_changed {
@@ -540,6 +659,7 @@ impl RateModulatedLeakRegistry {
             reset_leaks_pending: per_neuron,
             level: Vec::new(),
             since_spike: Vec::new(),
+            h_written: vec![f32::NAN; n],
         };
         state.reset_counter_state();
         self.areas.insert(cortical_idx, state);
@@ -558,7 +678,10 @@ impl RateModulatedLeakRegistry {
             return;
         }
         let leak_changes = &mut self.leak_changes;
+        let h_changes = &mut self.h_changes;
         for (cortical_idx, st) in self.areas.iter_mut() {
+            // Current mode drives `h` (reported through `h_changes`); storage_leaks (g) is left alone.
+            let current = st.is_current();
             let per_neuron = st.config.target_mode == TargetMode::PerNeuron;
             if per_neuron && st.reset_leaks_pending {
                 // Fresh arming: measure natural rates at the area's static leak.
@@ -566,6 +689,9 @@ impl RateModulatedLeakRegistry {
                 let base = st.base_leak;
                 for (j, &idx) in st.neuron_idx.iter().enumerate() {
                     st.g_leak[j] = base;
+                    if current {
+                        continue;
+                    }
                     if let Some(slot) = storage_leaks.get_mut(idx) {
                         if *slot != base {
                             leak_changes.push((idx, *slot));
@@ -584,8 +710,7 @@ impl RateModulatedLeakRegistry {
             let alpha_r: f32 = 1.0 - (-1.0_f32 / tau_r).exp();
             let alpha_a: f32 = 1.0 - (-1.0_f32 / st.config.effective_arm_tau()).exp();
             let t = st.config.target_firing_per_burst.clamp(0.0, 1.0);
-            let g_min = st.config.leak_min.clamp(0.0, 1.0);
-            let g_max = st.config.leak_max.clamp(0.0, 1.0);
+            let (g_min, g_max) = st.bounds();
             if g_max < g_min {
                 continue;
             }
@@ -593,6 +718,13 @@ impl RateModulatedLeakRegistry {
             if !gain.is_finite() {
                 continue;
             }
+            // Current mode: the error step is a fraction of the current range, so `gain` keeps
+            // its meaning (fraction of the range per unit rate error). Coefficient mode: x1.
+            let gain_step = if current {
+                gain * (g_max - g_min)
+            } else {
+                gain
+            };
             let window =
                 match main_fire_ledger.get_dense_window_bitmaps(*cortical_idx, burst_count, 1) {
                     Ok(w) => w,
@@ -656,6 +788,10 @@ impl RateModulatedLeakRegistry {
                         }
                     }
                     st.level[j] = lv;
+                    if current {
+                        st.g_leak[j] = grid_value(g_min, g_max, levels, lv);
+                        continue;
+                    }
                     let g = grid_leak(g_min, g_max, levels, lv);
                     st.g_leak[j] = g;
                     if let Some(slot) = storage_leaks.get_mut(idx) {
@@ -675,13 +811,16 @@ impl RateModulatedLeakRegistry {
                     // the same gain; the floor is the base leak (kept inside [g_min, g_max]).
                     let floor = st.base_leak.clamp(g_min, g_max);
                     let next = if st.r_ema[j] >= st.config.min_target_firing_per_burst {
-                        st.g_leak[j] + gain * e
+                        st.g_leak[j] + gain_step * e
                     } else {
                         st.g_leak[j] - gain * (st.g_leak[j] - st.base_leak)
                     };
                     st.g_leak[j] = next.clamp(floor, g_max);
                 } else {
-                    st.g_leak[j] = (st.g_leak[j] + gain * e).clamp(g_min, g_max);
+                    st.g_leak[j] = (st.g_leak[j] + gain_step * e).clamp(g_min, g_max);
+                }
+                if current {
+                    continue;
                 }
                 let g: f32 = st.g_leak[j].clamp(0.0, 1.0);
                 if let Some(slot) = storage_leaks.get_mut(idx) {
@@ -706,6 +845,19 @@ impl RateModulatedLeakRegistry {
                         st.target[j] = tj.clamp(0.0, 1.0);
                     }
                     st.classify_targets();
+                }
+            }
+            if current {
+                // Report every neuron whose h differs from the last value handed out.
+                for (j, &idx) in st.neuron_idx.iter().enumerate() {
+                    if idx as u32 >= MEMORY_NEURON_ID_START || idx >= storage_leaks.len() {
+                        continue;
+                    }
+                    let h = st.g_leak[j];
+                    if st.h_written[j] != h {
+                        st.h_written[j] = h;
+                        h_changes.push((idx, h));
+                    }
                 }
             }
         }
@@ -1883,5 +2035,98 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(d.update_rule, UpdateRule::Proportional);
+    }
+
+    fn current_cfg(extra: Value) -> Value {
+        let mut v = json!({
+            "enabled": true,
+            "leak_target": "current",
+            "leak_current_min": 0.0,
+            "leak_current_max": 4.0,
+            "target_firing_per_burst": 0.0,
+            "rate_ema_tau_bursts": 1.0,
+            "gain": 0.5,
+        });
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v
+    }
+
+    #[test]
+    fn current_mode_validation() {
+        let ok = current_cfg(json!({}));
+        assert!(RateModulatedLeakConfig::validate(&ok).unwrap().is_some());
+        // Required fields, bounds, ordering, unbounded above, coefficient bounds unused.
+        let mut v = ok.clone();
+        v.as_object_mut().unwrap().remove("leak_current_max");
+        assert!(RateModulatedLeakConfig::validate(&v).is_err());
+        assert!(
+            RateModulatedLeakConfig::validate(&current_cfg(json!({"leak_current_min": -0.1})))
+                .is_err()
+        );
+        assert!(
+            RateModulatedLeakConfig::validate(&current_cfg(json!({"leak_current_min": 5.0})))
+                .is_err()
+        );
+        assert!(
+            RateModulatedLeakConfig::validate(&current_cfg(json!({"leak_current_max": 1e6})))
+                .is_ok()
+        );
+        assert!(RateModulatedLeakConfig::validate(&current_cfg(json!({"leak_min": 7.0}))).is_ok());
+        assert!(
+            RateModulatedLeakConfig::validate(&current_cfg(json!({"leak_target": "bogus"})))
+                .is_err()
+        );
+        // Default target is the coefficient: no new field needed.
+        let d = RateModulatedLeakConfig::validate(&json!({"enabled": true}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(d.leak_target, LeakTarget::Coefficient);
+    }
+
+    /// Current mode starts at the midpoint, never writes storage leaks, reports h changes once,
+    /// moves h by gain x span x error, and ignores `reseed_leak`.
+    #[test]
+    fn current_mode_leaves_g_alone_and_reports_h() {
+        let mut ledger = FireLedger::new(16);
+        ledger.track_area(7, 4).unwrap();
+        let mut reg = RateModulatedLeakRegistry::default();
+        reg.sync_cortical(7, &current_cfg(json!({})), 0.3, vec![0, 1]);
+        assert_eq!(reg.leak_target(7), Some(LeakTarget::Current));
+        let mut leaks = vec![0.3_f32; 2];
+        archive_burst_fires(&mut ledger, 1, 7, &[0]);
+        reg.apply_burstal(1, &ledger, &mut leaks);
+        assert_eq!(leaks, vec![0.3, 0.3], "g untouched");
+        let mut got = Vec::new();
+        reg.drain_leak_current_changes(|i, h| got.push((i, h)));
+        // Neuron 0 fired (error +1 at tau 1 -> r = 0.632): h = 2 + 0.5 * 4 * 0.632; neuron 1 stays at the midpoint.
+        let r = 1.0 - (-1.0_f32).exp();
+        assert_eq!(got.len(), 2);
+        assert!((got[0].1 - (2.0 + 2.0 * r)).abs() < 1e-5, "{got:?}");
+        assert_eq!(got[1], (1, 2.0));
+        // Unchanged h is not reported again.
+        archive_burst_silent(&mut ledger, 2);
+        reg.apply_burstal(2, &ledger, &mut leaks);
+        got.clear();
+        reg.drain_leak_current_changes(|i, h| got.push((i, h)));
+        assert!(got.iter().all(|&(i, _)| i == 0), "{got:?}");
+        reg.reseed_leak(7, 0.9);
+        assert_eq!(
+            reg.base_leak(7),
+            Some(2.0),
+            "start level is the midpoint, not g"
+        );
+    }
+
+    #[test]
+    fn current_mode_counter_starts_at_midpoint_level() {
+        let mut reg = RateModulatedLeakRegistry::default();
+        let cfg = current_cfg(json!({"update_rule": "counter", "leak_levels": 5,
+            "counter_timeout_bursts": 3}));
+        reg.sync_cortical(7, &cfg, 0.1, vec![0]);
+        let st = reg.areas.get(&7).unwrap();
+        assert_eq!(st.level, vec![2], "level nearest the midpoint of 5 levels");
+        assert_eq!(grid_value(0.0, 4.0, 5, 2), 2.0);
     }
 }

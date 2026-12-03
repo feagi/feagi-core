@@ -17,6 +17,9 @@ pub enum ModulatorKind {
     FiringThreshold,
     /// Neuron leak coefficient, clamped to `[0, 1]`.
     Leak,
+    /// Neuron constant leak: charge removed per burst, independent of the membrane level.
+    /// `constant_leak * (1 + signal)`, never below 0, no upper clamp.
+    ConstantLeak,
     /// Probabilistic firing excitability, clamped to `[0, 1]`.
     FiringProbability,
     /// PSP of the subscribed mapping's synapses. `psp * (1 + signal)`.
@@ -51,6 +54,7 @@ impl ModulatorKind {
         match self {
             Self::FiringThreshold => "neuro.firing_threshold",
             Self::Leak => "neuro.leak",
+            Self::ConstantLeak => "neuro.constant_leak",
             Self::FiringProbability => "neuro.firing_probability",
             Self::TransmissionGain => "synaptic.transmission_gain",
             Self::Reward => "synaptic.reward",
@@ -68,6 +72,7 @@ impl ModulatorKind {
         match value {
             "neuro.firing_threshold" => Ok(Self::FiringThreshold),
             "neuro.leak" => Ok(Self::Leak),
+            "neuro.constant_leak" => Ok(Self::ConstantLeak),
             "neuro.firing_probability" => Ok(Self::FiringProbability),
             "synaptic.transmission_gain" => Ok(Self::TransmissionGain),
             "synaptic.reward" => Ok(Self::Reward),
@@ -86,6 +91,7 @@ impl ModulatorKind {
         &[
             Self::FiringThreshold,
             Self::Leak,
+            Self::ConstantLeak,
             Self::FiringProbability,
             Self::TransmissionGain,
             Self::Reward,
@@ -102,7 +108,7 @@ impl ModulatorKind {
     pub fn is_neuromodulator(self) -> bool {
         matches!(
             self,
-            Self::FiringThreshold | Self::Leak | Self::FiringProbability
+            Self::FiringThreshold | Self::Leak | Self::ConstantLeak | Self::FiringProbability
         )
     }
 
@@ -252,13 +258,14 @@ pub fn summed_reward(signals: &[f32]) -> f32 {
 
 /// Scale a stored baseline and clamp to the parameter's valid range.
 ///
-/// Leak and excitability are clamped to `[0, 1]`. Threshold, transmission
+/// Leak and excitability are clamped to `[0, 1]`. Threshold, constant leak, transmission
 /// gain, and learning rate stay non-negative. Reward is not a scaled parameter.
 pub fn scale_baseline(kind: ModulatorKind, baseline: f32, factor: f32) -> f32 {
     let value = baseline * factor;
     match kind {
         ModulatorKind::Leak | ModulatorKind::FiringProbability => value.clamp(0.0, 1.0),
         ModulatorKind::FiringThreshold
+        | ModulatorKind::ConstantLeak
         | ModulatorKind::TransmissionGain
         | ModulatorKind::LearningRate
         | ModulatorKind::Gate
@@ -340,6 +347,18 @@ mod tests {
         assert!((scale_baseline(ModulatorKind::Leak, 0.8, 2.0) - 1.0).abs() < 1e-6);
         assert!((scale_baseline(ModulatorKind::FiringProbability, 0.2, 0.0) - 0.0).abs() < 1e-6);
         assert!(scale_baseline(ModulatorKind::FiringThreshold, 2.0, 3.0) > 0.0);
+    }
+
+    #[test]
+    fn constant_leak_kind_parses_and_scales_without_upper_clamp() {
+        let kind = ModulatorKind::parse("neuro.constant_leak").unwrap();
+        assert_eq!(kind, ModulatorKind::ConstantLeak);
+        assert_eq!(kind.as_str(), "neuro.constant_leak");
+        assert!(kind.is_neuromodulator() && kind.is_area_level() && !kind.is_synaptic());
+        assert!(ModulatorKind::all().contains(&kind));
+        assert!((scale_baseline(kind, 0.4, 5.0) - 2.0).abs() < 1e-6);
+        assert_eq!(scale_baseline(kind, 0.4, 0.0), 0.0);
+        assert_eq!(scale_baseline(kind, 0.4, -1.0), 0.0);
     }
 
     #[test]

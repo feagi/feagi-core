@@ -75,19 +75,83 @@ fn create_rstdp_network() -> RstdpTestNetwork {
     let mut dst = Vec::new();
     for i in 0..3 {
         src.push(
-            npu.add_neuron(1.0, f32::MAX, 0.1, 0.0, 0, 0, 1.0, 0, 0, true, 10, i, 0, 0)
-                .unwrap(),
+            npu.add_neuron(
+                1.0,
+                f32::MAX,
+                0.1,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                10,
+                i,
+                0,
+                0,
+            )
+            .unwrap(),
         );
         dst.push(
-            npu.add_neuron(1.0, f32::MAX, 0.1, 0.0, 0, 0, 1.0, 0, 0, true, 11, i, 0, 0)
-                .unwrap(),
+            npu.add_neuron(
+                1.0,
+                f32::MAX,
+                0.1,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                11,
+                i,
+                0,
+                0,
+            )
+            .unwrap(),
         );
     }
     let reward = npu
-        .add_neuron(1.0, f32::MAX, 0.1, 0.0, 0, 0, 1.0, 0, 0, true, 12, 0, 0, 0)
+        .add_neuron(
+            1.0,
+            f32::MAX,
+            0.1,
+            0.0,
+            0.0,
+            0,
+            0,
+            1.0,
+            0,
+            0,
+            true,
+            12,
+            0,
+            0,
+            0,
+        )
         .unwrap();
     let pain = npu
-        .add_neuron(1.0, f32::MAX, 0.1, 0.0, 0, 0, 1.0, 0, 0, true, 13, 0, 0, 0)
+        .add_neuron(
+            1.0,
+            f32::MAX,
+            0.1,
+            0.0,
+            0.0,
+            0,
+            0,
+            1.0,
+            0,
+            0,
+            true,
+            13,
+            0,
+            0,
+            0,
+        )
         .unwrap();
 
     // Fire-ledger tracking: plasticity_window=1 needs depth≥1; reward/pain density needs depth≥1.
@@ -1111,7 +1175,23 @@ fn add_learning_stop(
             .as_base_64(),
     );
     let stopper = npu
-        .add_neuron(1.0, f32::MAX, 0.1, 0.0, 0, 0, 1.0, 0, 0, true, 14, 0, 0, 0)
+        .add_neuron(
+            1.0,
+            f32::MAX,
+            0.1,
+            0.0,
+            0.0,
+            0,
+            0,
+            1.0,
+            0,
+            0,
+            true,
+            14,
+            0,
+            0,
+            0,
+        )
         .unwrap();
     npu.configure_fire_ledger_window(14, 1).unwrap();
     let mut bindings = vec![ModulatorBinding {

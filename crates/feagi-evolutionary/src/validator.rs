@@ -346,10 +346,13 @@ fn validate_cortical_areas(genome: &RuntimeGenome, result: &mut ValidationResult
 /// bounds in `feagi-services` so load-time and update-time validation cannot drift.
 pub const LEAK_FRACTION_MIN: f64 = 0.0;
 pub const LEAK_FRACTION_MAX: f64 = 1.0;
+/// Constant leak is charge per burst: finite and not negative, with no upper bound.
+pub const CONSTANT_LEAK_MIN: f64 = 0.0;
 /// The consecutive-fire limit is stored as a `u16` count (0 means unlimited).
 pub const CONSECUTIVE_FIRE_COUNT_MAX: f64 = u16::MAX as f64;
 
-/// Reject out-of-range leak, leak variability and consecutive-fire limit values at load.
+/// Reject out-of-range leak, leak variability, constant leak and consecutive-fire limit values
+/// at load.
 fn validate_neuron_fractions(
     properties: &std::collections::HashMap<String, Value>,
     cortical_id_display: &str,
@@ -362,6 +365,16 @@ fn validate_neuron_fractions(
                     "Cortical area '{cortical_id_display}': {key} must be >= {LEAK_FRACTION_MIN} and <= {LEAK_FRACTION_MAX} (fraction, not percent); got {n}"
                 ));
             }
+        }
+    }
+    if let Some(n) = properties
+        .get("neuron_constant_leak")
+        .and_then(|v| v.as_f64())
+    {
+        if !n.is_finite() || n < CONSTANT_LEAK_MIN {
+            result.add_error(format!(
+                "Cortical area '{cortical_id_display}': neuron_constant_leak must be finite and >= {CONSTANT_LEAK_MIN}; got {n}"
+            ));
         }
     }
     for key in ["consecutive_fire_cnt_max", "consecutive_fire_limit"] {
@@ -1020,6 +1033,28 @@ mod tests {
         assert_eq!(result.errors.len(), 2, "{:?}", result.errors);
         assert!(result.errors[0].contains("leak_coefficient"));
         assert!(result.errors[1].contains("consecutive_fire_cnt_max"));
+    }
+
+    #[test]
+    fn test_validate_rejects_negative_constant_leak() {
+        for bad in [serde_json::json!(-0.01), serde_json::json!(-5.0)] {
+            let mut result = ValidationResult::new();
+            let props =
+                std::collections::HashMap::from([("neuron_constant_leak".to_string(), bad)]);
+            validate_neuron_fractions(&props, "area", &mut result);
+            assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
+            assert!(result.errors[0].contains("neuron_constant_leak"));
+        }
+        for ok in [
+            serde_json::json!(0.0),
+            serde_json::json!(0.3),
+            serde_json::json!(40.0),
+        ] {
+            let mut result = ValidationResult::new();
+            let props = std::collections::HashMap::from([("neuron_constant_leak".to_string(), ok)]);
+            validate_neuron_fractions(&props, "area", &mut result);
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+        }
     }
 
     #[test]

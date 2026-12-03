@@ -91,6 +91,7 @@ fn run_trace(name: &str, s: Settings) -> Trace {
         THRESHOLD,
         f32::MAX, // threshold limit: no upper bound
         0.0,      // leak
+        0.0,      // constant leak
         0.0,      // resting potential
         0,        // excitatory
         s.refractory_period,

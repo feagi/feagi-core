@@ -44,12 +44,29 @@ fn create_gate_network() -> GateTestNetwork {
     npu.register_cortical_area(12, CoreCorticalType::Death.to_cortical_id().as_base_64());
 
     let src = npu
-        .add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 10, 0, 0, 0)
+        .add_neuron(
+            1.0,
+            f32::MAX,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            0,
+            1.0,
+            0,
+            0,
+            true,
+            10,
+            0,
+            0,
+            0,
+        )
         .unwrap();
     let dst = npu
         .add_neuron(
             100.0,
             f32::MAX,
+            0.0,
             0.0,
             0.0,
             0,
@@ -65,7 +82,23 @@ fn create_gate_network() -> GateTestNetwork {
         )
         .unwrap();
     let gate = npu
-        .add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 12, 0, 0, 0)
+        .add_neuron(
+            1.0,
+            f32::MAX,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            0,
+            1.0,
+            0,
+            0,
+            true,
+            12,
+            0,
+            0,
+            0,
+        )
         .unwrap();
 
     // Wire src -> dst with contribution = weight * psp = 10 * 50 = 500 (exceeds dst threshold of 100)

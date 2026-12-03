@@ -60,6 +60,7 @@ fn core_neuron_away_from_its_deterministic_id_is_not_duplicated() {
             f32::MAX,
             0.1,
             0.0,
+            0.0,
             0,
             5,
             1.0,

@@ -129,6 +129,15 @@ pub trait NeuronStorage: Send + Sync {
     /// Leak coefficients slice (0.0-1.0)
     fn leak_coefficients(&self) -> &[f32];
 
+    /// Constant leak slice: charge removed from the membrane each burst, independent of its level
+    /// (same units as threshold and PSP); never drives the membrane below 0. 0 disables it.
+    fn constant_leaks(&self) -> &[f32];
+
+    /// Homeostat-driven leak current slice (charge per burst, >= 0), added to the constant leak
+    /// in the LIF step. Its own slot: modulators and constant-leak edits never touch it, and it
+    /// is not persisted (the homeostat restarts on import).
+    fn homeostatic_leak_currents(&self) -> &[f32];
+
     /// Resting potentials slice
     fn resting_potentials(&self) -> &[Self::Value];
 
@@ -188,6 +197,12 @@ pub trait NeuronStorage: Send + Sync {
     /// Mutable leak coefficients slice
     fn leak_coefficients_mut(&mut self) -> &mut [f32];
 
+    /// Mutable constant leak slice (see [`NeuronStorage::constant_leaks`])
+    fn constant_leaks_mut(&mut self) -> &mut [f32];
+
+    /// Mutable homeostatic leak current slice (see [`NeuronStorage::homeostatic_leak_currents`])
+    fn homeostatic_leak_currents_mut(&mut self) -> &mut [f32];
+
     /// Mutable resting potentials slice
     fn resting_potentials_mut(&mut self) -> &mut [Self::Value];
 
@@ -241,6 +256,7 @@ pub trait NeuronStorage: Send + Sync {
         threshold: Self::Value,
         threshold_limit: Self::Value,
         leak: f32,
+        constant_leak: f32,
         resting: Self::Value,
         neuron_type: i32,
         refractory_period: u16,
@@ -264,6 +280,7 @@ pub trait NeuronStorage: Send + Sync {
         thresholds: &[Self::Value],
         threshold_limits: &[Self::Value],
         leak_coefficients: &[f32],
+        constant_leaks: &[f32],
         resting_potentials: &[Self::Value],
         neuron_types: &[i32],
         refractory_periods: &[u16],

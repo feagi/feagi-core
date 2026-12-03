@@ -311,6 +311,7 @@ fn convert_properties_to_flat(
         ("refractory_period", ("refrac-i", "nx")),
         ("leak_coefficient", ("leak_c-f", "nx")),
         ("leak_variability", ("leak_v-f", "nx")),
+        ("neuron_constant_leak", ("leak_k-f", "nx")),
         ("consecutive_fire_cnt_max", ("c_fr_c-i", "nx")),
         ("snooze_length", ("snooze-i", "nx")),
         ("group_id", ("_group-t", "cx")),

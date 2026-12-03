@@ -146,6 +146,7 @@ pub struct RawCorticalArea {
     pub firing_threshold_increment_z: Option<f32>,
     pub leak_coefficient: Option<f32>,
     pub leak_variability: Option<f32>,
+    pub neuron_constant_leak: Option<f32>,
     pub neuron_excitability: Option<f32>,
     pub postsynaptic_current: Option<f32>,
     pub postsynaptic_current_max: Option<f32>,
@@ -628,6 +629,10 @@ impl GenomeParser {
             if let Some(v) = raw_area.leak_variability {
                 area.properties
                     .insert("leak_variability".to_string(), serde_json::json!(v));
+            }
+            if let Some(v) = raw_area.neuron_constant_leak {
+                area.properties
+                    .insert("neuron_constant_leak".to_string(), serde_json::json!(v));
             }
             if let Some(v) = raw_area.neuron_excitability {
                 area.properties

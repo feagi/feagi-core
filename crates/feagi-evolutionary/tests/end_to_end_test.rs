@@ -385,13 +385,6 @@ fn test_save_load_roundtrip_memory_plastic_and_regions() {
 
 #[test]
 fn test_save_load_roundtrip_rate_modulated_leak_per_neuron() {
-    use feagi_structures::genomic::brain_regions::{BrainRegion, RegionID, RegionType};
-    use feagi_structures::genomic::cortical_area::{
-        CorticalArea, CorticalAreaDimensions, CorticalAreaType, CorticalID, CustomCorticalType,
-    };
-    use std::collections::HashMap;
-
-    let id = CorticalID::try_from_bytes(b"chom_e2e").expect("id");
     let cfg = serde_json::json!({
         "enabled": true,
         "target_mode": "per_neuron",
@@ -401,6 +394,29 @@ fn test_save_load_roundtrip_rate_modulated_leak_per_neuron() {
         "arm_epoch": 4,
         "gain": 0.05,
     });
+    roundtrip_rate_modulated_leak(cfg);
+}
+
+#[test]
+fn test_save_load_roundtrip_rate_modulated_leak_current_mode() {
+    let cfg = serde_json::json!({
+        "enabled": true,
+        "leak_target": "current",
+        "leak_current_min": 0.0,
+        "leak_current_max": 12.5,
+        "gain": 0.05,
+    });
+    roundtrip_rate_modulated_leak(cfg);
+}
+
+fn roundtrip_rate_modulated_leak(cfg: serde_json::Value) {
+    use feagi_structures::genomic::brain_regions::{BrainRegion, RegionID, RegionType};
+    use feagi_structures::genomic::cortical_area::{
+        CorticalArea, CorticalAreaDimensions, CorticalAreaType, CorticalID, CustomCorticalType,
+    };
+    use std::collections::HashMap;
+
+    let id = CorticalID::try_from_bytes(b"chom_e2e").expect("id");
     let mut area = CorticalArea::new(
         id,
         7,

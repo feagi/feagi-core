@@ -1688,6 +1688,7 @@ async fn reconcile_device_registrations(
                         refractory_period: None,
                         leak_coefficient: None,
                         leak_variability: None,
+                        neuron_constant_leak: None,
                         burst_engine_active: None,
                         properties: Some(properties),
                     });
@@ -2251,6 +2252,7 @@ async fn reconcile_device_registrations(
                         refractory_period: None,
                         leak_coefficient: None,
                         leak_variability: None,
+                        neuron_constant_leak: None,
                         burst_engine_active: None,
                         properties: Some(properties),
                     });

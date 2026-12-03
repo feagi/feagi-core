@@ -247,6 +247,11 @@ impl WasmConnectomeService {
                 .get("leak_variability")
                 .and_then(|v| v.as_f64())
                 .unwrap_or(0.0),
+            constant_leak: area
+                .properties
+                .get("neuron_constant_leak")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0),
             mp_charge_accumulation,
             neuron_excitability,
             burst_engine_active: true, // Always active in WASM

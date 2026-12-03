@@ -4275,6 +4275,7 @@ mod tests {
                     1.0,
                     0.0,
                     0.0,
+                    0.0,
                     0,
                     0,
                     1.0,
@@ -4380,10 +4381,10 @@ mod tests {
             let mut guard = npu.lock().unwrap();
             guard.register_cortical_area(5, "Y2ludGVyYzE=".to_string());
             let src = guard
-                .add_neuron(1.0, 1.0, 0.0, 0.0, 0, 0, 1.0, 0, 0, false, 5, 0, 0, 0)
+                .add_neuron(1.0, 1.0, 0.0, 0.0, 0.0, 0, 0, 1.0, 0, 0, false, 5, 0, 0, 0)
                 .expect("source neuron");
             let dst = guard
-                .add_neuron(1.0, 1.0, 0.0, 0.0, 0, 0, 1.0, 0, 0, false, 5, 1, 0, 0)
+                .add_neuron(1.0, 1.0, 0.0, 0.0, 0.0, 0, 0, 1.0, 0, 0, false, 5, 1, 0, 0)
                 .expect("destination neuron");
             guard
                 .add_synapse(
@@ -4491,6 +4492,7 @@ mod tests {
                     f32::MAX,
                     0.0,
                     0.0,
+                    0.0,
                     0,
                     0,
                     1.0,
@@ -4510,6 +4512,7 @@ mod tests {
                     f32::MAX,
                     0.0,
                     0.0,
+                    0.0,
                     0,
                     0,
                     1.0,
@@ -4527,6 +4530,7 @@ mod tests {
                 .add_neuron(
                     50.0,
                     f32::MAX,
+                    0.0,
                     0.0,
                     0.0,
                     0,
@@ -4739,6 +4743,7 @@ mod tests {
                     f32::MAX,
                     0.0,
                     0.0,
+                    0.0,
                     0,
                     0,
                     1.0,
@@ -4755,6 +4760,7 @@ mod tests {
                 .add_neuron(
                     1.0,
                     f32::MAX,
+                    0.0,
                     0.0,
                     0.0,
                     0,
@@ -4774,6 +4780,7 @@ mod tests {
                 .add_neuron(
                     0.0001,
                     f32::MAX,
+                    0.0,
                     0.0,
                     0.0,
                     0,
@@ -4898,6 +4905,7 @@ mod tests {
                     f32::MAX,
                     0.0,
                     0.0,
+                    0.0,
                     0,
                     0,
                     1.0,
@@ -4914,6 +4922,7 @@ mod tests {
                 .add_neuron(
                     1.0,
                     f32::MAX,
+                    0.0,
                     0.0,
                     0.0,
                     0,
@@ -4934,6 +4943,7 @@ mod tests {
                     f32::MAX,
                     0.0,
                     0.0,
+                    0.0,
                     0,
                     0,
                     1.0,
@@ -4952,6 +4962,7 @@ mod tests {
                     f32::MAX,
                     0.0,
                     0.0,
+                    0.0,
                     0,
                     0,
                     1.0,
@@ -4968,6 +4979,7 @@ mod tests {
                 .add_neuron(
                     1.0,
                     f32::MAX,
+                    0.0,
                     0.0,
                     0.0,
                     0,
@@ -5120,6 +5132,7 @@ mod tests {
                     f32::MAX,
                     0.0,
                     0.0,
+                    0.0,
                     0,
                     0,
                     1.0,
@@ -5137,6 +5150,7 @@ mod tests {
                 .add_neuron(
                     0.0001,
                     f32::MAX,
+                    0.0,
                     0.0,
                     0.0,
                     0,
@@ -5286,6 +5300,7 @@ mod tests {
                     f32::MAX,
                     0.0,
                     0.0,
+                    0.0,
                     0,
                     0,
                     1.0,
@@ -5298,6 +5313,7 @@ mod tests {
                 .add_neuron(
                     1.0,
                     1.0,
+                    0.0,
                     0.0,
                     0.0,
                     0,
@@ -6084,6 +6100,7 @@ mod tests {
                         0.0,
                         0.0,
                         f32::MAX,
+                        0.0,
                         0.0,
                         0.0,
                         0,

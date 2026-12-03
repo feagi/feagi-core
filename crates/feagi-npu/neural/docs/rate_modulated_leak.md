@@ -8,6 +8,7 @@ For opt-in **custom** (dense LIF) cortical areas, FEAGI can run a **cold** post-
 
 - The **LIF** integrate step only **reads** the per-neuron leak value already in storage, unchanged.
 - **Leak formula (all neurons, homeostat or not):** per burst `V_t = V_{t-1} * (1 - g) + I_t`, where `g` is the per-neuron `leak_coefficient` (fraction of V lost per burst). Neurons are only touched when they receive input, so the leak is applied lazily: each neuron stores `t_last`, the burst of its last update, and at burst `t` its charge is `V * (1 - g)^(t - t_last) + I_t` before the threshold test (fire resets `V` to 0). Readers (neuron state endpoint, property reads, connectome export) apply the same decay to the current burst without mutating state. Idle neurons therefore decay exactly as if they had been updated every burst, except that in `area` mode the *current* `g` is used for the whole idle stretch (the homeostat changes `g` only for the next burst, so a long idle stretch is decayed with the latest value). In `per_neuron` mode the idle stretch is made exact: before the homeostat changes a neuron's `g`, the burst engine catches its charge up with the previous `g` (`V <- V * (1 - g_old)^(t - t_last)`, `t_last <- t`), so each stretch decays with the leak that was in force.
+- **Constant leak (all neurons):** the area parameter `neuron_constant_leak` (`c`, charge removed per burst, independent of V, same units as threshold and PSP) acts after the fractional leak and before the input: `V' = V * (1 - g)`, `V' -= min(c, max(V', 0))`. It never drives V below 0 and does nothing to a negative V; `c = 0` is the unchanged update. The lazy catch-up applies both terms over the idle stretch (`caught_up_charge`), and every write of `g` or `c` catches up with the old pair first, including the homeostat's per-neuron leak changes. The homeostat does not touch `c`.
 - **Rate EMA:** unchanged. The EMA is already sampled for every neuron of a registered area on every burst (a neuron that does not fire contributes 0, whether or not it received input), so idle neurons' rate decays and the leak step sees the true rate.
 - The **homeostat** runs **only** in areas that have a `rate_modulated_leak` entry in the genome / cortical properties with `"enabled": true`, and only **after** the current burst is archived to the fire ledger. **No** extra work when no area opts in (registry is empty: early return).
 
@@ -66,6 +67,8 @@ Neurons are skipped when their storage index is above the memory neuron band or 
 | `update_rule` | string | `"proportional"` (default, unchanged) or `"counter"`; see Counter mode. |
 | `leak_levels` | u32 | `counter`: number of leak codes, >= 2, required. |
 | `counter_timeout_bursts` | u32 | `counter`: silent bursts per down-step, >= 1, required. |
+| `leak_target` | string | `"coefficient"` (default, unchanged) or `"current"`; see Leak target: current. UI label: **Homeostat controls** (Leak fraction / Leak current). |
+| `leak_current_min`, `leak_current_max` | f32 | `current`: bounds of the leak current `h` (charge per burst), each finite and >= 0, min <= max, no upper bound; both required. UI labels: **Leak current min / max**. In `current` mode `leak_min`/`leak_max` are ignored and not validated. |
 
 ## Validation
 
@@ -97,6 +100,38 @@ leak and not stepped.
 The equilibrium firing rate is about `1 / counter_timeout_bursts` per burst (up-steps and
 down-steps balance when one spike arrives per timeout window). Older builds ignore unknown
 fields silently (the area then runs with its static leak), so confirm the rule is live from `leak_coefficient` on the neuron-state read. The leak changes are pushed to the lazy-decay catch-up whenever a slot changes, in either `target_mode`.
+
+## Leak target: current
+
+`leak_target: "current"` makes the homeostat drive a per-neuron leak **current** `h` that adds to
+the area's constant leak `c`, like the chip's `Ileak(code) + Inoise` (two separate additive
+currents). Default `"coefficient"` is bit-identical to before.
+
+- Per burst the LIF step removes `c + h` (charge, independent of V, never below 0) next to the
+  fractional leak `g`. `h` has its own per-neuron slot in neuron storage
+  (`homeostatic_leak_currents`), separate from the constant-leak slot that the modulator engine
+  baselines and writes, so a constant-leak modulator or a fault `c = c0 (1 + s)` never scales
+  with `h`. `c + h` is summed in one place (`neural_dynamics::total_constant_leak`).
+- `h` moves inside `[leak_current_min, leak_current_max]`. `proportional`: per update step
+  `h += gain * (leak_current_max - leak_current_min) * (rate_ema - target)` (so `gain` keeps its
+  meaning: fraction of the range per unit rate error); the one-sided relaxation to the start
+  level is unscaled. `counter`: grid between the two bounds, as in Counter mode.
+- **Start level:** the midpoint of `[leak_current_min, leak_current_max]` (the area's leak
+  coefficient has no meaning for `h`); counter mode starts at the grid level nearest it;
+  one-sided neurons relax back to it. This leaves symmetric headroom to absorb an added
+  constant leak (down to `leak_current_min`) or a drop in it (up to `leak_current_max`).
+- Current mode leaves `g` and `c` alone: it writes no leak coefficient, is not a homeostatic
+  leak area for the modulator engine, and a leak-coefficient edit does not reseed it.
+- Every `h` change first catches the neuron's lazily-held charge up with the old `(g, c + h)`
+  (all rules, all target modes), then the new `h` applies from the next burst.
+- Leaving current mode (disabled, or switched back to `coefficient`) sets `h` to 0 (with
+  catch-up); switching `coefficient` to `current` restores `g` to the area's base leak.
+- **Not persisted:** `h` is runtime homeostat state. Export (`neuron_constant_leaks_v1`) holds
+  `c` only, and an imported brain restarts the homeostat at the start level (see below).
+- Read `h` with the neuron-state field `homeostatic_leak_current` (all neurons; 0 unless an
+  area runs current mode).
+- CPU only, like the constant leak: the GPU shader reads only the leak coefficient
+  (`wgpu_backend.rs`), so GPU runs ignore `c` and `h`.
 
 ## Leak edits, delete and import
 

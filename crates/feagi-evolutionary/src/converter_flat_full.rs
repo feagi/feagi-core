@@ -46,6 +46,7 @@ const PROPERTY_MAPPINGS: &[(&str, &str)] = &[
     ("refrac-i", "refractory_period"),
     ("leak_c-f", "leak_coefficient"),
     ("leak_v-f", "leak_variability"),
+    ("leak_k-f", "neuron_constant_leak"),
     ("c_fr_c-i", "consecutive_fire_cnt_max"),
     ("snooze-f", "snooze_length"),
     ("_group-t", "group_id"),

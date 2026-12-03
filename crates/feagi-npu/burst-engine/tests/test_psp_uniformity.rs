@@ -33,6 +33,7 @@ fn test_psp_uniformity_false_divides_psp() {
             1.0,      // threshold
             f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
             0.0,      // leak
+            0.0,      // constant leak
             0.0,      // resting
             0,        // neuron_type
             0,        // refractory
@@ -55,6 +56,7 @@ fn test_psp_uniformity_false_divides_psp() {
                 1.0,  // threshold
                 0.0,  // threshold_limit (0 = no limit)
                 0.0,  // leak
+                0.0,  // constant leak
                 0.0,  // resting
                 0,    // neuron_type
                 0,    // refractory
@@ -125,6 +127,7 @@ fn test_psp_uniformity_true_applies_full_psp() {
             1.0,  // threshold
             0.0,  // threshold_limit (0 = no limit)
             0.0,  // leak
+            0.0,  // constant leak
             0.0,  // resting
             0,    // neuron_type
             0,    // refractory
@@ -145,6 +148,7 @@ fn test_psp_uniformity_true_applies_full_psp() {
                 1.0,  // threshold
                 0.0,  // threshold_limit (0 = no limit)
                 0.0,  // leak
+                0.0,  // constant leak
                 0.0,  // resting
                 0,    // neuron_type
                 0,    // refractory
@@ -212,6 +216,7 @@ fn test_psp_uniformity_default_is_false() {
             1.0,  // threshold
             0.0,  // threshold_limit (0 = no limit)
             0.0,  // leak
+            0.0,  // constant leak
             0.0,  // resting
             0,    // neuron_type
             0,    // refractory
@@ -229,6 +234,7 @@ fn test_psp_uniformity_default_is_false() {
             1.0,  // threshold
             0.0,  // threshold_limit (0 = no limit)
             0.0,  // leak
+            0.0,  // constant leak
             0.0,  // resting
             0,    // neuron_type
             0,    // refractory
@@ -246,6 +252,7 @@ fn test_psp_uniformity_default_is_false() {
             1.0,  // threshold
             0.0,  // threshold_limit (0 = no limit)
             0.0,  // leak
+            0.0,  // constant leak
             0.0,  // resting
             0,    // neuron_type
             0,    // refractory
@@ -321,6 +328,7 @@ fn test_psp_uniform_false_divisor_ignores_stale_removed_synapses() {
             1.0,      // threshold
             f32::MAX, // threshold_limit
             0.0,      // leak
+            0.0,      // constant leak
             0.0,      // resting
             0,        // neuron_type
             0,        // refractory
@@ -342,6 +350,7 @@ fn test_psp_uniform_false_divisor_ignores_stale_removed_synapses() {
                 1.0,  // threshold
                 0.0,  // threshold_limit (0 = no limit)
                 0.0,  // leak
+                0.0,  // constant leak
                 0.0,  // resting
                 0,    // neuron_type
                 0,    // refractory

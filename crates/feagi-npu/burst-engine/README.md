@@ -33,6 +33,30 @@ npu.load_connectome("brain.json")?;
 npu.process_burst()?;
 ```
 
+## Membrane update (LIF)
+
+Per burst, in this order: the fractional leak `g` (`neuron_leak_coefficient`), then the
+constant leak `c` (`neuron_constant_leak`), then the input `I`:
+
+```text
+V' = V * (1 - g)
+V' = V' - min(c, max(V', 0))
+V  = V' + I          fire when V >= threshold
+```
+
+`c` is charge removed each burst regardless of the membrane level, in the same units as the
+threshold and the PSP. It never drives the membrane below 0 and does nothing to a negative
+membrane. `c = 0` (the default) leaves the update unchanged.
+
+Neurons are only touched when they receive input, so both terms are applied lazily over the
+idle bursts `n` since the neuron's last update (`feagi_npu_neural::caught_up_charge`). For
+`V >= 0`: `V_n = max(0, r^n * V - c * (1 - r^n) / g)` with `r = 1 - g`, or `max(0, V - n * c)`
+when `g = 0`; for `V < 0` only `r^n * V` applies. Readers (property reads, connectome export)
+use the same function. Every write of `g` or `c` outside the LIF step (area update, modulator,
+homeostat) first catches the neuron up with the old pair. The constant leak is stored per
+neuron next to the leak coefficient, set per area, updated in place (no rebuild), and scaled by
+the `neuro.constant_leak` modulator. It is CPU-only: the GPU backends do not apply it.
+
 ## Features
 
 - `gpu` - Cross-platform GPU acceleration via WGPU

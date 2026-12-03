@@ -143,6 +143,7 @@ fn run_trace(name: &str, s: Settings) -> Trace {
             0.0,
             leaks[NEURON_IDX],
             0.0,
+            0.0,
             s.drive,
             1,
         );

@@ -194,6 +194,7 @@ async fn create_adapter(
             refractory_period: None,
             leak_coefficient: None,
             leak_variability: None,
+            neuron_constant_leak: None,
             burst_engine_active: None,
             properties: Some(HashMap::from([(
                 "parent_region_id".to_string(),

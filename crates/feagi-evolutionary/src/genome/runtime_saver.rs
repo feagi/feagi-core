@@ -133,4 +133,75 @@ mod tests {
             "the saved genome carries the modulator registry: {json}"
         );
     }
+
+    /// Parse -> export -> parse keeps the constant leak of an area, and an area without one
+    /// writes nothing.
+    #[test]
+    fn neuron_constant_leak_survives_save_and_reload() {
+        use feagi_structures::genomic::cortical_area::{
+            CorticalArea, CorticalAreaDimensions, CorticalAreaType, CorticalID, CustomCorticalType,
+        };
+
+        let make = |bytes: &[u8; 8], idx: u32, constant_leak: Option<f64>| {
+            let id = CorticalID::try_from_bytes(bytes).unwrap();
+            let mut area = CorticalArea::new(
+                id,
+                idx,
+                "Pacer".to_string(),
+                CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+                (0, 0, 0).into(),
+                CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+            )
+            .unwrap();
+            if let Some(v) = constant_leak {
+                area.properties
+                    .insert("neuron_constant_leak".to_string(), serde_json::json!(v));
+            }
+            (id, area)
+        };
+        let (with_id, with_c) = make(b"cclk0001", 9, Some(0.25));
+        let (without_id, without_c) = make(b"cclk0002", 10, None);
+        let genome = RuntimeGenome {
+            metadata: GenomeMetadata {
+                genome_id: "constant-leak".to_string(),
+                genome_title: "Constant leak".to_string(),
+                genome_description: String::new(),
+                version: "3.0".to_string(),
+                timestamp: 1.0,
+                brain_regions_root: None,
+            },
+            cortical_areas: HashMap::from([(with_id, with_c), (without_id, without_c)]),
+            brain_regions: HashMap::new(),
+            classifiers: HashMap::new(),
+            morphologies: crate::MorphologyRegistry::new(),
+            modulators: crate::modulators::ModulatorRegistry::new(),
+            physiology: PhysiologyConfig::default(),
+            signatures: GenomeSignatures {
+                genome: "0000000000000000".to_string(),
+                blueprint: "0000000000000000".to_string(),
+                physiology: "0000000000000000".to_string(),
+                morphologies: None,
+            },
+            stats: GenomeStats::default(),
+            change_history: Vec::new(),
+        };
+        let json = save_genome_to_json(&genome).unwrap();
+        assert_eq!(json.matches("leak_k-f").count(), 1, "{json}");
+        let loaded = crate::load_genome_from_json(&json).unwrap();
+        assert_eq!(
+            loaded.cortical_areas[&with_id].properties["neuron_constant_leak"],
+            serde_json::json!(0.25)
+        );
+        assert!(!loaded.cortical_areas[&without_id]
+            .properties
+            .contains_key("neuron_constant_leak"));
+        // A second export of the reloaded genome is stable.
+        assert_eq!(
+            save_genome_to_json(&loaded)
+                .unwrap()
+                .matches("leak_k-f")
+                .count(),
+            1
+        );
+    }
 }

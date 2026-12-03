@@ -84,6 +84,7 @@ fn run_trace(name: &str, base_leak: f32, drive: f32) -> Trace {
             0.0,
             leaks[NEURON_IDX],
             0.0,
+            0.0,
             drive,
             1,
         );

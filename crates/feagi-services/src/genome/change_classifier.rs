@@ -138,6 +138,8 @@ impl CorticalChangeClassifier {
             "leak_coefficient",
             "neuron_leak_coefficient",
             "leak",
+            // Constant leak: applied in place to the area's neurons, no rebuild
+            "neuron_constant_leak",
             // NOTE: leak_variability is in special_parameters() - requires rebuild
             // Consecutive fire parameters
             "consecutive_fire_cnt_max",

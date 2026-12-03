@@ -28,6 +28,7 @@ fn authoritative_force_fire_includes_neuron_despite_zero_excitability() {
             f32::MAX,
             0.0,
             0.0,
+            0.0,
             0,
             0,
             0.0,
@@ -69,6 +70,7 @@ fn authoritative_force_fire_preserves_voxel_coordinates_in_fire_queue() {
         .add_neuron(
             1000.0,
             f32::MAX,
+            0.0,
             0.0,
             0.0,
             0,
@@ -130,6 +132,7 @@ fn scheduled_stimulus_fires_all_areas_on_same_burst_and_cancel_stops_later_entri
         npu.add_neuron(
             1000.0,
             f32::MAX,
+            0.0,
             0.0,
             0.0,
             0,
@@ -204,6 +207,7 @@ fn two_area_npu() -> (
         .add_neuron(
             1000.0,
             f32::MAX,
+            0.0,
             0.0,
             0.0,
             0,

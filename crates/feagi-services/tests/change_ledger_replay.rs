@@ -66,6 +66,7 @@ fn custom_area(id: &[u8; 8], name: &str, x: i32) -> CreateCorticalAreaParams {
         refractory_period: None,
         leak_coefficient: None,
         leak_variability: None,
+        neuron_constant_leak: None,
         burst_engine_active: None,
         properties: None,
     }

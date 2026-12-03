@@ -11,7 +11,7 @@ Platform-agnostic neural dynamics algorithms for FEAGI.
 
 ## Modules
 
-- `dynamics` - LIF neuron updates, leak, threshold checks
+- `dynamics` - LIF neuron updates, leak, constant leak, threshold checks
 - `firing` - Refractory periods, consecutive fire limits
 - `utils` - PCG random number generation, excitability
 
@@ -27,7 +27,10 @@ let leak = 0.1;
 let input = 0.6;
 
 // `elapsed_bursts` = bursts since the neuron last updated; V = V*(1-leak)^elapsed + input
-let fired = update_neuron_lif(&mut potential, &mut fraction, threshold, 0.0, leak, 0.0, input, 1);
+// (with a constant leak c > 0 the idle stretch also loses c per burst, floored at 0:
+// see `caught_up_charge`)
+let constant_leak = 0.0; // charge removed per burst, independent of V; 0 disables it
+let fired = update_neuron_lif(&mut potential, &mut fraction, threshold, 0.0, leak, constant_leak, 0.0, input, 1);
 assert!(fired); // 0.5 * 0.9 + 0.6 = 1.05 >= 1.0
 assert_eq!(potential, 0.0); // Reset after firing
 ```

@@ -81,6 +81,7 @@ effect of a magnitude is unambiguous.
 |---|---|---|---|
 | Neuromodulator | Firing threshold | Neuron firing threshold | threshold x (1 + m) |
 | Neuromodulator | Leak | Neuron leak coefficient | leak x (1 + m), clamped to [0, 1] |
+| Neuromodulator | Constant leak (`neuro.constant_leak`) | Neuron constant leak (charge removed per burst) | constant leak x (1 + m), never below 0, no upper clamp |
 | Neuromodulator | Firing probability | Neuron excitability (probabilistic firing) | excitability x (1 + m), clamped to [0, 1] |
 | Synaptic | Transmission gain | PSP of the mapping's synapses | psp x (1 + m) |
 | Synaptic | Reward | R-STDP reward signal of the mapping | contributes `m x strength` to R(t) |

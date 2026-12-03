@@ -1867,6 +1867,20 @@ fn apply_parameter_updates(
                         0
                     }
                 }
+                "neuron_constant_leak" => {
+                    if let Some(constant_leak) = update.value.as_f64() {
+                        if constant_leak.is_finite() && constant_leak >= 0.0 {
+                            npu_lock.update_cortical_area_constant_leak(
+                                update.cortical_idx,
+                                constant_leak as f32,
+                            )
+                        } else {
+                            0
+                        }
+                    } else {
+                        0
+                    }
+                }
                 "consecutive_fire_cnt_max"
                 | "neuron_consecutive_fire_count"
                 | "consecutive_fire_count" => {
@@ -4040,6 +4054,7 @@ mod tests {
                 1.0,      // threshold
                 f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
                 0.0,      // leak_coefficient
+                0.0,      // constant leak
                 0.0,      // resting_potential
                 0,        // neuron_type
                 0,        // refractory_period

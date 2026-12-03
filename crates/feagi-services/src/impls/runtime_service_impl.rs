@@ -942,6 +942,7 @@ mod fire_history_tests {
                 f32::MAX,
                 0.0,
                 0.0,
+                0.0,
                 0,
                 0,
                 1.0,

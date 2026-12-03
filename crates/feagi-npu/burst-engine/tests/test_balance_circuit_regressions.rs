@@ -33,6 +33,7 @@ fn add_lif(npu: &mut RustNPU<StdRuntime, f32, CPUBackend>, area: u32, x: u32) ->
         f32::MAX,
         0.0,
         0.0,
+        0.0,
         0,
         0,
         1.0,
@@ -203,7 +204,23 @@ fn firing_probability_modulator_blocks_firing() {
 fn self_mapping_with_delay_one_fires_every_burst() {
     let mut npu = npu_with_areas();
     let n = npu
-        .add_neuron(0.1, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 11, 0, 0, 0)
+        .add_neuron(
+            0.1,
+            f32::MAX,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            0,
+            1.0,
+            0,
+            0,
+            true,
+            11,
+            0,
+            0,
+            0,
+        )
         .unwrap();
     npu.add_synapse(
         n,
@@ -234,7 +251,23 @@ fn self_mapping_with_delay_one_fires_every_burst() {
 fn self_mapping_without_mp_accumulation_fires_every_burst() {
     let mut npu = npu_with_areas();
     let n = npu
-        .add_neuron(0.1, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, false, 11, 0, 0, 0)
+        .add_neuron(
+            0.1,
+            f32::MAX,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            0,
+            1.0,
+            0,
+            0,
+            false,
+            11,
+            0,
+            0,
+            0,
+        )
         .unwrap();
     npu.add_synapse(
         n,

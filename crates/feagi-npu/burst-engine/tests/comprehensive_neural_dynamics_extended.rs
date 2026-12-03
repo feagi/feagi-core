@@ -49,6 +49,7 @@ fn add_test_neuron(
         threshold,
         f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
         leak,
+        0.0,
         0.0, // resting_potential
         0,   // neuron_type
         refractory,

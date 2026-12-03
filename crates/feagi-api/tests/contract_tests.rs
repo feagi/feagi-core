@@ -1009,6 +1009,7 @@ async fn precreate_hand_widened_servo_area(
             refractory_period: None,
             leak_coefficient: None,
             leak_variability: None,
+            neuron_constant_leak: None,
             burst_engine_active: None,
             properties: Some(HashMap::from([
                 ("dev_count".to_string(), json!(area.declared_device_count)),
@@ -1350,6 +1351,7 @@ async fn schedule_test_app() -> (axum::Router, String) {
             refractory_period: None,
             leak_coefficient: None,
             leak_variability: None,
+            neuron_constant_leak: None,
             burst_engine_active: None,
             properties: None,
         }])
@@ -2308,6 +2310,7 @@ async fn test_auto_create_aligns_segmented_vision_yz_to_existing_scene_group() {
             refractory_period: None,
             leak_coefficient: None,
             leak_variability: None,
+            neuron_constant_leak: None,
             burst_engine_active: None,
             properties: None,
         });
@@ -2434,6 +2437,7 @@ async fn test_auto_create_segmented_vision_falls_back_to_template_yz_when_existi
             refractory_period: None,
             leak_coefficient: None,
             leak_variability: None,
+            neuron_constant_leak: None,
             burst_engine_active: None,
             properties: None,
         }])
@@ -2685,6 +2689,7 @@ async fn test_auto_create_migrates_existing_depth_map_legacy_thresholds() {
             refractory_period: None,
             leak_coefficient: None,
             leak_variability: None,
+            neuron_constant_leak: None,
             burst_engine_active: None,
             properties: Some(props),
         }])
@@ -2766,6 +2771,7 @@ async fn test_auto_create_migrates_depth_map_threshold_from_legacy_35() {
             refractory_period: None,
             leak_coefficient: None,
             leak_variability: None,
+            neuron_constant_leak: None,
             burst_engine_active: None,
             properties: Some(props),
         }])
@@ -2830,6 +2836,7 @@ async fn test_auto_create_does_not_resize_or_migrate_a_depth_map_whose_dimension
             refractory_period: None,
             leak_coefficient: None,
             leak_variability: None,
+            neuron_constant_leak: None,
             burst_engine_active: None,
             properties: Some(props),
         }])
@@ -2917,6 +2924,7 @@ async fn test_auto_create_updates_existing_sensory_area_dimensions_from_encoder_
             refractory_period: None,
             leak_coefficient: None,
             leak_variability: None,
+            neuron_constant_leak: None,
             burst_engine_active: None,
             properties: None,
         }])
@@ -2984,6 +2992,7 @@ async fn test_post_cortical_area_resizes_existing_segmented_tile_for_the_same_gr
             refractory_period: None,
             leak_coefficient: None,
             leak_variability: None,
+            neuron_constant_leak: None,
             burst_engine_active: None,
             properties: Some(seed_properties),
         }])
@@ -3103,6 +3112,7 @@ async fn test_auto_create_preserves_existing_motor_area_position_while_reconcili
             refractory_period: None,
             leak_coefficient: None,
             leak_variability: None,
+            neuron_constant_leak: None,
             burst_engine_active: None,
             properties: None,
         }])
@@ -3888,6 +3898,7 @@ async fn test_io_dev_count_scales_x_and_per_device_stays_independent() {
             refractory_period: None,
             leak_coefficient: None,
             leak_variability: None,
+            neuron_constant_leak: None,
             burst_engine_active: None,
             properties: None,
         }])
@@ -4004,6 +4015,7 @@ async fn test_registration_dimensions_replace_stale_per_device_depth() {
             refractory_period: None,
             leak_coefficient: None,
             leak_variability: None,
+            neuron_constant_leak: None,
             burst_engine_active: None,
             properties: Some(HashMap::from([
                 ("dev_count".to_string(), json!(6)),
@@ -4071,6 +4083,7 @@ async fn test_delete_multi_cortical_area_success() {
         refractory_period: None,
         leak_coefficient: None,
         leak_variability: None,
+        neuron_constant_leak: None,
         burst_engine_active: None,
         properties: None,
     };
@@ -4094,6 +4107,7 @@ async fn test_delete_multi_cortical_area_success() {
         refractory_period: None,
         leak_coefficient: None,
         leak_variability: None,
+        neuron_constant_leak: None,
         burst_engine_active: None,
         properties: None,
     };
@@ -4582,6 +4596,7 @@ async fn seed_ledger_test_area(state: &ApiState, raw_id: &[u8; 8]) -> String {
             refractory_period: None,
             leak_coefficient: None,
             leak_variability: None,
+            neuron_constant_leak: None,
             burst_engine_active: None,
             properties: None,
         }])
@@ -4979,6 +4994,7 @@ async fn test_clone_replicates_stored_neural_parameters() {
             refractory_period: Some(2),
             leak_coefficient: Some(0.25),
             leak_variability: Some(0.05),
+            neuron_constant_leak: None,
             burst_engine_active: Some(true),
             properties: Some(properties),
         }])
@@ -5126,6 +5142,7 @@ async fn test_sensory_hold_last_frame_put_get_and_save() {
             refractory_period: None,
             leak_coefficient: None,
             leak_variability: None,
+            neuron_constant_leak: None,
             burst_engine_active: None,
             properties: None,
         }])
@@ -5573,6 +5590,7 @@ async fn create_plain_custom_area(
             refractory_period: None,
             leak_coefficient: None,
             leak_variability: None,
+            neuron_constant_leak: None,
             burst_engine_active: Some(true),
             properties: None,
         }])
@@ -5629,6 +5647,7 @@ async fn test_memory_routes_report_episode_kind_members_recording_and_blocked_co
             refractory_period: None,
             leak_coefficient: None,
             leak_variability: None,
+            neuron_constant_leak: None,
             burst_engine_active: Some(true),
             properties: None,
         }])
@@ -5768,6 +5787,7 @@ async fn test_cortical_area_learning_frozen_routes() {
             refractory_period: None,
             leak_coefficient: None,
             leak_variability: None,
+            neuron_constant_leak: None,
             burst_engine_active: Some(true),
             properties: None,
         }])
@@ -5983,6 +6003,7 @@ fn typed_create_params(
         refractory_period: None,
         leak_coefficient: None,
         leak_variability: None,
+        neuron_constant_leak: None,
         burst_engine_active: None,
         properties,
     }

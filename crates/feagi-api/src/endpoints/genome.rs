@@ -1253,6 +1253,10 @@ async fn apply_amalgamation(
                 .properties
                 .get("leak_variability")
                 .and_then(|v| v.as_f64()),
+            neuron_constant_leak: area
+                .properties
+                .get("neuron_constant_leak")
+                .and_then(|v| v.as_f64()),
             burst_engine_active: area
                 .properties
                 .get("burst_engine_active")
@@ -1317,6 +1321,7 @@ async fn apply_amalgamation(
                 refractory_period: None,
                 leak_coefficient: None,
                 leak_variability: None,
+                neuron_constant_leak: None,
                 burst_engine_active: None,
                 properties: Some(HashMap::from([
                     ("parent_region_id".to_string(), serde_json::json!(region_id)),

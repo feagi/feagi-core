@@ -807,6 +807,7 @@ pub async fn get_cortical_area_geometry(
                         "plasticity_constant": area.plasticity_constant,
                         "degeneration": area.degeneration,
                         "leak_coefficient": area.leak_coefficient,
+                        "neuron_constant_leak": area.constant_leak,
                         "refractory_period": area.refractory_period,
                         "snooze_period": area.snooze_period,
                         // Parent region ID (required by Brain Visualizer)
@@ -1504,6 +1505,7 @@ pub async fn post_cortical_area(
             refractory_period: Some(0),
             leak_coefficient: Some(0.0),
             leak_variability: Some(0.0),
+            neuron_constant_leak: None,
             burst_engine_active: Some(true),
             properties: Some(properties),
         };
@@ -1919,6 +1921,7 @@ pub async fn post_custom_cortical_area(
         refractory_period: Some(0),
         leak_coefficient: Some(0.0),
         leak_variability: Some(0.0),
+        neuron_constant_leak: None,
         burst_engine_active: Some(true),
         properties: Some(properties),
     };
@@ -1987,6 +1990,7 @@ fn classifier_memory_params(
         refractory_period: Some(0),
         leak_coefficient: Some(0.0),
         leak_variability: Some(0.0),
+        neuron_constant_leak: None,
         burst_engine_active: Some(true),
         properties: Some(properties),
     }
@@ -2122,6 +2126,7 @@ fn classifier_scan_twin_params(
         refractory_period: Some(0),
         leak_coefficient: None,
         leak_variability: Some(0.0),
+        neuron_constant_leak: None,
         burst_engine_active: Some(true),
         properties: Some(properties),
     }
@@ -2692,6 +2697,7 @@ fn classifier_answer_area_params(
         refractory_period: Some(0),
         leak_coefficient: None,
         leak_variability: Some(0.0),
+        neuron_constant_leak: None,
         burst_engine_active: Some(true),
         properties: Some(props),
     }
@@ -3495,6 +3501,7 @@ pub async fn post_clone(
         refractory_period: Some(source_area.refractory_period),
         leak_coefficient: Some(source_area.leak_coefficient),
         leak_variability: Some(source_area.leak_variability),
+        neuron_constant_leak: Some(source_area.constant_leak),
         burst_engine_active: Some(source_area.burst_engine_active),
         properties: Some(cloned_properties),
     };
@@ -4979,6 +4986,7 @@ mod memory_parameters_response_tests {
             "neuron_refractory_period": 0,
             "neuron_leak_coefficient": 0.0,
             "neuron_leak_variability": 0.0,
+            "neuron_constant_leak": 0.0,
             "neuron_mp_charge_accumulation": false,
             "neuron_excitability": 1.0,
             "neuron_burst_engine_active": true,

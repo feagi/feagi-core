@@ -433,6 +433,7 @@ fn validate_bounded_parameters(changes: &HashMap<String, Value>) -> ServiceResul
         "leak",
         "neuron_leak_variability",
         "leak_variability",
+        "neuron_constant_leak",
         "neuron_consecutive_fire_count",
         "consecutive_fire_cnt_max",
         "consecutive_fire_count",
@@ -1189,6 +1190,12 @@ impl GenomeService for GenomeServiceImpl {
                     serde_json::json!(leak_variability),
                 );
             }
+            if let Some(constant_leak) = param.neuron_constant_leak {
+                area.add_property_mut(
+                    "neuron_constant_leak".to_string(),
+                    serde_json::json!(constant_leak),
+                );
+            }
             if let Some(burst_engine_active) = param.burst_engine_active {
                 area.add_property_mut(
                     "burst_engine_active".to_string(),
@@ -1696,6 +1703,7 @@ impl GenomeService for GenomeServiceImpl {
             refractory_period: Some(0),
             leak_coefficient: Some(0.0),
             leak_variability: None,
+            neuron_constant_leak: None,
             burst_engine_active: Some(true),
             properties: Some(properties),
         }])
@@ -2473,6 +2481,14 @@ impl GenomeServiceImpl {
                                     .insert("leak_coefficient".to_string(), serde_json::json!(v));
                             }
                         }
+                        "neuron_constant_leak" => {
+                            if let Some(v) = value.as_f64() {
+                                area.properties.insert(
+                                    "neuron_constant_leak".to_string(),
+                                    serde_json::json!(v),
+                                );
+                            }
+                        }
 
                         // Burst gating
                         "consecutive_fire_cnt_max"
@@ -2783,6 +2799,14 @@ impl GenomeServiceImpl {
                             if let Some(v) = value.as_f64() {
                                 area.properties
                                     .insert("leak_variability".to_string(), serde_json::json!(v));
+                            }
+                        }
+                        "neuron_constant_leak" => {
+                            if let Some(v) = value.as_f64() {
+                                area.properties.insert(
+                                    "neuron_constant_leak".to_string(),
+                                    serde_json::json!(v),
+                                );
                             }
                         }
                         "refractory_period" | "neuron_refractory_period" => {
@@ -3111,6 +3135,14 @@ impl GenomeServiceImpl {
                         if let Some(v) = value.as_f64() {
                             area.add_property_mut(
                                 "leak_variability".to_string(),
+                                serde_json::json!(v),
+                            );
+                        }
+                    }
+                    "neuron_constant_leak" => {
+                        if let Some(v) = value.as_f64() {
+                            area.add_property_mut(
+                                "neuron_constant_leak".to_string(),
                                 serde_json::json!(v),
                             );
                         }
@@ -4836,6 +4868,7 @@ impl GenomeServiceImpl {
                     area.consecutive_fire_count() as u16,
                     area.snooze_period(),
                     area.mp_charge_accumulation(),
+                    area.constant_leak(),
                 ),
             )
         };
@@ -4929,6 +4962,7 @@ impl GenomeServiceImpl {
                                     area_data.5,  // threshold_increment_z
                                     area_data.6,  // default_threshold_limit
                                     area_data.7,  // default_leak_coefficient
+                                    area_data.13, // default_constant_leak
                                     0.0,          // default_resting_potential
                                     0,            // default_neuron_type
                                     area_data.9,  // default_refractory_period
@@ -4984,6 +5018,7 @@ impl GenomeServiceImpl {
                                 area_data.5,  // threshold_increment_z
                                 area_data.6,  // default_threshold_limit
                                 area_data.7,  // default_leak_coefficient
+                                area_data.13, // default_constant_leak
                                 0.0,          // default_resting_potential
                                 0,            // default_neuron_type
                                 area_data.9,  // default_refractory_period
@@ -5037,6 +5072,7 @@ impl GenomeServiceImpl {
                     area_data.5,
                     area_data.6,
                     area_data.7,
+                    area_data.13,
                     0.0,
                     0,
                     area_data.9,
@@ -5379,6 +5415,7 @@ impl GenomeServiceImpl {
                 refractory_period: area.refractory_period() as u32,
                 leak_coefficient: area.leak_coefficient() as f64,
                 leak_variability: area.leak_variability() as f64,
+                constant_leak: area.constant_leak() as f64,
                 mp_charge_accumulation: area.mp_charge_accumulation(),
                 neuron_excitability: area.neuron_excitability() as f64,
                 burst_engine_active: area.burst_engine_active(),
@@ -5600,6 +5637,7 @@ impl GenomeServiceImpl {
             refractory_period: area.refractory_period() as u32,
             leak_coefficient: area.leak_coefficient() as f64,
             leak_variability: area.leak_variability() as f64,
+            constant_leak: area.constant_leak() as f64,
             mp_charge_accumulation: area.mp_charge_accumulation(),
             neuron_excitability: area.neuron_excitability() as f64,
             burst_engine_active: area.burst_engine_active(),
@@ -5818,6 +5856,7 @@ impl GenomeServiceImpl {
             refractory_period: area.refractory_period() as u32,
             leak_coefficient: area.leak_coefficient() as f64,
             leak_variability: area.leak_variability() as f64,
+            constant_leak: area.constant_leak() as f64,
             mp_charge_accumulation: area.mp_charge_accumulation(),
             neuron_excitability: area.neuron_excitability() as f64,
             burst_engine_active: area.burst_engine_active(),
@@ -6652,6 +6691,74 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("{key} in range must be accepted: {e:?}"));
         }
+    }
+
+    #[tokio::test]
+    async fn update_cortical_area_validates_and_stores_constant_leak() {
+        use super::GenomeServiceImpl;
+        use crate::traits::GenomeService;
+        use feagi_brain_development::ConnectomeManager;
+        use feagi_npu_burst_engine::ParameterUpdateQueue;
+        use feagi_structures::genomic::cortical_area::{
+            CorticalArea, CorticalAreaDimensions, CorticalAreaType, CorticalID, CustomCorticalType,
+        };
+        use parking_lot::RwLock;
+        use std::collections::HashMap;
+        use std::sync::Arc;
+
+        let area_id = CorticalID::try_from_bytes(b"cclk0001").unwrap();
+        let area = CorticalArea::new(
+            area_id,
+            10,
+            "constant-leak-test".to_string(),
+            CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+            (0, 0, 0).into(),
+            CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+        )
+        .unwrap();
+        let connectome = Arc::new(RwLock::new(ConnectomeManager::new_for_testing()));
+        connectome.write().add_cortical_area(area).unwrap();
+        let queue = ParameterUpdateQueue::new();
+        let svc = GenomeServiceImpl::new_with_parameter_queue(connectome.clone(), queue.clone());
+
+        let err = svc
+            .update_cortical_area(
+                &area_id.as_base_64(),
+                HashMap::from([("neuron_constant_leak".to_string(), serde_json::json!(-0.01))]),
+            )
+            .await
+            .expect_err("a negative constant leak must be rejected");
+        assert!(
+            format!("{err:?}").contains("neuron_constant_leak"),
+            "{err:?}"
+        );
+        assert!(
+            queue.drain_all().is_empty(),
+            "a rejected update queues nothing"
+        );
+
+        // No upper bound: a value far above any fraction is a valid charge per burst.
+        svc.update_cortical_area(
+            &area_id.as_base_64(),
+            HashMap::from([("neuron_constant_leak".to_string(), serde_json::json!(40.0))]),
+        )
+        .await
+        .expect("a non-negative constant leak is accepted");
+        let queued = queue.drain_all();
+        assert!(
+            queued
+                .iter()
+                .any(|u| u.parameter_name == "neuron_constant_leak"),
+            "an in-place update is queued for the burst engine"
+        );
+        let stored = connectome
+            .read()
+            .get_cortical_area(&area_id)
+            .unwrap()
+            .properties
+            .get("neuron_constant_leak")
+            .cloned();
+        assert_eq!(stored, Some(serde_json::json!(40.0)));
     }
 
     #[tokio::test]
@@ -7688,6 +7795,7 @@ mod tests {
             refractory_period: None,
             leak_coefficient: None,
             leak_variability: None,
+            neuron_constant_leak: None,
             burst_engine_active: None,
             properties: Some(properties),
         }])

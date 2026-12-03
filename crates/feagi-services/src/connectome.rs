@@ -46,6 +46,9 @@ const LTM_EPISODE_MEMBERS_TAG: &str = "ltm_episode_members_v1";
 /// Metadata tag holding per-synapse modulation groups outside schema v1 bincode.
 const SYNAPSE_MODULATION_GROUPS_TAG: &str = "synapse_modulation_groups_v1";
 
+/// Metadata tag holding the non-zero per-neuron constant leaks outside schema v1 bincode.
+const NEURON_CONSTANT_LEAKS_TAG: &str = "neuron_constant_leaks_v1";
+
 /// Metadata tag holding the learning-freeze switches outside schema v1 bincode.
 const LEARNING_FREEZE_TAG: &str = "learning_freeze_v1";
 
@@ -74,6 +77,13 @@ struct ChangeRecordEntry {
 struct ModulationGroupRecord {
     index: u64,
     group: u16,
+}
+
+/// Sparse record of one neuron's non-zero constant leak.
+#[derive(Debug, Serialize, Deserialize)]
+struct ConstantLeakRecord {
+    index: u64,
+    leak: f32,
 }
 
 /// Connectome I/O errors
@@ -217,6 +227,7 @@ fn write_connectome_to_writer<W: Write>(
     persist_change_records_for_schema_v1(&mut export_snapshot)?;
     persist_episode_members_for_schema_v1(&mut export_snapshot)?;
     persist_modulation_groups_for_schema_v1(&mut export_snapshot)?;
+    persist_constant_leaks_for_schema_v1(&mut export_snapshot)?;
     persist_learning_freeze_for_schema_v1(&mut export_snapshot)?;
     let manifest = crate::brain_artifact::encoded_manifest(&export_snapshot)?;
     let manifest_bytes = manifest.as_bytes();
@@ -366,12 +377,12 @@ fn load_connectome_from_reader<R: Read>(reader: &mut R) -> Result<ConnectomeSnap
     };
 
     // Deserialize
-    let mut snapshot: ConnectomeSnapshot =
-        bincode::deserialize(&data).map_err(|e| ConnectomeError::Deserialization(e.to_string()))?;
+    let mut snapshot = decode_snapshot_body(&data)?;
     restore_class_channel_weights_for_schema_v1(&mut snapshot)?;
     restore_change_records_for_schema_v1(&mut snapshot)?;
     restore_episode_members_for_schema_v1(&mut snapshot)?;
     restore_modulation_groups_for_schema_v1(&mut snapshot)?;
+    restore_constant_leaks_for_schema_v1(&mut snapshot)?;
     restore_learning_freeze_for_schema_v1(&mut snapshot)?;
 
     if let Some(envelope_manifest) = envelope_manifest {
@@ -673,6 +684,207 @@ fn restore_modulation_groups_for_schema_v1(snapshot: &mut ConnectomeSnapshot) ->
         groups[index] = record.group;
     }
     snapshot.synapses.modulation_groups = groups;
+    Ok(())
+}
+
+/// Decode the bincode body: schema v1 first, then the interim layout once.
+///
+/// A build that briefly wrote `constant_leaks` positionally at the end of the neuron array
+/// produced bodies that schema v1 cannot read. They are accepted only when the interim layout
+/// consumes every byte and the snapshot validates; otherwise the schema v1 error is returned.
+fn decode_snapshot_body(data: &[u8]) -> Result<ConnectomeSnapshot> {
+    match bincode::deserialize::<ConnectomeSnapshot>(data) {
+        Ok(snapshot) => Ok(snapshot),
+        Err(v1_error) => match decode_interim_snapshot_body(data) {
+            Some(snapshot) => {
+                tracing::info!(
+                    "connectome body is not schema v1; decoded it with the interim layout \
+                     (constant_leaks stored in the neuron array); the next save writes schema v1"
+                );
+                Ok(snapshot)
+            }
+            None => Err(ConnectomeError::Deserialization(v1_error.to_string())),
+        },
+    }
+}
+
+fn decode_interim_snapshot_body(data: &[u8]) -> Option<ConnectomeSnapshot> {
+    let mut cursor = std::io::Cursor::new(data);
+    let interim: InterimSnapshotBody = bincode::deserialize_from(&mut cursor).ok()?;
+    if cursor.position() != data.len() as u64 {
+        return None;
+    }
+    let snapshot = interim.into_snapshot();
+    snapshot.validate().ok()?;
+    Some(snapshot)
+}
+
+/// Neuron array of the interim layout: the schema v1 fields followed by `constant_leaks`.
+/// Private and frozen; never used to write.
+#[derive(Deserialize)]
+struct InterimNeuronArray {
+    count: usize,
+    capacity: usize,
+    membrane_potentials: Vec<f32>,
+    thresholds: Vec<f32>,
+    leak_coefficients: Vec<f32>,
+    resting_potentials: Vec<f32>,
+    neuron_types: Vec<i32>,
+    refractory_periods: Vec<u16>,
+    refractory_countdowns: Vec<u16>,
+    excitabilities: Vec<f32>,
+    cortical_areas: Vec<u32>,
+    coordinates: Vec<u32>,
+    valid_mask: Vec<bool>,
+    threshold_limits: Vec<f32>,
+    consecutive_fire_counts: Vec<u16>,
+    consecutive_fire_limits: Vec<u16>,
+    snooze_periods: Vec<u16>,
+    mp_charge_accumulation: Vec<bool>,
+    constant_leaks: Vec<f32>,
+}
+
+/// Snapshot body of the interim layout (schema v1 with the interim neuron array).
+#[derive(Deserialize)]
+struct InterimSnapshotBody {
+    version: u32,
+    neurons: InterimNeuronArray,
+    synapses: feagi_npu_neural::types::connectome::SerializableSynapseArray,
+    cortical_area_names: ahash::AHashMap<u32, String>,
+    burst_count: u64,
+    power_amount: f32,
+    fire_ledger_window: usize,
+    metadata: feagi_npu_neural::types::connectome::ConnectomeMetadata,
+    persist_mode: feagi_npu_neural::types::connectome::ConnectomePersistMode,
+    genome_json: Option<String>,
+    memory_area_ids: Vec<String>,
+    plastic_mappings: Vec<(String, String)>,
+    brain_region_ids: Vec<String>,
+    long_term_memory_neurons:
+        Vec<feagi_npu_neural::types::connectome::SerializableLongTermMemoryNeuron>,
+    long_term_memory_replay_frames: Vec<(
+        u32,
+        Vec<feagi_npu_neural::types::connectome::SerializableMemoryReplayFrame>,
+    )>,
+    lite_synapses: Vec<feagi_npu_neural::types::connectome::SerializableSemanticSynapse>,
+}
+
+impl InterimSnapshotBody {
+    fn into_snapshot(self) -> ConnectomeSnapshot {
+        use feagi_npu_neural::types::connectome::SerializableNeuronArray;
+        let n = self.neurons;
+        ConnectomeSnapshot {
+            version: self.version,
+            neurons: SerializableNeuronArray {
+                count: n.count,
+                capacity: n.capacity,
+                membrane_potentials: n.membrane_potentials,
+                thresholds: n.thresholds,
+                leak_coefficients: n.leak_coefficients,
+                resting_potentials: n.resting_potentials,
+                neuron_types: n.neuron_types,
+                refractory_periods: n.refractory_periods,
+                refractory_countdowns: n.refractory_countdowns,
+                excitabilities: n.excitabilities,
+                cortical_areas: n.cortical_areas,
+                coordinates: n.coordinates,
+                valid_mask: n.valid_mask,
+                threshold_limits: n.threshold_limits,
+                consecutive_fire_counts: n.consecutive_fire_counts,
+                consecutive_fire_limits: n.consecutive_fire_limits,
+                snooze_periods: n.snooze_periods,
+                mp_charge_accumulation: n.mp_charge_accumulation,
+                constant_leaks: n.constant_leaks,
+            },
+            synapses: self.synapses,
+            cortical_area_names: self.cortical_area_names,
+            burst_count: self.burst_count,
+            power_amount: self.power_amount,
+            fire_ledger_window: self.fire_ledger_window,
+            metadata: self.metadata,
+            persist_mode: self.persist_mode,
+            genome_json: self.genome_json,
+            memory_area_ids: self.memory_area_ids,
+            plastic_mappings: self.plastic_mappings,
+            brain_region_ids: self.brain_region_ids,
+            long_term_memory_neurons: self.long_term_memory_neurons,
+            long_term_memory_replay_frames: self.long_term_memory_replay_frames,
+            lite_synapses: self.lite_synapses,
+            learning_frozen_memory_areas: Vec::new(),
+            learning_frozen_mappings: Vec::new(),
+        }
+    }
+}
+
+/// Keep the per-neuron constant leaks out of the positional schema v1 neuron record.
+///
+/// Only non-zero leaks are stored, as sparse `(index, leak)` records. The tag is omitted when
+/// every leak is zero.
+fn persist_constant_leaks_for_schema_v1(snapshot: &mut ConnectomeSnapshot) -> Result<()> {
+    let mut records = Vec::new();
+    for (index, leak) in snapshot.neurons.constant_leaks.iter().enumerate() {
+        if *leak == 0.0 {
+            continue;
+        }
+        if !leak.is_finite() {
+            return Err(ConnectomeError::Serialization(format!(
+                "constant leak of neuron {index} is not finite"
+            )));
+        }
+        records.push(ConstantLeakRecord {
+            index: index as u64,
+            leak: *leak,
+        });
+    }
+    if records.is_empty() {
+        snapshot.metadata.tags.remove(NEURON_CONSTANT_LEAKS_TAG);
+        return Ok(());
+    }
+    let encoded = serde_json::to_string(&records).map_err(|error| {
+        ConnectomeError::Serialization(format!("failed to encode neuron constant leaks: {error}"))
+    })?;
+    snapshot
+        .metadata
+        .tags
+        .insert(NEURON_CONSTANT_LEAKS_TAG.to_string(), encoded);
+    Ok(())
+}
+
+fn restore_constant_leaks_for_schema_v1(snapshot: &mut ConnectomeSnapshot) -> Result<()> {
+    let Some(encoded) = snapshot.metadata.tags.get(NEURON_CONSTANT_LEAKS_TAG) else {
+        return Ok(());
+    };
+    let records: Vec<ConstantLeakRecord> = serde_json::from_str(encoded).map_err(|error| {
+        ConnectomeError::BrainArtifact(format!("neuron constant leaks tag is invalid: {error}"))
+    })?;
+    let count = snapshot.neurons.count;
+    let mut leaks = vec![0.0f32; count];
+    let mut seen = HashSet::new();
+    for record in records {
+        let index = usize::try_from(record.index).map_err(|_| {
+            ConnectomeError::BrainArtifact(format!(
+                "neuron constant leak index {} does not fit this platform",
+                record.index
+            ))
+        })?;
+        if index >= count {
+            return Err(ConnectomeError::BrainArtifact(format!(
+                "neuron constant leak index {index} is outside neuron count {count}"
+            )));
+        }
+        if !seen.insert(index) {
+            return Err(ConnectomeError::BrainArtifact(format!(
+                "duplicate neuron constant leak at index {index}"
+            )));
+        }
+        if !record.leak.is_finite() {
+            return Err(ConnectomeError::BrainArtifact(format!(
+                "neuron constant leak at index {index} is not finite"
+            )));
+        }
+        leaks[index] = record.leak;
+    }
+    snapshot.neurons.constant_leaks = leaks;
     Ok(())
 }
 
@@ -1430,6 +1642,266 @@ mod tests {
             assert!(reloaded.learning_frozen_memory_areas.is_empty());
             assert!(reloaded.learning_frozen_mappings.is_empty());
             assert!(!reloaded.metadata.tags.contains_key(LEARNING_FREEZE_TAG));
+        }
+    }
+    // ---- Frozen schema v1 / interim layouts (test-local copies; never the live structs) ----
+
+    #[derive(Serialize)]
+    struct FrozenNeuronsV1 {
+        count: usize,
+        capacity: usize,
+        membrane_potentials: Vec<f32>,
+        thresholds: Vec<f32>,
+        leak_coefficients: Vec<f32>,
+        resting_potentials: Vec<f32>,
+        neuron_types: Vec<i32>,
+        refractory_periods: Vec<u16>,
+        refractory_countdowns: Vec<u16>,
+        excitabilities: Vec<f32>,
+        cortical_areas: Vec<u32>,
+        coordinates: Vec<u32>,
+        valid_mask: Vec<bool>,
+        threshold_limits: Vec<f32>,
+        consecutive_fire_counts: Vec<u16>,
+        consecutive_fire_limits: Vec<u16>,
+        snooze_periods: Vec<u16>,
+        mp_charge_accumulation: Vec<bool>,
+    }
+
+    /// The interim layout: the v1 neuron array with `constant_leaks` appended.
+    #[derive(Serialize)]
+    struct FrozenNeuronsInterim {
+        base: FrozenNeuronsV1,
+        constant_leaks: Vec<f32>,
+    }
+
+    #[derive(Serialize)]
+    struct FrozenSynapsesV1 {
+        count: usize,
+        capacity: usize,
+        source_neurons: Vec<u32>,
+        target_neurons: Vec<u32>,
+        weights: Vec<f32>,
+        postsynaptic_potentials: Vec<f32>,
+        types: Vec<u8>,
+        delay_bursts: Vec<u8>,
+        valid_mask: Vec<bool>,
+        source_index: ahash::AHashMap<u32, Vec<usize>>,
+        edge_flags: Vec<u8>,
+        eligibility_traces: Vec<f32>,
+    }
+
+    #[derive(Serialize)]
+    struct FrozenBody<N> {
+        version: u32,
+        neurons: N,
+        synapses: FrozenSynapsesV1,
+        cortical_area_names: ahash::AHashMap<u32, String>,
+        burst_count: u64,
+        power_amount: f32,
+        fire_ledger_window: usize,
+        metadata: ConnectomeMetadata,
+        persist_mode: feagi_npu_neural::types::connectome::ConnectomePersistMode,
+        genome_json: Option<String>,
+        memory_area_ids: Vec<String>,
+        plastic_mappings: Vec<(String, String)>,
+        brain_region_ids: Vec<String>,
+        long_term_memory_neurons: Vec<SerializableLongTermMemoryNeuron>,
+        long_term_memory_replay_frames: Vec<(u32, Vec<SerializableMemoryReplayFrame>)>,
+        lite_synapses: Vec<SerializableSemanticSynapse>,
+    }
+
+    fn frozen_neurons() -> FrozenNeuronsV1 {
+        FrozenNeuronsV1 {
+            count: 3,
+            capacity: 4,
+            membrane_potentials: vec![0.1, 0.2, 0.3],
+            thresholds: vec![1.0; 3],
+            leak_coefficients: vec![0.5; 3],
+            resting_potentials: vec![0.0; 3],
+            neuron_types: vec![0; 3],
+            refractory_periods: vec![0; 3],
+            refractory_countdowns: vec![0; 3],
+            excitabilities: vec![1.0; 3],
+            cortical_areas: vec![1, 1, 2],
+            coordinates: vec![0, 0, 0, 1, 0, 0, 0, 1, 0],
+            valid_mask: vec![true; 3],
+            threshold_limits: vec![0.0; 3],
+            consecutive_fire_counts: vec![0; 3],
+            consecutive_fire_limits: vec![0; 3],
+            snooze_periods: vec![0; 3],
+            mp_charge_accumulation: vec![false; 3],
+        }
+    }
+
+    fn frozen_body<N>(neurons: N) -> FrozenBody<N> {
+        let mut source_index = ahash::AHashMap::new();
+        source_index.insert(0u32, vec![0usize]);
+        FrozenBody {
+            version: 1,
+            neurons,
+            synapses: FrozenSynapsesV1 {
+                count: 1,
+                capacity: 2,
+                source_neurons: vec![0],
+                target_neurons: vec![1],
+                weights: vec![0.5],
+                postsynaptic_potentials: vec![0.0],
+                types: vec![0],
+                delay_bursts: vec![1],
+                valid_mask: vec![true],
+                source_index,
+                edge_flags: vec![0],
+                eligibility_traces: vec![0.0],
+            },
+            cortical_area_names: ahash::AHashMap::new(),
+            burst_count: 7,
+            power_amount: 1.0,
+            fire_ledger_window: 20,
+            metadata: ConnectomeMetadata::default(),
+            persist_mode: feagi_npu_neural::types::connectome::ConnectomePersistMode::Full,
+            genome_json: None,
+            memory_area_ids: Vec::new(),
+            plastic_mappings: Vec::new(),
+            brain_region_ids: Vec::new(),
+            long_term_memory_neurons: Vec::new(),
+            long_term_memory_replay_frames: Vec::new(),
+            lite_synapses: Vec::new(),
+        }
+    }
+
+    /// Container v2 (no manifest, uncompressed) around a raw bincode body.
+    fn container_v2(body: &[u8]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(MAGIC);
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        bytes.push(0);
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.extend_from_slice(&calculate_checksum(body).to_le_bytes());
+        bytes.extend_from_slice(body);
+        bytes
+    }
+
+    fn interim_body_bytes(leaks: Vec<f32>) -> Vec<u8> {
+        bincode::serialize(&frozen_body(FrozenNeuronsInterim {
+            base: frozen_neurons(),
+            constant_leaks: leaks,
+        }))
+        .unwrap()
+    }
+
+    /// (a) Bytes of the frozen schema v1 layout decode with the live code.
+    #[test]
+    fn frozen_schema_v1_bytes_decode_with_live_code() {
+        let body = bincode::serialize(&frozen_body(frozen_neurons())).unwrap();
+        let loaded = load_connectome_from_bytes(&container_v2(&body)).unwrap();
+        assert_eq!(loaded.neurons.count, 3);
+        assert_eq!(loaded.neurons.cortical_areas, vec![1, 1, 2]);
+        assert_eq!(loaded.synapses.count, 1);
+        assert_eq!(loaded.burst_count, 7);
+        assert!(loaded.neurons.constant_leaks.is_empty());
+        assert!(loaded.validate().is_ok());
+    }
+
+    /// (b) Non-zero constant leaks survive through the metadata tag and the body stays v1.
+    #[test]
+    fn constant_leaks_round_trip_through_the_tag_and_keep_the_v1_body() {
+        let mut snapshot =
+            neutral_snapshot(feagi_npu_neural::types::connectome::ConnectomePersistMode::Full);
+        snapshot.neurons.count = 3;
+        snapshot.neurons.capacity = 3;
+        snapshot.neurons.constant_leaks = vec![0.0, 1.25, 0.0];
+        let bytes = save_connectome_to_bytes(&snapshot).unwrap();
+        let loaded = load_connectome_from_bytes(&bytes).unwrap();
+        assert_eq!(loaded.neurons.constant_leaks, vec![0.0, 1.25, 0.0]);
+        assert!(loaded.metadata.tags.contains_key(NEURON_CONSTANT_LEAKS_TAG));
+        // The serialized body is identical with or without the leaks (they are not in it).
+        let mut without = snapshot.clone();
+        without.neurons.constant_leaks.clear();
+        assert!(
+            bincode::serialize(&without.neurons).unwrap()
+                == bincode::serialize(&snapshot.neurons).unwrap()
+        );
+    }
+
+    /// (c) All-zero leaks write no tag.
+    #[test]
+    fn all_zero_constant_leaks_write_no_tag() {
+        let mut snapshot =
+            neutral_snapshot(feagi_npu_neural::types::connectome::ConnectomePersistMode::Full);
+        snapshot.neurons.count = 3;
+        snapshot.neurons.capacity = 3;
+        snapshot.neurons.constant_leaks = vec![0.0; 3];
+        let loaded =
+            load_connectome_from_bytes(&save_connectome_to_bytes(&snapshot).unwrap()).unwrap();
+        assert!(!loaded.metadata.tags.contains_key(NEURON_CONSTANT_LEAKS_TAG));
+        assert!(loaded.neurons.constant_leaks.is_empty());
+    }
+
+    /// (d) A body in the interim layout decodes; the next save is v1 plus the tag.
+    #[test]
+    fn interim_layout_bytes_decode_and_resave_as_v1_plus_tag() {
+        let body = interim_body_bytes(vec![0.0, 2.5, 0.75]);
+        let loaded = load_connectome_from_bytes(&container_v2(&body)).unwrap();
+        assert_eq!(loaded.neurons.constant_leaks, vec![0.0, 2.5, 0.75]);
+        assert_eq!(loaded.neurons.count, 3);
+        assert_eq!(loaded.burst_count, 7);
+        let resaved = save_connectome_to_bytes(&loaded).unwrap();
+        let again = load_connectome_from_bytes(&resaved).unwrap();
+        assert_eq!(again.neurons.constant_leaks, vec![0.0, 2.5, 0.75]);
+        assert!(again.metadata.tags.contains_key(NEURON_CONSTANT_LEAKS_TAG));
+    }
+
+    /// (e) Corrupt or truncated bodies are rejected with the v1 error, never misread.
+    #[test]
+    fn corrupt_or_truncated_bodies_are_rejected_by_both_paths() {
+        let v1 = bincode::serialize(&frozen_body(frozen_neurons())).unwrap();
+        let interim = interim_body_bytes(vec![0.0, 2.5, 0.75]);
+
+        // A valid v1 body is not misread as the interim layout.
+        assert!(decode_interim_snapshot_body(&v1).is_none());
+
+        for body in [&v1, &interim] {
+            let truncated = &body[..body.len() - 9];
+            let err = load_connectome_from_bytes(&container_v2(truncated)).unwrap_err();
+            assert!(matches!(err, ConnectomeError::Deserialization(_)), "{err}");
+            // Trailing data after a complete interim body is not accepted by the fallback.
+        }
+        let mut trailing = interim.clone();
+        trailing.extend_from_slice(&[1, 2, 3]);
+        assert!(decode_interim_snapshot_body(&trailing).is_none());
+        assert!(load_connectome_from_bytes(&container_v2(&trailing)).is_err());
+
+        // A corrupted length prefix in the first neuron vector is rejected.
+        let mut corrupt = interim.clone();
+        corrupt[4 + 8 + 8 + 7] ^= 0xFF; // top byte of a vector length prefix
+        assert!(load_connectome_from_bytes(&container_v2(&corrupt)).is_err());
+    }
+
+    /// Read-only acceptance helper: decodes and validates the files named in
+    /// `FEAGI_CONNECTOME_CHECK_PATHS` (colon separated). Does nothing when it is unset.
+    #[test]
+    fn connectomes_named_in_environment_decode_and_validate() {
+        let Ok(paths) = std::env::var("FEAGI_CONNECTOME_CHECK_PATHS") else {
+            return;
+        };
+        for path in paths.split(':').filter(|p| !p.is_empty()) {
+            let snapshot = load_connectome(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+            snapshot
+                .validate()
+                .unwrap_or_else(|e| panic!("{path}: {e}"));
+            let nonzero = snapshot
+                .neurons
+                .constant_leaks
+                .iter()
+                .filter(|v| **v != 0.0)
+                .count();
+            println!(
+                "CHECK {path}: neurons={} synapses={} leaks_len={} leaks_nonzero={nonzero}",
+                snapshot.neurons.count,
+                snapshot.synapses.count,
+                snapshot.neurons.constant_leaks.len()
+            );
         }
     }
 }

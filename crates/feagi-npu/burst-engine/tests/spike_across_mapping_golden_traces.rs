@@ -186,6 +186,7 @@ fn run_trace(name: &str, s: Settings) -> Trace {
                 0.0,
                 s.target_leak,
                 0.0,
+                0.0,
                 input,
                 burst - last_update,
             );

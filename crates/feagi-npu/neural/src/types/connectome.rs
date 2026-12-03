@@ -201,25 +201,43 @@ pub struct SerializableNeuronArray {
     /// Valid mask (bool)
     pub valid_mask: Vec<bool>,
 
-    /// Firing threshold limits (f32). Omitted in older snapshots.
+    /// Firing threshold limits (f32).
+    ///
+    /// Schema v1 bincode is positional, so `serde(default)` does not make this field optional: a body that lacks it fails to decode.
     #[serde(default)]
     pub threshold_limits: Vec<f32>,
 
-    /// Consecutive fire counts (u16). Omitted in older snapshots.
+    /// Consecutive fire counts (u16).
+    ///
+    /// Schema v1 bincode is positional, so `serde(default)` does not make this field optional: a body that lacks it fails to decode.
     #[serde(default)]
     pub consecutive_fire_counts: Vec<u16>,
 
-    /// Consecutive fire limits (u16). Omitted in older snapshots.
+    /// Consecutive fire limits (u16).
+    ///
+    /// Schema v1 bincode is positional, so `serde(default)` does not make this field optional: a body that lacks it fails to decode.
     #[serde(default)]
     pub consecutive_fire_limits: Vec<u16>,
 
-    /// Snooze periods (u16). Omitted in older snapshots.
+    /// Snooze periods (u16).
+    ///
+    /// Schema v1 bincode is positional, so `serde(default)` does not make this field optional: a body that lacks it fails to decode.
     #[serde(default)]
     pub snooze_periods: Vec<u16>,
 
-    /// Membrane-potential charge accumulation flags. Omitted in older snapshots.
+    /// Membrane-potential charge accumulation flags.
+    ///
+    /// Schema v1 bincode is positional, so `serde(default)` does not make this field optional: a body that lacks it fails to decode.
     #[serde(default)]
     pub mp_charge_accumulation: Vec<bool>,
+
+    /// Constant leak per burst (f32).
+    ///
+    /// Schema v1 bincode is positional and immutable. This field is omitted from that
+    /// layout. Connectome I/O stores the non-zero leaks as sparse records in metadata tag
+    /// `neuron_constant_leaks_v1`; an empty vector means every leak is zero.
+    #[serde(skip)]
+    pub constant_leaks: Vec<f32>,
 }
 
 #[cfg(feature = "std")]
@@ -245,6 +263,7 @@ impl SerializableNeuronArray {
             consecutive_fire_limits: std::vec::from_elem(0, capacity),
             snooze_periods: std::vec::from_elem(0, capacity),
             mp_charge_accumulation: std::vec::from_elem(false, capacity),
+            constant_leaks: std::vec::from_elem(0.0, capacity),
         }
     }
 }
@@ -624,6 +643,11 @@ impl ConnectomeSnapshot {
             self.neurons.mp_charge_accumulation.len(),
             n,
         )?;
+        require_optional_len(
+            "neurons.constant_leaks",
+            self.neurons.constant_leaks.len(),
+            n,
+        )?;
 
         let s = self.synapses.count;
         if self.synapses.capacity < s {
@@ -867,6 +891,9 @@ impl ConnectomeSnapshot {
             }
             if old < self.neurons.mp_charge_accumulation.len() {
                 neurons.mp_charge_accumulation[new_i] = self.neurons.mp_charge_accumulation[old];
+            }
+            if old < self.neurons.constant_leaks.len() {
+                neurons.constant_leaks[new_i] = self.neurons.constant_leaks[old];
             }
         }
 
@@ -1217,6 +1244,9 @@ fn copy_neuron_range(
         if s < src.mp_charge_accumulation.len() {
             dst.mp_charge_accumulation[d] = src.mp_charge_accumulation[s];
         }
+        if s < src.constant_leaks.len() {
+            dst.constant_leaks[d] = src.constant_leaks[s];
+        }
     }
 }
 
@@ -1284,6 +1314,7 @@ mod tests {
         neurons.consecutive_fire_limits = vec![0, 0, 0];
         neurons.snooze_periods = vec![0, 0, 0];
         neurons.mp_charge_accumulation = vec![false, false, false];
+        neurons.constant_leaks = vec![0.0, 0.0, 0.0];
 
         let mut synapses = SerializableSynapseArray::new(2);
         synapses.count = 2;

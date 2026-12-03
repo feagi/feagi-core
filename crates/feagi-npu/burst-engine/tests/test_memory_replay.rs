@@ -41,6 +41,7 @@ fn add_neuron_at_with_threshold(
         f32::MAX,
         0.1,
         0.0,
+        0.0,
         0,
         5,
         1.0,

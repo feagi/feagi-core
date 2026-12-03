@@ -33,11 +33,14 @@ pub enum NeuronStateField {
     /// 1.0 when the homeostat is adjusting this neuron's leak now (0.0 while arming or for an
     /// inactive per-neuron neuron). Absent for unregistered areas.
     HomeostatRegulated,
+    /// The homeostat's leak current `h` (charge per burst) in use now, from neuron storage. 0 for
+    /// every neuron unless the area runs the homeostat with `leak_target: "current"`.
+    HomeostaticLeakCurrent,
 }
 
 impl NeuronStateField {
     /// Every field, in the order reported to clients.
-    pub const ALL: [NeuronStateField; 16] = [
+    pub const ALL: [NeuronStateField; 17] = [
         NeuronStateField::MembranePotential,
         NeuronStateField::Threshold,
         NeuronStateField::ThresholdLimit,
@@ -54,6 +57,7 @@ impl NeuronStateField {
         NeuronStateField::RateEma,
         NeuronStateField::RateTarget,
         NeuronStateField::HomeostatRegulated,
+        NeuronStateField::HomeostaticLeakCurrent,
     ];
 
     /// Plain wire name.
@@ -75,6 +79,7 @@ impl NeuronStateField {
             Self::RateEma => "rate_ema",
             Self::RateTarget => "rate_target",
             Self::HomeostatRegulated => "homeostat_regulated",
+            Self::HomeostaticLeakCurrent => "homeostatic_leak_current",
         }
     }
 

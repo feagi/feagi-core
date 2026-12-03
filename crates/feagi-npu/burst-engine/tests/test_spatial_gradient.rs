@@ -53,6 +53,7 @@ fn test_firing_threshold_spatial_gradient_3d() {
             increment_z,
             f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
             0.0,      // leak_coefficient
+            0.0,      // constant leak
             0.0,      // resting_potential
             0,        // neuron_type
             0,        // refractory_period
@@ -133,6 +134,7 @@ fn test_firing_threshold_no_gradient() {
             f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
             0.0,
             0.0,
+            0.0,
             0,
             0,
             1.0,
@@ -178,6 +180,7 @@ fn test_firing_threshold_single_axis_gradient() {
             0.0,
             0.0,      // Y and Z increments = 0
             f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
+            0.0,
             0.0,
             0.0,
             0,
@@ -227,6 +230,7 @@ fn test_firing_threshold_multiple_neurons_per_voxel() {
             0.0,
             0.0,
             f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
+            0.0,
             0.0,
             0.0,
             0,
@@ -279,6 +283,7 @@ fn test_firing_threshold_negative_gradient() {
             f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
             0.0,
             0.0,
+            0.0,
             0,
             0,
             1.0,
@@ -327,6 +332,7 @@ fn create_line_area(
         0.0,
         0.0,
         f32::MAX,
+        0.0,
         0.0,
         0.0,
         0,
