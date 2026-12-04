@@ -7,6 +7,15 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use serde::{Deserialize, Serialize};
 
 
+
+
+
+
+
+
+
+
+
 /// Edit Request for loading a genome, replacing whatever was currently loaded
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(bound = "")]

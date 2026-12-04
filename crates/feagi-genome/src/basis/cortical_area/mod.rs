@@ -25,8 +25,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError, FauxCorticalIdentifier};
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
-use crate::basis::cortical_area::spawning::{CorticalTypeAreaSpawningParameters};
-//region Cortical Type
+
+
 
 /// A cortical type is a higher level description of a cortical area. It has a set layout, but
 /// could be a variety of neuron layouts (of that given layout). This is first extended by another
@@ -45,6 +45,9 @@ pub trait CorticalType: Sized + Copy + Into<NMKind> {
 
     /// What regions is this cortical type allowed within the genome?
     const ALLOWED_REGIONS: CorticalAllowedRegions;
+    
+    /// If this given cortical type can be added by Augmenting Genome Interface Requests
+    const ALLOWED_TO_BE_ADDED_BY_AUGMENT: bool;
 
     /// The default generator for this given cortical type, enumed for the neuron model and quant
     type NeuronModelNeurogenesisGenerator<FIQ: FeagiIndexQuantization>: Into<NMModeled<NMNeurogenesisGenerator<FIQ>>>;
@@ -92,6 +95,16 @@ pub trait CorticalType: Sized + Copy + Into<NMKind> {
     //endregion
 }
 
+/// Spawning logic for cortical areas via Augments
+#[cfg(feature = "alloc")]
+pub mod augment {
+    
+    
+    
+    
+}
+
+
 
 /// Logic for spawning Cortical areas by their Cortical Type
 #[cfg(feature = "alloc")]
@@ -100,17 +113,9 @@ pub mod spawning {
     use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError, FauxCorticalIdentifier};
     use crate::basis::cortical_area::CorticalType;
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-    use serde::de::DeserializeOwned;
     use serde::{Deserialize, Serialize};
     use std::fmt::Debug;
-    use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
-
-    pub trait CorticalTypeAreaSpawningParameters<FIQ, CT>
-    where
-        FIQ: FeagiIndexQuantization,
-        CT: CorticalType,
-    {    }
-
+    
     /// Cortical typed spawning parameters at the request stage. Contains the neurogenesis, and
     /// the previously used cortical identifier inner (which also encodes the parameters). This
     /// allows us to relate this ID (as a faux) to mappings in a request, and also allow
@@ -208,9 +213,6 @@ pub mod spawning {
             CT::wrap_cortical_identifier_inner(self.verified_cortical_identifier_inner)
         }
     }
-
-
-
     
 }
 
@@ -267,8 +269,6 @@ pub(crate) enum CorticalTypedSpawningValidated<FIQ: FeagiIndexQuantization> {
     Processing(CTProcessingSubtypedSpawningValidated<FIQ>)
 }
 
-
-//endregion
 
 //endregion
 

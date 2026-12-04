@@ -1,0 +1,111 @@
+use std::collections::HashMap;
+use crate::basis::brain_region::BrainRegionID;
+use crate::basis::cortical_area::{CorticalTypedGenerator, CorticalTypedStorageOrGenerator};
+use crate::genome::genome_object::{GenomeObjectMetadata, GenomeObjectPositioning};
+use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use serde::{Deserialize, Serialize};
+use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::genome::editing::genome_interface_request::{GenomeInterfaceRequest, GenomeInterfaceRequestError, GenomeInterfaceRequestImpact, GenomeInterfaceResponse};
+use crate::genome::genomes::cortical_area::{CorticalAreaContainer, GenomeCorticalAreaContextDesigner};
+use crate::genome::genomes::designer::GenomeDesigner;
+use crate::genome::genomes::Genome;
+
+/// Request adding  cortical areas via augment (supported by interconnect cortical areas)
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound = "")]
+pub struct GenomeInterfaceRequestAugmentCorticalAreas<FIQ: FeagiIndexQuantization> {
+    areas_to_add: Vec<GenomeInterfaceRequestAugmentCorticalArea<FIQ>>,
+}
+
+impl<FIQ: FeagiIndexQuantization> GenomeInterfaceRequestAugmentCorticalAreas<FIQ> {
+    pub fn new(areas_to_add: Vec<GenomeInterfaceRequestAugmentCorticalArea<FIQ>>) -> Self {
+        Self { areas_to_add }
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> Default for GenomeInterfaceRequestAugmentCorticalAreas<FIQ> {
+    fn default() -> Self {
+        Self { areas_to_add: vec![] }
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> GenomeInterfaceRequest<FIQ> for GenomeInterfaceRequestAugmentCorticalAreas<FIQ> {
+    const IMPACT: GenomeInterfaceRequestImpact = GenomeInterfaceRequestImpact::ConnectomeReallocating;
+    type ValidationError = GenomeEditRequestAugmentCorticalAreasValidationError;
+    type Response = GenomeInterfaceResponseAugmentCorticalAreas;
+
+
+    fn validate(&self, genome: &impl Genome<FIQ>) -> Result<(), Self::ValidationError> {
+        for area in &self.areas_to_add {
+            if !genome.contains_brain_region_id(&area.parent_region_id) {
+                return Err(GenomeEditRequestAugmentCorticalAreasValidationError::NonexistentParentRegion)
+            }
+        };
+
+        // TODO Check spawn location!
+
+        Ok(())
+    }
+
+    fn interface_with_designer_genome(self, genome: &mut GenomeDesigner<FIQ>) -> Result<Self::Response, GenomeInterfaceRequestError<Self::ValidationError>> {
+        self.validate(genome)?;
+
+        let adding_genome_areas: HashMap<CorticalIdentifier, CorticalAreaContainer<FIQ, GenomeCorticalAreaContextDesigner<FIQ>, CorticalTypedGenerator<FIQ>>> = HashMap::new();
+        let mut connectome_commands = vec![]; // batch requests for better allocation performance
+
+        // Build commands for connectome, prepare data to merge with genome
+        for area in self.areas_to_add {
+
+        };
+
+        // Execute connectome commands and await
+
+        // add to genome
+
+
+    }
+
+}
+
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound = "")]
+pub struct GenomeInterfaceResponseAugmentCorticalAreas {
+    areas_added: Vec<CorticalIdentifier> // In the same order
+}
+
+impl<FIQ: FeagiIndexQuantization> GenomeInterfaceResponse<FIQ> for GenomeInterfaceResponseAugmentCorticalAreas {
+
+}
+
+/// Parameters to add a single cortical area
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound = "")]
+pub struct GenomeInterfaceRequestAugmentCorticalArea<FIQ: FeagiIndexQuantization> {
+    parent_region_id: BrainRegionID, // TODO move to InnerBrainRegionID when we settled Foundation CTs!
+    metadata: GenomeObjectMetadata,
+    positioning: GenomeObjectPositioning,
+    neurogenesis: CorticalTypedStorageOrGenerator<FIQ>,
+}
+
+impl<FIQ: FeagiIndexQuantization> GenomeInterfaceRequestAugmentCorticalArea<FIQ> {
+    pub fn new(
+        parent_region_id: BrainRegionID,
+        metadata: GenomeObjectMetadata,
+        positioning: GenomeObjectPositioning,
+        neurogenesis: CorticalTypedStorageOrGenerator<FIQ>,
+    ) -> Self {
+        Self {
+            parent_region_id,
+            metadata,
+            positioning,
+            neurogenesis,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum GenomeEditRequestAugmentCorticalAreasValidationError {
+    #[error("The given parent region does not exist!")]
+    NonexistentParentRegion
+}

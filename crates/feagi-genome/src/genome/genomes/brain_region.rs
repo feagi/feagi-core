@@ -1,4 +1,4 @@
-use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
+use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID, InnerBrainRegionID, RootBrainRegionID};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::genome::genome_object::{GenomeObjectMetadata, GenomeObjectPositioning};
 use std::collections::{HashMap, HashSet};
@@ -10,28 +10,14 @@ use std::collections::{HashMap, HashSet};
 /// Defines the additional data stored (or not) depending on the type of genome
 pub trait BrainRegionGenomeContext: Default {
     /// Adds a given region as a child under this region
-    fn add_region_as_child(&mut self, id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError>;
+    fn add_region_as_child(&mut self, id: InnerBrainRegionID) -> Result<(), BrainRegionGenomeContextError>;
 
-    fn remove_region_as_child(&mut self, id: &BrainRegionID) -> Result<(), BrainRegionGenomeContextError>;
+    fn remove_region_as_child(&mut self, id: &InnerBrainRegionID) -> Result<(), BrainRegionGenomeContextError>;
 
     /// Adds a given cortical area as a child under this region
     fn add_area_as_child(&mut self, id: CorticalIdentifier) -> Result<(), BrainRegionGenomeContextError>;
 
     fn remove_area_as_child(&mut self, id: &CorticalIdentifier) -> Result<(), BrainRegionGenomeContextError>;
-}
-
-/// Some error when modifying specific context data for a brain region. Any error here
-/// points to data corruption
-#[derive(Debug, thiserror::Error)]
-pub enum BrainRegionGenomeContextError {
-    #[error("Cannot Add Duplicate Brain Region ID as a child again!")]
-    CannotAddDuplicateChildBrainRegionID,
-    #[error("Cannot remove non-child Brain Region ID!")]
-    CannotRemoveNonChildBrainRegionID,
-    #[error("Cannot Add Duplicate Cortical Area ID as a child again!")]
-    CannotAddDuplicateChildCorticalArea,
-    #[error("Cannot remove non-child Cortical Area ID!")]
-    CannotRemoveNonChildCorticalArea,
 }
 
 //region Storage
@@ -41,11 +27,11 @@ pub enum BrainRegionGenomeContextError {
 pub struct BrainRegionContextStorage;
 
 impl BrainRegionGenomeContext for BrainRegionContextStorage {
-    fn add_region_as_child(&mut self, _id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
+    fn add_region_as_child(&mut self, _id: InnerBrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
         Ok(())
     }
 
-    fn remove_region_as_child(&mut self, _id: &BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
+    fn remove_region_as_child(&mut self, _id: &InnerBrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
         Ok(())
     }
 
@@ -63,12 +49,12 @@ impl BrainRegionGenomeContext for BrainRegionContextStorage {
 /// In the case of runtime, we will use memory to offer rapid lookups
 #[derive(Default)]
 pub struct BrainRegionContextDesigner {
-    pub contained_brain_regions: HashSet<BrainRegionID>,
+    pub contained_brain_regions: HashSet<InnerBrainRegionID>,
     pub contained_cortical_areas: HashSet<CorticalIdentifier>,
 }
 
 impl BrainRegionGenomeContext for BrainRegionContextDesigner {
-    fn add_region_as_child(&mut self, id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
+    fn add_region_as_child(&mut self, id: InnerBrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
         if self.contained_brain_regions.insert(id) {
             Ok(())
         } else {
@@ -76,7 +62,7 @@ impl BrainRegionGenomeContext for BrainRegionContextDesigner {
         }
     }
 
-    fn remove_region_as_child(&mut self, id: &BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
+    fn remove_region_as_child(&mut self, id: &InnerBrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
         if self.contained_brain_regions.remove(&id) {
             Ok(())
         } else {
@@ -101,6 +87,20 @@ impl BrainRegionGenomeContext for BrainRegionContextDesigner {
     }
 }
 
+/// Some error when modifying specific context data for a brain region. Any error here
+/// points to data corruption
+#[derive(Debug, thiserror::Error)]
+pub enum BrainRegionGenomeContextError {
+    #[error("Cannot Add Duplicate Brain Region ID as a child again!")]
+    CannotAddDuplicateChildBrainRegionID,
+    #[error("Cannot remove non-child Brain Region ID!")]
+    CannotRemoveNonChildBrainRegionID,
+    #[error("Cannot Add Duplicate Cortical Area ID as a child again!")]
+    CannotAddDuplicateChildCorticalArea,
+    #[error("Cannot remove non-child Cortical Area ID!")]
+    CannotRemoveNonChildCorticalArea,
+}
+
 //endregion
 
 //region Hierarchy Context
@@ -111,7 +111,7 @@ pub trait BrainRegionHierarchyContext: Clone {
 
 #[derive(Clone)]
 pub struct BrainRegionHierarchyContextRoot {
-    pub root_id: BrainRegionID,
+    pub root_id: RootBrainRegionID,
 }
 
 impl BrainRegionHierarchyContext for BrainRegionHierarchyContextRoot {
@@ -182,7 +182,7 @@ impl<CachingContext: BrainRegionGenomeContext, HierarchyContext: BrainRegionHier
 }
 
 impl<CachingContext: BrainRegionGenomeContext> BrainRegionContainer<CachingContext, BrainRegionHierarchyContextRoot> {
-    pub fn new_root(ancestor_id: BrainRegionAncestryID, metadata: GenomeObjectMetadata, root_id: BrainRegionID) -> Self {
+    pub fn new_root(ancestor_id: BrainRegionAncestryID, metadata: GenomeObjectMetadata, root_id: RootBrainRegionID) -> Self {
         Self {
             ancestor_id,
             metadata,
@@ -191,7 +191,7 @@ impl<CachingContext: BrainRegionGenomeContext> BrainRegionContainer<CachingConte
         }
     }
 
-    pub fn get_root_id(&self) -> &BrainRegionID {
+    pub fn get_root_id(&self) -> &RootBrainRegionID {
         &self.hierarchy.root_id
     }
 }

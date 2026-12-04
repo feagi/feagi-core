@@ -74,6 +74,7 @@ pub mod interconnect {
         type NeuronLayoutRestrictor<FIQ: FeagiIndexQuantization> = NeuronLayoutRestrictorVoxelUnbound<FIQ>;
         type InnerCorticalIDEncoder = CorticalIdentifierInnerEncoderRandom;
         const ALLOWED_REGIONS: CorticalAllowedRegions = CorticalAllowedRegions::InnerOnly;
+        const ALLOWED_TO_BE_ADDED_BY_AUGMENT: bool = true;
 
         type NeuronModelNeurogenesisGenerator<FIQ: FeagiIndexQuantization> = CTProcessingInterconnectNMModeledGenerator<FIQ>;
         #[cfg(feature = "alloc")]

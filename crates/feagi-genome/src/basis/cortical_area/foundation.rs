@@ -7,7 +7,6 @@ use crate::basis::cortical_area::foundation::power::{CTFoundationPower, CTFounda
 use crate::basis::cortical_area::foundation::power::{CTFoundationPowerNMModeledStorage, CTFoundationPowerNMModeledStorageOrGenerator};
 use crate::basis::cortical_area::CorticalType;
 #[cfg(feature = "alloc")]
-use crate::basis::cortical_area::CorticalTypeAreaSpawningParameters;
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutTagVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::{Deserialize, Serialize};
@@ -80,6 +79,7 @@ pub mod power {
 
         type InnerCorticalIDEncoder = CorticalIdentifierInnerEncoderRandom;
         const ALLOWED_REGIONS: CorticalAllowedRegions = CorticalAllowedRegions::RootOnly;
+        const ALLOWED_TO_BE_ADDED_BY_AUGMENT: bool = true;
 
         type NeuronModelNeurogenesisGenerator<FIQ: FeagiIndexQuantization> = CTFoundationPowerNMModeledGenerator<FIQ>;
         #[cfg(feature = "alloc")]
