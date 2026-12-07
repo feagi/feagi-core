@@ -1,3 +1,5 @@
+pub mod voxel_to_voxel;
+
 use std::fmt::Debug;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -24,15 +26,15 @@ Clone + Debug + Serialize + DeserializeOwned {
     
     fn spawn_generator(
         &self,
-        input_layout: &Self::MappingInputLayout,
-        output_layout: &Self::MappingOutputLayout
+        input_layout: &<Self::MappingInputLayout as NeuronLayout<FIQ>>::CorticalLevelContext,
+        output_layout: &<Self::MappingOutputLayout as NeuronLayout<FIQ>>::CorticalLevelContext,
     ) -> Result<Self::Generator, ConnectivityRuleGeneratorInitError>;
     
     
     fn spawn_generator_enum(
         &self,
-        input_layout: &Self::MappingInputLayout,
-        output_layout: &Self::MappingOutputLayout
+        input_layout: &<Self::MappingInputLayout as NeuronLayout<FIQ>>::CorticalLevelContext,
+        output_layout: &<Self::MappingOutputLayout as NeuronLayout<FIQ>>::CorticalLevelContext,
     ) -> Result<ConnectivityGeneratorEnum<FIQ>, ConnectivityRuleGeneratorInitError> {
         let res = &self.spawn_generator(input_layout, output_layout)?;
         res.into()

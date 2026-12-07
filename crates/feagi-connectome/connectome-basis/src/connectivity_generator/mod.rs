@@ -9,6 +9,8 @@ pub mod voxel_to_voxel;
 use std::fmt::Debug;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use crate::connectivity_generator::voxel_to_voxel::all_to_voxel::ConnectivityGeneratorAllToVoxel;
+use crate::connectivity_generator::voxel_to_voxel::single_voxel::ConnectivityGeneratorSingleVoxel;
+use crate::connectivity_generator::voxel_to_voxel::voxel_to_all::ConnectivityGeneratorVoxelToAll;
 use crate::neuron_model::neuron_layout::NeuronLayout;
 use crate::quantization_levels::FeagiIndexQuantization;
 
@@ -26,5 +28,7 @@ pub type LocalNeuronIndexPair<FIQ: FeagiIndexQuantization> = (
 
 #[derive(Clone, Debug)]
 pub enum ConnectivityGeneratorEnum<FIQ: FeagiIndexQuantization> {
-    AllToVoxel(ConnectivityGeneratorAllToVoxel<FIQ>)
+    AllToVoxel(ConnectivityGeneratorAllToVoxel<FIQ>),
+    SingleVoxel(ConnectivityGeneratorSingleVoxel<FIQ>),
+    VoxelToAll(ConnectivityGeneratorVoxelToAll<FIQ>)
 }

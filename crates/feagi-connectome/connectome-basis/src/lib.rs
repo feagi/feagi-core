@@ -3,7 +3,6 @@
 
 pub mod neuron_model;
 pub mod quantization_levels;
-pub mod connectivity_rule;
 pub mod synapse_model;
 
 // Visualization index types are always available (neuron layouts use them). Only the burst

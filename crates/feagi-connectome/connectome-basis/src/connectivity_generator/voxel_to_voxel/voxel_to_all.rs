@@ -1,7 +1,7 @@
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, DimensionalCorticalAreaDimensions};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
-use crate::connectivity_generator::{ConnectivityGenerator, LocalNeuronIndexPair};
+use crate::connectivity_generator::{ConnectivityGenerator, ConnectivityGeneratorEnum, LocalNeuronIndexPair};
 use crate::connectivity_generator::voxel_to_voxel::{neuron_index, voxel_index_helper, ConnectivityGeneratorVoxelToVoxel};
 use crate::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
@@ -10,11 +10,18 @@ use crate::synapse_model::wrapped_indexing::AxonBundleSynapseLocalCount;
 
 /// Connectivity Generator (Voxel to Voxel) that connects every neuron of a single voxel in the
 /// source area to every neuron of the destination area. The voxel is validated to fit on creation.
+#[derive(Clone, Debug)]
 pub struct ConnectivityGeneratorVoxelToAll<FIQ: FeagiIndexQuantization> {
     source_dims: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>,
     destination_dims: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>,
     source: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>,
     number_pairs: AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant>,
+}
+
+impl<FIQ: FeagiIndexQuantization> Into<ConnectivityGeneratorEnum<FIQ>> for ConnectivityGeneratorVoxelToAll<FIQ> {
+    fn into(self) -> ConnectivityGeneratorEnum<FIQ> {
+        ConnectivityGeneratorEnum::VoxelToAll(self)
+    }
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityGenerator<FIQ> for ConnectivityGeneratorVoxelToAll<FIQ> {
