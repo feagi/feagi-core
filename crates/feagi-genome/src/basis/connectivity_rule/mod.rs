@@ -8,15 +8,12 @@ use feagi_basis::feagi_basis_proc_common::feagi_id;
 use feagi_connectome::connectome_basis::connectivity_generator::{ConnectivityGenerator, ConnectivityGeneratorEnum, ConnectivityGeneratorInitError};
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::NeuronLayout;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleVoxelIdentifierEnum, ConnectivityRuleVoxelToVoxelEnum};
+use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleVoxelIdentifierEnum, ConnectivityRuleVoxelToVoxelEnum, UserDefinedConnectivityRuleVoxelToVoxelEnum};
 use crate::genome::containers::GenomeObjectMetadata;
 
-//region Type
-
 /// A defines how neurons map to each other between cortical areas within a mapping entry
-pub trait ConnectivityRuleType<FIQ: FeagiIndexQuantization>:
+pub trait ConnectivityRule<FIQ: FeagiIndexQuantization>:
 Clone + Debug + Serialize + DeserializeOwned + Sized {
-
     type MappingInputLayout: NeuronLayout<FIQ>;
     type MappingOutputLayout: NeuronLayout<FIQ>;
     type Generator: ConnectivityGenerator<FIQ,MappingInputLayout=Self::MappingInputLayout, MappingOutputLayout=Self::MappingOutputLayout>;
@@ -41,16 +38,15 @@ Clone + Debug + Serialize + DeserializeOwned + Sized {
 
 /// For Connectivity Rules that take no parameters, that are part of the source code and need no
 /// user definition
-pub trait InnateConnectivityRuleType<FIQ: FeagiIndexQuantization>: ConnectivityRuleType<FIQ> + Default {
-    
+pub trait InnateConnectivityRuleType<FIQ: FeagiIndexQuantization>: ConnectivityRule<FIQ> + Default {
+
     /// Name and description of a connectivity rule, cannot be edited
     fn get_metadata() -> GenomeObjectMetadata;
-    
+
     /// Create a new type directly
     fn innate_new() -> Self {
         Self::default()
     }
-    
 }
 
 /// Defines the parameters and type for a connectivity rule
@@ -60,8 +56,13 @@ pub enum ConnectivityRuleEnum<FIQ: FeagiIndexQuantization> {
     VoxelToVoxel(ConnectivityRuleVoxelToVoxelEnum<FIQ>)
 }
 
+/// Defines the parameters and type for a user defined connectivity rule
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound = "")]
+pub enum UserDefinedConnectivityRuleEnum<FIQ: FeagiIndexQuantization> {
+    VoxelToVoxel(UserDefinedConnectivityRuleVoxelToVoxelEnum<FIQ>)
+}
 
-//endregion
 
 //region Identifier
 
@@ -74,14 +75,11 @@ feagi_id! {
     base64 = Base64UserDefinedConnectivityRuleID,
 }
 
-
-/// Specifies some form of connectivity rule, either a built in one or a user defined one
+/// Specifies some form of connectivity rule, either an innate one or a user defined one
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub enum ConnectivityRuleIdentifierEnum
 {
     VoxelToVoxel(ConnectivityRuleVoxelIdentifierEnum)
 }
-
-
 
 //endregion

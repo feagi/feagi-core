@@ -3,7 +3,8 @@ use feagi_connectome::connectome_basis::neuron_model::neuron_layout::voxel::Neur
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::{Deserialize, Serialize};
 use feagi_connectome::connectome_basis::connectivity_generator::voxel_to_voxel::all_to_all::ConnectivityGeneratorVoxelAllToAll;
-use crate::basis::connectivity_rule::{ConnectivityRuleType, InnateConnectivityRuleType};
+use crate::basis::connectivity_rule::{ConnectivityRule, InnateConnectivityRuleType};
+use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleTypeVoxelToVoxel, ConnectivityRuleVoxelToVoxelEnum};
 use crate::genome::containers::GenomeObjectMetadata;
 
 /// Connectivity Rule (Voxel to Voxel) that connects every neuron of every voxel of a source area
@@ -11,7 +12,7 @@ use crate::genome::containers::GenomeObjectMetadata;
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct ConnectivityRuleVoxelAllToAll;
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleType<FIQ> for ConnectivityRuleVoxelAllToAll {
+impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ> for ConnectivityRuleVoxelAllToAll {
     type MappingInputLayout = NeuronLayoutVoxel<FIQ>;
     type MappingOutputLayout = NeuronLayoutVoxel<FIQ>;
     type Generator = ConnectivityGeneratorVoxelAllToAll<FIQ>;
@@ -34,4 +35,12 @@ impl<FIQ: FeagiIndexQuantization> InnateConnectivityRuleType<FIQ> for Connectivi
     }
 }
 
+impl<FIQ: FeagiIndexQuantization> Into<ConnectivityRuleVoxelToVoxelEnum<FIQ>> for ConnectivityRuleVoxelAllToAll {
+    fn into(self) -> ConnectivityRuleVoxelToVoxelEnum<FIQ> {
+        // The rule has no parameters, so the variant carries nothing
+        ConnectivityRuleVoxelToVoxelEnum::AllToAll
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleTypeVoxelToVoxel<FIQ> for ConnectivityRuleVoxelAllToAll {}
 

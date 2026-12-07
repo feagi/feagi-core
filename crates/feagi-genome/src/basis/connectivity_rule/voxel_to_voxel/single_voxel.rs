@@ -1,4 +1,4 @@
-use crate::basis::connectivity_rule::ConnectivityRuleType;
+use crate::basis::connectivity_rule::ConnectivityRule;
 use feagi_connectome::connectome_basis::connectivity_generator::ConnectivityGeneratorInitError;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
@@ -25,7 +25,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleSingleVoxel<FIQ> {
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleType<FIQ>
+impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ>
     for ConnectivityRuleSingleVoxel<FIQ>
 {
     type MappingInputLayout = NeuronLayoutVoxel<FIQ>;
