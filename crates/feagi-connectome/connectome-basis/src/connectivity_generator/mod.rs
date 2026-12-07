@@ -9,6 +9,7 @@ use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use crate::connectivity_generator::voxel_to_voxel::all_to_all::ConnectivityGeneratorVoxelAllToAll;
 use crate::connectivity_generator::voxel_to_voxel::all_to_voxel::ConnectivityGeneratorAllToVoxel;
 use crate::connectivity_generator::voxel_to_voxel::single_voxel::ConnectivityGeneratorSingleVoxel;
+use crate::connectivity_generator::voxel_to_voxel::vector::ConnectivityGeneratorVoxelVector;
 use crate::connectivity_generator::voxel_to_voxel::voxel_to_all::ConnectivityGeneratorVoxelToAll;
 use crate::neuron_model::neuron_layout::NeuronLayout;
 use crate::quantization_levels::FeagiIndexQuantization;
@@ -30,5 +31,6 @@ pub enum ConnectivityGeneratorEnum<FIQ: FeagiIndexQuantization> {
     AllToAll(ConnectivityGeneratorVoxelAllToAll<FIQ>),
     AllToVoxel(ConnectivityGeneratorAllToVoxel<FIQ>),
     SingleVoxel(ConnectivityGeneratorSingleVoxel<FIQ>),
-    VoxelToAll(ConnectivityGeneratorVoxelToAll<FIQ>)
+    VoxelToAll(ConnectivityGeneratorVoxelToAll<FIQ>),
+    Vector(ConnectivityGeneratorVoxelVector<FIQ>)
 }

@@ -1,4 +1,4 @@
-use crate::connectivity_generator::voxel_to_voxel::{neuron_index, ConnectivityGeneratorVoxelToVoxel};
+use crate::connectivity_generator::voxel_to_voxel::ConnectivityGeneratorVoxelToVoxel;
 use crate::connectivity_generator::{ConnectivityGenerator, ConnectivityGeneratorEnum, LocalNeuronIndexPair};
 use crate::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
@@ -72,7 +72,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for Con
             let source_d = pair_index / destination_neurons;
             let destination_index = pair_index % destination_neurons;
             (
-                neuron_index::<FIQ>(&source_layout, &source_voxel, source_d),
+                source_layout.voxel_neuron_to_index(&source_voxel, source_d),
                 CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(destination_index),
             )
         })

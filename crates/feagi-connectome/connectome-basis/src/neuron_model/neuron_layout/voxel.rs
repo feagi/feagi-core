@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 use feagi_basis::collections::spatial_helpers::axis_order::AxisOrderDecrementing;
 use feagi_basis::collections::spatial_helpers::spatial_index_context::SpatialHelper;
 use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex, DimensionalCorticalAreaDimensions, DimensionalCorticalAreaNeuronCoordinates};
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::prelude::{QuantizedUnsignedIntegerTrait, SpatialCoordinate};
+use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use crate::neuron_model::neuron_layout::{NeuronLayout, NeuronLayoutChangePolicy, NeuronLayoutError, NeuronLayoutRestrictor, NeuronLayoutSparsity, NeuronLayoutTag};
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::visualization::NeuronVisualizationVoxelBitIndex;
@@ -20,6 +21,22 @@ impl<FIQ: FeagiIndexQuantization> NeuronLayoutVoxel<FIQ> {
         coordinates: &DimensionalCorticalAreaNeuronCoordinates<FIQ::NeuronIndexQuant>,
     ) -> CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant> {
         CorticalAreaNeuronLocalIndex::new(self.helper.coordinate_to_linear(coordinates))
+    }
+
+    /// Gets the index of the neuron at the given density position within the given voxel.
+    /// Does NOT check that the voxel or the density position fit this layout!
+    pub fn voxel_neuron_to_index(
+        &self,
+        voxel: &CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>,
+        density_position: usize,
+    ) -> CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant> {
+        let [x, y, z] = voxel.as_slice();
+        self.neuron_coordinates_to_index(&SpatialCoordinate::new_coordinate([
+            x.deref(),
+            y.deref(),
+            z.deref(),
+            FIQ::NeuronIndexQuant::quant_from_usize_unchecked(density_position),
+        ]))
     }
 }
 

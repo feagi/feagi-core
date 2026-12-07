@@ -3,6 +3,8 @@ use crate::connectivity_generator::voxel_to_voxel::ConnectivityGeneratorVoxelToV
 use crate::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_model::wrapped_indexing::AxonBundleSynapseLocalCount;
+use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
 /// Connectivity Generator (Voxel to Voxel) that connects every neuron of the source area to every
 /// neuron in the destination area. Yes this is expensive. No User Parameters
@@ -46,10 +48,14 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for Con
     }
 
     fn iter(&self) -> impl ExactSizeIterator<Item=LocalNeuronIndexPair<FIQ>> {
-        
-        
-        
-        todo!()
+        let destination_neurons = self.destination_dims().spatial_element_count();
+
+        (0..self.number_pairs.quant_to_usize()).map(move |pair_index| {
+            (
+                CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(pair_index / destination_neurons),
+                CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(pair_index % destination_neurons),
+            )
+        })
     }
 }
 
