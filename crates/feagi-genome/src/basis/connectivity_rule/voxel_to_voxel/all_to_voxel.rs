@@ -22,34 +22,37 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleAllToVoxel<FIQ> {
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ, MappingInputLayout = NeuronLayoutVoxel<FIQ>, MappingOutputLayout = NeuronLayoutVoxel<FIQ>>
+impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ>
 for ConnectivityRuleAllToVoxel<FIQ> {
     type MappingInputLayout = NeuronLayoutVoxel<FIQ>;
     type MappingOutputLayout = NeuronLayoutVoxel<FIQ>;
     type Generator = ConnectivityGeneratorAllToVoxel<FIQ>;
 
-    fn spawn_generator(&self, input_layout: &<Self::MappingInputLayout as NeuronLayout<FIQ>>::CorticalLevelContext, output_layout: &<Self::MappingOutputLayout as NeuronLayout<FIQ>>::CorticalLevelContext) -> Result<Self::Generator, ConnectivityRuleGeneratorInitError> {
-        if !voxel_fits_within::<FIQ>(&self.destination, &output_layout) {
+    fn spawn_generator(
+        &self,
+        input_layout: &Self::MappingInputLayout,
+        output_layout: &Self::MappingOutputLayout,
+    ) -> Result<Self::Generator, ConnectivityRuleGeneratorInitError> {
+        let source_dims = input_layout.get_cortical_layout_context();
+        let destination_dims = output_layout.get_cortical_layout_context();
+
+        if !voxel_fits_within::<FIQ>(&self.destination, destination_dims) {
             return Err(ConnectivityRuleGeneratorInitError::DestinationOutOfBounds);
         }
-        let destination_density = output_layout.as_slice()[3].quant_to_usize();
 
-
-        let source_neurons_count = input_layout.spatial_element_count();
-
+        let destination_density = destination_dims.as_slice()[3].quant_to_usize();
+        let source_neurons_count = source_dims.spatial_element_count();
         let total_pairs = source_neurons_count.checked_mul(destination_density)
             .ok_or(ConnectivityRuleGeneratorInitError::TooManySynapses)?;
-
         let number_pairs = AxonBundleSynapseLocalCount::quant_try_from_usize(total_pairs)
             .map_err(|_| ConnectivityRuleGeneratorInitError::TooManySynapses)?;
 
-        Ok(ConnectivityGeneratorAllToVoxel {
-            source_dims,
-            destination_dims,
-            destination: self.destination,
-            source_neurons_count,
+        Ok(ConnectivityGeneratorAllToVoxel::new_validated(
+            *input_layout,
+            *output_layout,
+            self.destination,
             number_pairs,
-        })
+        ))
     }
 }
 

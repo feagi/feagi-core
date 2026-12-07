@@ -8,4 +8,6 @@ pub mod synapse_model;
 // Visualization index types are always available (neuron layouts use them). Only the burst
 // visualization data, backed by a heap allocated `BitBatchParDataVector`, requires alloc
 pub mod visualization;
+
+#[cfg(feature = "alloc")]
 pub mod connectivity_generator;

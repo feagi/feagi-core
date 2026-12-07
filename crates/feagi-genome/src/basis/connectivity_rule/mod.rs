@@ -23,21 +23,21 @@ Clone + Debug + Serialize + DeserializeOwned {
     type MappingOutputLayout: NeuronLayout<FIQ>;
     type Generator: ConnectivityGenerator<FIQ,MappingInputLayout=Self::MappingInputLayout, MappingOutputLayout=Self::MappingOutputLayout>;
 
-    
+    /// Validates this rule against the given layouts and spawns its generator. The layouts are
+    /// passed whole (not just their cortical context) due to neuron index ordering
     fn spawn_generator(
         &self,
-        input_layout: &<Self::MappingInputLayout as NeuronLayout<FIQ>>::CorticalLevelContext,
-        output_layout: &<Self::MappingOutputLayout as NeuronLayout<FIQ>>::CorticalLevelContext,
+        input_layout: &Self::MappingInputLayout,
+        output_layout: &Self::MappingOutputLayout,
     ) -> Result<Self::Generator, ConnectivityRuleGeneratorInitError>;
-    
-    
+
+
     fn spawn_generator_enum(
         &self,
-        input_layout: &<Self::MappingInputLayout as NeuronLayout<FIQ>>::CorticalLevelContext,
-        output_layout: &<Self::MappingOutputLayout as NeuronLayout<FIQ>>::CorticalLevelContext,
+        input_layout: &Self::MappingInputLayout,
+        output_layout: &Self::MappingOutputLayout,
     ) -> Result<ConnectivityGeneratorEnum<FIQ>, ConnectivityRuleGeneratorInitError> {
-        let res = &self.spawn_generator(input_layout, output_layout)?;
-        res.into()
+        Ok(self.spawn_generator(input_layout, output_layout)?.into())
     }
 
 }

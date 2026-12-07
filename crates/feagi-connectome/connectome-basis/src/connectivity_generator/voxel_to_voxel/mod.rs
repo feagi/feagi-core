@@ -2,12 +2,11 @@ pub mod single_voxel;
 pub mod all_to_voxel;
 pub mod voxel_to_all;
 
-use feagi_basis::collections::spatial_helpers::axis_order::AxisOrderDecrementing;
-use feagi_basis::collections::spatial_helpers::spatial_index_context::SpatialHelper;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, DimensionalCorticalAreaDimensions, DimensionalCorticalAreaNeuronCoordinates};
 use feagi_basis::prelude::{QuantizedUnsignedIntegerTrait, SpatialCoordinate};
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use crate::connectivity_generator::{ConnectivityGenerator, LocalNeuronIndexPair};
+use crate::neuron_model::neuron_layout::NeuronLayout;
 use crate::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_model::wrapped_indexing::AxonBundleSynapseLocalCount;
@@ -16,11 +15,20 @@ use crate::synapse_model::wrapped_indexing::AxonBundleSynapseLocalCount;
 /// Validation must be done by the constructor, the generator functions must never fail
 pub trait ConnectivityGeneratorVoxelToVoxel<FIQ: FeagiIndexQuantization>:
 ConnectivityGenerator<FIQ, MappingInputLayout=NeuronLayoutVoxel<FIQ>,MappingOutputLayout=NeuronLayoutVoxel<FIQ>>
-
 {
-    fn source_dims(&self) -> &DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>;
+    /// The layout of the source area, which owns its dimensions and index ordering
+    fn source_layout(&self) -> &NeuronLayoutVoxel<FIQ>;
 
-    fn destination_dims(&self) -> &DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>;
+    /// The layout of the destination area, which owns its dimensions and index ordering
+    fn destination_layout(&self) -> &NeuronLayoutVoxel<FIQ>;
+
+    fn source_dims(&self) -> &DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant> {
+        self.source_layout().get_cortical_layout_context()
+    }
+
+    fn destination_dims(&self) -> &DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant> {
+        self.destination_layout().get_cortical_layout_context()
+    }
 
     fn number_of_neuron_pairs(&self) -> &AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant>;
 
@@ -34,15 +42,6 @@ ConnectivityGenerator<FIQ, MappingInputLayout=NeuronLayoutVoxel<FIQ>,MappingOutp
 
 
 //region Internal
-
-fn voxel_fits_within<FIQ: FeagiIndexQuantization>(
-    voxel: &CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>,
-    dims: &DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>,
-) -> bool {
-    // Zipping stops after XYZ, since voxels have no density axis
-    voxel.as_slice().iter().zip(dims.as_slice().iter())
-        .all(|(position, size)| position.quant_to_usize() < size.quant_to_usize())
-}
 
 /// Adds a density position to a voxel, giving the coordinates of one neuron within it
 fn neuron_coordinates<FIQ: FeagiIndexQuantization>(
@@ -58,28 +57,14 @@ fn neuron_coordinates<FIQ: FeagiIndexQuantization>(
     ])
 }
 
-/// Spatial helper matching the index ordering of [`NeuronLayoutVoxel`]
-type VoxelIndexHelper<FIQ> = SpatialHelper<
-    <FIQ as FeagiIndexQuantization>::NeuronIndexQuant,
-    AxisOrderDecrementing<4>,
-    4,
->;
-
-fn voxel_index_helper<FIQ: FeagiIndexQuantization>(
-    dims: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>,
-) -> VoxelIndexHelper<FIQ> {
-    SpatialHelper::new(dims)
-}
-
-/// Local index of the neuron at the given density position within a voxel.
-/// Does NOT check that the voxel fits the helper's dimensions!
+/// Local index of the neuron at the given density position within a voxel, using the layout's
+/// own index ordering. Does NOT check that the voxel fits the layout's dimensions!
 fn neuron_index<FIQ: FeagiIndexQuantization>(
-    helper: &VoxelIndexHelper<FIQ>,
+    layout: &NeuronLayoutVoxel<FIQ>,
     voxel: &CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>,
     density_position: usize,
 ) -> CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant> {
-    let coordinates = neuron_coordinates::<FIQ>(voxel, density_position);
-    CorticalAreaNeuronLocalIndex::new(helper.coordinate_to_linear(&coordinates))
+    layout.neuron_coordinates_to_index(&neuron_coordinates::<FIQ>(voxel, density_position))
 }
 
 //endregion
