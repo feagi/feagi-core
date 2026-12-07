@@ -289,6 +289,7 @@ pub fn audio_imitation_scorecard(
         skip: None,
         elapsed_ms: None,
         sample_draw_seed: None,
+        verdict: None,
         metadata: std::collections::BTreeMap::new(),
     }
 }

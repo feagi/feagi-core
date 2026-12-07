@@ -467,6 +467,13 @@ async fn resolve_voxel_neurons(
         ids
     };
 
+    // One synapse-store pass for all neurons on the page, grouped by target.
+    let mut incoming_by_target = {
+        let manager = feagi_brain_development::ConnectomeManager::instance();
+        let mgr = manager.read();
+        mgr.get_incoming_synapses_detailed_batch(&matching_ids)
+    };
+
     let mut neurons: Vec<serde_json::Value> = Vec::with_capacity(matching_ids.len());
     for neuron_id in &matching_ids {
         let nid = *neuron_id;
@@ -491,7 +498,7 @@ async fn resolve_voxel_neurons(
             let manager = feagi_brain_development::ConnectomeManager::instance();
             let mgr = manager.read();
             let outgoing_full = mgr.get_outgoing_synapses_detailed(nid as u64);
-            let incoming_full = mgr.get_incoming_synapses_detailed(nid as u64);
+            let incoming_full = incoming_by_target.remove(&nid).unwrap_or_default();
             let oc = outgoing_full.len();
             let ic = incoming_full.len();
             let (o_start, o_end, out_has_more) = synapse_page_window(oc, synapse_page);
@@ -664,17 +671,10 @@ pub async fn get_cortical_id_name_mapping(
     State(state): State<ApiState>,
 ) -> ApiResult<Json<HashMap<String, String>>> {
     let connectome_service = state.connectome_service.as_ref();
-    let ids = connectome_service
-        .get_cortical_area_ids()
+    let mapping = connectome_service
+        .get_cortical_id_name_map()
         .await
-        .map_err(|e| ApiError::internal(format!("Failed to get IDs: {}", e)))?;
-
-    let mut mapping = HashMap::new();
-    for id in ids {
-        if let Ok(area) = connectome_service.get_cortical_area(&id).await {
-            mapping.insert(id, area.name);
-        }
-    }
+        .map_err(ApiError::from)?;
     Ok(Json(mapping))
 }
 

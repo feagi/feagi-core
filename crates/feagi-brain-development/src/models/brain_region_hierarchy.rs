@@ -267,8 +267,8 @@ impl BrainRegionHierarchy {
         Ok(())
     }
 
-    /// Check if one region is a descendant of another
-    fn is_descendant(&self, potential_descendant: &str, ancestor: &str) -> bool {
+    /// Check if one region is a descendant of another (any depth, excludes the region itself)
+    pub fn is_descendant(&self, potential_descendant: &str, ancestor: &str) -> bool {
         let mut current = potential_descendant;
 
         while let Some(parent) = self.parent_map.get(current) {

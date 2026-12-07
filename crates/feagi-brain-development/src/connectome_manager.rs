@@ -41,6 +41,17 @@ use xxhash_rust::xxh64::Xxh64;
 /// Merged region `inputs` / `outputs` (base64 cortical IDs) after `recompute_brain_region_io_registry`.
 pub type BrainRegionIoRegistry = HashMap<String, (Vec<String>, Vec<String>)>;
 
+/// Result of [`ConnectomeManager::change_membership`].
+#[derive(Debug, Clone)]
+pub struct MembershipOutcome {
+    /// Plain-words notices (ports dropped, ports auto-designated).
+    pub notices: Vec<String>,
+    /// Violations that remain after the change; all of them existed before it.
+    pub violations: Vec<crate::region_io_designation::CrossingViolation>,
+    /// Observed inputs/outputs per region after the change.
+    pub io_registry: BrainRegionIoRegistry,
+}
+
 use crate::models::{BrainRegion, BrainRegionHierarchy, CorticalArea, CorticalAreaDimensions};
 use crate::types::{BduError, BduResult};
 use feagi_npu_neural::synapse::SYNAPSE_EDGE_ASSOCIATIVE_MEMORY;
@@ -156,6 +167,10 @@ pub struct ConnectomeManager {
     /// First-class classifier assemblies (parallel to brain_regions).
     classifiers: HashMap<String, feagi_structures::genomic::classifiers::Classifier>,
 
+    /// True while a genome import writes mappings: the board rule is not enforced then (loading
+    /// never fails on violations; the lint reports them).
+    board_rule_suspended: bool,
+
     /// Morphology registry from loaded genome
     morphology_registry: feagi_evolutionary::MorphologyRegistry,
 
@@ -235,41 +250,6 @@ fn rule_modulator_ids(rule_obj: &serde_json::Map<String, serde_json::Value>) -> 
         .unwrap_or_default()
 }
 
-/// Drop this classifier's owned areas from a region IO list, then add the ids that belong on that side.
-fn replace_classifier_owned_io_ids(
-    region: &mut BrainRegion,
-    key: &str,
-    designated: &[String],
-    owned_ids: &HashSet<String>,
-) {
-    let mut ids: Vec<String> = region
-        .properties
-        .get(key)
-        .and_then(|value| value.as_array())
-        .map(|values| {
-            values
-                .iter()
-                .filter_map(|value| value.as_str().map(str::to_string))
-                .filter(|area_id| !owned_ids.contains(area_id))
-                .collect()
-        })
-        .unwrap_or_default();
-    for area_id in designated {
-        if !ids.iter().any(|existing| existing == area_id) {
-            ids.push(area_id.clone());
-        }
-    }
-    ids.sort();
-    ids.dedup();
-    if ids.is_empty() {
-        region.properties.remove(key);
-    } else {
-        region
-            .properties
-            .insert(key.to_string(), serde_json::json!(ids));
-    }
-}
-
 impl ConnectomeManager {
     fn get_mapping_rules_for_destination<'a>(
         mapping_dst: &'a serde_json::Map<String, serde_json::Value>,
@@ -308,6 +288,7 @@ impl ConnectomeManager {
             next_cortical_idx: 7, // Reserve 0=_death, 1=_power, 2=_fatigue, 3=_pain, 4=_pleasure, 5=_fear, 6=_hope
             brain_regions: BrainRegionHierarchy::new(),
             classifiers: HashMap::new(),
+            board_rule_suspended: false,
             morphology_registry: feagi_evolutionary::MorphologyRegistry::new(),
             config: ConnectomeConfig::default(),
             npu: None,
@@ -381,6 +362,7 @@ impl ConnectomeManager {
             next_cortical_idx: 0,
             brain_regions: BrainRegionHierarchy::new(),
             classifiers: HashMap::new(),
+            board_rule_suspended: false,
             morphology_registry: feagi_evolutionary::MorphologyRegistry::new(),
             config: ConnectomeConfig::default(),
             npu: None,
@@ -422,6 +404,7 @@ impl ConnectomeManager {
             next_cortical_idx: 7,
             brain_regions: BrainRegionHierarchy::new(),
             classifiers: HashMap::new(),
+            board_rule_suspended: false,
             morphology_registry: feagi_evolutionary::MorphologyRegistry::new(),
             config: ConnectomeConfig::default(),
             npu: Some(npu),
@@ -1462,64 +1445,6 @@ impl ConnectomeManager {
         self.brain_regions.find_region_containing_area(cortical_id)
     }
 
-    /// True if `area` has at least one efferent mapping to a cortical area outside its brain region
-    /// (including destinations not assigned to any region).
-    pub fn has_cross_region_outgoing(&self, area: &CorticalID) -> bool {
-        let Some(my_region) = self.brain_regions.find_region_containing_area(area) else {
-            return false;
-        };
-        let Some(src_area) = self.cortical_areas.get(area) else {
-            return false;
-        };
-        let Some(dst_obj) = src_area
-            .properties
-            .get("cortical_mapping_dst")
-            .and_then(|v| v.as_object())
-        else {
-            return false;
-        };
-        for dst_key in dst_obj.keys() {
-            let Ok(dst_id) = CorticalID::try_from_base_64(dst_key) else {
-                continue;
-            };
-            match self.brain_regions.find_region_containing_area(&dst_id) {
-                None => return true,
-                Some(rid) if rid != my_region => return true,
-                _ => {}
-            }
-        }
-        false
-    }
-
-    /// True if `area` has at least one afferent mapping from a cortical area outside its brain region.
-    pub fn has_cross_region_incoming(&self, area: &CorticalID) -> bool {
-        let Some(my_region) = self.brain_regions.find_region_containing_area(area) else {
-            return false;
-        };
-        let my_b64 = area.as_base_64();
-        for (src_id, src_area) in &self.cortical_areas {
-            if src_id == area {
-                continue;
-            }
-            let Some(dst_map) = src_area
-                .properties
-                .get("cortical_mapping_dst")
-                .and_then(|v| v.as_object())
-            else {
-                continue;
-            };
-            if !dst_map.contains_key(&my_b64) {
-                continue;
-            }
-            match self.brain_regions.find_region_containing_area(src_id) {
-                None => return true,
-                Some(rid) if rid != my_region => return true,
-                _ => {}
-            }
-        }
-        false
-    }
-
     /// Recompute brain-region `inputs`/`outputs` registries from current cortical mappings.
     ///
     /// This drives `/v1/region/regions_members` (via `BrainRegion.properties["inputs"/"outputs"]`).
@@ -1532,10 +1457,6 @@ impl ConnectomeManager {
     /// for downstream persistence into `RuntimeGenome`.
     pub fn recompute_brain_region_io_registry(&mut self) -> BduResult<BrainRegionIoRegistry> {
         use std::collections::HashSet;
-
-        // Classifier plates read merged inputs/outputs. Refresh the declared lists first so a
-        // class output added or removed since the last pass is included in this merge.
-        self.assign_all_classifier_circuit_io();
 
         let region_ids: Vec<String> = self
             .brain_regions
@@ -1609,9 +1530,11 @@ impl ConnectomeManager {
             }
         }
 
-        // Union in declared interface lists so export/import and pre-wired regions show IO without edges.
-        // Ids that are no longer region members are dropped from the stored designated lists too.
+        // Declared ports are not unioned into the observed `inputs`/`outputs`. Entries that are
+        // no longer valid ports (not a member, not exported by a direct child) are dropped from
+        // the stored designated lists.
         let ipu_sources = self.ipu_sources_by_destination();
+        let port_view = crate::region_io_designation::PortView::new(self, None);
         let mut pruned_designated: HashMap<String, (Vec<String>, Vec<String>)> = HashMap::new();
         let mut port_encoding_by_region: HashMap<String, BTreeMap<String, PortEncoding>> =
             HashMap::new();
@@ -1629,36 +1552,41 @@ impl ConnectomeManager {
                     .properties
                     .get(crate::region_io_designation::DESIGNATED_OUTPUTS_KEY),
             )?;
-            // A deleted area can remain in designated_inputs. Only current members are region IO.
-            let mut kept_in: Vec<String> = Vec::new();
-            let mut kept_out: Vec<String> = Vec::new();
-            for id in in_ids {
-                if !region.contains_area(&id) {
-                    continue;
-                }
-                let b64 = id.as_base_64();
-                inputs_by_region
-                    .entry(rid.clone())
-                    .or_default()
-                    .insert(b64.clone());
-                kept_in.push(b64);
-            }
-            for id in out_ids {
-                if !region.contains_area(&id) {
-                    continue;
-                }
-                let b64 = id.as_base_64();
-                outputs_by_region
-                    .entry(rid.clone())
-                    .or_default()
-                    .insert(b64.clone());
-                kept_out.push(b64);
-            }
+            let mut kept_in: Vec<String> = in_ids
+                .iter()
+                .filter(|id| port_view.is_input(rid, id))
+                .map(|id| id.as_base_64())
+                .collect();
+            let mut kept_out: Vec<String> = out_ids
+                .iter()
+                .filter(|id| port_view.is_output(rid, id))
+                .map(|id| id.as_base_64())
+                .collect();
             kept_in.sort();
             kept_out.sort();
+            let member_in: Vec<String> = kept_in
+                .iter()
+                .filter(|b| {
+                    CorticalID::try_from_base_64(b).is_ok_and(|id| region.contains_area(&id))
+                })
+                .cloned()
+                .collect();
+            let member_out: Vec<String> = kept_out
+                .iter()
+                .filter(|b| {
+                    CorticalID::try_from_base_64(b).is_ok_and(|id| region.contains_area(&id))
+                })
+                .cloned()
+                .collect();
             port_encoding_by_region.insert(
                 rid.clone(),
-                self.derive_region_port_encoding(rid, region, &kept_in, &kept_out, &ipu_sources)?,
+                self.derive_region_port_encoding(
+                    rid,
+                    region,
+                    &member_in,
+                    &member_out,
+                    &ipu_sources,
+                )?,
             );
             pruned_designated.insert(rid.clone(), (kept_in, kept_out));
         }
@@ -3513,7 +3441,6 @@ impl ConnectomeManager {
             self.apply_loaded_classifier_assembly(&classifier);
         }
         self.resync_classifier_watches();
-        self.assign_all_classifier_circuit_io();
     }
 
     fn apply_loaded_classifier_assembly(
@@ -3722,10 +3649,13 @@ impl ConnectomeManager {
         self.assign_classifier_circuit_io(&classifier_id);
     }
 
-    /// Declare the classifier circuit's input and outputs.
+    /// Designate the classifier circuit's real ports, once (classifier create or binding change).
     ///
-    /// The sample memory is the classifier's input face. The error area, the correct area and
-    /// every class output are outputs. Class memory stays inside the circuit and is not designated.
+    /// Inputs: the input relay areas (sample and class inputs) that are members of the circuit
+    /// region; when none is a member, sample memory and class memory are the connectors. Outputs:
+    /// the error area, the correct area and every class output. The result is merged into the
+    /// region's stored lists (author entries stay) and never recomputed afterwards, so a later
+    /// PATCH of the lists survives. The observed `inputs`/`outputs` registry is not touched.
     pub fn assign_classifier_circuit_io(&mut self, classifier_id: &str) {
         let Some(classifier) = self.classifiers.get(classifier_id).cloned() else {
             return;
@@ -3751,9 +3681,17 @@ impl ConnectomeManager {
                 None
             }
         };
-        let mut inputs = Vec::new();
-        if let Some(area_id) = member_id(region, &classifier.sample_memory_id) {
-            inputs.push(area_id);
+        let mut inputs: Vec<String> = classifier
+            .input_area_ids()
+            .iter()
+            .filter_map(|id| member_id(region, id))
+            .collect();
+        if inputs.is_empty() {
+            for core in [&classifier.sample_memory_id, &classifier.class_memory_id] {
+                if let Some(area_id) = member_id(region, core) {
+                    inputs.push(area_id);
+                }
+            }
         }
         let mut outputs = Vec::new();
         for answer_id in [&classifier.error_area_id, &classifier.correct_area_id] {
@@ -3769,34 +3707,38 @@ impl ConnectomeManager {
         if inputs.is_empty() && outputs.is_empty() {
             return;
         }
-        inputs.sort();
-        inputs.dedup();
-        outputs.sort();
-        outputs.dedup();
 
-        let owned_ids: std::collections::HashSet<String> =
-            classifier.owned_area_ids().into_iter().collect();
         let Some(region) = self.get_brain_region_mut(&region_id) else {
             return;
         };
-        region.properties.insert(
-            crate::region_io_designation::DESIGNATED_INPUTS_KEY.to_string(),
-            serde_json::json!(inputs.clone()),
-        );
-        region.properties.insert(
-            crate::region_io_designation::DESIGNATED_OUTPUTS_KEY.to_string(),
-            serde_json::json!(outputs.clone()),
-        );
-        replace_classifier_owned_io_ids(region, "inputs", &inputs, &owned_ids);
-        replace_classifier_owned_io_ids(region, "outputs", &outputs, &owned_ids);
-        self.refresh_brain_regions_hash();
-    }
-
-    fn assign_all_classifier_circuit_io(&mut self) {
-        let classifier_ids: Vec<String> = self.classifiers.keys().cloned().collect();
-        for classifier_id in classifier_ids {
-            self.assign_classifier_circuit_io(&classifier_id);
+        for (key, derived) in [
+            (crate::region_io_designation::DESIGNATED_INPUTS_KEY, inputs),
+            (
+                crate::region_io_designation::DESIGNATED_OUTPUTS_KEY,
+                outputs,
+            ),
+        ] {
+            let mut merged: Vec<String> = region
+                .properties
+                .get(key)
+                .and_then(|value| value.as_array())
+                .map(|values| {
+                    values
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            merged.extend(derived);
+            merged.sort();
+            merged.dedup();
+            if !merged.is_empty() {
+                region
+                    .properties
+                    .insert(key.to_string(), serde_json::json!(merged));
+            }
         }
+        self.refresh_brain_regions_hash();
     }
 
     /// Rebuild the live scan after the classifier record changes.
@@ -4355,6 +4297,209 @@ impl ConnectomeManager {
         Ok(())
     }
 
+    /// The one membership-change primitive: move cortical areas and/or whole regions into
+    /// `to_region`, keeping every mapping.
+    ///
+    /// Rules (board model): a moved area that was a port is dropped from its old region's lists;
+    /// where the move makes a mapping of a moved area cross an edge without a port, the area is
+    /// auto-designated (a notice is returned). The change is refused, and fully rolled back, if it
+    /// would add violations that auto-designation cannot fix (those on areas that did not move).
+    /// Violations that already existed are allowed and returned.
+    pub fn change_membership(
+        &mut self,
+        areas: &[CorticalID],
+        regions: &[String],
+        to_region: &str,
+    ) -> BduResult<MembershipOutcome> {
+        use crate::region_io_designation as rid;
+
+        if self.brain_regions.get_region(to_region).is_none() {
+            return Err(BduError::InvalidArea(format!(
+                "Brain region {} not found",
+                to_region
+            )));
+        }
+        for area in areas {
+            if !self.cortical_areas.contains_key(area) {
+                return Err(BduError::InvalidArea(format!(
+                    "Cortical area {} not found",
+                    area.as_base_64()
+                )));
+            }
+        }
+        for region_id in regions {
+            if self.brain_regions.get_region(region_id).is_none() {
+                return Err(BduError::InvalidArea(format!(
+                    "Brain region {} not found",
+                    region_id
+                )));
+            }
+            if region_id == to_region || self.brain_regions.is_descendant(to_region, region_id) {
+                return Err(BduError::InvalidArea(
+                    "A region cannot be moved into itself or its own descendant".to_string(),
+                ));
+            }
+            if self.brain_regions.get_parent(region_id).is_none() {
+                return Err(BduError::InvalidArea(
+                    "The root brain region cannot be moved".to_string(),
+                ));
+            }
+        }
+
+        let before = self.all_crossing_violations();
+        let hierarchy_backup = self.brain_regions.clone();
+        let area_props_backup: Vec<(CorticalID, Option<serde_json::Value>)> = areas
+            .iter()
+            .map(|id| {
+                (
+                    *id,
+                    self.cortical_areas
+                        .get(id)
+                        .and_then(|a| a.properties.get("parent_region_id").cloned()),
+                )
+            })
+            .collect();
+
+        let mut moved: HashSet<CorticalID> = areas.iter().copied().collect();
+        for region_id in regions {
+            for b64 in self.brain_regions.get_all_areas_recursive(region_id) {
+                if let Ok(id) = CorticalID::try_from_base_64(&b64) {
+                    moved.insert(id);
+                }
+            }
+        }
+        let mut notices: Vec<String> = Vec::new();
+
+        for area in areas {
+            let old = self.brain_regions.find_region_containing_area(area);
+            if old.as_deref() == Some(to_region) {
+                continue;
+            }
+            let all_ids: Vec<String> = self
+                .brain_regions
+                .get_all_region_ids()
+                .into_iter()
+                .cloned()
+                .collect();
+            let area_name = rid::area_label(self, area);
+            for region_id in all_ids {
+                let name = rid::region_name(self, &region_id);
+                let Some(region) = self.brain_regions.get_region_mut(&region_id) else {
+                    continue;
+                };
+                if !region.remove_area(area) {
+                    continue;
+                }
+                for (key, word) in [
+                    (rid::DESIGNATED_INPUTS_KEY, "input"),
+                    (rid::DESIGNATED_OUTPUTS_KEY, "output"),
+                ] {
+                    let b64 = area.as_base_64();
+                    let Some(list) = region.properties.get(key).and_then(|v| v.as_array()) else {
+                        continue;
+                    };
+                    if list.iter().any(|v| v.as_str() == Some(b64.as_str())) {
+                        let kept: Vec<serde_json::Value> = list
+                            .iter()
+                            .filter(|v| v.as_str() != Some(b64.as_str()))
+                            .cloned()
+                            .collect();
+                        region
+                            .properties
+                            .insert(key.to_string(), serde_json::Value::Array(kept));
+                        notices.push(format!(
+                            "{} was an {} port of {} and was removed from its ports",
+                            area_name, word, name
+                        ));
+                    }
+                }
+            }
+            if let Some(target) = self.brain_regions.get_region_mut(to_region) {
+                target.add_area(*area);
+            }
+            if let Some(a) = self.cortical_areas.get_mut(area) {
+                a.properties
+                    .insert("parent_region_id".to_string(), serde_json::json!(to_region));
+            }
+        }
+        for region_id in regions {
+            if let Err(e) = self.brain_regions.change_parent(region_id, to_region) {
+                self.brain_regions = hierarchy_backup;
+                return Err(e);
+            }
+            if let Some(region) = self.brain_regions.get_region_mut(region_id) {
+                region.add_property("parent_region_id".to_string(), serde_json::json!(to_region));
+            }
+        }
+
+        // Auto-designate the moved areas whose mappings now cross an edge.
+        let added = rid::added_violations(self, &before);
+        for (area, side, region_ids) in rid::auto_designation_plan(self, &added, &moved) {
+            let key = match side {
+                rid::PortSide::Input => rid::DESIGNATED_INPUTS_KEY,
+                rid::PortSide::Output => rid::DESIGNATED_OUTPUTS_KEY,
+            };
+            let word = match side {
+                rid::PortSide::Input => "input",
+                rid::PortSide::Output => "output",
+            };
+            let b64 = area.as_base_64();
+            for region_id in region_ids {
+                let name = rid::region_name(self, &region_id);
+                let label = rid::area_label(self, &area);
+                let Some(region) = self.brain_regions.get_region_mut(&region_id) else {
+                    continue;
+                };
+                let mut list: Vec<serde_json::Value> = region
+                    .properties
+                    .get(key)
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                if list.iter().any(|v| v.as_str() == Some(b64.as_str())) {
+                    continue;
+                }
+                list.push(serde_json::json!(b64));
+                region
+                    .properties
+                    .insert(key.to_string(), serde_json::Value::Array(list));
+                notices.push(format!(
+                    "{} was designated as an {} port of {} because its mappings cross that region's edge",
+                    label, word, name
+                ));
+            }
+        }
+
+        let still_added = rid::added_violations(self, &before);
+        if !still_added.is_empty() {
+            let error = rid::violations_error(self, &still_added);
+            self.brain_regions = hierarchy_backup;
+            for (id, old) in area_props_backup {
+                if let Some(a) = self.cortical_areas.get_mut(&id) {
+                    match old {
+                        Some(v) => {
+                            a.properties.insert("parent_region_id".to_string(), v);
+                        }
+                        None => {
+                            a.properties.remove("parent_region_id");
+                        }
+                    }
+                }
+            }
+            self.refresh_brain_regions_hash();
+            return Err(error);
+        }
+
+        self.refresh_brain_regions_hash();
+        let io_registry = self.recompute_brain_region_io_registry()?;
+        let remaining = self.all_crossing_violations();
+        Ok(MembershipOutcome {
+            notices,
+            violations: remaining,
+            io_registry,
+        })
+    }
+
     /// Get a brain region by ID
     pub fn get_brain_region(&self, region_id: &str) -> Option<&BrainRegion> {
         self.brain_regions.get_region(region_id)
@@ -4442,6 +4587,17 @@ impl ConnectomeManager {
         self.update_cortical_mapping_with_policy(src_area_id, dst_area_id, mapping_data, true)
     }
 
+    /// Suspend or resume the board rule for mapping writes (genome import paths). Returns the
+    /// previous state so a caller can restore it.
+    pub fn set_board_rule_suspended(&mut self, suspended: bool) -> bool {
+        std::mem::replace(&mut self.board_rule_suspended, suspended)
+    }
+
+    /// True while the board rule is suspended for a genome import.
+    pub fn board_rule_is_suspended(&self) -> bool {
+        self.board_rule_suspended
+    }
+
     /// Same as [`Self::update_cortical_mapping`], with the region IO designation check optional.
     /// Internal callers that write core-generated edges pass `enforce_region_io = false`.
     fn update_cortical_mapping_with_policy(
@@ -4455,7 +4611,7 @@ impl ConnectomeManager {
 
         self.validate_memory_outbound_mapping_contract(src_area_id, dst_area_id, &mapping_data)?;
         self.validate_sequential_memory_mapping(src_area_id, dst_area_id, &mapping_data)?;
-        if enforce_region_io {
+        if enforce_region_io && !self.board_rule_suspended {
             crate::region_io_designation::validate_cross_region_mapping_proposal(
                 self,
                 src_area_id,
@@ -4465,6 +4621,11 @@ impl ConnectomeManager {
         }
 
         debug!(target: "feagi-bdu", "Updating cortical mapping: {} -> {}", src_area_id, dst_area_id);
+
+        // A `randomizer` rule that arrives without a seed is given one here, once, so the
+        // stored rule (and any save that reads it) carries it.
+        let mut mapping_data = mapping_data;
+        feagi_evolutionary::ensure_randomizer_seeds_in_rules(&mut mapping_data);
 
         {
             // Get source area (must exist)
@@ -7072,6 +7233,48 @@ impl ConnectomeManager {
                 }
                 Ok(count as usize)
             }
+            "randomizer" => {
+                // The draw is seeded by the rule itself (not by area ids), so a rule without a
+                // seed cannot be built: genome load and rule creation or update give it one.
+                let seed = rule
+                    .as_object()
+                    .and_then(feagi_evolutionary::rule_seed)
+                    .ok_or_else(|| {
+                        crate::types::BduError::InvalidMorphology(format!(
+                            "randomizer rule {} -> {} has no `seed` (dict-format rule with an \
+                             unsigned integer `seed` required)",
+                            src_area_id, dst_area_id
+                        ))
+                    })?;
+                let dst_area = self.cortical_areas.get(dst_area_id).ok_or_else(|| {
+                    crate::types::BduError::InvalidArea(format!(
+                        "Destination area not found: {}",
+                        dst_area_id
+                    ))
+                })?;
+                let dst_dimensions = (
+                    dst_area.dimensions.width as usize,
+                    dst_area.dimensions.height as usize,
+                    dst_area.dimensions.depth as usize,
+                );
+
+                let count = crate::connectivity::core_morphologies::apply_randomizer_morphology_with_dimensions(
+                    npu,
+                    src_idx,
+                    dst_idx,
+                    dst_dimensions,
+                    seed,
+                    weight,
+                    psp,
+                    synapse_attractivity,
+                    synapse_type,
+                    delay_bursts,
+                )?;
+                if count > 0 {
+                    npu.rebuild_synapse_index();
+                }
+                Ok(count as usize)
+            }
             _ => {
                 // Other function morphologies not yet implemented
                 // NOTE: To add a new function-type morphology, add a case here
@@ -9520,6 +9723,18 @@ impl ConnectomeManager {
         match self.npu.as_ref().and_then(|n| n.lock().ok()) {
             Some(g) => g.get_incoming_synapses_detailed(target_neuron_id as u32),
             None => Vec::new(),
+        }
+    }
+
+    /// Batch form of [`Self::get_incoming_synapses_detailed`]: one synapse-store scan for the
+    /// whole set of target ids. Returns `target -> [(source, weight, psp, type, flags, group)]`.
+    pub fn get_incoming_synapses_detailed_batch(
+        &self,
+        target_neuron_ids: &[u32],
+    ) -> feagi_npu_burst_engine::npu::IncomingSynapsesByTarget {
+        match self.npu.as_ref().and_then(|n| n.lock().ok()) {
+            Some(g) => g.get_incoming_synapses_detailed_batch(target_neuron_ids),
+            None => std::collections::HashMap::new(),
         }
     }
 
@@ -15635,17 +15850,53 @@ pub(crate) mod tests {
             properties: HashMap::new(),
         });
 
-        let io = manager.recompute_brain_region_io_registry().unwrap();
-        let (inputs, outputs) = io.get(&circuit_key).expect("circuit io");
-        assert_eq!(inputs, &vec![sample_mem.as_base_64()]);
+        let designated = |manager: &ConnectomeManager, key: &str| -> Vec<String> {
+            manager
+                .get_brain_region(&circuit_key)
+                .unwrap()
+                .properties
+                .get(key)
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        // No relay area is a member, so sample memory and class memory are the connectors.
+        let mut expected_in = vec![sample_mem.as_base_64(), class_mem.as_base_64()];
+        expected_in.sort();
+        assert_eq!(designated(&manager, "designated_inputs"), expected_in);
         let mut expected = vec![error_id.as_base_64(), correct_id.as_base_64()];
         expected.sort();
         assert_eq!(
-            outputs, &expected,
+            designated(&manager, "designated_outputs"),
+            expected,
             "error and correct areas are both circuit outputs"
         );
-        assert!(!inputs.contains(&class_mem.as_base_64()));
-        assert!(!outputs.contains(&class_mem.as_base_64()));
+
+        // A PATCH of the lists is stored and survives a recompute (derived once, not every pass).
+        let mut patch = HashMap::new();
+        patch.insert(
+            "designated_inputs".to_string(),
+            serde_json::json!([sample_mem.as_base_64()]),
+        );
+        manager
+            .update_brain_region_properties(&circuit_key, patch)
+            .unwrap();
+        manager.recompute_brain_region_io_registry().unwrap();
+        assert_eq!(
+            designated(&manager, "designated_inputs"),
+            vec![sample_mem.as_base_64()],
+            "classifier PATCH survives recompute"
+        );
+        let io = manager.recompute_brain_region_io_registry().unwrap();
+        assert!(
+            io.get(&circuit_key)
+                .is_none_or(|(i, o)| i.is_empty() && o.is_empty()),
+            "registry is observed traffic only"
+        );
 
         manager.apply_classifier_mapping_change(
             &class_id.as_base_64(),
@@ -15660,22 +15911,12 @@ pub(crate) mod tests {
             .unwrap()
             .class_output_area_id
             .clone();
-        let io = manager.recompute_brain_region_io_registry().unwrap();
-        let (inputs, outputs) = io.get(&circuit_key).expect("circuit io after class output");
-        assert_eq!(inputs, &vec![sample_mem.as_base_64()]);
-        assert!(outputs.contains(&error_id.as_base_64()));
-        assert!(outputs.contains(&output_id));
-        assert!(!outputs.contains(&class_mem.as_base_64()));
-
-        manager.apply_classifier_mapping_change(
-            &class_id.as_base_64(),
-            &class_mem.as_base_64(),
-            CLASSIFIER_CLASS_MORPHOLOGY,
-            true,
-        );
-        let io = manager.recompute_brain_region_io_registry().unwrap();
-        let outputs = &io.get(&circuit_key).expect("circuit io after unmap").1;
-        assert_eq!(outputs, &expected);
+        let classifier = manager.get_classifier("clf-io").unwrap().clone();
+        manager.upsert_classifier(classifier);
+        let outs = designated(&manager, "designated_outputs");
+        assert!(outs.contains(&error_id.as_base_64()));
+        assert!(outs.contains(&output_id));
+        assert!(!outs.contains(&class_mem.as_base_64()));
     }
 
     #[test]
@@ -16099,6 +16340,16 @@ pub(crate) mod tests {
                 serde_json::json!([mem_id.as_base_64()]),
             );
 
+        manager
+            .brain_regions
+            .get_region_mut(&r2_key)
+            .expect("R2")
+            .properties
+            .insert(
+                "designated_outputs".to_string(),
+                serde_json::json!([upstream_id.as_base_64()]),
+            );
+
         // (a) upstream -> memory episodic mapping creates the memory -> twin episodic edge.
         manager
             .update_cortical_mapping(
@@ -16305,12 +16556,9 @@ pub(crate) mod tests {
         let io = manager.recompute_brain_region_io_registry().unwrap();
         let child_inputs = &io.get(&child_key).expect("child region io").0;
         assert!(
-            child_inputs.contains(&member_id.as_base_64()),
-            "a designated member must stay a region input; got {child_inputs:?}"
-        );
-        assert!(
-            !child_inputs.contains(&stale_id.as_base_64()),
-            "a designated id that is not a member must not become a region input; got {child_inputs:?}"
+            !child_inputs.contains(&stale_id.as_base_64())
+                && !child_inputs.contains(&member_id.as_base_64()),
+            "designated ids are not observed traffic; got {child_inputs:?}"
         );
         let stored = manager
             .brain_regions

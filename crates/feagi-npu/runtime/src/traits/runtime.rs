@@ -421,6 +421,20 @@ pub trait SynapseStorage: Send + Sync {
 
     // === Synapse Creation ===
 
+    /// Index of the first valid synapse from `source` to `target`, if any.
+    ///
+    /// Default is a linear scan; implementations with a per-source index override it with an
+    /// O(out-degree) lookup.
+    fn find_synapse(&self, source: u32, target: u32) -> Option<usize> {
+        let valid = self.valid_mask();
+        self.source_neurons()
+            .iter()
+            .zip(self.target_neurons().iter())
+            .enumerate()
+            .find(|(i, (&s, &t))| s == source && t == target && valid[*i])
+            .map(|(i, _)| i)
+    }
+
     /// Add a single synapse (`edge_flag`: see `feagi_npu_neural::synapse::edge_flags`;
     /// `delay_bursts`: `>= 1` whole bursts until PSP is applied to the target).
     #[allow(clippy::too_many_arguments)]

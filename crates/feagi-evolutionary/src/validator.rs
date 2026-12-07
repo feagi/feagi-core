@@ -89,7 +89,188 @@ pub fn validate_genome(genome: &RuntimeGenome) -> ValidationResult {
     // Warn about memory.capture without a replay loop
     validate_memory_capture_loops(genome, &mut result);
 
+    // Board model: mappings that cross a region edge outside its ports (warnings only)
+    lint_region_boundary_crossings(genome, &mut result);
+
     result
+}
+
+/// Most boundary warnings listed individually; the rest are summarised in one line.
+const MAX_BOUNDARY_WARNINGS: usize = 20;
+
+/// Warn about every mapping that crosses a brain region edge without going through that
+/// region's ports (the board model). Never an error: loading a genome never fails on this.
+///
+/// A region's input/output ports are the areas it holds and lists in `designated_inputs` /
+/// `designated_outputs`, plus ports exported by a direct child (a non-member entry that a direct
+/// child has as a port on the same side). Every mapping that carries rules is classified, memory
+/// twin edges included.
+fn lint_region_boundary_crossings(genome: &RuntimeGenome, result: &mut ValidationResult) {
+    use std::collections::{HashMap, HashSet};
+
+    let parent_of: HashMap<&str, &str> = genome
+        .brain_regions
+        .iter()
+        .filter_map(|(id, r)| {
+            r.properties
+                .get("parent_region_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|p| !p.is_empty() && genome.brain_regions.contains_key(*p))
+                .map(|p| (id.as_str(), p))
+        })
+        .collect();
+    let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (child, parent) in &parent_of {
+        children.entry(parent).or_default().push(child);
+    }
+    let mut area_region: HashMap<String, &str> = HashMap::new();
+    let mut region_ids: Vec<&str> = genome.brain_regions.keys().map(String::as_str).collect();
+    region_ids.sort_unstable();
+    for rid in &region_ids {
+        for area in &genome.brain_regions[*rid].cortical_areas {
+            area_region.entry(area.as_base_64()).or_insert(rid);
+        }
+    }
+
+    type Ports = (HashSet<String>, HashSet<String>);
+    fn ports_of<'a>(
+        rid: &'a str,
+        genome: &RuntimeGenome,
+        children: &HashMap<&'a str, Vec<&'a str>>,
+        cache: &mut HashMap<&'a str, Ports>,
+    ) {
+        if cache.contains_key(rid) {
+            return;
+        }
+        // Placeholder first: a malformed genome with a parent cycle must not recurse forever.
+        cache.insert(rid, (HashSet::new(), HashSet::new()));
+        let kids: Vec<&str> = children.get(rid).cloned().unwrap_or_default();
+        for kid in &kids {
+            ports_of(kid, genome, children, cache);
+        }
+        let region = &genome.brain_regions[rid];
+        let list = |key: &str| -> Vec<String> {
+            region
+                .properties
+                .get(key)
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let members: HashSet<String> = region
+            .cortical_areas
+            .iter()
+            .map(|a| a.as_base_64())
+            .collect();
+        let resolve = |ids: Vec<String>, input: bool, cache: &HashMap<&str, Ports>| {
+            ids.into_iter()
+                .filter(|id| {
+                    members.contains(id)
+                        || kids.iter().any(|k| {
+                            cache
+                                .get(k)
+                                .is_some_and(|p| if input { &p.0 } else { &p.1 }.contains(id))
+                        })
+                })
+                .collect::<HashSet<String>>()
+        };
+        let entry = (
+            resolve(list("designated_inputs"), true, cache),
+            resolve(list("designated_outputs"), false, cache),
+        );
+        cache.insert(rid, entry);
+    }
+    let mut cache: HashMap<&str, Ports> = HashMap::new();
+    for rid in &region_ids {
+        ports_of(rid, genome, &children, &mut cache);
+    }
+
+    let chain_up = |start: &str| -> Vec<String> {
+        let mut chain = vec![start.to_string()];
+        let mut cur = start;
+        while let Some(p) = parent_of.get(cur) {
+            if chain.len() > genome.brain_regions.len() {
+                break; // parent cycle in a malformed genome
+            }
+            chain.push((*p).to_string());
+            cur = p;
+        }
+        chain
+    };
+    let name_of = |rid: &str| -> String {
+        genome
+            .brain_regions
+            .get(rid)
+            .map(|r| r.name.clone())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| rid.to_string())
+    };
+
+    let mut found: Vec<String> = Vec::new();
+    for (src_id, area) in &genome.cortical_areas {
+        let Some(Value::Object(dstmap)) = area.properties.get("cortical_mapping_dst") else {
+            continue;
+        };
+        let src_b64 = src_id.as_base_64();
+        let Some(&src_region) = area_region.get(&src_b64) else {
+            continue;
+        };
+        for (dst_b64, rules) in dstmap {
+            let has_rules = match rules {
+                Value::Array(a) => !a.is_empty(),
+                Value::Object(o) => !o.is_empty(),
+                _ => false,
+            };
+            let Some(&dst_region) = area_region.get(dst_b64) else {
+                continue;
+            };
+            if !has_rules || src_region == dst_region {
+                continue;
+            }
+            let src_chain = chain_up(src_region);
+            let dst_chain = chain_up(dst_region);
+            let src_name = area.name.clone();
+            let dst_name = CorticalID::try_from_base_64(dst_b64)
+                .ok()
+                .and_then(|id| genome.cortical_areas.get(&id).map(|a| a.name.clone()))
+                .unwrap_or_else(|| dst_b64.clone());
+            for r in src_chain.iter().take_while(|r| !dst_chain.contains(r)) {
+                if !cache
+                    .get(r.as_str())
+                    .is_some_and(|p| p.1.contains(&src_b64))
+                {
+                    found.push(format!(
+                        "Mapping {src_name} -> {dst_name} leaves brain region {} but {src_name} is not an output port of it",
+                        name_of(r)
+                    ));
+                }
+            }
+            for r in dst_chain.iter().take_while(|r| !src_chain.contains(r)) {
+                if !cache.get(r.as_str()).is_some_and(|p| p.0.contains(dst_b64)) {
+                    found.push(format!(
+                        "Mapping {src_name} -> {dst_name} enters brain region {} but {dst_name} is not an input port of it",
+                        name_of(r)
+                    ));
+                }
+            }
+        }
+    }
+    found.sort();
+    let extra = found.len().saturating_sub(MAX_BOUNDARY_WARNINGS);
+    for line in found.into_iter().take(MAX_BOUNDARY_WARNINGS) {
+        result.add_warning(line);
+    }
+    if extra > 0 {
+        result.add_warning(format!(
+            "{extra} more mappings cross a brain region edge outside its ports"
+        ));
+    }
 }
 
 /// Warning for a memory area that records with `memory.capture` but has no

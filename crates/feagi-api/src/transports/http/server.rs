@@ -1110,6 +1110,10 @@ fn create_v1_router() -> Router<ApiState> {
             axum::routing::post(burst_engine::post_hold),
         )
         .route(
+            "/burst_engine/step",
+            axum::routing::post(burst_engine::post_step),
+        )
+        .route(
             "/burst_engine/resume",
             axum::routing::post(burst_engine::post_resume),
         )

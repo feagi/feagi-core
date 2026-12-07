@@ -88,6 +88,11 @@ pub struct RemoteFeagiRuntime {
     motor_buffer: CorticalMappedXYZPNeuronVoxels,
     /// Last submitted sensory frame; re-published every burst of the next `step`, then dropped.
     held_sensory: Option<CorticalMappedXYZPNeuronVoxels>,
+    /// Reward stimulation not yet sent. FEAGI's sensory receiver keeps only the newest of the
+    /// frames that queue up between two of its polls, and the next sensory frame follows a reward
+    /// within microseconds, so a reward frame of its own would be replaced before the burst loop
+    /// sees it. It rides in the next outgoing frame instead (see [`merge_reward_into`]).
+    pending_reward: Option<CorticalMappedXYZPNeuronVoxels>,
     increment: u16,
     /// Areas each affect channel stimulates. Core affect areas until
     /// [`RemoteFeagiRuntime::set_reward_targets`] names reward modulators.
@@ -127,6 +132,35 @@ fn present_held_frame<F>(
         wait_one_burst();
     }
     Ok(())
+}
+
+/// Returns `frame` with every voxel of `reward` added to its area. The held sensory frame is
+/// re-published every burst, so the reward is merged into a copy that is sent once.
+fn merge_reward_into(
+    frame: &CorticalMappedXYZPNeuronVoxels,
+    reward: &CorticalMappedXYZPNeuronVoxels,
+) -> CorticalMappedXYZPNeuronVoxels {
+    let mut merged = frame.clone();
+    add_voxels(&mut merged, reward);
+    merged
+}
+
+/// Appends every voxel of `extra` to the same area of `target`, creating missing areas.
+fn add_voxels(target: &mut CorticalMappedXYZPNeuronVoxels, extra: &CorticalMappedXYZPNeuronVoxels) {
+    for cortical_id in extra.keys() {
+        let Some(voxels) = extra.get_neurons_of(cortical_id) else {
+            continue;
+        };
+        if !target.contains_cortical_id(cortical_id) {
+            target.insert(*cortical_id, NeuronVoxelXYZPArrays::new());
+        }
+        let area = target
+            .get_neurons_of_mut(cortical_id)
+            .expect("area was just inserted");
+        for voxel in voxels.iter() {
+            area.push(&voxel);
+        }
+    }
 }
 
 impl RemoteFeagiRuntime {
@@ -211,6 +245,7 @@ impl RemoteFeagiRuntime {
             recv_buffer: FeagiByteContainer::new_empty(),
             motor_buffer: CorticalMappedXYZPNeuronVoxels::new(),
             held_sensory: None,
+            pending_reward: None,
             increment: 0,
             reward_targets: RewardTargets::core_affect(),
             burst_period: config.burst_period,
@@ -269,7 +304,10 @@ impl FeagiRuntime for RemoteFeagiRuntime {
     type MotorFrame = CorticalMappedXYZPNeuronVoxels;
 
     fn submit_sensory(&mut self, frame: Self::SensoryFrame) -> Result<(), TrainerError> {
-        self.publish_neurons(&frame)?;
+        match self.pending_reward.take() {
+            Some(reward) => self.publish_neurons(&merge_reward_into(&frame, &reward))?,
+            None => self.publish_neurons(&frame)?,
+        }
         self.held_sensory = Some(frame);
         Ok(())
     }
@@ -296,7 +334,12 @@ impl FeagiRuntime for RemoteFeagiRuntime {
         if affect.is_empty() {
             return Ok(());
         }
-        self.publish_neurons(&affect)
+        // Sent with the next sensory frame, or at the start of the next step if none comes first.
+        match self.pending_reward.as_mut() {
+            Some(pending) => add_voxels(pending, &affect),
+            None => self.pending_reward = Some(affect),
+        }
+        Ok(())
     }
 
     fn step(&mut self, ticks: u32) -> Result<(), TrainerError> {
@@ -305,6 +348,11 @@ impl FeagiRuntime for RemoteFeagiRuntime {
         // in one burst, so the submitted frame is re-published every burst of this step; a
         // following step (silence gap) publishes nothing.
         self.command_agent.send_heartbeat().map_err(transient)?;
+        if let Some(reward) = self.pending_reward.take() {
+            // No sensory frame followed the reward: send it alone; a burst period passes before
+            // the next frame.
+            self.publish_neurons(&reward)?;
+        }
         let held = self.held_sensory.take();
         let burst_period = self.burst_period;
         present_held_frame(
@@ -369,6 +417,7 @@ impl FeagiRuntime for RemoteFeagiRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use feagi_structures::genomic::cortical_area::{CoreCorticalType, CorticalID};
 
     /// Runs one step and returns the ordered event log: `P` = publish, `W` = wait one burst.
     fn events(held: Option<&u8>, ticks: u32) -> String {
@@ -400,6 +449,65 @@ mod tests {
     #[test]
     fn silence_step_without_held_frame_only_waits() {
         assert_eq!(events(None, 3), "WWW");
+    }
+
+    fn id(core: CoreCorticalType) -> CorticalID {
+        core.to_cortical_id()
+    }
+
+    fn frame_with(
+        core: CoreCorticalType,
+        voxels: &[(u32, u32, u32, f32)],
+    ) -> CorticalMappedXYZPNeuronVoxels {
+        let mut frame = CorticalMappedXYZPNeuronVoxels::new();
+        let mut area = NeuronVoxelXYZPArrays::new();
+        for (x, y, z, p) in voxels {
+            area.push_raw(*x, *y, *z, *p);
+        }
+        frame.insert(id(core), area);
+        frame
+    }
+
+    /// Models FEAGI's sensory receiver: of the frames queued between two polls, only the last
+    /// one reaches the burst loop.
+    fn newest_of_queued(
+        queued: &[CorticalMappedXYZPNeuronVoxels],
+    ) -> CorticalMappedXYZPNeuronVoxels {
+        queued.last().expect("a frame was queued").clone()
+    }
+
+    #[test]
+    fn reward_merged_into_the_next_sensory_frame_survives_newest_wins_receipt() {
+        let sensory = frame_with(CoreCorticalType::Power, &[(0, 0, 0, 1.0)]);
+        let reward = frame_with(CoreCorticalType::Pain, &[(0, 0, 0, 0.3)]);
+        // Old behavior: reward sent as its own frame right before the next sensory frame.
+        let received_old = newest_of_queued(&[reward.clone(), sensory.clone()]);
+        assert!(!received_old.contains_cortical_id(&id(CoreCorticalType::Pain)));
+        // New behavior: the reward rides in the sensory frame.
+        let merged = merge_reward_into(&sensory, &reward);
+        let received_new = newest_of_queued(std::slice::from_ref(&merged));
+        let pain = received_new
+            .get_neurons_of(&id(CoreCorticalType::Pain))
+            .expect("pain area present");
+        assert_eq!(pain.len(), 1);
+        assert_eq!(pain.get_p(0).unwrap(), 0.3);
+        assert!(received_new.contains_cortical_id(&id(CoreCorticalType::Power)));
+        // The held frame stays reward-free, so later bursts do not repeat the reward.
+        assert!(!sensory.contains_cortical_id(&id(CoreCorticalType::Pain)));
+    }
+
+    #[test]
+    fn merge_appends_to_an_area_the_frame_already_has() {
+        let sensory = frame_with(CoreCorticalType::Pain, &[(0, 0, 0, 0.2)]);
+        let reward = frame_with(CoreCorticalType::Pain, &[(0, 0, 0, 0.3)]);
+        let merged = merge_reward_into(&sensory, &reward);
+        assert_eq!(
+            merged
+                .get_neurons_of(&id(CoreCorticalType::Pain))
+                .unwrap()
+                .len(),
+            2
+        );
     }
 
     #[test]

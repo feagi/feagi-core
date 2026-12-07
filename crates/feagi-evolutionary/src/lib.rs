@@ -49,6 +49,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 mod amalgamation_fit;
 mod amalgamation_modulators;
 mod amalgamation_remap;
+pub mod area_property_table;
 pub mod circuit;
 pub mod converter_flat;
 pub mod converter_flat_full;
@@ -59,6 +60,7 @@ pub mod genome;
 pub mod modulators;
 pub mod plasticity_detector;
 pub mod random;
+pub mod randomizer_seed;
 pub mod runtime;
 pub mod storage;
 pub mod templates;
@@ -114,6 +116,11 @@ pub use plasticity_detector::{
     DEFAULT_MEMORY_FIRING_THRESHOLD, LTM_EVICTION_KEY, MEMORY_NEURON_CAP_KEY, MP_CHANGE_MODE_KEY,
     MP_DELTA_QUANTIZATION_KEY, MP_LEARNING_ENABLED_KEY, MP_RATIO_QUANTIZATION_KEY,
     REPLAY_TRIGGER_KEY,
+};
+pub use randomizer_seed::{
+    ensure_randomizer_seed, ensure_randomizer_seeds_in_genome, ensure_randomizer_seeds_in_rules,
+    generate_rule_seed, is_randomizer_rule, rule_seed, MAX_GENERATED_RULE_SEED,
+    RANDOMIZER_MORPHOLOGY_ID, RULE_SEED_KEY,
 };
 pub use runtime::{
     GenomeMetadata, GenomeSignatures, GenomeStats, Morphology, MorphologyParameters,

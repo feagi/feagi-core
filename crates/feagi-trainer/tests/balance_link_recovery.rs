@@ -253,6 +253,7 @@ fn run_phase(
         deliver_reward: None,
         plasticity: None,
         reward_policy: BalanceRewardPolicy::Affect,
+        reward_history: None,
         data: None,
         apply_event: None,
         recovery,

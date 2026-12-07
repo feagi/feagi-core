@@ -332,24 +332,12 @@ pub fn sync_runtime_genome_from_connectome(
     }
 }
 
-/// Live-area property names (the ones the NPU accessors and runtime updates use) and the genome
-/// names the converter reads and writes for the same setting.
-const RUNTIME_TO_GENOME_KEYS: [(&str, &str); 3] = [
-    ("neurons_per_voxel", "per_voxel_neuron_cnt"),
-    ("consecutive_fire_limit", "consecutive_fire_cnt_max"),
-    ("snooze_period", "snooze_length"),
-];
-
 /// Copy each live-area setting to the genome name the converter reads. An area created at runtime
 /// holds only the live names, so without this its export writes the converter's defaults
-/// instead of the values the area runs with. The live names win: they are what runs and what
-/// runtime updates change.
+/// instead of the values the area runs with. The alias table is the converters' own
+/// (`feagi_evolutionary::area_property_table`); the live names win.
 fn mirror_runtime_property_keys(properties: &mut HashMap<String, serde_json::Value>) {
-    for (runtime, genome) in RUNTIME_TO_GENOME_KEYS {
-        if let Some(value) = properties.get(runtime).cloned() {
-            properties.insert(genome.to_string(), value);
-        }
-    }
+    feagi_evolutionary::area_property_table::normalize_area_aliases(properties);
 }
 
 /// Whether the area is a memory area in this genome.

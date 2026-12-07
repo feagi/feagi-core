@@ -20,8 +20,9 @@
 //! either side, out-of-bounds vectors) and a table of how `PatternElement::from_value` parses
 //! token strings, including strings it silently turns into `*`.
 //!
-//! `randomizer` and `lateral_pairs_x` are in the genome but have no code path in
-//! `apply_function_morphology` (it falls through to `Ok(0)`), so they have no trace.
+//! `lateral_pairs_x` is in the genome but has no code path in `apply_function_morphology`
+//! (it falls through to `Ok(0)`), so it has no trace. `randomizer` is seeded per mapping rule
+//! and is covered by `randomizer_mapping.rs`, not by a golden trace.
 //!
 //! By default the test regenerates the traces and asserts they equal
 //! `tests/fixtures/connectivity-rules/golden-traces.json`. `feagi_core_commit` is ignored.

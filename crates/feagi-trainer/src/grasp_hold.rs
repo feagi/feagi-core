@@ -887,6 +887,29 @@ pub fn grasp_phase_metrics(phase: &GraspPhaseReport) -> BTreeMap<String, f64> {
 
 /// Scorecard for one grasp phase. Train and test share dataset identity so a protocol
 /// evaluation can compare them.
+/// Pass verdict of one grasp phase. `None` unless `is_test_phase`, a `request` is given and
+/// enough attempts ran (see [`Verdict::evaluate`](crate::contracts::Verdict::evaluate)).
+pub fn grasp_phase_verdict(
+    phase: &GraspPhaseReport,
+    is_test_phase: bool,
+    request: Option<&crate::contracts::VerdictRequest>,
+) -> Option<crate::contracts::Verdict> {
+    let request = request?;
+    let attempts = phase.attempts.len() as u32;
+    let successes = phase
+        .attempts
+        .iter()
+        .filter(|a| a.outcome == GraspAttemptOutcome::Success)
+        .count() as u32;
+    crate::contracts::Verdict::evaluate(
+        request,
+        is_test_phase,
+        attempts,
+        successes,
+        "grasp held within the task's success rule",
+    )
+}
+
 pub fn grasp_phase_scorecard(
     scorecard_id: &str,
     connectome_hash: &str,
@@ -928,6 +951,7 @@ pub fn grasp_phase_scorecard(
         skip: None,
         elapsed_ms: None,
         sample_draw_seed: None,
+        verdict: None,
         metadata: BTreeMap::new(),
     }
 }

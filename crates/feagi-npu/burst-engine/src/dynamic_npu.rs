@@ -254,6 +254,32 @@ where
         }
     }
 
+    /// Batch add synapses (one storage write lock; `edge_flags` length must match the batch).
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_synapses_batch(
+        &mut self,
+        sources: Vec<NeuronId>,
+        targets: Vec<NeuronId>,
+        weights: Vec<SynapticWeight>,
+        postsynaptic_potentials: Vec<SynapticPsp>,
+        synapse_types: Vec<SynapseType>,
+        edge_flags: Option<Vec<u8>>,
+        delay_bursts: Vec<u8>,
+    ) -> Result<()> {
+        dispatch_mut!(
+            self,
+            add_synapses_batch(
+                sources,
+                targets,
+                weights,
+                postsynaptic_potentials,
+                synapse_types,
+                edge_flags,
+                delay_bursts
+            )
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn add_synapse(
         &mut self,
@@ -824,6 +850,11 @@ where
         dispatch!(self, get_synapse_eligibility_trace(synapse_idx))
     }
 
+    /// Set eligibility traces for the contiguous synapse indices `start..start + traces.len()`.
+    pub fn set_synapse_eligibility_traces_from(&mut self, start: usize, traces: &[f32]) -> bool {
+        dispatch_mut!(self, set_synapse_eligibility_traces_from(start, traces))
+    }
+
     pub fn set_synapse_eligibility_trace(&mut self, synapse_idx: usize, trace: f32) -> bool {
         dispatch_mut!(self, set_synapse_eligibility_trace(synapse_idx, trace))
     }
@@ -1177,6 +1208,13 @@ where
         neuron_id: u32,
     ) -> Vec<(u32, f32, f32, u8, u8, u16)> {
         dispatch!(self, get_incoming_synapses_detailed(neuron_id))
+    }
+
+    pub fn get_incoming_synapses_detailed_batch(
+        &self,
+        neuron_ids: &[u32],
+    ) -> crate::npu::IncomingSynapsesByTarget {
+        dispatch!(self, get_incoming_synapses_detailed_batch(neuron_ids))
     }
 
     pub fn get_outgoing_synapses_detailed(

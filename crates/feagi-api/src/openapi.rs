@@ -357,6 +357,7 @@ use crate::{
         crate::endpoints::burst_engine::post_stop,
         crate::endpoints::burst_engine::post_hold,
         crate::endpoints::burst_engine::post_resume,
+        crate::endpoints::burst_engine::post_step,
         crate::endpoints::burst_engine::get_config,
         crate::endpoints::burst_engine::put_config,
         crate::endpoints::burst_engine::get_fire_ledger_area_window_size,
@@ -451,6 +452,9 @@ use crate::{
         schemas(
             // Common
             ApiError,
+
+            // Burst engine
+            crate::endpoints::burst_engine::StepRequest,
 
             // Health
             HealthCheckResponseV1,

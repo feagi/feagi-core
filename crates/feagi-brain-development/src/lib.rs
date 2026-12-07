@@ -79,7 +79,9 @@ pub use types::Position;
 pub use feagi_evolutionary::{GenomeParser, GenomeSaver, ParsedGenome};
 
 // Re-export connectome manager
-pub use connectome_manager::{BrainRegionIoRegistry, ConnectomeConfig, ConnectomeManager};
+pub use connectome_manager::{
+    BrainRegionIoRegistry, ConnectomeConfig, ConnectomeManager, MembershipOutcome,
+};
 
 // Re-export neuroembryogenesis
 pub use neuroembryogenesis::{DevelopmentProgress, DevelopmentStage, Neuroembryogenesis};

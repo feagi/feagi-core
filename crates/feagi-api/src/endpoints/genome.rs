@@ -1547,7 +1547,7 @@ async fn apply_amalgamation(
 
             // Import the cortical mapping
             match connectome_service
-                .update_cortical_mapping(
+                .update_cortical_mapping_for_import(
                     src_area_id.clone(),
                     dst_area_id.clone(),
                     mapping_array.clone(),
@@ -1653,6 +1653,12 @@ async fn apply_amalgamation(
         };
         for mapping in &plan.mappings {
             let (src, dst) = (live_id(&mapping.src), live_id(&mapping.dst));
+            let port_notices = crate::endpoints::block_wiring::designate_wiring_ports(
+                connectome_service,
+                &src,
+                &dst,
+            )
+            .await?;
             let synapse_count = connectome_service
                 .update_cortical_mapping(src.clone(), dst.clone(), mapping.rules.clone())
                 .await
@@ -1664,6 +1670,7 @@ async fn apply_amalgamation(
                 "src": src,
                 "dst": dst,
                 "synapse_count": synapse_count,
+                "auto_designated_ports": port_notices,
             }));
         }
     }
@@ -2492,14 +2499,46 @@ pub async fn get_properties(
     )
 )]
 pub async fn post_validate(
-    State(_state): State<ApiState>,
-    Json(_genome): Json<serde_json::Value>,
+    State(state): State<ApiState>,
+    body: Option<Json<serde_json::Value>>,
 ) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
-    // TODO: Implement genome validation
+    /// Most warnings listed in the reply; `warnings_total` carries the full count.
+    const MAX_REPLY_WARNINGS: usize = 50;
+
+    // An empty body or `{}` validates the live genome; anything else is the genome to check.
+    let supplied = body
+        .map(|Json(v)| v)
+        .filter(|v| !v.as_object().is_some_and(|o| o.is_empty()) && !v.is_null());
+    let genome_json = match supplied {
+        Some(value) => value.to_string(),
+        None => state
+            .genome_service
+            .as_ref()
+            .save_genome(feagi_services::types::SaveGenomeParams {
+                genome_id: None,
+                genome_title: None,
+            })
+            .await
+            .map_err(ApiError::from)?,
+    };
+    let genome = feagi_evolutionary::load_genome_from_json(&genome_json)
+        .map_err(|e| ApiError::invalid_input(format!("Failed to parse genome: {}", e)))?;
+    let result = feagi_evolutionary::validate_genome(&genome);
+
+    let warnings_total = result.warnings.len();
+    let warnings: Vec<String> = result
+        .warnings
+        .into_iter()
+        .take(MAX_REPLY_WARNINGS)
+        .collect();
     let mut response = HashMap::new();
-    response.insert("valid".to_string(), serde_json::json!(true));
-    response.insert("errors".to_string(), serde_json::json!([]));
-    response.insert("warnings".to_string(), serde_json::json!([]));
+    response.insert("valid".to_string(), serde_json::json!(result.valid));
+    response.insert("errors".to_string(), serde_json::json!(result.errors));
+    response.insert("warnings".to_string(), serde_json::json!(warnings));
+    response.insert(
+        "warnings_total".to_string(),
+        serde_json::json!(warnings_total),
+    );
 
     Ok(Json(response))
 }

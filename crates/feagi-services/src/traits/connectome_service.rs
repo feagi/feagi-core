@@ -128,6 +128,32 @@ pub trait ConnectomeService: Send + Sync {
     ///
     async fn get_cortical_area_ids(&self) -> ServiceResult<Vec<String>>;
 
+    /// Map every cortical ID (base64) to the area's name, read under one lock acquisition and
+    /// without building full area info (no neuron or synapse counting).
+    async fn get_cortical_id_name_map(&self) -> ServiceResult<HashMap<String, String>> {
+        let ids = self.get_cortical_area_ids().await?;
+        let mut map = HashMap::with_capacity(ids.len());
+        for id in ids {
+            if let Ok(area) = self.get_cortical_area(&id).await {
+                map.insert(id, area.name);
+            }
+        }
+        Ok(map)
+    }
+
+    /// Map every `cortical_idx` to its base64 cortical ID.
+    ///
+    /// Cheap (no per-area neuron or synapse counting), for callers that only translate
+    /// indices from the burst engine. The default goes through `list_cortical_areas`.
+    async fn get_cortical_idx_to_id_map(&self) -> ServiceResult<HashMap<u32, String>> {
+        Ok(self
+            .list_cortical_areas()
+            .await?
+            .into_iter()
+            .map(|a| (a.cortical_idx, a.cortical_id))
+            .collect())
+    }
+
     /// Check if a cortical area exists
     ///
     /// # Arguments
@@ -221,6 +247,18 @@ pub trait ConnectomeService: Send + Sync {
     /// * `ServiceError::InvalidInput` - Region is the root region
     ///
     async fn delete_brain_region_raise_members(&self, region_id: &str) -> ServiceResult<()>;
+
+    /// Move cortical areas and/or whole regions into `to_region`, keeping every mapping.
+    ///
+    /// Checked by the board rule: moved ports are re-marked on the new region with a notice, and
+    /// the move is refused (`ServiceError::Conflict`) when it would add violations that
+    /// designation cannot fix.
+    async fn change_region_membership(
+        &self,
+        areas: Vec<String>,
+        regions: Vec<String>,
+        to_region: &str,
+    ) -> ServiceResult<MembershipReport>;
 
     /// Update a brain region
     ///
@@ -380,6 +418,31 @@ pub trait ConnectomeService: Send + Sync {
             .update_cortical_mapping_with_mode(src_area_id, dst_area_id, mapping_data)
             .await?
             .synapse_count)
+    }
+
+    /// Designate exactly the ports a mapping `src -> dst` needs to cross region edges (the
+    /// source as output port and the destination as input port of the regions whose edge it
+    /// crosses). A mapping that crosses no edge designates nothing. Returns one plain-words
+    /// notice per port designated.
+    async fn designate_ports_for_mapping(
+        &self,
+        _src_area_id: &str,
+        _dst_area_id: &str,
+    ) -> ServiceResult<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    /// Write one mapping of a genome import. Same as [`Self::update_cortical_mapping`] except the
+    /// board rule is not enforced: loading or importing a genome never fails on mappings that
+    /// cross a region edge outside its ports (the genome lint reports them).
+    async fn update_cortical_mapping_for_import(
+        &self,
+        src_area_id: String,
+        dst_area_id: String,
+        mapping_data: Vec<serde_json::Value>,
+    ) -> ServiceResult<usize> {
+        self.update_cortical_mapping(src_area_id, dst_area_id, mapping_data)
+            .await
     }
 
     /// Same as [`Self::update_cortical_mapping`], and also reports how the change was applied:

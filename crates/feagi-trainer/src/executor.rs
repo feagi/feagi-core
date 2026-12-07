@@ -251,6 +251,7 @@ impl<'a> SampleDataWriter<'a> {
             sim_time_s: None,
             step: Some(index),
             episode: Some(self.repeat),
+            feagi_burst: None,
         }
     }
 
@@ -842,6 +843,7 @@ fn assemble_scorecard_inner(
         skip,
         elapsed_ms: None,
         sample_draw_seed: provenance.sample_draw_seed,
+        verdict: None,
         metadata: BTreeMap::new(),
     }
 }
@@ -1066,6 +1068,7 @@ where
                     sim_time_s: None,
                     step: Some(0),
                     episode: Some(episode),
+                    feagi_burst: None,
                 },
                 "episode_start",
                 &format!("seed {episode_seed}"),
@@ -1149,6 +1152,7 @@ where
                     sim_time_s: None,
                     step: Some(step_rewards.len() as u64),
                     episode: Some(episode),
+                    feagi_burst: None,
                 },
                 "episode_end",
                 outcome_name,

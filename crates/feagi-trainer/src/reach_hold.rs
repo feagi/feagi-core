@@ -434,6 +434,29 @@ pub fn phase_metrics(phase: &ReachPhaseReport) -> BTreeMap<String, f64> {
     metrics
 }
 
+/// Pass verdict of one reach phase. `None` unless `is_test_phase`, a `request` is given and
+/// enough attempts ran (see [`Verdict::evaluate`](crate::contracts::Verdict::evaluate)).
+pub fn reach_phase_verdict(
+    phase: &ReachPhaseReport,
+    is_test_phase: bool,
+    request: Option<&crate::contracts::VerdictRequest>,
+) -> Option<crate::contracts::Verdict> {
+    let request = request?;
+    let attempts = phase.attempts.len() as u32;
+    let successes = phase
+        .attempts
+        .iter()
+        .filter(|a| a.outcome == ReachAttemptOutcome::Success)
+        .count() as u32;
+    crate::contracts::Verdict::evaluate(
+        request,
+        is_test_phase,
+        attempts,
+        successes,
+        "reach held within the task's success rule",
+    )
+}
+
 /// Scorecard for one reach phase. Train and test share dataset identity so a
 /// protocol evaluation can compare them.
 pub fn reach_phase_scorecard(
@@ -477,6 +500,7 @@ pub fn reach_phase_scorecard(
         skip: None,
         elapsed_ms: None,
         sample_draw_seed: None,
+        verdict: None,
         metadata: BTreeMap::new(),
     }
 }

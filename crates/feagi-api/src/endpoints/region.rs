@@ -114,7 +114,8 @@ pub async fn get_regions_members(
         Ok(regions) => {
             trace!(target: "feagi-api", "Found {} brain regions to return", regions.len());
             let mut result = HashMap::new();
-            for region in regions {
+            let effective_ports = EffectivePorts::new(&regions);
+            for region in &regions {
                 trace!(
                     target: "feagi-api",
                     "Region: {} ({}) with {} areas",
@@ -146,31 +147,6 @@ pub async fn get_regions_members(
                     })
                     .unwrap_or_default();
 
-                // Declared region IO roles (persisted in genome `properties`; drives BV IO preset).
-                let designated_inputs = region
-                    .properties
-                    .get("designated_inputs")
-                    .and_then(|v| v.as_array())
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|v| v.as_str().map(String::from))
-                            .collect::<Vec<String>>()
-                    })
-                    .unwrap_or_default();
-
-                let designated_outputs = region
-                    .properties
-                    .get("designated_outputs")
-                    .and_then(|v| v.as_array())
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|v| v.as_str().map(String::from))
-                            .collect::<Vec<String>>()
-                    })
-                    .unwrap_or_default();
-
-                // Deleted areas can linger in these lists. Brain Visualizer resolves every
-                // input id to a cortical area, so only current members are returned.
                 let members: std::collections::HashSet<&str> =
                     region.cortical_areas.iter().map(String::as_str).collect();
                 let inputs: Vec<String> = inputs
@@ -181,14 +157,9 @@ pub async fn get_regions_members(
                     .into_iter()
                     .filter(|id| members.contains(id.as_str()))
                     .collect();
-                let designated_inputs: Vec<String> = designated_inputs
-                    .into_iter()
-                    .filter(|id| members.contains(id.as_str()))
-                    .collect();
-                let designated_outputs: Vec<String> = designated_outputs
-                    .into_iter()
-                    .filter(|id| members.contains(id.as_str()))
-                    .collect();
+                // Declared ports: members, plus ports exported by a direct child region.
+                let designated_inputs = effective_ports.inputs(&region.region_id);
+                let designated_outputs = effective_ports.outputs(&region.region_id);
 
                 trace!(
                     target: "feagi-api",
@@ -241,7 +212,7 @@ pub async fn get_regions_members(
                         "outputs": outputs,
                         "designated_inputs": designated_inputs,
                         "designated_outputs": designated_outputs,
-                        "port_encoding": port_encoding_json(&region.properties, &region.cortical_areas),
+                        "port_encoding": port_encoding_read_through(&regions, &effective_ports, &region.region_id),
                         "classifier_circuit": region
                             .properties
                             .get("classifier_circuit")
@@ -389,6 +360,9 @@ pub async fn post_region(
         ("regions".to_string(), serde_json::json!(info.child_regions)),
     ]);
 
+    if let Some(notices) = info.properties.get("auto_designation_notices") {
+        response.insert("notices".to_string(), notices.clone());
+    }
     if let Some(inputs) = info.properties.get("inputs") {
         response.insert("inputs".to_string(), inputs.clone());
     }
@@ -579,65 +553,114 @@ pub async fn post_clone(
 }
 
 /// PUT /v1/region/relocate_members
+///
+/// Body: `{ "<region or cortical area id>": { "parent_region_id"?, "coordinate_2d"?, "coordinate_3d"? } }`.
+/// With `parent_region_id` the object (region or cortical area) moves into that region through the
+/// membership rule: ports that move are re-marked on the new region (see `notices` in the reply),
+/// and a move that would add mappings crossing a region edge outside its ports is refused (409).
+/// `violations` lists any that already existed.
 #[utoipa::path(put, path = "/v1/region/relocate_members", tag = "region")]
 pub async fn put_relocate_members(
     State(state): State<ApiState>,
     Json(request): Json<HashMap<String, serde_json::Value>>,
-) -> ApiResult<Json<HashMap<String, String>>> {
+) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
     let connectome_service = state.connectome_service.as_ref();
 
     if request.is_empty() {
         return Err(ApiError::invalid_input("Request cannot be empty"));
     }
 
-    let mut updated_regions: Vec<String> = Vec::new();
+    // Moves grouped by target region: (areas, regions).
+    let mut moves: HashMap<String, (Vec<String>, Vec<String>)> = HashMap::new();
+    let mut coordinate_updates: Vec<(String, HashMap<String, serde_json::Value>)> = Vec::new();
+    let mut updated: Vec<String> = Vec::new();
 
-    for (region_id, payload) in request {
+    for (object_id, payload) in &request {
         let payload_obj = payload.as_object().ok_or_else(|| {
-            ApiError::invalid_input(format!("Region '{}' entry must be an object", region_id))
+            ApiError::invalid_input(format!("Entry '{}' must be an object", object_id))
         })?;
+        let is_region = connectome_service
+            .brain_region_exists(object_id)
+            .await
+            .map_err(ApiError::from)?;
 
-        if payload_obj.contains_key("parent_region_id") {
-            return Err(ApiError::invalid_input(
-                "parent_region_id relocation is not implemented via relocate_members",
-            ));
-        }
-
-        let mut properties: HashMap<String, serde_json::Value> = HashMap::new();
-        if let Some(value) = payload_obj
-            .get("coordinate_2d")
-            .or_else(|| payload_obj.get("coordinates_2d"))
+        if let Some(target) = payload_obj
+            .get("parent_region_id")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
         {
-            properties.insert("coordinate_2d".to_string(), value.clone());
-        }
-        if let Some(value) = payload_obj
-            .get("coordinate_3d")
-            .or_else(|| payload_obj.get("coordinates_3d"))
-        {
-            properties.insert("coordinate_3d".to_string(), value.clone());
+            let entry = moves.entry(target.to_string()).or_default();
+            if is_region {
+                entry.1.push(object_id.clone());
+            } else {
+                entry.0.push(object_id.clone());
+            }
+            updated.push(object_id.clone());
         }
 
-        if properties.is_empty() {
+        if is_region {
+            let mut properties: HashMap<String, serde_json::Value> = HashMap::new();
+            if let Some(value) = payload_obj
+                .get("coordinate_2d")
+                .or_else(|| payload_obj.get("coordinates_2d"))
+            {
+                properties.insert("coordinate_2d".to_string(), value.clone());
+            }
+            if let Some(value) = payload_obj
+                .get("coordinate_3d")
+                .or_else(|| payload_obj.get("coordinates_3d"))
+            {
+                properties.insert("coordinate_3d".to_string(), value.clone());
+            }
+            if properties.is_empty() && !payload_obj.contains_key("parent_region_id") {
+                return Err(ApiError::invalid_input(format!(
+                    "Region '{}' has no supported properties to update",
+                    object_id
+                )));
+            }
+            if !properties.is_empty() {
+                coordinate_updates.push((object_id.clone(), properties));
+                if !updated.contains(object_id) {
+                    updated.push(object_id.clone());
+                }
+            }
+        } else if !payload_obj.contains_key("parent_region_id") {
             return Err(ApiError::invalid_input(format!(
-                "Region '{}' has no supported properties to update",
-                region_id
+                "Entry '{}' is not a brain region and has no parent_region_id",
+                object_id
             )));
         }
+    }
 
+    let mut notices: Vec<String> = Vec::new();
+    let mut violations: Vec<serde_json::Value> = Vec::new();
+    for (target, (areas, regions)) in moves {
+        let report = connectome_service
+            .change_region_membership(areas, regions, &target)
+            .await
+            .map_err(ApiError::from)?;
+        notices.extend(report.notices);
+        violations.extend(report.violations);
+    }
+    for (region_id, properties) in coordinate_updates {
         connectome_service
             .update_brain_region(&region_id, properties)
             .await
             .map_err(ApiError::from)?;
-
-        updated_regions.push(region_id);
     }
 
     Ok(Json(HashMap::from([
         (
             "message".to_string(),
-            format!("Updated {} brain regions", updated_regions.len()),
+            serde_json::json!(format!("Updated {} objects", updated.len())),
         ),
-        ("region_ids".to_string(), updated_regions.join(", ")),
+        (
+            "region_ids".to_string(),
+            serde_json::json!(updated.join(", ")),
+        ),
+        ("notices".to_string(), serde_json::json!(notices)),
+        ("violations".to_string(), serde_json::json!(violations)),
     ])))
 }
 
@@ -797,9 +820,14 @@ pub async fn get_region_detail(
         "parent_region_id".to_string(),
         serde_json::json!(region.parent_id),
     );
+    let all_regions = connectome_service
+        .list_brain_regions()
+        .await
+        .map_err(ApiError::from)?;
+    let effective_ports = EffectivePorts::new(&all_regions);
     response.insert(
         PORT_ENCODING_KEY.to_string(),
-        port_encoding_json(&region.properties, &region.cortical_areas),
+        port_encoding_read_through(&all_regions, &effective_ports, &region.region_id),
     );
 
     Ok(Json(response))
@@ -812,37 +840,224 @@ pub async fn get_region_detail(
     path = "/v1/region/change_region_parent",
     tag = "region",
     responses(
-        (status = 200, description = "Parent changed", body = HashMap<String, String>)
+        (status = 200, description = "Parent changed (reply has notices and violations)", body = HashMap<String, serde_json::Value>),
+        (status = 409, description = "The move would add mappings that cross a region edge outside its ports")
     )
 )]
 pub async fn put_change_region_parent(
-    State(_state): State<ApiState>,
-    Json(_request): Json<HashMap<String, String>>,
-) -> ApiResult<Json<HashMap<String, String>>> {
-    Ok(Json(HashMap::from([(
-        "message".to_string(),
-        "Region parent change not yet implemented".to_string(),
-    )])))
+    State(state): State<ApiState>,
+    Json(request): Json<HashMap<String, String>>,
+) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
+    let region_id = request_value(&request, &["region_id", "id"])
+        .ok_or_else(|| ApiError::invalid_input("region_id required"))?;
+    let parent = request_value(
+        &request,
+        &["parent_region_id", "new_parent_region_id", "new_parent_id"],
+    )
+    .ok_or_else(|| ApiError::invalid_input("parent_region_id required"))?;
+    move_response(
+        state
+            .connectome_service
+            .change_region_membership(Vec::new(), vec![region_id], &parent)
+            .await
+            .map_err(ApiError::from)?,
+        "Region parent changed",
+    )
 }
 
 /// PUT /v1/region/change_cortical_area_region
-/// Change the region association of a cortical area
+/// Move a cortical area into another brain region (mappings are kept; the board rule applies).
+/// Body: `{ "cortical_area_id": "...", "region_id": "..." }`. The reply carries `notices`
+/// (ports re-marked) and `violations` (pre-existing ones); a move that adds violations is 409.
 #[utoipa::path(
     put,
     path = "/v1/region/change_cortical_area_region",
     tag = "region",
     responses(
-        (status = 200, description = "Association changed", body = HashMap<String, String>)
+        (status = 200, description = "Association changed", body = HashMap<String, serde_json::Value>),
+        (status = 409, description = "The move would add mappings that cross a region edge outside its ports")
     )
 )]
 pub async fn put_change_cortical_area_region(
-    State(_state): State<ApiState>,
-    Json(_request): Json<HashMap<String, String>>,
-) -> ApiResult<Json<HashMap<String, String>>> {
-    Ok(Json(HashMap::from([(
-        "message".to_string(),
-        "Cortical area region association change not yet implemented".to_string(),
-    )])))
+    State(state): State<ApiState>,
+    Json(request): Json<HashMap<String, String>>,
+) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
+    let area = request_value(
+        &request,
+        &["cortical_area_id", "cortical_id", "area_id", "id"],
+    )
+    .ok_or_else(|| ApiError::invalid_input("cortical_area_id required"))?;
+    let region = request_value(
+        &request,
+        &["region_id", "new_region_id", "parent_region_id"],
+    )
+    .ok_or_else(|| ApiError::invalid_input("region_id required"))?;
+    move_response(
+        state
+            .connectome_service
+            .change_region_membership(vec![area], Vec::new(), &region)
+            .await
+            .map_err(ApiError::from)?,
+        "Cortical area moved",
+    )
+}
+
+fn request_value(request: &HashMap<String, String>, keys: &[&str]) -> Option<String> {
+    keys.iter()
+        .find_map(|k| request.get(*k))
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+fn move_response(
+    report: feagi_services::types::MembershipReport,
+    message: &str,
+) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
+    Ok(Json(HashMap::from([
+        ("message".to_string(), serde_json::json!(message)),
+        ("notices".to_string(), serde_json::json!(report.notices)),
+        (
+            "violations".to_string(),
+            serde_json::json!(report.violations),
+        ),
+    ])))
+}
+
+/// Effective designated ports of every region: the listed ids that are members of the region, or
+/// that a direct child region has as a port on the same side (an exported port; chains upward).
+/// Ids keep the order of the stored list. Entries that are neither are dropped.
+pub(crate) struct EffectivePorts {
+    inputs: HashMap<String, Vec<String>>,
+    outputs: HashMap<String, Vec<String>>,
+}
+
+impl EffectivePorts {
+    pub(crate) fn new(regions: &[feagi_services::types::BrainRegionInfo]) -> Self {
+        let by_id: HashMap<&str, &feagi_services::types::BrainRegionInfo> =
+            regions.iter().map(|r| (r.region_id.as_str(), r)).collect();
+        let mut ports = Self {
+            inputs: HashMap::new(),
+            outputs: HashMap::new(),
+        };
+        for region in regions {
+            ports.fill(&region.region_id, &by_id);
+        }
+        ports
+    }
+
+    fn fill(
+        &mut self,
+        region_id: &str,
+        by_id: &HashMap<&str, &feagi_services::types::BrainRegionInfo>,
+    ) {
+        if self.inputs.contains_key(region_id) {
+            return;
+        }
+        let Some(region) = by_id.get(region_id) else {
+            return;
+        };
+        for child in &region.child_regions {
+            self.fill(child, by_id);
+        }
+        let members: std::collections::HashSet<&str> =
+            region.cortical_areas.iter().map(String::as_str).collect();
+        let list = |key: &str| -> Vec<String> {
+            region
+                .properties
+                .get(key)
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let keep = |ids: Vec<String>, input: bool, me: &Self| -> Vec<String> {
+            ids.into_iter()
+                .filter(|id| {
+                    members.contains(id.as_str())
+                        || region.child_regions.iter().any(|c| {
+                            let side = if input { &me.inputs } else { &me.outputs };
+                            side.get(c).is_some_and(|v| v.contains(id))
+                        })
+                })
+                .collect()
+        };
+        let inputs = keep(list("designated_inputs"), true, self);
+        let outputs = keep(list("designated_outputs"), false, self);
+        self.inputs.insert(region_id.to_string(), inputs);
+        self.outputs.insert(region_id.to_string(), outputs);
+    }
+
+    pub(crate) fn inputs(&self, region_id: &str) -> Vec<String> {
+        self.inputs.get(region_id).cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn outputs(&self, region_id: &str) -> Vec<String> {
+        self.outputs.get(region_id).cloned().unwrap_or_default()
+    }
+
+    fn has_port(&self, region_id: &str, id: &str) -> bool {
+        self.inputs
+            .get(region_id)
+            .is_some_and(|v| v.iter().any(|x| x == id))
+            || self
+                .outputs
+                .get(region_id)
+                .is_some_and(|v| v.iter().any(|x| x == id))
+    }
+}
+
+/// `port_encoding` of a region for a read response, with exported ports read through to the
+/// entry stored on the owning child region (one entry per port, never stored twice).
+pub(crate) fn port_encoding_read_through(
+    regions: &[feagi_services::types::BrainRegionInfo],
+    ports: &EffectivePorts,
+    region_id: &str,
+) -> serde_json::Value {
+    let by_id: HashMap<&str, &feagi_services::types::BrainRegionInfo> =
+        regions.iter().map(|r| (r.region_id.as_str(), r)).collect();
+    let Some(region) = by_id.get(region_id) else {
+        return serde_json::json!({});
+    };
+    let mut entries = match port_encoding_json(&region.properties, &region.cortical_areas) {
+        serde_json::Value::Object(map) => map,
+        _ => serde_json::Map::new(),
+    };
+    fn owner_entry(
+        by_id: &HashMap<&str, &feagi_services::types::BrainRegionInfo>,
+        ports: &EffectivePorts,
+        region_id: &str,
+        id: &str,
+    ) -> Option<serde_json::Value> {
+        let region = by_id.get(region_id)?;
+        if region.cortical_areas.iter().any(|a| a == id) {
+            return region
+                .properties
+                .get(PORT_ENCODING_KEY)
+                .and_then(|v| v.as_object())
+                .and_then(|m| m.get(id))
+                .cloned();
+        }
+        region
+            .child_regions
+            .iter()
+            .filter(|c| ports.has_port(c, id))
+            .find_map(|c| owner_entry(by_id, ports, c, id))
+    }
+    let exported: Vec<String> = ports
+        .inputs(region_id)
+        .into_iter()
+        .chain(ports.outputs(region_id))
+        .filter(|id| !region.cortical_areas.contains(id))
+        .collect();
+    for id in exported {
+        if let Some(entry) = owner_entry(&by_id, ports, region_id, &id) {
+            entries.insert(id, entry);
+        }
+    }
+    serde_json::Value::Object(entries)
 }
 
 /// The region's `port_encoding` for a read response: `{ "<area id>": { kind, signed, frame,

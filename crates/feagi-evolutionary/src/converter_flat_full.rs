@@ -16,79 +16,14 @@ Licensed under the Apache License, Version 2.0
 */
 
 use crate::{EvoError, EvoResult};
-use feagi_structures::genomic::cortical_area::{CoreCorticalType, PSP_UNIFORM_DISTRIBUTION_KEY};
+use feagi_structures::genomic::cortical_area::CoreCorticalType;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use tracing::warn;
 
-/// Complete genome_2_to_1 property mapping
-const PROPERTY_MAPPINGS: &[(&str, &str)] = &[
-    ("_n_cnt-i", "per_voxel_neuron_cnt"),
-    ("gd_vis-b", "visualization"),
-    ("__name-t", "cortical_name"),
-    ("rcordx-i", "relative_coordinate"),
-    ("rcordy-i", "relative_coordinate"),
-    ("rcordz-i", "relative_coordinate"),
-    ("2dcorx-i", "2d_coordinate"),
-    ("2dcory-i", "2d_coordinate"),
-    ("___bbx-i", "block_boundaries"),
-    ("___bby-i", "block_boundaries"),
-    ("___bbz-i", "block_boundaries"),
-    ("__rand-b", "location_generation_type"),
-    ("synatt-f", "synapse_attractivity"),
-    ("pstcr_-f", "postsynaptic_current"),
-    ("pstcrm-f", "postsynaptic_current_max"),
-    ("fire_t-f", "firing_threshold"),
-    ("ftincx-f", "firing_threshold_increment_x"),
-    ("ftincy-f", "firing_threshold_increment_y"),
-    ("ftincz-f", "firing_threshold_increment_z"),
-    ("fthlim-f", "firing_threshold_limit"),
-    ("refrac-i", "refractory_period"),
-    ("leak_c-f", "leak_coefficient"),
-    ("leak_v-f", "leak_variability"),
-    ("leak_k-f", "neuron_constant_leak"),
-    ("c_fr_c-i", "consecutive_fire_cnt_max"),
-    ("snooze-f", "snooze_length"),
-    ("_group-t", "group_id"),
-    ("subgrp-t", "sub_group_id"),
-    // Also map _group to cortical_group for classification (needed by neuroembryogenesis)
-    ("_group-t", "cortical_group"),
-    ("dstmap-d", "cortical_mapping_dst"),
-    ("hmlk-d", "rate_modulated_leak"),
-    ("de_gen-f", "degeneration"),
-    ("pspuni-b", PSP_UNIFORM_DISTRIBUTION_KEY),
-    ("mp_acc-b", "mp_charge_accumulation"),
-    ("mp_psp-b", "mp_driven_psp"),
-    ("memory-b", "is_mem_type"),
-    ("mem__t-i", "longterm_mem_threshold"),
-    ("mem_gr-i", "lifespan_growth_rate"),
-    ("mem_ls-i", "init_lifespan"),
-    ("tmpdpt-i", "temporal_depth"),
-    ("mplrn-b", "mp_learning_enabled"),
-    ("mpchg-t", "mp_change_mode"),
-    ("mpdlq-f", "mp_delta_quantization"),
-    ("mprtq-f", "mp_ratio_quantization"),
-    ("mnwin-i", "min_window_activity"),
-    ("scnsk-f", "scan_skip_density"),
-    ("memcap-i", "memory_neuron_cap"),
-    ("ltmevc-t", "ltm_eviction"),
-    ("rplytr-t", "replay_trigger"),
-    ("capmxb-i", "capture_max_bursts"),
-    ("excite-f", "neuron_excitability"),
-    ("devcnt-i", "dev_count"),
-    ("twinrf-t", "memory_twin_of"),
-    ("brsten-b", "burst_engine_active"),
-    ("spktrn-b", "spike_train"),
-    ("modls-d", "modulators"),
-    ("snhold-b", "sensory_hold_last_frame"),
-];
-
 /// Build property mapping lookup table
 fn build_property_map() -> HashMap<String, String> {
-    PROPERTY_MAPPINGS
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect()
+    crate::area_property_table::load_suffix_map()
 }
 
 /// Template for hierarchical genome area
@@ -714,19 +649,27 @@ fn process_dstmap(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use feagi_structures::genomic::cortical_area::PSP_UNIFORM_DISTRIBUTION_KEY;
     use std::collections::HashSet;
 
     #[test]
     fn test_property_map_completeness() {
         let map = build_property_map();
-        let unique_flat_keys: HashSet<&str> = PROPERTY_MAPPINGS
+        let unique_flat_keys: HashSet<&str> = crate::area_property_table::AREA_PROPERTIES
             .iter()
-            .map(|(flat_key, _)| *flat_key)
+            .flat_map(|spec| {
+                std::iter::once(spec.suffix).chain(spec.legacy_suffixes.iter().copied())
+            })
+            .chain(
+                crate::area_property_table::LOAD_ONLY_SUFFIXES
+                    .iter()
+                    .map(|(suffix, _)| *suffix),
+            )
             .collect();
         assert_eq!(
             map.len(),
             unique_flat_keys.len(),
-            "lookup table size must match unique flat keys (duplicate flat keys keep last hierarchical target)"
+            "lookup table size must match unique flat suffixes"
         );
         assert!(map.contains_key("__name-t"));
         assert!(map.contains_key("dstmap-d"));

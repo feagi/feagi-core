@@ -474,6 +474,15 @@ pub struct BrainRegionInfo {
     pub properties: HashMap<String, serde_json::Value>,
 }
 
+/// Result of moving areas or regions between brain regions.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MembershipReport {
+    /// Plain-words notices (ports dropped, ports auto-designated).
+    pub notices: Vec<String>,
+    /// Board-rule violations that remain; all of them existed before the change.
+    pub violations: Vec<serde_json::Value>,
+}
+
 /// First-class genome classifier. Its areas live in the circuit region
 /// named by `parent_region_id`. That circuit may sit under root.
 #[derive(Debug, Clone, Serialize, Deserialize)]

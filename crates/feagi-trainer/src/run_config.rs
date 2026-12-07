@@ -121,6 +121,10 @@ pub struct RunConfig {
     /// adapter and rejected for every other adapter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_imitation: Option<crate::audio_imitation_session::AudioImitationSession>,
+    /// Optional pass bar for the unassisted test phase: `{behavior_id, bar}`. Absent: balance
+    /// tasks use their own settings, other tasks emit no verdict.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<crate::contracts::VerdictRequest>,
 }
 
 impl RunConfig {
@@ -1126,6 +1130,7 @@ mod tests {
                 feagi_core_version: "0.0.12".to_string(),
             },
             audio_imitation: None,
+            verdict: None,
         }
     }
 

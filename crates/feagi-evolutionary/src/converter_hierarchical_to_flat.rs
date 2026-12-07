@@ -288,64 +288,21 @@ fn convert_area_to_flat(
 }
 
 /// Convert hierarchical properties to flat format using reverse property mapping
-fn convert_properties_to_flat(
+pub(crate) fn convert_properties_to_flat(
     prefix: &str,
     properties: &HashMap<String, Value>,
     flat_blueprint: &mut serde_json::Map<String, Value>,
     default_psp_uniform: bool,
 ) -> EvoResult<()> {
-    // Reverse property mapping: hierarchical_key -> (flat_suffix, scope)
-    // This MUST match converter_flat_full.rs PROPERTY_MAPPINGS exactly (reversed)
-    let property_mapping: HashMap<&str, (&str, &str)> = [
-        ("per_voxel_neuron_cnt", ("_n_cnt-i", "cx")),
-        ("visualization", ("gd_vis-b", "cx")),
-        ("cortical_name", ("__name-t", "cx")),
-        ("synapse_attractivity", ("synatt-f", "cx")),
-        ("postsynaptic_current", ("pstcr_-f", "nx")),
-        ("postsynaptic_current_max", ("pstcrm-f", "nx")),
-        ("firing_threshold", ("fire_t-f", "nx")),
-        ("firing_threshold_increment_x", ("ftincx-f", "nx")),
-        ("firing_threshold_increment_y", ("ftincy-f", "nx")),
-        ("firing_threshold_increment_z", ("ftincz-f", "nx")),
-        ("firing_threshold_limit", ("fthlim-f", "nx")),
-        ("refractory_period", ("refrac-i", "nx")),
-        ("leak_coefficient", ("leak_c-f", "nx")),
-        ("leak_variability", ("leak_v-f", "nx")),
-        ("neuron_constant_leak", ("leak_k-f", "nx")),
-        ("consecutive_fire_cnt_max", ("c_fr_c-i", "nx")),
-        ("snooze_length", ("snooze-i", "nx")),
-        ("group_id", ("_group-t", "cx")),
-        ("sub_group_id", ("subgrp-t", "cx")),
-        ("degeneration", ("de_gen-f", "cx")),
-        (PSP_UNIFORM_DISTRIBUTION_KEY, ("pspuni-b", "cx")),
-        ("mp_charge_accumulation", ("mp_acc-b", "nx")),
-        ("mp_driven_psp", ("mp_psp-b", "nx")),
-        ("is_mem_type", ("memory-b", "cx")),
-        ("longterm_mem_threshold", ("mem__t-i", "cx")),
-        ("lifespan_growth_rate", ("mem_gr-i", "cx")),
-        ("init_lifespan", ("mem_ls-i", "cx")),
-        ("temporal_depth", ("tmpdpt-i", "cx")),
-        ("mp_learning_enabled", ("mplrn-b", "cx")),
-        ("mp_change_mode", ("mpchg-t", "cx")),
-        ("mp_delta_quantization", ("mpdlq-f", "cx")),
-        ("mp_ratio_quantization", ("mprtq-f", "cx")),
-        ("min_window_activity", ("mnwin-i", "cx")),
-        ("scan_skip_density", ("scnsk-f", "cx")),
-        ("memory_neuron_cap", ("memcap-i", "cx")),
-        ("ltm_eviction", ("ltmevc-t", "cx")),
-        ("replay_trigger", ("rplytr-t", "cx")),
-        ("capture_max_bursts", ("capmxb-i", "cx")),
-        ("neuron_excitability", ("excite-f", "nx")),
-        ("dev_count", ("devcnt-i", "cx")),
-        ("memory_twin_of", ("twinrf-t", "cx")),
-        ("burst_engine_active", ("brsten-b", "cx")),
-        ("spike_train", ("spktrn-b", "cx")),
-        ("modulators", ("modls-d", "cx")),
-        ("sensory_hold_last_frame", ("snhold-b", "cx")),
-    ]
-    .iter()
-    .cloned()
-    .collect();
+    // Shared with the loader (converter_flat_full): one table, so the directions cannot drift.
+    // Aliases (live names such as `snooze_period`) are folded onto the stored key first.
+    let mut normalized = properties.clone();
+    crate::area_property_table::normalize_area_aliases(&mut normalized);
+    let properties = &normalized;
+    let property_mapping: HashMap<&str, (&str, &str)> = crate::area_property_table::AREA_PROPERTIES
+        .iter()
+        .map(|spec| (spec.key, (spec.suffix, spec.scope)))
+        .collect();
 
     // Define default values for ALL required properties
     // This ensures saved genomes always have complete property sets
@@ -355,7 +312,8 @@ fn convert_properties_to_flat(
         ("synapse_attractivity", json!(100.0)),
         ("postsynaptic_current", json!(1.0)),
         ("postsynaptic_current_max", json!(35.0)),
-        ("firing_threshold", json!(0.1)),
+        // Same default the live area uses when the property is absent.
+        ("firing_threshold", json!(1.0)),
         ("firing_threshold_increment_x", json!(0.0)),
         ("firing_threshold_increment_y", json!(0.0)),
         ("firing_threshold_increment_z", json!(0.0)),

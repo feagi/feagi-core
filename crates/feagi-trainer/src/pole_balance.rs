@@ -302,6 +302,29 @@ pub fn pole_phase_metrics(phase: &PolePhaseReport) -> BTreeMap<String, f64> {
     metrics
 }
 
+/// Pass verdict of one pole-balance phase. `None` unless `is_test_phase`, a `request` is given and
+/// enough attempts ran (see [`Verdict::evaluate`](crate::contracts::Verdict::evaluate)).
+pub fn pole_phase_verdict(
+    phase: &PolePhaseReport,
+    is_test_phase: bool,
+    request: Option<&crate::contracts::VerdictRequest>,
+) -> Option<crate::contracts::Verdict> {
+    let request = request?;
+    let attempts = phase.attempts.len() as u32;
+    let successes = phase
+        .attempts
+        .iter()
+        .filter(|a| a.outcome == PoleAttemptOutcome::Success)
+        .count() as u32;
+    crate::contracts::Verdict::evaluate(
+        request,
+        is_test_phase,
+        attempts,
+        successes,
+        "full upright hold to the attempt cap (not the mean upright share)",
+    )
+}
+
 /// Scorecard for one pole-balance phase.
 pub fn pole_phase_scorecard(
     scorecard_id: &str,
@@ -344,6 +367,7 @@ pub fn pole_phase_scorecard(
         skip: None,
         elapsed_ms: None,
         sample_draw_seed: None,
+        verdict: None,
         metadata: BTreeMap::new(),
     }
 }
@@ -584,6 +608,7 @@ fn run_pole_attempt(
         sim_time_s: None,
         step: Some(step),
         episode: Some(data.attempt),
+        feagi_burst: None,
     };
     let start = at(0);
     if let Some(sink) = data.sink.as_deref_mut() {
@@ -622,6 +647,7 @@ fn run_pole_attempt(
                     sim_time_s: None,
                     step: Some(u64::from(record.bursts)),
                     episode: Some(data.attempt),
+                    feagi_burst: None,
                 };
                 if let Some(sink) = data.sink.as_deref_mut() {
                     sink.event(end, "attempt_end", &name_of(&record.outcome));
@@ -793,6 +819,7 @@ pub const CONTROL: crate::control::EngineControl = crate::control::EngineControl
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::contracts::{VerdictBar, VerdictBarSource, VerdictRequest};
     use crate::control::CollectingEventSink;
     use std::collections::VecDeque;
     use std::sync::Arc;
@@ -1126,5 +1153,54 @@ mod tests {
         assert_eq!(merged, unsplit.attempts, "same seeds, same attempts");
         let whole = PolePhaseReport::from_attempts(merged, criterion.attempt_burst_cap).unwrap();
         assert_eq!(whole, unsplit);
+    }
+
+    fn pole_record(outcome: PoleAttemptOutcome, balanced: u32) -> PoleAttemptRecord {
+        PoleAttemptRecord {
+            seed: 1,
+            outcome,
+            bursts: 100,
+            balanced_bursts: balanced,
+            final_tilt_deg: 1.0,
+        }
+    }
+
+    fn pole_count_request() -> VerdictRequest {
+        VerdictRequest {
+            behavior_id: None,
+            bar: VerdictBar {
+                source: VerdictBarSource::RunConfig,
+                rate_min: None,
+                successes_min: Some(2),
+                attempts_required: 3,
+                is_default: false,
+            },
+        }
+    }
+
+    #[test]
+    fn verdict_pole_counts_full_holds_only() {
+        let holds = PolePhaseReport::from_attempts(
+            vec![
+                pole_record(PoleAttemptOutcome::Success, 100),
+                pole_record(PoleAttemptOutcome::Success, 100),
+                pole_record(PoleAttemptOutcome::Truncated, 10),
+            ],
+            100,
+        )
+        .unwrap();
+        let v = pole_phase_verdict(&holds, true, Some(&pole_count_request())).unwrap();
+        assert!(v.passed);
+        assert_eq!((v.attempts, v.successes), (3, 2));
+        // High upright share, but no attempt reached the cap upright.
+        let near = PolePhaseReport::from_attempts(
+            vec![pole_record(PoleAttemptOutcome::Truncated, 95); 3],
+            100,
+        )
+        .unwrap();
+        assert!(near.success_rate > 0.9);
+        let v = pole_phase_verdict(&near, true, Some(&pole_count_request())).unwrap();
+        assert!(!v.passed);
+        assert_eq!(v.successes, 0);
     }
 }

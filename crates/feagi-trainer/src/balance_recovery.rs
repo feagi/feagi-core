@@ -257,6 +257,7 @@ pub struct AttemptWatch<'c> {
     last: Option<LinkReading>,
     progress: Option<BurstProgress>,
     violation: Option<Violation>,
+    last_burst: Option<u64>,
 }
 
 impl<'c> AttemptWatch<'c> {
@@ -270,7 +271,14 @@ impl<'c> AttemptWatch<'c> {
             last: None,
             progress: None,
             violation: None,
+            last_burst: None,
         }
+    }
+
+    /// FEAGI's burst counter at the last [`observe_bursts`](Self::observe_bursts) call, for run
+    /// data columns; `None` before the first one.
+    pub fn last_burst(&self) -> Option<u64> {
+        self.last_burst
     }
 
     /// Takes one response's link.
@@ -310,6 +318,7 @@ impl<'c> AttemptWatch<'c> {
     /// attempt must be discarded), or the clock's own error.
     pub fn observe_bursts(&mut self) -> Result<(), TrainerError> {
         let count = self.clock.burst_count()?;
+        self.last_burst = Some(count);
         let now = Instant::now();
         let stalled_s = match &mut self.progress {
             Some(progress) if progress.count == count => {

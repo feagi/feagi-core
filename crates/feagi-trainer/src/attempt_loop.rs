@@ -155,6 +155,7 @@ pub fn run_attempt<R: AttemptRules>(
         sim_time_s: None,
         step: Some(step),
         episode: Some(attempt),
+        feagi_burst: None,
     };
     if let Some(sink) = data.sink.as_deref_mut() {
         sink.event(at(0), "attempt_start", &format!("seed {seed}"));

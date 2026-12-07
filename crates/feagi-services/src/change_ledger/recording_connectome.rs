@@ -87,6 +87,14 @@ impl ConnectomeService for RecordingConnectomeService {
         self.inner.get_cortical_area_ids().await
     }
 
+    async fn get_cortical_id_name_map(&self) -> ServiceResult<HashMap<String, String>> {
+        self.inner.get_cortical_id_name_map().await
+    }
+
+    async fn get_cortical_idx_to_id_map(&self) -> ServiceResult<HashMap<u32, String>> {
+        self.inner.get_cortical_idx_to_id_map().await
+    }
+
     async fn cortical_area_exists(&self, cortical_id: &str) -> ServiceResult<bool> {
         self.inner.cortical_area_exists(cortical_id).await
     }
@@ -133,6 +141,30 @@ impl ConnectomeService for RecordingConnectomeService {
             None,
         );
         Ok(())
+    }
+
+    async fn change_region_membership(
+        &self,
+        areas: Vec<String>,
+        regions: Vec<String>,
+        to_region: &str,
+    ) -> ServiceResult<MembershipReport> {
+        let before = region_snapshot(self.inner.as_ref(), to_region).await;
+        let report = self
+            .inner
+            .change_region_membership(areas.clone(), regions.clone(), to_region)
+            .await?;
+        let after = region_snapshot(self.inner.as_ref(), to_region).await;
+        self.record(
+            GenomeChangeOperation::ChangeRegionMembership {
+                areas,
+                regions,
+                to_region: to_region.to_string(),
+            },
+            before,
+            after,
+        );
+        Ok(report)
     }
 
     async fn delete_brain_region_raise_members(&self, region_id: &str) -> ServiceResult<()> {
@@ -261,6 +293,57 @@ impl ConnectomeService for RecordingConnectomeService {
             None,
         );
         Ok(())
+    }
+
+    async fn designate_ports_for_mapping(
+        &self,
+        src_area_id: &str,
+        dst_area_id: &str,
+    ) -> ServiceResult<Vec<String>> {
+        let notices = self
+            .inner
+            .designate_ports_for_mapping(src_area_id, dst_area_id)
+            .await?;
+        // A mapping that crosses no region edge designates nothing: no change to record.
+        if !notices.is_empty() {
+            self.record(
+                GenomeChangeOperation::DesignatePortsForMapping {
+                    src_area_id: src_area_id.to_string(),
+                    dst_area_id: dst_area_id.to_string(),
+                },
+                None,
+                None,
+            );
+        }
+        Ok(notices)
+    }
+
+    async fn update_cortical_mapping_for_import(
+        &self,
+        src_area_id: String,
+        dst_area_id: String,
+        mapping_data: Vec<Value>,
+    ) -> ServiceResult<usize> {
+        let before = mapping_rules(self.inner.as_ref(), &src_area_id, &dst_area_id).await;
+        let count = self
+            .inner
+            .update_cortical_mapping_for_import(
+                src_area_id.clone(),
+                dst_area_id.clone(),
+                mapping_data.clone(),
+            )
+            .await?;
+        let after = mapping_rules(self.inner.as_ref(), &src_area_id, &dst_area_id).await;
+        self.record(
+            GenomeChangeOperation::UpdateCorticalMapping {
+                src_area_id,
+                dst_area_id,
+                mapping_data,
+            },
+            before,
+            after,
+        );
+        Ok(count)
     }
 
     async fn update_cortical_mapping_with_mode(

@@ -104,6 +104,8 @@ pub struct EventTime {
     pub step: Option<u64>,
     /// Episode, attempt or repeat counter.
     pub episode: Option<u64>,
+    /// FEAGI's burst counter when the event happened, when the producer read it.
+    pub feagi_burst: Option<u64>,
 }
 
 /// Receives the tables and events of one run.

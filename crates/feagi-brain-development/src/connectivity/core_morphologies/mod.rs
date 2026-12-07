@@ -17,6 +17,7 @@ mod first_to_last;
 mod last_to_first;
 mod patterns;
 mod projector;
+mod randomizer;
 mod rotator_z;
 mod sweeper;
 mod tile;
@@ -37,6 +38,10 @@ pub use last_to_first::last_to_first_destination;
 pub use patterns::apply_patterns_morphology;
 pub use projector::apply_projector_morphology;
 pub use projector::apply_projector_morphology_with_dimensions;
+pub use randomizer::{
+    apply_randomizer_morphology_with_dimensions, randomizer_destination, randomizer_keeps,
+    randomizer_neuron_in_voxel,
+};
 pub use rotator_z::apply_rotator_z_morphology_with_dimensions;
 pub use sweeper::apply_sweeper_morphology_with_dimensions;
 pub use sweeper::next_sweep_position;

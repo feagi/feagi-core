@@ -159,6 +159,7 @@ fn iris_scorecard() -> Scorecard {
         skip: None,
         elapsed_ms: None,
         sample_draw_seed: None,
+        verdict: None,
         metadata: BTreeMap::new(),
     }
 }

@@ -1786,19 +1786,14 @@ impl<
     /// Until rebuilt, propagation engine will skip deleted synapses via valid_mask check,
     /// but this wastes CPU cycles iterating stale index entries.
     ///
-    /// Note: This searches for the synapse index first, which is O(n).
-    /// For better performance, use remove_synapses_between() for batch operations.
+    /// The lookup uses the per-source synapse index (O(out-degree)) and skips invalidated
+    /// synapses.
     pub fn remove_synapse(&mut self, source: NeuronId, target: NeuronId) -> bool {
-        let synapse_storage = self.synapse_storage.read().unwrap();
-        // Find synapse index by searching for matching source and target
-        let idx = synapse_storage
-            .source_neurons()
-            .iter()
-            .zip(synapse_storage.target_neurons().iter())
-            .enumerate()
-            .find(|(_, (&s, &t))| s == source.0 && t == target.0)
-            .map(|(idx, _)| idx);
-        drop(synapse_storage);
+        let idx = self
+            .synapse_storage
+            .read()
+            .unwrap()
+            .find_synapse(source.0, target.0);
 
         if let Some(idx) = idx {
             self.synapse_storage
@@ -1938,23 +1933,18 @@ impl<
 
     /// Update synapse weight
     ///
-    /// Note: This searches for the synapse index first, which is O(n).
+    /// The lookup uses the per-source synapse index (O(out-degree)).
     pub fn update_synapse_weight(
         &mut self,
         source: NeuronId,
         target: NeuronId,
         new_weight: SynapticWeight,
     ) -> bool {
-        let synapse_storage = self.synapse_storage.read().unwrap();
-        // Find synapse index by searching for matching source and target
-        let idx = synapse_storage
-            .source_neurons()
-            .iter()
-            .zip(synapse_storage.target_neurons().iter())
-            .enumerate()
-            .find(|(_, (&s, &t))| s == source.0 && t == target.0)
-            .map(|(idx, _)| idx);
-        drop(synapse_storage);
+        let idx = self
+            .synapse_storage
+            .read()
+            .unwrap()
+            .find_synapse(source.0, target.0);
 
         if let Some(idx) = idx {
             self.synapse_storage
@@ -1977,6 +1967,19 @@ impl<
             return false;
         }
         synapse_storage.eligibility_traces_mut()[synapse_idx] = trace;
+        true
+    }
+
+    /// Set R-STDP eligibility traces for the contiguous synapse indices `start..start + traces.len()`.
+    ///
+    /// Returns `false` (and writes nothing) when the range exceeds the stored synapse count.
+    pub fn set_synapse_eligibility_traces_from(&mut self, start: usize, traces: &[f32]) -> bool {
+        let mut synapse_storage = self.synapse_storage.write().unwrap();
+        let end = start.saturating_add(traces.len());
+        if end > synapse_storage.count() {
+            return false;
+        }
+        synapse_storage.eligibility_traces_mut()[start..end].copy_from_slice(traces);
         true
     }
 
@@ -7376,6 +7379,43 @@ impl<
         out
     }
 
+    /// Batch form of [`Self::get_incoming_synapses_detailed`]: walks the synapse store once
+    /// and returns the incoming synapses of every id in `target_neuron_ids`, keyed by target.
+    /// Per-target order matches the per-neuron call (store order). Targets with no incoming
+    /// synapses are present with an empty Vec. Cost is O(total_synapses + results), not
+    /// O(targets x total_synapses).
+    pub fn get_incoming_synapses_detailed_batch(
+        &self,
+        target_neuron_ids: &[u32],
+    ) -> IncomingSynapsesByTarget {
+        let mut out: IncomingSynapsesByTarget = target_neuron_ids
+            .iter()
+            .map(|&id| (id, Vec::new()))
+            .collect();
+        if out.is_empty() {
+            return out;
+        }
+        let st = self.synapse_storage.read().unwrap();
+        let valid = st.valid_mask();
+        let targets = st.target_neurons();
+        for i in 0..st.count() {
+            if !valid[i] {
+                continue;
+            }
+            if let Some(bucket) = out.get_mut(&targets[i]) {
+                bucket.push((
+                    st.source_neurons()[i],
+                    st.weights()[i],
+                    st.postsynaptic_potentials()[i],
+                    st.types()[i],
+                    st.edge_flags().get(i).copied().unwrap_or(0),
+                    st.modulation_groups().get(i).copied().unwrap_or(0),
+                ));
+            }
+        }
+        out
+    }
+
     /// Rebuild the synapse index in the propagation engine
     ///
     /// CRITICAL: This MUST be called after adding/removing synapses to update the
@@ -9007,6 +9047,11 @@ impl<
     }
 }
 
+/// Incoming synapses grouped by target neuron:
+/// `target -> [(source, weight, psp, synapse_type, edge_flags, modulation_group)]`.
+pub type IncomingSynapsesByTarget =
+    std::collections::HashMap<u32, Vec<(u32, f32, f32, u8, u8, u16)>>;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -9015,6 +9060,55 @@ mod tests {
     // ═══════════════════════════════════════════════════════════
     // Core NPU Creation & Initialization
     // ═══════════════════════════════════════════════════════════
+
+    #[test]
+    fn incoming_synapses_detailed_batch_matches_per_neuron() {
+        let mut npu =
+            <RustNPU<feagi_npu_runtime::StdRuntime, f32, crate::backend::CPUBackend>>::new_cpu_only(
+                64, 64, 4,
+            );
+        let area = 3u32;
+        npu.register_cortical_area(area, CoreCorticalType::Death.to_cortical_id().as_base_64());
+        let mut ids = Vec::new();
+        for i in 0..4u32 {
+            ids.push(
+                npu.add_neuron(
+                    1.0, 0.0, 0.25, 0.0, 0.0, 0, 0, 1.0, 1, 0, true, area, i, 0, 0,
+                )
+                .unwrap(),
+            );
+        }
+        // Mixed edges: several targets, one target with none, varied weights.
+        let edges = [
+            (0usize, 1usize, 10u8),
+            (2, 1, 20),
+            (3, 1, 30),
+            (1, 2, 40),
+            (0, 2, 50),
+            (2, 0, 60),
+        ];
+        for (s, t, w) in edges {
+            npu.add_synapse(
+                ids[s],
+                ids[t],
+                SynapticWeight(w as f32),
+                SynapticPsp(w as f32),
+                SynapseType::Excitatory,
+                0,
+                1,
+            )
+            .unwrap();
+        }
+        let targets: Vec<u32> = ids.iter().map(|n| n.0).collect();
+        let batch = npu.get_incoming_synapses_detailed_batch(&targets);
+        assert_eq!(batch.len(), targets.len());
+        for &t in &targets {
+            assert_eq!(batch[&t], npu.get_incoming_synapses_detailed(t));
+        }
+        assert_eq!(batch[&ids[1].0].len(), 3);
+        assert!(batch[&ids[3].0].is_empty());
+        assert!(npu.get_incoming_synapses_detailed_batch(&[]).is_empty());
+    }
 
     #[test]
     fn sync_rate_modulated_leak_tracks_homeostatic_leak_area() {

@@ -1099,6 +1099,67 @@ mod tests {
     }
 
     #[test]
+    fn plan_keeps_an_exported_port_of_a_child_region() {
+        // The host region's list names an area that sits in a child region (an exported port).
+        // The filter runs against every imported area, so the exported entry survives.
+        let a = plan_area(b'c');
+        let (t, top) = plan_region(
+            "t",
+            None,
+            &[],
+            vec![(
+                "designated_outputs",
+                serde_json::json!([a.cortical_id.as_base_64()]),
+            )],
+        );
+        let (m, mid) = plan_region(
+            "m",
+            Some(&t),
+            &[&a],
+            vec![(
+                "designated_outputs",
+                serde_json::json!([a.cortical_id.as_base_64()]),
+            )],
+        );
+        let g = plan_genome(vec![a.clone()], vec![(t, top), (m, mid)]);
+        let plan = plan_amalgamation_regions(&g, "h", (0, 0, 0), &all_ids(&[&a]));
+        assert_eq!(
+            plan.host_designated_outputs,
+            vec![a.cortical_id.as_base_64()],
+            "exported entry kept on the host region"
+        );
+        assert_eq!(
+            plan.sub_regions[0].properties["designated_outputs"],
+            serde_json::json!([a.cortical_id.as_base_64()]),
+            "owning child keeps its own entry"
+        );
+    }
+
+    #[test]
+    fn boundary_lint_warns_but_never_blocks_load() {
+        let mut a = plan_area(b'c');
+        let b = plan_area(b'c');
+        a.properties.insert(
+            "cortical_mapping_dst".to_string(),
+            serde_json::json!({ b.cortical_id.as_base_64(): [{"morphology_id": "projector"}] }),
+        );
+        let (r1, reg1) = plan_region("one", None, &[&a], vec![]);
+        let (r2, reg2) = plan_region("two", None, &[&b], vec![]);
+        let g = plan_genome(vec![a.clone(), b.clone()], vec![(r1, reg1), (r2, reg2)]);
+        let result = crate::validator::validate_genome(&g);
+        let boundary: Vec<&String> = result
+            .warnings
+            .iter()
+            .filter(|w| w.contains("output port") || w.contains("input port"))
+            .collect();
+        assert_eq!(boundary.len(), 2, "{:?}", result.warnings);
+        assert!(
+            result.errors.iter().all(|e| !e.contains("port")),
+            "boundary findings are warnings, never errors"
+        );
+    }
+
+    #[test]
     fn plan_flat_single_region_maps_to_host_without_sub_regions() {
         let a = plan_area(b'c');
         let (id1, r1) = plan_region(

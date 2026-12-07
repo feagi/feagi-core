@@ -44,6 +44,10 @@ pub enum ServiceError {
     #[error("Backend error: {0}")]
     Backend(String),
 
+    /// Resource is busy (for example a lock held too long); retry shortly (503 in HTTP)
+    #[error("Unavailable: {0}")]
+    Unavailable(String),
+
     /// State inconsistency
     #[error("State error: {0}")]
     StateError(String),

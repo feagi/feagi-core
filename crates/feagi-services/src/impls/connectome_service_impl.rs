@@ -250,6 +250,59 @@ fn copy_live_port_encoding(
     }
 }
 
+impl ConnectomeServiceImpl {
+    /// Copy region membership, designated lists, observed IO, port encoding and parent links from
+    /// the live regions into the RuntimeGenome, plus the `parent_region_id` of moved areas.
+    /// Called only after a membership change succeeded.
+    fn sync_regions_to_genome(&self, moved_areas: &[CorticalID]) {
+        let mut guard = self.current_genome.write();
+        let Some(genome) = guard.as_mut() else {
+            warn!(
+                target: "feagi-services",
+                "[GENOME-UPDATE] No RuntimeGenome loaded - region membership updates will not persist to saved genome"
+            );
+            return;
+        };
+        let manager = self.connectome.read();
+        for (rid, region) in genome.brain_regions.iter_mut() {
+            let Some(live) = manager.get_brain_region(rid) else {
+                continue;
+            };
+            region.cortical_areas = live.cortical_areas.clone();
+            for key in [
+                "designated_inputs",
+                "designated_outputs",
+                "inputs",
+                "outputs",
+            ] {
+                match live.properties.get(key) {
+                    Some(value) => {
+                        region.properties.insert(key.to_string(), value.clone());
+                    }
+                    None => {
+                        region.properties.remove(key);
+                    }
+                }
+            }
+            if let Some(parent) = live.properties.get("parent_region_id") {
+                region
+                    .properties
+                    .insert("parent_region_id".to_string(), parent.clone());
+            }
+            copy_live_port_encoding(&manager, region, rid);
+        }
+        for id in moved_areas {
+            let live = manager
+                .get_cortical_area(id)
+                .and_then(|a| a.properties.get("parent_region_id").cloned());
+            if let (Some(value), Some(area)) = (live, genome.cortical_areas.get_mut(id)) {
+                area.properties
+                    .insert("parent_region_id".to_string(), value);
+            }
+        }
+    }
+}
+
 fn resolve_non_overlapping_position(
     requested_position: (i32, i32, i32),
     area_width: usize,
@@ -595,7 +648,26 @@ pub struct ConnectomeServiceImpl {
     burst_runner: Option<Arc<RwLock<BurstLoopRunner>>>,
 }
 
+/// Longest a read of the connectome waits for a writer before answering 503.
+const CONNECTOME_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 impl ConnectomeServiceImpl {
+    /// Read-lock the connectome, waiting up to [`CONNECTOME_READ_WAIT`] for a brief writer.
+    /// Times out as `ServiceError::Unavailable` (HTTP 503) instead of failing on first contention.
+    fn read_connectome_bounded(
+        &self,
+    ) -> ServiceResult<parking_lot::RwLockReadGuard<'_, ConnectomeManager>> {
+        self.connectome
+            .try_read_for(CONNECTOME_READ_WAIT)
+            .ok_or_else(|| {
+                warn!(target: "feagi-services", "ConnectomeManager still write-locked after {:?}", CONNECTOME_READ_WAIT);
+                ServiceError::Unavailable(format!(
+                    "ConnectomeManager is busy (write lock held for over {} s); retry shortly",
+                    CONNECTOME_READ_WAIT.as_secs()
+                ))
+            })
+    }
+
     pub fn new(
         connectome: Arc<RwLock<ConnectomeManager>>,
         current_genome: Arc<RwLock<Option<feagi_evolutionary::RuntimeGenome>>>,
@@ -2007,16 +2079,10 @@ impl ConnectomeService for ConnectomeServiceImpl {
     async fn get_cortical_area_ids(&self) -> ServiceResult<Vec<String>> {
         debug!(target: "feagi-services","Getting cortical area IDs");
 
-        // CRITICAL: Use try_read() instead of read() to avoid blocking forever
-        // If write lock is held (e.g., during genome loading), return error instead of hanging
+        // A writer (genome load, plasticity, region edits) holds the lock only briefly: wait a
+        // bounded time for it instead of failing the request at the first contention.
         let ids: Vec<String> = {
-            let manager = match self.connectome.try_read() {
-                Some(guard) => guard,
-                None => {
-                    warn!(target: "feagi-services", "⚠️ ConnectomeManager write lock is held - cannot read cortical area IDs");
-                    return Err(ServiceError::Backend("ConnectomeManager is currently being modified (e.g., genome loading in progress). Please try again in a moment.".to_string()));
-                }
-            };
+            let manager = self.read_connectome_bounded()?;
 
             let area_count = manager.get_cortical_area_count();
             let ids_refs = manager.get_cortical_area_ids();
@@ -2026,6 +2092,28 @@ impl ConnectomeService for ConnectomeServiceImpl {
         }; // Lock dropped here
         info!(target: "feagi-services", "Returning {} cortical area IDs: {:?}", ids.len(), ids.iter().take(10).collect::<Vec<_>>());
         Ok(ids)
+    }
+
+    async fn get_cortical_id_name_map(&self) -> ServiceResult<HashMap<String, String>> {
+        let manager = self.read_connectome_bounded()?;
+        Ok(manager
+            .get_cortical_area_ids()
+            .into_iter()
+            .filter_map(|id| {
+                manager
+                    .get_cortical_area(id)
+                    .map(|area| (id.as_base_64(), area.name.clone()))
+            })
+            .collect())
+    }
+
+    async fn get_cortical_idx_to_id_map(&self) -> ServiceResult<HashMap<u32, String>> {
+        Ok(self
+            .connectome
+            .read()
+            .get_all_cortical_idx_to_id_mappings()
+            .into_iter()
+            .collect())
     }
 
     async fn cortical_area_exists(&self, cortical_id: &str) -> ServiceResult<bool> {
@@ -2182,110 +2270,52 @@ impl ConnectomeService for ConnectomeServiceImpl {
             }
         }
 
-        // Reassign areas and child regions (if provided).
+        // Reassign areas and child regions (if provided) through the one membership primitive:
+        // areas whose mappings cross the new region's edge are auto-designated as its ports.
+        let mut notices: Vec<String> = Vec::new();
         if !areas.is_empty() || !child_regions.is_empty() {
-            let mut manager = self.connectome.write();
-
+            let mut area_ids = Vec::with_capacity(areas.len());
             for area_id in &areas {
-                let cortical_id =
+                area_ids.push(
                     feagi_evolutionary::string_to_cortical_id(area_id).map_err(|e| {
                         ServiceError::InvalidInput(format!("Invalid cortical ID: {}", e))
-                    })?;
-
-                if !manager.has_cortical_area(&cortical_id) {
-                    return Err(ServiceError::NotFound {
-                        resource: "CorticalArea".to_string(),
-                        id: area_id.clone(),
-                    });
-                }
-
-                if let Some(existing_parent) = manager.get_parent_region_id_for_area(&cortical_id) {
-                    if let Some(parent_region) = manager.get_brain_region_mut(&existing_parent) {
-                        parent_region.remove_area(&cortical_id);
-                    }
-                }
-
-                let Some(region) = manager.get_brain_region_mut(&params.region_id) else {
-                    return Err(ServiceError::NotFound {
-                        resource: "BrainRegion".to_string(),
-                        id: params.region_id.clone(),
-                    });
-                };
-                region.add_area(cortical_id);
-
-                if let Some(area) = manager.get_cortical_area_mut(&cortical_id) {
-                    area.properties.insert(
-                        "parent_region_id".to_string(),
-                        serde_json::json!(params.region_id),
-                    );
-                }
-            }
-
-            for child_id in &child_regions {
-                if child_id == &params.region_id {
-                    return Err(ServiceError::InvalidInput(
-                        "regions cannot include the new region_id".to_string(),
-                    ));
-                }
-
-                if manager.get_brain_region(child_id).is_none() {
-                    return Err(ServiceError::NotFound {
-                        resource: "BrainRegion".to_string(),
-                        id: child_id.clone(),
-                    });
-                }
-
-                manager
-                    .change_brain_region_parent(child_id, &params.region_id)
-                    .map_err(ServiceError::from)?;
-
-                if let Some(child_region) = manager.get_brain_region_mut(child_id) {
-                    child_region.add_property(
-                        "parent_region_id".to_string(),
-                        serde_json::json!(params.region_id),
-                    );
-                }
-            }
-        }
-
-        if !areas.is_empty() || !child_regions.is_empty() {
-            if let Some(genome) = self.current_genome.write().as_mut() {
-                for area_id in &areas {
-                    let Ok(cortical_id) = feagi_evolutionary::string_to_cortical_id(area_id) else {
-                        continue;
-                    };
-                    for region in genome.brain_regions.values_mut() {
-                        region.remove_area(&cortical_id);
-                    }
-                    if let Some(region) = genome.brain_regions.get_mut(&params.region_id) {
-                        region.add_area(cortical_id);
-                    }
-                    if let Some(area) = genome.cortical_areas.get_mut(&cortical_id) {
-                        area.properties.insert(
-                            "parent_region_id".to_string(),
-                            serde_json::json!(params.region_id),
-                        );
-                    }
-                }
-
-                for child_id in &child_regions {
-                    if let Some(child_region) = genome.brain_regions.get_mut(child_id) {
-                        child_region.add_property(
-                            "parent_region_id".to_string(),
-                            serde_json::json!(params.region_id),
-                        );
-                    }
-                }
-            } else {
-                warn!(
-                    target: "feagi-services",
-                    "[GENOME-UPDATE] No RuntimeGenome loaded - region membership updates will not persist to saved genome"
+                    })?,
                 );
+            }
+            let outcome = self.connectome.write().change_membership(
+                &area_ids,
+                &child_regions,
+                &params.region_id,
+            );
+            match outcome {
+                Ok(outcome) => {
+                    notices = outcome.notices;
+                    self.sync_regions_to_genome(&area_ids);
+                }
+                Err(e) => {
+                    // The new region is not kept when its members cannot move in.
+                    let _ = self
+                        .connectome
+                        .write()
+                        .remove_brain_region(&params.region_id);
+                    if let Some(genome) = self.current_genome.write().as_mut() {
+                        genome.brain_regions.remove(&params.region_id);
+                    }
+                    return Err(ServiceError::from(e));
+                }
             }
         }
 
         // Return info
-        self.get_brain_region(&params.region_id).await
+        let mut info = self.get_brain_region(&params.region_id).await?;
+        if !notices.is_empty() {
+            // Response-only: never stored on the region.
+            info.properties.insert(
+                "auto_designation_notices".to_string(),
+                serde_json::json!(notices),
+            );
+        }
+        Ok(info)
     }
 
     async fn delete_brain_region(&self, region_id: &str) -> ServiceResult<()> {
@@ -2368,8 +2398,8 @@ impl ConnectomeService for ConnectomeServiceImpl {
             region_id
         );
 
-        let (parent_id, area_ids, child_ids, io_registry) = {
-            let mut manager = self.connectome.write();
+        let area_ids: Vec<CorticalID> = {
+            let manager = self.connectome.read();
             let hierarchy = manager.get_brain_region_hierarchy();
             let Some(region) = hierarchy.get_region(region_id) else {
                 return Err(ServiceError::NotFound {
@@ -2377,94 +2407,45 @@ impl ConnectomeService for ConnectomeServiceImpl {
                     id: region_id.to_string(),
                 });
             };
-            // Only the root has no parent; it cannot be deleted.
-            let Some(parent_id) = hierarchy.get_parent(region_id).cloned() else {
+            if hierarchy.get_parent(region_id).is_none() {
                 return Err(ServiceError::InvalidInput(
                     "The root brain region cannot be deleted".to_string(),
                 ));
-            };
-            let area_ids: Vec<_> = region.cortical_areas.iter().copied().collect();
+            }
+            region.cortical_areas.iter().copied().collect()
+        };
+        let (parent_id, child_ids) = {
+            let manager = self.connectome.read();
+            let hierarchy = manager.get_brain_region_hierarchy();
+            let parent_id = hierarchy.get_parent(region_id).cloned().ok_or_else(|| {
+                ServiceError::InvalidInput("The root brain region cannot be deleted".to_string())
+            })?;
             let child_ids: Vec<String> = hierarchy
                 .get_children(region_id)
                 .into_iter()
                 .cloned()
                 .collect();
+            (parent_id, child_ids)
+        };
 
-            // Raise direct cortical areas to the parent region.
-            for cortical_id in &area_ids {
-                if let Some(region) = manager.get_brain_region_mut(region_id) {
-                    region.remove_area(cortical_id);
-                }
-                if let Some(parent) = manager.get_brain_region_mut(&parent_id) {
-                    parent.add_area(*cortical_id);
-                }
-                if let Some(area) = manager.get_cortical_area_mut(cortical_id) {
-                    area.properties
-                        .insert("parent_region_id".to_string(), serde_json::json!(parent_id));
-                }
-            }
-
-            // Hierarchy removal reparents the direct child regions to the parent.
+        {
+            let mut manager = self.connectome.write();
+            // Members move up through the membership primitive (ports re-marked on the parent).
+            manager
+                .change_membership(&area_ids, &child_ids, &parent_id)
+                .map_err(ServiceError::from)?;
             manager
                 .remove_brain_region(region_id)
                 .map_err(ServiceError::from)?;
-            for child_id in &child_ids {
-                if let Some(child) = manager.get_brain_region_mut(child_id) {
-                    child
-                        .add_property("parent_region_id".to_string(), serde_json::json!(parent_id));
-                }
-            }
-
-            // Membership changed, so cross-region inputs/outputs must be recomputed.
-            let io_registry = manager
+            manager
                 .recompute_brain_region_io_registry()
                 .map_err(ServiceError::from)?;
             manager.refresh_all_connectome_hashes();
-            (parent_id, area_ids, child_ids, io_registry)
-        };
+        }
 
+        self.sync_regions_to_genome(&area_ids);
         if let Some(genome) = self.current_genome.write().as_mut() {
-            for cortical_id in &area_ids {
-                for region in genome.brain_regions.values_mut() {
-                    region.remove_area(cortical_id);
-                }
-                if let Some(parent) = genome.brain_regions.get_mut(&parent_id) {
-                    parent.add_area(*cortical_id);
-                }
-                if let Some(area) = genome.cortical_areas.get_mut(cortical_id) {
-                    area.properties
-                        .insert("parent_region_id".to_string(), serde_json::json!(parent_id));
-                }
-            }
             genome.brain_regions.remove(region_id);
-            for child_id in &child_ids {
-                if let Some(child) = genome.brain_regions.get_mut(child_id) {
-                    child
-                        .add_property("parent_region_id".to_string(), serde_json::json!(parent_id));
-                }
-            }
-            for (rid, (inputs, outputs)) in io_registry {
-                if let Some(gr) = genome.brain_regions.get_mut(&rid) {
-                    if inputs.is_empty() {
-                        gr.properties.remove("inputs");
-                    } else {
-                        gr.properties
-                            .insert("inputs".to_string(), serde_json::json!(inputs));
-                    }
-                    if outputs.is_empty() {
-                        gr.properties.remove("outputs");
-                    } else {
-                        gr.properties
-                            .insert("outputs".to_string(), serde_json::json!(outputs));
-                    }
-                }
-            }
-            {
-                let manager = self.connectome.read();
-                for (rid, region) in genome.brain_regions.iter_mut() {
-                    copy_live_port_encoding(&manager, region, rid);
-                }
-            }
         } else {
             warn!(
                 target: "feagi-services",
@@ -2473,6 +2454,40 @@ impl ConnectomeService for ConnectomeServiceImpl {
         }
 
         Ok(())
+    }
+
+    async fn change_region_membership(
+        &self,
+        areas: Vec<String>,
+        regions: Vec<String>,
+        to_region: &str,
+    ) -> ServiceResult<MembershipReport> {
+        let mut area_ids = Vec::with_capacity(areas.len());
+        for area_id in &areas {
+            area_ids.push(
+                feagi_evolutionary::string_to_cortical_id(area_id).map_err(|e| {
+                    ServiceError::InvalidInput(format!("Invalid cortical ID: {}", e))
+                })?,
+            );
+        }
+        let (outcome, violations) = {
+            let mut manager = self.connectome.write();
+            let outcome = manager
+                .change_membership(&area_ids, &regions, to_region)
+                .map_err(ServiceError::from)?;
+            let violations = outcome
+                .violations
+                .iter()
+                .map(|v| v.to_json(&manager))
+                .collect();
+            (outcome, violations)
+        };
+        // Copied into the RuntimeGenome only after the move succeeded.
+        self.sync_regions_to_genome(&area_ids);
+        Ok(MembershipReport {
+            notices: outcome.notices,
+            violations,
+        })
     }
 
     async fn update_brain_region(
@@ -3068,6 +3083,74 @@ impl ConnectomeService for ConnectomeServiceImpl {
         })
     }
 
+    async fn designate_ports_for_mapping(
+        &self,
+        src_area_id: &str,
+        dst_area_id: &str,
+    ) -> ServiceResult<Vec<String>> {
+        use feagi_brain_development::region_io_designation::{
+            area_label, region_name, PortSide, DESIGNATED_INPUTS_KEY, DESIGNATED_OUTPUTS_KEY,
+        };
+        let src = CorticalID::try_from_base_64(src_area_id).map_err(|e| {
+            ServiceError::InvalidInput(format!("Invalid source cortical ID: {}", e))
+        })?;
+        let dst = CorticalID::try_from_base_64(dst_area_id).map_err(|e| {
+            ServiceError::InvalidInput(format!("Invalid destination cortical ID: {}", e))
+        })?;
+        let mut notices = Vec::new();
+        {
+            let mut manager = self.connectome.write();
+            // Violations are ordered from the area's own region upward, so a child lists a port
+            // before its parent exports it.
+            for v in manager.crossing_violations(&src, &dst) {
+                let (area, key, word) = match v.side {
+                    PortSide::Output => (src, DESIGNATED_OUTPUTS_KEY, "output"),
+                    PortSide::Input => (dst, DESIGNATED_INPUTS_KEY, "input"),
+                };
+                let b64 = area.as_base_64();
+                let mut list: Vec<serde_json::Value> = manager
+                    .get_brain_region(&v.region_id)
+                    .and_then(|r| r.properties.get(key))
+                    .and_then(|x| x.as_array().cloned())
+                    .unwrap_or_default();
+                if list.iter().any(|x| x.as_str() == Some(b64.as_str())) {
+                    continue;
+                }
+                list.push(serde_json::json!(b64));
+                notices.push(format!(
+                    "{} was designated as an {} port of {} because the wiring crosses that region's edge",
+                    area_label(&manager, &area),
+                    word,
+                    region_name(&manager, &v.region_id)
+                ));
+                manager
+                    .update_brain_region_properties(
+                        &v.region_id,
+                        HashMap::from([(key.to_string(), serde_json::Value::Array(list))]),
+                    )
+                    .map_err(ServiceError::from)?;
+            }
+        }
+        if !notices.is_empty() {
+            self.sync_regions_to_genome(&[]);
+        }
+        Ok(notices)
+    }
+
+    async fn update_cortical_mapping_for_import(
+        &self,
+        src_area_id: String,
+        dst_area_id: String,
+        mapping_data: Vec<serde_json::Value>,
+    ) -> ServiceResult<usize> {
+        let previous = self.connectome.write().set_board_rule_suspended(true);
+        let result = self
+            .update_cortical_mapping_with_mode(src_area_id, dst_area_id, mapping_data)
+            .await;
+        self.connectome.write().set_board_rule_suspended(previous);
+        Ok(result?.synapse_count)
+    }
+
     async fn update_cortical_mapping_with_mode(
         &self,
         src_area_id: String,
@@ -3178,6 +3261,22 @@ impl ConnectomeService for ConnectomeServiceImpl {
                             normalized.insert(key.to_string(), value.clone());
                         }
                     }
+                }
+                if morphology_id == feagi_evolutionary::RANDOMIZER_MORPHOLOGY_ID {
+                    // The seed belongs to the rule: an update that does not resend it keeps
+                    // the stored one (same draw), and a new rule gets a fresh one, once.
+                    if feagi_evolutionary::rule_seed(&normalized).is_none() {
+                        if let Some(existing) = existing_plasticity_by_morphology
+                            .get(&morphology_id)
+                            .and_then(|existing| existing.get(feagi_evolutionary::RULE_SEED_KEY))
+                        {
+                            normalized.insert(
+                                feagi_evolutionary::RULE_SEED_KEY.to_string(),
+                                existing.clone(),
+                            );
+                        }
+                    }
+                    feagi_evolutionary::ensure_randomizer_seed(&mut normalized);
                 }
                 // Runtime reward comes from `synaptic.reward` modulator instances listed in
                 // the rule's `modulators`. The pre-v4 `reward_source_area` /
@@ -3361,6 +3460,20 @@ impl ConnectomeService for ConnectomeServiceImpl {
                 &normalized_mapping_data,
             )
         });
+
+        // Board rule first: a rejected edit must not reach the RuntimeGenome.
+        {
+            let manager = self.connectome.read();
+            if !manager.board_rule_is_suspended() {
+                feagi_brain_development::region_io_designation::validate_cross_region_mapping_proposal(
+                    &manager,
+                    &src_id,
+                    &dst_id,
+                    &normalized_mapping_data,
+                )
+                .map_err(ServiceError::from)?;
+            }
+        }
 
         // Update RuntimeGenome if available (CRITICAL for save/load persistence!)
         if let Some(genome) = self.current_genome.write().as_mut() {
@@ -5328,6 +5441,9 @@ fn apply_lite_synapse_overlay(
         result
     };
 
+    type NeuronsByCoordinate = HashMap<(u32, u32, u32), Vec<u32>>;
+    let area_neurons_by_coordinate: std::cell::RefCell<HashMap<String, NeuronsByCoordinate>> =
+        std::cell::RefCell::new(HashMap::new());
     let resolve_reference = |reference: &SerializableNeuronReference| -> ServiceResult<NeuronId> {
         match reference {
             SerializableNeuronReference::LongTermMemory {
@@ -5364,16 +5480,25 @@ fn apply_lite_synapse_overlay(
                             cortical_id, e
                         ))
                     })?;
-                let manager = connectome.read();
-                let mut matches: Vec<u32> = manager
-                    .get_neurons_in_area(&cortical_id_parsed)
-                    .into_iter()
-                    .filter_map(|neuron_id| {
-                        (manager.get_neuron_coordinates(neuron_id) == (*x, *y, *z))
-                            .then_some(neuron_id as u32)
-                    })
-                    .collect();
-                matches.sort_unstable();
+                // One pass per area (coordinate -> ascending ids), not one scan per reference.
+                let mut cache = area_neurons_by_coordinate.borrow_mut();
+                let by_coordinate = cache.entry(cortical_id.clone()).or_insert_with(|| {
+                    let manager = connectome.read();
+                    let mut map: NeuronsByCoordinate = HashMap::new();
+                    for neuron_id in manager.get_neurons_in_area(&cortical_id_parsed) {
+                        map.entry(manager.get_neuron_coordinates(neuron_id))
+                            .or_default()
+                            .push(neuron_id as u32);
+                    }
+                    for ids in map.values_mut() {
+                        ids.sort_unstable();
+                    }
+                    map
+                });
+                let matches: &[u32] = by_coordinate
+                    .get(&(*x, *y, *z))
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
                 matches
                     .get(*neuron_index as usize)
                     .copied()
@@ -5409,33 +5534,53 @@ fn apply_lite_synapse_overlay(
         npu.remove_synapses_from_sources_to_targets(sources, targets);
     }
 
-    for (source, target, semantic_synapse) in resolved_synapses {
-        let synapse_type = match semantic_synapse.synapse_type {
+    // The mapping prune above cleared every genome-built edge of the replaced pairs, and
+    // memory-neuron edges do not exist after a genome rebuild, so the saved edges are added as
+    // one batch (no per-edge lookup). A repeated (source, target) pair keeps its last row, as
+    // the previous remove-then-add per edge did.
+    let mut last_row: HashMap<(u32, u32), usize> = HashMap::with_capacity(resolved_synapses.len());
+    for (row, (source, target, _)) in resolved_synapses.iter().enumerate() {
+        last_row.insert((source.0, target.0), row);
+    }
+    let kept = resolved_synapses
+        .iter()
+        .enumerate()
+        .filter(|(row, (source, target, _))| last_row.get(&(source.0, target.0)) == Some(row))
+        .map(|(_, entry)| entry);
+    let capacity = last_row.len();
+    let mut sources = Vec::with_capacity(capacity);
+    let mut targets = Vec::with_capacity(capacity);
+    let mut weights = Vec::with_capacity(capacity);
+    let mut psps = Vec::with_capacity(capacity);
+    let mut types = Vec::with_capacity(capacity);
+    let mut flags = Vec::with_capacity(capacity);
+    let mut delays = Vec::with_capacity(capacity);
+    let mut traces = Vec::with_capacity(capacity);
+    for (source, target, semantic_synapse) in kept {
+        sources.push(*source);
+        targets.push(*target);
+        weights.push(SynapticWeight(semantic_synapse.weight));
+        psps.push(SynapticPsp(semantic_synapse.postsynaptic_potential));
+        types.push(match semantic_synapse.synapse_type {
             1 => SynapseType::Inhibitory,
             _ => SynapseType::Excitatory,
-        };
-        let _ = npu.remove_synapse(source, target);
-        let syn_idx = npu
-            .add_synapse(
-                source,
-                target,
-                SynapticWeight(semantic_synapse.weight),
-                SynapticPsp(semantic_synapse.postsynaptic_potential),
-                synapse_type,
-                semantic_synapse.edge_flags,
-                semantic_synapse.delay_bursts,
-            )
-            .map_err(|e| {
-                ServiceError::Backend(format!("Failed to apply lite synapse overlay: {}", e))
-            })?;
-        if semantic_synapse.eligibility_trace != 0.0
-            && !npu.set_synapse_eligibility_trace(syn_idx, semantic_synapse.eligibility_trace)
-        {
-            return Err(ServiceError::Backend(format!(
-                "Failed to apply eligibility trace for synapse index {}",
-                syn_idx
-            )));
-        }
+        });
+        flags.push(semantic_synapse.edge_flags);
+        delays.push(semantic_synapse.delay_bursts);
+        traces.push(semantic_synapse.eligibility_trace);
+    }
+    let first_new_index = npu.synapse_count();
+    npu.add_synapses_batch(sources, targets, weights, psps, types, Some(flags), delays)
+        .map_err(|e| {
+            ServiceError::Backend(format!("Failed to apply lite synapse overlay: {}", e))
+        })?;
+    if traces.iter().any(|trace| *trace != 0.0)
+        && !npu.set_synapse_eligibility_traces_from(first_new_index, &traces)
+    {
+        return Err(ServiceError::Backend(format!(
+            "Failed to apply eligibility traces from synapse index {}",
+            first_new_index
+        )));
     }
     npu.rebuild_synapse_index();
     Ok(())
@@ -6210,6 +6355,39 @@ mod tests {
                 .is_none_or(|p| !p.contains_key("neuron_constant_leak")),
             "the typed field is not repeated in the properties map"
         );
+    }
+
+    #[tokio::test]
+    async fn idx_to_id_map_matches_list_cortical_areas() {
+        use crate::traits::ConnectomeService;
+        use feagi_structures::genomic::cortical_area::{
+            CorticalArea, CorticalAreaDimensions, CorticalAreaType, CustomCorticalType,
+        };
+
+        let manager = Arc::new(RwLock::new(ConnectomeManager::new_for_testing()));
+        for bytes in [b"cclkmap1", b"cclkmap2"] {
+            let area = CorticalArea::new(
+                CorticalID::try_from_bytes(bytes).unwrap(),
+                0,
+                "idx-map".to_string(),
+                CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+                (0, 0, 0).into(),
+                CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+            )
+            .unwrap();
+            manager.write().add_cortical_area(area).unwrap();
+        }
+        let service = ConnectomeServiceImpl::new(manager, Arc::new(RwLock::new(None)));
+        let fast = service.get_cortical_idx_to_id_map().await.unwrap();
+        let listed: HashMap<u32, String> = service
+            .list_cortical_areas()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|a| (a.cortical_idx, a.cortical_id))
+            .collect();
+        assert!(fast.len() >= 2);
+        assert_eq!(fast, listed);
     }
 
     #[test]
@@ -10155,6 +10333,181 @@ mod tests {
             change_history: Vec::new(),
         };
         (genome, src_id, dst_id, driver_id)
+    }
+
+    /// The reward-modulated genome with an all-to-all plastic mapping from an `n_src`-neuron
+    /// area to an `n_dst`-neuron area (`n_src * n_dst` plastic edges).
+    #[cfg(feature = "connectome-io")]
+    fn plastic_all_to_all_genome(
+        n_src: u32,
+        n_dst: u32,
+    ) -> (feagi_evolutionary::RuntimeGenome, CorticalID, CorticalID) {
+        use feagi_structures::genomic::cortical_area::{
+            CorticalArea, CorticalAreaDimensions, CorticalAreaType, CustomCorticalType,
+        };
+
+        let (mut genome, src_id, dst_id, _) = reward_modulated_rstdp_genome("joy");
+        let lif = CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire);
+        let mut src = CorticalArea::new(
+            src_id,
+            0,
+            "a2a-src".to_string(),
+            CorticalAreaDimensions::new(n_src, 1, 1).unwrap(),
+            (0, 0, 0).into(),
+            lif,
+        )
+        .unwrap();
+        let mut mapping = genome.cortical_areas[&src_id].properties["cortical_mapping_dst"].clone();
+        mapping[dst_id.as_base_64()][0]["morphology_id"] = serde_json::json!("a2a_all_pairs");
+        src.properties
+            .insert("cortical_mapping_dst".to_string(), mapping);
+        let dst = CorticalArea::new(
+            dst_id,
+            0,
+            "a2a-dst".to_string(),
+            CorticalAreaDimensions::new(n_dst, 1, 1).unwrap(),
+            (0, 0, 0).into(),
+            lif,
+        )
+        .unwrap();
+        let any = || vec![feagi_evolutionary::PatternElement::Wildcard; 3];
+        genome.morphologies.add_morphology(
+            "a2a_all_pairs".to_string(),
+            feagi_evolutionary::Morphology {
+                morphology_type: feagi_evolutionary::MorphologyType::Patterns,
+                parameters: feagi_evolutionary::MorphologyParameters::Patterns {
+                    patterns: vec![[any(), any()]],
+                },
+                class: "custom".to_string(),
+            },
+        );
+        genome.cortical_areas.insert(src_id, src);
+        genome.cortical_areas.insert(dst_id, dst);
+        (genome, src_id, dst_id)
+    }
+
+    /// Every valid edge of the mapping as `(source x, target x) -> (weight, count)`, read from
+    /// the NPU through the connectome's neuron coordinates.
+    #[cfg(feature = "connectome-io")]
+    fn plastic_edges_by_coordinate(
+        connectome: &Arc<RwLock<ConnectomeManager>>,
+        src_id: &CorticalID,
+    ) -> HashMap<(u32, u32), (f32, usize)> {
+        let manager = connectome.read();
+        let x_of = |neuron: u64| manager.get_neuron_coordinates(neuron).0;
+        let mut raw: Vec<(u32, u32, f32)> = Vec::new();
+        let sources = manager.get_neurons_in_area(src_id);
+        {
+            let npu = manager.get_npu().expect("npu attached").lock().unwrap();
+            for source in sources {
+                for (target, weight, _psp, _kind) in npu.get_outgoing_synapses(source as u32) {
+                    raw.push((source as u32, target, weight));
+                }
+            }
+        }
+        let mut edges: HashMap<(u32, u32), (f32, usize)> = HashMap::new();
+        for (source, target, weight) in raw {
+            let entry = edges
+                .entry((x_of(source as u64), x_of(target as u64)))
+                .or_insert((weight, 0));
+            entry.1 += 1;
+        }
+        edges
+    }
+
+    /// A lite export of a plastic all-to-all mapping imports with the same synapse count and
+    /// weights, and no duplicate edge.
+    #[cfg(feature = "connectome-io")]
+    #[tokio::test]
+    async fn lite_roundtrip_of_plastic_all_to_all_keeps_weights_and_count() -> ServiceResult<()> {
+        use crate::traits::ConnectomeService;
+        use feagi_npu_neural::types::connectome::ConnectomePersistMode;
+        use feagi_npu_neural::types::{NeuronId, SynapticWeight};
+
+        let (n_src, n_dst) = (12u32, 9u32);
+        let (genome, src_id, dst_id) = plastic_all_to_all_genome(n_src, n_dst);
+        let connectome = Arc::new(RwLock::new(connectome_manager_for_import_tests()));
+        super::rebuild_connectome_from_genome(&connectome, &genome)?;
+        let expected_weight = |sx: u32, tx: u32| ((sx * 7 + tx * 3) % 200 + 1) as f32;
+        {
+            let manager = connectome.read();
+            let sources: Vec<(u32, u32)> = manager
+                .get_neurons_in_area(&src_id)
+                .into_iter()
+                .map(|n| (n as u32, manager.get_neuron_coordinates(n).0))
+                .collect();
+            let targets: Vec<(u32, u32)> = manager
+                .get_neurons_in_area(&dst_id)
+                .into_iter()
+                .map(|n| (n as u32, manager.get_neuron_coordinates(n).0))
+                .collect();
+            let mut npu = manager.get_npu().expect("npu attached").lock().unwrap();
+            for (source, sx) in &sources {
+                for (target, tx) in &targets {
+                    assert!(npu.update_synapse_weight(
+                        NeuronId(*source),
+                        NeuronId(*target),
+                        SynapticWeight(expected_weight(*sx, *tx)),
+                    ));
+                }
+            }
+        }
+        let before = plastic_edges_by_coordinate(&connectome, &src_id);
+        let count_before = connectome.read().get_synapse_count();
+        assert_eq!(before.len(), (n_src * n_dst) as usize);
+
+        let svc = ConnectomeServiceImpl::new(
+            connectome.clone(),
+            Arc::new(RwLock::new(Some(genome.clone()))),
+        );
+        let exported = svc.export_connectome(ConnectomePersistMode::Lite).await?;
+        assert_eq!(exported.lite_synapses.len(), (n_src * n_dst) as usize);
+
+        let other = Arc::new(RwLock::new(connectome_manager_for_import_tests()));
+        let other_svc = ConnectomeServiceImpl::new(other.clone(), Arc::new(RwLock::new(None)));
+        other_svc.import_connectome(exported).await?;
+
+        let after = plastic_edges_by_coordinate(&other, &src_id);
+        assert_eq!(other.read().get_synapse_count(), count_before);
+        assert_eq!(after.len(), before.len());
+        for ((sx, tx), (weight, count)) in &after {
+            assert_eq!(*count, 1, "duplicate edge {sx}->{tx}");
+            assert_eq!(*weight, expected_weight(*sx, *tx), "weight of {sx}->{tx}");
+            assert_eq!(before[&(*sx, *tx)].0, *weight);
+        }
+        Ok(())
+    }
+
+    /// Scale check: applying a lite overlay of 250k plastic edges must not be quadratic.
+    /// Prints the elapsed time (debug test profile unless run with `--release`).
+    #[cfg(feature = "connectome-io")]
+    #[tokio::test]
+    async fn lite_overlay_of_250k_plastic_edges_is_fast() -> ServiceResult<()> {
+        use crate::traits::ConnectomeService;
+        use feagi_npu_neural::types::connectome::ConnectomePersistMode;
+
+        let (genome, _src_id, _dst_id) = plastic_all_to_all_genome(500, 500);
+        let connectome = Arc::new(RwLock::new(connectome_manager_for_import_tests()));
+        super::rebuild_connectome_from_genome(&connectome, &genome)?;
+        let svc = ConnectomeServiceImpl::new(
+            connectome.clone(),
+            Arc::new(RwLock::new(Some(genome.clone()))),
+        );
+        let exported = svc.export_connectome(ConnectomePersistMode::Lite).await?;
+        assert_eq!(exported.lite_synapses.len(), 250_000);
+
+        let other = Arc::new(RwLock::new(connectome_manager_for_import_tests()));
+        super::rebuild_connectome_from_genome(&other, &genome)?;
+        let started = std::time::Instant::now();
+        super::apply_lite_synapse_overlay(&other, &exported)?;
+        let overlay = started.elapsed();
+        println!("lite overlay of 250000 plastic edges: {overlay:?}");
+        assert_eq!(other.read().get_synapse_count(), 250_000);
+        assert!(
+            overlay < std::time::Duration::from_secs(5),
+            "overlay took {overlay:?}"
+        );
+        Ok(())
     }
 
     /// Develop the reward-modulated genome into a fresh brain and export it in `mode`.

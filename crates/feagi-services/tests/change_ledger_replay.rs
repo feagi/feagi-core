@@ -506,3 +506,83 @@ async fn failed_mutation_is_not_recorded() {
         .is_err());
     assert_eq!(a.ledger.latest_sequence(), before);
 }
+
+#[tokio::test]
+async fn membership_move_and_port_designation_replay_to_same_state() {
+    let a = Instance::with_shared_areas("ledger-move-a").await;
+    let b = Instance::with_shared_areas("ledger-move-b").await;
+    let (src, dst) = two_area_ids();
+    let region_id = "6a1f0e8e-0000-4000-8000-000000000002".to_string();
+    let other_region = "6a1f0e8e-0000-4000-8000-000000000003".to_string();
+
+    with_change_context(member("member-a"), async {
+        a.connectome
+            .create_brain_region(CreateBrainRegionParams {
+                region_id: region_id.clone(),
+                name: "moved region".to_string(),
+                region_type: "Undefined".to_string(),
+                parent_id: None,
+                properties: None,
+            })
+            .await
+            .expect("create region on A");
+        a.connectome
+            .change_region_membership(vec![src.clone()], vec![], &region_id)
+            .await
+            .expect("move on A");
+        a.connectome
+            .create_brain_region(CreateBrainRegionParams {
+                region_id: other_region.clone(),
+                name: "other region".to_string(),
+                region_type: "Undefined".to_string(),
+                parent_id: None,
+                properties: None,
+            })
+            .await
+            .expect("create second region on A");
+        a.connectome
+            .change_region_membership(vec![dst.clone()], vec![], &other_region)
+            .await
+            .expect("move dst on A");
+        a.connectome
+            .designate_ports_for_mapping(&src, &dst)
+            .await
+            .expect("designate on A");
+        a.connectome
+            .update_cortical_mapping(
+                src.clone(),
+                dst.clone(),
+                vec![json!({
+                    "morphology_id": "projector",
+                    "morphology_scalar": [1, 1, 1],
+                    "postSynapticCurrent_multiplier": 1.0,
+                    "plasticity_flag": false
+                })],
+            )
+            .await
+            .expect("map on A");
+    })
+    .await;
+
+    let changes = a.local_changes();
+    assert!(changes.iter().any(|c| matches!(
+        c.operation,
+        GenomeChangeOperation::ChangeRegionMembership { .. }
+    )));
+    for change in &changes {
+        assert!(matches!(
+            b.replay_from(change).await,
+            ApplyGenomeChangeOutcome::Applied { .. }
+        ));
+    }
+
+    let on_a = a.connectome.get_brain_region(&region_id).await.expect("A");
+    let on_b = b.connectome.get_brain_region(&region_id).await.expect("B");
+    assert_eq!(on_a.cortical_areas, vec![src.clone()]);
+    assert_eq!(on_a.cortical_areas, on_b.cortical_areas);
+    assert_eq!(
+        on_a.properties.get("outputs"),
+        on_b.properties.get("outputs")
+    );
+    assert!(on_a.properties.contains_key("outputs"));
+}

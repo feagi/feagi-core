@@ -45,6 +45,48 @@ use std::ops::Not;
 fn default_support_deadband_deg() -> f64 {
     0.0
 }
+fn default_episode_hold_timeout_s() -> f64 {
+    30.0
+}
+fn default_harness_step_load() -> f64 {
+    0.05
+}
+fn default_harness_load_tol() -> f64 {
+    0.05
+}
+fn default_harness_freeze_s() -> f64 {
+    0.25
+}
+fn default_harness_hold_s() -> f64 {
+    2.0
+}
+fn default_harness_sag_tol() -> f64 {
+    0.05
+}
+fn default_harness_sag_max() -> f64 {
+    0.20
+}
+fn default_harness_sag_fraction() -> f64 {
+    0.10
+}
+fn default_harness_clearance_fraction() -> f64 {
+    0.03
+}
+fn default_harness_seek_rate() -> f64 {
+    0.02
+}
+fn default_harness_lift_fraction() -> f64 {
+    0.05
+}
+fn default_harness_lift_s() -> f64 {
+    1.0
+}
+fn default_harness_settle_s() -> f64 {
+    0.5
+}
+fn default_harness_reward_floor() -> f64 {
+    0.2
+}
 fn default_perturb_torque_nm() -> f64 {
     0.3
 }
@@ -130,6 +172,22 @@ fn default_fail_tighten() -> f64 {
 fn default_loss_window() -> u32 {
     5
 }
+/// Default `own_average_window`: the baseline uses the last 20 attempts.
+fn default_own_average_window() -> u32 {
+    20
+}
+/// Default `own_average_warmup`: no Pleasure until 10 attempts are stored.
+fn default_own_average_warmup() -> u32 {
+    10
+}
+/// Default `baseline_percentile`, used only when `baseline_statistic` is `percentile`.
+fn default_baseline_percentile() -> f64 {
+    75.0
+}
+/// Default `own_average_pleasure`: Pleasure paid once at the crossing burst.
+fn default_own_average_pleasure() -> f64 {
+    0.5
+}
 /// Default `lean_grace_s`: a lean beyond the cone is re-centred after 2 s.
 fn default_lean_grace_s() -> f64 {
     2.0
@@ -191,6 +249,10 @@ pub enum AssistMode {
     /// ([`AdaptiveAssist`]). Attempts end on a fall, on a lost stance, or at `attempt_cap_s` (a success when
     /// the robot stood for `standing_fraction_for_success` of it).
     Adaptive,
+    /// The body starts hanging from a vertical spring on the torso and is lowered a step at a
+    /// time, only after it has held upright with its legs carrying the current load
+    /// ([`HarnessRun`]). The test and rules phases run at support 0 with the harness off.
+    LoweringHarness,
 }
 
 impl AssistMode {
@@ -199,6 +261,28 @@ impl AssistMode {
         match self {
             Self::Ladder => "ladder",
             Self::Adaptive => "adaptive",
+            Self::LoweringHarness => "lowering_harness",
+        }
+    }
+}
+
+/// Which statistic of the recent attempts is the "Beat own average" baseline.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BaselineStatistic {
+    /// The mean of the window.
+    #[default]
+    Mean,
+    /// The `baseline_percentile` of the window.
+    Percentile,
+}
+
+impl BaselineStatistic {
+    /// Wire name of the statistic.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Mean => "mean",
+            Self::Percentile => "percentile",
         }
     }
 }
@@ -467,7 +551,9 @@ pub struct BalanceFeetCriterion {
     pub bws_max_fraction: f64,
     /// Standing means only the contact bodies touch the world. When true, a sample counts as
     /// upright only if no other body (descendants and the world excluded) touches the world.
-    /// Default true. Asks the controller for one extra contact set (`a_except`).
+    /// Default true. Asks the controller for one extra contact set (`a_except`), scoped with
+    /// `a_within` to the torso's free-joint root so free scene objects never count. A
+    /// controller pack that does not echo `within` in that set's reply fails setup.
     #[serde(default = "default_only_contacts_touch")]
     pub only_contacts_touch: bool,
     /// Standing means staying tall. A sample counts as upright only if the torso body's height
@@ -518,6 +604,25 @@ pub struct BalanceFeetCriterion {
     /// percentile). >= 1; default 5.
     #[serde(default = "default_loss_window")]
     pub loss_window: u32,
+    /// Beat own average: how many recent attempts the baseline is taken over. >= 1; default 20.
+    #[serde(default = "default_own_average_window")]
+    pub own_average_window: u32,
+    /// Beat own average: attempts that must be stored before any Pleasure is paid. In
+    /// `0..=own_average_window`; default 10.
+    #[serde(default = "default_own_average_warmup")]
+    pub own_average_warmup: u32,
+    /// Beat own average: the statistic of the window that is the baseline, `mean` (default) or
+    /// `percentile`.
+    #[serde(default)]
+    pub baseline_statistic: BaselineStatistic,
+    /// Beat own average: the percentile used when `baseline_statistic` is `percentile`. In
+    /// [0, 100]; default 75. Ignored for `mean`.
+    #[serde(default = "default_baseline_percentile")]
+    pub baseline_percentile: f64,
+    /// Beat own average: Pleasure paid once, when the attempt passes the baseline. In (0, 1];
+    /// default 0.5.
+    #[serde(default = "default_own_average_pleasure")]
+    pub own_average_pleasure: f64,
     /// Adaptive: assist increase within one burst that counts as a catch. In [0, 1]; default 0.05.
     #[serde(default = "default_catch_threshold")]
     pub catch_threshold: f64,
@@ -549,6 +654,83 @@ pub struct BalanceFeetCriterion {
     /// one contact body down (feet lift in a gait) and success is forward progress at a pace.
     #[serde(default)]
     pub walk: Option<WalkGoal>,
+    /// Episode source only: seconds the controller keeps an ended episode held while it waits for
+    /// the next call from the Trainer; past it the controller releases the hold and resets the
+    /// environment itself. > 0; default 30.
+    #[serde(
+        default = "default_episode_hold_timeout_s",
+        alias = "episodeHoldTimeoutS"
+    )]
+    pub episode_hold_timeout_s: f64,
+    /// Lowering harness: load step added to the load target after each earned hold, as a share
+    /// of the body weight. In (0, 1]; default 0.05.
+    #[serde(default = "default_harness_step_load")]
+    pub harness_step_load: f64,
+    /// Lowering harness: how far below the load target the legs' load may read and still count
+    /// as holding. In [0, 1); default 0.05.
+    #[serde(default = "default_harness_load_tol")]
+    pub harness_load_tol: f64,
+    /// Lowering harness: the anchor freezes when the average foot load over the last this many
+    /// seconds reaches `load target - harness_load_tol`; a shorter spike does not freeze it.
+    /// > 0; default 0.25.
+    #[serde(default = "default_harness_freeze_s")]
+    pub harness_freeze_s: f64,
+    /// Lowering harness: a step is earned when the average foot load over the last this many
+    /// seconds is at least `load target - harness_load_tol`, with no sag and the tilt within
+    /// the limit throughout. > 0; default 2.
+    #[serde(default = "default_harness_hold_s")]
+    pub harness_hold_s: f64,
+    /// Lowering harness: the torso counts as sagging when it is lower than
+    /// `h_stand * (1 - harness_sag_tol)`. In [0, 1); default 0.05.
+    #[serde(default = "default_harness_sag_tol")]
+    pub harness_sag_tol: f64,
+    /// Lowering harness: the drop, as a fraction of `h_stand`, at which the sag signal reads 1.
+    /// In (`harness_sag_tol`, 1]; default 0.20.
+    #[serde(default = "default_harness_sag_max")]
+    pub harness_sag_max: f64,
+    /// Lowering harness: the vertical spring stretches by `harness_sag_fraction * h_stand` when
+    /// it carries the whole body (sets `k_up`). In (0, 1]; default 0.10.
+    #[serde(default = "default_harness_sag_fraction")]
+    pub harness_sag_fraction: f64,
+    /// Lowering harness: no longer used (the hook-then-lift start replaced the clearance); kept
+    /// so stored settings still load. In [0, 1); default 0.03.
+    #[serde(default = "default_harness_clearance_fraction")]
+    pub harness_clearance_fraction: f64,
+    /// Lowering harness: the fastest the anchor moves down while it seeks the load target, as a
+    /// share of `h_stand` per second. In (0, 1]; default 0.02.
+    #[serde(default = "default_harness_seek_rate")]
+    pub harness_seek_rate: f64,
+    /// Lowering harness: after every reset the anchor rises by `harness_lift_fraction * h_stand`
+    /// (so the feet hang free), once, before the lowering starts. In [0, 1); default 0.05.
+    #[serde(default = "default_harness_lift_fraction")]
+    pub harness_lift_fraction: f64,
+    /// Lowering harness: seconds the lift takes, on a smooth ramp. > 0; default 1.
+    #[serde(default = "default_harness_lift_s")]
+    pub harness_lift_s: f64,
+    /// Lowering harness: seconds the anchor waits after the lift before it lowers. >= 0;
+    /// default 0.5.
+    #[serde(default = "default_harness_settle_s")]
+    pub harness_settle_s: f64,
+    /// Lowering harness: the load target starts at no less than this share of the body weight;
+    /// lowering down to it pays nothing (below it passive joints can hold a limp body). In
+    /// [0, 1); default 0.2.
+    #[serde(default = "default_harness_reward_floor")]
+    pub harness_reward_floor: f64,
+    /// Lowering harness: the body the harness hangs from (the spring attaches here). Empty means
+    /// `torso_body`. Sag, tilt and the standing height are still measured on `torso_body`.
+    #[serde(default)]
+    pub harness_body: String,
+    /// Lowering harness: the feet count as crossed when the stance width, as a share of the reset
+    /// stance width, falls below this. While crossed the anchor pauses lowering, the hold window
+    /// restarts and Pain is paid. `None` (default) turns the check off; `Some(0.0)` means crossed
+    /// only when the feet have swapped sides. In [0, 1).
+    #[serde(default)]
+    pub harness_stance_min_fraction: Option<f64>,
+    /// Lowering harness: Pleasure paid once per sag episode when the torso is back above the sag
+    /// line for `harness_freeze_s` (scaled by the deepest drop of the sag). 0 (default) turns it
+    /// off. In [0, 1).
+    #[serde(default)]
+    pub harness_relief_pleasure: f64,
 }
 
 /// Fading-support schedule parameters.
@@ -633,6 +815,11 @@ impl BalanceFeetCriterion {
             loss_margin_fraction: default_loss_margin_fraction(),
             fail_tighten: default_fail_tighten(),
             loss_window: default_loss_window(),
+            own_average_window: default_own_average_window(),
+            own_average_warmup: default_own_average_warmup(),
+            baseline_statistic: BaselineStatistic::default(),
+            baseline_percentile: default_baseline_percentile(),
+            own_average_pleasure: default_own_average_pleasure(),
             catch_threshold: default_catch_threshold(),
             lean_grace_s: default_lean_grace_s(),
             idle_fraction: default_idle_fraction(),
@@ -641,6 +828,33 @@ impl BalanceFeetCriterion {
             scheduled_events: Vec::new(),
             record_actuators: false,
             walk: None,
+            episode_hold_timeout_s: default_episode_hold_timeout_s(),
+            harness_step_load: default_harness_step_load(),
+            harness_load_tol: default_harness_load_tol(),
+            harness_hold_s: default_harness_hold_s(),
+            harness_freeze_s: default_harness_freeze_s(),
+            harness_sag_tol: default_harness_sag_tol(),
+            harness_sag_max: default_harness_sag_max(),
+            harness_sag_fraction: default_harness_sag_fraction(),
+            harness_clearance_fraction: default_harness_clearance_fraction(),
+            harness_seek_rate: default_harness_seek_rate(),
+            harness_lift_fraction: default_harness_lift_fraction(),
+            harness_lift_s: default_harness_lift_s(),
+            harness_settle_s: default_harness_settle_s(),
+            harness_reward_floor: default_harness_reward_floor(),
+            harness_body: String::new(),
+            harness_stance_min_fraction: None,
+            harness_relief_pleasure: 0.0,
+        }
+    }
+
+    /// The body the lowering harness hangs from: `harness_body`, or `torso_body` when empty.
+    pub fn harness_body_name(&self) -> &str {
+        let body = self.harness_body.trim();
+        if body.is_empty() {
+            self.torso_body.trim()
+        } else {
+            body
         }
     }
 
@@ -674,6 +888,11 @@ impl BalanceFeetCriterion {
         self.support_mode == AssistMode::Adaptive
     }
 
+    /// The lowering harness is on.
+    pub fn is_harness(&self) -> bool {
+        self.support_mode == AssistMode::LoweringHarness
+    }
+
     /// Bursts of continuous balance that accept an attempt, at the live burst period.
     pub fn hold_bursts(&self) -> u32 {
         bursts_for_seconds(self.hold_s, self.burst_period_s)
@@ -704,6 +923,11 @@ impl BalanceFeetCriterion {
 
     /// Rejects a criterion that cannot produce a success.
     pub fn validate(&self) -> Result<(), TrainerError> {
+        if !(self.episode_hold_timeout_s.is_finite() && self.episode_hold_timeout_s > 0.0) {
+            return Err(TrainerError::Config(
+                "episode_hold_timeout_s must be a finite value > 0".to_string(),
+            ));
+        }
         let torso = self.torso_body.trim();
         if torso.is_empty() {
             return Err(TrainerError::Config(
@@ -818,6 +1042,26 @@ impl BalanceFeetCriterion {
         }
         if self.loss_window == 0 {
             return Err(TrainerError::Config("loss_window must be >= 1".to_string()));
+        }
+        if self.own_average_window == 0 || self.own_average_warmup > self.own_average_window {
+            return Err(TrainerError::Config(
+                "own_average_window must be >= 1 and own_average_warmup at most the window"
+                    .to_string(),
+            ));
+        }
+        if !self.baseline_percentile.is_finite()
+            || !(0.0..=100.0).contains(&self.baseline_percentile)
+        {
+            return Err(TrainerError::Config(
+                "baseline_percentile must be a finite value in [0, 100]".to_string(),
+            ));
+        }
+        if !self.own_average_pleasure.is_finite()
+            || !(self.own_average_pleasure > 0.0 && self.own_average_pleasure <= 1.0)
+        {
+            return Err(TrainerError::Config(
+                "own_average_pleasure must be a finite value in (0, 1]".to_string(),
+            ));
         }
         if !self.catch_threshold.is_finite() || !(0.0..=1.0).contains(&self.catch_threshold) {
             return Err(TrainerError::Config(
@@ -957,8 +1201,91 @@ impl BalanceFeetCriterion {
                 "bws_max_fraction must be in [0, {MAX_BWS_FRACTION}]"
             )));
         }
+        self.validate_harness()?;
         for event in &self.scheduled_events {
             event.validate()?;
+        }
+        Ok(())
+    }
+
+    /// The lowering-harness settings, checked whatever the mode so a stored value never
+    /// surprises a later switch.
+    fn validate_harness(&self) -> Result<(), TrainerError> {
+        let fraction = |name: &str, value: f64, low_open: bool, high_open: bool| {
+            let low_ok = if low_open { value > 0.0 } else { value >= 0.0 };
+            let high_ok = if high_open { value < 1.0 } else { value <= 1.0 };
+            if value.is_finite() && low_ok && high_ok {
+                Ok(())
+            } else {
+                Err(TrainerError::Config(format!(
+                    "{name} must be in {}0, 1{}",
+                    if low_open { "(" } else { "[" },
+                    if high_open { ")" } else { "]" },
+                )))
+            }
+        };
+        fraction("harness_step_load", self.harness_step_load, true, false)?;
+        fraction("harness_load_tol", self.harness_load_tol, false, true)?;
+        fraction("harness_sag_tol", self.harness_sag_tol, false, true)?;
+        fraction("harness_sag_max", self.harness_sag_max, true, false)?;
+        fraction(
+            "harness_sag_fraction",
+            self.harness_sag_fraction,
+            true,
+            false,
+        )?;
+        fraction(
+            "harness_clearance_fraction",
+            self.harness_clearance_fraction,
+            false,
+            true,
+        )?;
+        fraction("harness_seek_rate", self.harness_seek_rate, true, false)?;
+        fraction(
+            "harness_lift_fraction",
+            self.harness_lift_fraction,
+            false,
+            true,
+        )?;
+        fraction(
+            "harness_reward_floor",
+            self.harness_reward_floor,
+            false,
+            true,
+        )?;
+        if let Some(min) = self.harness_stance_min_fraction {
+            fraction("harness_stance_min_fraction", min, false, true)?;
+        }
+        fraction(
+            "harness_relief_pleasure",
+            self.harness_relief_pleasure,
+            false,
+            true,
+        )?;
+        if !(self.harness_lift_s.is_finite() && self.harness_lift_s > 0.0) {
+            return Err(TrainerError::Config(
+                "harness_lift_s must be finite and > 0".to_string(),
+            ));
+        }
+        if !(self.harness_settle_s.is_finite() && self.harness_settle_s >= 0.0) {
+            return Err(TrainerError::Config(
+                "harness_settle_s must be finite and >= 0".to_string(),
+            ));
+        }
+        if !(self.harness_freeze_s.is_finite() && self.harness_freeze_s > 0.0) {
+            return Err(TrainerError::Config(
+                "harness_freeze_s must be finite and > 0".to_string(),
+            ));
+        }
+        if !(self.harness_hold_s.is_finite() && self.harness_hold_s > 0.0) {
+            return Err(TrainerError::Config(
+                "harness_hold_s must be finite and > 0".to_string(),
+            ));
+        }
+        if self.harness_sag_max <= self.harness_sag_tol {
+            return Err(TrainerError::Config(
+                "harness_sag_max must be greater than harness_sag_tol".to_string(),
+            ));
         }
         Ok(())
     }
@@ -1160,6 +1487,859 @@ pub enum SupportMode {
     /// Adaptive assist resumed from a saved state. Without `support_mode: adaptive` it behaves
     /// like `Resume(a)`.
     ResumeAdaptive(AdaptiveAssistState),
+    /// Lowering harness resumed from a saved state. Without `support_mode: lowering_harness`
+    /// it behaves like a schedule that starts at the criterion's start.
+    ResumeHarness(HarnessState),
+}
+
+/// What the lowering harness carries between attempts and train runs.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct HarnessState {
+    /// Share of the body weight the legs are asked to carry, in `[0, 1]`. Raised one
+    /// `harness_step_load` at a time, only after a hold.
+    pub load_target: f64,
+    /// Torso height at the session's first touchdown, m. 0 means not measured yet; once set it is
+    /// kept, so a persisted anchor is restored rather than re-measured.
+    pub h_stand_m: f64,
+    /// The anchor at the end of the last attempt, m. Informational: every reset hooks the body
+    /// again and lifts, so it is not restored. 0 means none yet.
+    #[serde(default)]
+    pub anchor_up_m: f64,
+    /// Key of the body the harness hung from when this state was earned (see
+    /// [`harness_body_key`]). 0 means a state saved before the harness body was a setting; it
+    /// was hung from the torso.
+    #[serde(default)]
+    pub body_key: u64,
+}
+
+impl HarnessState {
+    /// A fresh harness: nothing earned, standing height not measured, anchor not seeked.
+    pub fn new() -> Self {
+        Self {
+            load_target: 0.0,
+            h_stand_m: 0.0,
+            anchor_up_m: 0.0,
+            body_key: 0,
+        }
+    }
+
+    /// This state for a harness hanging from `criterion`'s harness body. What was earned hanging
+    /// from another body does not carry over: a different body resets the load target to the
+    /// floor (and the standing height is measured again). A state saved before the setting
+    /// existed counts as hung from the torso.
+    pub fn for_body(self, criterion: &BalanceFeetCriterion) -> Self {
+        let key = harness_body_key(criterion.harness_body_name());
+        let legacy_ok =
+            self.body_key == 0 && criterion.harness_body_name() == criterion.torso_body.trim();
+        if self.body_key == key || legacy_ok {
+            Self {
+                body_key: key,
+                ..self
+            }
+        } else {
+            Self {
+                body_key: key,
+                ..Self::new()
+            }
+        }
+    }
+}
+
+/// A stable nonzero key of a body name (FNV-1a), stored in [`HarnessState`] so the state stays
+/// `Copy`.
+pub fn harness_body_key(name: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in name.trim().bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash.max(1)
+}
+
+impl Default for HarnessState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The vertical spring of the harness, as sent to the controller (`k_up`, `d_up`,
+/// `anchor_up_m`, `up_tension_only`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct HarnessSpring {
+    /// Vertical stiffness, N/m.
+    pub k_up: f64,
+    /// Vertical damping, N*s/m.
+    pub d_up: f64,
+    /// Anchor height along up, m, on the harness body's measured position.
+    pub anchor_up_m: f64,
+    /// Horizontal hold stiffness, N/m, in the plane perpendicular to up; the hold point is the
+    /// body's position when the spring is armed. 0 sends no horizontal hold.
+    pub k_horiz: f64,
+    /// Horizontal hold damping, N*s/m.
+    pub d_horiz: f64,
+}
+
+/// Harness sizing of a session, from the whole-body mass and the standing height.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct HarnessSizing {
+    /// Torso height at first touchdown, m.
+    pub h_stand_m: f64,
+    /// How far the spring stretches when it carries the whole body, m.
+    pub sag_len_m: f64,
+    /// Vertical stiffness, N/m: `m_total * g / sag_len_m`.
+    pub k_up: f64,
+    /// Vertical damping, N*s/m: critical against `m_total`, `2 sqrt(k_up m_total)`.
+    pub d_up: f64,
+    /// Whole-body weight `m_total * g`, N.
+    pub weight_n: f64,
+    /// Torso height at the reset pose (first reading of the sizing reset), m.
+    pub h_reset_m: f64,
+    /// Whole-body mass, kg.
+    pub mass_kg: f64,
+    /// Height of the harness body at first touchdown, m: the anchor's own standing height. It
+    /// sizes the sag length and the lift and seek distances. Equals `h_stand_m` when the harness
+    /// hangs from the torso.
+    pub hook_stand_m: f64,
+    /// Horizontal hold stiffness, N/m: a lateral force of `HARNESS_HORIZ_FORCE_FRACTION` of the
+    /// weight moves the hold point `HARNESS_HORIZ_MAX_OFFSET_M`.
+    pub k_horiz: f64,
+    /// Horizontal hold damping, N*s/m: critical against `m_total`, `2 sqrt(k_horiz m_total)`.
+    pub d_horiz: f64,
+    /// The effective vertical mass the controller reported (`up_effective_mass_kg`) that `d_up`
+    /// is sized against; `None` while `d_up` is still sized from the whole-body mass.
+    pub effective_mass_kg: Option<f64>,
+}
+
+/// Size the harness: `sag_len = harness_sag_fraction * h_stand`, `k_up = m g / sag_len`, `d_up`
+/// critically damped against `m`. Every reset hooks the body at full weight: the anchor starts
+/// at `h_reset + m g / k_up` (see [`HarnessSizing::hook_anchor_up_m`]).
+pub fn size_harness(
+    inputs: &SizingInputs,
+    h_stand_m: f64,
+    h_reset_m: f64,
+    criterion: &BalanceFeetCriterion,
+) -> Result<HarnessSizing, TrainerError> {
+    size_harness_on(inputs, h_stand_m, h_stand_m, h_reset_m, criterion)
+}
+
+/// Lateral force, as a share of the weight, that the horizontal hold is sized for.
+pub const HARNESS_HORIZ_FORCE_FRACTION: f64 = 0.1;
+/// How far that lateral force may move the hold point, m.
+pub const HARNESS_HORIZ_MAX_OFFSET_M: f64 = 0.01;
+/// The horizontal hold is this many times stiffer than the sizing above: an offline proof with
+/// a babbling body moved the hold point 1.9 cm at 1x and 0.98 cm at 3x.
+pub const HARNESS_HORIZ_STIFFNESS_FACTOR: f64 = 3.0;
+
+/// [`size_harness`] for a harness that hangs from a body other than the torso: `h_stand_m` is the
+/// torso's standing height (sag is measured on it), `hook_stand_m` the harness body's own height
+/// at touchdown (sag length and anchor travel use it) and `h_reset_m` the harness body's height
+/// at the reset pose (the hook anchor).
+pub fn size_harness_on(
+    inputs: &SizingInputs,
+    h_stand_m: f64,
+    hook_stand_m: f64,
+    h_reset_m: f64,
+    criterion: &BalanceFeetCriterion,
+) -> Result<HarnessSizing, TrainerError> {
+    if !(h_stand_m.is_finite() && h_stand_m > 0.0) {
+        return Err(TrainerError::Runtime(format!(
+            "cannot size the lowering harness: the standing torso height is {h_stand_m}"
+        )));
+    }
+    if !(hook_stand_m.is_finite() && hook_stand_m > 0.0) {
+        return Err(TrainerError::Runtime(format!(
+            "cannot size the lowering harness: the harness body's standing height is {hook_stand_m}"
+        )));
+    }
+    let sag_len_m = criterion.harness_sag_fraction * hook_stand_m;
+    let weight_n = inputs.mass_kg * inputs.gravity;
+    let k_up = weight_n / sag_len_m;
+    let k_horiz = HARNESS_HORIZ_STIFFNESS_FACTOR * HARNESS_HORIZ_FORCE_FRACTION * weight_n
+        / HARNESS_HORIZ_MAX_OFFSET_M;
+    Ok(HarnessSizing {
+        h_stand_m,
+        hook_stand_m,
+        k_horiz,
+        d_horiz: 2.0 * (k_horiz * inputs.mass_kg).sqrt(),
+        sag_len_m,
+        k_up,
+        d_up: 2.0 * (k_up * inputs.mass_kg).sqrt(),
+        weight_n,
+        h_reset_m,
+        mass_kg: inputs.mass_kg,
+        effective_mass_kg: None,
+    })
+}
+
+impl HarnessSizing {
+    /// Size `d_up` critically against the effective vertical mass the controller reports (the
+    /// chain the spring really drags), not the whole-body mass: the spring's implicit step sees
+    /// only that share. The mass is kept within `(0, mass_kg]`. A reading that is not a finite
+    /// positive number changes nothing.
+    pub fn with_effective_mass(mut self, effective_mass_kg: f64) -> Self {
+        if effective_mass_kg.is_finite() && effective_mass_kg > 0.0 {
+            let m = effective_mass_kg.min(self.mass_kg);
+            self.d_up = 2.0 * (self.k_up * m).sqrt();
+            self.effective_mass_kg = Some(m);
+        }
+        self
+    }
+
+    /// The anchor a reset starts at: `h_reset + m g / k_up`, so the spring carries the whole
+    /// weight with the body at the reset pose (hooked at full weight).
+    pub fn hook_anchor_up_m(&self) -> f64 {
+        self.h_reset_m + self.weight_n / self.k_up
+    }
+
+    /// The vertical spring a reset carries: full `k_up` and `d_up`, anchor at the hook.
+    pub fn spring(&self) -> HarnessSpring {
+        HarnessSpring {
+            k_up: self.k_up,
+            d_up: self.d_up,
+            anchor_up_m: self.hook_anchor_up_m(),
+            k_horiz: self.k_horiz,
+            d_horiz: self.d_horiz,
+        }
+    }
+
+    /// Share of the weight the legs carry, from the foot scale: the summed normal force of the
+    /// contact sets over `m g`, clamped to [0, 1].
+    pub fn load_from_foot_force(&self, foot_force_n: f64) -> f64 {
+        (foot_force_n / self.weight_n).clamp(0.0, 1.0)
+    }
+}
+
+/// The two sides of the contact bodies across the torso's lateral axis, fixed at the reset pose.
+/// Lateral is up x the torso's forward projected on the horizontal plane (up is +z, like the
+/// torso height the Trainer reads); a body's side is the sign of its offset from the torso along
+/// it. The stance width is the mean lateral of side A minus that of side B.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StanceSides {
+    side_a: Vec<String>,
+    side_b: Vec<String>,
+    axis0: [f64; 2],
+    width0_m: f64,
+}
+
+/// Smallest reset stance width, m, that a share can be taken against.
+const STANCE_MIN_RESET_WIDTH_M: f64 = 1.0e-4;
+
+impl StanceSides {
+    fn lateral_axis(torso: &BodyMeasure) -> Option<[f64; 2]> {
+        let forward = torso.heading.as_ref()?.forward?;
+        let norm = forward[0].hypot(forward[1]);
+        // Forward along up leaves no horizontal direction.
+        (norm.is_finite() && norm > 1.0e-6).then(|| [-forward[1] / norm, forward[0] / norm])
+    }
+
+    fn lateral_of(body: &BodyMeasure, axis: [f64; 2]) -> Option<f64> {
+        let pos = body.pos?;
+        Some(pos[0] * axis[0] + pos[1] * axis[1])
+    }
+
+    /// Split the contact bodies at the reset reading. The error is the reason the stance width is
+    /// unavailable (a side is empty, or the controller did not report a position or heading).
+    pub fn from_reset(
+        contact_bodies: &[String],
+        torso: &str,
+        reading: &Measurement,
+    ) -> Result<Self, &'static str> {
+        let torso_body = reading
+            .bodies
+            .get(torso)
+            .ok_or("the measure reply has no torso body")?;
+        let axis0 = Self::lateral_axis(torso_body).ok_or(
+            "the torso has no defined heading (older controller pack, or forward along up)",
+        )?;
+        let torso_lateral = Self::lateral_of(torso_body, axis0)
+            .ok_or("the controller reports no body position (pos) for the torso")?;
+        let (mut side_a, mut side_b) = (Vec::new(), Vec::new());
+        for name in contact_bodies {
+            let name = name.trim();
+            if name.is_empty() || side_a.iter().chain(side_b.iter()).any(|n| n == name) {
+                continue;
+            }
+            let lateral = reading
+                .bodies
+                .get(name)
+                .and_then(|body| Self::lateral_of(body, axis0))
+                .ok_or("the controller reports no body position (pos) for a contact body")?;
+            if lateral - torso_lateral > 0.0 {
+                side_a.push(name.to_string());
+            } else {
+                side_b.push(name.to_string());
+            }
+        }
+        if side_a.is_empty() || side_b.is_empty() {
+            return Err("the contact bodies are all on one side of the torso");
+        }
+        let mut sides = Self {
+            side_a,
+            side_b,
+            axis0,
+            width0_m: 0.0,
+        };
+        let width = sides
+            .width_m(torso, reading)
+            .ok_or("the stance width could not be read at the reset pose")?;
+        if width <= STANCE_MIN_RESET_WIDTH_M {
+            return Err("the reset stance width is zero");
+        }
+        sides.width0_m = width;
+        Ok(sides)
+    }
+
+    fn mean_lateral(names: &[String], reading: &Measurement, axis: [f64; 2]) -> Option<f64> {
+        let mut sum = 0.0;
+        for name in names {
+            sum += Self::lateral_of(reading.bodies.get(name)?, axis)?;
+        }
+        Some(sum / names.len() as f64)
+    }
+
+    /// Mean lateral of side A minus that of side B, m, along the torso's current lateral axis
+    /// (the reset axis when the torso reports no heading now).
+    fn width_m(&self, torso: &str, reading: &Measurement) -> Option<f64> {
+        let axis = reading
+            .bodies
+            .get(torso)
+            .and_then(Self::lateral_axis)
+            .unwrap_or(self.axis0);
+        Some(
+            Self::mean_lateral(&self.side_a, reading, axis)?
+                - Self::mean_lateral(&self.side_b, reading, axis)?,
+        )
+    }
+
+    /// The width over the reset width: 1 at the reset stance, 0 with the feet in line, below 0
+    /// crossed. `None` when a position is missing from the reading.
+    pub fn n_width(&self, torso: &str, reading: &Measurement) -> Option<f64> {
+        self.width_m(torso, reading).map(|w| w / self.width0_m)
+    }
+}
+
+/// What the harness read and decided on one counted burst; the reward policy reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct HarnessSample {
+    /// Share of the weight on the legs, 0 to 1.
+    pub load: f64,
+    /// Load target after this burst.
+    pub load_target: f64,
+    /// Anchor height after this burst, m.
+    pub anchor_up_m: f64,
+    /// The anchor moved on this burst (the lift raised it or the seek lowered it); the caller sends
+    /// it to the controller.
+    pub anchor_moved: bool,
+    /// A hold completed on this burst and the target rose one step.
+    pub step_earned: bool,
+    /// Sag: `drop / (harness_sag_max * h_stand)`, 0 when the torso is not sagging (can exceed
+    /// 1).
+    pub drop_frac: f64,
+    /// Stance width over the reset stance width (1 = reset stance, 0 = feet in line, below 0
+    /// crossed); absent when the check is off or the width is unavailable.
+    #[serde(default)]
+    pub n_width: Option<f64>,
+    /// Crossing: `clamp((min - n_width) / (min + 0.5), 0, 1)` while `n_width` is below
+    /// `harness_stance_min_fraction`, else 0.
+    #[serde(default)]
+    pub cross_frac: f64,
+    /// Relief Pleasure earned on this burst (0 when none).
+    #[serde(default)]
+    pub relief: f64,
+    /// What the relief was for (`None` when `relief` is 0).
+    #[serde(default)]
+    pub relief_kind: Option<ReliefKind>,
+    /// Horizontal hold offset the controller reported, m.
+    #[serde(default)]
+    pub horiz_offset_m: Option<f64>,
+    /// Horizontal hold force the controller reported, N.
+    #[serde(default)]
+    pub horiz_force_n: Option<f64>,
+}
+
+/// What a relief Pleasure rewards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReliefKind {
+    /// The torso recovered from a sag.
+    Sag,
+    /// The feet came back from a crossing.
+    Uncross,
+}
+
+impl ReliefKind {
+    /// Name used in the event log and the run data.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Sag => "sag",
+            Self::Uncross => "uncross",
+        }
+    }
+}
+
+/// An uncross relief never exceeds this share of the first Pain of its crossing episode.
+pub const HARNESS_UNCROSS_RELIEF_OF_FIRST_PAIN: f64 = 0.5;
+
+/// A sliding window of the last `length` seconds of foot load, with a flag per sample that
+/// restarts the window. The mean is time-weighted.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct LoadWindow {
+    samples: std::collections::VecDeque<(f64, f64)>,
+}
+
+impl LoadWindow {
+    fn clear(&mut self) {
+        self.samples.clear();
+    }
+
+    /// Add a sample of `dt_s` seconds; a `bad` sample empties the window (it needs `length_s`
+    /// clean seconds again), and the oldest samples beyond `length_s` are dropped.
+    fn push(&mut self, dt_s: f64, load: f64, bad: bool, length_s: f64) {
+        if bad {
+            self.samples.clear();
+            return;
+        }
+        self.samples.push_back((dt_s, load));
+        while self.samples.len() > 1 {
+            let rest: f64 = self.samples.iter().skip(1).map(|(dt, _)| dt).sum();
+            if rest >= length_s - 1.0e-9 {
+                self.samples.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// The mean load when the window holds at least `length_s` seconds.
+    fn mean_if_full(&self, length_s: f64) -> Option<f64> {
+        let span: f64 = self.samples.iter().map(|(dt, _)| dt).sum();
+        if span < length_s - 1.0e-9 {
+            return None;
+        }
+        Some(self.samples.iter().map(|(dt, load)| dt * load).sum::<f64>() / span)
+    }
+}
+
+/// Lowering-harness rules of one phase: the persisted state plus the running attempt clocks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HarnessRun {
+    /// Load target and standing height, kept across attempts and runs.
+    pub state: HarnessState,
+    /// The 1 Hz timeline of the phase (load, target, sag, delivered Pain and Pleasure).
+    pub timeline: HarnessTimeline,
+    /// The last `harness_hold_s` of foot load, sag and tilt while the anchor is frozen.
+    hold_window: LoadWindow,
+    /// The last `harness_freeze_s` of foot load while the anchor lowers.
+    freeze_window: LoadWindow,
+    /// Seconds since this attempt's reset.
+    t_s: f64,
+    /// What the anchor is doing this attempt.
+    seek: HarnessSeek,
+    /// A sag episode is open (its relief has not been paid yet).
+    sag_open: bool,
+    /// The deepest `drop_frac` of the open sag episode.
+    sag_max_drop: f64,
+    /// The last `harness_freeze_s` of torso height since the sag ended, standing and uncrossed.
+    relief_window: LoadWindow,
+    /// The stance width was found unavailable and said so once for this phase.
+    stance_warned: bool,
+    /// A crossing episode is open (its relief has not been paid yet).
+    cross_open: bool,
+    /// The deepest `cross_frac` and the first one (the first Pain) of the open crossing.
+    cross_max: f64,
+    cross_first: f64,
+    /// The last `harness_freeze_s` of stance width since the crossing ended.
+    uncross_window: LoadWindow,
+}
+
+/// The anchor's course in one attempt: hooked at full weight by the reset, lifted once so the
+/// feet hang free, a pause, then lowered (never raised) at most `harness_seek_rate * h_stand` per
+/// second, only while the torso is not sagging, until the foot load first reaches the target; then
+/// frozen until a hold earns the next target.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum HarnessSeek {
+    /// The anchor rises by `harness_lift_fraction * h_stand` over `harness_lift_s` on a smooth
+    /// ramp. This is the only time it rises.
+    Lift,
+    /// `harness_settle_s` of waiting after the lift.
+    Wait,
+    /// Lowering toward the load target.
+    Down,
+    /// The load reached the target: the anchor holds still while the hold clock runs.
+    Frozen,
+}
+
+impl HarnessRun {
+    /// Rules starting from a state.
+    pub fn new(state: HarnessState) -> Self {
+        Self::resumed(state, HarnessTimeline::default())
+    }
+
+    /// Rules starting from a state, with the timeline of the earlier segments of the phase.
+    pub fn resumed(state: HarnessState, timeline: HarnessTimeline) -> Self {
+        Self {
+            state,
+            timeline,
+            hold_window: LoadWindow::default(),
+            freeze_window: LoadWindow::default(),
+            t_s: 0.0,
+            seek: HarnessSeek::Lift,
+            sag_open: false,
+            sag_max_drop: 0.0,
+            relief_window: LoadWindow::default(),
+            stance_warned: false,
+            cross_open: false,
+            cross_max: 0.0,
+            cross_first: 0.0,
+            uncross_window: LoadWindow::default(),
+        }
+    }
+
+    /// Whether the stance feature being unavailable still has to be reported; true once only.
+    pub fn take_stance_warning(&mut self) -> bool {
+        !std::mem::replace(&mut self.stance_warned, true)
+    }
+
+    /// The vertical spring this attempt's reset carries: always the hook at full `k_up`, `d_up`.
+    pub fn spring(&self, sizing: &HarnessSizing) -> HarnessSpring {
+        sizing.spring()
+    }
+
+    /// A new attempt: the clocks restart, the anchor is back at the hook and lifts again. The
+    /// load target stays, and starts at no less than `harness_reward_floor`.
+    pub fn begin_attempt(&mut self, sizing: &HarnessSizing, criterion: &BalanceFeetCriterion) {
+        self.hold_window.clear();
+        self.freeze_window.clear();
+        self.t_s = 0.0;
+        self.state.load_target = self.state.load_target.max(criterion.harness_reward_floor);
+        self.state.anchor_up_m = sizing.hook_anchor_up_m();
+        self.seek = HarnessSeek::Lift;
+        self.sag_open = false;
+        self.sag_max_drop = 0.0;
+        self.relief_window.clear();
+        self.cross_open = false;
+        self.uncross_window.clear();
+    }
+
+    /// Spring level of the rotational (anti-tilt) term: `1 - load_target`, so it fades by itself
+    /// as the legs take the load.
+    pub fn level(&self) -> f64 {
+        (1.0 - self.state.load_target).clamp(0.0, 1.0)
+    }
+
+    /// Fold one counted burst of `dt_s` seconds. The anchor: lift, wait, lower, freeze (see
+    /// [`HarnessSeek`]). Lowering down to the first target pays nothing. At the frozen anchor, a
+    /// hold earns a step: foot load at least `load_target - harness_load_tol`, torso height at
+    /// least `h_stand * (1 - harness_sag_tol)` and tilt within `max_tilt_deg`, all for
+    /// `harness_hold_s`. The target then rises one step (capped at 1) and lowering resumes. While
+    /// the torso sags the lowering pauses and the hold clock restarts. `foot_force_n` is the
+    /// summed normal force of the foot contact sets.
+    pub fn step(
+        &mut self,
+        sizing: &HarnessSizing,
+        criterion: &BalanceFeetCriterion,
+        dt_s: f64,
+        torso_height_m: f64,
+        tilt_deg: f64,
+        foot_force_n: f64,
+    ) -> HarnessSample {
+        self.step_with_stance(
+            sizing,
+            criterion,
+            dt_s,
+            torso_height_m,
+            tilt_deg,
+            foot_force_n,
+            None,
+        )
+    }
+
+    /// [`step`](Self::step) with the stance width over the reset stance width (`n_width`), when
+    /// it could be measured. With `harness_stance_min_fraction` above 0 and `n_width` below it
+    /// the feet are crossed: the lowering pauses (the anchor never rises), the hold window
+    /// restarts and the sample carries `cross_frac`. With `harness_relief_pleasure` above 0, a
+    /// sag episode pays one relief once the torso has stood above the sag line, uncrossed, for
+    /// `harness_freeze_s`; the anchor stays paused until then.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_with_stance(
+        &mut self,
+        sizing: &HarnessSizing,
+        criterion: &BalanceFeetCriterion,
+        dt_s: f64,
+        torso_height_m: f64,
+        tilt_deg: f64,
+        foot_force_n: f64,
+        n_width: Option<f64>,
+    ) -> HarnessSample {
+        let load = sizing.load_from_foot_force(foot_force_n);
+        let floor_m = sizing.h_stand_m * (1.0 - criterion.harness_sag_tol);
+        let sagging = torso_height_m < floor_m;
+        let drop_frac = if sagging {
+            (sizing.h_stand_m - torso_height_m) / (criterion.harness_sag_max * sizing.h_stand_m)
+        } else {
+            0.0
+        };
+        let stance_min = criterion.harness_stance_min_fraction;
+        let n_width = n_width.filter(|n| n.is_finite() && stance_min.is_some());
+        let cross_frac = match (n_width, stance_min) {
+            (Some(n), Some(min)) if n < min => ((min - n) / (min + 0.5)).clamp(0.0, 1.0),
+            _ => 0.0,
+        };
+        let crossed = cross_frac > 0.0;
+        // Relief bookkeeping: a sag opens an episode (its deepest drop is kept); the anchor stays
+        // paused until the episode pays or the attempt ends.
+        let relief_on = criterion.harness_relief_pleasure > 0.0;
+        if relief_on && sagging {
+            self.sag_open = true;
+            self.sag_max_drop = self.sag_max_drop.max(drop_frac);
+            self.relief_window.clear();
+        }
+        let relief_pending = relief_on && self.sag_open;
+        // A crossing episode: its deepest crossing and its first Pain are kept for the uncross
+        // relief.
+        if relief_on && crossed {
+            if !self.cross_open {
+                self.cross_open = true;
+                self.cross_first = cross_frac;
+                self.cross_max = 0.0;
+            }
+            self.cross_max = self.cross_max.max(cross_frac);
+            self.uncross_window.clear();
+        }
+        self.t_s += dt_s;
+        let anchor_before = self.state.anchor_up_m;
+        let hook_m = sizing.hook_anchor_up_m();
+        if self.seek == HarnessSeek::Lift {
+            let lift_m = criterion.harness_lift_fraction * sizing.hook_stand_m;
+            if self.t_s < criterion.harness_lift_s - 1.0e-9 {
+                let s = self.t_s / criterion.harness_lift_s;
+                self.state.anchor_up_m = hook_m + lift_m * (3.0 * s * s - 2.0 * s * s * s);
+            } else {
+                self.state.anchor_up_m = hook_m + lift_m;
+                self.seek = HarnessSeek::Wait;
+            }
+        }
+        if self.seek == HarnessSeek::Wait
+            && self.t_s >= criterion.harness_lift_s + criterion.harness_settle_s - 1.0e-9
+        {
+            self.seek = HarnessSeek::Down;
+        }
+        let threshold = self.state.load_target - criterion.harness_load_tol - 1.0e-9;
+        let tilt_bad = tilt_deg > criterion.max_tilt_deg;
+        // Freeze: the MEAN foot load over the last `harness_freeze_s` reaches the target minus the
+        // tolerance (a bounce in the load does not stop the average). The anchor only lowers.
+        if self.seek == HarnessSeek::Down {
+            self.freeze_window
+                .push(dt_s, load, false, criterion.harness_freeze_s);
+            if self
+                .freeze_window
+                .mean_if_full(criterion.harness_freeze_s)
+                .is_some_and(|mean| mean >= threshold)
+            {
+                self.seek = HarnessSeek::Frozen;
+                self.hold_window.clear();
+            } else if !sagging && !crossed && !relief_pending {
+                self.state.anchor_up_m -= criterion.harness_seek_rate * sizing.hook_stand_m * dt_s;
+            }
+        }
+        // Hold: at the frozen anchor, the MEAN foot load over the last `harness_hold_s` is at
+        // least the target minus the tolerance, and the torso stayed up and within the tilt limit
+        // throughout (a bad sample restarts the window).
+        let mut step_earned = false;
+        if self.seek == HarnessSeek::Frozen {
+            self.hold_window.push(
+                dt_s,
+                load,
+                sagging || tilt_bad || crossed,
+                criterion.harness_hold_s,
+            );
+            if self
+                .hold_window
+                .mean_if_full(criterion.harness_hold_s)
+                .is_some_and(|mean| mean >= threshold)
+                && self.state.load_target < 1.0 - 1.0e-9
+            {
+                self.state.load_target =
+                    (self.state.load_target + criterion.harness_step_load).min(1.0);
+                self.hold_window.clear();
+                self.freeze_window.clear();
+                step_earned = true;
+                self.seek = HarnessSeek::Down;
+            }
+        }
+        // Relief: after a sag, the mean torso height over the last `harness_freeze_s` is back at
+        // or above the sag line with the anchor still, and the feet are not crossed. Once per
+        // episode, scaled by the deepest drop; far below the Pain the same sag paid at onset.
+        let mut relief = 0.0;
+        let mut relief_kind = None;
+        if relief_pending && !sagging {
+            self.relief_window
+                .push(dt_s, torso_height_m, crossed, criterion.harness_freeze_s);
+            let anchor_still = (self.state.anchor_up_m - anchor_before).abs() <= 1.0e-12;
+            if !anchor_still {
+                self.relief_window.clear();
+            } else if self
+                .relief_window
+                .mean_if_full(criterion.harness_freeze_s)
+                .is_some_and(|mean| mean >= floor_m)
+            {
+                relief = criterion.harness_relief_pleasure * self.sag_max_drop.min(1.0);
+                relief_kind = Some(ReliefKind::Sag);
+                self.sag_open = false;
+                self.sag_max_drop = 0.0;
+                self.relief_window.clear();
+            }
+        }
+        // Uncross relief: the crossing ended and the mean stance width stayed at or above the
+        // threshold for `harness_freeze_s`. Once per episode, scaled by its deepest crossing and
+        // capped under its first Pain, so the episode stays net-negative. A sag relief paid on
+        // the same burst goes first; this one waits a burst.
+        if relief_on && self.cross_open && !crossed && relief_kind.is_none() {
+            if let (Some(n), Some(min)) = (n_width, stance_min) {
+                self.uncross_window
+                    .push(dt_s, n, false, criterion.harness_freeze_s);
+                if self
+                    .uncross_window
+                    .mean_if_full(criterion.harness_freeze_s)
+                    .is_some_and(|mean| mean >= min)
+                {
+                    relief = (criterion.harness_relief_pleasure * self.cross_max.min(1.0))
+                        .min(HARNESS_UNCROSS_RELIEF_OF_FIRST_PAIN * self.cross_first);
+                    relief_kind = Some(ReliefKind::Uncross);
+                    self.cross_open = false;
+                    self.uncross_window.clear();
+                }
+            }
+        }
+        HarnessSample {
+            load,
+            load_target: self.state.load_target,
+            anchor_up_m: self.state.anchor_up_m,
+            anchor_moved: (self.state.anchor_up_m - anchor_before).abs() > 1.0e-12,
+            step_earned,
+            drop_frac,
+            n_width,
+            cross_frac,
+            relief,
+            relief_kind,
+            horiz_offset_m: None,
+            horiz_force_n: None,
+        }
+    }
+}
+
+/// The harness timeline of a phase: one point per second of scored time. Lives in [`HarnessRun`],
+/// so an attempt that is discarded and re-run leaves no trace in it.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HarnessTimeline {
+    points: Vec<AssistPoint>,
+    phase_t_s: f64,
+    bucket: u64,
+    weight: f64,
+    level: f64,
+    load: f64,
+    load_target: f64,
+    anchor_up_m: f64,
+    step_earned: bool,
+    drop_frac: f64,
+    pain: f64,
+    pleasure: f64,
+}
+
+impl HarnessTimeline {
+    /// Fold one counted burst (`dt_s` seconds) into the open second.
+    pub fn fold(&mut self, dt_s: f64, sample: &HarnessSample, level: f64) {
+        let bucket = self.phase_t_s.max(0.0).floor() as u64;
+        if bucket != self.bucket {
+            self.flush((self.bucket + 1) as f64);
+            self.bucket = bucket;
+        }
+        self.weight += 1.0;
+        self.level = level;
+        self.load = sample.load;
+        self.load_target = sample.load_target;
+        self.anchor_up_m = sample.anchor_up_m;
+        self.step_earned |= sample.step_earned;
+        self.drop_frac = self.drop_frac.max(sample.drop_frac);
+        self.phase_t_s += dt_s;
+    }
+
+    /// Record the rewards delivered on the burst just folded.
+    pub fn note_rewards(&mut self, signals: &[RewardSignal]) {
+        for signal in signals {
+            match signal.channel {
+                AffectChannel::Pain => self.pain = self.pain.max(signal.magnitude),
+                AffectChannel::Pleasure => self.pleasure = self.pleasure.max(signal.magnitude),
+                _ => {}
+            }
+        }
+    }
+
+    fn flush(&mut self, t_s: f64) {
+        if self.weight <= 0.0 {
+            return;
+        }
+        if self.points.len() >= ASSIST_TIMELINE_MAX_POINTS {
+            // Full: merge neighbours in pairs, keeping every mark.
+            let mut merged = Vec::with_capacity(self.points.len() / 2 + 1);
+            for pair in self.points.chunks(2) {
+                let mut point = pair[pair.len() - 1];
+                if let (Some(first), Some(last)) = (pair[0].harness, point.harness.as_mut()) {
+                    last.harness_step_earned |= first.harness_step_earned;
+                    last.harness_drop_frac = last.harness_drop_frac.max(first.harness_drop_frac);
+                    last.harness_pain = last.harness_pain.max(first.harness_pain);
+                    last.harness_pleasure = last.harness_pleasure.max(first.harness_pleasure);
+                }
+                merged.push(point);
+            }
+            self.points = merged;
+        }
+        self.points.push(AssistPoint {
+            t_s,
+            a: self.level,
+            a_slow: self.level,
+            cone_deg: 0.0,
+            harness: Some(HarnessPoint {
+                harness_load: self.load,
+                harness_load_target: self.load_target,
+                harness_anchor_up_m: self.anchor_up_m,
+                harness_step_earned: self.step_earned,
+                harness_drop_frac: self.drop_frac,
+                harness_pain: self.pain,
+                harness_pleasure: self.pleasure,
+            }),
+        });
+        self.weight = 0.0;
+        self.step_earned = false;
+        self.drop_frac = 0.0;
+        self.pain = 0.0;
+        self.pleasure = 0.0;
+    }
+
+    /// The points so far, with the open second closed (the timeline itself is left running).
+    pub fn points(&self) -> Vec<AssistPoint> {
+        let mut closed = self.clone();
+        let end = closed.phase_t_s;
+        closed.flush(end);
+        closed.points
+    }
+}
+
+/// Fields the controller's `update_body_spring` takes beyond the level, for the harness.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct HarnessUpdate {
+    /// New anchor height along up, m.
+    pub anchor_up_m: Option<f64>,
+    /// New vertical stiffness, N/m.
+    pub k_up: Option<f64>,
+    /// New vertical damping, N*s/m.
+    pub d_up: Option<f64>,
+    /// Tension-only switch.
+    pub up_tension_only: Option<bool>,
+    /// New anti-tilt stiffness, N*m/rad.
+    pub k_rot: Option<f64>,
+    /// New anti-tilt damping, N*m*s/rad.
+    pub d_rot: Option<f64>,
 }
 
 /// Most points kept in a phase's assist timeline.
@@ -1561,6 +2741,32 @@ pub struct AssistPoint {
     pub a_slow: f64,
     /// Tolerance cone, degrees.
     pub cone_deg: f64,
+    /// Lowering-harness numbers of the second; absent for the adaptive assist.
+    #[serde(flatten, default)]
+    pub harness: Option<HarnessPoint>,
+}
+
+/// Lowering-harness numbers of one timeline point (one second of scored time). The marks are the
+/// rewards the Trainer actually delivered in that second, the same signals the event log rows
+/// record, not a re-derivation.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct HarnessPoint {
+    /// Share of the body weight on the legs at the end of the second, 0 to 1.
+    pub harness_load: f64,
+    /// Load target at the end of the second.
+    pub harness_load_target: f64,
+    /// Anchor height at the end of the second, m.
+    pub harness_anchor_up_m: f64,
+    /// A step was earned during the second.
+    pub harness_step_earned: bool,
+    /// Largest sag reading of the second, 0 when not sagging.
+    pub harness_drop_frac: f64,
+    /// Largest Pain the Trainer delivered during the second; 0 when none.
+    #[serde(default)]
+    pub harness_pain: f64,
+    /// Largest Pleasure the Trainer delivered during the second; 0 when none.
+    #[serde(default)]
+    pub harness_pleasure: f64,
 }
 
 /// One second of scored train time: mean goal deviation and mean applied assistance.
@@ -1761,6 +2967,9 @@ pub enum BalanceAttemptOutcome {
     /// Adaptive assist only: the robot was not standing for longer than `stance_grace_s`.
     /// Not a fall, not a success.
     LostStance,
+    /// The body's environment ended the episode (episode source only). The Trainer's own fall
+    /// and hold rules still label the steps but do not end the attempt.
+    EnvEnded,
 }
 
 /// The support spring an attempt opened with (the values sent in `set_body_spring`).
@@ -2008,6 +3217,9 @@ pub struct BalanceAttemptRecord {
     /// Lean at the last scored sample when it was past the allowed angle, for the attempts table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fall: Option<FallLean>,
+    /// What the environment said about the attempt. Absent on a body the Trainer resets itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<EpisodeAttemptStats>,
 }
 
 /// Counted support-use samples of one attempt (support > 0, non-settling only).
@@ -2166,6 +3378,89 @@ pub struct ModelInfo {
     /// Every joint of the loaded model, with its limits.
     #[serde(default)]
     pub joints: Vec<ModelJoint>,
+    /// Present when an external task environment drives the physics: the environment owns each
+    /// episode's reset and ending. Absent on a body the Trainer resets itself.
+    #[serde(default)]
+    pub episode_source: Option<EpisodeSource>,
+}
+
+/// What a body whose environment drives the physics declares in `get_model_info`.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct EpisodeSource {
+    /// A reset takes a seed.
+    #[serde(default)]
+    pub reset_seed: bool,
+    /// Support forces, springs and pulses work on this body.
+    #[serde(default)]
+    pub support_forces: bool,
+    /// Keyframe resets work on this body.
+    #[serde(default)]
+    pub keyframes: bool,
+    /// Name of the success key the environment reports, when one is configured.
+    #[serde(default)]
+    pub success_key: Option<String>,
+}
+
+/// The environment's episode signals in one `measure` reply, relayed as reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct EpisodeReading {
+    /// The controller's reset count; the number `reset_episode` returned as `episode_id`.
+    #[serde(default)]
+    pub id: u64,
+    /// Environment steps taken in the episode.
+    #[serde(default)]
+    pub steps: u64,
+    /// The environment ended the episode by itself (not by its time limit).
+    #[serde(default)]
+    pub terminated: bool,
+    /// The environment cut the episode at its time limit. Relayed as reported; a missing field
+    /// (an older controller) reads false.
+    #[serde(default)]
+    pub truncated: bool,
+    /// The environment's success key was true at some step of the episode.
+    #[serde(default)]
+    pub success_latched: bool,
+    /// The controller holds the ended episode until the next reset.
+    #[serde(default)]
+    pub held: bool,
+}
+
+/// What the environment said about one attempt, kept on its record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct EpisodeAttemptStats {
+    /// Environment steps taken in the episode at the attempt's last reading.
+    pub steps: u64,
+    /// The environment ended the episode by itself.
+    pub terminated: bool,
+    /// The environment cut the episode at its time limit.
+    #[serde(default)]
+    pub truncated: bool,
+    /// The environment's success key latched during the episode.
+    pub success_latched: bool,
+    /// A reading carried another episode id than the attempt's reset: the controller reset the
+    /// environment on its own, and the attempt ended as `Interrupted`.
+    #[serde(default)]
+    pub id_mismatch: bool,
+    /// The attempt ran with a support spring above 0 (training support, which the environment's
+    /// own rules do not allow). The attempt is not comparable with a rules run.
+    #[serde(default)]
+    pub supported: bool,
+}
+
+/// The support spring an episode-source attempt opens with: sent inside the environment reset
+/// so it acts from the first environment step.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnvSupportArm {
+    /// Body the spring is set on.
+    pub body: String,
+    /// Sized gains.
+    pub gains: SpringGains,
+    /// Opening level, 0 to 1.
+    pub level: f64,
+    /// Dead band of the rotational term, rad.
+    pub deadband_rad: f64,
+    /// Lowering harness: the vertical spring that rides in the reset command with the anchor.
+    pub harness: Option<HarnessSpring>,
 }
 
 /// One actuator of [`ModelInfo`].
@@ -2313,12 +3608,23 @@ pub fn gains_for(inputs: &SizingInputs, criterion: &BalanceFeetCriterion) -> Spr
     if let Some(d_rot) = criterion.support_rot_damping_nm_s_per_rad {
         gains.d_rot = d_rot;
     }
-    gains.gravity_comp = criterion.bws_max_fraction;
+    // The harness carries weight through `k_up`, never through weight support, and like a rope
+    // harness it applies no anti-tilt torque: the body is free to rotate around its hook.
+    if criterion.is_harness() {
+        gains.k_rot = 0.0;
+        gains.d_rot = 0.0;
+    }
+    gains.gravity_comp = if criterion.is_harness() {
+        0.0
+    } else {
+        criterion.bws_max_fraction
+    };
     gains
 }
 
 /// Sizing inputs from the model and the measured CoM height `h0_m`. Every quantity must be
-/// positive; the error names the one that is not.
+/// positive; the error names the one that is not. Only the inputs the sizing formulas use are
+/// checked; `i_min` and `i_own_min` are recorded as measured (a massless torso is allowed).
 pub fn sizing_inputs(
     info: &ModelInfo,
     torso_body: &str,
@@ -2355,8 +3661,6 @@ pub fn sizing_inputs(
         ("gravity", inputs.gravity),
         ("CoM height above the contacts", inputs.h0_m),
         ("torso root subtree tilt inertia", inputs.i_tilt),
-        ("torso root subtree minimum inertia", inputs.i_min),
-        ("torso own minimum inertia", inputs.i_own_min),
         ("physics timestep", inputs.dt_s),
     ] {
         if !value.is_finite() || value <= 0.0 {
@@ -2377,8 +3681,12 @@ pub struct MeasureRequest {
     pub contacts: Vec<Vec<String>>,
     /// Extra contact sets after `contacts`: each entry is a body list to EXCLUDE (their
     /// descendants and the world are excluded too); the set is every other body touching the
-    /// world. Sent as `{"a_except": [...], "b": "world"}`.
+    /// world. Sent as `{"a_except": [...], "a_within": contacts_within, "b": "world"}`.
     pub contacts_except: Vec<Vec<String>>,
+    /// Bodies whose subtrees bound the `contacts_except` sets (`a_within`): the torso's
+    /// free-joint root, so free scene objects outside the robot are not "other bodies".
+    /// Sent only when `contacts_except` is non-empty.
+    pub contacts_within: Vec<String>,
     /// Also report every actuator's command. Sent only when true.
     pub actuators: bool,
     /// Also report every actuator's applied force. Sent only when true, as `actuator_force`.
@@ -2399,6 +3707,9 @@ pub struct BodyMeasure {
     /// Body CoM, m.
     #[serde(default)]
     pub com: Option<[f64; 3]>,
+    /// Body origin in the world frame, m (newer controllers).
+    #[serde(default)]
+    pub pos: Option<[f64; 3]>,
     /// Subtree CoM, m.
     #[serde(default)]
     pub subtree_com: Option<[f64; 3]>,
@@ -2433,6 +3744,10 @@ pub struct ContactMeasure {
     /// Total normal force of the set, N (newer controllers).
     #[serde(default)]
     pub normal_force_n: Option<f64>,
+    /// Echo of the request's `a_within` scope. Controllers that predate `a_within` ignore the
+    /// key and leave this out, which is how the Trainer detects an old pack.
+    #[serde(default)]
+    pub within: Option<Vec<String>>,
 }
 
 /// Norms of the wrench one spring applies right now.
@@ -2445,6 +3760,20 @@ pub struct SpringMeasure {
     /// Gravity-compensation force, N (reported separately).
     #[serde(default)]
     pub gravity_comp_force_n: f64,
+    /// Signed force along up the vertical (harness) spring applied this step, N. Absent from a
+    /// controller without the vertical spring.
+    #[serde(default)]
+    pub support_up_force_n: Option<f64>,
+    /// Effective vertical mass the vertical spring pushes against, kg; `null` or absent before
+    /// the first step or from an older controller.
+    #[serde(default)]
+    pub up_effective_mass_kg: Option<f64>,
+    /// How far the horizontal hold point is displaced, m (absent without a horizontal hold).
+    #[serde(default)]
+    pub horiz_offset_m: Option<f64>,
+    /// Force of the horizontal hold, N (absent without a horizontal hold).
+    #[serde(default)]
+    pub horiz_force_n: Option<f64>,
 }
 
 /// A `measure` reply.
@@ -2460,6 +3789,10 @@ pub struct Measurement {
     /// Latched end cause of the episode, if one happened.
     #[serde(default)]
     pub terminal: Option<BalanceTerminal>,
+    /// The environment's episode signals; present only on a body whose environment drives the
+    /// physics.
+    #[serde(default)]
+    pub episode: Option<EpisodeReading>,
     /// Reported bodies by name (an object, or an array of objects carrying `name`).
     #[serde(default, deserialize_with = "named_map")]
     pub bodies: BTreeMap<String, BodyMeasure>,
@@ -2601,6 +3934,9 @@ pub struct BalanceSample {
     /// Adaptive assist: increase of the level over the previous burst. Absent in ladder mode.
     #[serde(default)]
     pub assist_rise: Option<f64>,
+    /// Lowering harness reading of this burst. Absent when the harness is off.
+    #[serde(default)]
+    pub harness: Option<HarnessSample>,
     /// Actuator command (ctrl) by actuator name at this burst. Empty unless the criterion sets
     /// `record_actuators`.
     #[serde(default)]
@@ -3425,6 +4761,11 @@ pub struct OpenBalanceAttempt {
     pub stability: StabilityAccum,
     /// Walk readings so far; untouched without a walking goal.
     pub walk: WalkAccum,
+    /// The environment's signals at the latest sample, set by the runner before each sample is
+    /// folded in. `Some` means the environment owns the attempt's ending: only its end, a lost
+    /// controller episode or the burst cap finish the attempt, and the Trainer's own hold, fall
+    /// and stance rules only label steps. `None` on a body the Trainer resets itself.
+    pub env: Option<EpisodeAttemptStats>,
 }
 
 impl OpenBalanceAttempt {
@@ -3469,6 +4810,7 @@ impl OpenBalanceAttempt {
             collapsed_at_bursts: None,
             stability: StabilityAccum::default(),
             walk: WalkAccum::default(),
+            env: None,
         }
     }
 }
@@ -3598,10 +4940,15 @@ pub fn observe_balance_sample(
         .perturbations
         .saturating_add(u32::from(sample.perturbing && !open.last_perturbing));
     let last_perturbing = sample.perturbing;
-    if let Some(terminal) = sample.terminal {
+    // The environment's end finishes the attempt at once, whatever the burst decimation or the
+    // settle window say: an ended episode is held, so its clock no longer moves.
+    let env_ended = open.env.is_some_and(|env| env.terminated || env.truncated);
+    if sample.terminal.is_some() || env_ended {
+        let terminal = sample.terminal;
         let outcome = match terminal {
-            BalanceTerminal::Death => BalanceAttemptOutcome::Death,
-            BalanceTerminal::Interrupted => BalanceAttemptOutcome::Interrupted,
+            Some(BalanceTerminal::Death) => BalanceAttemptOutcome::Death,
+            Some(BalanceTerminal::Interrupted) => BalanceAttemptOutcome::Interrupted,
+            None => BalanceAttemptOutcome::EnvEnded,
         };
         let bursts = if sample.settling {
             open.bursts
@@ -3610,7 +4957,7 @@ pub fn observe_balance_sample(
         };
         let upright_bursts = open.upright_bursts + u32::from(!sample.settling && upright);
         // A Death burst is a balance failure even if the last tilt reading was inside the limit.
-        let balanced = upright && terminal != BalanceTerminal::Death;
+        let balanced = upright && terminal != Some(BalanceTerminal::Death);
         let (run, first_violation) = if sample.settling {
             (open.holding_bursts, open.first_violation_burst)
         } else if balanced {
@@ -3686,6 +5033,7 @@ pub fn observe_balance_sample(
             spring_applied: None,
             observe: None,
             fall: None,
+            env: open.env,
             ..balance_time_fields(longest, first_violation, criterion.burst_period_s)
         }));
     }
@@ -3826,6 +5174,7 @@ pub fn observe_balance_sample(
             spring_applied: None,
             observe: None,
             fall: None,
+            env: open.env,
             ..balance_time_fields(
                 longest_balanced_bursts,
                 first_violation_burst,
@@ -3833,10 +5182,13 @@ pub fn observe_balance_sample(
             )
         })
     };
+    // An episode source owns the ending: the rules below only label steps, and only the burst
+    // cap (a safety truncation) can still end an attempt the environment has not ended.
+    let env_owned = open.env.is_some();
     // The adaptive assist does not end an attempt at `hold_s`: it ends on a fall, on a lost
     // stance, or at the cap (a success when the robot stood for most of it).
-    let adaptive = criterion.is_adaptive();
-    if let Some(goal) = &criterion.walk {
+    let adaptive = criterion.is_adaptive() && !env_owned;
+    if let Some(goal) = criterion.walk.as_ref().filter(|_| !env_owned) {
         let verdict = walk_verdict(
             goal,
             criterion,
@@ -3858,13 +5210,20 @@ pub fn observe_balance_sample(
         {
             return Ok(finish(BalanceAttemptOutcome::Truncated));
         }
-    } else if !adaptive && holding_bursts >= criterion.hold_bursts() {
+    } else if !env_owned
+        && !adaptive
+        // The lowering harness keeps practising: it ends only on the cap, a fall or the end the
+        // environment gives, never on a hold.
+        && !criterion.is_harness()
+        && holding_bursts >= criterion.hold_bursts()
+    {
         return Ok(finish(BalanceAttemptOutcome::Success));
     }
-    if fall_bursts > 0 && fall_bursts >= criterion.fall_confirm_bursts() {
+    if !env_owned && fall_bursts > 0 && fall_bursts >= criterion.fall_confirm_bursts() {
         return Ok(finish(BalanceAttemptOutcome::Fell));
     }
-    if adaptive
+    if !env_owned
+        && adaptive
         && f64::from(off_stance_bursts) * criterion.burst_period_s
             > criterion.stance_grace_s + 1.0e-9
     {
@@ -3907,6 +5266,7 @@ pub fn observe_balance_sample(
         collapsed_at_bursts,
         stability,
         walk: walk_acc,
+        env: open.env,
     }))
 }
 
@@ -3958,6 +5318,7 @@ fn balance_time_fields(
         spring_applied: None,
         observe: None,
         fall: None,
+        env: None,
     }
 }
 
@@ -4099,6 +5460,10 @@ pub enum BalanceRewardPolicy {
     Assist,
     /// [`BalanceContributionReward`] (mode name `contribution`).
     Contribution,
+    /// [`BalanceOwnAverageReward`] (mode name `beat_average`, shown as "Beat own average").
+    BeatAverage,
+    /// [`BalanceHarnessReward`] (mode name `lowering_harness`).
+    LoweringHarness,
 }
 
 impl BalanceRewardPolicy {
@@ -4108,6 +5473,8 @@ impl BalanceRewardPolicy {
             "affect" => Some(Self::Affect),
             "assist" => Some(Self::Assist),
             "contribution" => Some(Self::Contribution),
+            "beat_average" => Some(Self::BeatAverage),
+            "lowering_harness" => Some(Self::LoweringHarness),
             _ => None,
         }
     }
@@ -4127,6 +5494,8 @@ impl BalanceRewardPolicy {
             Self::Affect => BalanceAffectReward::policy_id(),
             Self::Assist => BalanceAssistReward::policy_id(),
             Self::Contribution => BalanceContributionReward::policy_id(),
+            Self::BeatAverage => BalanceOwnAverageReward::policy_id(),
+            Self::LoweringHarness => BalanceHarnessReward::policy_id(),
         }
     }
 }
@@ -4329,37 +5698,396 @@ impl BalanceContributionReward {
     }
 }
 
-/// The reward policy instance of one attempt.
-enum AttemptReward {
-    Affect(BalanceAffectReward),
-    Assist(BalanceAssistReward),
-    Contribution(BalanceContributionReward),
+/// Smallest growth of the sag signal that pays Pain again while the body stays sagged.
+pub const HARNESS_PAIN_REPEAT_STEP: f64 = 0.1;
+
+/// Reward of the lowering harness. It reads the sample's harness fields; being held pays
+/// nothing. Per counted, non-settling burst: a sample with `step_earned` -> Pleasure 1.0; a sag
+/// (`drop_frac` above 0) -> Pain `min(1, drop_frac)` at its onset, and again only when the drop
+/// has grown by at least [`HARNESS_PAIN_REPEAT_STEP`] since the last Pain (so a body that stays
+/// sagged does not saturate); Death -> Pain 1.0. Settling bursts emit nothing.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BalanceHarnessReward {
+    /// `drop_frac` at the last Pain of the current sag; `None` while not sagging.
+    last_pain_drop: Option<f64>,
+    /// `cross_frac` at the last crossing Pain of the current crossing; `None` while not crossed.
+    last_cross_pain: Option<f64>,
 }
 
-impl AttemptReward {
-    fn new(policy: BalanceRewardPolicy, support_level: f64) -> Self {
-        match policy {
-            BalanceRewardPolicy::Affect => {
-                Self::Affect(BalanceAffectReward::for_attempt(support_level))
+impl BalanceHarnessReward {
+    /// Policy at the start of an attempt.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Stable identity recorded with the run.
+    pub fn policy_id() -> &'static str {
+        "reward.balance-lowering-harness.v1"
+    }
+
+    /// Signals for one burst. `outcome` is the attempt outcome when this burst ended it.
+    pub fn on_sample(
+        &mut self,
+        burst_sample: &BalanceSample,
+        outcome: Option<&BalanceAttemptOutcome>,
+    ) -> Vec<RewardSignal> {
+        if burst_sample.settling {
+            return Vec::new();
+        }
+        let signal = |channel, magnitude: f64| RewardSignal { channel, magnitude };
+        if outcome == Some(&BalanceAttemptOutcome::Death) {
+            return vec![signal(AffectChannel::Pain, 1.0)];
+        }
+        let Some(harness) = burst_sample.harness.as_ref() else {
+            return Vec::new();
+        };
+        let mut signals = Vec::new();
+        if harness.drop_frac > 0.0 {
+            let pay = match self.last_pain_drop {
+                None => true,
+                Some(last) => harness.drop_frac - last >= HARNESS_PAIN_REPEAT_STEP - 1.0e-9,
+            };
+            if pay {
+                self.last_pain_drop = Some(harness.drop_frac);
+                signals.push(signal(AffectChannel::Pain, harness.drop_frac.min(1.0)));
             }
-            BalanceRewardPolicy::Assist => Self::Assist(BalanceAssistReward::new()),
-            BalanceRewardPolicy::Contribution => {
-                Self::Contribution(BalanceContributionReward::new())
+        } else {
+            self.last_pain_drop = None;
+        }
+        // Crossed feet: Pain `cross_frac` at onset and again only when it grew by the same step.
+        if harness.cross_frac > 0.0 {
+            let pay = match self.last_cross_pain {
+                None => true,
+                Some(last) => harness.cross_frac - last >= HARNESS_PAIN_REPEAT_STEP - 1.0e-9,
+            };
+            if pay {
+                self.last_cross_pain = Some(harness.cross_frac);
+                signals.push(signal(AffectChannel::Pain, harness.cross_frac.min(1.0)));
             }
+        } else {
+            self.last_cross_pain = None;
+        }
+        if harness.step_earned {
+            signals.push(signal(AffectChannel::Pleasure, 1.0));
+        }
+        if harness.relief > 0.0 {
+            signals.push(signal(AffectChannel::Pleasure, harness.relief.min(1.0)));
+        }
+        signals
+    }
+}
+
+/// The last attempts' own-share held times, kept by [`BalanceRewardPolicy::BeatAverage`] and
+/// saved with a definition guard so a resume or a later train run continues from them.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct RewardHistoryState {
+    /// Own-share held time of each recent attempt, seconds (oldest first, at most
+    /// `own_average_window` kept).
+    #[serde(default)]
+    pub own_share_s: Vec<f64>,
+    /// What those times were measured against (`BalanceFeetCriterion::own_share_definition`).
+    /// When the running criterion's definition differs, or a state has none, the history is
+    /// dropped on resume, because times of another definition say nothing about this one.
+    #[serde(default)]
+    pub definition: Option<String>,
+}
+
+impl BalanceFeetCriterion {
+    /// What the own-share statistic is measured against: the posture definition (top body and
+    /// contact bodies) and the height fraction that decides which bursts count.
+    pub fn own_share_definition(&self) -> String {
+        format!(
+            "own-share|{}|min_height={:.4}",
+            self.posture_definition(),
+            self.min_height_fraction
+        )
+    }
+}
+
+impl RewardHistoryState {
+    /// An empty history under the criterion's definition.
+    pub fn start(criterion: &BalanceFeetCriterion) -> Self {
+        Self {
+            own_share_s: Vec::new(),
+            definition: Some(criterion.own_share_definition()),
         }
     }
 
+    /// Continue from a saved history: dropped when its definition differs from the criterion's,
+    /// non-finite or negative entries are ignored, and only the last `own_average_window` stay.
+    pub fn resume(criterion: &BalanceFeetCriterion, saved: Option<Self>) -> Self {
+        let mut state = Self::start(criterion);
+        if let Some(saved) = saved {
+            if saved.definition.as_deref() == state.definition.as_deref() {
+                state.own_share_s = saved
+                    .own_share_s
+                    .into_iter()
+                    .filter(|t| t.is_finite() && *t >= 0.0)
+                    .collect();
+                state.trim(criterion);
+            }
+        }
+        state
+    }
+
+    fn trim(&mut self, criterion: &BalanceFeetCriterion) {
+        let keep = criterion.own_average_window.max(1) as usize;
+        if self.own_share_s.len() > keep {
+            let drop = self.own_share_s.len() - keep;
+            self.own_share_s.drain(..drop);
+        }
+    }
+
+    /// Record one finished attempt's own-share held time.
+    pub fn push(&mut self, criterion: &BalanceFeetCriterion, held_s: f64) {
+        if held_s.is_finite() && held_s >= 0.0 {
+            self.own_share_s.push(held_s);
+            self.trim(criterion);
+        }
+    }
+
+    /// The baseline: the mean of the window, or its `baseline_percentile` (linear interpolation)
+    /// when `baseline_statistic` is `percentile`. `None` until `own_average_warmup` attempts are
+    /// stored.
+    pub fn baseline_s(&self, criterion: &BalanceFeetCriterion) -> Option<f64> {
+        if self.own_share_s.is_empty()
+            || self.own_share_s.len() < criterion.own_average_warmup as usize
+        {
+            return None;
+        }
+        if criterion.baseline_statistic == BaselineStatistic::Mean {
+            return Some(self.own_share_s.iter().sum::<f64>() / self.own_share_s.len() as f64);
+        }
+        let mut values = self.own_share_s.clone();
+        values.sort_by(f64::total_cmp);
+        let rank = criterion.baseline_percentile / 100.0 * (values.len() - 1) as f64;
+        let low = rank.floor() as usize;
+        let high = rank.ceil() as usize;
+        Some(values[low] + (values[high] - values[low]) * (rank - low as f64))
+    }
+}
+
+/// "Beat own average": Pleasure `own_average_pleasure` once per attempt, on the burst where the
+/// attempt's running own-share held time first exceeds the baseline (the
+/// mean, or the `baseline_percentile`, of the last `own_average_window` attempts). Own-share held time is
+/// `sum((1 - support_level) * dt)` over the bursts whose torso height is at least
+/// `min_height_fraction` of the attempt's reset height (a missing height or a fraction of 0 counts
+/// every burst). Nothing is paid per burst, nothing before `own_average_warmup` attempts are
+/// stored, and Pain comes only from the shared terminal step. The finished attempt's statistic
+/// goes to the history through [`AttemptReward::own_share_s`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BalanceOwnAverageReward {
+    /// The baseline in force for this attempt (fixed at its start). `None` while warming up.
+    baseline_s: Option<f64>,
+    held_s: f64,
+    paid: bool,
+}
+
+impl BalanceOwnAverageReward {
+    /// Policy at the start of an attempt, with the baseline of the history so far.
+    pub fn new(baseline_s: Option<f64>) -> Self {
+        Self {
+            baseline_s,
+            held_s: 0.0,
+            paid: false,
+        }
+    }
+
+    /// Stable identity recorded with the run.
+    pub fn policy_id() -> &'static str {
+        "reward.balance-beat-average.v1"
+    }
+
+    /// Running own-share held time of the attempt, seconds.
+    pub fn held_s(&self) -> f64 {
+        self.held_s
+    }
+
+    /// Signals for one counted burst that advanced the attempt by `dt_s` seconds.
+    pub fn on_sample(
+        &mut self,
+        burst_sample: &BalanceSample,
+        dt_s: f64,
+        criterion: &BalanceFeetCriterion,
+    ) -> Vec<RewardSignal> {
+        if burst_sample.settling {
+            return Vec::new();
+        }
+        let tall = match (burst_sample.torso_height_m, burst_sample.reset_height_m) {
+            (Some(now), Some(reset)) if criterion.min_height_fraction > 0.0 && reset > 0.0 => {
+                now >= criterion.min_height_fraction * reset
+            }
+            _ => true,
+        };
+        if tall {
+            let support = burst_sample.support_level.unwrap_or(0.0).clamp(0.0, 1.0);
+            self.held_s += (1.0 - support) * dt_s;
+        }
+        match self.baseline_s {
+            Some(baseline) if !self.paid && self.held_s > baseline => {
+                self.paid = true;
+                vec![RewardSignal {
+                    channel: AffectChannel::Pleasure,
+                    magnitude: criterion.own_average_pleasure,
+                }]
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// The one terminal step every policy shares, for a body whose environment owns the ending:
+/// Pain 1.0 when the environment ended the attempt by itself (not at its time limit) before the
+/// attempt reached the criterion's `hold_s` and before the success key latched; Pleasure 1.0
+/// (scaled by `1 - support_level`) once, on the burst `hold_s` is reached or the success key first
+/// latches. Reads only the episode block of the measure reply; a body without one pays nothing.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct EnvTerminalReward {
+    success_paid: bool,
+    /// True for the lowering harness: being held pays nothing, only an earned step pays
+    /// Pleasure. The hold still latches `success_paid`, so a full-length attempt is not a death.
+    withhold_pleasure: bool,
+}
+
+impl EnvTerminalReward {
+    fn new(withhold_pleasure: bool) -> Self {
+        Self {
+            success_paid: false,
+            withhold_pleasure,
+        }
+    }
+}
+
+impl EnvTerminalReward {
     fn on_sample(
         &mut self,
         sample: &BalanceSample,
         outcome: Option<&BalanceAttemptOutcome>,
+        env: Option<&EpisodeAttemptStats>,
+        bursts: u32,
         criterion: &BalanceFeetCriterion,
     ) -> Vec<RewardSignal> {
-        match self {
-            Self::Affect(r) => r.on_sample(sample, outcome, criterion),
-            Self::Assist(r) => r.on_sample(sample, outcome, criterion),
-            Self::Contribution(r) => r.on_sample(sample, outcome, criterion),
+        let Some(env) = env else {
+            return Vec::new();
+        };
+        let mut signals = Vec::new();
+        let hold_reached = !sample.settling
+            && f64::from(bursts) * criterion.burst_period_s >= criterion.hold_s - 1.0e-9;
+        if !self.success_paid && (hold_reached || env.success_latched) {
+            self.success_paid = true;
+            let magnitude = 1.0 - sample.support_level.unwrap_or(0.0).clamp(0.0, 1.0);
+            if !self.withhold_pleasure && magnitude >= ASSIST_MIN_PLEASURE {
+                signals.push(RewardSignal {
+                    channel: AffectChannel::Pleasure,
+                    magnitude,
+                });
+            }
         }
+        if !self.success_paid
+            && outcome == Some(&BalanceAttemptOutcome::EnvEnded)
+            && env.terminated
+            && !env.truncated
+        {
+            signals.push(RewardSignal {
+                channel: AffectChannel::Pain,
+                magnitude: 1.0,
+            });
+        }
+        signals
+    }
+}
+
+/// Event-log row for one delivered reward signal: the channel as kind (`pain`, `pleasure`,
+/// `fear`, `hope`) and the amount as detail.
+pub fn reward_event_row(signal: &RewardSignal) -> (&'static str, String) {
+    let kind = match signal.channel {
+        AffectChannel::Pain => "pain",
+        AffectChannel::Pleasure => "pleasure",
+        AffectChannel::Fear => "fear",
+        AffectChannel::Hope => "hope",
+    };
+    (kind, format!("{:.4}", signal.magnitude))
+}
+
+/// The policy part of [`AttemptReward`].
+enum PolicyReward {
+    Affect(BalanceAffectReward),
+    Assist(BalanceAssistReward),
+    Contribution(BalanceContributionReward),
+    BeatAverage(BalanceOwnAverageReward),
+    LoweringHarness(BalanceHarnessReward),
+}
+
+/// The reward of one attempt: the chosen policy plus the shared terminal step.
+struct AttemptReward {
+    policy: PolicyReward,
+    terminal: EnvTerminalReward,
+}
+
+impl AttemptReward {
+    fn new(
+        policy: BalanceRewardPolicy,
+        support_level: f64,
+        own_share: Option<&RewardHistoryState>,
+        criterion: &BalanceFeetCriterion,
+    ) -> Self {
+        let withhold_terminal_pleasure = policy == BalanceRewardPolicy::LoweringHarness;
+        let policy = match policy {
+            BalanceRewardPolicy::Affect => {
+                PolicyReward::Affect(BalanceAffectReward::for_attempt(support_level))
+            }
+            BalanceRewardPolicy::Assist => PolicyReward::Assist(BalanceAssistReward::new()),
+            BalanceRewardPolicy::Contribution => {
+                PolicyReward::Contribution(BalanceContributionReward::new())
+            }
+            BalanceRewardPolicy::LoweringHarness => {
+                PolicyReward::LoweringHarness(BalanceHarnessReward::new())
+            }
+            BalanceRewardPolicy::BeatAverage => PolicyReward::BeatAverage(
+                BalanceOwnAverageReward::new(own_share.and_then(|h| h.baseline_s(criterion))),
+            ),
+        };
+        Self {
+            policy,
+            terminal: EnvTerminalReward::new(withhold_terminal_pleasure),
+        }
+    }
+
+    /// Own-share held time of the attempt so far; only the beat-average policy has one.
+    fn own_share_s(&self) -> Option<f64> {
+        match &self.policy {
+            PolicyReward::BeatAverage(r) => Some(r.held_s()),
+            _ => None,
+        }
+    }
+
+    /// Signals for one counted burst. `bursts` is the attempt's counted bursts after this one,
+    /// `new_bursts` how many this sample advanced it by.
+    fn on_sample(
+        &mut self,
+        sample: &BalanceSample,
+        outcome: Option<&BalanceAttemptOutcome>,
+        env: Option<&EpisodeAttemptStats>,
+        bursts: u32,
+        new_bursts: u32,
+        criterion: &BalanceFeetCriterion,
+    ) -> Vec<RewardSignal> {
+        let mut signals = match &mut self.policy {
+            PolicyReward::Affect(r) => r.on_sample(sample, outcome, criterion),
+            PolicyReward::Assist(r) => r.on_sample(sample, outcome, criterion),
+            PolicyReward::Contribution(r) => r.on_sample(sample, outcome, criterion),
+            PolicyReward::LoweringHarness(r) => r.on_sample(sample, outcome),
+            PolicyReward::BeatAverage(r) => r.on_sample(
+                sample,
+                f64::from(new_bursts) * criterion.burst_period_s,
+                criterion,
+            ),
+        };
+        signals.extend(
+            self.terminal
+                .on_sample(sample, outcome, env, bursts, criterion),
+        );
+        signals
     }
 }
 
@@ -4444,6 +6172,13 @@ pub struct BalancePhaseReport {
     /// Adaptive assist state at the end of the phase, to resume a later train run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adaptive_state_next: Option<AdaptiveAssistState>,
+    /// Lowering-harness state at the end of the phase, to resume a later train run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness_state_next: Option<HarnessState>,
+    /// Own-share history at the end of the phase ("Beat own average" only), to resume a later
+    /// train run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reward_history_next: Option<RewardHistoryState>,
     /// Adaptive: at some point `cone_min_deg` was above the learned limit
     /// `learned_loss_tilt * (1 - loss_margin_fraction)`, so the limit was held at `cone_min_deg`
     /// (this body lost its stance at a smaller angle than the cone's floor).
@@ -4609,6 +6344,34 @@ fn phase_is_adaptive(scored: &[BalanceAttemptRecord]) -> bool {
 }
 
 impl BalancePhaseReport {
+    /// The phase ran on a body whose environment drives the physics.
+    pub fn has_episode_source(&self) -> bool {
+        self.attempts.iter().any(|attempt| attempt.env.is_some())
+    }
+
+    /// Attempts of an episode source that the attempt burst cap cut short while the environment
+    /// had not ended them. Such a run does not compare with one that was never capped.
+    pub fn env_capped_attempts(&self) -> usize {
+        self.attempts
+            .iter()
+            .filter(|attempt| {
+                attempt.outcome == BalanceAttemptOutcome::Truncated
+                    && attempt
+                        .env
+                        .is_some_and(|env| !env.terminated && !env.truncated)
+            })
+            .count()
+    }
+
+    /// Attempts of an episode source that ran with training support above 0. Such a run is not
+    /// under the environment's own rules and does not compare with one that was.
+    pub fn env_supported_attempts(&self) -> usize {
+        self.attempts
+            .iter()
+            .filter(|attempt| attempt.env.is_some_and(|env| env.supported))
+            .count()
+    }
+
     /// Summarize finished attempts with default support_min (0.0) and graduation rate (0.66).
     pub fn from_attempts(attempts: Vec<BalanceAttemptRecord>) -> Result<Self, TrainerError> {
         Self::from_attempts_with(attempts, &SupportConfig::default())
@@ -4741,6 +6504,8 @@ impl BalancePhaseReport {
             assist_timeline: Vec::new(),
             deviation_assist: None,
             adaptive_state_next: None,
+            harness_state_next: None,
+            reward_history_next: None,
             cone_min_above_loss_tilt: false,
             discarded_attempts: Vec::new(),
             skipped: false,
@@ -4975,6 +6740,49 @@ fn insert_balanced_metrics(
     }
 }
 
+/// Pass verdict of one balance phase (stand or walk: the attempt's own `Success` outcome decides).
+///
+/// Judged only on a brain-only test phase (`brain_only` present: no support, no reward, no
+/// perturbation). With no `request`, the bar comes from the task's own settings
+/// (`graduate_success_rate`, `attempts_per_level`), source `trainer_settings`, `is_default` false.
+pub fn balance_phase_verdict(
+    phase: &BalancePhaseReport,
+    criterion: &BalanceFeetCriterion,
+    request: Option<&crate::contracts::VerdictRequest>,
+) -> Option<crate::contracts::Verdict> {
+    use crate::contracts::{VerdictBar, VerdictBarSource, VerdictRequest};
+    let settings_request;
+    let request = match request {
+        Some(r) => r,
+        None => {
+            settings_request = VerdictRequest {
+                behavior_id: None,
+                bar: VerdictBar {
+                    source: VerdictBarSource::TrainerSettings,
+                    rate_min: Some(criterion.graduate_success_rate),
+                    successes_min: None,
+                    attempts_required: criterion.attempts_per_level,
+                    is_default: false,
+                },
+            };
+            &settings_request
+        }
+    };
+    let attempts = phase.attempts.len() as u32;
+    let successes = phase
+        .attempts
+        .iter()
+        .filter(|a| a.outcome == BalanceAttemptOutcome::Success)
+        .count() as u32;
+    crate::contracts::Verdict::evaluate(
+        request,
+        phase.brain_only.is_some(),
+        attempts,
+        successes,
+        "balance held for the required bursts",
+    )
+}
+
 /// Scorecard for one balance phase (protocol `balance-feet-v2`).
 pub fn balance_phase_scorecard(
     scorecard_id: &str,
@@ -5017,6 +6825,7 @@ pub fn balance_phase_scorecard(
         skip: None,
         elapsed_ms: None,
         sample_draw_seed: None,
+        verdict: None,
         metadata: balance_phase_metadata(phase),
     }
 }
@@ -5062,6 +6871,30 @@ pub trait BalanceController {
     /// start a new episode. Returns the episode id and the controller's FEAGI link.
     fn reset_episode(&mut self, keyframe: Option<&str>) -> Result<ResetReply, TrainerError>;
 
+    /// `reset_episode` on a body whose environment drives the physics: reset the environment with
+    /// `seed`, and hold it when it ends (it stays ended, unstepped, until the next reset, or until
+    /// `hold_timeout_s` passes with no call from the Trainer). `support` is sent in the same
+    /// command: the controller arms the spring from the reset pose before the first environment
+    /// step (only a controller that declares `support_forces` accepts it). A controller without
+    /// an episode source does not support it.
+    fn reset_environment_episode(
+        &mut self,
+        _seed: u64,
+        _hold_timeout_s: f64,
+        _support: Option<&EnvSupportArm>,
+    ) -> Result<ResetReply, TrainerError> {
+        Err(TrainerError::Runtime(
+            "this controller does not run an environment episode source".to_string(),
+        ))
+    }
+
+    /// Release the hold an environment episode left (`reset_episode` with `hold_on_end` false).
+    /// The controller resets its environment without a seed and resumes its own resets when an
+    /// episode ends.
+    fn release_episode_hold(&mut self) -> Result<(), TrainerError> {
+        Ok(())
+    }
+
     /// `set_body_spring`: capture the body's current pose as the reference and apply the spring.
     fn set_body_spring(
         &mut self,
@@ -5086,6 +6919,36 @@ pub trait BalanceController {
         gravity_comp: Option<f64>,
         ref_up_world: Option<[f64; 3]>,
     ) -> Result<(), TrainerError>;
+
+    /// `set_body_spring` with the harness's vertical spring (`k_up`, `d_up`, `anchor_up_m`,
+    /// tension only). A controller without the vertical spring refuses.
+    fn set_body_harness(
+        &mut self,
+        _body: &str,
+        _gains: &SpringGains,
+        _harness: &HarnessSpring,
+        _level: f64,
+        _deadband_rad: f64,
+    ) -> Result<(), TrainerError> {
+        Err(TrainerError::Runtime(
+            "this controller does not support the lowering harness (no vertical body spring)"
+                .to_string(),
+        ))
+    }
+
+    /// `update_body_spring` carrying harness fields (the anchor, and optionally `k_up`, `d_up`,
+    /// `k_rot`, `d_rot`) with the level.
+    fn update_body_harness(
+        &mut self,
+        _body: &str,
+        _level: f64,
+        _update: &HarnessUpdate,
+    ) -> Result<(), TrainerError> {
+        Err(TrainerError::Runtime(
+            "this controller does not support the lowering harness (no vertical body spring)"
+                .to_string(),
+        ))
+    }
 
     /// `clear_body_spring`.
     fn clear_body_spring(&mut self, body: &str) -> Result<(), TrainerError>;
@@ -5145,6 +7008,15 @@ pub struct BalanceResumeState {
     /// Deviation/assist timeline so far, with its clock and open second.
     #[serde(default)]
     pub deviation: Option<DeviationAssistRun>,
+    /// Lowering harness state, when the phase runs the harness.
+    #[serde(default)]
+    pub harness: Option<HarnessState>,
+    /// Lowering harness timeline so far, with its clock and open second.
+    #[serde(default)]
+    pub harness_timeline: Option<HarnessTimeline>,
+    /// Own-share history of the "Beat own average" reward, when that policy runs.
+    #[serde(default)]
+    pub reward_history: Option<RewardHistoryState>,
     /// Attempts discarded so far, earlier segments' included.
     #[serde(default)]
     pub discarded: Vec<crate::balance_recovery::DiscardedAttempt>,
@@ -5188,6 +7060,9 @@ pub struct BalancePhaseRun<'a> {
     pub plasticity: Option<&'a mut dyn PlasticityControl>,
     /// Which policy builds the affect signals when `deliver_reward` is set.
     pub reward_policy: BalanceRewardPolicy,
+    /// Own-share history carried from an earlier train run, for the "Beat own average" policy.
+    /// Dropped when its definition differs from the criterion's. `None` starts empty.
+    pub reward_history: Option<RewardHistoryState>,
     /// Run data sink: the `steps` and `attempts` tables and the event log. `None` keeps
     /// today's behavior exactly.
     pub data: Option<&'a mut dyn RunDataSink>,
@@ -5212,6 +7087,15 @@ pub struct BalancePhaseRun<'a> {
 struct BalanceSession {
     info: ModelInfo,
     sizing: Option<(SizingInputs, SpringGains)>,
+    /// Own-share history of the "Beat own average" policy; `None` for every other policy.
+    own_share: Option<RewardHistoryState>,
+    /// Lowering harness sizing, set with `sizing` when the harness is on.
+    harness: Option<HarnessSizing>,
+    /// Standing height a resumed harness state already carries, m; sizing keeps it.
+    harness_h_stand: Option<f64>,
+    /// Harness body height in the first reading of the sizing reset (the reset pose), m; the
+    /// hook anchor is built from it. Set just before sizing.
+    harness_h_reset: Option<f64>,
 }
 
 /// The phase kinds a balance session runs.
@@ -5345,10 +7229,16 @@ pub fn run_balance_phase_from(
     // (test phase, fixed level) the attempt keeps the ladder's rules and ends at `hold_s`.
     let adaptive_on =
         run.criterion.is_adaptive() && !brain_only && !matches!(mode, SupportMode::Fixed(_));
+    // The lowering harness, like the adaptive assist, runs only in a train phase that follows
+    // the schedule; the test and rules phases run at support 0 with the harness off, whatever
+    // the saved state.
+    let harness_on =
+        run.criterion.is_harness() && !brain_only && !matches!(mode, SupportMode::Fixed(_));
     let mut test_criterion;
     let criterion: &BalanceFeetCriterion = if (brain_only
         && run.criterion.perturb_interval_s != 0.0)
         || (run.criterion.is_adaptive() && !adaptive_on)
+        || (run.criterion.is_harness() && !harness_on)
     {
         test_criterion = run.criterion.clone();
         if brain_only {
@@ -5409,6 +7299,7 @@ pub fn run_balance_phase_from(
         }
     }
     resume.check_within(run.seeds.len() as u64, "attempt")?;
+    let mut episode_held = false;
     let result = run_phase_attempts(
         run,
         criterion,
@@ -5421,7 +7312,14 @@ pub fn run_balance_phase_from(
         events,
         cancel,
         resume,
+        &mut episode_held,
     );
+    // An environment episode left held at the end of the run would sit ended until the
+    // controller's own timeout; hand the environment back on every exit path. A failed release
+    // is not fatal: the controller releases the hold itself after its timeout.
+    if episode_held {
+        let _ = controller.release_episode_hold();
+    }
     let restored = if freeze_attempted {
         run.plasticity
             .as_deref_mut()
@@ -5457,12 +7355,46 @@ fn run_phase_attempts(
     events: &mut dyn RunEventSink,
     cancel: &CancelToken,
     resume: &ResumeFrom,
+    episode_held: &mut bool,
 ) -> Result<(BalancePhaseReport, ResumeExport), TrainerError> {
     let brain_only = conditions.is_some();
     let saved: BalanceResumeState = resume.decode_state()?.unwrap_or_default();
     let info = controller.model_info()?;
+    let episode = info.episode_source.is_some();
+    if episode {
+        let support_forces = info
+            .episode_source
+            .as_ref()
+            .is_some_and(|source| source.support_forces);
+        check_episode_source_run(
+            criterion,
+            support,
+            &mode,
+            brain_only,
+            adaptive_on || criterion.is_harness(),
+            support_forces,
+        )?;
+    }
     check_model(&info, criterion)?;
-    let mut session = BalanceSession { info, sizing: None };
+    *episode_held = episode;
+    let own_share =
+        (run.reward_policy == BalanceRewardPolicy::BeatAverage && !brain_only).then(|| {
+            RewardHistoryState::resume(
+                criterion,
+                saved
+                    .reward_history
+                    .clone()
+                    .or_else(|| run.reward_history.clone()),
+            )
+        });
+    let mut session = BalanceSession {
+        info,
+        sizing: None,
+        own_share,
+        harness: None,
+        harness_h_stand: None,
+        harness_h_reset: None,
+    };
     let mut schedule = match (&mode, saved.schedule.clone()) {
         (_, Some(state)) => SupportSchedule::restore(*support, state),
         (SupportMode::Resume(level), None) => SupportSchedule::resume(*support, *level),
@@ -5487,6 +7419,27 @@ fn run_phase_attempts(
             _ => AdaptiveAssist::start(criterion),
         })
     });
+    let mut harness_run = criterion.is_harness().then(|| {
+        HarnessRun::resumed(
+            match (&saved.harness, &mode) {
+                (Some(state), _) => *state,
+                (None, SupportMode::ResumeHarness(state)) => *state,
+                _ => HarnessState::new(),
+            }
+            .for_body(criterion),
+            saved.harness_timeline.clone().unwrap_or_default(),
+        )
+    });
+    session.harness_h_stand = harness_run
+        .as_ref()
+        .map(|run| run.state.h_stand_m)
+        .filter(|h| *h > 0.0);
+    let support_possible = support_can_exceed_zero(
+        &mode,
+        support,
+        brain_only,
+        adaptive_on || harness_run.is_some(),
+    );
     let mut dev_assist = (!brain_only).then(|| saved.deviation.clone().unwrap_or_default());
     let offset = saved.attempts_done as usize;
     let probe_every = if brain_only { 0 } else { criterion.probe_every };
@@ -5512,7 +7465,7 @@ fn run_phase_attempts(
         actuator_force: Vec::new(),
     };
     if let Some(sink) = run.data.as_deref_mut() {
-        sink.declare_table(&attempts_table_spec(criterion.walk.is_some()));
+        sink.declare_table(&attempts_table_spec(criterion.walk.is_some(), episode));
         sink.declare_table(&pushes_table_spec());
         if criterion.scheduled_events.iter().any(|event| {
             matches!(
@@ -5547,6 +7500,9 @@ fn run_phase_attempts(
         }
         let level = match (&adaptive_run, &mode) {
             (Some(adaptive), _) => adaptive.assist.level(),
+            (None, _) if harness_run.is_some() => {
+                harness_run.as_ref().map_or(0.0, HarnessRun::level)
+            }
             (None, SupportMode::Fixed(level)) => *level,
             (None, _) => schedule.current_level(),
         };
@@ -5557,19 +7513,26 @@ fn run_phase_attempts(
             // phase and a cancel is honored between attempts. Mid-attempt only cancel is
             // checked.
             recovery.boundary(run.burst, cancel)?;
-            let saved = (adaptive_run.clone(), dev_assist.clone());
+            let saved = (
+                adaptive_run.clone(),
+                dev_assist.clone(),
+                session.own_share.clone(),
+                harness_run.clone(),
+            );
             let mut watch = recovery.watch(run.burst);
             let result = run_balance_attempt(
                 *seed,
                 criterion,
                 level,
                 brain_only,
+                support_possible,
                 controller,
                 &mut session,
                 present_goal,
                 &mut run.deliver_reward,
                 run.reward_policy,
                 adaptive_run.as_mut(),
+                harness_run.as_mut(),
                 dev_assist.as_mut(),
                 AttemptHooks {
                     data: &mut run.data,
@@ -5579,6 +7542,7 @@ fn run_phase_attempts(
                     phase: run.phase,
                     attempt_index: offset + attempts.len(),
                     probe: false,
+                    feagi_burst: None,
                 },
                 &mut watch,
                 cancel,
@@ -5591,7 +7555,7 @@ fn run_phase_attempts(
             match RecoveryState::classify(result, &watch, slot)? {
                 AttemptVerdict::Completed(record) => break record,
                 AttemptVerdict::Discard(discard) => {
-                    (adaptive_run, dev_assist) = saved;
+                    (adaptive_run, dev_assist, session.own_share, harness_run) = saved;
                     recovery.recover(discard, controller, cancel, run.data.as_deref_mut())?;
                 }
             }
@@ -5625,6 +7589,7 @@ fn run_phase_attempts(
                     offset + attempts.len(),
                     &record,
                     criterion.walk.is_some(),
+                    episode,
                 ),
             );
             if let Some(row) = observe_row(run.phase, offset + attempts.len(), &record) {
@@ -5670,11 +7635,13 @@ fn run_phase_attempts(
                 &probe_criterion,
                 0.0,
                 true,
+                false,
                 controller,
                 &mut session,
                 present_goal,
                 &mut no_reward,
                 run.reward_policy,
+                None,
                 None,
                 None,
                 AttemptHooks {
@@ -5685,6 +7652,7 @@ fn run_phase_attempts(
                     phase: run.phase,
                     attempt_index: offset + attempts.len(),
                     probe: true,
+                    feagi_burst: None,
                 },
                 &mut watch,
                 cancel,
@@ -5731,6 +7699,7 @@ fn run_phase_attempts(
                     offset + attempts.len(),
                     &record,
                     criterion.walk.is_some(),
+                    episode,
                 ),
             );
         }
@@ -5777,11 +7746,20 @@ fn run_phase_attempts(
         }
     });
     let dev_export = dev_assist.clone();
+    let harness_export = harness_run.as_ref().map(|run| run.state);
+    let harness_timeline_export = harness_run.as_ref().map(|run| run.timeline.clone());
+    if let Some(run) = harness_run.as_ref() {
+        report.harness_state_next = Some(run.state);
+        report.assist_timeline = run.timeline.points();
+    }
+    report.reward_history_next = session.own_share.clone();
     if let Some(adaptive) = adaptive_run {
         report.support_level_next = Some(adaptive.assist.level());
         report.adaptive_state_next = Some(adaptive.assist.state());
         report.cone_min_above_loss_tilt = adaptive.assist.cone_min_clamped();
         report.assist_timeline = adaptive.timeline;
+    } else if let Some(run) = harness_run.as_ref() {
+        report.support_level_next = Some(run.level());
     } else if !matches!(mode, SupportMode::Fixed(_)) {
         report.support_level_next = Some(schedule.current_level());
     }
@@ -5817,6 +7795,9 @@ fn run_phase_attempts(
                 .then(|| schedule.state()),
             adaptive: adaptive_export,
             deviation: dev_export,
+            harness: harness_export,
+            harness_timeline: harness_timeline_export,
+            reward_history: session.own_share.clone(),
             discarded,
         })
         .unwrap_or(serde_json::Value::Null),
@@ -5861,14 +7842,71 @@ fn outcome_name(outcome: BalanceAttemptOutcome) -> &'static str {
         BalanceAttemptOutcome::Truncated => "truncated",
         BalanceAttemptOutcome::Fell => "fell",
         BalanceAttemptOutcome::LostStance => "lost_stance",
+        BalanceAttemptOutcome::EnvEnded => "env_ended",
     }
+}
+
+/// Message of the refusal of a run that asks for support or pushes on a body whose environment
+/// controls the physics.
+pub const EPISODE_SOURCE_SUPPORT_REFUSAL: &str =
+    "Support is off for this robot: its environment controls the physics. Turn on \"Allow \
+     training support\" in the embodiment settings to use support in training runs, or set \
+     support to 0. Pushes are always off: remove them.";
+
+/// A body whose environment drives the physics takes no keyframe, pulse or push, and a support
+/// spring only on a training phase when its controller declares `support_forces` (the
+/// embodiment's "Allow training support"): refuse a run that asks for more before any reset.
+/// A brain-only phase (test, observe, probes) always runs at support 0.
+fn check_episode_source_run(
+    criterion: &BalanceFeetCriterion,
+    support: &SupportConfig,
+    mode: &SupportMode,
+    brain_only: bool,
+    adaptive_on: bool,
+    support_forces: bool,
+) -> Result<(), TrainerError> {
+    if !criterion.reset_keyframe.trim().is_empty() {
+        return Err(TrainerError::Config(
+            "keyframes are not available while a task environment drives physics: clear the \
+             reset keyframe"
+                .to_string(),
+        ));
+    }
+    let start_level = if brain_only {
+        0.0
+    } else {
+        match mode {
+            SupportMode::Fixed(level) | SupportMode::Resume(level) => *level,
+            SupportMode::ResumeAdaptive(state) => state.a,
+            SupportMode::Schedule | SupportMode::ResumeHarness(_) => support.start,
+        }
+    };
+    let pushes = criterion.perturb_interval_s > 0.0
+        || criterion.scheduled_events.iter().any(|event| {
+            matches!(
+                event.action,
+                crate::run_actions::ScheduledAction::BodyPush { .. }
+                    | crate::run_actions::ScheduledAction::BodyVibration { .. }
+            )
+        });
+    let support_allowed = support_forces && !brain_only;
+    if ((start_level > 0.0 || adaptive_on) && !support_allowed) || pushes {
+        return Err(TrainerError::Config(
+            EPISODE_SOURCE_SUPPORT_REFUSAL.to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// The named bodies and keyframe must exist in the loaded model.
 fn check_model(info: &ModelInfo, criterion: &BalanceFeetCriterion) -> Result<(), TrainerError> {
     let names = std::iter::once(&criterion.torso_body)
         .chain(criterion.contact_bodies.iter())
-        .chain(std::iter::once(&criterion.posture_top_body));
+        .chain(std::iter::once(&criterion.posture_top_body))
+        .chain(
+            Some(&criterion.harness_body)
+                .filter(|body| criterion.is_harness() && !body.trim().is_empty()),
+        );
     for name in names {
         if info.body(name.trim()).is_none() {
             return Err(TrainerError::Config(format!(
@@ -5898,6 +7936,10 @@ fn measured_bodies(criterion: &BalanceFeetCriterion) -> Vec<String> {
     for name in std::iter::once(&criterion.torso_body)
         .chain(criterion.contact_bodies.iter())
         .chain(std::iter::once(&criterion.posture_top_body))
+        .chain(
+            Some(&criterion.harness_body)
+                .filter(|body| criterion.is_harness() && !body.trim().is_empty()),
+        )
     {
         let name = name.trim().to_string();
         if !name.is_empty() && !bodies.contains(&name) {
@@ -5909,7 +7951,16 @@ fn measured_bodies(criterion: &BalanceFeetCriterion) -> Vec<String> {
 
 /// The one `measure` request for a setup: the runner, the live readout and the reset-pose latch
 /// all send it, so they read the same bodies and contact sets.
-pub fn measure_request(criterion: &BalanceFeetCriterion) -> MeasureRequest {
+pub fn measure_request(criterion: &BalanceFeetCriterion, info: &ModelInfo) -> MeasureRequest {
+    let torso = criterion.torso_body.trim();
+    // The torso's free-joint root; the torso itself when it is the root or is not listed
+    // (sizing reports a missing torso separately).
+    let root = info
+        .body(torso)
+        .map(|body| body.root_name.trim())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(torso)
+        .to_string();
     MeasureRequest {
         bodies: measured_bodies(criterion),
         contacts: criterion
@@ -5923,6 +7974,11 @@ pub fn measure_request(criterion: &BalanceFeetCriterion) -> MeasureRequest {
                 .iter()
                 .map(|name| name.trim().to_string())
                 .collect()]
+        } else {
+            Vec::new()
+        },
+        contacts_within: if criterion.only_contacts_touch {
+            vec![root]
         } else {
             Vec::new()
         },
@@ -5953,6 +8009,19 @@ fn measure_checked(
             error
         }
     })?;
+    if !request.contacts_within.is_empty() {
+        for set in reading.contacts.iter().skip(request.contacts.len()) {
+            if set.within.as_deref() != Some(request.contacts_within.as_slice()) {
+                return Err(TrainerError::Runtime(
+                    "the controller pack is too old: it ignored a_within (no \"within\" echo in \
+                     the \"every other body\" contact set), so free scene objects would count \
+                     as other bodies touching the world. Update the controller pack, or turn \
+                     off only_contacts_touch."
+                        .to_string(),
+                ));
+            }
+        }
+    }
     watch.observe(reading.link)?;
     // One look at the burst counter per measure, i.e. per burst of the attempt.
     watch.observe_bursts()?;
@@ -6205,6 +8274,7 @@ impl AdaptiveRun {
                 a: self.assist.level(),
                 a_slow: self.assist.slow(),
                 cone_deg: self.assist.cone_deg(criterion),
+                harness: None,
             });
             self.next_point_s = self.phase_t_s.floor() + 1.0;
         }
@@ -6450,6 +8520,61 @@ fn steps_table_spec(
             "Adaptive assist rise over the previous burst.",
         ),
     ]);
+    if criterion.is_harness() {
+        columns.extend([
+            ColumnSpec::unitless(
+                "harness_load",
+                "Lowering harness: share of the body weight carried by the legs, 0 to 1 (1 - harness force / weight).",
+            ),
+            ColumnSpec::unitless(
+                "harness_load_target",
+                "Lowering harness: load the legs are asked to carry, 0 to 1. Rises one step after each earned hold.",
+            ),
+            ColumnSpec::with_unit(
+                "harness_anchor_up_m",
+                "m",
+                "Lowering harness: anchor height of the vertical spring along up.",
+            ),
+            ColumnSpec::unitless(
+                "harness_step_earned",
+                "Lowering harness: a hold completed on this burst and the load target rose one step (Pleasure).",
+            ),
+            ColumnSpec::unitless(
+                "harness_drop_frac",
+                "Lowering harness: sag, the torso's drop below its standing height as a share of the largest allowed drop; 0 when not sagging (Pain at onset).",
+            ),
+            ColumnSpec::unitless(
+                "harness_n_width",
+                "Lowering harness: stance width over the reset stance width (1 = reset stance, 0 = feet in line, below 0 = crossed). Empty when the stance check is off or the width is unavailable.",
+            ),
+            ColumnSpec::unitless(
+                "harness_cross_frac",
+                "Lowering harness: crossing, clamp((min - n_width) / (min + 0.5), 0, 1) while n_width is under harness_stance_min_fraction; 0 otherwise (Pain at onset).",
+            ),
+            ColumnSpec::unitless(
+                "harness_relief",
+                "Lowering harness: relief Pleasure paid on this burst, after a sag recovered; 0 when none.",
+            ),
+            ColumnSpec::unitless(
+                "harness_relief_kind",
+                "Lowering harness: what the relief rewarded, sag (torso recovered) or uncross (feet came back); empty when none.",
+            ),
+            ColumnSpec::with_unit(
+                "harness_horiz_offset_m",
+                "m",
+                "Lowering harness: how far the horizontal hold point is displaced, as the controller reports it.",
+            ),
+            ColumnSpec::with_unit(
+                "harness_horiz_force_n",
+                "N",
+                "Lowering harness: force of the horizontal hold, as the controller reports it.",
+            ),
+            ColumnSpec::unitless(
+                "feagi_burst",
+                "FEAGI's burst counter at this burst's controller reading.",
+            ),
+        ]);
+    }
     if criterion.walk.is_some() {
         columns.extend([
             ColumnSpec::with_unit("forward", "m", "Torso displacement along forward since the first scored burst."),
@@ -6479,7 +8604,7 @@ fn steps_table_spec(
     }
 }
 
-fn attempts_table_spec(walking: bool) -> TableSpec {
+fn attempts_table_spec(walking: bool, episode: bool) -> TableSpec {
     let mut columns = vec![
             ColumnSpec::unitless("phase", "Phase the attempt belongs to."),
             ColumnSpec::unitless("attempt", "Attempt index within the phase."),
@@ -6626,6 +8751,26 @@ fn attempts_table_spec(walking: bool) -> TableSpec {
             ),
         ]);
     }
+    if episode {
+        columns.extend([
+            ColumnSpec::unitless(
+                "env_steps",
+                "Environment steps taken in the attempt's episode.",
+            ),
+            ColumnSpec::unitless(
+                "env_terminated",
+                "The environment ended the episode by itself. A time-limit cut is not counted here.",
+            ),
+            ColumnSpec::unitless(
+                "env_success",
+                "The environment's success signal was true at some step of the episode.",
+            ),
+            ColumnSpec::unitless(
+                "env_rules",
+                "True when the attempt ran under the environment's own rules. False when training support was above 0 at any burst (shown as Supported (non-rules)).",
+            ),
+        ]);
+    }
     TableSpec {
         name: ATTEMPTS_TABLE.to_string(),
         description: "One row per finished attempt, probes included.".to_string(),
@@ -6713,6 +8858,7 @@ fn attempt_row(
     index: usize,
     record: &BalanceAttemptRecord,
     walking: bool,
+    episode: bool,
 ) -> Vec<RunDataValue> {
     let mut row = vec![
         RunDataValue::text(phase),
@@ -6782,6 +8928,17 @@ fn attempt_row(
             RunDataValue::opt_float(walk.and_then(|w| w.alternation_fraction)),
         ]);
     }
+    if episode {
+        let env = record.env.as_ref();
+        row.extend([
+            env.map_or(RunDataValue::Null, |e| RunDataValue::count(e.steps)),
+            env.map_or(RunDataValue::Null, |e| RunDataValue::Bool(e.terminated)),
+            env.map_or(RunDataValue::Null, |e| {
+                RunDataValue::Bool(e.success_latched)
+            }),
+            env.map_or(RunDataValue::Null, |e| RunDataValue::Bool(!e.supported)),
+        ]);
+    }
     row
 }
 
@@ -6794,6 +8951,8 @@ struct AttemptHooks<'r, 'a> {
     phase: &'r str,
     attempt_index: usize,
     probe: bool,
+    /// FEAGI's burst counter at the last controller reading of the attempt.
+    feagi_burst: Option<u64>,
 }
 
 impl AttemptHooks<'_, '_> {
@@ -6802,6 +8961,7 @@ impl AttemptHooks<'_, '_> {
             sim_time_s: Some(sim_time_s),
             step: None,
             episode: Some(self.attempt_index as u64),
+            feagi_burst: self.feagi_burst,
         };
         if let Some(sink) = self.data.as_deref_mut() {
             sink.event(at, kind, label);
@@ -6903,6 +9063,25 @@ impl AttemptHooks<'_, '_> {
             RunDataValue::opt_float(sample.assist_slow),
             RunDataValue::opt_float(sample.assist_rise),
         ]);
+        if criterion.is_harness() {
+            let h = sample.harness.as_ref();
+            row.extend([
+                RunDataValue::opt_float(h.map(|h| h.load)),
+                RunDataValue::opt_float(h.map(|h| h.load_target)),
+                RunDataValue::opt_float(h.map(|h| h.anchor_up_m)),
+                h.map_or(RunDataValue::Null, |h| RunDataValue::Bool(h.step_earned)),
+                RunDataValue::opt_float(h.map(|h| h.drop_frac)),
+                RunDataValue::opt_float(h.and_then(|h| h.n_width)),
+                RunDataValue::opt_float(h.map(|h| h.cross_frac)),
+                RunDataValue::opt_float(h.map(|h| h.relief)),
+                h.and_then(|h| h.relief_kind)
+                    .map_or(RunDataValue::Null, |k| RunDataValue::text(k.name())),
+                RunDataValue::opt_float(h.and_then(|h| h.horiz_offset_m)),
+                RunDataValue::opt_float(h.and_then(|h| h.horiz_force_n)),
+                self.feagi_burst
+                    .map_or(RunDataValue::Null, RunDataValue::count),
+            ]);
+        }
         if criterion.walk.is_some() {
             let walk = sample.walk.as_ref();
             row.extend([
@@ -6974,6 +9153,68 @@ impl WalkRun {
     }
 }
 
+/// Whether a phase can ever apply support above 0: the one test behind every support spring
+/// that exists only to carry support (an environment attempt's spring and its sizing). False for
+/// a brain-only phase, a fixed level of 0 and a schedule whose ceiling (`support.start`) is 0;
+/// the adaptive assist counts as possible because it can raise its own level.
+fn support_can_exceed_zero(
+    mode: &SupportMode,
+    support: &SupportConfig,
+    brain_only: bool,
+    adaptive_on: bool,
+) -> bool {
+    if brain_only {
+        return false;
+    }
+    match mode {
+        SupportMode::Fixed(level) => *level > 0.0,
+        _ => adaptive_on || support.start > 0.0,
+    }
+}
+
+/// Seconds of sim time sizing waits for touchdown: the criterion's `settle_s`, or the default
+/// when it is 0.
+fn sizing_wait_limit_s(criterion: &BalanceFeetCriterion) -> f64 {
+    if criterion.settle_s > 0.0 {
+        criterion.settle_s
+    } else {
+        default_settle_s()
+    }
+}
+
+/// True when a reading has at least one contact point.
+fn has_contact_points(reading: &Measurement) -> bool {
+    reading.mean_contact_height().is_some()
+}
+
+/// The reading the spring is sized from. A reading with contact points is returned unchanged
+/// (no further measure). A body that starts in the air has none: measure again until a reading
+/// has contacts, sim time passes `first.sim_time_s + limit_s`, or `timeout_s` of wall clock
+/// passes. The loop adds no sleep: each `measure` call is the pacing, as in the attempt's own
+/// stepping loop. Returns the reading and the sim seconds waited (0 when none was needed). When
+/// no contact appears, the last reading is returned and `ensure_sizing` reports the error.
+fn reading_for_sizing(
+    first: Measurement,
+    limit_s: f64,
+    timeout_s: f64,
+    measure: &mut dyn FnMut() -> Result<Measurement, TrainerError>,
+) -> Result<(Measurement, f64), TrainerError> {
+    if has_contact_points(&first) {
+        return Ok((first, 0.0));
+    }
+    let t0 = first.sim_time_s;
+    let started = std::time::Instant::now();
+    let mut last = first;
+    while last.sim_time_s < t0 + limit_s && started.elapsed().as_secs_f64() < timeout_s {
+        last = measure()?;
+        if has_contact_points(&last) {
+            break;
+        }
+    }
+    let waited = last.sim_time_s - t0;
+    Ok((last, waited))
+}
+
 /// The spring sizing of a session, from the first reading at the reset pose (kept after the
 /// first attempt).
 fn ensure_sizing(
@@ -6992,12 +9233,13 @@ fn ensure_sizing(
                 Some(h0) => h0,
                 None => {
                     let floor = first.mean_contact_height().ok_or_else(|| {
-                        TrainerError::Runtime(
-                            "cannot size the support spring: no contact points after the reset; \
-                             the contact bodies must touch the floor in the reset pose, or set \
-                             support_com_height_m"
-                                .to_string(),
-                        )
+                        TrainerError::Runtime(format!(
+                            "cannot size the support spring: no contact points: the body did \
+                                 not touch down within settle_s ({:.3} s) after the reset; the \
+                                 contact bodies must touch the floor within settle_s of the \
+                                 reset, or set support_com_height_m",
+                            sizing_wait_limit_s(criterion)
+                        ))
                     })?;
                     let com = torso_now.subtree_com.ok_or_else(|| {
                         TrainerError::Runtime(
@@ -7011,6 +9253,43 @@ fn ensure_sizing(
             };
             let sizing = sizing_inputs(&session.info, torso, h0)?;
             let sized = (sizing, gains_for(&sizing, criterion));
+            if criterion.is_harness() {
+                // The standing height is the torso height at the first touchdown; a resumed
+                // state keeps the one it measured.
+                let h_stand_m = match session.harness_h_stand {
+                    Some(h) => h,
+                    None => torso_now.com.map(|com| com[2]).ok_or_else(|| {
+                        TrainerError::Runtime(format!(
+                            "cannot size the lowering harness: measure reply has no com for {torso}"
+                        ))
+                    })?,
+                };
+                // The anchor hangs on the harness body: its own standing and reset heights.
+                let hook_name = criterion.harness_body_name();
+                let hook_stand_m = if hook_name == torso {
+                    h_stand_m
+                } else {
+                    first
+                        .bodies
+                        .get(hook_name)
+                        .and_then(|body| body.com)
+                        .map(|com| com[2])
+                        .ok_or_else(|| {
+                            TrainerError::Runtime(format!(
+                                "cannot size the lowering harness: measure reply has no com for \
+                                 the harness body {hook_name}"
+                            ))
+                        })?
+                };
+                let h_reset_m = session.harness_h_reset.unwrap_or(hook_stand_m);
+                session.harness = Some(size_harness_on(
+                    &sizing,
+                    h_stand_m,
+                    hook_stand_m,
+                    h_reset_m,
+                    criterion,
+                )?);
+            }
             session.sizing = Some(sized);
             sized
         }
@@ -7043,7 +9322,7 @@ fn quiet_hold_before_attempt(
 ) -> Result<QuietHold, TrainerError> {
     let reset = controller.reset_episode(keyframe)?;
     watch.observe(reset.link)?;
-    let request = measure_request(criterion);
+    let request = measure_request(criterion, &session.info);
     let first = measure_checked(controller, &request, watch)?;
     let (_, gains) = ensure_sizing(session, criterion, torso, &first)?;
     controller.set_body_spring(
@@ -7093,49 +9372,195 @@ fn run_balance_attempt(
     criterion: &BalanceFeetCriterion,
     support_level: f64,
     brain_only: bool,
+    support_possible: bool,
     controller: &mut dyn BalanceController,
     session: &mut BalanceSession,
     present_goal: &mut dyn FnMut([f64; 3]) -> Result<(), TrainerError>,
     deliver_reward: &mut Option<DeliverReward<'_>>,
     reward_policy: BalanceRewardPolicy,
     mut adaptive: Option<&mut AdaptiveRun>,
+    harness: Option<&mut HarnessRun>,
     mut dev_assist: Option<&mut DeviationAssistRun>,
     mut hooks: AttemptHooks<'_, '_>,
     watch: &mut AttemptWatch<'_>,
     cancel: &CancelToken,
 ) -> Result<BalanceAttemptRecord, TrainerError> {
     let torso = criterion.torso_body.trim().to_string();
+    // The body the support spring sits on: the harness body while the harness runs, else the
+    // torso. Sag, tilt and the standing height are always measured on the torso.
+    let spring_body = if harness.is_some() && !brain_only {
+        criterion.harness_body_name().to_string()
+    } else {
+        torso.clone()
+    };
     let keyframe = Some(criterion.reset_keyframe.trim()).filter(|name| !name.is_empty());
-    let quiet_hold = quiet_hold_before_attempt(
-        criterion,
-        &torso,
-        keyframe,
-        controller,
-        session,
-        present_goal,
-        &mut hooks,
-        watch,
-        cancel,
-    )?;
+    // A body whose environment drives the physics: one seeded reset per attempt, no quiet hold,
+    // no spring, no pulse. The environment owns the ending.
+    let env_mode = session.info.episode_source.is_some();
+    // Training support on such a body: only when the controller declares `support_forces`, never
+    // on a brain-only attempt (test phase, probes), and only when the phase can apply support
+    // above 0 (`support_possible`): a phase at 0 throughout sizes and attaches nothing. The
+    // spring rides in the reset command.
+    let env_support = env_mode
+        && !brain_only
+        && support_possible
+        && session
+            .info
+            .episode_source
+            .as_ref()
+            .is_some_and(|source| source.support_forces);
+    let quiet_hold = if env_mode {
+        QuietHold {
+            held_s: 0.0,
+            limit_reached: false,
+        }
+    } else {
+        quiet_hold_before_attempt(
+            criterion,
+            &torso,
+            keyframe,
+            controller,
+            session,
+            present_goal,
+            &mut hooks,
+            watch,
+            cancel,
+        )?
+    };
     // The link at the reset is the attempt's baseline; any later response that differs, or is
     // not `linked`, ends the attempt with a transient error and the phase discards it.
-    let reset = controller.reset_episode(keyframe)?;
+    let env_arm = if env_support {
+        let gains = match session.sizing {
+            Some((_, gains)) => gains,
+            None => {
+                // The spring is sized from a reading at the reset pose, and the reset command
+                // must already carry it: one throwaway reset (no spring, not an attempt) sizes
+                // the session once.
+                let sizing_reset = controller.reset_environment_episode(
+                    seed,
+                    criterion.episode_hold_timeout_s,
+                    None,
+                )?;
+                watch.observe(sizing_reset.link)?;
+                let request = measure_request(criterion, &session.info);
+                let first_reading = measure_checked(controller, &request, watch)?;
+                session.harness_h_reset = first_reading
+                    .bodies
+                    .get(criterion.harness_body_name())
+                    .and_then(|body| body.com)
+                    .map(|com| com[2]);
+                // A body that starts in the air has no contacts at the reset: wait for
+                // touchdown before sizing (no wait for a body that already touches).
+                let (reading, waited_s) = if criterion.support_com_height_m.is_some() {
+                    (first_reading, 0.0)
+                } else {
+                    reading_for_sizing(
+                        first_reading,
+                        sizing_wait_limit_s(criterion),
+                        criterion.episode_hold_timeout_s,
+                        &mut || measure_checked(controller, &request, watch),
+                    )?
+                };
+                if waited_s > 0.0 {
+                    hooks.marker(
+                        reading.sim_time_s,
+                        "sizing_touchdown_wait",
+                        &format!(
+                            "waited_sim_s={waited_s:.3} touched_down={}",
+                            has_contact_points(&reading)
+                        ),
+                    );
+                }
+                ensure_sizing(session, criterion, &torso, &reading)?.1
+            }
+        };
+        Some(EnvSupportArm {
+            body: spring_body.clone(),
+            gains,
+            level: support_level,
+            deadband_rad: criterion.support_deadband_deg.to_radians(),
+            harness: harness
+                .as_deref()
+                .zip(session.harness)
+                .map(|(run, sizing)| run.spring(&sizing)),
+        })
+    } else {
+        None
+    };
+    let reset = if env_mode {
+        controller.reset_environment_episode(
+            seed,
+            criterion.episode_hold_timeout_s,
+            env_arm.as_ref(),
+        )?
+    } else {
+        controller.reset_episode(keyframe)?
+    };
     watch.observe(reset.link)?;
-    let request = measure_request(criterion);
+    let request = measure_request(criterion, &session.info);
     let first = measure_checked(controller, &request, watch)?;
+    hooks.feagi_burst = watch.last_burst();
     hooks.marker(first.sim_time_s, "attempt_start", &format!("seed {seed}"));
-    let (sizing, gains) = ensure_sizing(session, criterion, &torso, &first)?;
+    if env_mode {
+        hooks.marker(
+            first.sim_time_s,
+            "quiet_hold_skipped",
+            "episode source: one reset per attempt",
+        );
+    }
+    let sized = if env_mode && !env_support {
+        None
+    } else {
+        Some(ensure_sizing(session, criterion, &torso, &first)?)
+    };
+    // No support: a brain-only attempt, or a body whose environment controls the physics and
+    // does not allow training support.
+    let no_support = brain_only || (env_mode && !env_support);
     // A brain-only attempt never supports the body: the spring exists (so measure reports its
     // wrench) but has zero gains, no gravity compensation and level 0 from reset to the end.
-    let settle_s = applied_settle_s(criterion, brain_only);
-    let settle_level = if brain_only {
+    // An environment attempt has no quiet hold and no settle window: its support is the
+    // attempt's level from the first step.
+    let settle_s = applied_settle_s(criterion, no_support || env_mode);
+    let settle_level = if no_support {
         0.0
     } else if settle_s > 0.0 {
         1.0
     } else {
         support_level
     };
-    let (gains, deadband_rad) = if brain_only {
+    let sizing = sized.map(|(sizing, _)| sizing);
+    // The harness is off for an attempt without support.
+    let mut harness = harness.filter(|_| !no_support);
+    let mut harness_sizing = match (harness.as_deref_mut(), session.harness) {
+        (Some(run), Some(sized)) => {
+            run.state.h_stand_m = sized.h_stand_m;
+            run.begin_attempt(&sized, criterion);
+            Some(sized)
+        }
+        (Some(_), None) => {
+            return Err(TrainerError::Runtime(
+                "the lowering harness is on but was not sized".to_string(),
+            ))
+        }
+        (None, _) => None,
+    };
+    // Stance width: the contact bodies split into two sides at the reset pose (when the check is
+    // on); an unavailable width is said once per phase and pays no Pain.
+    let stance = match harness.as_deref_mut() {
+        Some(run) if criterion.harness_stance_min_fraction.is_some() => {
+            match StanceSides::from_reset(&criterion.contact_bodies, &torso, &first) {
+                Ok(sides) => Some(sides),
+                Err(reason) => {
+                    if run.take_stance_warning() {
+                        hooks.marker(first.sim_time_s, "harness_stance_unavailable", reason);
+                    }
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+    let (gains, deadband_rad) = if no_support {
         (
             SpringGains {
                 k_rot: 0.0,
@@ -7145,9 +9570,25 @@ fn run_balance_attempt(
             0.0,
         )
     } else {
+        let (_, gains) = sized.expect("sized outside an episode source");
         (gains, criterion.support_deadband_deg.to_radians())
     };
-    controller.set_body_spring(&torso, &gains, settle_level, deadband_rad)?;
+    if !env_mode {
+        if spring_body != torso {
+            // The quiet hold armed the torso: the harness applies no torque on it.
+            let _ = controller.clear_body_spring(&torso);
+        }
+        match harness.as_deref().zip(harness_sizing) {
+            Some((run, sized)) => controller.set_body_harness(
+                &spring_body,
+                &gains,
+                &run.spring(&sized),
+                settle_level,
+                deadband_rad,
+            )?,
+            None => controller.set_body_spring(&torso, &gains, settle_level, deadband_rad)?,
+        }
+    }
     let t0 = first.sim_time_s;
     let mut walk_run = match &criterion.walk {
         Some(goal) => {
@@ -7180,7 +9621,12 @@ fn run_balance_attempt(
     let steps_per_burst = criterion.burst_period_s / session.info.timestep_s;
     let features = upright_goal_features();
     let mut open = OpenBalanceAttempt::for_attempt(steps_per_burst, support_level);
-    let mut affect = AttemptReward::new(reward_policy, support_level);
+    let mut affect = AttemptReward::new(
+        reward_policy,
+        support_level,
+        session.own_share.as_ref(),
+        criterion,
+    );
     let mut perturb = PerturbPlan::new(
         seed,
         criterion.perturb_interval_s,
@@ -7207,7 +9653,7 @@ fn run_balance_attempt(
     // time to the keyframe, so a later reading must not be labeled as settle.
     let mut past_settle = settle_s <= 0.0;
     // Scheduled events fire in time order, once per attempt; a brain-only attempt has none.
-    let mut due_events: Vec<&ScheduledEvent> = if brain_only {
+    let mut due_events: Vec<&ScheduledEvent> = if brain_only || env_mode {
         Vec::new()
     } else {
         criterion.scheduled_events.iter().collect()
@@ -7227,15 +9673,47 @@ fn run_balance_attempt(
     let observing = hooks.phase == "observe";
     let mut observe_track = ObserveTrack::default();
     let mut last_sim_time_s: f64;
+    // A supported environment attempt is not comparable with a rules run: set once the spring
+    // is above 0 at any burst.
+    let mut env_supported = env_support && support_level > 0.0;
     let mut result = loop {
         if cancel.is_cancelled() {
-            let _ = controller.clear_body_spring(&torso);
+            if !env_mode {
+                let _ = controller.clear_body_spring(&spring_body);
+                if spring_body != torso {
+                    let _ = controller.clear_body_spring(&torso);
+                }
+            }
             return Err(TrainerError::Cancelled(
                 "balance-on-feet run cancelled".to_string(),
             ));
         }
         present_goal(features)?;
-        let reading = measure_checked(controller, &request, watch)?;
+        let mut reading = measure_checked(controller, &request, watch)?;
+        hooks.feagi_burst = watch.last_burst();
+        if env_mode {
+            let episode = reading.episode.ok_or_else(|| {
+                TrainerError::Runtime(
+                    "the controller declared an episode source but its measure reply has no \
+                     episode"
+                        .to_string(),
+                )
+            })?;
+            // The controller can reset the environment on its own (a death or misc reset, a
+            // stale hold). The attempt then reads another episode: it ends as interrupted.
+            let id_mismatch = episode.id != reset.episode_id;
+            if id_mismatch {
+                reading.terminal = Some(BalanceTerminal::Interrupted);
+            }
+            open.env = Some(EpisodeAttemptStats {
+                steps: episode.steps,
+                terminated: episode.terminated,
+                truncated: episode.truncated,
+                success_latched: episode.success_latched,
+                id_mismatch,
+                supported: env_supported,
+            });
+        }
         let elapsed_s = reading.sim_time_s - t0;
         last_sim_time_s = reading.sim_time_s;
         let settling = !past_settle && elapsed_s + 1.0e-9 < settle_s;
@@ -7243,15 +9721,23 @@ fn run_balance_attempt(
             past_settle = true;
             hooks.marker(reading.sim_time_s, "settle_end", "");
         }
-        let level_now = if brain_only {
+        let level_now = if no_support {
             0.0
         } else if settling {
             1.0
+        } else if let Some(run) = harness.as_deref() {
+            run.level()
         } else if let Some(run) = adaptive.as_deref() {
             run.assist.level()
         } else {
             support_level
         };
+        if env_support && level_now > 0.0 {
+            env_supported = true;
+        }
+        if let Some(env) = open.env.as_mut() {
+            env.supported = env_supported;
+        }
         let body = reading
             .bodies
             .get(&torso)
@@ -7313,7 +9799,7 @@ fn run_balance_attempt(
                     spring_gravity_on = gravity_want;
                 }
             } else if (spring_level - level_now).abs() > 1.0e-12 {
-                controller.update_body_spring(&torso, level_now, None, None, None)?;
+                controller.update_body_spring(&spring_body, level_now, None, None, None)?;
                 spring_level = level_now;
             }
             if !settling {
@@ -7377,13 +9863,19 @@ fn run_balance_attempt(
                                 event.label
                             ))
                         })?;
+                        let body_sizing = sizing.as_ref().ok_or_else(|| {
+                            TrainerError::Runtime(format!(
+                                "scheduled event {:?}: a body push needs the spring sizing, which an episode source does not read",
+                                event.label
+                            ))
+                        })?;
                         let (torque, force, magnitude) = crate::run_actions::body_push_wrench(
                             *kind,
                             *axis,
                             *magnitude_fraction,
                             yaw_rad,
-                            sizing.mass_kg,
-                            sizing.gravity,
+                            body_sizing.mass_kg,
+                            body_sizing.gravity,
                             height_m,
                         );
                         controller.apply_body_pulse(&torso, torque, force, *duration_s)?;
@@ -7449,13 +9941,19 @@ fn run_balance_attempt(
                                 event.label
                             ))
                         })?;
+                        let body_sizing = sizing.as_ref().ok_or_else(|| {
+                            TrainerError::Runtime(format!(
+                                "scheduled event {:?}: a body vibration needs the spring sizing, which an episode source does not read",
+                                event.label
+                            ))
+                        })?;
                         let (torque, force, magnitude) = crate::run_actions::body_push_wrench(
                             *kind,
                             *axis,
                             *magnitude_fraction,
                             yaw_rad,
-                            sizing.mass_kg,
-                            sizing.gravity,
+                            body_sizing.mass_kg,
+                            body_sizing.gravity,
                             height_m,
                         );
                         let wrench = match kind {
@@ -7526,7 +10024,7 @@ fn run_balance_attempt(
             }
             was_perturbing = perturbing;
         }
-        let wrench = reading.springs.get(&torso).copied();
+        let wrench = reading.springs.get(&spring_body).copied();
         let walk_reading = match walk_run.as_mut() {
             Some(run) => {
                 let com = body.com.ok_or_else(|| {
@@ -7578,7 +10076,9 @@ fn run_balance_attempt(
                     criterion.need_lookahead_s,
                 ),
             }),
-            support_effort: wrench.map(|w| support_effort(w, &sizing)),
+            support_effort: wrench
+                .zip(sizing.as_ref())
+                .map(|(w, sized)| support_effort(w, sized)),
             support_torque_nm: wrench.map(|w| w.wrench_norm_torque),
             support_force_n: wrench.map(|w| w.wrench_norm_force),
             other_contact_touching: other.is_some_and(|set| set.touching),
@@ -7587,6 +10087,7 @@ fn run_balance_attempt(
             reset_height_m: open.reset_height_m,
             assist_slow: None,
             assist_rise: None,
+            harness: None,
             actuators: reading.actuators.clone(),
             actuator_force: reading.actuator_force.clone(),
             stability: Some(StabilitySample::from_body(body)),
@@ -7735,6 +10236,83 @@ fn run_balance_attempt(
                 sample.assist_rise = Some(rise);
             }
         }
+        // Lowering harness: the hold, sag and step rules of one counted burst. The sample
+        // carries the result for the reward policy and the run data.
+        if let (Some(run), Some(sized)) = (harness.as_deref_mut(), harness_sizing) {
+            if counted && !settling {
+                let new_bursts = match &step {
+                    BalanceAttemptStep::Continue(next) => next.bursts,
+                    BalanceAttemptStep::Finished(record) => record.bursts,
+                }
+                .saturating_sub(open.bursts)
+                .max(1);
+                // The foot scale: the summed normal force of the foot contact sets.
+                let mut force = 0.0;
+                for set in reading.contacts.iter().take(criterion.contact_bodies.len()) {
+                    force += set.normal_force_n.ok_or_else(|| {
+                        TrainerError::Runtime(
+                            "the lowering harness needs normal_force_n in the measure reply's \
+                             contact sets (an older controller pack)"
+                                .to_string(),
+                        )
+                    })?;
+                }
+                let height_m = body.com.map(|com| com[2]).ok_or_else(|| {
+                    TrainerError::Runtime(format!(
+                        "the lowering harness needs the torso position: measure reply has no com for {torso}"
+                    ))
+                })?;
+                let n_width = stance
+                    .as_ref()
+                    .and_then(|sides| sides.n_width(&torso, &reading));
+                let mut harness_sample = run.step_with_stance(
+                    &sized,
+                    criterion,
+                    f64::from(new_bursts) * criterion.burst_period_s,
+                    height_m,
+                    sample.scored_tilt_deg(),
+                    force,
+                    n_width,
+                );
+                harness_sample.horiz_offset_m = wrench.and_then(|w| w.horiz_offset_m);
+                harness_sample.horiz_force_n = wrench.and_then(|w| w.horiz_force_n);
+                // The damper is sized against the effective vertical mass the controller
+                // reports, once per session; the later resets carry it.
+                let mut new_d_up = None;
+                if sized.effective_mass_kg.is_none() {
+                    if let Some(mass) = wrench.and_then(|w| w.up_effective_mass_kg) {
+                        let resized = sized.with_effective_mass(mass);
+                        if resized.effective_mass_kg.is_some() {
+                            session.harness = Some(resized);
+                            harness_sizing = Some(resized);
+                            new_d_up = Some(resized.d_up);
+                        }
+                    }
+                }
+                if (harness_sample.step_earned || harness_sample.anchor_moved || new_d_up.is_some())
+                    && reading.terminal.is_none()
+                    && matches!(step, BalanceAttemptStep::Continue(_))
+                {
+                    controller.update_body_harness(
+                        &spring_body,
+                        run.level(),
+                        &HarnessUpdate {
+                            anchor_up_m: Some(harness_sample.anchor_up_m),
+                            d_up: new_d_up,
+                            ..HarnessUpdate::default()
+                        },
+                    )?;
+                    spring_level = run.level();
+                }
+                run.timeline.fold(
+                    f64::from(new_bursts) * criterion.burst_period_s,
+                    &harness_sample,
+                    run.level(),
+                );
+                sample.support_level = Some(run.level());
+                sample.harness = Some(harness_sample);
+            }
+        }
         // A capped standing attempt is a success only when success windows cover its standing
         // share: a held passive lean (or a held support) is not success and pays no Pleasure.
         // At least one whole window must have completed.
@@ -7764,9 +10342,38 @@ fn run_balance_attempt(
         if counted {
             hooks.sample(&sample, reading.sim_time_s, criterion);
             if let Some(deliver) = deliver_reward.as_deref_mut() {
-                let signals = affect.on_sample(&sample, outcome.as_ref(), criterion);
+                let bursts_after = match &step {
+                    BalanceAttemptStep::Continue(next) => next.bursts,
+                    BalanceAttemptStep::Finished(record) => record.bursts,
+                };
+                let signals = affect.on_sample(
+                    &sample,
+                    outcome.as_ref(),
+                    open.env.as_ref(),
+                    bursts_after,
+                    bursts_after.saturating_sub(open.bursts).max(1),
+                    criterion,
+                );
                 if !signals.is_empty() {
                     deliver(&signals)?;
+                    if let Some(run) = harness.as_deref_mut() {
+                        run.timeline.note_rewards(&signals);
+                    }
+                    // A relief says what it was for.
+                    if let Some(h) = sample.harness.as_ref().filter(|h| h.relief > 0.0) {
+                        if let Some(kind) = h.relief_kind {
+                            hooks.marker(
+                                reading.sim_time_s,
+                                "harness_relief",
+                                &format!("{} {:.3}", kind.name(), h.relief),
+                            );
+                        }
+                    }
+                    // Every delivered reward is one event row: kind = channel, detail = amount.
+                    for signal in &signals {
+                        let (kind, detail) = reward_event_row(signal);
+                        hooks.marker(reading.sim_time_s, kind, &detail);
+                    }
                 }
             }
         }
@@ -7775,6 +10382,13 @@ fn run_balance_attempt(
             BalanceAttemptStep::Finished(record) => break record,
         }
     };
+    // A finished training attempt joins the own-share history; a test or probe attempt (no reward
+    // sink) and an interrupted one do not.
+    if deliver_reward.is_some() && result.outcome != BalanceAttemptOutcome::Interrupted {
+        if let (Some(history), Some(held_s)) = (session.own_share.as_mut(), affect.own_share_s()) {
+            history.push(criterion, held_s);
+        }
+    }
     // Every applied pulse counts, scheduled or random, at the moment it was applied.
     result.perturbations = pushes.applied().saturating_add(vibrations.applied());
     for record in pushes.finish(
@@ -7802,7 +10416,12 @@ fn run_balance_attempt(
     }
     hooks.marker(last_sim_time_s, "attempt_end", outcome_name(result.outcome));
     // The next reset clears it anyway; a death may already have cleared it.
-    let _ = controller.clear_body_spring(&torso);
+    if !env_mode {
+        let _ = controller.clear_body_spring(&spring_body);
+        if spring_body != torso {
+            let _ = controller.clear_body_spring(&torso);
+        }
+    }
     result.spring_applied = Some(SpringApplied {
         held_s: quiet_hold.held_s,
         hold_limit_reached: quiet_hold.limit_reached,
@@ -7846,6 +10465,46 @@ pub fn reset_episode_request(keyframe: Option<&str>) -> serde_json::Value {
     body
 }
 
+/// JSON body of `reset_episode` for a body whose environment drives the physics. With
+/// `hold_timeout_s` the ended episode is held (`hold_on_end` true); without it the hold is
+/// released.
+pub fn reset_environment_episode_request(
+    seed: Option<u64>,
+    hold_timeout_s: Option<f64>,
+    support: Option<&EnvSupportArm>,
+) -> serde_json::Value {
+    let mut body = serde_json::json!({"action": "reset_episode"});
+    if let Some(seed) = seed {
+        body["seed"] = serde_json::json!(seed);
+    }
+    if let Some(arm) = support {
+        // The `set_body_spring` fields, applied by the controller after the reset.
+        let mut spring = match &arm.harness {
+            Some(harness) => set_body_spring_harness_request(
+                &arm.body,
+                &arm.gains,
+                arm.level,
+                arm.deadband_rad,
+                harness,
+            ),
+            None => set_body_spring_request(&arm.body, &arm.gains, arm.level, arm.deadband_rad),
+        };
+        if let Some(fields) = spring.as_object_mut() {
+            fields.remove("action");
+            fields.remove("ref");
+        }
+        body["support"] = spring;
+    }
+    match hold_timeout_s {
+        Some(timeout_s) => {
+            body["hold_on_end"] = serde_json::json!(true);
+            body["hold_timeout_s"] = serde_json::json!(timeout_s);
+        }
+        None => body["hold_on_end"] = serde_json::json!(false),
+    }
+    body
+}
+
 /// JSON body of `set_body_spring`. Only the anti-tilt torque gains and the weight-support
 /// fraction (`gravity_comp`) are sent; `k_lin` and `d_lin` are omitted, so the controller
 /// applies no position spring.
@@ -7865,6 +10524,54 @@ pub fn set_body_spring_request(
         "deadband_rad": deadband_rad,
         "ref": "current",
     })
+}
+
+/// JSON body of `set_body_spring` with the harness's vertical spring: the anti-tilt fields of
+/// [`set_body_spring_request`] plus `k_up`, `d_up`, `anchor_up_m` and `up_tension_only` (true:
+/// the harness only pulls up).
+pub fn set_body_spring_harness_request(
+    body: &str,
+    gains: &SpringGains,
+    level: f64,
+    deadband_rad: f64,
+    harness: &HarnessSpring,
+) -> serde_json::Value {
+    let mut request = set_body_spring_request(body, gains, level, deadband_rad);
+    request["k_up"] = serde_json::json!(harness.k_up);
+    request["d_up"] = serde_json::json!(harness.d_up);
+    request["anchor_up_m"] = serde_json::json!(harness.anchor_up_m);
+    request["up_tension_only"] = serde_json::json!(true);
+    if harness.k_horiz > 0.0 {
+        request["k_horiz"] = serde_json::json!(harness.k_horiz);
+        request["d_horiz"] = serde_json::json!(harness.d_horiz);
+    }
+    request
+}
+
+/// JSON body of `update_body_spring` carrying the harness fields. Each field is sent only when
+/// `Some`; the level is always sent.
+pub fn update_body_spring_harness_request(
+    body: &str,
+    level: f64,
+    update: &HarnessUpdate,
+) -> serde_json::Value {
+    let mut request = update_body_spring_request(body, level, None, None, None);
+    let floats = [
+        ("anchor_up_m", update.anchor_up_m),
+        ("k_up", update.k_up),
+        ("d_up", update.d_up),
+        ("k_rot", update.k_rot),
+        ("d_rot", update.d_rot),
+    ];
+    for (key, value) in floats {
+        if let Some(value) = value {
+            request[key] = serde_json::json!(value);
+        }
+    }
+    if let Some(tension_only) = update.up_tension_only {
+        request["up_tension_only"] = serde_json::json!(tension_only);
+    }
+    request
 }
 
 /// JSON body of `update_body_spring`. `deadband_rad`, `gravity_comp` and `ref_up_world` are sent
@@ -7944,12 +10651,17 @@ pub fn measure_request_body(request: &MeasureRequest) -> serde_json::Value {
         .contacts
         .iter()
         .map(|set| serde_json::json!({"a": set, "b": "world"}))
-        .chain(
-            request
-                .contacts_except
-                .iter()
-                .map(|set| serde_json::json!({"a_except": set, "b": "world"})),
-        )
+        .chain(request.contacts_except.iter().map(|set| {
+            if request.contacts_within.is_empty() {
+                serde_json::json!({"a_except": set, "b": "world"})
+            } else {
+                serde_json::json!({
+                    "a_except": set,
+                    "a_within": request.contacts_within,
+                    "b": "world",
+                })
+            }
+        }))
         .collect();
     let mut body = serde_json::json!({
         "action": "measure",
@@ -8168,6 +10880,34 @@ impl BalanceController for HttpBalanceController {
         })
     }
 
+    fn reset_environment_episode(
+        &mut self,
+        seed: u64,
+        hold_timeout_s: f64,
+        support: Option<&EnvSupportArm>,
+    ) -> Result<ResetReply, TrainerError> {
+        let result = self.command(&reset_environment_episode_request(
+            Some(seed),
+            Some(hold_timeout_s),
+            support,
+        ))?;
+        let episode_id = result
+            .get("episode_id")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| {
+                TrainerError::Runtime("reset_episode reply has no episode_id".to_string())
+            })?;
+        Ok(ResetReply {
+            episode_id,
+            link: link_of(&result, "reset_episode")?,
+        })
+    }
+
+    fn release_episode_hold(&mut self) -> Result<(), TrainerError> {
+        self.command(&reset_environment_episode_request(None, None, None))
+            .map(|_| ())
+    }
+
     fn link_status(&mut self) -> Result<LinkReading, TrainerError> {
         let result = self.command(&status_request())?;
         link_of(&result, "status")
@@ -8200,6 +10940,34 @@ impl BalanceController for HttpBalanceController {
             ref_up_world,
         ))
         .map(|_| ())
+    }
+
+    fn set_body_harness(
+        &mut self,
+        body: &str,
+        gains: &SpringGains,
+        harness: &HarnessSpring,
+        level: f64,
+        deadband_rad: f64,
+    ) -> Result<(), TrainerError> {
+        self.command(&set_body_spring_harness_request(
+            body,
+            gains,
+            level,
+            deadband_rad,
+            harness,
+        ))
+        .map(|_| ())
+    }
+
+    fn update_body_harness(
+        &mut self,
+        body: &str,
+        level: f64,
+        update: &HarnessUpdate,
+    ) -> Result<(), TrainerError> {
+        self.command(&update_body_spring_harness_request(body, level, update))
+            .map(|_| ())
     }
 
     fn clear_body_spring(&mut self, body: &str) -> Result<(), TrainerError> {
@@ -8442,6 +11210,7 @@ mod tests {
             reset_height_m: None,
             assist_slow: None,
             assist_rise: None,
+            harness: None,
             actuators: BTreeMap::new(),
             actuator_force: BTreeMap::new(),
             stability: None,
@@ -8631,6 +11400,7 @@ mod tests {
             spring_applied: None,
             observe: None,
             fall: None,
+            env: None,
         }
     }
 
@@ -9470,6 +12240,8 @@ mod tests {
         torso_z_drop: Option<(u32, f64)>,
         /// The controller predates `a_except` and rejects it.
         rejects_a_except: bool,
+        /// The controller predates `a_within`: it ignores the key and sends no echo.
+        ignores_a_within: bool,
         spring_level: Option<f64>,
         /// The command of the `joint_a` actuator by measure index; the index itself when unset.
         actuator_script: Option<Box<dyn FnMut(u32) -> f64>>,
@@ -9481,6 +12253,23 @@ mod tests {
         /// The torso CoM moves along +X at this speed, m/s, from the reset.
         torso_speed_x: f64,
         torso_yaw_rad: f64,
+        /// Episode source: `(seed, hold_timeout_s)` of every environment reset.
+        env_resets: Vec<(u64, f64)>,
+        /// Episode source: the support spring each environment reset carried.
+        env_support_arms: Vec<Option<EnvSupportArm>>,
+        /// Episode source: the environment ends at this many measures after a reset.
+        env_end_at: Option<u32>,
+        /// Episode source: the success key latches when the environment ends.
+        env_success: bool,
+        /// The environment's end is a time-limit cut (truncated), not a termination.
+        env_truncates: bool,
+        /// Burst at which the success key first latches, before any end.
+        env_latch_at: Option<u32>,
+        /// Episode source: from this many measures after a reset, the controller reports an
+        /// episode id that differs from the reset's (it reset on its own).
+        env_foreign_id_at: Option<u32>,
+        /// Episode source: times the hold was released.
+        env_releases: u32,
         /// The link the controller reports: `(kind, n)` with kind `reset`, `measure` or
         /// `status` and `n` the 0-based count of calls of that kind. A feed that returns `None`
         /// (or no feed) reports `linked` at epoch 1.
@@ -9489,6 +12278,16 @@ mod tests {
         failures: Option<Failures>,
         /// Calls so far by kind (`reset`, `measure`, `status`).
         call_counts: BTreeMap<&'static str, u32>,
+        /// Total foot-scale force (N) the measure reply reports, split evenly over the contact
+        /// sets as `normal_force_n`, by `(measure index, seconds)`.
+        foot_force_script: Option<Box<dyn FnMut(u32, f64) -> f64>>,
+        /// The exact `set_body_spring` bodies a harness attempt sent.
+        harness_sets: Vec<serde_json::Value>,
+        /// The exact `update_body_spring` bodies a harness attempt sent.
+        harness_updates: Vec<serde_json::Value>,
+        /// A body measured as a bare CoM at the torso's height (the harness body), not a foot
+        /// or the posture top.
+        hook_body: Option<String>,
     }
 
     type LinkFeed = Box<dyn FnMut(&str, u32) -> Option<LinkReading>>;
@@ -9585,6 +12384,7 @@ mod tests {
             keyframes: vec![serde_json::json!("home"), serde_json::json!("stand")],
             actuators: Vec::new(),
             joints: Vec::new(),
+            episode_source: None,
         }
     }
 
@@ -9610,6 +12410,7 @@ mod tests {
                 other_touching: Vec::new(),
                 torso_z_drop: None,
                 rejects_a_except: false,
+                ignores_a_within: false,
                 spring_level: None,
                 actuator_script: None,
                 k: 0,
@@ -9618,9 +12419,21 @@ mod tests {
                 step_base: 0,
                 torso_speed_x: 0.0,
                 torso_yaw_rad: 0.0,
+                env_resets: Vec::new(),
+                env_support_arms: Vec::new(),
+                env_end_at: None,
+                env_success: false,
+                env_truncates: false,
+                env_latch_at: None,
+                env_foreign_id_at: None,
+                env_releases: 0,
                 link_feed: None,
                 failures: None,
                 call_counts: BTreeMap::new(),
+                foot_force_script: None,
+                harness_sets: Vec::new(),
+                harness_updates: Vec::new(),
+                hook_body: None,
             }
         }
 
@@ -9679,6 +12492,23 @@ mod tests {
             })
         }
 
+        fn reset_environment_episode(
+            &mut self,
+            seed: u64,
+            hold_timeout_s: f64,
+            support: Option<&EnvSupportArm>,
+        ) -> Result<ResetReply, TrainerError> {
+            self.env_resets.push((seed, hold_timeout_s));
+            self.env_support_arms.push(support.cloned());
+            self.reset_episode(None)
+        }
+
+        fn release_episode_hold(&mut self) -> Result<(), TrainerError> {
+            self.calls.push("release_episode_hold".to_string());
+            self.env_releases += 1;
+            Ok(())
+        }
+
         fn link_status(&mut self) -> Result<LinkReading, TrainerError> {
             self.calls.push("status".to_string());
             let (failure, link) = self.tick("status");
@@ -9718,6 +12548,40 @@ mod tests {
             if let Some(fraction) = gravity_comp {
                 self.gravity_updates.push((fraction, self.seconds()));
             }
+            self.spring_level = Some(level);
+            Ok(())
+        }
+
+        fn set_body_harness(
+            &mut self,
+            body: &str,
+            gains: &SpringGains,
+            harness: &HarnessSpring,
+            level: f64,
+            deadband_rad: f64,
+        ) -> Result<(), TrainerError> {
+            self.calls.push("set_body_harness".to_string());
+            self.harness_sets.push(set_body_spring_harness_request(
+                body,
+                gains,
+                level,
+                deadband_rad,
+                harness,
+            ));
+            self.spring_sets.push((*gains, level, deadband_rad));
+            self.spring_level = Some(level);
+            Ok(())
+        }
+
+        fn update_body_harness(
+            &mut self,
+            body: &str,
+            level: f64,
+            update: &HarnessUpdate,
+        ) -> Result<(), TrainerError> {
+            self.calls.push("update_body_harness".to_string());
+            self.harness_updates
+                .push(update_body_spring_harness_request(body, level, update));
             self.spring_level = Some(level);
             Ok(())
         }
@@ -9772,12 +12636,17 @@ mod tests {
             let (k, seconds) = (self.k, self.seconds());
             let scripted = (self.script)(k, seconds);
             let touching_z = self.floor_z.filter(|_| scripted.down);
+            let foot_each = self
+                .foot_force_script
+                .as_mut()
+                .map(|f| f(k, seconds) / self.contact_count.max(1) as f64);
             let mut contacts: Vec<ContactMeasure> = (0..self.contact_count)
                 .map(|_| ContactMeasure {
                     touching: scripted.down,
                     points: touching_z.map(|z| vec![[0.0, 0.0, z]]).unwrap_or_default(),
                     bodies: Vec::new(),
-                    normal_force_n: None,
+                    normal_force_n: foot_each,
+                    within: None,
                 })
                 .collect();
             contacts.extend(request.contacts_except.iter().map(|_| ContactMeasure {
@@ -9785,6 +12654,11 @@ mod tests {
                 points: Vec::new(),
                 bodies: self.other_touching.clone(),
                 normal_force_n: None,
+                within: if self.ignores_a_within {
+                    None
+                } else {
+                    Some(request.contacts_within.clone())
+                },
             }));
             let torso_z = match self.torso_z_drop {
                 Some((from, z)) if k >= from => z,
@@ -9800,6 +12674,7 @@ mod tests {
                     ang_vel: Some([0.0; 3]),
                     com: Some([self.torso_speed_x * seconds, 0.0, torso_z]),
                     subtree_com: Some([0.0, 0.0, 0.150]),
+                    pos: None,
                     heading: Some(BodyHeading {
                         yaw_rad: Some(self.torso_yaw_rad),
                         forward: Some([self.torso_yaw_rad.cos(), self.torso_yaw_rad.sin(), 0.0]),
@@ -9809,20 +12684,41 @@ mod tests {
             // Contact bodies stand at the origin on the floor and the last requested body (the
             // posture top) stands over them, leaning along +Y like the torso's tilt vector: the
             // posture tilt is the scripted tilt times `posture_tilt_factor`.
-            if let Some((top, feet)) = request.bodies[1..].split_last() {
+            let others: Vec<&String> = request.bodies[1..]
+                .iter()
+                .filter(|name| self.hook_body.as_ref() != Some(*name))
+                .collect();
+            if let Some(hook) = &self.hook_body {
+                if request.bodies.contains(hook) {
+                    bodies.insert(
+                        hook.clone(),
+                        BodyMeasure {
+                            tilt_rad: 0.0,
+                            tilt_vec: None,
+                            ang_vel: None,
+                            com: Some([0.0, 0.0, torso_z]),
+                            subtree_com: None,
+                            pos: None,
+                            heading: None,
+                        },
+                    );
+                }
+            }
+            if let Some((top, feet)) = others.split_last() {
                 let bare = |com: [f64; 3]| BodyMeasure {
                     tilt_rad: 0.0,
                     tilt_vec: None,
                     ang_vel: None,
                     com: Some(com),
                     subtree_com: None,
+                    pos: None,
                     heading: None,
                 };
                 for foot in feet {
-                    bodies.insert(foot.clone(), bare([0.0, 0.0, 0.0]));
+                    bodies.insert((*foot).clone(), bare([0.0, 0.0, 0.0]));
                 }
                 let lean = (scripted.tilt_deg * self.posture_tilt_factor).to_radians();
-                bodies.insert(top.clone(), bare([0.0, lean.sin(), lean.cos()]));
+                bodies.insert((*top).clone(), bare([0.0, lean.sin(), lean.cos()]));
             }
             let mut springs = BTreeMap::new();
             if let Some(level) = self.spring_level {
@@ -9832,6 +12728,10 @@ mod tests {
                         wrench_norm_torque: level * 0.5,
                         wrench_norm_force: level * 0.5,
                         gravity_comp_force_n: level * 1.0 * 9.81,
+                        support_up_force_n: None,
+                        up_effective_mass_kg: None,
+                        horiz_offset_m: None,
+                        horiz_force_n: None,
                     },
                 );
             }
@@ -9840,6 +12740,22 @@ mod tests {
                 physics_steps: self.steps,
                 episode_id: self.resets.len() as u64,
                 terminal: scripted.terminal,
+                episode: self.info.episode_source.as_ref().map(|_| {
+                    let ended = self.env_end_at.is_some_and(|end| k >= end);
+                    EpisodeReading {
+                        id: if self.env_foreign_id_at.is_some_and(|at| k >= at) {
+                            self.resets.len() as u64 + 100
+                        } else {
+                            self.resets.len() as u64
+                        },
+                        steps: u64::from(k),
+                        terminated: ended && !self.env_truncates,
+                        truncated: ended && self.env_truncates,
+                        success_latched: (ended && self.env_success)
+                            || self.env_latch_at.is_some_and(|at| k >= at),
+                        held: ended,
+                    }
+                }),
                 bodies,
                 contacts,
                 springs,
@@ -9893,6 +12809,7 @@ mod tests {
             deliver_reward: None,
             plasticity: None,
             reward_policy: BalanceRewardPolicy::Affect,
+            reward_history: None,
             data: None,
             apply_event: None,
             recovery: &TEST_RECOVERY,
@@ -9947,6 +12864,7 @@ mod tests {
             ang_vel: None,
             com: None,
             subtree_com: None,
+            pos: None,
             heading,
         };
         let at = |yaw_rad: Option<f64>| {
@@ -10178,6 +13096,107 @@ mod tests {
         assert_eq!(gains_for(&inputs, &c).d_rot, 0.11);
     }
 
+    // ---- sizing waits for touchdown ----
+
+    fn sizing_reading_at(sim_time_s: f64, floor_z: Option<f64>, com_z: f64) -> Measurement {
+        let points: Vec<[f64; 3]> = floor_z.map(|z| vec![[0.0, 0.0, z]]).unwrap_or_default();
+        serde_json::from_value(serde_json::json!({
+            "sim_time_s": sim_time_s,
+            "physics_steps": 0,
+            "bodies": {"torso": {"tilt_rad": 0.0, "subtree_com": [0.0, 0.0, com_z]}},
+            "contacts": [{"touching": floor_z.is_some(), "points": points}],
+            "link": {"state": "linked", "epoch": 1},
+        }))
+        .expect("measurement")
+    }
+
+    #[test]
+    fn sizing_reading_with_contacts_is_used_without_measuring_again() {
+        let mut calls = 0;
+        let first = sizing_reading_at(0.0, Some(0.0), 0.15);
+        let (reading, waited) = reading_for_sizing(first.clone(), 0.5, 30.0, &mut || {
+            calls += 1;
+            Ok(sizing_reading_at(0.1, Some(0.0), 0.15))
+        })
+        .expect("reading");
+        assert_eq!(calls, 0);
+        assert_eq!(waited, 0.0);
+        assert_eq!(reading, first);
+    }
+
+    #[test]
+    fn sizing_waits_for_touchdown_and_uses_that_readings_com() {
+        let mut calls = 0u32;
+        let first = sizing_reading_at(0.0, None, 0.20);
+        let (reading, waited) = reading_for_sizing(first, 0.5, 30.0, &mut || {
+            calls += 1;
+            let t = 0.05 * f64::from(calls);
+            Ok(if calls >= 3 {
+                sizing_reading_at(t, Some(0.0), 0.15)
+            } else {
+                sizing_reading_at(t, None, 0.20 - 0.01 * f64::from(calls))
+            })
+        })
+        .expect("reading");
+        assert_eq!(calls, 3);
+        assert!((waited - 0.15).abs() < 1.0e-12, "{waited}");
+        let mut session = BalanceSession {
+            info: generic_body_info(),
+            sizing: None,
+            own_share: None,
+            harness: None,
+            harness_h_stand: None,
+            harness_h_reset: None,
+        };
+        let c = criterion_for(2, 0.05);
+        let (sizing, _) = ensure_sizing(&mut session, &c, "torso", &reading).expect("sized");
+        let expected = sizing_inputs(&session.info, "torso", 0.15).expect("inputs");
+        assert_eq!(
+            sizing, expected,
+            "h0 is the touchdown reading's COM over its floor"
+        );
+    }
+
+    #[test]
+    fn sizing_without_touchdown_within_settle_gives_the_error() {
+        let mut calls = 0u32;
+        let first = sizing_reading_at(0.0, None, 0.20);
+        let (reading, waited) = reading_for_sizing(first, 0.5, 30.0, &mut || {
+            calls += 1;
+            Ok(sizing_reading_at(0.1 * f64::from(calls), None, 0.20))
+        })
+        .expect("reading");
+        assert_eq!(calls, 5);
+        assert!((waited - 0.5).abs() < 1.0e-12, "{waited}");
+        let mut session = BalanceSession {
+            info: generic_body_info(),
+            sizing: None,
+            own_share: None,
+            harness: None,
+            harness_h_stand: None,
+            harness_h_reset: None,
+        };
+        let mut c = criterion_for(2, 0.05);
+        c.settle_s = 0.5;
+        let error = ensure_sizing(&mut session, &c, "torso", &reading)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("did not touch down within settle_s"),
+            "{error}"
+        );
+        assert!(error.contains("support_com_height_m"), "{error}");
+    }
+
+    #[test]
+    fn a_torso_with_zero_own_inertia_still_sizes() {
+        let mut info = generic_body_info();
+        info.bodies[1].inertia = [0.0; 3];
+        let inputs = sizing_inputs(&info, "torso", 0.140).expect("inputs");
+        assert_eq!(inputs.i_own_min, 0.0);
+        assert!(inputs.i_min > 0.0 && inputs.i_tilt > 0.0);
+    }
+
     #[test]
     fn sizing_names_what_is_missing() {
         let mut info = generic_body_info();
@@ -10268,6 +13287,7 @@ mod tests {
             deliver_reward: None,
             plasticity: None,
             reward_policy: BalanceRewardPolicy::Affect,
+            reward_history: None,
             data: None,
             apply_event: None,
             recovery: &TEST_RECOVERY,
@@ -10324,6 +13344,7 @@ mod tests {
             deliver_reward: None,
             plasticity: None,
             reward_policy: BalanceRewardPolicy::Affect,
+            reward_history: None,
             data: None,
             apply_event: None,
             recovery: &TEST_RECOVERY,
@@ -10948,6 +13969,340 @@ mod tests {
         assert_eq!(mock.spring_sets[0].0.d_rot, 0.25);
     }
 
+    /// A criterion and mock for a body whose environment drives the physics.
+    fn episode_source_setup(end_at: Option<u32>) -> (BalanceFeetCriterion, MockController) {
+        let mut c = criterion_for(2, 0.05);
+        c.support_start = 0.0;
+        let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
+        mock.info.episode_source = Some(EpisodeSource {
+            reset_seed: true,
+            support_forces: false,
+            keyframes: false,
+            success_key: Some("ok".to_string()),
+        });
+        mock.env_end_at = end_at;
+        (c, mock)
+    }
+
+    #[test]
+    fn an_episode_source_attempt_resets_once_with_its_seed_and_ends_with_the_environment() {
+        // The environment ends after 30 bursts, past the 20 bursts of upright hold the Trainer's
+        // own rule would accept: the environment owns the ending.
+        let (c, mut mock) = episode_source_setup(Some(30));
+        mock.env_success = true;
+        let report = run_phase(&c, &mut mock, "train", &[11, 12]).expect("phase");
+        assert_eq!(report.attempts.len(), 2);
+        for attempt in &report.attempts {
+            assert_eq!(attempt.outcome, BalanceAttemptOutcome::EnvEnded);
+            let env = attempt.env.expect("episode stats");
+            assert!(env.terminated && env.success_latched && !env.id_mismatch);
+            assert_eq!(env.steps, 30);
+            // The Trainer's own rules still label the steps.
+            assert!(attempt.balanced_bursts >= 20, "{}", attempt.balanced_bursts);
+        }
+        assert_eq!(mock.env_resets, vec![(11, 30.0), (12, 30.0)]);
+        assert_eq!(mock.count("reset_episode"), 2, "one reset per attempt");
+        for call in [
+            "set_body_spring",
+            "update_body_spring",
+            "clear_body_spring",
+            "apply_body_pulse",
+        ] {
+            assert_eq!(mock.count(call), 0, "{call}");
+        }
+        assert_eq!(mock.env_releases, 1, "the hold is released at the run end");
+        assert!(mock.resets.iter().all(Option::is_none), "no keyframe");
+    }
+
+    #[test]
+    fn an_episode_source_hold_timeout_comes_from_the_criterion() {
+        let (mut c, mut mock) = episode_source_setup(Some(3));
+        c.episode_hold_timeout_s = 12.5;
+        run_phase(&c, &mut mock, "train", &[4]).expect("phase");
+        assert_eq!(mock.env_resets, vec![(4, 12.5)]);
+        c.episode_hold_timeout_s = 0.0;
+        assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn an_episode_source_runs_the_test_phase_and_caps_an_unended_episode() {
+        // The cap (3 s = 60 bursts) is a safety truncation, not an environment end.
+        let (c, mut mock) = episode_source_setup(None);
+        let report = run_phase(&c, &mut mock, "test", &[1]).expect("phase");
+        let attempt = &report.attempts[0];
+        assert_eq!(attempt.outcome, BalanceAttemptOutcome::Truncated);
+        let env = attempt.env.expect("episode stats");
+        assert!(!env.terminated && !env.success_latched);
+        assert_eq!(mock.count("set_body_spring"), 0);
+    }
+
+    #[test]
+    fn a_foreign_episode_id_ends_the_attempt_as_interrupted_and_flagged() {
+        let (c, mut mock) = episode_source_setup(None);
+        mock.env_foreign_id_at = Some(4);
+        let report = run_phase(&c, &mut mock, "train", &[1]).expect("phase");
+        let attempt = &report.attempts[0];
+        assert_eq!(attempt.outcome, BalanceAttemptOutcome::Interrupted);
+        assert!(attempt.env.expect("episode stats").id_mismatch);
+    }
+
+    #[test]
+    fn an_episode_source_refuses_support_and_pushes_before_any_reset() {
+        let message = EPISODE_SOURCE_SUPPORT_REFUSAL;
+        assert!(message.contains("Allow training support"), "{message}");
+        // Support start above 0 (the default).
+        let (mut c, mut mock) = episode_source_setup(Some(3));
+        c.support_start = 1.0;
+        let error = run_phase(&c, &mut mock, "train", &[1])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(message), "{error}");
+        // Random pulses.
+        let (mut c, mut mock) = episode_source_setup(Some(3));
+        c.perturb_interval_s = 1.0;
+        let error = run_phase(&c, &mut mock, "train", &[1])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(message), "{error}");
+        // A push event.
+        let (mut c, mut mock) = episode_source_setup(Some(3));
+        c.scheduled_events.push(ScheduledEvent {
+            at_s: 1.0,
+            label: "push".to_string(),
+            action: crate::run_actions::ScheduledAction::BodyPush {
+                kind: crate::run_actions::BodyPushKind::Force,
+                axis: crate::run_actions::BodyPushAxis::Forward,
+                magnitude_fraction: 0.1,
+                duration_s: 0.1,
+            },
+        });
+        let error = run_phase(&c, &mut mock, "train", &[1])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(message), "{error}");
+        assert_eq!(mock.count("reset_episode"), 0, "refused before any reset");
+        assert_eq!(mock.env_releases, 0, "nothing was held");
+    }
+
+    /// `run_phase` with an explicit support policy.
+    fn run_phase_with_mode(
+        c: &BalanceFeetCriterion,
+        controller: &mut MockController,
+        phase: &str,
+        seeds: &[u64],
+        mode: SupportMode,
+    ) -> Result<BalancePhaseReport, TrainerError> {
+        let mut events = CollectingEventSink::default();
+        let run_id = RunId("balance-test".to_string());
+        let mut run = BalancePhaseRun {
+            phase,
+            seeds,
+            criterion: c,
+            run_id: &run_id,
+            support_mode: Some(mode),
+            deliver_reward: None,
+            plasticity: None,
+            reward_policy: BalanceRewardPolicy::Affect,
+            reward_history: None,
+            data: None,
+            apply_event: None,
+            recovery: &TEST_RECOVERY,
+            burst: &RUNNING_CLOCK,
+            memory_counters: None,
+            reset_latch: None,
+        };
+        run_balance_phase(
+            &mut run,
+            controller,
+            &mut |_| Ok(()),
+            &mut events,
+            &CancelToken::new(),
+        )
+    }
+
+    #[test]
+    fn a_training_phase_with_training_support_sends_the_level_in_the_reset() {
+        let (mut c, mut mock) = episode_source_setup(Some(5));
+        mock.info.episode_source.as_mut().unwrap().support_forces = true;
+        c.support_start = 0.6;
+        let report =
+            run_phase_with_mode(&c, &mut mock, "train", &[11, 12], SupportMode::Fixed(0.6))
+                .expect("a supported training phase is accepted");
+        // One throwaway reset sizes the spring (no spring in it), then one reset per attempt
+        // that carries it.
+        assert_eq!(mock.env_resets, vec![(11, 30.0), (11, 30.0), (12, 30.0)]);
+        assert_eq!(mock.env_support_arms[0], None);
+        for arm in &mock.env_support_arms[1..] {
+            let arm = arm.as_ref().expect("the reset carries the spring");
+            assert_eq!(arm.body, "torso");
+            assert!((arm.level - 0.6).abs() < 1.0e-12, "{}", arm.level);
+            assert!(arm.gains.k_rot > 0.0 && arm.deadband_rad >= 0.0);
+        }
+        // The spring rides the reset: no separate set call.
+        assert_eq!(mock.count("set_body_spring"), 0);
+        assert_eq!(mock.count("apply_body_pulse"), 0);
+        assert_eq!(report.attempts.len(), 2);
+        for attempt in &report.attempts {
+            assert!(attempt.env.expect("episode stats").supported);
+        }
+        assert_eq!(report.env_supported_attempts(), 2);
+        // The request carries the spring fields without an action or a reference.
+        let body = reset_environment_episode_request(
+            Some(1),
+            Some(30.0),
+            mock.env_support_arms[1].as_ref(),
+        );
+        assert_eq!(body["support"]["body"], "torso");
+        assert_eq!(body["support"]["level"], 0.6);
+        assert!(body["support"].get("action").is_none() && body["support"].get("ref").is_none());
+    }
+
+    #[test]
+    fn a_phase_at_support_zero_throughout_sizes_and_attaches_no_spring() {
+        // No floor contacts: sizing would fail, so any sizing call shows as an error.
+        for mode in [SupportMode::Fixed(0.0), SupportMode::Schedule] {
+            let (mut c, mut mock) = episode_source_setup(Some(5));
+            mock.info.episode_source.as_mut().unwrap().support_forces = true;
+            mock.floor_z = None;
+            c.support_start = 0.0;
+            let report = run_phase_with_mode(&c, &mut mock, "train", &[3, 4], mode)
+                .expect("a phase at support 0 needs no sizing");
+            assert_eq!(report.attempts.len(), 2);
+            assert_eq!(mock.env_resets, vec![(3, 30.0), (4, 30.0)]);
+            assert!(mock.env_support_arms.iter().all(Option::is_none));
+            assert_eq!(mock.count("set_body_spring"), 0);
+            assert!(!report.attempts[0].env.expect("episode stats").supported);
+        }
+    }
+
+    #[test]
+    fn a_phase_with_support_above_zero_sizes_once_and_attaches_the_spring() {
+        let (mut c, mut mock) = episode_source_setup(Some(5));
+        mock.info.episode_source.as_mut().unwrap().support_forces = true;
+        c.support_start = 0.6;
+        run_phase_with_mode(&c, &mut mock, "train", &[3, 4], SupportMode::Fixed(0.6))
+            .expect("phase");
+        // One throwaway sizing reset, then one reset per attempt carrying the spring.
+        assert_eq!(mock.env_resets.len(), 3);
+        assert_eq!(mock.env_support_arms.iter().flatten().count(), 2);
+        // A schedule that starts above 0 sizes too.
+        let (mut c, mut mock) = episode_source_setup(Some(5));
+        mock.info.episode_source.as_mut().unwrap().support_forces = true;
+        c.support_start = 1.0;
+        run_phase(&c, &mut mock, "train", &[3]).expect("phase");
+        assert_eq!(mock.env_resets.len(), 2);
+        assert!(mock.env_support_arms[1].is_some());
+    }
+
+    #[test]
+    fn an_unsupported_attempt_stays_under_the_rules_even_when_support_is_allowed() {
+        let (mut c, mut mock) = episode_source_setup(Some(5));
+        mock.info.episode_source.as_mut().unwrap().support_forces = true;
+        c.support_start = 0.0;
+        let report = run_phase(&c, &mut mock, "train", &[3]).expect("phase");
+        assert!(!report.attempts[0].env.expect("episode stats").supported);
+        assert!(mock
+            .env_support_arms
+            .iter()
+            .flatten()
+            .all(|arm| arm.level == 0.0));
+    }
+
+    #[test]
+    fn a_test_phase_refuses_support_even_when_the_controller_allows_it() {
+        let (c, mut mock) = episode_source_setup(Some(5));
+        mock.info.episode_source.as_mut().unwrap().support_forces = true;
+        let error = run_phase_with_mode(&c, &mut mock, "test", &[1], SupportMode::Fixed(0.5))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("measures the brain only"), "{error}");
+        assert_eq!(mock.count("reset_episode"), 0);
+        // A test phase at support 0 runs, and sends no spring.
+        let report = run_phase(&c, &mut mock, "test", &[1]).expect("test phase");
+        assert!(!report.attempts[0].env.expect("episode stats").supported);
+        assert!(mock.env_support_arms.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn training_support_is_refused_when_the_controller_does_not_allow_it() {
+        let (mut c, mut mock) = episode_source_setup(Some(5));
+        c.support_start = 0.6;
+        let error = run_phase_with_mode(&c, &mut mock, "train", &[1], SupportMode::Fixed(0.6))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Allow training support"), "{error}");
+        assert_eq!(mock.count("reset_episode"), 0);
+        // Pushes stay refused when support is allowed.
+        let (mut c, mut mock) = episode_source_setup(Some(5));
+        mock.info.episode_source.as_mut().unwrap().support_forces = true;
+        c.perturb_interval_s = 1.0;
+        let error = run_phase(&c, &mut mock, "train", &[1])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Pushes are always off"), "{error}");
+    }
+
+    #[test]
+    fn an_episode_source_refuses_a_reset_keyframe() {
+        let (mut c, mut mock) = episode_source_setup(Some(3));
+        c.reset_keyframe = "stand".to_string();
+        let error = run_phase(&c, &mut mock, "train", &[1])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("keyframes are not available"), "{error}");
+        assert_eq!(mock.count("reset_episode"), 0);
+    }
+
+    #[test]
+    fn episode_columns_exist_only_for_an_episode_source() {
+        let plain = attempts_table_spec(false, false);
+        let env = attempts_table_spec(false, true);
+        assert_eq!(env.columns.len(), plain.columns.len() + 4);
+        let names: Vec<&str> = env.columns[plain.columns.len()..]
+            .iter()
+            .map(|col| col.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            ["env_steps", "env_terminated", "env_success", "env_rules"]
+        );
+        let mut record = record(BalanceAttemptOutcome::EnvEnded, 0.0, 1.0);
+        record.env = Some(EpisodeAttemptStats {
+            steps: 9,
+            terminated: true,
+            truncated: false,
+            success_latched: false,
+            id_mismatch: false,
+            supported: true,
+        });
+        let row = attempt_row("train", 0, &record, false, true);
+        assert_eq!(
+            row.last(),
+            Some(&RunDataValue::Bool(false)),
+            "a supported attempt is not under the rules"
+        );
+        assert_eq!(
+            attempt_row("train", 0, &record, false, true).len(),
+            env.columns.len()
+        );
+        assert_eq!(
+            attempt_row("train", 0, &record, false, false).len(),
+            plain.columns.len()
+        );
+    }
+
+    #[test]
+    fn the_episode_reset_request_carries_the_seed_and_the_hold() {
+        let held = reset_environment_episode_request(Some(7), Some(30.0), None);
+        assert_eq!(held["seed"], 7);
+        assert_eq!(held["hold_on_end"], true);
+        assert_eq!(held["hold_timeout_s"], 30.0);
+        assert!(held.get("keyframe").is_none());
+        let released = reset_environment_episode_request(None, None, None);
+        assert_eq!(released["hold_on_end"], false);
+        assert!(released.get("seed").is_none() && released.get("hold_timeout_s").is_none());
+    }
+
     #[test]
     fn missing_contact_points_or_keyframe_stop_with_a_named_error() {
         let c = criterion_for(2, 0.05);
@@ -11070,6 +14425,7 @@ mod tests {
             deliver_reward: Some(&mut sink),
             plasticity: None,
             reward_policy: BalanceRewardPolicy::Affect,
+            reward_history: None,
             data: None,
             apply_event: None,
             recovery: &TEST_RECOVERY,
@@ -11090,6 +14446,70 @@ mod tests {
         assert_eq!(delivered[0].magnitude, 0.1);
         assert_eq!(delivered[1].channel, AffectChannel::Pleasure);
         assert_eq!(delivered[1].magnitude, 1.0);
+    }
+
+    #[test]
+    fn reward_event_row_names_the_channel_and_amount() {
+        let signal = |channel, magnitude| RewardSignal { channel, magnitude };
+        assert_eq!(
+            reward_event_row(&signal(AffectChannel::Pain, 1.0)),
+            ("pain", "1.0000".to_string())
+        );
+        assert_eq!(
+            reward_event_row(&signal(AffectChannel::Pleasure, 0.1)),
+            ("pleasure", "0.1000".to_string())
+        );
+    }
+
+    #[test]
+    fn every_delivered_reward_is_one_event_row() {
+        let mut c = criterion_for(2, 0.05);
+        c.settle_s = 0.0;
+        c.hold_s = 0.1;
+        c.attempt_cap_s = 1.0;
+        c.support_start = 0.0;
+        let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
+        let mut delivered = 0usize;
+        let mut sink = |signals: &[RewardSignal]| -> Result<(), TrainerError> {
+            delivered += signals.len();
+            Ok(())
+        };
+        let mut tape = RecordingRunDataSink::default();
+        let mut events = CollectingEventSink::default();
+        let run_id = RunId("balance-reward-rows".to_string());
+        let mut run = BalancePhaseRun {
+            phase: "train",
+            seeds: &[1],
+            criterion: &c,
+            run_id: &run_id,
+            support_mode: None,
+            deliver_reward: Some(&mut sink),
+            plasticity: None,
+            reward_policy: BalanceRewardPolicy::Affect,
+            reward_history: None,
+            data: Some(&mut tape),
+            apply_event: None,
+            recovery: &TEST_RECOVERY,
+            burst: &RUNNING_CLOCK,
+            memory_counters: None,
+            reset_latch: None,
+        };
+        run_balance_phase(
+            &mut run,
+            &mut mock,
+            &mut |_| Ok(()),
+            &mut events,
+            &CancelToken::new(),
+        )
+        .expect("phase");
+        let rows: Vec<&str> = tape
+            .events
+            .iter()
+            .filter(|e| e.kind == "pain" || e.kind == "pleasure")
+            .map(|e| e.label.as_str())
+            .collect();
+        assert_eq!(delivered, 2);
+        assert_eq!(rows, vec!["0.1000", "1.0000"]);
     }
 
     // ---- brain-only test phase ----
@@ -11171,6 +14591,7 @@ mod tests {
                 deliver_reward: None,
                 plasticity: Some(plasticity),
                 reward_policy: BalanceRewardPolicy::Affect,
+                reward_history: None,
                 data: None,
                 apply_event: None,
                 recovery: &TEST_RECOVERY,
@@ -11249,6 +14670,7 @@ mod tests {
             deliver_reward: None,
             plasticity: None,
             reward_policy: BalanceRewardPolicy::Affect,
+            reward_history: None,
             data: None,
             apply_event: None,
             recovery: &TEST_RECOVERY,
@@ -11301,6 +14723,7 @@ mod tests {
                 deliver_reward: Some(&mut sink),
                 plasticity: Some(&mut plasticity),
                 reward_policy: BalanceRewardPolicy::Affect,
+                reward_history: None,
                 data: None,
                 apply_event: None,
                 recovery: &TEST_RECOVERY,
@@ -11385,6 +14808,7 @@ mod tests {
                 deliver_reward: None,
                 plasticity: Some(&mut plasticity),
                 reward_policy: BalanceRewardPolicy::Affect,
+                reward_history: None,
                 data: None,
                 apply_event: None,
                 recovery: &TEST_RECOVERY,
@@ -11458,6 +14882,7 @@ mod tests {
                 deliver_reward: None,
                 plasticity: Some(plasticity),
                 reward_policy: BalanceRewardPolicy::Affect,
+                reward_history: None,
                 data: Some(data),
                 apply_event: None,
                 recovery: &TEST_RECOVERY,
@@ -11679,6 +15104,7 @@ mod tests {
             deliver_reward: Some(&mut sink),
             plasticity: None,
             reward_policy: BalanceRewardPolicy::Affect,
+            reward_history: None,
             data: None,
             apply_event: None,
             recovery: &TEST_RECOVERY,
@@ -11716,6 +15142,10 @@ mod tests {
             wrench_norm_torque: weight * 0.140 / 2.0,
             wrench_norm_force: weight / 4.0,
             gravity_comp_force_n: weight,
+            support_up_force_n: None,
+            up_effective_mass_kg: None,
+            horiz_offset_m: None,
+            horiz_force_n: None,
         };
         // torque share 0.5; restoring force weight/4 -> 0.25
         let effort = support_effort(wrench, &sizing);
@@ -11797,6 +15227,7 @@ mod tests {
             bodies: vec!["torso".to_string()],
             contacts: vec![vec!["a".to_string()], vec!["b".to_string()]],
             contacts_except: vec![vec!["a".to_string(), "b".to_string()]],
+            contacts_within: vec!["root".to_string()],
             actuators: false,
             actuator_force: false,
         });
@@ -11809,7 +15240,7 @@ mod tests {
         );
         assert_eq!(
             m["contacts"][2],
-            serde_json::json!({"a_except": ["a", "b"], "b": "world"})
+            serde_json::json!({"a_except": ["a", "b"], "a_within": ["root"], "b": "world"})
         );
     }
 
@@ -12153,6 +15584,7 @@ mod tests {
             bodies: vec!["torso".to_string()],
             contacts: Vec::new(),
             contacts_except: Vec::new(),
+            contacts_within: Vec::new(),
             actuators: false,
             actuator_force: false,
         }
@@ -12243,6 +15675,7 @@ mod tests {
             // `as` shortens the trait-object lifetime to the run's.
             plasticity: plasticity.map(|p| p as &mut dyn PlasticityControl),
             reward_policy: BalanceRewardPolicy::Affect,
+            reward_history: None,
             data: data.map(|d| d as &mut dyn RunDataSink),
             apply_event: None,
             recovery: config,
@@ -12921,6 +16354,7 @@ mod tests {
                 deliver_reward: None,
                 plasticity: Some(plasticity),
                 reward_policy: BalanceRewardPolicy::Affect,
+                reward_history: None,
                 data: None,
                 apply_event: None,
                 recovery: &TEST_RECOVERY,
@@ -13038,6 +16472,7 @@ mod tests {
             reset_height_m: reset,
             assist_slow: None,
             assist_rise: None,
+            harness: None,
             actuators: BTreeMap::new(),
             actuator_force: BTreeMap::new(),
             ..sample(seq, 1, 2.0)
@@ -13190,7 +16625,9 @@ mod tests {
         // line leans by the scripted angle from that foot.
         let c = criterion_for(2, 0.05);
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
-        let mut reading = mock.measure(&measure_request(&c)).expect("measure");
+        let mut reading = mock
+            .measure(&measure_request(&c, &generic_body_info()))
+            .expect("measure");
         reading.bodies.get_mut("contact_a").unwrap().com = Some([0.0, 0.0, 0.0]);
         reading.bodies.get_mut("contact_b").unwrap().com = Some([4.0, 0.0, 0.0]);
         reading.bodies.get_mut("top").unwrap().com = Some([4.0, 0.0, 1.0]);
@@ -13552,8 +16989,8 @@ mod tests {
         );
         let mut record = report.attempts[0].clone();
         record.reset_tilt_deg = Some(7.5);
-        let spec = attempts_table_spec(false);
-        let row = attempt_row("train", 0, &record, false);
+        let spec = attempts_table_spec(false, false);
+        let row = attempt_row("train", 0, &record, false, false);
         assert_eq!(spec.columns.len(), row.len());
         let at = |name: &str| {
             let index = spec
@@ -13648,7 +17085,7 @@ mod tests {
         let mut torso_top = c.clone();
         torso_top.posture_top_body = "torso".to_string();
         assert_eq!(
-            measure_request(&torso_top).bodies,
+            measure_request(&torso_top, &generic_body_info()).bodies,
             vec![
                 "torso".to_string(),
                 "contact_a".to_string(),
@@ -13656,7 +17093,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            measure_request(&c).bodies,
+            measure_request(&c, &generic_body_info()).bodies,
             vec![
                 "torso".to_string(),
                 "contact_a".to_string(),
@@ -13722,13 +17159,15 @@ mod tests {
     #[test]
     fn measure_asks_for_the_every_other_body_set_only_when_on() {
         let mut c = criterion_for(2, 0.05);
-        let request = measure_request(&c);
+        let request = measure_request(&c, &generic_body_info());
         assert_eq!(
             request.contacts_except,
             vec![vec!["contact_a".to_string(), "contact_b".to_string()]]
         );
         c.only_contacts_touch = false;
-        assert!(measure_request(&c).contacts_except.is_empty());
+        assert!(measure_request(&c, &generic_body_info())
+            .contacts_except
+            .is_empty());
     }
 
     #[test]
@@ -13764,6 +17203,42 @@ mod tests {
     }
 
     #[test]
+    fn the_every_other_body_set_is_scoped_to_the_torso_root() {
+        let c = criterion_for(2, 0.05);
+        let request = measure_request(&c, &generic_body_info());
+        // "torso" is a child of the free root "base"
+        assert_eq!(request.contacts_within, vec!["base".to_string()]);
+        let body = measure_request_body(&request);
+        assert_eq!(
+            body["contacts"][2],
+            serde_json::json!({"a_except": ["contact_a", "contact_b"], "a_within": ["base"], "b": "world"})
+        );
+        let mut off = criterion_for(2, 0.05);
+        off.only_contacts_touch = false;
+        assert!(measure_request(&off, &generic_body_info())
+            .contacts_within
+            .is_empty());
+        let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
+        run_phase(&c, &mut mock, "train", &[1]).expect("phase");
+        assert_eq!(
+            mock.measure_requests[0].contacts_within,
+            vec!["base".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_controller_pack_without_the_a_within_echo_fails_setup_clearly() {
+        let c = criterion_for(2, 0.05);
+        let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
+        mock.ignores_a_within = true;
+        let error = run_phase(&c, &mut mock, "train", &[1])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("controller pack is too old"), "{error}");
+        assert!(error.contains("a_within"), "{error}");
+    }
+
+    #[test]
     fn an_older_controller_rejecting_a_except_fails_setup_clearly() {
         let c = criterion_for(2, 0.05);
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
@@ -13787,6 +17262,7 @@ mod tests {
             reset_height_m: Some(1.0),
             assist_slow: None,
             assist_rise: None,
+            harness: None,
             actuators: BTreeMap::new(),
             actuator_force: BTreeMap::new(),
             support_need: Some(0.2),
@@ -14222,6 +17698,7 @@ mod tests {
             deliver_reward: Some(&mut sink),
             plasticity: None,
             reward_policy: policy,
+            reward_history: None,
             data: None,
             apply_event: None,
             recovery: &TEST_RECOVERY,
@@ -15170,6 +18647,7 @@ mod tests {
             deliver_reward: Some(&mut sink),
             plasticity: None,
             reward_policy: BalanceRewardPolicy::Contribution,
+            reward_history: None,
             data: None,
             apply_event: None,
             recovery: &TEST_RECOVERY,
@@ -15261,6 +18739,7 @@ mod tests {
         let mut r = BalanceContributionReward::new();
         let rising = |rise: f64| BalanceSample {
             assist_rise: Some(rise),
+            harness: None,
             actuators: BTreeMap::new(),
             actuator_force: BTreeMap::new(),
             ..contribution_sample(0.5, 0.5)
@@ -15660,6 +19139,7 @@ mod tests {
             deliver_reward: None,
             plasticity: None,
             reward_policy: BalanceRewardPolicy::Affect,
+            reward_history: None,
             data,
             apply_event,
             recovery: &TEST_RECOVERY,
@@ -16043,14 +19523,18 @@ mod tests {
     #[test]
     fn measure_request_sends_actuators_only_when_asked() {
         let mut c = criterion_for(2, 0.05);
-        assert!(measure_request_body(&measure_request(&c))
-            .get("actuators")
-            .is_none());
-        assert!(measure_request_body(&measure_request(&c))
-            .get("actuator_force")
-            .is_none());
+        assert!(
+            measure_request_body(&measure_request(&c, &generic_body_info()))
+                .get("actuators")
+                .is_none()
+        );
+        assert!(
+            measure_request_body(&measure_request(&c, &generic_body_info()))
+                .get("actuator_force")
+                .is_none()
+        );
         c.record_actuators = true;
-        let body = measure_request_body(&measure_request(&c));
+        let body = measure_request_body(&measure_request(&c, &generic_body_info()));
         assert_eq!(body["actuators"], serde_json::json!(true));
         assert_eq!(body["actuator_force"], serde_json::json!(true));
         let parsed: Measurement = serde_json::from_value(serde_json::json!({
@@ -16131,6 +19615,7 @@ mod tests {
             deliver_reward: None,
             plasticity: None,
             reward_policy: BalanceRewardPolicy::Affect,
+            reward_history: None,
             data: Some(&mut tape),
             apply_event: if c.scheduled_events.is_empty() && pause_at_attempt_start.is_none() {
                 None
@@ -16286,6 +19771,1840 @@ mod tests {
         c.support_mode = AssistMode::Adaptive;
         assert_balance_split_equals_unsplit(&c, 3, 3);
     }
+
+    // ---- shared terminal reward and "Beat own average" ----
+
+    fn env_rewards(mock: &mut MockController, seeds: &[u64]) -> Vec<RewardSignal> {
+        let c = {
+            let (c, _) = episode_source_setup(None);
+            c
+        };
+        let mut delivered = Vec::new();
+        adaptive_train(
+            &c,
+            mock,
+            seeds,
+            None,
+            BalanceRewardPolicy::Affect,
+            &mut delivered,
+        );
+        delivered
+    }
+
+    fn full(signals: &[RewardSignal], channel: AffectChannel) -> usize {
+        signals
+            .iter()
+            .filter(|s| s.channel == channel && (s.magnitude - 1.0).abs() < 1e-12)
+            .count()
+    }
+
+    #[test]
+    fn an_early_environment_end_pays_pain_and_no_success_pleasure() {
+        // Ends after 5 bursts, well before the 20 bursts of hold_s.
+        let (_, mut mock) = episode_source_setup(Some(5));
+        let delivered = env_rewards(&mut mock, &[1]);
+        assert_eq!(full(&delivered, AffectChannel::Pain), 1, "{delivered:?}");
+        assert_eq!(
+            full(&delivered, AffectChannel::Pleasure),
+            0,
+            "{delivered:?}"
+        );
+    }
+
+    #[test]
+    fn a_time_limit_cut_before_hold_s_pays_neither() {
+        let (_, mut mock) = episode_source_setup(Some(5));
+        mock.env_truncates = true;
+        let delivered = env_rewards(&mut mock, &[1]);
+        assert_eq!(full(&delivered, AffectChannel::Pain), 0, "{delivered:?}");
+        assert_eq!(
+            full(&delivered, AffectChannel::Pleasure),
+            0,
+            "{delivered:?}"
+        );
+    }
+
+    #[test]
+    fn reaching_hold_s_pays_one_pleasure_once_and_the_later_end_no_pain() {
+        // The environment ends at 30 bursts, past the 20 that make hold_s.
+        let (_, mut mock) = episode_source_setup(Some(30));
+        let delivered = env_rewards(&mut mock, &[1]);
+        assert_eq!(
+            full(&delivered, AffectChannel::Pleasure),
+            1,
+            "{delivered:?}"
+        );
+        assert_eq!(full(&delivered, AffectChannel::Pain), 0, "{delivered:?}");
+    }
+
+    #[test]
+    fn a_latched_success_pays_once_even_when_the_end_comes_before_hold_s() {
+        let (_, mut mock) = episode_source_setup(Some(8));
+        mock.env_latch_at = Some(3);
+        let delivered = env_rewards(&mut mock, &[1]);
+        assert_eq!(
+            full(&delivered, AffectChannel::Pleasure),
+            1,
+            "{delivered:?}"
+        );
+        assert_eq!(full(&delivered, AffectChannel::Pain), 0, "{delivered:?}");
+    }
+
+    #[test]
+    fn the_harness_hold_pays_no_terminal_pleasure_and_is_not_a_death() {
+        let c = criterion_for(2, 0.05);
+        let env = EpisodeAttemptStats {
+            terminated: true,
+            truncated: false,
+            success_latched: false,
+            ..Default::default()
+        };
+        let mut s = sample(1, 1, 0.0);
+        s.support_level = Some(0.8);
+        let mut held = EnvTerminalReward::new(true);
+        let hold_bursts = (c.hold_s / c.burst_period_s).ceil() as u32 + 1;
+        assert!(held
+            .on_sample(&s, None, Some(&env), hold_bursts, &c)
+            .is_empty());
+        // The attempt then runs to the environment's end: no Pain either.
+        assert!(held
+            .on_sample(
+                &s,
+                Some(&BalanceAttemptOutcome::EnvEnded),
+                Some(&env),
+                hold_bursts + 5,
+                &c
+            )
+            .is_empty());
+        // The other policies still pay 1 - support.
+        let mut other = EnvTerminalReward::new(false);
+        let paid = other.on_sample(&s, None, Some(&env), hold_bursts, &c);
+        assert_eq!(paid.len(), 1);
+    }
+
+    #[test]
+    fn a_body_without_an_episode_source_gets_no_terminal_step() {
+        let mut terminal = EnvTerminalReward::default();
+        let c = criterion_for(2, 0.05);
+        assert!(terminal
+            .on_sample(
+                &sample(1, 1, 0.0),
+                Some(&BalanceAttemptOutcome::EnvEnded),
+                None,
+                40,
+                &c
+            )
+            .is_empty());
+    }
+
+    fn own_average_criterion() -> BalanceFeetCriterion {
+        let mut c = criterion_for(2, 0.05);
+        c.own_average_window = 4;
+        c.own_average_warmup = 2;
+        c
+    }
+
+    fn history(c: &BalanceFeetCriterion, values: &[f64]) -> RewardHistoryState {
+        let mut h = RewardHistoryState::start(c);
+        for v in values {
+            h.push(c, *v);
+        }
+        h
+    }
+
+    /// Feed `bursts` upright bursts of 0.05 s at `support`; the burst numbers that paid.
+    fn pay_bursts(
+        reward: &mut BalanceOwnAverageReward,
+        c: &BalanceFeetCriterion,
+        bursts: u32,
+        support: f64,
+    ) -> Vec<(u32, f64)> {
+        let mut paid = Vec::new();
+        for burst in 1..=bursts {
+            let mut s = sample(u64::from(burst), 1, 0.0);
+            s.support_level = Some(support);
+            s.torso_height_m = Some(1.0);
+            s.reset_height_m = Some(1.0);
+            for signal in reward.on_sample(&s, 0.05, c) {
+                assert_eq!(signal.channel, AffectChannel::Pleasure);
+                paid.push((burst, signal.magnitude));
+            }
+        }
+        paid
+    }
+
+    #[test]
+    fn beat_average_is_silent_until_the_warm_up_is_stored() {
+        let c = own_average_criterion();
+        assert_eq!(history(&c, &[]).baseline_s(&c), None);
+        let one = history(&c, &[0.1]);
+        assert_eq!(one.baseline_s(&c), None);
+        let mut silent = BalanceOwnAverageReward::new(one.baseline_s(&c));
+        assert!(pay_bursts(&mut silent, &c, 100, 0.0).is_empty());
+        assert!(silent.held_s() > 4.9);
+        let two = history(&c, &[1.0, 3.0]);
+        assert_eq!(two.baseline_s(&c), Some(2.0));
+        // The mean is the default; a percentile is opt-in and uses its own field.
+        let skewed = history(&c, &[1.0, 1.0, 1.0, 5.0]);
+        assert_eq!(skewed.baseline_s(&c), Some(2.0));
+        let mut percentile = c.clone();
+        percentile.baseline_statistic = BaselineStatistic::Percentile;
+        percentile.baseline_percentile = 50.0;
+        assert_eq!(skewed.baseline_s(&percentile), Some(1.0));
+        percentile.baseline_percentile = 100.0;
+        assert_eq!(skewed.baseline_s(&percentile), Some(5.0));
+    }
+
+    #[test]
+    fn beat_average_pays_once_at_the_crossing_burst() {
+        let c = own_average_criterion();
+        // The mean of the window is 1.02 s (the default statistic).
+        let h = history(&c, &[1.0, 1.02, 1.04]);
+        assert!((h.baseline_s(&c).expect("baseline") - 1.02).abs() < 1e-12);
+        let mut reward = BalanceOwnAverageReward::new(h.baseline_s(&c));
+        // Held time passes 1.02 s on the 21st burst of 0.05 s; nothing before, nothing after.
+        let paid = pay_bursts(&mut reward, &c, 60, 0.0);
+        assert_eq!(paid.len(), 1, "{paid:?}");
+        assert_eq!(paid[0].0, 21);
+        assert!((paid[0].1 - 0.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_supported_attempt_counts_only_its_own_share() {
+        let c = own_average_criterion();
+        let h = history(&c, &[1.02, 1.02]);
+        let mut half = BalanceOwnAverageReward::new(h.baseline_s(&c));
+        let paid = pay_bursts(&mut half, &c, 60, 0.5);
+        // Half held: 1.02 s of own share takes 41 bursts, the crossing is the 41st.
+        assert_eq!(paid.iter().map(|(b, _)| *b).collect::<Vec<_>>(), vec![41]);
+        let mut full_support = BalanceOwnAverageReward::new(h.baseline_s(&c));
+        assert!(pay_bursts(&mut full_support, &c, 200, 1.0).is_empty());
+        assert_eq!(full_support.held_s(), 0.0);
+    }
+
+    #[test]
+    fn a_crouched_burst_adds_no_own_share() {
+        let c = own_average_criterion();
+        let mut reward = BalanceOwnAverageReward::new(None);
+        let mut low = sample(1, 1, 0.0);
+        low.torso_height_m = Some(0.5);
+        low.reset_height_m = Some(1.0);
+        reward.on_sample(&low, 0.05, &c);
+        assert_eq!(reward.held_s(), 0.0);
+        low.torso_height_m = Some(0.9);
+        reward.on_sample(&low, 0.05, &c);
+        assert!((reward.held_s() - 0.05).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_own_share_history_resumes_with_a_definition_guard() {
+        let c = own_average_criterion();
+        let h = history(&c, &[1.0, 2.0, 3.0, 4.0, 5.0]);
+        // The window keeps the last 4.
+        assert_eq!(h.own_share_s, vec![2.0, 3.0, 4.0, 5.0]);
+        let json = serde_json::to_value(&h).expect("serialize");
+        let back: RewardHistoryState = serde_json::from_value(json).expect("deserialize");
+        assert_eq!(RewardHistoryState::resume(&c, Some(back.clone())), h);
+        // A smaller window trims on resume.
+        let mut small = c.clone();
+        small.own_average_window = 2;
+        small.own_average_warmup = 1;
+        assert_eq!(
+            RewardHistoryState::resume(&small, Some(back.clone())).own_share_s,
+            vec![4.0, 5.0]
+        );
+        // Another definition (a different height fraction or contact set) clears it.
+        let mut other = c.clone();
+        other.min_height_fraction = 0.5;
+        assert!(RewardHistoryState::resume(&other, Some(back.clone()))
+            .own_share_s
+            .is_empty());
+        let mut fewer = c.clone();
+        fewer.contact_bodies.pop();
+        assert!(RewardHistoryState::resume(&fewer, Some(back))
+            .own_share_s
+            .is_empty());
+        // A state with no definition is dropped, and none starts empty.
+        assert!(
+            RewardHistoryState::resume(&c, Some(RewardHistoryState::default()))
+                .own_share_s
+                .is_empty()
+        );
+        assert!(RewardHistoryState::resume(&c, None).own_share_s.is_empty());
+    }
+
+    #[test]
+    fn a_train_phase_grows_the_history_and_a_test_phase_keeps_none() {
+        let mut c = own_average_criterion();
+        c.own_average_window = 2;
+        c.own_average_warmup = 1;
+        c.support_start = 0.0;
+        let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
+        let mut delivered = Vec::new();
+        let report = adaptive_train(
+            &c,
+            &mut mock,
+            &[1, 2, 3],
+            None,
+            BalanceRewardPolicy::BeatAverage,
+            &mut delivered,
+        );
+        let kept = report.reward_history_next.expect("history");
+        assert_eq!(kept.own_share_s.len(), 2, "window caps it: {kept:?}");
+        assert!(kept.own_share_s.iter().all(|t| *t > 0.0));
+        assert_eq!(kept.definition, Some(c.own_share_definition()));
+        let mut test_mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
+        let test = run_phase(&c, &mut test_mock, "test", &[1]).expect("test phase");
+        assert!(test.reward_history_next.is_none());
+    }
+
+    #[test]
+    fn beat_average_has_a_mode_name_an_id_and_validates_its_fields() {
+        assert_eq!(
+            BalanceRewardPolicy::from_mode("beat_average"),
+            Some(BalanceRewardPolicy::BeatAverage)
+        );
+        assert_eq!(
+            BalanceRewardPolicy::BeatAverage.policy_id(),
+            BalanceOwnAverageReward::policy_id()
+        );
+        let c = criterion_for(2, 0.05);
+        assert_eq!(
+            (
+                c.own_average_window,
+                c.own_average_warmup,
+                c.baseline_statistic,
+                c.baseline_percentile,
+                c.own_average_pleasure
+            ),
+            (20, 10, BaselineStatistic::Mean, 75.0, 0.5)
+        );
+        assert!(c.validate().is_ok());
+        let bad = |change: &dyn Fn(&mut BalanceFeetCriterion)| {
+            let mut c = criterion_for(2, 0.05);
+            change(&mut c);
+            c.validate().is_err()
+        };
+        assert!(bad(&|c| c.own_average_window = 0));
+        assert!(bad(&|c| c.own_average_warmup = 21));
+        assert!(bad(&|c| c.baseline_percentile = 101.0));
+        assert!(bad(&|c| c.own_average_pleasure = 0.0));
+    }
+
+    // ---- lowering harness ----
+
+    fn harness_criterion() -> BalanceFeetCriterion {
+        let mut c = criterion_for(2, 0.05);
+        c.support_mode = AssistMode::LoweringHarness;
+        c.harness_hold_s = 0.5;
+        c
+    }
+
+    /// Body weight of the generic test body, N (1 kg).
+    const TEST_WEIGHT_N: f64 = 9.81;
+
+    fn harness_sizing_of(c: &BalanceFeetCriterion, h_stand_m: f64) -> HarnessSizing {
+        let inputs = sizing_inputs(&generic_body_info(), "torso", 0.14).expect("sizing");
+        size_harness(&inputs, h_stand_m, h_stand_m, c).expect("harness sizing")
+    }
+
+    fn train_with_harness(
+        c: &BalanceFeetCriterion,
+        mock: &mut MockController,
+        mode: Option<SupportMode>,
+        seeds: &[u64],
+    ) -> (BalancePhaseReport, Vec<RewardSignal>) {
+        let mut delivered: Vec<RewardSignal> = Vec::new();
+        let mut sink = |signals: &[RewardSignal]| -> Result<(), TrainerError> {
+            delivered.extend_from_slice(signals);
+            Ok(())
+        };
+        let mut events = CollectingEventSink::default();
+        let run_id = RunId("harness-test".to_string());
+        let report = {
+            let mut run = BalancePhaseRun {
+                phase: "train",
+                seeds,
+                criterion: c,
+                run_id: &run_id,
+                support_mode: mode,
+                deliver_reward: Some(&mut sink),
+                plasticity: None,
+                reward_policy: BalanceRewardPolicy::LoweringHarness,
+                reward_history: None,
+                data: None,
+                apply_event: None,
+                recovery: &TEST_RECOVERY,
+                burst: &RUNNING_CLOCK,
+                memory_counters: None,
+                reset_latch: None,
+            };
+            run_balance_phase(
+                &mut run,
+                mock,
+                &mut |_| Ok(()),
+                &mut events,
+                &CancelToken::new(),
+            )
+            .expect("phase")
+        };
+        (report, delivered)
+    }
+
+    fn harness_sample_with(drop_frac: f64, step_earned: bool) -> BalanceSample {
+        let mut s = sample(1, 1, 0.0);
+        s.harness = Some(HarnessSample {
+            load: 0.5,
+            load_target: 0.5,
+            anchor_up_m: 0.1,
+            anchor_moved: false,
+            step_earned,
+            drop_frac,
+            ..HarnessSample::default()
+        });
+        s
+    }
+
+    #[test]
+    fn harness_sizing_follows_the_documented_formulas() {
+        let c = harness_criterion();
+        let sized = harness_sizing_of(&c, 0.1);
+        assert!((sized.sag_len_m - 0.01).abs() < 1e-12);
+        assert!((sized.k_up - TEST_WEIGHT_N / 0.01).abs() < 1e-9);
+        assert!((sized.d_up - 2.0 * (sized.k_up * 1.0).sqrt()).abs() < 1e-9);
+        // Hooked at full weight: the anchor sits m g / k_up above the reset pose.
+        assert!((sized.hook_anchor_up_m() - (0.1 + 0.01)).abs() < 1e-12);
+        assert_eq!(sized.spring().anchor_up_m, sized.hook_anchor_up_m());
+        assert_eq!(sized.spring().k_up, sized.k_up);
+        // The load is the foot scale over the weight.
+        assert_eq!(sized.load_from_foot_force(0.0), 0.0);
+        assert!((sized.load_from_foot_force(TEST_WEIGHT_N * 0.25) - 0.25).abs() < 1e-12);
+        assert_eq!(sized.load_from_foot_force(-5.0), 0.0, "clamped");
+        assert_eq!(
+            sized.load_from_foot_force(3.0 * TEST_WEIGHT_N),
+            1.0,
+            "clamped"
+        );
+        let mut bad = c.clone();
+        bad.harness_sag_fraction = 0.0;
+        assert!(bad.validate().is_err());
+        assert!(size_harness(
+            &sizing_inputs(&generic_body_info(), "torso", 0.14).unwrap(),
+            0.0,
+            0.1,
+            &c
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn harness_criterion_defaults_are_the_documented_ones_and_are_validated() {
+        let c = harness_criterion();
+        let fresh = criterion_for(2, 0.05);
+        assert_eq!(fresh.harness_step_load, 0.05);
+        assert_eq!(fresh.harness_load_tol, 0.05);
+        assert_eq!(fresh.harness_hold_s, 2.0);
+        assert_eq!(fresh.harness_sag_tol, 0.05);
+        assert_eq!(fresh.harness_sag_max, 0.20);
+        assert_eq!(fresh.harness_sag_fraction, 0.10);
+        assert_eq!(fresh.harness_clearance_fraction, 0.03);
+        assert_eq!(fresh.harness_seek_rate, 0.02);
+        assert_eq!(fresh.harness_lift_fraction, 0.05);
+        assert_eq!(fresh.harness_lift_s, 1.0);
+        assert_eq!(fresh.harness_settle_s, 0.5);
+        assert_eq!(fresh.harness_reward_floor, 0.2);
+        assert!(c.validate().is_ok());
+        let bad = |change: &dyn Fn(&mut BalanceFeetCriterion)| {
+            let mut c = harness_criterion();
+            change(&mut c);
+            c.validate().is_err()
+        };
+        assert!(bad(&|c| c.harness_step_load = 0.0));
+        assert!(bad(&|c| c.harness_load_tol = 1.0));
+        assert!(bad(&|c| c.harness_hold_s = 0.0));
+        assert!(bad(&|c| c.harness_sag_tol = 1.0));
+        assert!(bad(&|c| c.harness_sag_max = 0.04));
+        assert!(bad(&|c| c.harness_clearance_fraction = -0.1));
+        assert!(bad(&|c| c.harness_seek_rate = 0.0));
+        assert!(bad(&|c| c.harness_seek_rate = 1.5));
+        assert!(bad(&|c| c.harness_seek_rate = f64::NAN));
+        assert!(bad(&|c| c.harness_lift_fraction = -0.01));
+        assert!(bad(&|c| c.harness_lift_fraction = 1.0));
+        assert!(bad(&|c| c.harness_lift_s = 0.0));
+        assert!(bad(&|c| c.harness_lift_s = f64::NAN));
+        assert!(bad(&|c| c.harness_settle_s = -0.1));
+        assert!(bad(&|c| c.harness_reward_floor = 1.0));
+        assert!(bad(&|c| c.harness_reward_floor = -0.1));
+        let mut ok = harness_criterion();
+        ok.harness_lift_fraction = 0.0;
+        ok.harness_settle_s = 0.0;
+        ok.harness_reward_floor = 0.0;
+        assert!(ok.validate().is_ok());
+        let parsed: AssistMode = serde_json::from_str("\"lowering_harness\"").unwrap();
+        assert_eq!(parsed, AssistMode::LoweringHarness);
+        assert_eq!(AssistMode::LoweringHarness.name(), "lowering_harness");
+        assert_eq!(
+            BalanceRewardPolicy::from_mode("lowering_harness"),
+            Some(BalanceRewardPolicy::LoweringHarness)
+        );
+        assert_eq!(
+            BalanceRewardPolicy::LoweringHarness.policy_id(),
+            "reward.balance-lowering-harness.v1"
+        );
+    }
+
+    const HARNESS_DT: f64 = 0.05;
+
+    /// A run at a persisted target, at the start of an attempt (hooked, lift pending).
+    fn harness_run_at(c: &BalanceFeetCriterion, sized: &HarnessSizing, target: f64) -> HarnessRun {
+        let mut run = HarnessRun::new(HarnessState {
+            load_target: target,
+            h_stand_m: 0.1,
+            anchor_up_m: 0.0,
+            body_key: 0,
+        });
+        run.begin_attempt(sized, c);
+        run
+    }
+
+    /// Step with the feet off the floor until the lift and the wait are over (lowering starts).
+    fn harness_to_down(run: &mut HarnessRun, sized: &HarnessSizing, c: &BalanceFeetCriterion) {
+        for _ in 0..200 {
+            if run.seek == HarnessSeek::Down {
+                return;
+            }
+            run.step(sized, c, HARNESS_DT, 0.1, 0.0, 0.0);
+        }
+        panic!("lowering never started");
+    }
+
+    #[test]
+    fn harness_lifts_once_after_the_hook_then_waits_then_only_lowers() {
+        let c = harness_criterion();
+        let sized = harness_sizing_of(&c, 0.1);
+        let mut run = harness_run_at(&c, &sized, 0.0);
+        let hook = sized.hook_anchor_up_m();
+        let lift_m = c.harness_lift_fraction * 0.1;
+        assert_eq!(run.state.anchor_up_m, hook, "a reset hooks at full weight");
+        assert_eq!(run.spring(&sized).anchor_up_m, hook);
+        // The lift: 20 bursts of 0.05 s = harness_lift_s, smooth, no overshoot.
+        let mut prev = hook;
+        let mut first_inc = None;
+        let mut last = hook;
+        for _ in 0..20 {
+            let s = run.step(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0);
+            assert!(s.anchor_up_m >= prev - 1e-12, "rises only");
+            assert!(s.anchor_up_m <= hook + lift_m + 1e-12, "no overshoot");
+            first_inc.get_or_insert(s.anchor_up_m - hook);
+            prev = s.anchor_up_m;
+            last = s.anchor_up_m;
+        }
+        assert!(
+            first_inc.unwrap() < lift_m * 0.01,
+            "smooth start: {first_inc:?}"
+        );
+        assert!((last - (hook + lift_m)).abs() < 1e-12, "{last}");
+        // Wait: harness_settle_s with no move.
+        for _ in 0..9 {
+            let s = run.step(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0);
+            assert!(!s.anchor_moved, "still waiting");
+        }
+        // Then lower-only, never faster than the seek rate, never a raise, limp earns nothing.
+        let max_step = c.harness_seek_rate * 0.1 * HARNESS_DT;
+        let mut prev = last;
+        let mut moved = 0;
+        for _ in 0..200 {
+            let s = run.step(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0);
+            assert!(s.anchor_up_m <= prev + 1e-12, "lower-only");
+            assert!(prev - s.anchor_up_m <= max_step + 1e-12);
+            assert!(!s.step_earned);
+            moved += usize::from(s.anchor_moved);
+            prev = s.anchor_up_m;
+        }
+        assert!(moved > 150, "{moved}");
+        // A new attempt hooks again and lifts again.
+        run.begin_attempt(&sized, &c);
+        assert_eq!(run.state.anchor_up_m, hook);
+        let s = run.step(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0);
+        assert!(s.anchor_up_m > hook);
+    }
+
+    #[test]
+    fn harness_pays_nothing_below_the_reward_floor_and_the_target_starts_at_it() {
+        let c = harness_criterion();
+        let sized = harness_sizing_of(&c, 0.1);
+        let mut run = harness_run_at(&c, &sized, 0.0);
+        assert_eq!(run.state.load_target, 0.2, "starts at the floor");
+        assert!((run.level() - 0.8).abs() < 1e-12);
+        harness_to_down(&mut run, &sized, &c);
+        // Lowering to the first target: loads below it, even inside the tolerance, earn nothing
+        // and never freeze the anchor.
+        for load in [0.0, 0.1, 0.14] {
+            for _ in 0..100 {
+                let s = run.step(&sized, &c, HARNESS_DT, 0.1, 0.0, TEST_WEIGHT_N * load);
+                assert!(!s.step_earned, "load {load}");
+                assert_eq!(run.seek, HarnessSeek::Down);
+            }
+        }
+        assert_eq!(run.state.load_target, 0.2);
+        // A persisted target above the floor wins.
+        let run = harness_run_at(&c, &sized, 0.45);
+        assert_eq!(run.state.load_target, 0.45);
+    }
+
+    #[test]
+    fn harness_a_hold_at_the_frozen_anchor_earns_a_step_and_lowering_resumes() {
+        let c = harness_criterion(); // hold 0.5 s, tol 0.05, floor 0.2, step 0.05
+        let sized = harness_sizing_of(&c, 0.1);
+        let mut run = harness_run_at(&c, &sized, 0.0);
+        harness_to_down(&mut run, &sized, &c);
+        // The load stays at the target for harness_freeze_s: the anchor freezes there.
+        let mut s = run.step(&sized, &c, HARNESS_DT, 0.1, 0.0, TEST_WEIGHT_N * 0.2);
+        // The window average (the zero-load burst that starts lowering is still in it) reaches
+        // target - tol after four bursts; the hold window starts at the freeze.
+        for i in 0..3 {
+            assert_eq!(run.seek, HarnessSeek::Down, "burst {i}");
+            s = run.step(&sized, &c, HARNESS_DT, 0.1, 0.0, TEST_WEIGHT_N * 0.2);
+        }
+        assert_eq!(run.seek, HarnessSeek::Frozen);
+        assert!(!s.step_earned);
+        let frozen_anchor = s.anchor_up_m;
+        // The average inside target - tol is not a hold: nothing is earned.
+        for _ in 0..40 {
+            let s = run.step(&sized, &c, HARNESS_DT, 0.1, 0.0, TEST_WEIGHT_N * 0.14);
+            assert!(!s.step_earned && !s.anchor_moved);
+        }
+        // The average over hold_s reaches target - tol (0.15) once half the window reads 0.16
+        // (the other half 0.14), with the torso up and tilt ok: a step, earned before the
+        // window is all 0.16, and never earlier.
+        let mut earned_at = None;
+        for i in 0..10 {
+            let s = run.step(&sized, &c, HARNESS_DT, 0.1, 1.0, TEST_WEIGHT_N * 0.16);
+            if earned_at.is_none() {
+                assert!(!s.anchor_moved, "the anchor stays frozen during the hold");
+                assert_eq!(s.anchor_up_m, frozen_anchor);
+            }
+            if s.step_earned && earned_at.is_none() {
+                earned_at = Some(i);
+            }
+        }
+        assert!(
+            matches!(earned_at, Some(i) if (3..=5).contains(&i)),
+            "{earned_at:?}"
+        );
+        assert!((run.state.load_target - 0.25).abs() < 1e-12);
+        assert!((run.level() - 0.75).abs() < 1e-12);
+        // Lowering resumes toward the next target, lower-only.
+        let s = run.step(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0);
+        assert!(s.anchor_moved && s.anchor_up_m < frozen_anchor);
+        // No "target + tol" push: a load above the target is just a hold, not extra.
+        let mut again = harness_run_at(&c, &sized, 0.0);
+        harness_to_down(&mut again, &sized, &c);
+        let mut earned = 0;
+        for _ in 0..16 {
+            earned += usize::from(
+                again
+                    .step(&sized, &c, HARNESS_DT, 0.1, 0.0, TEST_WEIGHT_N * 0.2)
+                    .step_earned,
+            );
+        }
+        assert_eq!(earned, 1, "load exactly at the target holds");
+    }
+
+    #[test]
+    fn harness_a_short_load_spike_does_not_freeze_the_anchor() {
+        let c = harness_criterion(); // freeze 0.25 s = 5 bursts
+        let sized = harness_sizing_of(&c, 0.1);
+        let mut run = harness_run_at(&c, &sized, 0.0);
+        harness_to_down(&mut run, &sized, &c);
+        let start = run.state.anchor_up_m;
+        // One burst at the target, then back to zero load, repeatedly: never frozen.
+        for _ in 0..10 {
+            run.step(&sized, &c, HARNESS_DT, 0.1, 0.0, TEST_WEIGHT_N * 0.21);
+            for _ in 0..3 {
+                let s = run.step(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0);
+                assert!(!s.step_earned);
+            }
+            assert_eq!(run.seek, HarnessSeek::Down);
+        }
+        assert!(run.state.anchor_up_m < start, "it kept lowering");
+    }
+
+    #[test]
+    fn harness_a_sustained_load_freezes_the_anchor_after_freeze_s() {
+        let c = harness_criterion();
+        let sized = harness_sizing_of(&c, 0.1);
+        let mut run = harness_run_at(&c, &sized, 0.0);
+        harness_to_down(&mut run, &sized, &c);
+        // The average over the last freeze_s (the one zero-load burst at the start of lowering
+        // still sits in the window) reaches target - tol within five bursts, not before.
+        for i in 0..5 {
+            if i < 2 {
+                assert_eq!(run.seek, HarnessSeek::Down, "burst {i}");
+            }
+            run.step(&sized, &c, HARNESS_DT, 0.1, 0.0, TEST_WEIGHT_N * 0.21);
+        }
+        assert_eq!(run.seek, HarnessSeek::Frozen);
+        let mut bad = c.clone();
+        bad.harness_freeze_s = 0.0;
+        assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn harness_anchor_pauses_while_the_torso_sags_and_never_raises_on_sag() {
+        let c = harness_criterion();
+        let sized = harness_sizing_of(&c, 0.1);
+        let mut run = harness_run_at(&c, &sized, 0.4);
+        harness_to_down(&mut run, &sized, &c);
+        let before = run.state.anchor_up_m;
+        for _ in 0..20 {
+            let s = run.step(&sized, &c, HARNESS_DT, 0.09, 0.0, 0.0);
+            assert!(s.drop_frac > 0.0 && !s.anchor_moved);
+        }
+        assert_eq!(run.state.anchor_up_m, before);
+        let s = run.step(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0);
+        assert!(
+            s.anchor_moved && s.anchor_up_m < before,
+            "lowers again once the torso is up"
+        );
+    }
+
+    #[test]
+    fn harness_damper_is_sized_against_the_reported_effective_mass() {
+        let c = harness_criterion();
+        let sized = harness_sizing_of(&c, 0.1);
+        let before = sized.d_up;
+        assert_eq!(sized.effective_mass_kg, None);
+        let resized = sized.with_effective_mass(sized.mass_kg / 4.0);
+        assert!(
+            (resized.d_up - before / 2.0).abs() < 1e-9,
+            "{} vs {}",
+            resized.d_up,
+            before
+        );
+        assert_eq!(resized.k_up, sized.k_up);
+        // Bounded by the whole-body mass, and a bad reading changes nothing.
+        let capped = sized.with_effective_mass(sized.mass_kg * 10.0);
+        assert!((capped.d_up - before).abs() < 1e-9);
+        assert_eq!(sized.with_effective_mass(f64::NAN), sized);
+        assert_eq!(sized.with_effective_mass(0.0), sized);
+    }
+
+    #[test]
+    fn harness_sag_restarts_the_hold_and_never_raises_the_anchor() {
+        let c = harness_criterion();
+        let sized = harness_sizing_of(&c, 0.1);
+        let mut run = harness_run_at(&c, &sized, 0.2);
+        harness_to_down(&mut run, &sized, &c);
+        // 9 bursts held (the first one freezes the anchor), then one sagging burst (drop 0.01 of
+        // 0.1 = 10% > 5%), repeatedly.
+        for _ in 0..5 {
+            for _ in 0..9 {
+                assert!(
+                    !run.step(&sized, &c, HARNESS_DT, 0.1, 1.0, TEST_WEIGHT_N * 0.7)
+                        .step_earned
+                );
+            }
+            let sag = run.step(&sized, &c, HARNESS_DT, 0.09, 1.0, TEST_WEIGHT_N * 0.7);
+            assert!(!sag.step_earned);
+            assert!((sag.drop_frac - 0.5).abs() < 1e-9, "{}", sag.drop_frac);
+        }
+        assert_eq!(run.state.load_target, 0.2, "no step, and no raise either");
+        // A height inside the tolerance is not a sag.
+        let ok = run.step(&sized, &c, HARNESS_DT, 0.096, 1.0, TEST_WEIGHT_N * 0.7);
+        assert_eq!(ok.drop_frac, 0.0);
+    }
+
+    #[test]
+    fn harness_sends_no_anti_tilt_torque_and_a_horizontal_hold() {
+        let c = harness_criterion();
+        let inputs = sizing_inputs(&generic_body_info(), "torso", 0.14).expect("sizing");
+        let g = gains_for(&inputs, &c);
+        assert_eq!((g.k_rot, g.d_rot, g.gravity_comp), (0.0, 0.0, 0.0));
+        let mut ladder = c.clone();
+        ladder.support_mode = AssistMode::Ladder;
+        assert!(
+            gains_for(&inputs, &ladder).k_rot > 0.0,
+            "other modes keep the torque"
+        );
+        let sized = harness_sizing_of(&c, 0.1);
+        let k = HARNESS_HORIZ_STIFFNESS_FACTOR * HARNESS_HORIZ_FORCE_FRACTION * TEST_WEIGHT_N
+            / HARNESS_HORIZ_MAX_OFFSET_M;
+        assert!((sized.k_horiz - k).abs() < 1e-9);
+        // A lateral force of 0.1 x weight moves the point at most 1 cm.
+        assert!(HARNESS_HORIZ_FORCE_FRACTION * TEST_WEIGHT_N / sized.k_horiz <= 0.01 + 1e-12);
+        assert!((sized.d_horiz - 2.0 * (sized.k_horiz * 1.0).sqrt()).abs() < 1e-9);
+        let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
+        mock.foot_force_script = Some(Box::new(|_, _| 0.0));
+        let _ = train_with_harness(&c, &mut mock, None, &[1]);
+        let open = &mock.harness_sets[0];
+        assert_eq!(open["k_rot"].as_f64(), Some(0.0), "{open}");
+        assert_eq!(open["d_rot"].as_f64(), Some(0.0), "{open}");
+        assert!(
+            (open["k_horiz"].as_f64().unwrap() - k).abs() < 1e-9,
+            "{open}"
+        );
+        assert!((open["d_horiz"].as_f64().unwrap() - sized.d_horiz).abs() < 1e-9);
+        assert!(mock
+            .harness_updates
+            .iter()
+            .all(|u| u.get("k_rot").is_none() && u.get("k_horiz").is_none()));
+    }
+
+    #[test]
+    fn harness_hangs_from_the_harness_body_and_measures_the_torso() {
+        let mut c = harness_criterion();
+        assert_eq!(c.harness_body_name(), "torso", "empty means the torso");
+        c.harness_body = "base".to_string();
+        assert_eq!(c.harness_body_name(), "base");
+        let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
+        mock.foot_force_script = Some(Box::new(|_, _| 0.0));
+        mock.hook_body = Some("base".to_string());
+        mock.foot_force_script = Some(Box::new(|_, _| 0.0));
+        mock.hook_body = Some("base".to_string());
+        let _ = train_with_harness(&c, &mut mock, None, &[1]);
+        assert_eq!(mock.harness_sets[0]["body"], "base");
+        assert!(!mock.harness_updates.is_empty());
+        assert!(mock.harness_updates.iter().all(|u| u["body"] == "base"));
+        // The request reads the harness body too; sag and tilt stay on the torso.
+        let request = measure_request(&c, &generic_body_info());
+        assert!(request.bodies.iter().any(|b| b == "base"));
+        assert!(request.bodies.iter().any(|b| b == "torso"));
+        // It must exist in the model.
+        let mut bad = c.clone();
+        bad.harness_body = "no_such_body".to_string();
+        assert!(check_model(&generic_body_info(), &bad).is_err());
+        assert!(check_model(&generic_body_info(), &c).is_ok());
+        // Anchor height and sizing use the harness body's own standing height.
+        let inputs = sizing_inputs(&generic_body_info(), "torso", 0.14).expect("sizing");
+        let on = size_harness_on(&inputs, 0.1, 0.2, 0.19, &c).expect("sizing");
+        assert!((on.sag_len_m - c.harness_sag_fraction * 0.2).abs() < 1e-12);
+        assert!((on.hook_anchor_up_m() - (0.19 + on.weight_n / on.k_up)).abs() < 1e-12);
+        assert_eq!(on.h_stand_m, 0.1, "sag stays on the torso's height");
+    }
+
+    #[test]
+    fn harness_state_is_keyed_to_the_harness_body() {
+        let c = harness_criterion();
+        let earned = HarnessState {
+            load_target: 0.6,
+            h_stand_m: 0.1,
+            anchor_up_m: 0.2,
+            body_key: 0,
+        };
+        // A state saved before the setting existed counts as hung from the torso.
+        let kept = earned.for_body(&c);
+        assert_eq!((kept.load_target, kept.h_stand_m), (0.6, 0.1));
+        assert_eq!(kept.body_key, harness_body_key("torso"));
+        assert_eq!(kept.for_body(&c), kept);
+        // Another body resets the target and the standing height.
+        let mut other = c.clone();
+        other.harness_body = "contact_a".to_string();
+        let reset = kept.for_body(&other);
+        assert_eq!((reset.load_target, reset.h_stand_m), (0.0, 0.0));
+        assert_eq!(reset.body_key, harness_body_key("contact_a"));
+        // An unkeyed state with another harness body is reset too.
+        assert_eq!(earned.for_body(&other).load_target, 0.0);
+        // Back to the first body: reset again (what was earned there is not restored).
+        assert_eq!(reset.for_body(&c).load_target, 0.0);
+    }
+
+    #[test]
+    fn harness_freeze_and_hold_use_the_average_not_every_sample() {
+        let c = harness_criterion(); // freeze 0.25 s (5 bursts), hold 0.5 s (10 bursts), tol 0.05
+        let sized = harness_sizing_of(&c, 0.1);
+        let mut run = harness_run_at(&c, &sized, 0.0);
+        harness_to_down(&mut run, &sized, &c);
+        // A bounce between 0.05 and 0.45 averages 0.25 (>= 0.2 - 0.05): the anchor freezes.
+        let mut i = 0;
+        while run.seek == HarnessSeek::Down && i < 40 {
+            let load = if i % 2 == 0 { 0.45 } else { 0.05 };
+            run.step(&sized, &c, HARNESS_DT, 0.1, 0.0, TEST_WEIGHT_N * load);
+            i += 1;
+        }
+        assert_eq!(run.seek, HarnessSeek::Frozen);
+        assert!(i <= 8, "{i}");
+        let frozen = run.state.anchor_up_m;
+        // The same bounce held for hold_s earns a step, the anchor still.
+        let mut earned = false;
+        for j in 0..14 {
+            let load = if j % 2 == 0 { 0.45 } else { 0.05 };
+            let s = run.step(&sized, &c, HARNESS_DT, 0.1, 0.0, TEST_WEIGHT_N * load);
+            if !earned {
+                assert_eq!(s.anchor_up_m, frozen);
+            }
+            earned |= s.step_earned;
+        }
+        assert!(earned);
+        // A sag or a tilt over the limit anywhere in the window restarts it.
+        let mut run = harness_run_at(&c, &sized, 0.0);
+        harness_to_down(&mut run, &sized, &c);
+        let mut steps = 0;
+        for j in 0..60 {
+            let (height, tilt) = match j % 12 {
+                5 => (0.09, 0.0), // sag
+                9 => (0.1, 90.0), // tilt past the limit
+                _ => (0.1, 0.0),
+            };
+            let s = run.step(&sized, &c, HARNESS_DT, height, tilt, TEST_WEIGHT_N * 0.3);
+            steps += usize::from(s.step_earned);
+        }
+        assert_eq!(
+            steps, 0,
+            "no clean 0.5 s window in 12-burst cycles with 2 bad bursts"
+        );
+    }
+
+    /// Anchors the mock was sent: rising to the lift's top, then only lowering.
+    fn assert_lift_then_lower_only(anchors: &[f64], top: f64, max_step: f64) {
+        assert!(!anchors.is_empty());
+        let peak = anchors
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+            .map(|(i, _)| i)
+            .unwrap();
+        assert!((anchors[peak] - top).abs() < 1e-9, "{anchors:?}");
+        assert!(
+            anchors[..=peak].windows(2).all(|w| w[1] >= w[0] - 1e-12),
+            "{anchors:?}"
+        );
+        assert!(
+            anchors[peak..]
+                .windows(2)
+                .all(|w| w[1] <= w[0] + 1e-12 && w[0] - w[1] <= max_step + 1e-12),
+            "{anchors:?}"
+        );
+    }
+
+    #[test]
+    fn harness_a_hold_earns_pleasure_and_moves_the_anchor_in_a_run() {
+        let c = harness_criterion();
+        let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
+        // The feet carry nothing for the first 2 s (hanging, then the lowering), then the legs
+        // carry 25% of the weight: the first target (the floor, 0.2) is reached and held.
+        mock.foot_force_script = Some(Box::new(|_, seconds| {
+            if seconds < 2.0 {
+                0.0
+            } else {
+                TEST_WEIGHT_N * 0.25
+            }
+        }));
+        let (report, delivered) = train_with_harness(&c, &mut mock, None, &[1]);
+        let next = report.harness_state_next.expect("harness state");
+        assert!(next.load_target >= 0.25 - 1e-12, "{next:?}");
+        assert!((next.h_stand_m - 0.1).abs() < 1e-12, "{next:?}");
+        assert!(
+            delivered
+                .iter()
+                .any(|s| s.channel == AffectChannel::Pleasure && s.magnitude == 1.0),
+            "{delivered:?}"
+        );
+        assert!(!delivered.iter().any(|s| s.channel == AffectChannel::Pain));
+        // The reset carries the hook (h_reset + m g / k_up = 0.11); the updates lift to 0.115
+        // once, then only lower.
+        let open = &mock.harness_sets[0];
+        assert!(
+            (open["anchor_up_m"].as_f64().unwrap() - 0.11).abs() < 1e-9,
+            "{open}"
+        );
+        let anchors: Vec<f64> = mock
+            .harness_updates
+            .iter()
+            .map(|u| u["anchor_up_m"].as_f64().unwrap())
+            .collect();
+        assert_lift_then_lower_only(&anchors, 0.115, c.harness_seek_rate * 0.1 * 0.05);
+        assert!(
+            mock.harness_updates
+                .iter()
+                .any(|u| (u["level"].as_f64().unwrap() - 0.75).abs() < 1e-9),
+            "an update carries the new level"
+        );
+        assert_eq!(report.support_level_next, Some(1.0 - next.load_target));
+        assert!(
+            report
+                .assist_timeline
+                .iter()
+                .filter_map(|p| p.harness)
+                .any(|h| h.harness_step_earned && h.harness_pleasure == 1.0),
+            "{:?}",
+            report.assist_timeline
+        );
+        // A hold never ends the attempt: it keeps practising to the cap.
+        assert!(
+            report
+                .attempts
+                .iter()
+                .all(|a| a.outcome != BalanceAttemptOutcome::Success),
+            "{:?}",
+            report
+                .attempts
+                .iter()
+                .map(|a| a.outcome)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn harness_a_limp_hanging_body_earns_no_step_in_a_run_at_a_raised_target() {
+        let c = harness_criterion();
+        let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
+        mock.foot_force_script = Some(Box::new(|_, _| 0.0));
+        let state = HarnessState {
+            load_target: 0.5,
+            h_stand_m: 0.1,
+            anchor_up_m: 0.0,
+            body_key: 0,
+        };
+        let (report, delivered) =
+            train_with_harness(&c, &mut mock, Some(SupportMode::ResumeHarness(state)), &[1]);
+        assert_eq!(report.harness_state_next.expect("state").load_target, 0.5);
+        assert!(
+            delivered.is_empty(),
+            "being held pays nothing: {delivered:?}"
+        );
+        let anchors: Vec<f64> = mock
+            .harness_updates
+            .iter()
+            .map(|u| u["anchor_up_m"].as_f64().unwrap())
+            .collect();
+        assert_lift_then_lower_only(&anchors, 0.115, c.harness_seek_rate * 0.1 * 0.05);
+    }
+
+    #[test]
+    fn harness_without_foot_forces_in_the_measure_reply_is_a_trainer_error() {
+        let c = harness_criterion();
+        // No foot_force_script: the contact sets carry no normal_force_n (an older pack).
+        let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
+        let mut events = CollectingEventSink::default();
+        let run_id = RunId("harness-test".to_string());
+        let seeds = [1u64];
+        let mut run = BalancePhaseRun {
+            phase: "train",
+            seeds: &seeds,
+            criterion: &c,
+            run_id: &run_id,
+            support_mode: None,
+            deliver_reward: None,
+            plasticity: None,
+            reward_policy: BalanceRewardPolicy::LoweringHarness,
+            reward_history: None,
+            data: None,
+            apply_event: None,
+            recovery: &TEST_RECOVERY,
+            burst: &RUNNING_CLOCK,
+            memory_counters: None,
+            reset_latch: None,
+        };
+        let error = run_balance_phase(
+            &mut run,
+            &mut mock,
+            &mut |_| Ok(()),
+            &mut events,
+            &CancelToken::new(),
+        )
+        .expect_err("the harness needs the foot forces");
+        assert!(error.to_string().contains("normal_force_n"), "{error}");
+    }
+
+    #[test]
+    fn harness_policy_pays_pain_at_sag_onset_and_again_only_when_the_drop_grows() {
+        let mut policy = BalanceHarnessReward::new();
+        let pains = |signals: Vec<RewardSignal>| -> Vec<f64> {
+            signals
+                .into_iter()
+                .filter(|s| s.channel == AffectChannel::Pain)
+                .map(|s| s.magnitude)
+                .collect()
+        };
+        assert!(policy
+            .on_sample(&harness_sample_with(0.0, false), None)
+            .is_empty());
+        let onset = pains(policy.on_sample(&harness_sample_with(0.3, false), None));
+        assert_eq!(onset, vec![0.3]);
+        assert!(pains(policy.on_sample(&harness_sample_with(0.35, false), None)).is_empty());
+        assert!(pains(policy.on_sample(&harness_sample_with(0.39, false), None)).is_empty());
+        let grown = pains(policy.on_sample(&harness_sample_with(0.45, false), None));
+        assert_eq!(grown, vec![0.45]);
+        // Capped at 1.
+        let deep = pains(policy.on_sample(&harness_sample_with(1.7, false), None));
+        assert_eq!(deep, vec![1.0]);
+        // Recovery, then a new sag pays at its onset again.
+        assert!(policy
+            .on_sample(&harness_sample_with(0.0, false), None)
+            .is_empty());
+        assert_eq!(
+            pains(policy.on_sample(&harness_sample_with(0.3, false), None)),
+            vec![0.3]
+        );
+    }
+
+    /// A `measure` reply with the torso (heading forward = +X, so lateral = +Y) and contact
+    /// bodies at the given world positions.
+    fn stance_reading(torso_pos: [f64; 3], feet: &[(&str, [f64; 3])]) -> Measurement {
+        let mut bodies = serde_json::Map::new();
+        bodies.insert(
+            "torso".to_string(),
+            serde_json::json!({
+                "tilt_rad": 0.0, "pos": torso_pos,
+                "heading": {"yaw_rad": 0.0, "forward": [1.0, 0.0, 0.0]},
+            }),
+        );
+        for (name, pos) in feet {
+            bodies.insert(
+                (*name).to_string(),
+                serde_json::json!({"tilt_rad": 0.0, "pos": pos}),
+            );
+        }
+        serde_json::from_value(serde_json::json!({
+            "sim_time_s": 0.0, "physics_steps": 0, "bodies": bodies,
+            "link": {"state": "linked", "epoch": 1},
+        }))
+        .expect("reading")
+    }
+
+    fn stance_names() -> Vec<String> {
+        ["foot_a", "foot_b", "foot_c", "foot_d"]
+            .iter()
+            .map(|n| n.to_string())
+            .collect()
+    }
+
+    /// Two feet each side of the torso, 0.2 m apart (0.2 m reset width).
+    fn reset_stance() -> Measurement {
+        stance_reading(
+            [0.0, 0.0, 1.0],
+            &[
+                ("foot_a", [0.3, 0.1, 0.0]),
+                ("foot_b", [-0.3, 0.1, 0.0]),
+                ("foot_c", [0.3, -0.1, 0.0]),
+                ("foot_d", [-0.3, -0.1, 0.0]),
+            ],
+        )
+    }
+
+    #[test]
+    fn stance_sides_split_by_the_sign_of_the_lateral_offset_at_the_reset_pose() {
+        let sides =
+            StanceSides::from_reset(&stance_names(), "torso", &reset_stance()).expect("sides");
+        assert_eq!(sides.side_a, vec!["foot_a", "foot_b"]);
+        assert_eq!(sides.side_b, vec!["foot_c", "foot_d"]);
+        let n = sides.n_width("torso", &reset_stance()).expect("n_width");
+        assert!((n - 1.0).abs() < 1e-9, "reset stance reads 1: {n}");
+        // The lateral axis follows the torso's heading: yaw the torso 90 degrees (forward = +Y,
+        // lateral = -X) and turn the feet with it; the stance width is unchanged.
+        let mut turned = serde_json::json!({
+            "sim_time_s": 0.0, "physics_steps": 0, "link": {"state": "linked", "epoch": 1},
+            "bodies": {
+                "torso": {"tilt_rad": 0.0, "pos": [0.0, 0.0, 1.0],
+                          "heading": {"forward": [0.0, 1.0, 0.0]}},
+                "foot_a": {"tilt_rad": 0.0, "pos": [-0.1, 0.3, 0.0]},
+                "foot_b": {"tilt_rad": 0.0, "pos": [-0.1, -0.3, 0.0]},
+                "foot_c": {"tilt_rad": 0.0, "pos": [0.1, 0.3, 0.0]},
+                "foot_d": {"tilt_rad": 0.0, "pos": [0.1, -0.3, 0.0]},
+            },
+        });
+        let turned: Measurement = serde_json::from_value(turned.take()).unwrap();
+        let n = sides.n_width("torso", &turned).expect("n_width");
+        assert!((n - 1.0).abs() < 1e-9, "a yawed body keeps its stance: {n}");
+    }
+
+    #[test]
+    fn stance_n_width_is_zero_in_line_and_negative_crossed() {
+        let sides = StanceSides::from_reset(&stance_names(), "torso", &reset_stance()).unwrap();
+        let at = |ya: f64, yc: f64| {
+            stance_reading(
+                [0.0, 0.0, 1.0],
+                &[
+                    ("foot_a", [0.3, ya, 0.0]),
+                    ("foot_b", [-0.3, ya, 0.0]),
+                    ("foot_c", [0.3, yc, 0.0]),
+                    ("foot_d", [-0.3, yc, 0.0]),
+                ],
+            )
+        };
+        let half = sides.n_width("torso", &at(0.05, -0.05)).unwrap();
+        assert!((half - 0.5).abs() < 1e-9, "{half}");
+        let inline = sides.n_width("torso", &at(0.0, 0.0)).unwrap();
+        assert!(inline.abs() < 1e-9, "{inline}");
+        let crossed = sides.n_width("torso", &at(-0.1, 0.1)).unwrap();
+        assert!((crossed + 1.0).abs() < 1e-9, "{crossed}");
+    }
+
+    #[test]
+    fn stance_is_unavailable_when_a_side_is_empty_or_a_position_is_missing() {
+        let one_side = stance_reading(
+            [0.0, 0.0, 1.0],
+            &[("foot_a", [0.3, 0.1, 0.0]), ("foot_b", [-0.3, 0.2, 0.0])],
+        );
+        let names = &stance_names()[..2];
+        assert!(StanceSides::from_reset(names, "torso", &one_side).is_err());
+        let mut no_pos = serde_json::json!({
+            "sim_time_s": 0.0, "physics_steps": 0, "link": {"state": "linked", "epoch": 1},
+            "bodies": {"torso": {"tilt_rad": 0.0, "heading": {"forward": [1.0, 0.0, 0.0]}},
+                       "foot_a": {"tilt_rad": 0.0}, "foot_b": {"tilt_rad": 0.0}},
+        });
+        let no_pos: Measurement = serde_json::from_value(no_pos.take()).unwrap();
+        assert!(StanceSides::from_reset(names, "torso", &no_pos).is_err());
+    }
+
+    fn stance_criterion() -> BalanceFeetCriterion {
+        let mut c = harness_criterion();
+        c.harness_stance_min_fraction = Some(0.5);
+        c.harness_relief_pleasure = 0.5;
+        c
+    }
+
+    #[test]
+    fn crossing_cross_frac_follows_the_documented_formula_and_is_off_by_default() {
+        let c = stance_criterion();
+        let sized = harness_sizing_of(&c, 0.1);
+        let mut run = harness_run_at(&c, &sized, 0.0);
+        let s = run.step_with_stance(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0, Some(1.0));
+        assert_eq!((s.n_width, s.cross_frac), (Some(1.0), 0.0));
+        let s = run.step_with_stance(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0, Some(0.5));
+        assert_eq!(s.cross_frac, 0.0, "at the limit is not crossed");
+        let s = run.step_with_stance(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0, Some(-0.25));
+        assert!(
+            (s.cross_frac - 0.75).abs() < 1e-12,
+            "(0.5+0.25)/1.0: {}",
+            s.cross_frac
+        );
+        let s = run.step_with_stance(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0, Some(-3.0));
+        assert_eq!(s.cross_frac, 1.0, "clamped");
+        // Off by default: the same crossed width pays and pauses nothing.
+        let off = harness_criterion();
+        let mut run = harness_run_at(&off, &sized, 0.0);
+        let s = run.step_with_stance(&sized, &off, HARNESS_DT, 0.1, 0.0, 0.0, Some(-1.0));
+        assert_eq!((s.n_width, s.cross_frac), (None, 0.0));
+    }
+
+    #[test]
+    fn crossing_pauses_lowering_and_restarts_the_hold_window() {
+        let c = stance_criterion();
+        let sized = harness_sizing_of(&c, 0.1);
+        let mut run = harness_run_at(&c, &sized, 0.0);
+        harness_to_down(&mut run, &sized, &c);
+        let before = run.state.anchor_up_m;
+        for _ in 0..10 {
+            let s = run.step_with_stance(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0, Some(-0.2));
+            assert!(
+                !s.anchor_moved && s.anchor_up_m == before,
+                "paused, never raised"
+            );
+        }
+        // Uncrossed, lowering resumes.
+        let s = run.step_with_stance(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0, Some(1.0));
+        assert!(s.anchor_moved && s.anchor_up_m < before);
+        // A crossed sample cannot count toward a step: freeze at load, hold with one crossed
+        // sample in the middle of the window earns nothing; without it the step comes.
+        let run_hold = |cross_at: Option<usize>| {
+            let mut run = harness_run_at(&c, &sized, 0.4);
+            harness_to_down(&mut run, &sized, &c);
+            let force = TEST_WEIGHT_N * 0.4;
+            let mut earned = false;
+            for i in 0..40 {
+                let n = if Some(i) == cross_at {
+                    Some(-0.5)
+                } else {
+                    Some(1.0)
+                };
+                earned |= run
+                    .step_with_stance(&sized, &c, HARNESS_DT, 0.1, 0.0, force, n)
+                    .step_earned;
+                if earned {
+                    return i;
+                }
+            }
+            usize::MAX
+        };
+        let clean = run_hold(None);
+        assert!(clean < 40, "a clean hold earns a step: {clean}");
+        let restarted = run_hold(Some(clean - 1));
+        assert!(
+            restarted > clean,
+            "a crossed sample restarts the window: {restarted} vs {clean}"
+        );
+    }
+
+    #[test]
+    fn crossing_policy_pays_pain_at_onset_and_again_only_when_it_grows_by_a_tenth() {
+        let mut policy = BalanceHarnessReward::new();
+        let cross = |frac: f64| {
+            let mut s = harness_sample_with(0.0, false);
+            s.harness.as_mut().unwrap().cross_frac = frac;
+            s
+        };
+        let pains = |signals: Vec<RewardSignal>| -> Vec<f64> {
+            signals
+                .into_iter()
+                .filter(|s| s.channel == AffectChannel::Pain)
+                .map(|s| s.magnitude)
+                .collect()
+        };
+        assert!(pains(policy.on_sample(&cross(0.0), None)).is_empty());
+        assert_eq!(pains(policy.on_sample(&cross(0.3), None)), vec![0.3]);
+        assert!(pains(policy.on_sample(&cross(0.35), None)).is_empty());
+        assert_eq!(pains(policy.on_sample(&cross(0.45), None)), vec![0.45]);
+        assert!(policy.on_sample(&cross(0.0), None).is_empty());
+        assert_eq!(
+            pains(policy.on_sample(&cross(0.2), None)),
+            vec![0.2],
+            "a new crossing pays at onset"
+        );
+    }
+
+    /// Drive a sag of `depth` (torso height m) for `bursts`, then stand again for `after` bursts;
+    /// returns the samples.
+    fn sag_then_recover(
+        c: &BalanceFeetCriterion,
+        depth_m: f64,
+        bursts: usize,
+        after: usize,
+        cross_after: bool,
+    ) -> Vec<HarnessSample> {
+        let sized = harness_sizing_of(c, 0.1);
+        let mut run = harness_run_at(c, &sized, 0.0);
+        harness_to_down(&mut run, &sized, c);
+        let mut out = Vec::new();
+        for _ in 0..bursts {
+            out.push(run.step_with_stance(&sized, c, HARNESS_DT, depth_m, 0.0, 0.0, Some(1.0)));
+        }
+        for _ in 0..after {
+            let n = if cross_after { Some(-1.0) } else { Some(1.0) };
+            out.push(run.step_with_stance(&sized, c, HARNESS_DT, 0.1, 0.0, 0.0, n));
+        }
+        out
+    }
+
+    #[test]
+    fn relief_is_paid_once_per_sag_after_freeze_s_standing_and_scales_with_the_depth() {
+        let c = stance_criterion();
+        // Drop 0.08/0.02 = 4 -> drop_frac 4 (capped at 1 for the relief).
+        let samples = sag_then_recover(&c, 0.02, 6, 30, false);
+        let reliefs: Vec<f64> = samples
+            .iter()
+            .map(|s| s.relief)
+            .filter(|r| *r > 0.0)
+            .collect();
+        assert_eq!(reliefs, vec![0.5], "once, 0.5 * min(1, max drop)");
+        // The anchor stayed still from the sag to the relief.
+        let first_sag = samples.iter().position(|s| s.drop_frac > 0.0).unwrap();
+        let paid = samples.iter().position(|s| s.relief > 0.0).unwrap();
+        assert!(
+            paid >= first_sag + 6 + 4,
+            "freeze_s of standing first: {paid}"
+        );
+        assert!(samples[first_sag..=paid]
+            .windows(2)
+            .all(|w| w[1].anchor_up_m == w[0].anchor_up_m));
+        // A shallow sag (drop_frac 0.5) pays 0.25.
+        let shallow = sag_then_recover(&c, 0.09, 4, 30, false);
+        let paid: Vec<f64> = shallow
+            .iter()
+            .map(|s| s.relief)
+            .filter(|r| *r > 0.0)
+            .collect();
+        assert_eq!(paid.len(), 1);
+        assert!((paid[0] - 0.25).abs() < 1e-9, "{paid:?}");
+        // Crossed after the sag: no relief while crossed.
+        let crossed = sag_then_recover(&c, 0.02, 6, 30, true);
+        assert!(crossed.iter().all(|s| s.relief == 0.0));
+        // Off by default: nothing is paid and the anchor is not held.
+        let off = harness_criterion();
+        let none = sag_then_recover(&off, 0.02, 6, 30, false);
+        assert!(none.iter().all(|s| s.relief == 0.0));
+        let moved_after = none.iter().skip(6).filter(|s| s.anchor_moved).count();
+        assert!(
+            moved_after > 20,
+            "lowering resumes at once without relief: {moved_after}"
+        );
+    }
+
+    #[test]
+    fn relief_is_net_negative_against_the_pain_of_the_same_sag() {
+        let c = stance_criterion();
+        for depth_m in [0.093, 0.09, 0.08, 0.05, 0.02, 0.0] {
+            let mut policy = BalanceHarnessReward::new();
+            let (mut pain, mut pleasure) = (0.0, 0.0);
+            for s in sag_then_recover(&c, depth_m, 8, 30, false) {
+                let mut sample = sample(1, 1, 0.0);
+                sample.harness = Some(s);
+                for signal in policy.on_sample(&sample, None) {
+                    match signal.channel {
+                        AffectChannel::Pain => pain += signal.magnitude,
+                        AffectChannel::Pleasure => pleasure += signal.magnitude,
+                        _ => {}
+                    }
+                }
+            }
+            assert!(pleasure > 0.0, "depth {depth_m}: relief paid");
+            assert!(
+                pleasure < pain,
+                "depth {depth_m}: relief {pleasure} vs pain {pain}"
+            );
+        }
+    }
+
+    /// Cross for `bursts` at width `n_cross`, then stand uncrossed for `after` bursts.
+    fn cross_then_uncross(
+        c: &BalanceFeetCriterion,
+        widths: &[f64],
+        after: usize,
+    ) -> Vec<HarnessSample> {
+        let sized = harness_sizing_of(c, 0.1);
+        let mut run = harness_run_at(c, &sized, 0.0);
+        harness_to_down(&mut run, &sized, c);
+        let mut out = Vec::new();
+        for w in widths {
+            out.push(run.step_with_stance(&sized, c, HARNESS_DT, 0.1, 0.0, 0.0, Some(*w)));
+        }
+        for _ in 0..after {
+            out.push(run.step_with_stance(&sized, c, HARNESS_DT, 0.1, 0.0, 0.0, Some(1.0)));
+        }
+        out
+    }
+
+    #[test]
+    fn a_zero_threshold_means_crossed_only_when_the_feet_swapped_sides() {
+        let mut c = harness_criterion();
+        c.harness_stance_min_fraction = Some(0.0);
+        let sized = harness_sizing_of(&c, 0.1);
+        let mut run = harness_run_at(&c, &sized, 0.0);
+        let s = run.step_with_stance(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0, Some(0.05));
+        assert_eq!(
+            (s.n_width, s.cross_frac),
+            (Some(0.05), 0.0),
+            "close but not swapped"
+        );
+        let s = run.step_with_stance(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0, Some(-0.25));
+        assert!((s.cross_frac - 0.5).abs() < 1e-12, "{}", s.cross_frac);
+    }
+
+    #[test]
+    fn uncross_relief_is_paid_once_per_episode_tagged_and_net_negative() {
+        let c = stance_criterion();
+        // Crossed for 6 bursts (n -0.25 -> cross_frac 0.75), then back to the stance.
+        let samples = cross_then_uncross(&c, &[-0.25; 6], 30);
+        let paid: Vec<&HarnessSample> = samples.iter().filter(|s| s.relief > 0.0).collect();
+        assert_eq!(paid.len(), 1, "once per episode");
+        assert_eq!(paid[0].relief_kind, Some(ReliefKind::Uncross));
+        let first_ok = samples.iter().position(|s| s.cross_frac == 0.0).unwrap();
+        let at = samples.iter().position(|s| s.relief > 0.0).unwrap();
+        assert!(
+            at >= first_ok + 4,
+            "freeze_s of uncrossed width first: {at} vs {first_ok}"
+        );
+        // Never paid while crossed; a sag relief is tagged as such.
+        assert!(samples[..first_ok].iter().all(|s| s.relief == 0.0));
+        let sag = sag_then_recover(&c, 0.02, 6, 30, false);
+        assert!(sag
+            .iter()
+            .filter(|s| s.relief > 0.0)
+            .all(|s| s.relief_kind == Some(ReliefKind::Sag)));
+        // Off with relief 0.
+        let off = cross_then_uncross(&harness_criterion(), &[-0.25; 6], 30);
+        assert!(off
+            .iter()
+            .all(|s| s.relief == 0.0 && s.relief_kind.is_none()));
+        // Net-negative against the episode's first cross Pain, whatever the depth.
+        for widths in [
+            vec![0.45, 0.4, 0.3, -0.5],
+            vec![0.49],
+            vec![-3.0; 3],
+            vec![0.2, 0.0, -0.25, 0.1],
+        ] {
+            let mut policy = BalanceHarnessReward::new();
+            let (mut first_pain, mut relief) = (None, 0.0);
+            for s in cross_then_uncross(&c, &widths, 30) {
+                let mut sample = sample(1, 1, 0.0);
+                sample.harness = Some(s);
+                for signal in policy.on_sample(&sample, None) {
+                    match signal.channel {
+                        AffectChannel::Pain => {
+                            first_pain.get_or_insert(signal.magnitude);
+                        }
+                        AffectChannel::Pleasure => relief += signal.magnitude,
+                        _ => {}
+                    }
+                }
+            }
+            let first = first_pain.expect("a crossing pays Pain");
+            assert!(
+                relief > 0.0 && relief < first,
+                "{widths:?}: relief {relief} vs first Pain {first}"
+            );
+        }
+    }
+
+    #[test]
+    fn relief_pays_pleasure_in_the_policy() {
+        let mut policy = BalanceHarnessReward::new();
+        let mut s = harness_sample_with(0.0, false);
+        s.harness.as_mut().unwrap().relief = 0.3;
+        let signals = policy.on_sample(&s, None);
+        assert_eq!(signals.len(), 1);
+        assert_eq!(
+            (signals[0].channel, signals[0].magnitude),
+            (AffectChannel::Pleasure, 0.3)
+        );
+    }
+
+    #[test]
+    fn stance_defaults_are_off_and_the_settings_are_validated() {
+        let c = BalanceFeetCriterion::new("torso", contact_names(2), "top", 15.0, 1.0, 3.0);
+        assert_eq!(
+            (c.harness_stance_min_fraction, c.harness_relief_pleasure),
+            (None, 0.0)
+        );
+        assert!(c.validate_harness().is_ok());
+        let mut zero = c.clone();
+        zero.harness_stance_min_fraction = Some(0.0);
+        assert!(
+            zero.validate_harness().is_ok(),
+            "0.0 is a threshold, not off"
+        );
+        for (min, relief) in [
+            (Some(1.0), 0.0),
+            (Some(-0.1), 0.0),
+            (None, 1.0),
+            (None, -0.5),
+        ] {
+            let mut bad = c.clone();
+            bad.harness_stance_min_fraction = min;
+            bad.harness_relief_pleasure = relief;
+            assert!(bad.validate_harness().is_err(), "{min:?} {relief}");
+        }
+        // A run without the new settings behaves as before: same sample for the same inputs.
+        let sized = harness_sizing_of(&c, 0.1);
+        let mut a = harness_run_at(&c, &sized, 0.0);
+        let mut b = harness_run_at(&c, &sized, 0.0);
+        for i in 0..80 {
+            let h = if i % 17 < 3 { 0.08 } else { 0.1 };
+            let plain = a.step(&sized, &c, HARNESS_DT, h, 0.0, 0.0);
+            let with_none = b.step_with_stance(&sized, &c, HARNESS_DT, h, 0.0, 0.0, Some(-5.0));
+            assert_eq!(plain, with_none);
+        }
+    }
+
+    #[test]
+    fn harness_run_data_has_the_stance_columns_the_burst_counter_and_one_unavailable_event() {
+        // The mock reports no body positions, so the stance width is unavailable: said once in
+        // the event log for the phase, no Pain.
+        let c = stance_criterion();
+        let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
+        mock.foot_force_script = Some(Box::new(|_, _| 0.0));
+        let mut tape = RecordingRunDataSink::default();
+        let mut delivered: Vec<RewardSignal> = Vec::new();
+        let mut sink = |signals: &[RewardSignal]| -> Result<(), TrainerError> {
+            delivered.extend_from_slice(signals);
+            Ok(())
+        };
+        let mut events = CollectingEventSink::default();
+        let run_id = RunId("harness-test".to_string());
+        let mut run = BalancePhaseRun {
+            phase: "train",
+            seeds: &[1, 2],
+            criterion: &c,
+            run_id: &run_id,
+            support_mode: None,
+            deliver_reward: Some(&mut sink),
+            plasticity: None,
+            reward_policy: BalanceRewardPolicy::LoweringHarness,
+            reward_history: None,
+            data: Some(&mut tape),
+            apply_event: None,
+            recovery: &TEST_RECOVERY,
+            burst: &RUNNING_CLOCK,
+            memory_counters: None,
+            reset_latch: None,
+        };
+        run_balance_phase(
+            &mut run,
+            &mut mock,
+            &mut |_| Ok(()),
+            &mut events,
+            &CancelToken::new(),
+        )
+        .expect("phase");
+        drop(run);
+        assert!(
+            !delivered.iter().any(|s| s.channel == AffectChannel::Pain),
+            "{delivered:?}"
+        );
+        let unavailable = tape
+            .events
+            .iter()
+            .filter(|e| e.kind == "harness_stance_unavailable")
+            .count();
+        assert_eq!(unavailable, 1, "once per phase, not per attempt");
+        for column in [
+            "harness_n_width",
+            "harness_cross_frac",
+            "harness_relief",
+            "harness_horiz_offset_m",
+            "harness_horiz_force_n",
+            "feagi_burst",
+        ] {
+            assert!(tape.column_index("steps", column).is_some(), "{column}");
+        }
+        let burst = tape.column_index("steps", "feagi_burst").unwrap();
+        let bursts: Vec<&RunDataValue> = tape.rows_of("steps").iter().map(|r| &r[burst]).collect();
+        assert!(!bursts.is_empty() && bursts.iter().all(|v| matches!(v, RunDataValue::Int(_))));
+        for kind in ["attempt_start", "attempt_end", "harness_stance_unavailable"] {
+            assert!(
+                tape.events
+                    .iter()
+                    .filter(|e| e.kind == kind)
+                    .all(|e| e.at.feagi_burst.is_some()),
+                "{kind} carries the burst counter read before it"
+            );
+        }
+    }
+
+    #[test]
+    fn harness_policy_pays_pleasure_per_step_pain_on_death_and_nothing_for_being_held() {
+        let mut policy = BalanceHarnessReward::new();
+        let held = policy.on_sample(&harness_sample_with(0.0, false), None);
+        assert!(held.is_empty());
+        let step = policy.on_sample(&harness_sample_with(0.0, true), None);
+        assert_eq!(step.len(), 1);
+        assert_eq!(step[0].channel, AffectChannel::Pleasure);
+        assert_eq!(step[0].magnitude, 1.0);
+        let death = policy.on_sample(&harness_sample_with(0.0, false), Some(&Death));
+        assert_eq!(death.len(), 1);
+        assert_eq!(death[0].channel, AffectChannel::Pain);
+        assert_eq!(death[0].magnitude, 1.0);
+        let mut settling = harness_sample_with(0.9, true);
+        settling.settling = true;
+        assert!(policy.on_sample(&settling, Some(&Death)).is_empty());
+    }
+
+    #[test]
+    fn harness_test_phase_is_forced_to_support_zero_with_the_harness_off() {
+        let c = harness_criterion();
+        let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
+        mock.foot_force_script = Some(Box::new(|_, _| TEST_WEIGHT_N * 0.7));
+        let report = run_phase_with_mode(&c, &mut mock, "test", &[1, 2], SupportMode::Fixed(0.0))
+            .expect("test phase");
+        assert!(mock.harness_sets.is_empty() && mock.harness_updates.is_empty());
+        assert_eq!(mock.count("set_body_harness"), 0);
+        // Every attempt's own spring (the quiet holds between them are held at the reset pose).
+        assert_eq!(mock.attempt_springs().len(), 2);
+        for (gains, level, _) in mock.attempt_springs() {
+            assert_eq!((gains.k_rot, gains.gravity_comp, *level), (0.0, 0.0, 0.0));
+        }
+        assert!(report.harness_state_next.is_none());
+        assert_eq!(report.attempts.len(), 2);
+        // Even a saved state does not turn it on.
+        let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
+        let report = run_phase_with_mode(
+            &c,
+            &mut mock,
+            "test",
+            &[1],
+            SupportMode::ResumeHarness(HarnessState {
+                load_target: 0.4,
+                h_stand_m: 0.1,
+                anchor_up_m: 0.0,
+                body_key: 0,
+            }),
+        );
+        assert!(report.is_err(), "a brain-only phase takes only support 0");
+    }
+
+    #[test]
+    fn harness_state_survives_a_save_and_resume() {
+        let c = harness_criterion();
+        let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
+        mock.foot_force_script = Some(Box::new(|_, _| TEST_WEIGHT_N * 0.7));
+        let (report, _) = train_with_harness(&c, &mut mock, None, &[1]);
+        let saved = report.harness_state_next.expect("state");
+        let stored = serde_json::to_string(&saved).expect("save");
+        let reloaded: HarnessState = serde_json::from_str(&stored).expect("reload");
+        assert_eq!(reloaded, saved);
+        // The resumed run opens hooked, built from the saved standing height (not the one it
+        // measures now), and keeps the saved target.
+        assert!(
+            reloaded.anchor_up_m > 0.0,
+            "the seeked anchor is saved: {reloaded:?}"
+        );
+        let kept = HarnessState {
+            h_stand_m: 0.2,
+            anchor_up_m: 0.0,
+            ..reloaded
+        };
+        let mut again = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
+        again.foot_force_script = Some(Box::new(|_, _| TEST_WEIGHT_N * 0.7));
+        let (resumed, _) =
+            train_with_harness(&c, &mut again, Some(SupportMode::ResumeHarness(kept)), &[2]);
+        let sized = harness_sizing_of(&c, 0.2);
+        let open = &again.harness_sets[0];
+        assert!(
+            (open["anchor_up_m"].as_f64().unwrap() - sized.hook_anchor_up_m()).abs() < 1e-9,
+            "{open}"
+        );
+        assert!(resumed.harness_state_next.expect("state").load_target >= kept.load_target);
+        assert_eq!(resumed.harness_state_next.unwrap().h_stand_m, 0.2);
+        // The within-run resume export carries it too.
+        let carried = BalanceResumeState {
+            harness: Some(saved),
+            ..BalanceResumeState::default()
+        };
+        let round: BalanceResumeState =
+            serde_json::from_value(serde_json::to_value(&carried).unwrap()).unwrap();
+        assert_eq!(round.harness, Some(saved));
+    }
+
+    #[test]
+    fn harness_timeline_marks_come_from_delivered_rewards_and_survive_serde() {
+        let sample = |load: f64, drop_frac: f64, step: bool| HarnessSample {
+            load,
+            load_target: 0.1,
+            anchor_up_m: 0.1,
+            anchor_moved: false,
+            step_earned: step,
+            drop_frac,
+            ..HarnessSample::default()
+        };
+        let reward = |channel, magnitude| RewardSignal { channel, magnitude };
+        let mut t = HarnessTimeline::default();
+        t.fold(0.5, &sample(0.1, 0.0, false), 0.9);
+        t.fold(0.5, &sample(0.1, 0.4, false), 0.9);
+        t.note_rewards(&[reward(AffectChannel::Pain, 0.4)]);
+        t.fold(0.5, &sample(0.2, 0.0, true), 0.85);
+        t.note_rewards(&[reward(AffectChannel::Pleasure, 1.0)]);
+        let points = t.points();
+        assert_eq!(points.len(), 2, "{points:?}");
+        let first = points[0].harness.unwrap();
+        assert_eq!(first.harness_pain, 0.4);
+        assert_eq!(first.harness_drop_frac, 0.4);
+        assert!(!first.harness_step_earned);
+        let second = points[1].harness.unwrap();
+        assert!(second.harness_step_earned);
+        assert_eq!(second.harness_pleasure, 1.0);
+        assert_eq!(second.harness_pain, 0.0);
+        // Points keep their fields flat on the wire; an adaptive point has none of them.
+        let wire = serde_json::to_value(points[1]).unwrap();
+        assert_eq!(wire["harness_pleasure"], 1.0);
+        assert_eq!(wire["harness_load_target"], 0.1);
+        let back: AssistPoint = serde_json::from_value(wire).unwrap();
+        assert_eq!(back, points[1]);
+        let adaptive = AssistPoint {
+            t_s: 1.0,
+            a: 0.5,
+            a_slow: 0.5,
+            cone_deg: 2.0,
+            harness: None,
+        };
+        let wire = serde_json::to_value(adaptive).unwrap();
+        assert!(wire.get("harness_load").is_none());
+        let back: AssistPoint = serde_json::from_value(wire).unwrap();
+        assert_eq!(back.harness, None);
+        // The resume export carries the timeline.
+        let carried = BalanceResumeState {
+            harness_timeline: Some(t.clone()),
+            ..BalanceResumeState::default()
+        };
+        let round: BalanceResumeState =
+            serde_json::from_value(serde_json::to_value(&carried).unwrap()).unwrap();
+        assert_eq!(round.harness_timeline.unwrap().points(), points);
+    }
+
+    #[test]
+    fn harness_commands_carry_the_contract_keys() {
+        let c = harness_criterion();
+        let inputs = sizing_inputs(&generic_body_info(), "torso", 0.14).unwrap();
+        let gains = gains_for(&inputs, &c);
+        assert_eq!(gains.gravity_comp, 0.0, "the harness sends gravity_comp 0");
+        let sized = harness_sizing_of(&c, 0.1);
+        let set = set_body_spring_harness_request("torso", &gains, 1.0, 0.0, &sized.spring());
+        let keys: std::collections::BTreeSet<&str> = set
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        for key in [
+            "action",
+            "body",
+            "k_rot",
+            "d_rot",
+            "gravity_comp",
+            "level",
+            "deadband_rad",
+            "ref",
+            "k_up",
+            "d_up",
+            "anchor_up_m",
+            "up_tension_only",
+        ] {
+            assert!(keys.contains(key), "missing {key}: {set}");
+        }
+        assert_eq!(set["action"], "set_body_spring");
+        assert_eq!(set["up_tension_only"], true);
+        assert_eq!(set["gravity_comp"], 0.0);
+        let update = update_body_spring_harness_request(
+            "torso",
+            0.9,
+            &HarnessUpdate {
+                anchor_up_m: Some(0.11),
+                k_up: Some(500.0),
+                d_up: Some(20.0),
+                up_tension_only: Some(true),
+                k_rot: Some(3.0),
+                d_rot: Some(0.2),
+            },
+        );
+        let keys: std::collections::BTreeSet<&str> = update
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let want: std::collections::BTreeSet<&str> = [
+            "action",
+            "body",
+            "level",
+            "anchor_up_m",
+            "k_up",
+            "d_up",
+            "up_tension_only",
+            "k_rot",
+            "d_rot",
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(keys, want);
+        assert_eq!(update["action"], "update_body_spring");
+        // Absent fields are absent: an old-style update is unchanged.
+        assert_eq!(
+            update_body_spring_harness_request("torso", 0.4, &HarnessUpdate::default()),
+            update_body_spring_request("torso", 0.4, None, None, None)
+        );
+        // The measure reply key is read as `support_up_force_n`.
+        let reply: SpringMeasure = serde_json::from_value(serde_json::json!({
+            "wrench_norm_torque": 0.0, "wrench_norm_force": 0.0, "support_up_force_n": 4.5
+        }))
+        .unwrap();
+        assert_eq!(reply.support_up_force_n, Some(4.5));
+        // An environment reset carries the vertical spring inside `support`.
+        let arm = EnvSupportArm {
+            body: "torso".to_string(),
+            gains,
+            level: 1.0,
+            deadband_rad: 0.0,
+            harness: Some(sized.spring()),
+        };
+        let reset = reset_environment_episode_request(Some(3), Some(30.0), Some(&arm));
+        let support = &reset["support"];
+        for key in ["k_up", "d_up", "anchor_up_m", "up_tension_only"] {
+            assert!(support.get(key).is_some(), "missing {key}: {reset}");
+        }
+        assert!(
+            (support["anchor_up_m"].as_f64().unwrap() - sized.hook_anchor_up_m()).abs() < 1e-12
+        );
+    }
 }
 
 #[cfg(test)]
@@ -16345,6 +21664,7 @@ mod walk_tests {
             reset_height_m: Some(RESET_HEIGHT),
             assist_slow: None,
             assist_rise: None,
+            harness: None,
             actuators: BTreeMap::new(),
             actuator_force: BTreeMap::new(),
             stability: None,
@@ -16910,6 +22230,7 @@ mod live_reading_tests {
             reset_height_m: None,
             assist_slow: None,
             assist_rise: None,
+            harness: None,
             actuators: Default::default(),
             actuator_force: Default::default(),
             stability: None,

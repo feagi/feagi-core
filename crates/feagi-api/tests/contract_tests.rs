@@ -211,7 +211,7 @@ fn build_test_state() -> ApiState {
                 "MockRuntimeService".to_string(),
             ))
         }
-        async fn step(&self) -> feagi_services::ServiceResult<()> {
+        async fn step(&self, _n: u32) -> feagi_services::ServiceResult<u64> {
             Err(feagi_services::ServiceError::NotImplemented(
                 "MockRuntimeService".to_string(),
             ))
@@ -449,8 +449,8 @@ impl feagi_services::RuntimeService for TrackingRuntimeService {
     async fn resume(&self) -> feagi_services::ServiceResult<()> {
         Ok(())
     }
-    async fn step(&self) -> feagi_services::ServiceResult<()> {
-        Ok(())
+    async fn step(&self, _n: u32) -> feagi_services::ServiceResult<u64> {
+        Ok(0)
     }
     async fn get_status(&self) -> feagi_services::ServiceResult<feagi_services::RuntimeStatus> {
         // Last applied frequency, or the 40 Hz a user dialed in before registering.
@@ -6186,4 +6186,55 @@ async fn test_rest_classifier_answer_areas_keep_zero_leak() {
         assert_eq!(area.leak_coefficient, 0.0, "{key}");
         assert_eq!(area.postsynaptic_current, 1.0, "{key}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_burst_engine_step_route_409_unless_held_then_returns_burst_count() {
+    let mut state = build_test_state();
+    let npu = Arc::new(TracingMutex::new(
+        DynamicNPU::F32(RustNPU::new(StdRuntime, CPUBackend::new(), 1_000, 1_000, 10).unwrap()),
+        "api-step-test-npu",
+    ));
+    let runner = Arc::new(RwLock::new(feagi_npu_burst_engine::BurstLoopRunner::new::<
+        ScheduleNoViz,
+        ScheduleNoMotor,
+    >(npu, None, None, 1.0)));
+    state.runtime_service = Arc::new(RuntimeServiceImpl::new(runner.clone()))
+        as Arc<dyn feagi_services::RuntimeService + Send + Sync>;
+    let app = create_http_server(state);
+    let step = |n: u64| {
+        request_json(
+            app.clone(),
+            "POST",
+            "/v1/burst_engine/step",
+            Some(json!({ "n": n })),
+        )
+    };
+
+    // Not started: 409.
+    let (status, _) = step(1).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // Running (not held): 409 on 10/10 calls.
+    runner.write().start().unwrap();
+    let mut conflicts = 0;
+    for _ in 0..10 {
+        let (status, _) = step(1).await;
+        if status == StatusCode::CONFLICT {
+            conflicts += 1;
+        }
+    }
+    assert_eq!(conflicts, 10, "409 on 10/10 step calls while running");
+
+    // Held: 200 with the counter after burst n; n = 0 is refused.
+    let (status, _) = request_json(app.clone(), "POST", "/v1/burst_engine/hold", None).await;
+    assert_eq!(status, StatusCode::OK);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let before = runner.read().get_burst_count();
+    let (status, body) = step(3).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["burst_count"], before + 3, "{body}");
+    let (status, _) = step(0).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    runner.write().stop();
 }

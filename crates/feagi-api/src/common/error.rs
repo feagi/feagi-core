@@ -24,6 +24,7 @@ pub enum ApiErrorCode {
     UnprocessableEntity = 422,
     Internal = 500,
     NotImplemented = 501,
+    ServiceUnavailable = 503,
 }
 
 /// API error response
@@ -134,6 +135,9 @@ impl From<ServiceError> for ApiError {
             ServiceError::Internal(msg) => ApiError::new(msg).with_code(ApiErrorCode::Internal),
             ServiceError::Forbidden(msg) => ApiError::new(msg).with_code(ApiErrorCode::Forbidden),
             ServiceError::Backend(msg) => ApiError::new(msg).with_code(ApiErrorCode::Internal),
+            ServiceError::Unavailable(msg) => {
+                ApiError::new(msg).with_code(ApiErrorCode::ServiceUnavailable)
+            }
             ServiceError::StateError(msg) => ApiError::new(msg).with_code(ApiErrorCode::Internal),
             ServiceError::InvalidState(msg) => ApiError::new(msg).with_code(ApiErrorCode::Conflict),
             ServiceError::NotImplemented(msg) => {

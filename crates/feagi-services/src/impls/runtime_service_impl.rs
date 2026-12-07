@@ -326,22 +326,21 @@ impl RuntimeService for RuntimeServiceImpl {
         Ok(())
     }
 
-    async fn step(&self) -> ServiceResult<()> {
-        info!(target: "feagi-services", "Executing single burst step");
-
-        let runner = self.burst_runner.read();
-        if runner.is_running() {
-            return Err(ServiceError::InvalidState(
-                "Cannot step while burst engine is running in continuous mode".to_string(),
-            ));
+    async fn step(&self, n: u32) -> ServiceResult<u64> {
+        // The step call blocks until burst n finishes; run it off the async executor.
+        // Cloning the Arc is not possible through the read guard, so hold the read lock on a
+        // blocking thread via `block_in_place` when a multi-thread runtime is present.
+        let runner = self.burst_runner.clone();
+        let run = move || {
+            let guard = runner.read();
+            guard.step(n).map_err(ServiceError::InvalidState)
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(run)
+            }
+            _ => run(),
         }
-
-        // TODO: Implement single-step execution in BurstLoopRunner
-        warn!(target: "feagi-services", "Single-step execution not yet implemented in BurstLoopRunner");
-
-        Err(ServiceError::NotImplemented(
-            "Single-step execution not yet implemented".to_string(),
-        ))
     }
 
     async fn get_status(&self) -> ServiceResult<RuntimeStatus> {

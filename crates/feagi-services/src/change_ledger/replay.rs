@@ -147,6 +147,21 @@ async fn dispatch(
                 .rekey_memory_twin_source(&memory_area_id, &old_src_area_id, &new_src_area_id)
                 .await
         }
+        Op::ChangeRegionMembership {
+            areas,
+            regions,
+            to_region,
+        } => connectome
+            .change_region_membership(areas, regions, &to_region)
+            .await
+            .map(drop),
+        Op::DesignatePortsForMapping {
+            src_area_id,
+            dst_area_id,
+        } => connectome
+            .designate_ports_for_mapping(&src_area_id, &dst_area_id)
+            .await
+            .map(drop),
         Op::GenomeLoaded { .. } | Op::ConnectomeReset | Op::ConnectomeImported => {
             Err(ServiceError::InvalidInput(
                 "operation is a whole-brain marker and cannot be replayed".to_string(),

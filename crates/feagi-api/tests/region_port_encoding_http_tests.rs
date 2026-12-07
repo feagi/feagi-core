@@ -55,7 +55,7 @@ impl feagi_services::RuntimeService for UnusedRuntimeService {
     async fn resume(&self) -> feagi_services::ServiceResult<()> {
         unused()
     }
-    async fn step(&self) -> feagi_services::ServiceResult<()> {
+    async fn step(&self, _n: u32) -> feagi_services::ServiceResult<u64> {
         unused()
     }
     async fn get_status(&self) -> feagi_services::ServiceResult<feagi_services::RuntimeStatus> {

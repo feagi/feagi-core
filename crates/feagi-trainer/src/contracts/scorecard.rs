@@ -25,6 +25,7 @@ use super::common::{
 };
 use super::metric_stats::MetricStat;
 use super::run_event::{ClassBreakdown, ConfusionSummary};
+use super::verdict::Verdict;
 
 /// Wire/format version of the `Scorecard` contract.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -159,6 +160,11 @@ pub struct Scorecard {
     /// the same cap scores the same samples (ADR-003).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample_draw_seed: Option<u64>,
+    /// Pass verdict of the unassisted test phase against a stated bar. Absent when no bar was
+    /// given, the phase is not a test phase, or too few attempts ran (unmeasured). Older
+    /// scorecards omit it (ADR-006).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<Verdict>,
     /// Free-form, deterministically ordered metadata.
     pub metadata: MetadataMap,
 }
@@ -202,8 +208,18 @@ mod tests {
             skip: None,
             elapsed_ms: None,
             sample_draw_seed: None,
+            verdict: None,
             metadata: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn scorecard_json_without_verdict_deserializes() {
+        let card = iris_scorecard();
+        let json = serde_json::to_string(&card).expect("serialize");
+        assert!(!json.contains("verdict"));
+        let restored: Scorecard = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(restored.verdict, None);
     }
 
     #[test]

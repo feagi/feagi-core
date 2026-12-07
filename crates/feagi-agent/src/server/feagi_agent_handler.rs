@@ -23,6 +23,9 @@ use tracing::{debug, error, info, warn};
 
 type CommandServerIndex = usize;
 
+/// Round result: the delivering slot with its data, plus slots that errored before it.
+type RoundResult<T> = (Option<(usize, T)>, Vec<(usize, String)>);
+
 /// Server-side liveness configuration for command/control sessions.
 ///
 /// `heartbeat_timeout` defines when a client is considered stale if FEAGI
@@ -500,6 +503,26 @@ impl FeagiAgentHandler {
         }
     }
 
+    /// Poll slots round-robin from `start`, stopping at the first slot that returns data.
+    /// Slots after it are not polled, so their pending data stays unconsumed for the next
+    /// round. Errors from slots polled before the delivering slot are collected.
+    fn poll_round_robin<T>(
+        count: usize,
+        start: usize,
+        mut poll: impl FnMut(usize) -> Result<Option<T>, String>,
+    ) -> RoundResult<T> {
+        let mut errored = Vec::new();
+        for offset in 0..count {
+            let idx = (start + offset) % count;
+            match poll(idx) {
+                Ok(Some(data)) => return (Some((idx, data)), errored),
+                Ok(None) => {}
+                Err(error) => errored.push((idx, error)),
+            }
+        }
+        (None, errored)
+    }
+
     pub fn poll_agent_sensors(&mut self) -> Result<Option<FeagiByteContainer>, FeagiAgentError> {
         let mut sensor_ids: Vec<AgentID> = self.sensors.keys().copied().collect();
         if sensor_ids.is_empty() {
@@ -510,25 +533,24 @@ impl FeagiAgentHandler {
         let count = sensor_ids.len();
         let start = self.sensor_poll_cursor % count;
 
-        // One agent's socket error must not skip the rest of the round.
-        let mut errored: Vec<(AgentID, String)> = Vec::new();
-        let mut delivered: Option<(usize, FeagiByteContainer)> = None;
-        for offset in 0..count {
-            let idx = (start + offset) % count;
+        // Stop at the first agent that delivers: polling consumes that agent's pending
+        // frame, so polling further agents would drop their frames. One agent's socket
+        // error must not skip the rest of the round.
+        let (delivered, errored_idx) = Self::poll_round_robin(count, start, |idx| {
             let agent_id = sensor_ids[idx];
             let Some(translator) = self.sensors.get_mut(&agent_id) else {
-                continue;
+                return Ok(None);
             };
             match translator.poll_sensor_server() {
-                Ok(Some(data)) => {
-                    if delivered.is_none() {
-                        delivered = Some((idx, data.clone()));
-                    }
-                }
-                Ok(None) => {}
-                Err(error) => errored.push((agent_id, error.to_string())),
+                Ok(Some(data)) => Ok(Some(data.clone())),
+                Ok(None) => Ok(None),
+                Err(error) => Err(error.to_string()),
             }
-        }
+        });
+        let errored: Vec<(AgentID, String)> = errored_idx
+            .into_iter()
+            .map(|(idx, error)| (sensor_ids[idx], error))
+            .collect();
 
         for (agent_id, error) in &errored {
             let reason = format!("sensor socket error: {error}");
@@ -1168,4 +1190,47 @@ impl FeagiAgentHandler {
     //endregion
 
     //endregion
+}
+
+#[cfg(test)]
+mod poll_round_robin_tests {
+    use super::FeagiAgentHandler;
+    use std::collections::VecDeque;
+
+    /// Each slot holds queued frames; polling a slot consumes one.
+    fn run_poll(
+        queues: &mut [VecDeque<u32>],
+        start: usize,
+        errors: &[usize],
+    ) -> super::RoundResult<u32> {
+        let count = queues.len();
+        FeagiAgentHandler::poll_round_robin(count, start, |idx| {
+            if errors.contains(&idx) {
+                return Err("boom".to_string());
+            }
+            Ok(queues[idx].pop_front())
+        })
+    }
+
+    #[test]
+    fn two_pending_frames_both_delivered_none_lost() {
+        let mut queues = vec![VecDeque::from([10]), VecDeque::from([20])];
+        let (first, _) = run_poll(&mut queues, 0, &[]);
+        assert_eq!(first, Some((0, 10)));
+        // The second agent's frame was not consumed by the first poll.
+        assert_eq!(queues[1].len(), 1);
+        let (second, _) = run_poll(&mut queues, 1, &[]);
+        assert_eq!(second, Some((1, 20)));
+        let (third, _) = run_poll(&mut queues, 0, &[]);
+        assert_eq!(third, None);
+    }
+
+    #[test]
+    fn error_before_delivering_agent_is_reported_and_round_continues() {
+        let mut queues = vec![VecDeque::new(), VecDeque::from([7])];
+        let (delivered, errored) = run_poll(&mut queues, 0, &[0]);
+        assert_eq!(delivered, Some((1, 7)));
+        assert_eq!(errored.len(), 1);
+        assert_eq!(errored[0].0, 0);
+    }
 }

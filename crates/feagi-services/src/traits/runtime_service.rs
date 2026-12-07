@@ -171,16 +171,20 @@ pub trait RuntimeService: Send + Sync {
     ///
     async fn resume(&self) -> ServiceResult<()>;
 
-    /// Execute a single burst step
+    /// Run `n` bursts while the engine is held (paused), then stay held.
     ///
-    /// Executes one burst cycle and then pauses.
-    /// Useful for debugging and step-by-step execution.
+    /// The bursts run back to back with no pacing sleep. The newest sensory frame received
+    /// while held is injected in the first stepped burst. Returns after burst `n`'s motor
+    /// publish, with the burst counter.
+    ///
+    /// # Returns
+    /// * `u64` - The burst counter after burst `n`
     ///
     /// # Errors
-    /// * `ServiceError::InvalidState` - Already running in continuous mode
-    /// * `ServiceError::Backend` - Failed to execute step
+    /// * `ServiceError::InvalidState` - Engine is not held, `n` is 0, or the step was
+    ///   interrupted (resume or stop)
     ///
-    async fn step(&self) -> ServiceResult<()>;
+    async fn step(&self, n: u32) -> ServiceResult<u64>;
 
     /// Get runtime status
     ///

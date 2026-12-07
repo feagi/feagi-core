@@ -136,7 +136,24 @@ impl Fixture {
         id
     }
 
+    /// Mappings that cross the circuit edge must go port to port, so a mapping with rules first
+    /// lists its circuit-side end as a port (fixture setup; the tests judge port encoding).
     fn map(&mut self, src: &CorticalID, dst: &CorticalID, rules: Vec<Value>) {
+        if !rules.is_empty() {
+            let circuit = self.circuit.clone();
+            let region = self.manager.get_brain_region_mut(&circuit).unwrap();
+            for (id, key) in [(dst, "designated_inputs"), (src, "designated_outputs")] {
+                if region.contains_area(id) {
+                    let mut list = region
+                        .properties
+                        .get(key)
+                        .and_then(|v| v.as_array().cloned())
+                        .unwrap_or_default();
+                    list.push(json!(id.as_base_64()));
+                    region.properties.insert(key.to_string(), json!(list));
+                }
+            }
+        }
         self.manager
             .update_cortical_mapping(src, dst, rules)
             .unwrap();
@@ -156,11 +173,17 @@ impl Fixture {
 
     fn designate(&mut self, inputs: &[CorticalID], outputs: &[CorticalID]) {
         let to_b64 = |ids: &[CorticalID]| ids.iter().map(|i| i.as_base_64()).collect::<Vec<_>>();
-        self.patch(json!({
-            "designated_inputs": to_b64(inputs),
-            "designated_outputs": to_b64(outputs),
-        }))
-        .unwrap();
+        // Fixture setup: write the lists directly (a designation PATCH that drops a port with a
+        // live mapping is refused by the board rule; these tests are about port encoding).
+        let circuit = self.circuit.clone();
+        let region = self.manager.get_brain_region_mut(&circuit).unwrap();
+        region
+            .properties
+            .insert("designated_inputs".to_string(), json!(to_b64(inputs)));
+        region
+            .properties
+            .insert("designated_outputs".to_string(), json!(to_b64(outputs)));
+        self.recompute();
     }
 
     fn recompute(&mut self) {

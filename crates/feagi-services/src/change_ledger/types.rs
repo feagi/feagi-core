@@ -146,6 +146,17 @@ pub enum GenomeChangeOperation {
         old_src_area_id: String,
         new_src_area_id: String,
     },
+    /// Areas and/or regions moved into `to_region` (board-model membership move).
+    ChangeRegionMembership {
+        areas: Vec<String>,
+        regions: Vec<String>,
+        to_region: String,
+    },
+    /// Ports designated automatically so the mapping `src -> dst` crosses region edges legally.
+    DesignatePortsForMapping {
+        src_area_id: String,
+        dst_area_id: String,
+    },
     /// Marker: a whole genome replaced the live brain. Not replayable.
     GenomeLoaded {
         genome_id: String,
@@ -233,6 +244,31 @@ impl GenomeChangeOperation {
                     new_src_area_id.clone(),
                 ),
             ],
+            Self::ChangeRegionMembership {
+                areas,
+                regions,
+                to_region,
+            } => {
+                let mut targets: Vec<ChangeTarget> = areas
+                    .iter()
+                    .map(|a| ChangeTarget::new(K::CorticalArea, a.clone()))
+                    .collect();
+                targets.extend(
+                    regions
+                        .iter()
+                        .map(|r| ChangeTarget::new(K::BrainRegion, r.clone())),
+                );
+                targets.push(ChangeTarget::new(K::BrainRegion, to_region.clone()));
+                targets
+            }
+            Self::DesignatePortsForMapping {
+                src_area_id,
+                dst_area_id,
+            } => vec![ChangeTarget::pair(
+                K::CorticalMapping,
+                src_area_id.clone(),
+                dst_area_id.clone(),
+            )],
             Self::GenomeLoaded { genome_id, .. } => {
                 vec![ChangeTarget::new(K::Genome, genome_id.clone())]
             }

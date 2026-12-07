@@ -347,6 +347,14 @@ impl SynapseStorage for SynapseArray {
         Ok(())
     }
 
+    fn find_synapse(&self, source: u32, target: u32) -> Option<usize> {
+        self.source_index
+            .get(&source)?
+            .iter()
+            .copied()
+            .find(|&i| i < self.count && self.valid_mask[i] && self.target_neurons[i] == target)
+    }
+
     fn remove_synapse(&mut self, idx: usize) -> crate::traits::Result<()> {
         if idx >= self.count {
             return Err(crate::traits::RuntimeError::InvalidParameters(format!(

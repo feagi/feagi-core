@@ -102,16 +102,10 @@ pub async fn get_fcl(
         .map_err(|e| ApiError::internal(format!("Failed to get burst count: {}", e)))?;
 
     // Get all cortical areas to map cortical_idx -> cortical_id
-    let areas = connectome_service
-        .list_cortical_areas()
+    let idx_to_id = connectome_service
+        .get_cortical_idx_to_id_map()
         .await
         .map_err(|e| ApiError::internal(format!("Failed to list cortical areas: {}", e)))?;
-
-    // Build cortical_idx -> cortical_id mapping
-    let mut idx_to_id: HashMap<u32, String> = HashMap::new();
-    for area in &areas {
-        idx_to_id.insert(area.cortical_idx, area.cortical_id.clone());
-    }
 
     // Group FCL neurons by cortical area
     // Use BTreeMap for consistent ordering in JSON output
@@ -209,15 +203,10 @@ pub async fn get_fire_queue(
 
     // CRITICAL FIX: Build cortical_idx -> cortical_id mapping from ConnectomeService
     // This uses the actual stored cortical_idx values instead of fabricating names
-    let areas = connectome_service
-        .list_cortical_areas()
+    let idx_to_id = connectome_service
+        .get_cortical_idx_to_id_map()
         .await
         .map_err(|e| ApiError::internal(format!("Failed to list cortical areas: {}", e)))?;
-
-    let idx_to_id: HashMap<u32, String> = areas
-        .iter()
-        .map(|a| (a.cortical_idx, a.cortical_id.clone()))
-        .collect();
 
     // Convert cortical_idx to cortical_id and report only per-area fired neuron COUNT.
     // Caller explicitly does not need individual neuron IDs.
@@ -355,14 +344,10 @@ pub async fn get_fire_queue_detailed(
     let sample_burst = snapshot.as_ref().map(|s| s.burst);
     let fq_sample = snapshot.map(|s| s.areas).unwrap_or_default();
 
-    let areas = connectome_service
-        .list_cortical_areas()
+    let idx_to_id = connectome_service
+        .get_cortical_idx_to_id_map()
         .await
         .map_err(|e| ApiError::internal(format!("Failed to list cortical areas: {}", e)))?;
-    let idx_to_id: HashMap<u32, String> = areas
-        .iter()
-        .map(|a| (a.cortical_idx, a.cortical_id.clone()))
-        .collect();
 
     let mut cortical_areas: HashMap<String, serde_json::Value> = HashMap::new();
     let mut total_fired: u64 = 0;
@@ -635,15 +620,10 @@ pub async fn get_fire_ledger_areas_window_config(
 
     // CRITICAL FIX: Build cortical_idx -> cortical_id mapping from ConnectomeService
     // This uses the actual stored cortical_idx values instead of fabricating names
-    let cortical_areas_list = connectome_service
-        .list_cortical_areas()
+    let idx_to_id = connectome_service
+        .get_cortical_idx_to_id_map()
         .await
         .map_err(|e| ApiError::internal(format!("Failed to list cortical areas: {}", e)))?;
-
-    let idx_to_id: HashMap<u32, String> = cortical_areas_list
-        .iter()
-        .map(|a| (a.cortical_idx, a.cortical_id.clone()))
-        .collect();
 
     // Convert to area_id -> window_size HashMap using actual cortical_id
     let mut areas: HashMap<String, usize> = HashMap::new();
@@ -1045,6 +1025,34 @@ pub async fn post_hold(State(state): State<ApiState>) -> ApiResult<Json<HashMap<
         "message".to_string(),
         "Burst engine paused successfully".to_string(),
     )])))
+}
+
+/// Request body of `POST /v1/burst_engine/step`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct StepRequest {
+    /// Number of bursts to run while held (at least 1).
+    pub n: u32,
+}
+
+/// Run `n` bursts while the engine is held. Returns after burst `n`'s motor publish with the
+/// burst counter. No pacing sleep between the stepped bursts; the engine stays held.
+#[utoipa::path(
+    post,
+    path = "/v1/burst_engine/step",
+    tag = "burst_engine",
+    request_body = StepRequest,
+    responses(
+        (status = 200, description = "Stepped; body is {\"burst_count\": <counter after burst n>}", body = serde_json::Value),
+        (status = 409, description = "Engine is not held, n is 0, or the step was interrupted"),
+        (status = 500, description = "Internal server error")
+    )
+)]
+pub async fn post_step(
+    State(state): State<ApiState>,
+    Json(request): Json<StepRequest>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let burst_count = state.runtime_service.as_ref().step(request.n).await?;
+    Ok(Json(serde_json::json!({ "burst_count": burst_count })))
 }
 
 /// Resume the burst engine after pause to continue neural processing.

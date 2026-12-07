@@ -147,10 +147,14 @@ pub fn load_genome_value_with_report(
         e
     })?;
 
-    let runtime_genome = to_runtime_genome(parsed, &migrated_json_str).map_err(|e| {
+    let mut runtime_genome = to_runtime_genome(parsed, &migrated_json_str).map_err(|e| {
         tracing::error!(target: "feagi-evo", "to_runtime_genome failed: {}", e);
         e
     })?;
+
+    // A `randomizer` rule without a seed gets one here, once; the seed is then rule data that
+    // the next save writes back.
+    crate::randomizer_seed::ensure_randomizer_seeds_in_genome(&mut runtime_genome);
 
     Ok((runtime_genome, report))
 }

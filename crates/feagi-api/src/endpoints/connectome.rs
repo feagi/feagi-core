@@ -768,9 +768,12 @@ pub async fn get_area_synapses_incoming(
     let memory_ids = npu_lock.dynamic_memory_neuron_ids_in_area(cortical_idx);
     let neuron_ids = synapse_query_neuron_ids(&dense_ids, &memory_ids);
 
+    // One pass over the synapse store for the whole area (not one scan per neuron).
+    let mut incoming_by_target = npu_lock.get_incoming_synapses_detailed_batch(&neuron_ids);
+
     let mut all_synapses = Vec::new();
     for neuron_id in neuron_ids {
-        let incoming = npu_lock.get_incoming_synapses_detailed(neuron_id);
+        let incoming = incoming_by_target.remove(&neuron_id).unwrap_or_default();
 
         for (source_id, weight, psp, synapse_type, flags, group) in incoming {
             let mut synapse_obj = HashMap::new();

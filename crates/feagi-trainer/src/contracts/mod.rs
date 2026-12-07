@@ -19,6 +19,7 @@ pub mod run_event;
 pub mod run_spec;
 pub mod run_summary;
 pub mod scorecard;
+pub mod verdict;
 
 pub use common::{
     BackendKind, ConnectomeHash, ContentHash, DatasetAssetId, DatasetVersionId,
@@ -40,3 +41,4 @@ pub use run_summary::{RunStatus, RunSummary};
 pub use scorecard::{
     BackendFingerprint, Scorecard, ScorecardSkip, ScorecardStatus, ScorecardVisibility,
 };
+pub use verdict::{Verdict, VerdictBar, VerdictBarSource, VerdictRequest};

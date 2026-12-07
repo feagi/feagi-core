@@ -11,6 +11,7 @@
 //! selectors and run execution (behind a runtime abstraction, remote/ZMQ first) land next.
 
 pub mod adapters;
+pub mod arrangement_copy;
 pub mod attempt_loop;
 pub mod audio_imitation;
 pub mod audio_imitation_session;

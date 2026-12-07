@@ -236,6 +236,7 @@ async fn create_adapter(
 
     let mut reports = Vec::new();
     for mapping in &spec.record.mappings {
+        let port_notices = designate_wiring_ports(connectome, &mapping.src, &mapping.dst).await?;
         let synapse_count = connectome
             .update_cortical_mapping(
                 mapping.src.clone(),
@@ -256,9 +257,24 @@ async fn create_adapter(
             "src": mapping.src,
             "dst": mapping.dst,
             "synapse_count": synapse_count,
+            "auto_designated_ports": port_notices,
         }));
     }
     Ok(reports)
+}
+
+/// Wiring goes port to port: designate exactly the ports the mapping needs to cross region
+/// edges (decision D1: automatic, with a notice). A mapping that crosses no edge designates
+/// nothing. Returns the notices.
+pub(crate) async fn designate_wiring_ports(
+    connectome: &dyn feagi_services::ConnectomeService,
+    src: &str,
+    dst: &str,
+) -> Result<Vec<String>, ApiError> {
+    connectome
+        .designate_ports_for_mapping(src, dst)
+        .await
+        .map_err(|e| ApiError::internal(format!("Failed to designate wiring ports: {}", e)))
 }
 
 /// An existing adapter read back from its region.

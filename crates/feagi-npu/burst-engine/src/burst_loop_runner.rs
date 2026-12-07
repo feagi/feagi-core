@@ -126,6 +126,39 @@ pub trait SensoryIntake: Send {
     fn poll_sensory_data(&mut self) -> Result<Option<SensoryIngressPayload>, String>;
 }
 
+/// Step bookkeeping shared between `BurstLoopRunner::step` and the burst loop.
+///
+/// `pending` is the number of bursts still to run while held; `completed` counts every
+/// stepped burst finished since the runner was created. The loop signals `cv` after each
+/// stepped burst's motor publish.
+#[derive(Default)]
+struct StepGate {
+    state: Mutex<StepProgress>,
+    cv: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct StepProgress {
+    pending: u64,
+    completed: u64,
+}
+
+impl StepGate {
+    fn has_pending(&self) -> bool {
+        self.state.lock().unwrap().pending > 0
+    }
+
+    /// Mark one stepped burst finished and wake the waiting `step` caller.
+    fn finish_one(&self) {
+        let mut st = self.state.lock().unwrap();
+        if st.pending > 0 {
+            st.pending -= 1;
+            st.completed += 1;
+        }
+        self.cv.notify_all();
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SensoryIngressPayload {
     pub bytes: Vec<u8>,
@@ -149,6 +182,8 @@ pub struct BurstLoopRunner {
     /// Paused flag: while set (and running), the burst loop performs no bursts but keeps
     /// draining the parameter queue so property edits still land.
     paused: Arc<AtomicBool>,
+    /// Pending/completed stepped bursts (see `step`).
+    step_gate: Arc<StepGate>,
     /// Thread handle (for graceful shutdown)
     thread_handle: Option<thread::JoinHandle<()>>,
     /// Sensory agent manager (per-agent injection threads - SHM-based agents)
@@ -403,6 +438,7 @@ impl BurstLoopRunner {
             frequency_hz: Arc::new(Mutex::new(frequency_hz)), // Shared with burst thread for dynamic updates
             running: Arc::new(AtomicBool::new(false)),
             paused: Arc::new(AtomicBool::new(false)),
+            step_gate: Arc::new(StepGate::default()),
             thread_handle: None,
             sensory_manager: Arc::new(Mutex::new(sensory_manager)),
             sensory_intake: None, // Can be set later via set_sensory_intake()
@@ -704,6 +740,7 @@ impl BurstLoopRunner {
         let frequency = self.frequency_hz.clone(); // Clone Arc for thread
         let running = self.running.clone();
         let paused = self.paused.clone();
+        let step_gate = self.step_gate.clone();
         let viz_writer = self.viz_shm_writer.clone();
         let motor_writer = self.motor_shm_writer.clone();
         let viz_publisher = self.viz_publisher.clone(); // Direct Rust-to-Rust trait reference (NO PYTHON CALLBACKS!)
@@ -739,6 +776,7 @@ impl BurstLoopRunner {
                         frequency,
                         running,
                         paused,
+                        step_gate,
                         viz_writer,
                         motor_writer,
                         viz_publisher,
@@ -858,6 +896,44 @@ impl BurstLoopRunner {
     /// Resume a paused burst loop. The pause gap is not counted and no catch-up bursts run.
     pub fn resume(&self) {
         self.paused.store(false, Ordering::Release);
+    }
+
+    /// Run `n` bursts while held and return the burst counter after burst `n`.
+    ///
+    /// Valid only while the loop is running and paused (held); errors otherwise. The bursts
+    /// run back to back with no pacing sleep and no resume wait. Returns after burst `n`'s
+    /// motor publish. The newest sensory frame received while held is injected in the first
+    /// stepped burst (see `burst_loop`). Errors if the loop stops or is resumed mid-step.
+    pub fn step(&self, n: u32) -> Result<u64, String> {
+        if n == 0 {
+            return Err("step count must be at least 1".to_string());
+        }
+        if !self.is_paused() {
+            return Err("Burst engine is not held".to_string());
+        }
+        let mut st = self.step_gate.state.lock().unwrap();
+        if st.pending > 0 {
+            return Err("A step is already in progress".to_string());
+        }
+        st.pending = u64::from(n);
+        let target = st.completed + u64::from(n);
+        while st.completed < target {
+            let (guard, _) = self
+                .step_gate
+                .cv
+                .wait_timeout(st, Duration::from_millis(50))
+                .unwrap();
+            st = guard;
+            if st.completed >= target {
+                break;
+            }
+            if !self.is_paused() {
+                st.pending = 0;
+                return Err("Burst engine stopped or resumed during step".to_string());
+            }
+        }
+        drop(st);
+        Ok(self.get_burst_count())
     }
 
     /// True while the loop is running and paused.
@@ -2063,6 +2139,7 @@ fn burst_loop(
     frequency_hz: Arc<Mutex<f64>>, // Shared frequency - can be updated while running
     running: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
+    step_gate: Arc<StepGate>,
     viz_shm_writer: Arc<Mutex<Option<crate::viz_shm_writer::VizSHMWriter>>>,
     motor_shm_writer: Arc<Mutex<Option<crate::motor_shm_writer::MotorSHMWriter>>>,
     viz_publisher: Option<Arc<dyn VisualizationPublisher>>, // Trait object for visualization (NO PYTHON CALLBACKS!)
@@ -2119,14 +2196,29 @@ fn burst_loop(
     // Wait granularity while paused: keeps stop/resume/param edits responsive (<= 50 ms).
     const PAUSED_POLL: Duration = Duration::from_millis(10);
     let mut was_paused = false;
+    // Newest sensory payload per source received while held; injected in the first stepped
+    // burst and dropped on resume.
+    let mut held_payloads: Vec<SensoryIngressPayload> = Vec::new();
 
     while running.load(Ordering::Acquire) {
-        if paused.load(Ordering::Acquire) {
+        // A stepped burst runs while held: no pacing sleep, no resume wait.
+        let stepping = paused.load(Ordering::Acquire) && step_gate.has_pending();
+        if paused.load(Ordering::Acquire) && !stepping {
             was_paused = true;
-            // Drop (do not queue) sensory packets that arrive while paused.
+            // Keep (do not drop) the newest sensory payload per source while held, so a
+            // frame written while held is the observation of the first stepped burst.
             if let Some(intake) = sensory_intake.as_ref() {
                 if let Ok(mut guard) = intake.lock() {
-                    while let Ok(Some(_)) = guard.poll_sensory_data() {}
+                    while let Ok(Some(payload)) = guard.poll_sensory_data() {
+                        if let Some(slot) = held_payloads
+                            .iter_mut()
+                            .find(|held| held.source_id == payload.source_id)
+                        {
+                            *slot = payload;
+                        } else {
+                            held_payloads.push(payload);
+                        }
+                    }
                 }
             }
             // Parameter edits keep landing while paused.
@@ -2138,8 +2230,9 @@ fn burst_loop(
             thread::sleep(PAUSED_POLL);
             continue;
         }
-        if was_paused {
+        if was_paused && !stepping {
             was_paused = false;
+            held_payloads.clear();
             // Do not count the pause gap and do not catch up: reset timing trackers and
             // wait one interval before the first burst after resume.
             last_burst_time = None;
@@ -2222,7 +2315,10 @@ fn burst_loop(
         // Per-source frame tallies for the sensor tap (id cloned only for a new source).
         let mut frame_tallies: ahash::AHashMap<String, crate::runtime_taps::BurstSourceTally> =
             ahash::AHashMap::new();
-        let burst_max_sensory_age = if current_frequency_hz > 0.0 {
+        let burst_max_sensory_age = if stepping {
+            // Stepped bursts are not wall-clock paced: nothing is stale by age.
+            Duration::MAX
+        } else if current_frequency_hz > 0.0 {
             Duration::from_secs_f64(1.0 / current_frequency_hz)
         } else {
             Duration::from_millis(100)
@@ -2230,6 +2326,8 @@ fn burst_loop(
         if let Some(intake) = sensory_intake.as_ref() {
             if let Ok(mut guard) = intake.lock() {
                 let mut drained_payloads: Vec<SensoryIngressPayload> = Vec::new();
+                // Held frame first (oldest), then anything that arrived since.
+                drained_payloads.append(&mut held_payloads);
                 while let Ok(Some(payload)) = guard.poll_sensory_data() {
                     drained_payloads.push(payload);
                 }
@@ -3776,6 +3874,12 @@ fn burst_loop(
             *last_end = Some(Instant::now());
         }
 
+        // Stepped burst done (after the motor publish): wake the `step` caller and skip pacing.
+        if stepping {
+            step_gate.finish_one();
+            continue;
+        }
+
         // Adaptive sleep (RTOS-friendly timing)
         // Strategy: <5Hz = chunked sleep, 5-100Hz = hybrid, >100Hz = busy-wait
         // CRITICAL: Break sleep into chunks to allow responsive shutdown
@@ -3988,6 +4092,219 @@ mod tests {
             "bursts continue after resume"
         );
         runner.stop();
+    }
+
+    #[test]
+    fn test_step_rejected_unless_held() {
+        let mut runner = pause_test_runner(200.0);
+        assert!(runner.step(1).is_err(), "not running");
+        runner.start().unwrap();
+        for _ in 0..10 {
+            assert!(runner.step(1).is_err(), "running, not held");
+        }
+        runner.pause().unwrap();
+        assert!(runner.step(0).is_err(), "n must be >= 1");
+        runner.stop();
+    }
+
+    /// Collects every published motor frame.
+    struct StepProbeMotor(Arc<Mutex<Vec<Vec<u8>>>>);
+    impl MotorPublisher for StepProbeMotor {
+        fn publish_motor(&self, _agent_id: &str, data: &[u8]) -> Result<(), String> {
+            self.0.lock().unwrap().push(data.to_vec());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn test_step_counter_delta_and_no_pacing() {
+        // 1 Hz would make 1000 paced steps take 1000 s; stepping must not wait.
+        let mut runner = pause_test_runner(1.0);
+        runner.start().unwrap();
+        runner.pause().unwrap();
+        thread::sleep(Duration::from_millis(100));
+        let started = Instant::now();
+        let mut expected = runner.get_burst_count();
+        for i in 0..1000u32 {
+            let k = 1 + (i % 3);
+            let after = runner.step(k).unwrap();
+            expected += u64::from(k);
+            assert_eq!(after, expected, "step {i}: counter delta must equal k");
+        }
+        assert!(runner.is_paused(), "engine stays held after step");
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "stepping is unpaced: {:?}",
+            started.elapsed()
+        );
+        runner.stop();
+    }
+
+    #[test]
+    fn test_step_publishes_motor_frame_with_burst_id_start_plus_k() {
+        use feagi_npu_runtime::StdRuntime;
+        use feagi_serialization::FeagiByteContainer;
+
+        let mut rust_npu =
+            <crate::RustNPU<StdRuntime, f32, crate::backend::CPUBackend>>::new_cpu_only(
+                100, 1000, 10,
+            );
+        let motor_id = feagi_structures::genomic::cortical_area::CoreCorticalType::Death
+            .to_cortical_id()
+            .as_base_64();
+        rust_npu.register_cortical_area(3, motor_id.clone());
+        let neuron = rust_npu
+            .add_neuron(
+                1.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                3,
+                0,
+                0,
+                0,
+            )
+            .unwrap();
+        let npu = Arc::new(TracingMutex::new(DynamicNPU::F32(rust_npu), "TestNPU"));
+        let frames = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let motor = Arc::new(Mutex::new(StepProbeMotor(frames.clone())));
+        let mut runner =
+            BurstLoopRunner::new::<PauseNoViz, StepProbeMotor>(npu.clone(), None, Some(motor), 1.0);
+        let mut mappings = ahash::AHashMap::new();
+        mappings.insert(3u32, motor_id.clone());
+        runner.refresh_cortical_id_mappings(mappings);
+        let mut ids = ahash::AHashSet::new();
+        ids.insert(motor_id);
+        runner.register_motor_subscriptions("agent-a".to_string(), ids);
+        runner.start().unwrap();
+        runner.pause().unwrap();
+        thread::sleep(Duration::from_millis(100));
+
+        let mut matched = 0;
+        for i in 0..1000u32 {
+            let k = 1 + (i % 2);
+            let start = runner.get_burst_count();
+            frames.lock().unwrap().clear();
+            // Fires on burst 1 of the step; with k = 2 burst 2 sends the trailing empty frame.
+            if let DynamicNPU::F32(n) = &mut *npu.lock().unwrap() {
+                n.inject_sensory_with_potentials(&[(neuron, 128.0)]);
+            }
+            let after = runner.step(k).unwrap();
+            assert_eq!(after, start + u64::from(k), "step {i}: counter delta");
+            let last = frames
+                .lock()
+                .unwrap()
+                .last()
+                .cloned()
+                .unwrap_or_else(|| panic!("step {i}: no motor frame published by return"));
+            let mut container = FeagiByteContainer::new_empty();
+            container.try_write_data_by_copy_and_verify(&last).unwrap();
+            let id = container.get_increment_counter().unwrap();
+            assert_eq!(
+                u64::from(id),
+                (start + u64::from(k)) & 0xFFFF,
+                "step {i}: motor frame carries burst id start+k"
+            );
+            matched += 1;
+        }
+        runner.stop();
+        assert_eq!(matched, 1000);
+    }
+
+    /// Sensory source that hands out queued payloads.
+    struct QueueIntake(Arc<Mutex<std::collections::VecDeque<SensoryIngressPayload>>>);
+    impl SensoryIntake for QueueIntake {
+        fn poll_sensory_data(&mut self) -> Result<Option<SensoryIngressPayload>, String> {
+            Ok(self.0.lock().unwrap().pop_front())
+        }
+    }
+
+    #[test]
+    fn test_step_injects_frame_written_while_held_in_burst_one() {
+        use feagi_structures::genomic::cortical_area::io_cortical_area_configuration_flag::{
+            FrameChangeHandling, PercentageNeuronPositioning,
+        };
+        use feagi_structures::genomic::cortical_area::IOCorticalAreaConfigurationFlag;
+        use feagi_structures::neuron_voxels::xyzp::{
+            CorticalMappedXYZPNeuronVoxels, NeuronVoxelXYZPArrays,
+        };
+
+        let area = IOCorticalAreaConfigurationFlag::Percentage(
+            FrameChangeHandling::Absolute,
+            PercentageNeuronPositioning::Linear,
+        )
+        .as_io_cortical_id(true, *b"stp", 0u16.into(), 0u8.into());
+        let encode = |x: u32, p: f32| -> Vec<u8> {
+            let mut arrays = NeuronVoxelXYZPArrays::new();
+            arrays.push_raw(x, 0, 0, p);
+            let mut mapped = CorticalMappedXYZPNeuronVoxels::new();
+            mapped.insert(area, arrays);
+            let mut container = feagi_serialization::FeagiByteContainer::new_empty();
+            container
+                .overwrite_byte_data_with_single_struct_data(&mapped, 0)
+                .unwrap();
+            container.get_byte_ref().to_vec()
+        };
+
+        let queue = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+        let mut runner = pause_test_runner(1.0);
+        runner.set_sensory_intake(Arc::new(Mutex::new(QueueIntake(queue.clone()))));
+        runner.start().unwrap();
+        runner.pause().unwrap();
+        thread::sleep(Duration::from_millis(100));
+
+        let tap = || crate::runtime_taps::BurstTaps::instance().sensor_snapshot();
+        let marker_in_tap = |x: u32, p: f32| {
+            let snap = tap();
+            snap.areas.iter().any(|a| {
+                a.cortical_id == area.as_base_64()
+                    && a.samples.iter().any(|s| s.x == x && s.potential == p)
+            })
+        };
+
+        let mut in_burst_one = 0;
+        let mut not_reinjected = 0;
+        for i in 0..1000u32 {
+            let (x, p) = (i % 50, 0.001 + i as f32 * 0.001);
+            // Even steps: the frame is drained while held (10 ms poll). Odd steps: it is
+            // still queued in the intake when the step starts, and is older than one
+            // burst interval at 1 Hz.
+            let received_at = if i % 2 == 0 {
+                Instant::now()
+            } else {
+                Instant::now()
+                    .checked_sub(Duration::from_secs(5))
+                    .unwrap_or_else(Instant::now)
+            };
+            queue.lock().unwrap().push_back(SensoryIngressPayload {
+                bytes: encode(x, p),
+                source_id: Some("src".to_string()),
+                received_at,
+            });
+            if i % 2 == 0 {
+                thread::sleep(Duration::from_millis(25));
+            }
+            runner.step(1).unwrap();
+            if marker_in_tap(x, p) {
+                in_burst_one += 1;
+            }
+            // The frame is used once: a second step does not re-inject it.
+            let burst_after_first = tap().burst_num;
+            runner.step(1).unwrap();
+            if tap().burst_num == burst_after_first {
+                not_reinjected += 1;
+            }
+        }
+        runner.stop();
+        assert_eq!(in_burst_one, 1000, "marker in burst 1 on 1000/1000 steps");
+        assert_eq!(not_reinjected, 1000, "held frame injected once");
     }
 
     #[test]
