@@ -9,7 +9,7 @@ use crate::genome::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use crate::basis::connectivity_rule::{ConnectivityRuleIdentifierEnum, InnateConnectivityRuleType, UserDefinedConnectivityRuleID, UserDefinedConnectivityRuleTypeEnum};
+use crate::basis::connectivity_rule::{ConnectivityRuleIdentifierEnum, InnateConnectivityRuleType, UserDefinedConnectivityRuleID};
 use crate::basis::connectivity_rule::voxel_to_voxel::all_to_all::ConnectivityRuleVoxelAllToAll;
 use crate::basis::connectivity_rule::voxel_to_voxel::ConnectivityRuleVoxelIdentifierEnum;
 

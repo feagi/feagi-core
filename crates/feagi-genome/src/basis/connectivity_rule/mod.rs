@@ -1,7 +1,4 @@
-
-
 pub mod voxel_to_voxel;
-
 
 use std::fmt::Debug;
 use std::hash::Hash;
@@ -11,8 +8,9 @@ use feagi_basis::feagi_basis_proc_common::feagi_id;
 use feagi_connectome::connectome_basis::connectivity_generator::{ConnectivityGenerator, ConnectivityGeneratorEnum, ConnectivityGeneratorInitError};
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::NeuronLayout;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::basis::connectivity_rule::voxel_to_voxel::{UserDefinedConnectivityRuleTypeVoxelToVoxelEnum, ConnectivityRuleVoxelIdentifierEnum};
+use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleVoxelIdentifierEnum, ConnectivityRuleVoxelToVoxelEnum};
 use crate::genome::containers::GenomeObjectMetadata;
+
 //region Type
 
 /// A defines how neurons map to each other between cortical areas within a mapping entry
@@ -55,12 +53,13 @@ pub trait InnateConnectivityRuleType<FIQ: FeagiIndexQuantization>: ConnectivityR
     
 }
 
-/// Defines the parameters and type for a user defined connectivity rule
+/// Defines the parameters and type for a connectivity rule
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(bound = "")]
-pub enum UserDefinedConnectivityRuleTypeEnum<FIQ: FeagiIndexQuantization> {
-    VoxelToVoxel(UserDefinedConnectivityRuleTypeVoxelToVoxelEnum<FIQ>)
+pub enum ConnectivityRuleEnum<FIQ: FeagiIndexQuantization> {
+    VoxelToVoxel(ConnectivityRuleVoxelToVoxelEnum<FIQ>)
 }
+
 
 //endregion
 

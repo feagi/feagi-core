@@ -6,7 +6,7 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt::{Debug};
 use feagi_connectome::connectome_basis::connectivity_generator::voxel_to_voxel::single_voxel::ConnectivityGeneratorSingleVoxel;
-use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleTypeVoxelToVoxel, UserDefinedConnectivityRuleTypeVoxelToVoxelEnum};
+use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleTypeVoxelToVoxel, ConnectivityRuleVoxelToVoxelEnum};
 
 /// Connectivity Rule (Voxel to Voxel) that connects every neuron of a single given voxel in the
 /// source area to every neuron of a single given voxel in the destination area.
@@ -41,9 +41,9 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleType<FIQ>
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> Into<UserDefinedConnectivityRuleTypeVoxelToVoxelEnum<FIQ>> for ConnectivityRuleSingleVoxel<FIQ> {
-    fn into(self) -> UserDefinedConnectivityRuleTypeVoxelToVoxelEnum<FIQ> {
-        UserDefinedConnectivityRuleTypeVoxelToVoxelEnum::SingleVoxel(self)
+impl<FIQ: FeagiIndexQuantization> Into<ConnectivityRuleVoxelToVoxelEnum<FIQ>> for ConnectivityRuleSingleVoxel<FIQ> {
+    fn into(self) -> ConnectivityRuleVoxelToVoxelEnum<FIQ> {
+        ConnectivityRuleVoxelToVoxelEnum::SingleVoxel(self)
     }
 }
 

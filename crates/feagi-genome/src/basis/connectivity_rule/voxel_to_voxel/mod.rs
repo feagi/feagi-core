@@ -15,16 +15,16 @@ use crate::basis::connectivity_rule::voxel_to_voxel::voxel_to_all::ConnectivityR
 
 pub trait ConnectivityRuleTypeVoxelToVoxel<FIQ: FeagiIndexQuantization>:
 ConnectivityRuleType<FIQ,MappingInputLayout=NeuronLayoutVoxel<FIQ>, MappingOutputLayout=NeuronLayoutVoxel<FIQ>>
-+ Into<UserDefinedConnectivityRuleTypeVoxelToVoxelEnum<FIQ>>
++ Into<ConnectivityRuleVoxelToVoxelEnum<FIQ>>
 {}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(bound = "")]
-pub enum UserDefinedConnectivityRuleTypeVoxelToVoxelEnum<FIQ: FeagiIndexQuantization> {
+pub enum ConnectivityRuleVoxelToVoxelEnum<FIQ: FeagiIndexQuantization> {
+    AllToAll,
     AllToVoxel(ConnectivityRuleAllToVoxel<FIQ>),
     SingleVoxel(ConnectivityRuleSingleVoxel<FIQ>),
     VoxelToAll(ConnectivityRuleVoxelToAll<FIQ>),
-    // AllToAll has no params
 }
 
 //endregion
