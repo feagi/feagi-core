@@ -2,7 +2,11 @@ use feagi_basis::create_wrapped_quantized_unsigned_integer;
 use crate::neuron_model::neuron_layout::{NeuronLayout, NeuronLayoutTag};
 use crate::quantization_levels::FeagiIndexQuantization;
 
+// TODO Connectivity rule and Connectivity Generators may need to be seperated into different crates, as the rules are arguably genome level
+
 pub mod voxel_to_voxel;
+
+// TODO allow serialization
 
 /// A genome storable rule for how a source area connects its neurons to a destination area.
 pub trait ConnectivityRule<FIQ: FeagiIndexQuantization> {
@@ -45,18 +49,5 @@ impl<I: Iterator> Iterator for ExactCountIterator<I> {
 impl<I: Iterator> ExactSizeIterator for ExactCountIterator<I> {}
 
 
-create_wrapped_quantized_unsigned_integer!(
-    /// Index of a synapse relative to its Axon Bundle
-    pub AxonBundleSynapseLocalIndex
-);
 
-create_wrapped_quantized_unsigned_integer!(
-    /// Number of synapses within an Axon Bundle
-    pub AxonBundleSynapseLocalCount
-);
-
-create_wrapped_quantized_unsigned_integer!(
-    /// Number of synapses in general
-    pub SynapseCount
-);
 

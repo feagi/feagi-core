@@ -39,13 +39,13 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ> for ConnectivityRuleSing
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleVoxelToVoxel<FIQ> for ConnectivityRuleSingleVoxel<FIQ> {
-    type Generator<'a> = ConnectivityGeneratorSingleVoxel<'a, FIQ>;
+    type Generator = ConnectivityGeneratorSingleVoxel<FIQ>;
 
     fn spawn_generator(
         &self,
         source_dims: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>,
         destination_dims: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>,
-    ) -> Result<Self::Generator<'_>, ConnectivityGeneratorVoxelToVoxelError> {
+    ) -> Result<Self::Generator, ConnectivityGeneratorVoxelToVoxelError> {
         if !voxel_fits_within::<FIQ>(&self.source, &source_dims) {
             return Err(ConnectivityGeneratorVoxelToVoxelError::SourceOutOfBounds);
         }
@@ -63,8 +63,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleVoxelToVoxel<FIQ> for Connecti
         Ok(ConnectivityGeneratorSingleVoxel {
             source_dims,
             destination_dims,
-            source: &self.source,
-            destination: &self.destination,
+            source: self.source,
+            destination: self.destination,
             number_pairs,
         })
     }
@@ -76,15 +76,15 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleVoxelToVoxel<FIQ> for Connecti
 
 /// Connectivity Generator (Voxel to Voxel) that connects every neuron of a single source voxel to
 /// every neuron of a single destination voxel. Both voxels are validated to fit on creation.
-pub struct ConnectivityGeneratorSingleVoxel<'a, FIQ: FeagiIndexQuantization> {
+pub struct ConnectivityGeneratorSingleVoxel<FIQ: FeagiIndexQuantization> {
     source_dims: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>,
     destination_dims: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>,
-    source: &'a CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>,
-    destination: &'a CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>,
+    source: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>,
+    destination: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>,
     number_pairs: AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant>,
 }
 
-impl<'a, FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for ConnectivityGeneratorSingleVoxel<'a, FIQ> {
+impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for ConnectivityGeneratorSingleVoxel<FIQ> {
 
     fn source_dims(&self) -> &DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant> {
         &self.source_dims
@@ -111,9 +111,9 @@ impl<'a, FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for
         let (source_voxel, destination_voxel) = (self.source, self.destination);
 
         let pairs = (0..source_density).flat_map(move |source_d| {
-            let source = neuron_index::<FIQ>(&source_layout, source_voxel, source_d);
+            let source = neuron_index::<FIQ>(&source_layout, &source_voxel, source_d);
             (0..destination_density).map(move |destination_d| {
-                (source, neuron_index::<FIQ>(&destination_layout, destination_voxel, destination_d))
+                (source, neuron_index::<FIQ>(&destination_layout, &destination_voxel, destination_d))
             })
         });
 

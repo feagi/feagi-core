@@ -1,0 +1,30 @@
+//! Not Necessarily stored in the connectome, but used during reshaping functions
+//! Stored in this crate as Connectivity Rules from genome needs to be able to init this, and the
+//! burst engines need to be able to interpret this (assuming alloc)
+
+// TODO Alloc is required for this module, its never used in any other context
+
+pub mod voxel_to_voxel;
+
+use std::fmt::Debug;
+use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::connectivity_generator::voxel_to_voxel::all_to_voxel::ConnectivityGeneratorAllToVoxel;
+use crate::neuron_model::neuron_layout::NeuronLayout;
+use crate::quantization_levels::FeagiIndexQuantization;
+
+/// Used to create or remove connections
+pub trait ConnectivityGenerator<FIQ: FeagiIndexQuantization>:
+Clone + Debug + Into<ConnectivityGeneratorEnum<FIQ>> + Send {
+    type MappingInputLayout: NeuronLayout<FIQ>;
+    type MappingOutputLayout: NeuronLayout<FIQ>;
+}
+
+pub type LocalNeuronIndexPair<FIQ: FeagiIndexQuantization> = (
+    CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
+    CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
+);
+
+#[derive(Clone, Debug)]
+pub enum ConnectivityGeneratorEnum<FIQ: FeagiIndexQuantization> {
+    AllToVoxel(ConnectivityGeneratorAllToVoxel<FIQ>)
+}

@@ -6,6 +6,9 @@ use feagi_basis::prelude::{QuantizedUnsignedIntegerTrait, SpatialCoordinate};
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use feagi_basis::collections::spatial_helpers::axis_order::AxisOrderDecrementing;
 use feagi_basis::collections::spatial_helpers::spatial_index_context::SpatialHelper;
+use crate::connectivity_rule::voxel_to_voxel::all_to_voxel::ConnectivityGeneratorAllToVoxel;
+use crate::connectivity_rule::voxel_to_voxel::single_voxel::{ConnectivityGeneratorSingleVoxel, ConnectivityRuleSingleVoxel};
+use crate::connectivity_rule::voxel_to_voxel::voxel_to_all::{ConnectivityGeneratorVoxelToAll, ConnectivityRuleVoxelToAll};
 
 //pub mod vector;
 pub mod all_to_voxel;
@@ -20,7 +23,7 @@ ConnectivityRule<
     MappingOutputLayout=NeuronLayoutVoxel<FIQ>
 >
 {
-    type Generator<'a>: ConnectivityGeneratorVoxelToVoxel<FIQ> where Self: 'a;
+    type Generator: ConnectivityGeneratorVoxelToVoxel<FIQ>;
 
     // NOTE: Take ownership (copy) of the dims since it would otherwise have a separate lifetime
     // which would be annoying to deal with
@@ -30,10 +33,11 @@ ConnectivityRule<
         &self,
         source_dims: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>,
         destination_dims: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>,
-    ) -> Result<Self::Generator<'_>, ConnectivityGeneratorVoxelToVoxelError>;
+    ) -> Result<Self::Generator, ConnectivityGeneratorVoxelToVoxelError>;
 }
 
-/// Connectivity generator that connects a voxel layout area to a voxel layout area
+/// Connectivity generator that connects a voxel layout area to a voxel layout area.
+/// Validation must be done by the constructor, the generator functions must never fail
 pub trait ConnectivityGeneratorVoxelToVoxel<FIQ: FeagiIndexQuantization> {
     fn source_dims(&self) -> &DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>;
 
@@ -49,11 +53,13 @@ pub trait ConnectivityGeneratorVoxelToVoxel<FIQ: FeagiIndexQuantization> {
     ) -> impl ExactSizeIterator<Item=LocalNeuronIndexPair<FIQ>>;
 }
 
+#[repr(u8)]
+pub enum ConnectivityGeneratorVoxelToVoxelEnum<FIQ: FeagiIndexQuantization> {
+    SingleVoxel(ConnectivityGeneratorSingleVoxel<FIQ>) = 0,
+    AllToVoxel(ConnectivityGeneratorAllToVoxel<FIQ>) = 1,
+    VoxelToAll(ConnectivityGeneratorVoxelToAll<FIQ>) = 2,
+}
 
-pub type LocalNeuronIndexPair<FIQ: FeagiIndexQuantization> = (
-    CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
-    CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
-);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectivityGeneratorVoxelToVoxelError {
@@ -64,6 +70,10 @@ pub enum ConnectivityGeneratorVoxelToVoxelError {
     #[error("Number of synapses to generate exceeds the synapse index quantization")]
     TooManySynapses,
 }
+
+
+
+
 
 //region Internal
 

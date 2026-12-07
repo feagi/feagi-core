@@ -67,4 +67,19 @@ pub mod wrapped_indexing {
         /// Represents the index of a synapse within a model and quantization
         pub SynapseQuantIndex
     );
+
+    create_wrapped_quantized_unsigned_integer!(
+    /// Index of a synapse relative to its Axon Bundle
+    pub AxonBundleSynapseLocalIndex
+);
+
+    create_wrapped_quantized_unsigned_integer!(
+    /// Number of synapses within an Axon Bundle
+    pub AxonBundleSynapseLocalCount
+);
+
+    create_wrapped_quantized_unsigned_integer!(
+    /// Number of synapses in general
+    pub SynapseCount
+);
 }
