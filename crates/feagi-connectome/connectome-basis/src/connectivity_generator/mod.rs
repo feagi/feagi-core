@@ -13,6 +13,8 @@ use crate::connectivity_generator::voxel_to_voxel::vector::ConnectivityGenerator
 use crate::connectivity_generator::voxel_to_voxel::voxel_to_all::ConnectivityGeneratorVoxelToAll;
 use crate::neuron_model::neuron_layout::NeuronLayout;
 use crate::quantization_levels::FeagiIndexQuantization;
+use crate::synapse_model::wrapped_indexing::AxonBundleSynapseLocalCount;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
 /// Used to create or remove connections
 pub trait ConnectivityGenerator<FIQ: FeagiIndexQuantization>:
@@ -34,3 +36,26 @@ pub enum ConnectivityGeneratorEnum<FIQ: FeagiIndexQuantization> {
     VoxelToAll(ConnectivityGeneratorVoxelToAll<FIQ>),
     Vector(ConnectivityGeneratorVoxelVector<FIQ>)
 }
+
+/// Why a connectivity generator could not be constructed for the given layouts
+#[derive(Debug, thiserror::Error, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConnectivityGeneratorInitError {
+    #[error("Number of synapses to generate exceeds the synapse index quantization")]
+    TooManySynapses,
+}
+
+//region Internal
+
+/// Multiplies the given factors into the number of neuron pairs a generator will create, failing
+/// if the result does not fit the synapse index quantization
+fn checked_pair_count<FIQ: FeagiIndexQuantization>(
+    factors: &[usize],
+) -> Result<AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant>, ConnectivityGeneratorInitError> {
+    let total_pairs = factors.iter()
+        .try_fold(1usize, |total, factor| total.checked_mul(*factor))
+        .ok_or(ConnectivityGeneratorInitError::TooManySynapses)?;
+    AxonBundleSynapseLocalCount::quant_try_from_usize(total_pairs)
+        .map_err(|_| ConnectivityGeneratorInitError::TooManySynapses)
+}
+
+//endregion

@@ -4,7 +4,7 @@ use std::fmt::Debug;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use feagi_basis::feagi_basis_proc_common::feagi_id;
-use feagi_connectome::connectome_basis::connectivity_generator::{ConnectivityGenerator, ConnectivityGeneratorEnum};
+use feagi_connectome::connectome_basis::connectivity_generator::{ConnectivityGenerator, ConnectivityGeneratorEnum, ConnectivityGeneratorInitError};
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::NeuronLayout;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::connectivity_rule::voxel_to_voxel::ConnectivityRuleVoxelToVoxelEnum;
@@ -26,20 +26,20 @@ Clone + Debug + Serialize + DeserializeOwned {
 
     
     
-    /// Validates this rule against the given layouts and spawns its generator. The layouts are
+    /// Spawns this rule's generator, which validates the rule against the given layouts. The layouts are
     /// passed whole (not just their cortical context) due to neuron index ordering
     fn spawn_generator(
         &self,
         input_layout: &Self::MappingInputLayout,
         output_layout: &Self::MappingOutputLayout,
-    ) -> Result<Self::Generator, ConnectivityRuleGeneratorInitError>;
+    ) -> Result<Self::Generator, ConnectivityGeneratorInitError>;
 
 
     fn spawn_generator_enum(
         &self,
         input_layout: &Self::MappingInputLayout,
         output_layout: &Self::MappingOutputLayout,
-    ) -> Result<ConnectivityGeneratorEnum<FIQ>, ConnectivityRuleGeneratorInitError> {
+    ) -> Result<ConnectivityGeneratorEnum<FIQ>, ConnectivityGeneratorInitError> {
         Ok(self.spawn_generator(input_layout, output_layout)?.into())
     }
 }
@@ -47,17 +47,4 @@ Clone + Debug + Serialize + DeserializeOwned {
 /// A genome storable rule for how a source area connects its neurons to a destination area
 pub enum ConnectivityRuleEnum<FIQ: FeagiIndexQuantization> {
     VoxelToVoxel(ConnectivityRuleVoxelToVoxelEnum<FIQ>)
-}
-
-
-
-
-#[derive(Debug, thiserror::Error)]
-pub enum ConnectivityRuleGeneratorInitError {
-    #[error("Source neuron lies outside the source area dimensions")]
-    SourceOutOfBounds,
-    #[error("Destination neuron lies outside the destination area dimensions")]
-    DestinationOutOfBounds,
-    #[error("Number of synapses to generate exceeds the synapse index quantization")]
-    TooManySynapses,
 }

@@ -1,8 +1,9 @@
-use crate::connectivity_generator::{ConnectivityGenerator, ConnectivityGeneratorEnum, LocalNeuronIndexPair};
+use crate::connectivity_generator::{checked_pair_count, ConnectivityGenerator, ConnectivityGeneratorEnum, ConnectivityGeneratorInitError, LocalNeuronIndexPair};
+use crate::neuron_model::neuron_layout::NeuronLayout;
 use crate::connectivity_generator::voxel_to_voxel::ConnectivityGeneratorVoxelToVoxel;
 use crate::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_model::wrapped_indexing::AxonBundleSynapseLocalCount;
+use crate::synapse_model::wrapped_indexing::{AxonBundleSynapseLocalCount, SynapseCount};
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
@@ -16,16 +17,21 @@ pub struct ConnectivityGeneratorVoxelAllToAll<FIQ: FeagiIndexQuantization> {
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelAllToAll<FIQ> {
+    /// Validates that the number of neuron pairs fits the synapse index quantization
     pub fn new(
         source_layout: NeuronLayoutVoxel<FIQ>,
         destination_layout: NeuronLayoutVoxel<FIQ>,
-        number_pairs: AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, ConnectivityGeneratorInitError> {
+        let number_pairs = checked_pair_count::<FIQ>(&[
+            source_layout.get_cortical_layout_context().spatial_element_count(),
+            destination_layout.get_cortical_layout_context().spatial_element_count(),
+        ])?;
+
+        Ok(Self {
             source_layout,
             destination_layout,
             number_pairs,
-        }
+        })
     }
 }
 
@@ -38,13 +44,13 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for Con
         &self.destination_layout
     }
 
-    fn number_of_neuron_pairs(&self) -> &AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant> {
-        &self.number_pairs
+    fn number_of_neuron_pairs(&self) -> AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant> {
+        self.number_pairs
     }
     
-    fn number_of_skipped_elements(&self) -> usize {
+    fn number_of_skipped_elements(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant> {
         // None are ever skipped, its an all to all
-        0
+        SynapseCount::QUANT_ZERO
     }
 
     fn iter(&self) -> impl ExactSizeIterator<Item=LocalNeuronIndexPair<FIQ>> {

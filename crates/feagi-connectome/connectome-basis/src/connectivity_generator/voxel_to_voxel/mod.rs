@@ -9,7 +9,7 @@ use crate::connectivity_generator::{ConnectivityGenerator, LocalNeuronIndexPair}
 use crate::neuron_model::neuron_layout::NeuronLayout;
 use crate::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_model::wrapped_indexing::AxonBundleSynapseLocalCount;
+use crate::synapse_model::wrapped_indexing::{AxonBundleSynapseLocalCount, SynapseCount};
 
 /// Connectivity generator that connects a voxel layout area to a voxel layout area.
 /// Validation must be done by the constructor, the generator functions must never fail
@@ -22,10 +22,11 @@ ConnectivityGenerator<FIQ, MappingInputLayout=NeuronLayoutVoxel<FIQ>,MappingOutp
     /// The layout of the destination area, which owns its dimensions and index ordering
     fn destination_layout(&self) -> &NeuronLayoutVoxel<FIQ>;
 
-    fn number_of_neuron_pairs(&self) -> &AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant>;
+    fn number_of_neuron_pairs(&self) -> AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant>;
 
-    /// How many of the rule's elements do not fit the given dimensions, and so generate no pairs
-    fn number_of_skipped_elements(&self) -> usize;
+    /// How many voxel pairs were skipped as their source or destination voxel does not fit the
+    /// given layouts, and so generate no neuron pairs
+    fn number_of_skipped_elements(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant>;
 
     fn iter(
         &self,

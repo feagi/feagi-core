@@ -4,9 +4,6 @@ pub mod voxel_to_all;
 pub mod all_to_all;
 
 use feagi_basis::feagi_basis_proc_common::feagi_id;
-use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::connectivity_rule::ConnectivityRule;
@@ -34,16 +31,3 @@ pub enum ConnectivityRuleVoxelToVoxelEnum<FIQ: FeagiIndexQuantization> {
     SingleVoxel(ConnectivityRuleSingleVoxel<FIQ>),
     VoxelToAll(ConnectivityRuleVoxelToAll<FIQ>),
 }
-
-//region Internal
-
-fn voxel_fits_within<FIQ: FeagiIndexQuantization>(
-    voxel: &CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>,
-    dims: &DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>,
-) -> bool {
-    // Zipping stops after XYZ, since voxels have no density axis
-    voxel.as_slice().iter().zip(dims.as_slice().iter())
-        .all(|(position, size)| position.quant_to_usize() < size.quant_to_usize())
-}
-
-//endregion

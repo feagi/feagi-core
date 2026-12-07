@@ -23,6 +23,16 @@ impl<FIQ: FeagiIndexQuantization> NeuronLayoutVoxel<FIQ> {
         CorticalAreaNeuronLocalIndex::new(self.helper.coordinate_to_linear(coordinates))
     }
 
+    /// If the given voxel lies within the XYZ dimensions of this layout
+    pub fn contains_voxel(
+        &self,
+        voxel: &CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>,
+    ) -> bool {
+        // Zipping stops after XYZ, since voxels have no density axis
+        voxel.as_slice().iter().zip(self.helper.get_dimensions().as_slice().iter())
+            .all(|(position, size)| position.quant_to_usize() < size.quant_to_usize())
+    }
+
     /// Gets the index of the neuron at the given density position within the given voxel.
     /// Does NOT check that the voxel or the density position fit this layout!
     pub fn voxel_neuron_to_index(

@@ -1,5 +1,6 @@
 use crate::connectivity_generator::voxel_to_voxel::ConnectivityGeneratorVoxelToVoxel;
-use crate::connectivity_generator::{ConnectivityGenerator, ConnectivityGeneratorEnum, LocalNeuronIndexPair};
+use crate::connectivity_generator::{checked_pair_count, ConnectivityGenerator, ConnectivityGeneratorEnum, ConnectivityGeneratorInitError, LocalNeuronIndexPair};
+use crate::neuron_model::neuron_layout::NeuronLayout;
 use crate::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_model::wrapped_indexing::AxonBundleSynapseLocalCount;
@@ -8,7 +9,8 @@ use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 
 /// Connectivity Generator (Voxel to Voxel) that connects every neuron of a single voxel in the
-/// source area to every neuron of the destination area. The voxel is validated to fit on creation.
+/// source area to every neuron of the destination area. If the voxel does not fit the source
+/// area, every voxel pair is skipped and nothing is generated
 #[derive(Clone, Debug)]
 pub struct ConnectivityGeneratorVoxelToAll<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
@@ -18,19 +20,25 @@ pub struct ConnectivityGeneratorVoxelToAll<FIQ: FeagiIndexQuantization> {
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToAll<FIQ> {
-    /// Construct a new single Voxel To All connectivity generator once we know everything is valid
-    pub fn new_validated(
+    /// Validates that the number of neuron pairs fits the synapse index quantization
+    pub fn new(
         source_layout: NeuronLayoutVoxel<FIQ>,
         destination_layout: NeuronLayoutVoxel<FIQ>,
         source: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>,
-        number_pairs: AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, ConnectivityGeneratorInitError> {
+        // A source voxel outside the source area leaves no valid voxel pairs
+        let number_pairs = checked_pair_count::<FIQ>(&[
+            usize::from(source_layout.contains_voxel(&source)),
+            source_layout.get_cortical_layout_context().as_slice()[3].quant_to_usize(),
+            destination_layout.get_cortical_layout_context().spatial_element_count(),
+        ])?;
+
+        Ok(Self {
             source_layout,
             destination_layout,
             source,
             number_pairs,
-        }
+        })
     }
 }
 
@@ -59,8 +67,13 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for Con
     }
 
     fn number_of_skipped_elements(&self) -> usize {
-        // The single source voxel is checked when spawning, so nothing is ever skipped
-        0
+        // Either the source voxel fits, or its pair with every destination voxel is skipped
+        if self.source_layout.contains_voxel(&self.source) {
+            0
+        } else {
+            let [x, y, z, _] = self.destination_dims().as_slice().map(|axis| axis.quant_to_usize());
+            x * y * z
+        }
     }
 
     fn iter(&self) -> impl ExactSizeIterator<Item = LocalNeuronIndexPair<FIQ>> {
