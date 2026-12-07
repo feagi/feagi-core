@@ -1,12 +1,13 @@
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_area::{CorticalTypedGenerator, CorticalTypedStorage, CorticalTypedStorageOrGenerator};
-use crate::genome::genome_object::{GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::genome::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_connectome::connectome_basis::neuron_model::wrapped_indexing::CorticalAreaEngineIndex;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, NeuronVisualizationVoxelByteIndex};
+use feagi_connectome::connectome_basis::visualization::CorticalAreaVisualizationContext;
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
-use std::collections::{HashSet};
+use std::collections::HashSet;
+
 
 //region Contexts
 

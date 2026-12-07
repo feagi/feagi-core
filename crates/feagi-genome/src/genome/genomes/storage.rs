@@ -1,12 +1,12 @@
-use std::collections::HashMap;
-use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::brain_region::InnerBrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_area::{CorticalTypedGenerator, CorticalTypedStorageOrGenerator};
-use crate::genome::genomes::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
-use crate::genome::genomes::cortical_area::CorticalAreaContainer;
+use crate::basis::cortical_area::CorticalTypedStorageOrGenerator;
+use crate::genome::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
+use crate::genome::containers::cortical_area::CorticalAreaContainer;
 use crate::genome::genomes::{Genome, GenomeInternal};
+use feagi_basis::target_frequency::TargetFrequency;
+use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use std::collections::HashMap;
 
 pub(crate) struct GenomeStorage<FIQ: FeagiIndexQuantization> {
     pub(crate) target_frequency: TargetFrequency,

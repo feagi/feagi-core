@@ -1,17 +1,15 @@
 use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID, InnerBrainRegionID};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::genome::genome_object::{GenomeObjectMetadata, GenomeObjectPositioning};
-use crate::genome::genomes::brain_region::{
+use crate::genome::containers::brain_region::{
     BrainRegionContainer, BrainRegionContainerRef, BrainRegionContainerRefMut, BrainRegionGenomeContext, BrainRegionHierarchyContextInner,
     BrainRegionHierarchyContextRoot,
 };
-use crate::genome::genomes::cortical_area::{CorticalAreaContainer, GenomeCorticalAreaContext, NeuroGenesisContext};
+use crate::genome::containers::cortical_area::{CorticalAreaContainer, GenomeCorticalAreaContext, NeuroGenesisContext};
+use crate::genome::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub mod brain_region;
-pub mod cortical_area;
 pub mod designer;
 pub mod storage;
 

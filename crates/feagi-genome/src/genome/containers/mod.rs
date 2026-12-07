@@ -1,6 +1,10 @@
 use feagi_basis::collections::spatial_context::integer_signed::SignedIntegerSpatial;
 use serde::{Deserialize, Serialize};
 
+pub mod brain_region;
+pub mod cortical_area;
+pub mod cortical_mapping;
+pub mod connectivity_rules;
 //region Positioning
 
 /// Specifies that a given genome object has positioning context in 2D and 3D space
@@ -11,8 +15,6 @@ pub trait GenomeObjectHasPositioning {
 
     // TODO default impl fns for getting positions, setting positions, checking things, etc
 }
-
-// TODO some sort of sizing thing should be a separate trait
 
 /// Defines the position of a Genome Object in 3D and 2D (CB) space relative to its parent brain region
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,10 +32,11 @@ impl Default for GenomeObjectPositioning {
     }
 }
 
+// TODO some sort of sizing thing should be a separate trait
+
 /// Defines the 3d coordinate of a genome object in relation to its parent brain region
 pub type GenomeObjectCoordinate3D =
 SignedIntegerSpatial<i64, 3>;
-
 /// Defines the 2d coordinate of a genome object in relation to its parent brain region (circuit)
 pub type GenomeObjectCoordinate2D =
 SignedIntegerSpatial<i64, 2>;

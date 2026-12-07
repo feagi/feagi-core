@@ -1,6 +1,7 @@
 pub mod single_voxel;
 pub mod all_to_voxel;
 pub mod voxel_to_all;
+pub mod all_to_all;
 
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, DimensionalCorticalAreaDimensions, DimensionalCorticalAreaNeuronCoordinates};
 use feagi_basis::prelude::{QuantizedUnsignedIntegerTrait, SpatialCoordinate};

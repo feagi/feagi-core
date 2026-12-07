@@ -1,8 +1,7 @@
 use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID, InnerBrainRegionID, RootBrainRegionID};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::genome::genome_object::{GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::genome::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use std::collections::HashSet;
-
 //region Contexts
 
 //region Genome Context

@@ -1,10 +1,9 @@
-
+use crate::basis::brain_region::BrainRegionID;
+use crate::basis::cortical_area::CorticalTypedSpawningValidated;
+use crate::genome::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditNothing, ConnectomeEditStep};
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeStepCorticalAreaAdd;
-use crate::basis::brain_region::BrainRegionID;
-use crate::basis::cortical_area::CorticalTypedSpawningValidated;
-use crate::genome::genome_object::{GenomeObjectMetadata, GenomeObjectPositioning};
 
 
 /// One step of editing the genome, with or without connectome consequences

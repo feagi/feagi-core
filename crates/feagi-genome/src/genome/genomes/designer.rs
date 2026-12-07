@@ -1,15 +1,14 @@
-use std::collections::HashMap;
-use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID, InnerBrainRegionID};
+use crate::basis::brain_region::InnerBrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_area::CorticalTypedGenerator;
-use crate::genome::genome_object::{GenomeObjectMetadata, GenomeObjectPositioning};
-use crate::genome::genomes::brain_region::{BrainRegionContainer, BrainRegionContextDesigner, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
-use crate::genome::genomes::cortical_area::{CorticalAreaContainer, GenomeCorticalAreaContextDesigner};
+use crate::genome::containers::brain_region::{BrainRegionContainer, BrainRegionContextDesigner, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
+use crate::genome::containers::cortical_area::{CorticalAreaContainer, GenomeCorticalAreaContextDesigner};
 use crate::genome::genomes::{Genome, GenomeInternal};
+use feagi_basis::target_frequency::TargetFrequency;
+use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use std::collections::HashMap;
 
-pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization>  {
+pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     pub(crate) state: DesignerGenomeState,
     pub(crate) target_frequency: TargetFrequency,
     pub(crate) root_brain_region: (BrainRegionContainer<BrainRegionHierarchyContextRoot>, BrainRegionContextDesigner),

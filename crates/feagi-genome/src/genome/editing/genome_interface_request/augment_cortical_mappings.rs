@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use crate::basis::connectivity_rule::ConnectivityRuleID;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 
 
@@ -6,17 +7,10 @@ use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 pub struct GenomeInterfaceRequestAugmentCorticalMappings {
     source_area: CorticalIdentifier,
     destination_area: CorticalIdentifier,
+    //adding_mappings: ,
+    deleting_mappings: Vec<ConnectivityRuleID>
     // TODO
 }
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct GenomeInterfaceResponseAugmentCorticalMappings {
-    mappings_added: ()
-    // TODO
-}
-
-
-
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GenomeInterfaceRequestAugmentCorticalMapping {
@@ -24,4 +18,18 @@ pub struct GenomeInterfaceRequestAugmentCorticalMapping {
     // TODO delay (uint min 1)
 
     // TODO enum constructor
+}
+
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GenomeInterfaceResponseAugmentCorticalMappings {
+    mappings_changed: Vec<CorticalMappingEntryChange>
+}
+
+/// Defines if a CorticalMapping Was Added, Removed, or Untouched
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum CorticalMappingEntryChange {
+    NoChange(ConnectivityRuleID),
+    Added(ConnectivityRuleID),
+    Removed(ConnectivityRuleID),
 }

@@ -1,6 +1,6 @@
-use serde::{Deserialize, Serialize};
+use crate::genome::containers::GenomeObjectMetadata;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::genome::genome_object::GenomeObjectMetadata;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GenomeInterfaceRequestAugmentConnectivityRule<FIQ: FeagiIndexQuantization> {

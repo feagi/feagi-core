@@ -2,7 +2,7 @@
 
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
 use feagi_genome::basis::brain_region::BrainRegionID;
-use feagi_genome::genome::genome_object::GenomeObjectMetadata;
+use feagi_genome::genome::containers::GenomeObjectMetadata;
 use feagi_genome::genome::genomes::designer::DesignerGenome;
 
 #[test]

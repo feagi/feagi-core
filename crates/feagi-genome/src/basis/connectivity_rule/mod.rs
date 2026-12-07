@@ -7,6 +7,7 @@ use feagi_basis::feagi_basis_proc_common::feagi_id;
 use feagi_connectome::connectome_basis::connectivity_generator::{ConnectivityGenerator, ConnectivityGeneratorEnum};
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::NeuronLayout;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::connectivity_rule::voxel_to_voxel::ConnectivityRuleVoxelToVoxelEnum;
 
 feagi_id! {
     /// Specifies a unique synapse mapping rule that describes the pattern of how synapses are
@@ -16,13 +17,15 @@ feagi_id! {
     base64 = Base64EncodedConnectivityRuleID,
 }
 
-/// A genome storable rule for how a source area connects its neurons to a destination area.
+/// A genome storable rule for how a source area connects its neurons to a destination area
 pub trait ConnectivityRule<FIQ: FeagiIndexQuantization>:
 Clone + Debug + Serialize + DeserializeOwned {
     type MappingInputLayout: NeuronLayout<FIQ>;
     type MappingOutputLayout: NeuronLayout<FIQ>;
     type Generator: ConnectivityGenerator<FIQ,MappingInputLayout=Self::MappingInputLayout, MappingOutputLayout=Self::MappingOutputLayout>;
 
+    
+    
     /// Validates this rule against the given layouts and spawns its generator. The layouts are
     /// passed whole (not just their cortical context) due to neuron index ordering
     fn spawn_generator(
@@ -39,7 +42,11 @@ Clone + Debug + Serialize + DeserializeOwned {
     ) -> Result<ConnectivityGeneratorEnum<FIQ>, ConnectivityRuleGeneratorInitError> {
         Ok(self.spawn_generator(input_layout, output_layout)?.into())
     }
+}
 
+/// A genome storable rule for how a source area connects its neurons to a destination area
+pub enum ConnectivityRuleEnum<FIQ: FeagiIndexQuantization> {
+    VoxelToVoxel(ConnectivityRuleVoxelToVoxelEnum<FIQ>)
 }
 
 
