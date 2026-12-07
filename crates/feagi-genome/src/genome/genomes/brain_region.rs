@@ -1,7 +1,7 @@
 use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID, InnerBrainRegionID, RootBrainRegionID};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::genome::genome_object::{GenomeObjectMetadata, GenomeObjectPositioning};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 //region Contexts
 
@@ -23,10 +23,7 @@ pub trait BrainRegionGenomeContext: Default {
 //region Storage
 
 /// In the case of dense storage, we dont want to store additional data
-#[derive(Default, Clone)]
-pub struct BrainRegionContextStorage;
-
-impl BrainRegionGenomeContext for BrainRegionContextStorage {
+impl BrainRegionGenomeContext for () {
     fn add_region_as_child(&mut self, _id: InnerBrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
         Ok(())
     }
@@ -135,59 +132,50 @@ impl BrainRegionHierarchyContext for BrainRegionHierarchyContextInner {
 //region Data
 
 /// Methods expected for any container type, all brain regions will have these immut methods
-pub trait BrainRegionContainerUniversal<CachingContext: BrainRegionGenomeContext> {
+pub trait BrainRegionContainerUniversal {
     fn get_ancestor_id(&self) -> &BrainRegionAncestryID;
     fn get_metadata(&self) -> &GenomeObjectMetadata;
     fn is_root_region(&self) -> bool;
-    fn get_genome_context(&self) -> &CachingContext;
 }
 
 /// Methods expected for any mut container type, all brain regions will have these mut methods
-pub trait BrainRegionContainerUniversalMut<CachingContext: BrainRegionGenomeContext>: BrainRegionContainerUniversal<CachingContext> {
+pub trait BrainRegionContainerUniversalMut: BrainRegionContainerUniversal {
     fn get_metadata_mut(&mut self) -> &mut GenomeObjectMetadata;
-    fn get_genome_context_mut(&mut self) -> &mut CachingContext;
 }
 
 //region Container
 
 #[derive(Clone)]
-pub struct BrainRegionContainer<BrainRegionContext: BrainRegionGenomeContext, HierarchyContext: BrainRegionHierarchyContext> {
+pub struct BrainRegionContainer<HierarchyContext: BrainRegionHierarchyContext> {
     ancestor_id: BrainRegionAncestryID,
     metadata: GenomeObjectMetadata,
     hierarchy: HierarchyContext,
-    context: BrainRegionContext,
 }
 
-impl<CachingContext: BrainRegionGenomeContext, HierarchyContext: BrainRegionHierarchyContext> BrainRegionContainerUniversal<CachingContext>
-    for BrainRegionContainer<CachingContext, HierarchyContext>
-{
+impl<HierarchyContext: BrainRegionHierarchyContext> BrainRegionContainerUniversal for BrainRegionContainer<HierarchyContext> {
     fn get_ancestor_id(&self) -> &BrainRegionAncestryID {
         &self.ancestor_id
     }
     fn get_metadata(&self) -> &GenomeObjectMetadata {
         &self.metadata
     }
-    fn is_root_region(&self) -> bool { HierarchyContext::IS_ROOT }
-    fn get_genome_context(&self) -> &CachingContext { &self.context }
+    fn is_root_region(&self) -> bool {
+        HierarchyContext::IS_ROOT
+    }
 }
 
-impl<CachingContext: BrainRegionGenomeContext, HierarchyContext: BrainRegionHierarchyContext> BrainRegionContainerUniversalMut<CachingContext>
-    for BrainRegionContainer<CachingContext, HierarchyContext>
-{
+impl<HierarchyContext: BrainRegionHierarchyContext> BrainRegionContainerUniversalMut for BrainRegionContainer<HierarchyContext> {
     fn get_metadata_mut(&mut self) -> &mut GenomeObjectMetadata {
         &mut self.metadata
     }
-
-    fn get_genome_context_mut(&mut self) -> &mut CachingContext {&mut self.context}
 }
 
-impl<CachingContext: BrainRegionGenomeContext> BrainRegionContainer<CachingContext, BrainRegionHierarchyContextRoot> {
+impl BrainRegionContainer<BrainRegionHierarchyContextRoot> {
     pub fn new_root(ancestor_id: BrainRegionAncestryID, metadata: GenomeObjectMetadata, root_id: RootBrainRegionID) -> Self {
         Self {
             ancestor_id,
             metadata,
             hierarchy: BrainRegionHierarchyContextRoot { root_id },
-            context: Default::default(),
         }
     }
 
@@ -196,7 +184,7 @@ impl<CachingContext: BrainRegionGenomeContext> BrainRegionContainer<CachingConte
     }
 }
 
-impl<CachingContext: BrainRegionGenomeContext> BrainRegionContainer<CachingContext, BrainRegionHierarchyContextInner> {
+impl BrainRegionContainer<BrainRegionHierarchyContextInner> {
     pub fn new_inner(
         ancestor_id: BrainRegionAncestryID,
         metadata: GenomeObjectMetadata,
@@ -207,7 +195,6 @@ impl<CachingContext: BrainRegionGenomeContext> BrainRegionContainer<CachingConte
             ancestor_id,
             metadata,
             hierarchy: BrainRegionHierarchyContextInner { parent_region, positioning },
-            context: Default::default(),
         }
     }
 
@@ -224,12 +211,12 @@ impl<CachingContext: BrainRegionGenomeContext> BrainRegionContainer<CachingConte
 
 //region ContainerRef / Mut
 
-pub enum BrainRegionContainerRef<'a, CachingContext: BrainRegionGenomeContext> {
-    Root(&'a BrainRegionContainer<CachingContext, BrainRegionHierarchyContextRoot>),
-    Inner(&'a BrainRegionContainer<CachingContext, BrainRegionHierarchyContextInner>),
+pub enum BrainRegionContainerRef<'a> {
+    Root(&'a BrainRegionContainer<BrainRegionHierarchyContextRoot>),
+    Inner(&'a BrainRegionContainer<BrainRegionHierarchyContextInner>),
 }
 
-impl<'a, CachingContext: BrainRegionGenomeContext> BrainRegionContainerUniversal<CachingContext> for BrainRegionContainerRef<'a, CachingContext> {
+impl<'a> BrainRegionContainerUniversal for BrainRegionContainerRef<'a> {
     fn get_ancestor_id(&self) -> &BrainRegionAncestryID {
         match self {
             BrainRegionContainerRef::Root(region) => region.get_ancestor_id(),
@@ -246,25 +233,18 @@ impl<'a, CachingContext: BrainRegionGenomeContext> BrainRegionContainerUniversal
 
     fn is_root_region(&self) -> bool {
         match self {
-            BrainRegionContainerRef::Root(_) => {true}
-            BrainRegionContainerRef::Inner(_) => {false}
-        }
-    }
-
-    fn get_genome_context(&self) -> &CachingContext {
-        match self {
-            BrainRegionContainerRef::Root(region) => &region.context,
-            BrainRegionContainerRef::Inner(region) => &region.context,
+            BrainRegionContainerRef::Root(_) => true,
+            BrainRegionContainerRef::Inner(_) => false,
         }
     }
 }
 
-pub enum BrainRegionContainerRefMut<'a, CachingContext: BrainRegionGenomeContext> {
-    Root(&'a mut BrainRegionContainer<CachingContext, BrainRegionHierarchyContextRoot>),
-    Inner(&'a mut BrainRegionContainer<CachingContext, BrainRegionHierarchyContextInner>),
+pub enum BrainRegionContainerRefMut<'a> {
+    Root(&'a mut BrainRegionContainer<BrainRegionHierarchyContextRoot>),
+    Inner(&'a mut BrainRegionContainer<BrainRegionHierarchyContextInner>),
 }
 
-impl<'a, CachingContext: BrainRegionGenomeContext> BrainRegionContainerUniversal<CachingContext> for BrainRegionContainerRefMut<'a, CachingContext> {
+impl<'a> BrainRegionContainerUniversal for BrainRegionContainerRefMut<'a> {
     fn get_ancestor_id(&self) -> &BrainRegionAncestryID {
         match self {
             BrainRegionContainerRefMut::Root(region) => region.get_ancestor_id(),
@@ -281,36 +261,20 @@ impl<'a, CachingContext: BrainRegionGenomeContext> BrainRegionContainerUniversal
 
     fn is_root_region(&self) -> bool {
         match self {
-            BrainRegionContainerRefMut::Root(_) => {true}
-            BrainRegionContainerRefMut::Inner(_) => {false}
-        }
-    }
-
-    fn get_genome_context(&self) -> &CachingContext {
-        match self {
-            BrainRegionContainerRefMut::Root(region) => &region.context,
-            BrainRegionContainerRefMut::Inner(region) => &region.context,
+            BrainRegionContainerRefMut::Root(_) => true,
+            BrainRegionContainerRefMut::Inner(_) => false,
         }
     }
 }
 
-impl<'a, CachingContext: BrainRegionGenomeContext> BrainRegionContainerUniversalMut<CachingContext> for BrainRegionContainerRefMut<'a, CachingContext> {
+impl<'a> BrainRegionContainerUniversalMut for BrainRegionContainerRefMut<'a> {
     fn get_metadata_mut(&mut self) -> &mut GenomeObjectMetadata {
         match self {
             BrainRegionContainerRefMut::Root(region) => region.get_metadata_mut(),
             BrainRegionContainerRefMut::Inner(region) => region.get_metadata_mut(),
         }
     }
-
-    fn get_genome_context_mut(&mut self) -> &mut CachingContext {
-        match self {
-            BrainRegionContainerRefMut::Root(region) => &mut region.context,
-            BrainRegionContainerRefMut::Inner(region) => &mut region.context,
-        }
-    }
 }
 //endregion
 
 //endregion
-
-

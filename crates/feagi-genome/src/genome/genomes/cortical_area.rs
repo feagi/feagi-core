@@ -28,10 +28,7 @@ pub struct GenomeCorticalAreaContextDesigner<FIQ: FeagiIndexQuantization> {
 impl<FIQ: FeagiIndexQuantization> GenomeCorticalAreaContext for GenomeCorticalAreaContextDesigner<FIQ> {}
 
 /// In the case of dense storage, we dont want to store additional data
-#[derive(Default, Clone)]
-pub struct GenomeCorticalAreaContextStorage;
-
-impl GenomeCorticalAreaContext for GenomeCorticalAreaContextStorage {}
+impl GenomeCorticalAreaContext for () {}
 
 
 /// If we only allow storage, Generator, or Either
@@ -50,24 +47,21 @@ impl<FIQ: FeagiIndexQuantization> NeuroGenesisContext<FIQ> for CorticalTypedStor
 //endregion
 
 #[derive(Debug)]
-pub struct CorticalAreaContainer<FIQ, GenomeContext, NeuronGenesisContext>
+pub struct CorticalAreaContainer<FIQ, NeuronGenesisContext>
 where
     FIQ: FeagiIndexQuantization,
-    GenomeContext: GenomeCorticalAreaContext,
     NeuronGenesisContext: NeuroGenesisContext<FIQ>,
 {
     metadata: GenomeObjectMetadata,
     positioning: GenomeObjectPositioning,
     parent_id: BrainRegionID,
     neurogenesis: NeuronGenesisContext,
-    genome_context: GenomeContext,
     _p: core::marker::PhantomData<FIQ>,
 }
 
-impl<FIQ, GenomeContext, NeuronGenesisContext> CorticalAreaContainer<FIQ, GenomeContext, NeuronGenesisContext>
+impl<FIQ, NeuronGenesisContext> CorticalAreaContainer<FIQ, NeuronGenesisContext>
 where
     FIQ: FeagiIndexQuantization,
-    GenomeContext: GenomeCorticalAreaContext,
     NeuronGenesisContext: NeuroGenesisContext<FIQ>,
 {
     pub fn new(
@@ -75,14 +69,12 @@ where
         positioning: GenomeObjectPositioning,
         parent_id: BrainRegionID,
         neurogenesis: NeuronGenesisContext,
-        genome_context: GenomeContext,
     ) -> Self {
         Self {
             metadata,
             positioning,
             parent_id,
             neurogenesis,
-            genome_context,
             _p: Default::default()
         }
     }

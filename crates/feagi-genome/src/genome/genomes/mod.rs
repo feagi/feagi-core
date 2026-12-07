@@ -2,8 +2,8 @@ use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID, InnerBrai
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::genome::genome_object::{GenomeObjectMetadata, GenomeObjectPositioning};
 use crate::genome::genomes::brain_region::{
-    BrainRegionContainer, BrainRegionContainerRef, BrainRegionContainerRefMut, BrainRegionContainerUniversalMut, BrainRegionGenomeContext,
-    BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot,
+    BrainRegionContainer, BrainRegionContainerRef, BrainRegionContainerRefMut, BrainRegionGenomeContext, BrainRegionHierarchyContextInner,
+    BrainRegionHierarchyContextRoot,
 };
 use crate::genome::genomes::cortical_area::{CorticalAreaContainer, GenomeCorticalAreaContext, NeuroGenesisContext};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -13,29 +13,30 @@ use std::collections::HashMap;
 pub mod brain_region;
 pub mod cortical_area;
 pub mod designer;
+pub mod storage;
 
 /// Allows access to internal data states of a Genome Implementation
 pub trait Genome<FIQ: FeagiIndexQuantization>: GenomeInternal<FIQ> {
-    
+
     //region Brain Region
 
-    fn get_root_brain_region(&self) -> &BrainRegionContainer<Self::BrainRegionContext, BrainRegionHierarchyContextRoot>;
+    fn get_root_brain_region(&self) -> &(BrainRegionContainer<BrainRegionHierarchyContextRoot>, Self::BrainRegionContext);
 
     fn get_inner_brain_regions(
         &self,
-    ) -> &HashMap<InnerBrainRegionID, BrainRegionContainer<Self::BrainRegionContext, BrainRegionHierarchyContextInner>>;
+    ) -> &HashMap<InnerBrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext)>;
 
     /// Returns the brain region ref for an inner region by id
     fn get_brain_region_inner(
         &self,
         region_id: &InnerBrainRegionID,
-    ) -> Option<&BrainRegionContainer<Self::BrainRegionContext, BrainRegionHierarchyContextInner>> {
+    ) -> Option<&(BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext)> {
         self.get_inner_brain_regions().get(region_id)
     }
 
     /// Returns true if the given brain region ID is contained by the genome (root or inner)
     fn contains_brain_region_id(&self, region_id: &BrainRegionID) -> bool {
-        if self.get_root_brain_region().get_root_id() == region_id {
+        if self.get_root_brain_region().0.get_root_id() == region_id {
             true
         } else {
             let id = region_id.clone(); // TODO BAD! we should do some pointer stuff instead
@@ -45,24 +46,23 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: GenomeInternal<FIQ> {
     }
 
     /// Returns the brain region ref for a root or inner region by id
-    fn get_brain_region_any(&self, region_id: &BrainRegionID) -> Option<BrainRegionContainerRef<Self::BrainRegionContext>> {
-        if self.get_root_brain_region().get_root_id() == region_id {
-            return Some(BrainRegionContainerRef::Root(&self.get_root_brain_region()));
+    fn get_brain_region_any(&self, region_id: &BrainRegionID) -> Option<(BrainRegionContainerRef<'_>, &Self::BrainRegionContext)> {
+        let (root, root_context) = self.get_root_brain_region();
+        if root.get_root_id() == region_id {
+            return Some((BrainRegionContainerRef::Root(root), root_context));
         }
         let id = region_id.clone(); // TODO BAD! we should do some pointer stuff instead
         let id = id.into();
-        if let Some(inner) = self.get_inner_brain_regions().get(&id) {
-            Some(BrainRegionContainerRef::Inner(inner))
-        } else {
-            None
-        }
+        self.get_inner_brain_regions()
+            .get(&id)
+            .map(|(inner, inner_context)| (BrainRegionContainerRef::Inner(inner), inner_context))
     }
 
     //endregion
 
     //region Cortical Area
 
-    fn get_cortical_areas(&self) -> &HashMap<CorticalIdentifier, CorticalAreaContainer<FIQ, Self::CorticalAreaContext, Self::NeuroGenesisContext>>;
+    fn get_cortical_areas(&self) -> &HashMap<CorticalIdentifier, (CorticalAreaContainer<FIQ, Self::NeuroGenesisContext>, Self::CorticalAreaContext)>;
 
     /// Returns true if the given cortical identifier has a cortical area
     fn contains_cortical_area_id(&self, cortical_identifier: &CorticalIdentifier) -> bool {
@@ -73,18 +73,18 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: GenomeInternal<FIQ> {
     fn get_cortical_area(
         &self,
         cortical_identifier: &CorticalIdentifier,
-    ) -> Option<&CorticalAreaContainer<FIQ, Self::CorticalAreaContext, Self::NeuroGenesisContext>> {
+    ) -> Option<&(CorticalAreaContainer<FIQ, Self::NeuroGenesisContext>, Self::CorticalAreaContext)> {
         self.get_cortical_areas().get(cortical_identifier)
     }
 
     //endregion
 
     //region Connectivity Rules
-    
+
     //endregion
-    
+
     //region Cortical Mappings
-    
+
     //endregion
 }
 
@@ -103,27 +103,26 @@ pub(crate) trait GenomeInternal<FIQ: FeagiIndexQuantization> {
 
     //region Brain Region
 
-    fn get_root_brain_region_mut(&mut self) -> &mut BrainRegionContainer<Self::BrainRegionContext, BrainRegionHierarchyContextRoot>;
+    fn get_root_brain_region_mut(&mut self) -> &mut (BrainRegionContainer<BrainRegionHierarchyContextRoot>, Self::BrainRegionContext);
 
     fn get_inner_brain_regions_mut(
         &mut self,
-    ) -> &mut HashMap<InnerBrainRegionID, BrainRegionContainer<Self::BrainRegionContext, BrainRegionHierarchyContextInner>>;
+    ) -> &mut HashMap<InnerBrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext)>;
 
     /// Returns the brain region ref for a root or inner region by id
-    fn get_brain_region_any_mut(&mut self, region_id: &BrainRegionID) -> Option<BrainRegionContainerRefMut<Self::BrainRegionContext>> {
-        if self.get_root_brain_region_mut().get_root_id() == region_id {
-            return Some(BrainRegionContainerRefMut::Root(self.get_root_brain_region_mut()));
+    fn get_brain_region_any_mut(&mut self, region_id: &BrainRegionID) -> Option<(BrainRegionContainerRefMut<'_>, &mut Self::BrainRegionContext)> {
+        if self.get_root_brain_region_mut().0.get_root_id() == region_id {
+            let (root, root_context) = self.get_root_brain_region_mut();
+            return Some((BrainRegionContainerRefMut::Root(root), root_context));
         }
         let id = region_id.clone(); // TODO BAD! we should do some pointer stuff instead
         let id: InnerBrainRegionID = id.into();
-        if let Some(inner) = self.get_inner_brain_regions_mut().get_mut(&id) {
-            Some(BrainRegionContainerRefMut::Inner(inner))
-        } else {
-            None
-        }
+        self.get_inner_brain_regions_mut()
+            .get_mut(&id)
+            .map(|(inner, inner_context)| (BrainRegionContainerRefMut::Inner(inner), inner_context))
     }
 
-    /// Assuming valid parameters, adds a brain region to the genome  
+    /// Assuming valid parameters, adds a brain region to the genome
     fn add_new_inner_brain_region_to_genome_unchecked(
         &mut self,
         new_id: InnerBrainRegionID,
@@ -132,12 +131,12 @@ pub(crate) trait GenomeInternal<FIQ: FeagiIndexQuantization> {
         metadata: GenomeObjectMetadata,
         positioning: GenomeObjectPositioning,
     ) {
-        let mut parent = self.get_brain_region_any_mut(&parent_region).unwrap();
-        parent.get_genome_context_mut().add_region_as_child(new_id.clone()).unwrap();
+        let (_, parent_context) = self.get_brain_region_any_mut(&parent_region).unwrap();
+        parent_context.add_region_as_child(new_id.clone()).unwrap();
 
         let container = BrainRegionContainer::new_inner(ancestor_id, metadata, positioning, parent_region);
 
-        self.get_inner_brain_regions_mut().insert(new_id.clone(), container);
+        self.get_inner_brain_regions_mut().insert(new_id.clone(), (container, Default::default()));
     }
 
     //endregion
@@ -146,7 +145,7 @@ pub(crate) trait GenomeInternal<FIQ: FeagiIndexQuantization> {
 
     fn get_cortical_areas_mut(
         &mut self,
-    ) -> &mut HashMap<CorticalIdentifier, CorticalAreaContainer<FIQ, Self::CorticalAreaContext, Self::NeuroGenesisContext>>;
+    ) -> &mut HashMap<CorticalIdentifier, (CorticalAreaContainer<FIQ, Self::NeuroGenesisContext>, Self::CorticalAreaContext)>;
 
     /// assuming valid parameters, adds a cortical area to the genome (does NOT do anything to connectome!)
     fn add_new_cortical_area_to_genome_unchecked(
@@ -158,13 +157,14 @@ pub(crate) trait GenomeInternal<FIQ: FeagiIndexQuantization> {
         neurogenesis: Self::NeuroGenesisContext,
         genome_context: Self::CorticalAreaContext,
     ) {
-        let mut parent_region = self.get_brain_region_any_mut(&parent_id).unwrap();
+        let (_, parent_context) = self.get_brain_region_any_mut(&parent_id).unwrap();
 
-        parent_region.get_genome_context_mut().add_area_as_child(cortical_id.clone()).unwrap();
+        parent_context.add_area_as_child(cortical_id.clone()).unwrap();
 
-        let container = CorticalAreaContainer::new(metadata, positioning, parent_id, neurogenesis, genome_context);
+        let container = CorticalAreaContainer::new(metadata, positioning, parent_id, neurogenesis);
 
-        self.get_cortical_areas_mut().insert(cortical_id, container).unwrap();
+        let previous = self.get_cortical_areas_mut().insert(cortical_id, (container, genome_context));
+        debug_assert!(previous.is_none());
     }
 
     //endregion
