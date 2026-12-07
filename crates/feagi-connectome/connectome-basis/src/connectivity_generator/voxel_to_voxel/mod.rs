@@ -24,9 +24,9 @@ ConnectivityGenerator<FIQ, MappingInputLayout=NeuronLayoutVoxel<FIQ>,MappingOutp
 
     fn number_of_neuron_pairs(&self) -> AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant>;
 
-    /// How many voxel pairs were skipped as their source or destination voxel does not fit the
+    /// How many neurons pairs were skipped as their source or destination voxel does not fit the
     /// given layouts, and so generate no neuron pairs
-    fn number_of_skipped_elements(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant>;
+    fn number_skipped_neuron_pairs(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant>;
 
     fn iter(
         &self,

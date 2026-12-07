@@ -1,6 +1,6 @@
 use crate::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_model::wrapped_indexing::AxonBundleSynapseLocalCount;
+use crate::synapse_model::wrapped_indexing::{AxonBundleSynapseLocalCount, SynapseCount};
 use feagi_basis::prelude::{QuantizedUnsignedIntegerTrait, SpatialCoordinate};
 use feagi_basis::voxels::{CorticalAreaVoxelCoordinateAxisPosition, CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex};
 use crate::connectivity_generator::{checked_pair_count, ConnectivityGenerator, ConnectivityGeneratorEnum, ConnectivityGeneratorInitError, LocalNeuronIndexPair};
@@ -14,7 +14,7 @@ pub struct ConnectivityGeneratorVoxelVector<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
     destination_layout: NeuronLayoutVoxel<FIQ>,
     number_pairs: AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant>,
-    number_skipped: usize,
+    number_skipped: SynapseCount<FIQ::SynapseIndexCountQuant>,
     offsets: Vec<ConnectivityGeneratorVoxelVectorElement<FIQ>>,
 }
 
@@ -35,7 +35,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelVector<FIQ> {
         // Offsets are pure translations, so the source voxels that land inside the destination
         // form a box per element. No need to walk the voxels to count them
         let mut valid_voxel_pairs: usize = 0;
-        let mut number_skipped: usize = 0;
+        let mut skipped_voxel_pairs: usize = 0;
         for element in &offsets {
             let [range_x, range_y, range_z] = element.valid_source_ranges(
                 [source_x, source_y, source_z],
@@ -44,7 +44,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelVector<FIQ> {
             let element_valid = range_x.len() * range_y.len() * range_z.len();
             valid_voxel_pairs = valid_voxel_pairs.checked_add(element_valid)
                 .ok_or(ConnectivityGeneratorInitError::TooManySynapses)?;
-            number_skipped = number_skipped.saturating_add(source_voxel_count - element_valid);
+            skipped_voxel_pairs = skipped_voxel_pairs.saturating_add(source_voxel_count - element_valid);
         }
 
         // Every neuron of a valid source voxel connects to every neuron of its destination voxel
@@ -58,7 +58,10 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelVector<FIQ> {
             source_layout,
             destination_layout,
             number_pairs,
-            number_skipped,
+            // A skipped voxel pair skips every neuron pair between the two voxels
+            number_skipped: SynapseCount::quant_from_usize_unchecked(
+                skipped_voxel_pairs.saturating_mul(source_density).saturating_mul(destination_density)
+            ),
             offsets,
         })
     }
@@ -87,11 +90,11 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for Con
         &self.destination_layout
     }
 
-    fn number_of_neuron_pairs(&self) -> &AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant> {
-        &self.number_pairs
+    fn number_of_neuron_pairs(&self) -> AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant> {
+        self.number_pairs
     }
 
-    fn number_of_skipped_elements(&self) -> usize {
+    fn number_skipped_neuron_pairs(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant> {
         self.number_skipped
     }
 

@@ -3,14 +3,14 @@ use crate::connectivity_generator::{checked_pair_count, ConnectivityGenerator, C
 use crate::neuron_model::neuron_layout::NeuronLayout;
 use crate::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_model::wrapped_indexing::AxonBundleSynapseLocalCount;
+use crate::synapse_model::wrapped_indexing::{AxonBundleSynapseLocalCount, SynapseCount};
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 
 /// Connectivity Generator (Voxel to Voxel) that connects every neuron of a single voxel in the
 /// source area to every neuron of the destination area. If the voxel does not fit the source
-/// area, every voxel pair is skipped and nothing is generated
+/// area, every neuron pair is skipped and nothing is generated
 #[derive(Clone, Debug)]
 pub struct ConnectivityGeneratorVoxelToAll<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
@@ -62,17 +62,19 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for Con
         &self.destination_layout
     }
 
-    fn number_of_neuron_pairs(&self) -> &AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant> {
-        &self.number_pairs
+    fn number_of_neuron_pairs(&self) -> AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant> {
+        self.number_pairs
     }
 
-    fn number_of_skipped_elements(&self) -> usize {
-        // Either the source voxel fits, or its pair with every destination voxel is skipped
+    fn number_skipped_neuron_pairs(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant> {
+        // Either the source voxel fits, or every pair of a neuron of that voxel with a
+        // destination neuron is skipped
         if self.source_layout.contains_voxel(&self.source) {
-            0
+            SynapseCount::QUANT_ZERO
         } else {
-            let [x, y, z, _] = self.destination_dims().as_slice().map(|axis| axis.quant_to_usize());
-            x * y * z
+            let source_density = self.source_dims().as_slice()[3].quant_to_usize();
+            let destination_neurons = self.destination_dims().spatial_element_count();
+            SynapseCount::quant_from_usize_unchecked(source_density.saturating_mul(destination_neurons))
         }
     }
 

@@ -10,7 +10,7 @@ use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 
 /// Connectivity Generator (Voxel to Voxel) that connects every neuron of the source area to every
 /// neuron of a single voxel in the destination area. If the voxel does not fit the destination
-/// area, every voxel pair is skipped and nothing is generated
+/// area, every neuron pair is skipped and nothing is generated
 #[derive(Debug, Clone)]
 pub struct ConnectivityGeneratorAllToVoxel<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
@@ -66,13 +66,15 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for Con
         self.number_pairs
     }
 
-    fn number_of_skipped_elements(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant> {
-        // Either the destination voxel fits, or every source voxel's pair with it is skipped
+    fn number_skipped_neuron_pairs(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant> {
+        // Either the destination voxel fits, or every pair of a source neuron with a neuron of
+        // that voxel is skipped
         if self.destination_layout.contains_voxel(&self.destination) {
             SynapseCount::QUANT_ZERO
         } else {
-            let [x, y, z, _] = self.source_dims().as_slice().map(|axis| axis.quant_to_usize());
-            SynapseCount::quant_from_usize_unchecked(x * y * z)
+            let source_neurons = self.source_dims().spatial_element_count();
+            let destination_density = self.destination_dims().as_slice()[3].quant_to_usize();
+            SynapseCount::quant_from_usize_unchecked(source_neurons.saturating_mul(destination_density))
         }
     }
 

@@ -48,7 +48,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for Con
         self.number_pairs
     }
     
-    fn number_of_skipped_elements(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant> {
+    fn number_skipped_neuron_pairs(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant> {
         // None are ever skipped, its an all to all
         SynapseCount::QUANT_ZERO
     }

@@ -8,8 +8,8 @@ use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 
 /// Connectivity Generator (Voxel to Voxel) that connects every neuron of a single source voxel to
-/// every neuron of a single destination voxel. If either voxel does not fit its area, the voxel
-/// pair is skipped and nothing is generated
+/// every neuron of a single destination voxel. If either voxel does not fit its area, every
+/// neuron pair is skipped and nothing is generated
 #[derive(Clone, Debug)]
 pub struct ConnectivityGeneratorSingleVoxel<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
@@ -70,13 +70,17 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for Con
         self.number_pairs
     }
 
-    fn number_of_skipped_elements(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant> {
-        // There is only the one voxel pair, skipped if either voxel does not fit its area
+    fn number_skipped_neuron_pairs(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant> {
+        // There is only the one voxel pair. If either voxel does not fit its area, every pair of
+        // a neuron in the source voxel with a neuron in the destination voxel is skipped
         if self.source_layout.contains_voxel(&self.source)
             && self.destination_layout.contains_voxel(&self.destination) {
-
+            SynapseCount::QUANT_ZERO
+        } else {
+            let source_density = self.source_dims().as_slice()[3].quant_to_usize();
+            let destination_density = self.destination_dims().as_slice()[3].quant_to_usize();
+            SynapseCount::quant_from_usize_unchecked(source_density.saturating_mul(destination_density))
         }
-        usize::from(!is_valid)
     }
 
     fn iter(&self) -> impl ExactSizeIterator<Item = LocalNeuronIndexPair<FIQ>> {
