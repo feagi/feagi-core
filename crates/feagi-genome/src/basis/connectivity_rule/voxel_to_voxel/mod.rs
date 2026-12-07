@@ -3,31 +3,41 @@ pub mod all_to_voxel;
 pub mod voxel_to_all;
 pub mod all_to_all;
 
-use feagi_basis::feagi_basis_proc_common::feagi_id;
+use serde::{Deserialize, Serialize};
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::basis::connectivity_rule::ConnectivityRule;
+use crate::basis::connectivity_rule::{ConnectivityRuleType, UserDefinedConnectivityRuleID};
 use crate::basis::connectivity_rule::voxel_to_voxel::all_to_voxel::ConnectivityRuleAllToVoxel;
 use crate::basis::connectivity_rule::voxel_to_voxel::single_voxel::ConnectivityRuleSingleVoxel;
 use crate::basis::connectivity_rule::voxel_to_voxel::voxel_to_all::ConnectivityRuleVoxelToAll;
 
-feagi_id! {
-    /// Specifies a unique synapse mapping rule that describes the pattern of how synapses are
-    /// connected between cortical areas in a mapping entry
-    pub ConnectivityRuleVoxelToVoxelID: 8,
-    random,
-    base64 = Base64EncodedConnectivityRuleID,
-}
+//region Type
 
-pub trait ConnectivityRuleVoxelToVoxel<FIQ: FeagiIndexQuantization>:
-ConnectivityRule<FIQ,MappingInputLayout=NeuronLayoutVoxel<FIQ>, MappingOutputLayout=NeuronLayoutVoxel<FIQ>>
-+ Into<ConnectivityRuleVoxelToVoxelEnum<FIQ>>
+pub trait ConnectivityRuleTypeVoxelToVoxel<FIQ: FeagiIndexQuantization>:
+ConnectivityRuleType<FIQ,MappingInputLayout=NeuronLayoutVoxel<FIQ>, MappingOutputLayout=NeuronLayoutVoxel<FIQ>>
++ Into<UserDefinedConnectivityRuleTypeVoxelToVoxelEnum<FIQ>>
 {}
 
-
-pub enum ConnectivityRuleVoxelToVoxelEnum<FIQ: FeagiIndexQuantization> {
-    AllToAll, // No parameters
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound = "")]
+pub enum UserDefinedConnectivityRuleTypeVoxelToVoxelEnum<FIQ: FeagiIndexQuantization> {
     AllToVoxel(ConnectivityRuleAllToVoxel<FIQ>),
     SingleVoxel(ConnectivityRuleSingleVoxel<FIQ>),
     VoxelToAll(ConnectivityRuleVoxelToAll<FIQ>),
+    // AllToAll has no params
 }
+
+//endregion
+
+
+//region Identifier
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub enum ConnectivityRuleVoxelIdentifierEnum {
+    AllToAll, // No parameters
+    AllToVoxel(UserDefinedConnectivityRuleID),
+    SingleVoxel(UserDefinedConnectivityRuleID),
+    VoxelToAll(UserDefinedConnectivityRuleID),
+}
+
+//endregion

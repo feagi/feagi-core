@@ -9,6 +9,9 @@ use crate::genome::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use crate::basis::connectivity_rule::{ConnectivityRuleIdentifierEnum, InnateConnectivityRuleType, UserDefinedConnectivityRuleID, UserDefinedConnectivityRuleTypeEnum};
+use crate::basis::connectivity_rule::voxel_to_voxel::all_to_all::ConnectivityRuleVoxelAllToAll;
+use crate::basis::connectivity_rule::voxel_to_voxel::ConnectivityRuleVoxelIdentifierEnum;
 
 pub mod designer;
 pub mod storage;
@@ -78,6 +81,44 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: GenomeInternal<FIQ> {
     //endregion
 
     //region Connectivity Rules
+
+    fn get_user_defined_connectivity_rules(&self) -> &HashMap<UserDefinedConnectivityRuleID, (GenomeObjectMetadata, UserDefinedConnectivityRuleTypeEnum<FIQ>)>;
+
+
+
+    fn get_connectivity_rule_metadata(
+        &self,
+        connectivity_identifier: &ConnectivityRuleIdentifierEnum,
+    ) -> Option<&GenomeObjectMetadata> {
+
+        fn return_id<'a, FIQ: FeagiIndexQuantization>(
+            id: &UserDefinedConnectivityRuleID,
+            map: &'a HashMap<UserDefinedConnectivityRuleID, (GenomeObjectMetadata, UserDefinedConnectivityRuleTypeEnum<FIQ>)>
+        ) -> Option<&'a GenomeObjectMetadata> {
+            if let Some(a) = map.get(id) {
+                Some(&(&a).0)
+            } else {
+                None
+            }
+        }
+
+
+        // TODO debug assertion checks to enforce typing
+
+        match connectivity_identifier {
+            ConnectivityRuleIdentifierEnum::VoxelToVoxel(v2v) => {
+                match v2v {
+                    ConnectivityRuleVoxelIdentifierEnum::AllToAll => Some(&ConnectivityRuleVoxelAllToAll::<FIQ>::get_metadata()),
+                    ConnectivityRuleVoxelIdentifierEnum::AllToVoxel(id) => return_id(id, &self.get_user_defined_connectivity_rules()),
+                    ConnectivityRuleVoxelIdentifierEnum::SingleVoxel(id) => return_id(id, &self.get_user_defined_connectivity_rules()),
+                    ConnectivityRuleVoxelIdentifierEnum::VoxelToAll(id) => return_id(id, &self.get_user_defined_connectivity_rules()),
+                }
+            }
+        }
+
+
+
+    }
 
     //endregion
 

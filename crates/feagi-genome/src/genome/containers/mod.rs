@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 pub mod brain_region;
 pub mod cortical_area;
 pub mod cortical_mapping;
-pub mod connectivity_rules;
 //region Positioning
 
 /// Specifies that a given genome object has positioning context in 2D and 3D space

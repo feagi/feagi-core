@@ -11,6 +11,8 @@ use crate::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_model::wrapped_indexing::{AxonBundleSynapseLocalCount, SynapseCount};
 
+// TODO check quant checks, as we are crossing between neuron and synapse quants here!
+
 /// Connectivity generator that connects a voxel layout area to a voxel layout area.
 /// Validation must be done by the constructor, the generator functions must never fail
 pub trait ConnectivityGeneratorVoxelToVoxel<FIQ: FeagiIndexQuantization>:

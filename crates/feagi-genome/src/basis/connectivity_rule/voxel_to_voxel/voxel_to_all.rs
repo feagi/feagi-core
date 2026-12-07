@@ -3,7 +3,7 @@ use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use feagi_connectome::connectome_basis::connectivity_generator::voxel_to_voxel::voxel_to_all::ConnectivityGeneratorVoxelToAll;
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::basis::connectivity_rule::ConnectivityRule;
+use crate::basis::connectivity_rule::ConnectivityRuleType;
 use feagi_connectome::connectome_basis::connectivity_generator::ConnectivityGeneratorInitError;
 
 /// Connectivity Rule (Voxel to Voxel) that connects every neuron of a single given voxel in the
@@ -19,7 +19,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleVoxelToAll<FIQ> {
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ>
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleType<FIQ>
 for ConnectivityRuleVoxelToAll<FIQ> {
     type MappingInputLayout = NeuronLayoutVoxel<FIQ>;
     type MappingOutputLayout = NeuronLayoutVoxel<FIQ>;
