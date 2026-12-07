@@ -20,5 +20,8 @@ pub struct GenomeInterfaceResponseAugmentCorticalMappings {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GenomeInterfaceRequestAugmentCorticalMapping {
+    // TODO Modulators vector (vec mod ids)
+    // TODO delay (uint min 1)
+
     // TODO enum constructor
 }

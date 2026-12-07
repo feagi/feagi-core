@@ -45,7 +45,6 @@ impl<I: Iterator> Iterator for ExactCountIterator<I> {
 impl<I: Iterator> ExactSizeIterator for ExactCountIterator<I> {}
 
 
-
 create_wrapped_quantized_unsigned_integer!(
     /// Index of a synapse relative to its Axon Bundle
     pub AxonBundleSynapseLocalIndex
@@ -61,4 +60,3 @@ create_wrapped_quantized_unsigned_integer!(
     pub SynapseCount
 );
 
-//endregion

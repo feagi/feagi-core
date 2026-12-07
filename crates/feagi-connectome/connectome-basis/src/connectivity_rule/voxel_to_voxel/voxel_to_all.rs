@@ -1,4 +1,4 @@
-use crate::connectivity_rule::voxel_to_voxel::{neuron_index, voxel_fits_within, voxel_index_helper, ConnectivityGeneratorVoxelToVoxel, ConnectivityRuleVoxelToVoxel, LocalNeuronIndexPair};
+use crate::connectivity_rule::voxel_to_voxel::{neuron_index, voxel_fits_within, voxel_index_helper, ConnectivityGeneratorVoxelToVoxel, ConnectivityGeneratorVoxelToVoxelError, ConnectivityRuleVoxelToVoxel, LocalNeuronIndexPair};
 use crate::connectivity_rule::{AxonBundleSynapseLocalCount, ConnectivityRule, ExactCountIterator};
 use crate::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
@@ -33,23 +33,21 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ> for ConnectivityRuleVoxe
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleVoxelToVoxel<FIQ> for ConnectivityRuleVoxelToAll<FIQ> {
     type Generator<'a> = ConnectivityGeneratorVoxelToAll<'a, FIQ>;
 
-    type ValidationError = ConnectivityGeneratorVoxelToAllError;
-
     fn spawn_generator(
         &self,
         source_dims: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>,
         destination_dims: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>,
-    ) -> Result<Self::Generator<'_>, Self::ValidationError> {
+    ) -> Result<Self::Generator<'_>, ConnectivityGeneratorVoxelToVoxelError> {
         if !voxel_fits_within::<FIQ>(&self.source, &source_dims) {
-            return Err(ConnectivityGeneratorVoxelToAllError::SourceOutOfBounds);
+            return Err(ConnectivityGeneratorVoxelToVoxelError::SourceOutOfBounds);
         }
 
         let source_density = source_dims.as_slice()[3].quant_to_usize();
         let destination_neurons = destination_dims.spatial_element_count();
         let total_pairs = source_density.checked_mul(destination_neurons)
-            .ok_or(ConnectivityGeneratorVoxelToAllError::TooManySynapses)?;
+            .ok_or(ConnectivityGeneratorVoxelToVoxelError::TooManySynapses)?;
         let number_pairs = AxonBundleSynapseLocalCount::quant_try_from_usize(total_pairs)
-            .map_err(|_| ConnectivityGeneratorVoxelToAllError::TooManySynapses)?;
+            .map_err(|_| ConnectivityGeneratorVoxelToVoxelError::TooManySynapses)?;
 
         Ok(ConnectivityGeneratorVoxelToAll {
             source_dims,
@@ -112,11 +110,3 @@ impl<'a, FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for
 }
 
 //endregion
-
-#[derive(Debug, thiserror::Error)]
-pub enum ConnectivityGeneratorVoxelToAllError {
-    #[error("Source voxel lies outside the source area dimensions")]
-    SourceOutOfBounds,
-    #[error("Number of synapses to generate exceeds the synapse index quantization")]
-    TooManySynapses,
-}

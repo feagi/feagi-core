@@ -22,8 +22,6 @@ ConnectivityRule<
 {
     type Generator<'a>: ConnectivityGeneratorVoxelToVoxel<FIQ> where Self: 'a;
 
-    type ValidationError: core::error::Error;
-
     // NOTE: Take ownership (copy) of the dims since it would otherwise have a separate lifetime
     // which would be annoying to deal with
 
@@ -32,7 +30,7 @@ ConnectivityRule<
         &self,
         source_dims: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>,
         destination_dims: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>,
-    ) -> Result<Self::Generator<'_>, Self::ValidationError>;
+    ) -> Result<Self::Generator<'_>, ConnectivityGeneratorVoxelToVoxelError>;
 }
 
 /// Connectivity generator that connects a voxel layout area to a voxel layout area
@@ -56,6 +54,18 @@ pub type LocalNeuronIndexPair<FIQ: FeagiIndexQuantization> = (
     CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
     CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
 );
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConnectivityGeneratorVoxelToVoxelError {
+    #[error("Source voxel lies outside the source area dimensions")]
+    SourceOutOfBounds,
+    #[error("Destination voxel lies outside the destination area dimensions")]
+    DestinationOutOfBounds,
+    #[error("Number of synapses to generate exceeds the synapse index quantization")]
+    TooManySynapses,
+}
+
+//region Internal
 
 fn voxel_fits_within<FIQ: FeagiIndexQuantization>(
     voxel: &CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>,
@@ -103,3 +113,5 @@ fn neuron_index<FIQ: FeagiIndexQuantization>(
     let coordinates = neuron_coordinates::<FIQ>(voxel, density_position);
     CorticalAreaNeuronLocalIndex::new(helper.coordinate_to_linear(&coordinates))
 }
+
+//endregion

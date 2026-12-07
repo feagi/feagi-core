@@ -1,4 +1,4 @@
-use crate::connectivity_rule::voxel_to_voxel::{ConnectivityGeneratorVoxelToVoxel, ConnectivityRuleVoxelToVoxel, LocalNeuronIndexPair};
+use crate::connectivity_rule::voxel_to_voxel::{ConnectivityGeneratorVoxelToVoxel, ConnectivityGeneratorVoxelToVoxelError, ConnectivityRuleVoxelToVoxel, LocalNeuronIndexPair};
 use crate::connectivity_rule::{voxel_to_voxel, AxonBundleSynapseLocalCount, ConnectivityRule, ExactCountIterator};
 use crate::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::neuron_model::neuron_layout::NeuronLayoutData;
@@ -42,13 +42,11 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ>
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleVoxelToVoxel<FIQ> for ConnectivityRuleVector<FIQ> {
     type Generator<'a> = ConnectivityGeneratorVector<'a, FIQ>;
 
-    type ValidationError = ConnectivityGeneratorError;
-
     fn spawn_generator(
         &self,
         source_dims: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>,
         destination_dims: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>,
-    ) -> Result<Self::Generator<'_>, Self::ValidationError> {
+    ) -> Result<Self::Generator<'_>, ConnectivityGeneratorVoxelToVoxelError> {
         let number_valid = self.elements.iter()
             .filter(|element| element.fits_within(&source_dims, &destination_dims))
             .count();
@@ -57,9 +55,9 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleVoxelToVoxel<FIQ> for Connecti
         let destination_density = destination_dims.as_slice()[3].quant_to_usize();
         let total_pairs = number_valid.checked_mul(source_density)
             .and_then(|pairs| pairs.checked_mul(destination_density))
-            .ok_or(ConnectivityGeneratorError::TooManySynapses)?;
+            .ok_or(ConnectivityGeneratorVoxelToVoxelError::TooManySynapses)?;
         let number_pairs = AxonBundleSynapseLocalCount::quant_try_from_usize(total_pairs)
-            .map_err(|_| ConnectivityGeneratorError::TooManySynapses)?;
+            .map_err(|_| ConnectivityGeneratorVoxelToVoxelError::TooManySynapses)?;
 
         Ok(ConnectivityGeneratorVector {
             source_dims,
@@ -156,12 +154,6 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleVectorElement<FIQ> {
 pub enum ConnectivityRuleError {
     #[error("Duplicate Mappings detected")]
     DuplicateMappings
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum ConnectivityGeneratorError {
-    #[error("Number of synapses to generate exceeds the synapse index quantization")]
-    TooManySynapses,
 }
 
 

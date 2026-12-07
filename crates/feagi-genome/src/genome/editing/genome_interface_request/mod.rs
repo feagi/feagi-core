@@ -11,6 +11,7 @@ use crate::genome::genomes::Genome;
 pub mod augment_brain_region;
 pub mod augment_cortical_areas;
 pub mod augment_cortical_mappings;
+pub mod augment_connectivity_rule;
 
 /// A serializable request to read / edit the genome in some way
 pub trait GenomeInterfaceRequest<FIQ: FeagiIndexQuantization>:
