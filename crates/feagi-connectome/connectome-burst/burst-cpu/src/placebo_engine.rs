@@ -21,6 +21,7 @@ where
     _p: core::marker::PhantomData<VIS>
 }
 
+#[cfg(feature = "allow-reshape-edits")]
 impl<FIQ, VIS> ConnectomeEditHandler<FIQ, ConnectomeReshapeStepEnum<FIQ>> for BurstEngineCPUPlacebo<FIQ, VIS>
 where
     FIQ: FeagiIndexQuantization,
@@ -42,13 +43,18 @@ where
     type InitParameters = ();
     type InitError = PlaceboEngineInitError;
 
-    async fn init_burst_engine(parameters: Self::InitParameters, engine_index: BurstEngineIndex, visualization_transmitter: VIS::VisualizationTransmitter) -> Result<Self, Self::InitError> {
-        todo!()
+    /// Starts with no cortical areas. The transmitter is only held, nothing is ever sent on it
+    async fn init_burst_engine(_parameters: Self::InitParameters, _engine_index: BurstEngineIndex, visualization_transmitter: VIS::VisualizationTransmitter) -> Result<Self, Self::InitError> {
+        Ok(Self {
+            cortical_indexes: Vec::new(),
+            next_cortical_index: CorticalAreaEngineIndex::QUANT_ZERO,
+            _t: visualization_transmitter,
+            _p: core::marker::PhantomData,
+        })
     }
 
-    async fn run_burst(&mut self, send_visualization: bool) {
-        todo!()
-    }
+    /// There are no dynamics to run, and so no visualization to send
+    async fn run_burst(&mut self, _send_visualization: bool) {}
 
     
 

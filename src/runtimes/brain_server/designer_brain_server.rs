@@ -14,8 +14,11 @@ use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_imp
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::FeagiWorkerSpawnError;
 use feagi_basis::target_frequency::{TargetFrequency, TargetFrequencyError};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
-use feagi_connectome::connectome_burst::burst_basis::visualization::BurstEngineVisualizationNone;
-use feagi_connectome::connectome_burst::npu_workers::std_single_engine::NeuronProcessorSingleEngineWorkerBuilder;
+use feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
+use feagi_connectome::connectome_burst::burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
+use feagi_connectome::connectome_burst::burst_cpu::placebo_engine::{BurstEngineCPUPlacebo, PlaceboEngineInitError};
+use feagi_connectome::connectome_burst::npu_workers::std_single_engine::{NeuronProcessorSingleEngineWorkerBuilder, NeuronProcessorSingleEngineWorkerBuilderError};
+use feagi_connectome::connectome_burst::worker_commands::{NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
 use feagi_genome::workers::genome_manager::requests::category_structs::{GenomeManagerConfigurables, GenomeManagerRequesters};
 use feagi_genome::workers::genome_manager::worker_builder::{GenomeManagerWorkerBuilder, GenomeManagerWorkerBuilderError};
 use feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
@@ -31,11 +34,14 @@ type ChannelBackend = FeagiRequestResponseChannelsAllocBackend;
 /// The quantization of the brain server's connectome
 type FIQ = FeagiIndexQuantizationStandard;
 
+/// How the burst engine publishes visualization
+type Visualization = BurstEngineVisualizationFull<FIQ, AllocVisualizationTransmitter<FIQ>>;
+
 /// The burst engine the neural processor runs
-//type BurstEngine = BurstEngineCPURayon<FIQ, NeuronProcessorSingleEngineVisualizationTransmitter<FIQ>>;
+type BurstEngine = BurstEngineCPUPlacebo<FIQ, Visualization>;
 
 /// The neural processor worker, running the burst engine
-type NeuralProcessorWorker = FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, NeuronProcessorSingleEngineRequest<FIQ>, NeuronProcessorSingleEngineResponse<FIQ>>;
+type NeuralProcessorWorker = FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, NeuralProcessingUnitRequest<FIQ, SingleEngineIndexing>, NeuralProcessingUnitResultant<FIQ, SingleEngineIndexing>>;
 
 /// The request categories the REST server serves: the genome manager's, and system, which the
 /// brain server worker answers itself
@@ -95,7 +101,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
 
         // Not connected to the genome manager yet, so its engine has no cortical areas. Its
         // visualization receiver is held until it is wired to zenoh
-        let neural_processor_builder = NeuronProcessorSingleEngineWorkerBuilder::<FIQ, BurstEngineVisualizationNone, BurstEngine> {
+        let neural_processor_builder = NeuronProcessorSingleEngineWorkerBuilder::<FIQ, Visualization, BurstEngine> {
             initial_target_frequency: TargetFrequency::new_from_frequency(INITIAL_BURST_FREQUENCY_HZ)
                 .map_err(|error| WorkerStartError::WorkerError(error.into()))?,
             initial_visualization_frequency: TargetFrequency::new_from_frequency(INITIAL_VISUALIZATION_FREQUENCY_HZ)
@@ -167,7 +173,7 @@ pub struct DesignerBrainServerCommandHandler {
     // TODO wire to zenoh as a publishing event. Until then nothing reads it, so the neural
     // processor skips visualization once its slots fill
     #[allow(dead_code)]
-    visualization_receiver: NeuronProcessorSingleEngineVisualizationReceiver<FIQ>,
+    visualization_receiver: AllocVisualizationReceiver<FIQ>,
     rest_server: StdRestServerWorker,
     zenoh: ZenohStdWorker,
 }
@@ -293,7 +299,7 @@ pub enum DesignerBrainServerLaunchError {
     #[error("Genome manager failed to start: {0}")]
     GenomeManager(#[from] WorkerStartError<GenomeManagerWorkerBuilderError>),
     #[error("Neural processor failed to start: {0}")]
-    NeuralProcessor(#[from] WorkerStartError<NeuronProcessorSingleEngineWorkerBuilderError<BurstEngineCPURayonInitError>>),
+    NeuralProcessor(#[from] WorkerStartError<NeuronProcessorSingleEngineWorkerBuilderError<PlaceboEngineInitError>>),
     #[error("REST server failed to start: {0}")]
     RestServer(#[from] WorkerStartError<FeagiRestServerError>),
     #[error("Zenoh worker failed to start: {0}")]
