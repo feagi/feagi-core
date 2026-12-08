@@ -2,7 +2,7 @@
 pub mod designer;
 pub mod storage;
 
-use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID, InnerBrainRegionID};
+use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::genome::containers::brain_region::{
     BrainRegionContainer, BrainRegionContainerRef, BrainRegionContainerRefMut, BrainRegionGenomeContext, BrainRegionHierarchyContextInner,
@@ -11,11 +11,8 @@ use crate::genome::containers::brain_region::{
 use crate::genome::containers::cortical_area::{CorticalAreaContainer, GenomeCorticalAreaContext, NeuroGenesisContext};
 use crate::genome::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use serde::{Serialize};
 use std::collections::HashMap;
-use crate::basis::connectivity_rule::{ConnectivityRuleIdentifierEnum, InnateConnectivityRuleType, UserDefinedConnectivityRuleEnum, UserDefinedConnectivityRuleID};
-use crate::basis::connectivity_rule::voxel_to_voxel::all_to_all::ConnectivityRuleVoxelAllToAll;
-use crate::basis::connectivity_rule::voxel_to_voxel::ConnectivityRuleVoxelIdentifierEnum;
+use crate::basis::connectivity_rule::{InnateConnectivityRuleType, UserDefinedConnectivityRuleEnum, UserDefinedConnectivityRuleID};
 
 /// Allows access to internal data states of a Genome Implementation
 pub trait Genome<FIQ: FeagiIndexQuantization>: GenomeInternal<FIQ> {
@@ -26,13 +23,13 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: GenomeInternal<FIQ> {
 
     fn get_inner_brain_regions(
         &self,
-    ) -> &HashMap<InnerBrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext)>;
+    ) -> &HashMap<BrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext)>;
 
     //region Defined
     /// Returns the brain region ref for an inner region by id
     fn get_brain_region_inner(
         &self,
-        region_id: &InnerBrainRegionID,
+        region_id: &BrainRegionID,
     ) -> Option<&(BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext)> {
         self.get_inner_brain_regions().get(region_id)
     }
@@ -152,7 +149,7 @@ pub(crate) trait GenomeInternal<FIQ: FeagiIndexQuantization> {
 
     fn get_inner_brain_regions_mut(
         &mut self,
-    ) -> &mut HashMap<InnerBrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext)>;
+    ) -> &mut HashMap<BrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext)>;
 
     /// Returns the brain region ref for a root or inner region by id
     fn get_brain_region_any_mut(&mut self, region_id: &BrainRegionID) -> Option<(BrainRegionContainerRefMut<'_>, &mut Self::BrainRegionContext)> {
@@ -161,7 +158,7 @@ pub(crate) trait GenomeInternal<FIQ: FeagiIndexQuantization> {
             return Some((BrainRegionContainerRefMut::Root(root), root_context));
         }
         let id = region_id.clone(); // TODO BAD! we should do some pointer stuff instead
-        let id: InnerBrainRegionID = id.into();
+        let id: BrainRegionID = id.into();
         self.get_inner_brain_regions_mut()
             .get_mut(&id)
             .map(|(inner, inner_context)| (BrainRegionContainerRefMut::Inner(inner), inner_context))
@@ -170,7 +167,7 @@ pub(crate) trait GenomeInternal<FIQ: FeagiIndexQuantization> {
     /// Assuming valid parameters, adds a brain region to the genome
     fn add_new_inner_brain_region_to_genome_unchecked(
         &mut self,
-        new_id: InnerBrainRegionID,
+        new_id: BrainRegionID,
         ancestor_id: BrainRegionAncestryID,
         parent_region: BrainRegionID,
         metadata: GenomeObjectMetadata,

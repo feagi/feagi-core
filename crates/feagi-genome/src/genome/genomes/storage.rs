@@ -1,4 +1,4 @@
-use crate::basis::brain_region::{BrainRegionID, InnerBrainRegionID};
+use crate::basis::brain_region::{BrainRegionID};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::genome::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
 use crate::genome::containers::cortical_area::CorticalAreaContainer;
@@ -19,7 +19,7 @@ pub type GenomeStorageFull<FIQ: FeagiIndexQuantization> = GenomeStorage<FIQ, Gen
 pub struct GenomeStorage<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> {
     pub(crate) target_frequency: TargetFrequency,
     pub(crate) root_brain_region: (BrainRegionContainer<BrainRegionHierarchyContextRoot>, ()),
-    pub(crate) inner_brain_regions: HashMap<InnerBrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, ())>,
+    pub(crate) inner_brain_regions: HashMap<BrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, ())>,
     pub(crate) cortical_areas: HashMap<CorticalIdentifier, (CorticalAreaContainer<FIQ, Density::NeurogenesisType<FIQ>>, ())>,
 }
 
@@ -54,7 +54,7 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> Genome<FIQ> f
         &self.root_brain_region
     }
 
-    fn get_inner_brain_regions(&self) -> &HashMap<InnerBrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext)> {
+    fn get_inner_brain_regions(&self) -> &HashMap<BrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext)> {
         &self.inner_brain_regions
     }
 
@@ -72,7 +72,7 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeInterna
         &mut self.root_brain_region
     }
 
-    fn get_inner_brain_regions_mut(&mut self) -> &mut HashMap<InnerBrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext)> {
+    fn get_inner_brain_regions_mut(&mut self) -> &mut HashMap<BrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext)> {
         &mut self.inner_brain_regions
     }
 

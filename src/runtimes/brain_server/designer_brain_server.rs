@@ -13,8 +13,9 @@ use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_comma
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::FeagiWorkerSpawnError;
 use feagi_basis::target_frequency::{TargetFrequency, TargetFrequencyError};
-use feagi_connectome::feagi_connectome_neural::burst_engine_cpu::BurstEngineCPURayon;
-use feagi_connectome::feagi_connectome_neural::neural_basis::quantization_levels::FeagiIndexQuantizationStandard;
+use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
+use feagi_connectome::connectome_burst::burst_basis::visualization::BurstEngineVisualizationNone;
+use feagi_connectome::connectome_burst::npu_workers::std_single_engine::NeuronProcessorSingleEngineWorkerBuilder;
 use feagi_genome::workers::genome_manager::requests::category_structs::{GenomeManagerConfigurables, GenomeManagerRequesters};
 use feagi_genome::workers::genome_manager::worker_builder::{GenomeManagerWorkerBuilder, GenomeManagerWorkerBuilderError};
 use feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
@@ -31,7 +32,7 @@ type ChannelBackend = FeagiRequestResponseChannelsAllocBackend;
 type FIQ = FeagiIndexQuantizationStandard;
 
 /// The burst engine the neural processor runs
-type BurstEngine = BurstEngineCPURayon<FIQ, NeuronProcessorSingleEngineVisualizationTransmitter<FIQ>>;
+//type BurstEngine = BurstEngineCPURayon<FIQ, NeuronProcessorSingleEngineVisualizationTransmitter<FIQ>>;
 
 /// The neural processor worker, running the burst engine
 type NeuralProcessorWorker = FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, NeuronProcessorSingleEngineRequest<FIQ>, NeuronProcessorSingleEngineResponse<FIQ>>;
@@ -94,7 +95,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
 
         // Not connected to the genome manager yet, so its engine has no cortical areas. Its
         // visualization receiver is held until it is wired to zenoh
-        let neural_processor_builder = NeuronProcessorSingleEngineWorkerBuilder::<FIQ, BurstEngine> {
+        let neural_processor_builder = NeuronProcessorSingleEngineWorkerBuilder::<FIQ, BurstEngineVisualizationNone, BurstEngine> {
             initial_target_frequency: TargetFrequency::new_from_frequency(INITIAL_BURST_FREQUENCY_HZ)
                 .map_err(|error| WorkerStartError::WorkerError(error.into()))?,
             initial_visualization_frequency: TargetFrequency::new_from_frequency(INITIAL_VISUALIZATION_FREQUENCY_HZ)

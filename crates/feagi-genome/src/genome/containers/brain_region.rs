@@ -147,9 +147,9 @@ pub trait BrainRegionContainerUniversalMut: BrainRegionContainerUniversal {
 
 #[derive(Clone)]
 pub struct BrainRegionContainer<HierarchyContext: BrainRegionHierarchyContext> {
-    ancestor_id: BrainRegionAncestryID,
-    metadata: GenomeObjectMetadata,
-    hierarchy: HierarchyContext,
+    pub(crate) ancestor_id: BrainRegionAncestryID,
+    pub(crate) metadata: GenomeObjectMetadata,
+    pub(crate) hierarchy: HierarchyContext,
 }
 
 impl<HierarchyContext: BrainRegionHierarchyContext> BrainRegionContainerUniversal for BrainRegionContainer<HierarchyContext> {

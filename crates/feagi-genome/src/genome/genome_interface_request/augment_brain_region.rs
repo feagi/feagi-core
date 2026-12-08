@@ -1,4 +1,4 @@
-use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID, InnerBrainRegionID};
+use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
 use crate::genome::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use crate::genome::genome_interface_request::{GenomeInterfaceRequest, GenomeInterfaceRequestError, GenomeInterfaceRequestImpact, GenomeInterfaceResponse};
 use crate::genome::genomes::designer::GenomeDesigner;
@@ -54,12 +54,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeInterfaceRequest<FIQ> for GenomeInterfac
         }
     }
 
-    fn interface_with_designer_genome(self, genome: &mut GenomeDesigner<FIQ>) -> Result<Self::Response, GenomeInterfaceRequestError<Self::ValidationError>> {
+    async fn interface_with_designer_genome(self, genome: &mut GenomeDesigner<FIQ>) -> Result<Self::Response, GenomeInterfaceRequestError<Self::ValidationError>> {
         self.validate(genome)?;
 
         let region_id = BrainRegionID::new_now();
         let ancestor_id = self.ancestry_id.unwrap_or(region_id.clone().into());
-        let inner_region_id: InnerBrainRegionID = region_id.into();
+        let inner_region_id: BrainRegionID = region_id.into();
 
         genome.add_new_inner_brain_region_to_genome_unchecked(
             inner_region_id,
@@ -82,7 +82,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeInterfaceRequest<FIQ> for GenomeInterfac
 /// Contains the ID details of the created brain region
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GenomeInterfaceResponseAugmentBrainRegion {
-    pub created_brain_region_id: InnerBrainRegionID,
+    pub created_brain_region_id: BrainRegionID,
     pub created_ancestry_region_id: BrainRegionAncestryID
 }
 

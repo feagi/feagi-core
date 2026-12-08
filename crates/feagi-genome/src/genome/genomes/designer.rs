@@ -1,4 +1,3 @@
-use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID, InnerBrainRegionID};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_area::CorticalTypedGenerator;
 use crate::genome::containers::brain_region::{BrainRegionContainer, BrainRegionContextDesigner, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
@@ -7,6 +6,7 @@ use crate::genome::genomes::{Genome, GenomeInternal};
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::HashMap;
+use crate::basis::brain_region::BrainRegionID;
 use crate::basis::connectivity_rule::{UserDefinedConnectivityRuleEnum, UserDefinedConnectivityRuleID};
 use crate::genome::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use crate::genome::genomes::storage::GenomeStorage;
@@ -16,7 +16,7 @@ pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     pub(crate) state: DesignerGenomeState,
     pub(crate) target_frequency: TargetFrequency,
     pub(crate) root_brain_region: (BrainRegionContainer<BrainRegionHierarchyContextRoot>, BrainRegionContextDesigner),
-    pub(crate) inner_brain_regions: HashMap<InnerBrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, BrainRegionContextDesigner)>,
+    pub(crate) inner_brain_regions: HashMap<BrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, BrainRegionContextDesigner)>,
     pub(crate) cortical_areas: HashMap<CorticalIdentifier, (CorticalAreaContainer<FIQ, CorticalTypedGenerator<FIQ>>, GenomeCorticalAreaContextDesigner<FIQ>)>,
 }
 
@@ -96,7 +96,7 @@ impl<FIQ: FeagiIndexQuantization> Genome<FIQ> for GenomeDesigner<FIQ> {
         &self.root_brain_region
     }
 
-    fn get_inner_brain_regions(&self) -> &HashMap<InnerBrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext)> {
+    fn get_inner_brain_regions(&self) -> &HashMap<BrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext)> {
         &self.inner_brain_regions
     }
 
@@ -114,7 +114,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeInternal<FIQ> for GenomeDesigner<FIQ> {
         &mut self.root_brain_region
     }
 
-    fn get_inner_brain_regions_mut(&mut self) -> &mut HashMap<InnerBrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext)> {
+    fn get_inner_brain_regions_mut(&mut self) -> &mut HashMap<BrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext)> {
         &mut self.inner_brain_regions
     }
 

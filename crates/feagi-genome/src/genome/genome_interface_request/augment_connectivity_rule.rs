@@ -28,7 +28,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeInterfaceRequest<FIQ> for GenomeInterfac
         todo!()
     }
 
-    fn interface_with_designer_genome(
+    async fn interface_with_designer_genome(
         self,
         genome: &mut GenomeDesigner<FIQ>,
     ) -> Result<Self::Response, GenomeInterfaceRequestError<Self::ValidationError>> {
