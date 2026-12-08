@@ -1,16 +1,17 @@
 use crate::basis::cortical_area::cortical_identifiers::inner::inner_random::CorticalIdentifierInnerEncoderRandom;
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierParseError;
+use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
 use crate::basis::cortical_area::foundation::power::{CTFoundationPower, CTFoundationPowerNMModeledGenerator};
 #[cfg(feature = "alloc")]
 use crate::basis::cortical_area::foundation::power::{CTFoundationPowerNMModeledStorage, CTFoundationPowerNMModeledStorageOrGenerator};
-use crate::basis::cortical_area::CorticalType;
+use crate::basis::cortical_area::{CorticalType, CorticalTypedGenerator, CorticalTypedStorageOrGenerator};
 #[cfg(feature = "alloc")]
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutTagVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::{Deserialize, Serialize};
-use crate::basis::cortical_area::spawning::{CorticalTypeSpawningRequest, CorticalTypeSpawningValidated};
+use feagi_connectome::connectome_models::neuron_models::models::NMNeurogenesisStorageOrGenerator;
+use crate::basis::cortical_area::spawning::{CorticalTypeSpawningRequest};
 // TODO this is very noisy in this file, yes, but these will be migrated to macros eventually
 
 //region Cortical Subtypes
@@ -82,7 +83,7 @@ pub mod power {
         const ALLOWED_TO_BE_ADDED_BY_AUGMENT: bool = true;
 
         type NeuronModelNeurogenesisGeneratorEnum<FIQ: FeagiIndexQuantization> = CTFoundationPowerNMModeledGenerator<FIQ>;
-        
+
         type NeuronModelNeurogenesisStorageEnum<FIQ: FeagiIndexQuantization> = CTFoundationPowerNMModeledStorage<FIQ>;
         #[cfg(feature = "alloc")]
         type NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ: FeagiIndexQuantization> = CTFoundationPowerNMModeledStorageOrGenerator<FIQ>;
@@ -326,6 +327,18 @@ pub mod power {
     }
 
     #[cfg(feature = "alloc")]
+    impl<FIQ: FeagiIndexQuantization> From<CTFoundationPowerNMModeledStorage<FIQ>> for CTFoundationPowerNMModeledStorageOrGenerator<FIQ> {
+        fn from(value: CTFoundationPowerNMModeledStorage<FIQ>) -> Self {
+            match value {
+                CTFoundationPowerNMModeledStorage::ExclusivePower(v) => {
+                    let v: NMExclusivePowerQuanted<NMNeurogenesisStorageOrGenerator<FIQ>> = v.into();
+                    CTFoundationPowerNMModeledStorageOrGenerator::ExclusivePower(v)
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "alloc")]
     #[derive(Debug, Clone, Serialize, Deserialize)]
     #[serde(bound(
         serialize = "NMExclusivePowerQuanted<NMNeurogenesisStorageOrGenerator<FIQ>>: Serialize",
@@ -381,6 +394,7 @@ pub enum CTFoundationSubtypedStorageOrGenerator<FIQ: FeagiIndexQuantization> {
     Power(CTFoundationPowerNMModeledStorageOrGenerator<FIQ>),
 }
 
+
 #[cfg(feature = "alloc")]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound = "")]
@@ -388,12 +402,33 @@ pub enum CTFoundationSubtypedSpawningRequest<FIQ: FeagiIndexQuantization> {
     Power(CorticalTypeSpawningRequest<FIQ, CTFoundationPower>),
 }
 
-#[cfg(feature = "alloc")]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(bound = "")]
-pub(crate) enum CTFoundationSubtypedSpawningValidated<FIQ: FeagiIndexQuantization> {
-    Power(CorticalTypeSpawningValidated<FIQ, CTFoundationPower>),
+impl<FIQ: FeagiIndexQuantization> CTFoundationSubtypedSpawningRequest<FIQ> {
+    /// Create a valid cortical identifier using the internal parameters. Does not check for collisions
+    pub fn roll_valid_cortical_identifier<RNG: CorticalIDInnerRNG>(&self, rng: &RNG) -> Result<CorticalIdentifier, CorticalIdentifierParseError> {
+        match &self {
+            CTFoundationSubtypedSpawningRequest::Power(v) => {
+                v.roll_valid_cortical_identifier(rng)
+            }
+        }
+    }
+
+    /// Copy out the neurogenesis method as a generator, converting it if needed
+    pub fn copy_neurogenesis_as_generator(&self) -> CTFoundationSubtypedGenerator<FIQ> {
+        match &self {
+            CTFoundationSubtypedSpawningRequest::Power(v) => { CTFoundationSubtypedGenerator::Power(v.copy_neurogenesis_as_generator()) }
+        }
+    }
+
+    /// Export whatever form of neurogenesis was in this request without conversion
+    pub fn export_internal_neurogenesis(self) -> CTFoundationSubtypedStorageOrGenerator<FIQ> {
+        match self {
+            CTFoundationSubtypedSpawningRequest::Power(v) => { CTFoundationSubtypedStorageOrGenerator::Power(v.neurogenesis) }
+        }
+    }
 }
+
+
+
 
 //endregion
 

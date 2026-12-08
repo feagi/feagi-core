@@ -10,6 +10,8 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeStepCorticalAreaAdd;
+use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
+use crate::basis::cortical_area::spawning::{CorticalTypeSpawningRequest, CorticalTypedSpawningRequest};
 
 /// Request adding  cortical areas via augment (supported by interconnect cortical areas)
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -41,6 +43,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeInterfaceRequest<FIQ> for GenomeInterfac
                 return Err(GenomeEditRequestAugmentCorticalAreasValidationError::NonexistentParentRegion)
             }
 
+            // TODO anything unique about cortical ID handling?
+            
             // TODO Check spawn location!
         };
 
@@ -50,9 +54,6 @@ impl<FIQ: FeagiIndexQuantization> GenomeInterfaceRequest<FIQ> for GenomeInterfac
     }
 
     fn interface_with_designer_genome(self, genome: &mut GenomeDesigner<FIQ>) -> Result<Self::Response, GenomeInterfaceRequestError<Self::ValidationError>> {
-        
-        
-        
         self.validate(genome)?;
 
         let adding_genome_areas: HashMap<CorticalIdentifier, (CorticalAreaContainer<FIQ, CorticalTypedGenerator<FIQ>>, GenomeCorticalAreaContextDesigner<FIQ>)> = HashMap::new();
@@ -61,11 +62,20 @@ impl<FIQ: FeagiIndexQuantization> GenomeInterfaceRequest<FIQ> for GenomeInterfac
         // Build commands for connectome, prepare data to merge with genome
         for area in self.areas_to_add {
             
-            area.neurogenesis
+            // TODO smarter cortical ID handling
+            let rng = CorticalIDInnerRNGSTD;
+            let cortical_id = loop {
+                let res = area.typed_request.roll_valid_cortical_identifier(&rng).unwrap(); // TODO Error Handling
+                if !genome.contains_cortical_area_id(&res) {
+                    break res
+                }
+            };
+            
+            let genome_cortical_generator = area.typed_request.copy_neurogenesis_as_generator();
             
             let connectome_command = ConnectomeReshapeStepCorticalAreaAdd {
-                cortical_area_neurogenesis: 
-            }
+                cortical_area_neurogenesis: area.typed_request.export_internal_neurogenesis().into()
+            };
             
         };
 
@@ -89,14 +99,16 @@ impl<FIQ: FeagiIndexQuantization> GenomeInterfaceResponse<FIQ> for GenomeInterfa
 
 }
 
-/// Parameters to add a single cortical area
+
+
+/// Parameters to add a single cortical area of a specific type
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(bound = "")]
 pub struct GenomeInterfaceRequestAugmentCorticalArea<FIQ: FeagiIndexQuantization> {
     parent_region_id: BrainRegionID,
     metadata: GenomeObjectMetadata,
     positioning: GenomeObjectPositioning,
-    neurogenesis: CorticalTypedStorageOrGenerator<FIQ>,
+    typed_request: CorticalTypedSpawningRequest<FIQ>,
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeInterfaceRequestAugmentCorticalArea<FIQ> {
@@ -104,16 +116,17 @@ impl<FIQ: FeagiIndexQuantization> GenomeInterfaceRequestAugmentCorticalArea<FIQ>
         parent_region_id: BrainRegionID,
         metadata: GenomeObjectMetadata,
         positioning: GenomeObjectPositioning,
-        neurogenesis: CorticalTypedStorageOrGenerator<FIQ>,
+        typed_request: CorticalTypedSpawningRequest<FIQ>,
     ) -> Self {
         Self {
             parent_region_id,
             metadata,
             positioning,
-            neurogenesis,
+            typed_request,
         }
     }
 }
+
 
 #[derive(Debug, thiserror::Error)]
 pub enum GenomeEditRequestAugmentCorticalAreasValidationError {
