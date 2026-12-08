@@ -1,4 +1,4 @@
-use crate::basis::brain_region::InnerBrainRegionID;
+use crate::basis::brain_region::{BrainRegionID, InnerBrainRegionID};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::genome::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
 use crate::genome::containers::cortical_area::CorticalAreaContainer;
@@ -8,7 +8,11 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use std::collections::HashMap;
 use crate::basis::connectivity_rule::{UserDefinedConnectivityRuleEnum, UserDefinedConnectivityRuleID};
 use crate::genome::containers::GenomeObjectMetadata;
+use sealed::{GenesisDensityGeneratorOnly, GenesisDensityStorageOrGenerator};
 
+
+pub type GenomeStorageLite<FIQ: FeagiIndexQuantization> = GenomeStorage<FIQ, GenesisDensityGeneratorOnly>;
+pub type GenomeStorageFull<FIQ: FeagiIndexQuantization> = GenomeStorage<FIQ, GenesisDensityStorageOrGenerator>;
 
 /// A genome that is meant to be exported and saved, and importable again. It prioritizes size over
 /// speed.
@@ -17,6 +21,32 @@ pub struct GenomeStorage<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDe
     pub(crate) root_brain_region: (BrainRegionContainer<BrainRegionHierarchyContextRoot>, ()),
     pub(crate) inner_brain_regions: HashMap<InnerBrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, ())>,
     pub(crate) cortical_areas: HashMap<CorticalIdentifier, (CorticalAreaContainer<FIQ, Density::NeurogenesisType<FIQ>>, ())>,
+}
+
+impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage<FIQ, Density> {
+
+    pub fn new_void_genome_now(
+        root_region_metadata: GenomeObjectMetadata,
+        starting_freq: TargetFrequency) -> Self {
+
+        let root_id = BrainRegionID::new_now();
+        let ancestry_id = root_id.clone().into();
+
+        let root = BrainRegionContainer::new_root(
+            ancestry_id,
+            root_region_metadata,
+            root_id
+        );
+
+        Self {
+            target_frequency: starting_freq,
+            root_brain_region: (root, ()),
+            inner_brain_regions: HashMap::new(),
+            cortical_areas: HashMap::new(),
+        }
+
+    }
+
 }
 
 impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> Genome<FIQ> for GenomeStorage<FIQ, Density> {

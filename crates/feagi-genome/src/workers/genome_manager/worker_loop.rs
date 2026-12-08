@@ -10,7 +10,10 @@ use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::
 use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
 use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
 use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
+use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::genome::genomes::designer::GenomeDesigner;
+use crate::genome::genomes::storage::GenomeStorageLite;
 
 /// How long the genome manager sleeps when no command or request is waiting. Bounds how late a
 /// request is answered while idle
@@ -23,7 +26,7 @@ impl FeagiWorkerCommandProcessor for GenomeManagerCommandHandler {
     type CustomResponse = ();
 
     async fn on_custom(&mut self, _request: Self::CustomRequest) -> Self::CustomResponse {
-        // TODO custom command handling
+        // TODO custom command handling (note all commands must be fast, so not genome loading, just simple controls and pings)
     }
 }
 
@@ -35,11 +38,20 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
 )
 {
 
+    // TODO take starting genome externally
+
     let root_metadata = GenomeObjectMetadata {
         name: "Genome Test Name".to_string(),
         description: "".to_string(),
     };
-    let mut graph = DesignerGenome::<FIQ>::new_barebones_genome_now(root_metadata);
+
+    let default_speed = TargetFrequency::new_from_frequency(30.0).unwrap();
+
+    let storage = GenomeStorageLite::new_void_genome_now(
+        root_metadata, default_speed
+    );
+
+    let mut designer_genome: GenomeDesigner<FIQ> = GenomeDesigner::new_from_storage(storage).await;
 
     let mut commands = FeagiWorkerCommandRouter::new(GenomeManagerCommandHandler, responder);
     let GenomeManagerResponders { burst_engine, connectome, cortical_area, cortical_mapping, genome, morphology, region } = genome_request_responders;
@@ -53,7 +65,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         // implemented, so requesters don't wait forever
         busy |= burst_engine_response(&burst_engine).await;
         busy |= answer_not_implemented(&connectome).await;
-        busy |= cortical_area_response(&cortical_area, &mut graph).await;
+        busy |= cortical_area_response(&cortical_area, &mut designer_genome).await;
         busy |= answer_not_implemented(&cortical_mapping).await;
         busy |= answer_not_implemented(&genome).await;
         busy |= morphology_response(&morphology).await;

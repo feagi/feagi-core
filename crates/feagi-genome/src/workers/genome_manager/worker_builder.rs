@@ -7,6 +7,7 @@ use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::workers::genome_manager::requests::categories::prelude::*;
 use crate::workers::genome_manager::requests::category_structs::{GenomeManagerRequesters, GenomeManagerResponders};
+
 /// How many commands can be in queue on this worker at one time
 const COMMAND_QUEUE_LENGTH: usize = 2;
 
@@ -89,6 +90,7 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
         (requesters, responders)
     }
 }
+
 
 #[derive(Debug, thiserror::Error)]
 pub enum GenomeManagerWorkerBuilderError {
