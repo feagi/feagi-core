@@ -1,13 +1,11 @@
 use crate::basis::brain_region::InnerBrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_area::CorticalTypedStorageOrGenerator;
 use crate::genome::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
 use crate::genome::containers::cortical_area::CorticalAreaContainer;
 use crate::genome::genomes::{Genome, GenomeInternal};
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::HashMap;
-use feagi_connectome::connectome_basis::neuron_model::neurogenesis::NeurogenesisMethod;
 use crate::basis::connectivity_rule::{UserDefinedConnectivityRuleEnum, UserDefinedConnectivityRuleID};
 use crate::genome::containers::GenomeObjectMetadata;
 
