@@ -133,6 +133,32 @@ where
     }
 }
 
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> From<NMModeled<NMNeurogenesisGenerator<FIQ>>> for NMModeled<NMNeurogenesisStorageOrGenerator<FIQ>> {
+    fn from(value: NMModeled<NMNeurogenesisGenerator<FIQ>>) -> Self {
+        match value {
+            NMModeled::FeagiAdvanced(q) => Self::FeagiAdvanced(q.into()),
+            NMModeled::FeagiSimple(q) => Self::FeagiSimple(q.into()),
+            NMModeled::ExclusiveDeath(q) => Self::ExclusiveDeath(q.into()),
+            NMModeled::ExclusivePower(q) => Self::ExclusivePower(q.into()),
+            NMModeled::MemoryFireHashing(q) => Self::MemoryFireHashing(q.into()),
+        }
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> From<NMModeled<NMNeurogenesisStorage<FIQ>>> for NMModeled<NMNeurogenesisStorageOrGenerator<FIQ>> {
+    fn from(value: NMModeled<NMNeurogenesisStorage<FIQ>>) -> Self {
+        match value {
+            NMModeled::FeagiAdvanced(q) => Self::FeagiAdvanced(q.into()),
+            NMModeled::FeagiSimple(q) => Self::FeagiSimple(q.into()),
+            NMModeled::ExclusiveDeath(q) => Self::ExclusiveDeath(q.into()),
+            NMModeled::ExclusivePower(q) => Self::ExclusivePower(q.into()),
+            NMModeled::MemoryFireHashing(q) => Self::MemoryFireHashing(q.into()),
+        }
+    }
+}
+
 //endregion
 
 // // These are types that allow easy referencing to certain structs

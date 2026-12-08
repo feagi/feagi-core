@@ -1,6 +1,12 @@
 use crate::neuron_models::models::kind::NMKind;
 use crate::neuron_models::models::{NMContainer, NMMember, NMModeled, NeuronModelEnumConversionError};
+#[cfg(feature = "alloc")]
+use crate::neuron_models::models::{NMNeurogenesisGenerator, NMNeurogenesisStorage, NMNeurogenesisStorageOrGenerator};
+#[cfg(feature = "alloc")]
+use connectome_basis::neuron_model::neurogenesis::NeurogenesisStorageOrGenerator;
 use connectome_basis::neuron_model::NeuronModel;
+#[cfg(feature = "alloc")]
+use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use quant_float_16::NMExclusiveDeathQuantFloat16;
 use quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
 use quant_float_32::NMExclusiveDeathQuantFloat32;
@@ -220,6 +226,30 @@ where
             Self::BFloat16(v) => f.debug_tuple("BFloat16").field(v).finish(),
             Self::Float32(v) => f.debug_tuple("Float32").field(v).finish(),
             Self::Float64(v) => f.debug_tuple("Float64").field(v).finish(),
+        }
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> From<NMExclusiveDeathQuanted<NMNeurogenesisGenerator<FIQ>>> for NMExclusiveDeathQuanted<NMNeurogenesisStorageOrGenerator<FIQ>> {
+    fn from(value: NMExclusiveDeathQuanted<NMNeurogenesisGenerator<FIQ>>) -> Self {
+        match value {
+            NMExclusiveDeathQuanted::Float16(g) => Self::Float16(NeurogenesisStorageOrGenerator::Generator(g)),
+            NMExclusiveDeathQuanted::BFloat16(g) => Self::BFloat16(NeurogenesisStorageOrGenerator::Generator(g)),
+            NMExclusiveDeathQuanted::Float32(g) => Self::Float32(NeurogenesisStorageOrGenerator::Generator(g)),
+            NMExclusiveDeathQuanted::Float64(g) => Self::Float64(NeurogenesisStorageOrGenerator::Generator(g)),
+        }
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> From<NMExclusiveDeathQuanted<NMNeurogenesisStorage<FIQ>>> for NMExclusiveDeathQuanted<NMNeurogenesisStorageOrGenerator<FIQ>> {
+    fn from(value: NMExclusiveDeathQuanted<NMNeurogenesisStorage<FIQ>>) -> Self {
+        match value {
+            NMExclusiveDeathQuanted::Float16(s) => Self::Float16(NeurogenesisStorageOrGenerator::Storage(s)),
+            NMExclusiveDeathQuanted::BFloat16(s) => Self::BFloat16(NeurogenesisStorageOrGenerator::Storage(s)),
+            NMExclusiveDeathQuanted::Float32(s) => Self::Float32(NeurogenesisStorageOrGenerator::Storage(s)),
+            NMExclusiveDeathQuanted::Float64(s) => Self::Float64(NeurogenesisStorageOrGenerator::Storage(s)),
         }
     }
 }

@@ -1,6 +1,11 @@
 use crate::neuron_models::models::kind::NMKind;
-use crate::neuron_models::models::{NMContainer, NMMember, NMModeled, NMNeurogenesisGenerator, NMNeurogenesisStorageOrGenerator, NeuronModelEnumConversionError};
+use crate::neuron_models::models::{NMContainer, NMMember, NMModeled, NeuronModelEnumConversionError};
+#[cfg(feature = "alloc")]
+use crate::neuron_models::models::{NMNeurogenesisGenerator, NMNeurogenesisStorage, NMNeurogenesisStorageOrGenerator};
+#[cfg(feature = "alloc")]
+use connectome_basis::neuron_model::neurogenesis::NeurogenesisStorageOrGenerator;
 use connectome_basis::neuron_model::NeuronModel;
+#[cfg(feature = "alloc")]
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use quant_float_16::NMExclusivePowerQuantFloat16;
 use quant_bfloat_16::NMExclusivePowerQuantBFloat16;
@@ -225,13 +230,26 @@ where
     }
 }
 
+#[cfg(feature = "alloc")]
 impl<FIQ: FeagiIndexQuantization> From<NMExclusivePowerQuanted<NMNeurogenesisGenerator<FIQ>>> for NMExclusivePowerQuanted<NMNeurogenesisStorageOrGenerator<FIQ>> {
     fn from(value: NMExclusivePowerQuanted<NMNeurogenesisGenerator<FIQ>>) -> Self {
         match value {
-            NMExclusivePowerQuanted::Float16(a) => {}
-            NMExclusivePowerQuanted::BFloat16(a) => {}
-            NMExclusivePowerQuanted::Float32(a) => {}
-            NMExclusivePowerQuanted::Float64(a) => {}
+            NMExclusivePowerQuanted::Float16(g) => Self::Float16(NeurogenesisStorageOrGenerator::Generator(g)),
+            NMExclusivePowerQuanted::BFloat16(g) => Self::BFloat16(NeurogenesisStorageOrGenerator::Generator(g)),
+            NMExclusivePowerQuanted::Float32(g) => Self::Float32(NeurogenesisStorageOrGenerator::Generator(g)),
+            NMExclusivePowerQuanted::Float64(g) => Self::Float64(NeurogenesisStorageOrGenerator::Generator(g)),
+        }
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> From<NMExclusivePowerQuanted<NMNeurogenesisStorage<FIQ>>> for NMExclusivePowerQuanted<NMNeurogenesisStorageOrGenerator<FIQ>> {
+    fn from(value: NMExclusivePowerQuanted<NMNeurogenesisStorage<FIQ>>) -> Self {
+        match value {
+            NMExclusivePowerQuanted::Float16(s) => Self::Float16(NeurogenesisStorageOrGenerator::Storage(s)),
+            NMExclusivePowerQuanted::BFloat16(s) => Self::BFloat16(NeurogenesisStorageOrGenerator::Storage(s)),
+            NMExclusivePowerQuanted::Float32(s) => Self::Float32(NeurogenesisStorageOrGenerator::Storage(s)),
+            NMExclusivePowerQuanted::Float64(s) => Self::Float64(NeurogenesisStorageOrGenerator::Storage(s)),
         }
     }
 }

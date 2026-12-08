@@ -1,5 +1,11 @@
 use crate::neuron_models::models::kind::NMKind;
 use crate::neuron_models::models::{NMContainer, NMMember, NMModeled, NeuronModelEnumConversionError};
+#[cfg(feature = "alloc")]
+use crate::neuron_models::models::{NMNeurogenesisGenerator, NMNeurogenesisStorage, NMNeurogenesisStorageOrGenerator};
+#[cfg(feature = "alloc")]
+use connectome_basis::neuron_model::neurogenesis::NeurogenesisStorageOrGenerator;
+#[cfg(feature = "alloc")]
+use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
 
 
@@ -84,6 +90,24 @@ where
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Standard32Bit(v) => f.debug_tuple("Standard32Bit").field(v).finish(),
+        }
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> From<NMFeagiAdvancedQuanted<NMNeurogenesisGenerator<FIQ>>> for NMFeagiAdvancedQuanted<NMNeurogenesisStorageOrGenerator<FIQ>> {
+    fn from(value: NMFeagiAdvancedQuanted<NMNeurogenesisGenerator<FIQ>>) -> Self {
+        match value {
+            NMFeagiAdvancedQuanted::Standard32Bit(g) => Self::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(g)),
+        }
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> From<NMFeagiAdvancedQuanted<NMNeurogenesisStorage<FIQ>>> for NMFeagiAdvancedQuanted<NMNeurogenesisStorageOrGenerator<FIQ>> {
+    fn from(value: NMFeagiAdvancedQuanted<NMNeurogenesisStorage<FIQ>>) -> Self {
+        match value {
+            NMFeagiAdvancedQuanted::Standard32Bit(s) => Self::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(s)),
         }
     }
 }

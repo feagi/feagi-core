@@ -80,22 +80,5 @@ where
     }
 }
 
-impl<FIQ, NM> From<NeurogenesisByStorage<FIQ, NM>> for NeurogenesisStorageOrGenerator<FIQ, NM>
-where
-    FIQ: FeagiIndexQuantization,
-    NM: NeuronModel,
-{
-    fn from(value: NeurogenesisByStorage<FIQ, NM>) -> Self {
-        NeurogenesisStorageOrGenerator::Storage(value)
-    }
-}
+// NOTE: Do not write From / Into the enum variants to here since it depends on the NM, causing compiler uncertainty 
 
-impl<FIQ, NM> From<NM::NeurogenesisByGenerator<FIQ>> for NeurogenesisStorageOrGenerator<FIQ, NM>
-where
-    FIQ: FeagiIndexQuantization,
-    NM: NeuronModel,
-{
-    fn from(value: NM::NeurogenesisByGenerator<FIQ>) -> Self {
-        NeurogenesisStorageOrGenerator::Generator(value)
-    }
-}
