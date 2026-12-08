@@ -1,7 +1,8 @@
-use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID, InnerBrainRegionID, RootBrainRegionID};
+use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::genome::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use std::collections::HashSet;
+
 //region Contexts
 
 //region Genome Context
@@ -9,9 +10,9 @@ use std::collections::HashSet;
 /// Defines the additional data stored (or not) depending on the type of genome
 pub trait BrainRegionGenomeContext: Default {
     /// Adds a given region as a child under this region
-    fn add_region_as_child(&mut self, id: InnerBrainRegionID) -> Result<(), BrainRegionGenomeContextError>;
+    fn add_region_as_child(&mut self, id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError>;
 
-    fn remove_region_as_child(&mut self, id: &InnerBrainRegionID) -> Result<(), BrainRegionGenomeContextError>;
+    fn remove_region_as_child(&mut self, id: &BrainRegionID) -> Result<(), BrainRegionGenomeContextError>;
 
     /// Adds a given cortical area as a child under this region
     fn add_area_as_child(&mut self, id: CorticalIdentifier) -> Result<(), BrainRegionGenomeContextError>;
@@ -23,11 +24,11 @@ pub trait BrainRegionGenomeContext: Default {
 
 /// In the case of dense storage, we dont want to store additional data
 impl BrainRegionGenomeContext for () {
-    fn add_region_as_child(&mut self, _id: InnerBrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
+    fn add_region_as_child(&mut self, _id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
         Ok(())
     }
 
-    fn remove_region_as_child(&mut self, _id: &InnerBrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
+    fn remove_region_as_child(&mut self, _id: &BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
         Ok(())
     }
 
@@ -45,12 +46,12 @@ impl BrainRegionGenomeContext for () {
 /// In the case of runtime, we will use memory to offer rapid lookups
 #[derive(Default)]
 pub struct BrainRegionContextDesigner {
-    pub contained_brain_regions: HashSet<InnerBrainRegionID>,
+    pub contained_brain_regions: HashSet<BrainRegionID>,
     pub contained_cortical_areas: HashSet<CorticalIdentifier>,
 }
 
 impl BrainRegionGenomeContext for BrainRegionContextDesigner {
-    fn add_region_as_child(&mut self, id: InnerBrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
+    fn add_region_as_child(&mut self, id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
         if self.contained_brain_regions.insert(id) {
             Ok(())
         } else {
@@ -58,7 +59,7 @@ impl BrainRegionGenomeContext for BrainRegionContextDesigner {
         }
     }
 
-    fn remove_region_as_child(&mut self, id: &InnerBrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
+    fn remove_region_as_child(&mut self, id: &BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
         if self.contained_brain_regions.remove(&id) {
             Ok(())
         } else {
@@ -107,7 +108,7 @@ pub trait BrainRegionHierarchyContext: Clone {
 
 #[derive(Clone)]
 pub struct BrainRegionHierarchyContextRoot {
-    pub root_id: RootBrainRegionID,
+    pub root_id: BrainRegionID,
 }
 
 impl BrainRegionHierarchyContext for BrainRegionHierarchyContextRoot {
@@ -170,7 +171,7 @@ impl<HierarchyContext: BrainRegionHierarchyContext> BrainRegionContainerUniversa
 }
 
 impl BrainRegionContainer<BrainRegionHierarchyContextRoot> {
-    pub fn new_root(ancestor_id: BrainRegionAncestryID, metadata: GenomeObjectMetadata, root_id: RootBrainRegionID) -> Self {
+    pub fn new_root(ancestor_id: BrainRegionAncestryID, metadata: GenomeObjectMetadata, root_id: BrainRegionID) -> Self {
         Self {
             ancestor_id,
             metadata,
@@ -178,7 +179,7 @@ impl BrainRegionContainer<BrainRegionHierarchyContextRoot> {
         }
     }
 
-    pub fn get_root_id(&self) -> &RootBrainRegionID {
+    pub fn get_root_id(&self) -> &BrainRegionID {
         &self.hierarchy.root_id
     }
 }

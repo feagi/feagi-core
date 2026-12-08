@@ -1,17 +1,17 @@
 use crate::basis::brain_region::BrainRegionID;
+use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_area::{CorticalTypedGenerator, CorticalTypedStorageOrGenerator};
+use crate::basis::cortical_area::spawning::CorticalTypedSpawningRequest;
+use crate::basis::cortical_area::CorticalTypedGenerator;
 use crate::genome::containers::cortical_area::{CorticalAreaContainer, GenomeCorticalAreaContextDesigner};
 use crate::genome::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
-use crate::genome::editing::genome_interface_request::{GenomeInterfaceRequest, GenomeInterfaceRequestError, GenomeInterfaceRequestImpact, GenomeInterfaceResponse};
+use crate::genome::genome_interface_request::{GenomeInterfaceRequest, GenomeInterfaceRequestError, GenomeInterfaceRequestImpact, GenomeInterfaceResponse};
 use crate::genome::genomes::designer::GenomeDesigner;
 use crate::genome::genomes::Genome;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeStepCorticalAreaAdd;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeStepCorticalAreaAdd;
-use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
-use crate::basis::cortical_area::spawning::{CorticalTypeSpawningRequest, CorticalTypedSpawningRequest};
 
 /// Request adding  cortical areas via augment (supported by interconnect cortical areas)
 #[derive(Clone, Debug, Serialize, Deserialize)]

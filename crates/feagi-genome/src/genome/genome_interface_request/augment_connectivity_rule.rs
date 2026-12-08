@@ -1,6 +1,6 @@
 use crate::basis::connectivity_rule::{ConnectivityRuleIdentifierEnum, UserDefinedConnectivityRuleEnum};
 use crate::genome::containers::GenomeObjectMetadata;
-use crate::genome::editing::genome_interface_request::{GenomeInterfaceRequest, GenomeInterfaceRequestError, GenomeInterfaceRequestImpact, GenomeInterfaceResponse};
+use crate::genome::genome_interface_request::{GenomeInterfaceRequest, GenomeInterfaceRequestError, GenomeInterfaceRequestImpact, GenomeInterfaceResponse};
 use crate::genome::genomes::designer::GenomeDesigner;
 use crate::genome::genomes::Genome;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;

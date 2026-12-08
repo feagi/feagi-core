@@ -1,6 +1,6 @@
 use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID, InnerBrainRegionID};
 use crate::genome::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
-use crate::genome::editing::genome_interface_request::{GenomeInterfaceRequest, GenomeInterfaceRequestError, GenomeInterfaceRequestImpact, GenomeInterfaceResponse};
+use crate::genome::genome_interface_request::{GenomeInterfaceRequest, GenomeInterfaceRequestError, GenomeInterfaceRequestImpact, GenomeInterfaceResponse};
 use crate::genome::genomes::designer::GenomeDesigner;
 use crate::genome::genomes::{Genome, GenomeInternal};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;

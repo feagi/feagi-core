@@ -2,7 +2,7 @@
 //! No neuron or synapse dynamics are run on here
 
 use burst_basis::BurstEngine;
-use burst_basis::connectome_editing::{ConnectomeEditEnumHandler, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing};
+use burst_basis::connectome_editing::{ConnectomeEditEnumHandler, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing, ConnectomeEditStep};
 use burst_basis::connectome_reshaping::ConnectomeReshapeStepEnum;
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::visualization::BurstEngineVisualizationSupport;
@@ -21,17 +21,18 @@ where
     _p: core::marker::PhantomData<VIS>
 }
 
-impl<FIQ, VIS> ConnectomeEditEnumHandler<FIQ> for BurstEngineCPUPlacebo<FIQ, VIS> where FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport, {}
-
 impl<FIQ, VIS> ConnectomeEditHandler<FIQ, ConnectomeReshapeStepEnum<FIQ>> for BurstEngineCPUPlacebo<FIQ, VIS>
 where
     FIQ: FeagiIndexQuantization,
     VIS: BurstEngineVisualizationSupport,
 {
-    async fn handle_edit(&mut self, edit: ConnectomeReshapeStepEnum<FIQ>) -> Result<ConnectomeReshapeStepEnum<FIQ>::Resultant, ConnectomeEditError<FIQ>> {
+    async fn handle_edit(&mut self, edit: ConnectomeReshapeStepEnum<FIQ>) -> Result<<ConnectomeReshapeStepEnum<FIQ> as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
         todo!()
     }
 }
+
+impl<FIQ, VIS> ConnectomeEditEnumHandler<FIQ> for BurstEngineCPUPlacebo<FIQ, VIS> where FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport, {}
+
 
 impl<FIQ, VIS> BurstEngine<FIQ, VIS> for BurstEngineCPUPlacebo<FIQ, VIS>
 where
@@ -50,44 +51,7 @@ where
     }
 
     
-    /*
-     type InitParameters = ();
-     type InitError = PlaceboEngineInitError;
-     type VisualizationTransmitter = NeuronProcessorSingleEngineVisualizationTransmitter<FIQ>;
 
-     async fn init_burst_engine(parameters: Self::InitParameters, engine_index: BurstEngineIndex, visualization_transmitter: Self::VisualizationTransmitter) -> Result<Self, Self::InitError> {
-         Ok(Self {
-             cortical_indexes: vec![],
-             next_cortical_index: CorticalAreaEngineIndex::QUANT_ZERO,
-             _t: visualization_transmitter,
-             _p: Default::default()
-         })
-     }
-
-     async fn run_burst(&mut self, send_visualization: bool) {
-         // Do nothing lol
-     }
-
-     async fn process_connectome_edit(&mut self, step: ConnectomeEditStepEnum<FIQ>) -> Result<ConnectomeEditResultantEnum<FIQ>, EngineChangeCommandOtherError> {
-         let res = match step {
-             ConnectomeEditStepEnum::Nothing => {
-                 ConnectomeEditResultantEnum::Nothing
-             }
-             ConnectomeEditStepEnum::CorticalAreaAdd(a) => {
-
-                 self.next_cortical_index += CorticalAreaEngineIndex::QUANT_ONE;
-                 self.cortical_indexes.push(self.next_cortical_index);
-
-                 ConnectomeEditResultantEnum::CorticalAreaAdd(ConnectomeEditResultantCorticalAreaAdd {
-                     new_cortical_index: self.next_cortical_index,
-                     visualization_start_index: NeuronVisualizationVoxelByteIndex::QUANT_ZERO,
-                 })
-             }
-         };
-         Ok(res)
-     }
-
-     */
 }
 
 

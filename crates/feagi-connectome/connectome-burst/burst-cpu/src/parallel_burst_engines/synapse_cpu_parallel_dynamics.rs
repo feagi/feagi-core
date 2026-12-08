@@ -1,9 +1,9 @@
 use feagi_basis::BurstIndex;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::QuantizedDecimalUnwrappedTrait;
-use connectome_basis::connectivity_rule::AxonBundleSynapseLocalIndex;
-use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
+use connectome_basis::quantization_levels::{FeagiIndexQuantization};
 use connectome_basis::synapse_model::{SynapseBurstEngineDynamics, SynapseModel};
+use connectome_basis::synapse_model::wrapped_indexing::AxonBundleSynapseLocalIndex;
 
 pub trait SynapseCPUParallelDynamics<FIQ, SM>: SynapseBurstEngineDynamics<FIQ, SM>
 where
