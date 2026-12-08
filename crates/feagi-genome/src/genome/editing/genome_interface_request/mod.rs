@@ -28,7 +28,7 @@ Clone + Debug + Serialize + DeserializeOwned + Sized
     // TODO upon storage genome
 
     /// Calls Validate internally, then if successful, applies the change // TODO connectome?
-    fn interface_with_designer_genome(self, genome: &mut GenomeDesigner<FIQ>) -> Result<Self::Response, GenomeInterfaceRequestError<Self::ValidationError>>; // TODO Any error here likely indicates corruption
+    async fn interface_with_designer_genome(self, genome: &mut GenomeDesigner<FIQ>) -> Result<Self::Response, GenomeInterfaceRequestError<Self::ValidationError>>; // TODO Any error here likely indicates corruption
 }
 
 /// If the accompanying request succeeded, the data that is returned to the requester (otherwise return `GenomeInterfaceRequestError<T>`)

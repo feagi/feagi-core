@@ -7,6 +7,8 @@ use crate::genome::genomes::{Genome, GenomeInternal};
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::HashMap;
+use crate::basis::connectivity_rule::{UserDefinedConnectivityRuleEnum, UserDefinedConnectivityRuleID};
+use crate::genome::containers::GenomeObjectMetadata;
 
 pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     pub(crate) state: DesignerGenomeState,
@@ -58,6 +60,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeInternal<FIQ> for GenomeDesigner<FIQ> {
 
     fn get_cortical_areas_mut(&mut self) -> &mut HashMap<CorticalIdentifier, (CorticalAreaContainer<FIQ, Self::NeuroGenesisContext>, Self::CorticalAreaContext)> {
         &mut self.cortical_areas
+    }
+    
+    fn get_user_defined_connectivity_rules(&self) -> &HashMap<UserDefinedConnectivityRuleID, (GenomeObjectMetadata, UserDefinedConnectivityRuleEnum<FIQ>)> {
+        todo!()
     }
 }
 

@@ -21,7 +21,7 @@ pub struct GenomeManagerWorkerBuilder<FIQ: FeagiIndexQuantization> {
     pub morphology_queue_length: usize,
     pub region_queue_length: usize,
     _p: core::marker::PhantomData<FIQ>
-}
+} // TODO + Initial storage genome
 
 impl<FIQ: FeagiIndexQuantization> Default for GenomeManagerWorkerBuilder<FIQ> {
     fn default() -> Self {
@@ -48,7 +48,7 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
         GenomeManagerRequesters<FeagiRequestResponseChannelsAllocBackend>,
         GenomeManagerResponders<FeagiRequestResponseChannelsAllocBackend>,
     );
-    type WorkerCommandHandler = GenomeManagerCommandHandler; // TODO NPU launcher configuration
+    type WorkerCommandHandler = GenomeManagerCommandHandler;
     type WorkerStartError = GenomeManagerWorkerBuilderError;
 
     fn build_worker(self, spawner: &FeagiStdThreadSpawner, inputs: Self::BuildInputs) -> Result<(FeagiWorker<FeagiStdThreadSpawner, Self::ChannelBackend, (), ()>, Self::BuildOutputs), WorkerStartError<Self::WorkerStartError>> {

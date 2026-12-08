@@ -14,9 +14,6 @@ use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisS
 use feagi_connectome::connectome_models::neuron_models::models::{NMModeled, NMNeurogenesisGenerator};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use feagi_connectome::connectome_models::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuanted;
-use feagi_connectome::connectome_models::neuron_models::models::feagi_advanced::quantizations::NMFeagiAdvancedQuanted;
-use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::quantizations::NMFeagiSimpleQuanted;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError, FauxCorticalIdentifier};
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
 
@@ -232,12 +229,10 @@ impl CorticalAllowedRegions {
 use crate::basis::cortical_area::foundation::{
     CTFoundationSubtypedStorage, CTFoundationSubtypedStorageOrGenerator,
 };
-use crate::basis::cortical_area::foundation::power::CTFoundationPowerNMModeledStorageOrGenerator;
 #[cfg(feature = "alloc")]
 use crate::basis::cortical_area::processing::{
     CTProcessingSubtypedStorage, CTProcessingSubtypedStorageOrGenerator,
 };
-use crate::basis::cortical_area::processing::interconnect::CTProcessingInterconnectNMModeledStorageOrGenerator;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound = "")]
@@ -278,54 +273,28 @@ pub enum CorticalTypedStorageOrGenerator<FIQ: FeagiIndexQuantization> {
     Processing(CTProcessingSubtypedStorageOrGenerator<FIQ>),
 }
 
+
+#[cfg(feature = "alloc")]
 impl<FIQ: FeagiIndexQuantization> From<CTFoundationSubtypedStorageOrGenerator<FIQ>> for CorticalTypedStorageOrGenerator<FIQ> {
     fn from(value: CTFoundationSubtypedStorageOrGenerator<FIQ>) -> Self { CorticalTypedStorageOrGenerator::Foundation(value) }
 }
 
+
+#[cfg(feature = "alloc")]
 impl<FIQ: FeagiIndexQuantization> From<CTProcessingSubtypedStorageOrGenerator<FIQ>> for CorticalTypedStorageOrGenerator<FIQ> {
     fn from(value: CTProcessingSubtypedStorageOrGenerator<FIQ>) -> Self { CorticalTypedStorageOrGenerator::Processing(value) }
 }
 
-// TODO clean up
-
 #[cfg(feature = "alloc")]
-impl<FIQ: FeagiIndexQuantization> From<CorticalTypedStorageOrGenerator<FIQ>> for NMNeurogenesisStorageOrGenerator<FIQ> {
+impl<FIQ: FeagiIndexQuantization> From<CorticalTypedStorageOrGenerator<FIQ>> for NMModeled<NMNeurogenesisStorageOrGenerator<FIQ>> {
     fn from(value: CorticalTypedStorageOrGenerator<FIQ>) -> Self {
         match value {
-            CorticalTypedStorageOrGenerator::Foundation(v) => {
-                match v {
-                    CTFoundationSubtypedStorageOrGenerator::Power(vv) => {
-                        match vv {
-                            CTFoundationPowerNMModeledStorageOrGenerator::ExclusivePower(vvv) => {
-                                match vvv {
-                                    NMExclusivePowerQuanted::Float16(x) => {x.into()}
-                                    NMExclusivePowerQuanted::BFloat16(x) => {x.into()}
-                                    NMExclusivePowerQuanted::Float32(x) => {x.into()}
-                                    NMExclusivePowerQuanted::Float64(x) => {x.into()}
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            CorticalTypedStorageOrGenerator::Processing(v) => {
-                match v {
-                    CTProcessingSubtypedStorageOrGenerator::Interconnect(vv) => {
-                        match vv {
-                            CTProcessingInterconnectNMModeledStorageOrGenerator::FeagiAdvanced(vvv) => {
-                                match vvv {
-                                    NMFeagiAdvancedQuanted::Standard32Bit(x) => {x.into()}
-                                }
-                            }
-                            CTProcessingInterconnectNMModeledStorageOrGenerator::FeagiSimple(vvv) => {
-                                match vvv {
-                                    NMFeagiSimpleQuanted::Standard32Bit(x) => {x.into()}
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            CorticalTypedStorageOrGenerator::Foundation(subtyped) => match subtyped {
+                CTFoundationSubtypedStorageOrGenerator::Power(modeled) => modeled.into(),
+            },
+            CorticalTypedStorageOrGenerator::Processing(subtyped) => match subtyped {
+                CTProcessingSubtypedStorageOrGenerator::Interconnect(modeled) => modeled.into(),
+            },
         }
     }
 }

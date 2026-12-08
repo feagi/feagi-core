@@ -53,7 +53,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeInterfaceRequest<FIQ> for GenomeInterfac
         Ok(())
     }
 
-    fn interface_with_designer_genome(self, genome: &mut GenomeDesigner<FIQ>) -> Result<Self::Response, GenomeInterfaceRequestError<Self::ValidationError>> {
+    async fn interface_with_designer_genome(self, genome: &mut GenomeDesigner<FIQ>) -> Result<Self::Response, GenomeInterfaceRequestError<Self::ValidationError>> {
         self.validate(genome)?;
 
         let adding_genome_areas: HashMap<CorticalIdentifier, (CorticalAreaContainer<FIQ, CorticalTypedGenerator<FIQ>>, GenomeCorticalAreaContextDesigner<FIQ>)> = HashMap::new();
@@ -66,9 +66,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeInterfaceRequest<FIQ> for GenomeInterfac
             let rng = CorticalIDInnerRNGSTD;
             let cortical_id = loop {
                 let res = area.typed_request.roll_valid_cortical_identifier(&rng).unwrap(); // TODO Error Handling
-                if !genome.contains_cortical_area_id(&res) {
+                if !genome.contains_cortical_area_id(&res) && adding_genome_areas.contains_key(&res) {
                     break res
-                }
+                } // TODO max count
             };
             
             let genome_cortical_generator = area.typed_request.copy_neurogenesis_as_generator();
@@ -77,9 +77,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeInterfaceRequest<FIQ> for GenomeInterfac
                 cortical_area_neurogenesis: area.typed_request.export_internal_neurogenesis().into()
             };
             
+            adding_genome_areas.insert(cortical_id, genome_cortical_generator);
+            connectome_commands.push(connectome_command);
         };
-
-        // Execute connectome commands and await
+        
+        // TODO send to connectome and await, get back index if good
+        
+        
 
         // add to genome
 

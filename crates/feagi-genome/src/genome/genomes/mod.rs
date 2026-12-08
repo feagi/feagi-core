@@ -1,3 +1,7 @@
+
+pub mod designer;
+pub mod storage;
+
 use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID, InnerBrainRegionID};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::genome::containers::brain_region::{
@@ -7,14 +11,11 @@ use crate::genome::containers::brain_region::{
 use crate::genome::containers::cortical_area::{CorticalAreaContainer, GenomeCorticalAreaContext, NeuroGenesisContext};
 use crate::genome::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use serde::{Deserialize, Serialize};
+use serde::{Serialize};
 use std::collections::HashMap;
-use crate::basis::connectivity_rule::{ConnectivityRuleIdentifierEnum, InnateConnectivityRuleType, UserDefinedConnectivityRuleID};
+use crate::basis::connectivity_rule::{ConnectivityRuleIdentifierEnum, InnateConnectivityRuleType, UserDefinedConnectivityRuleEnum, UserDefinedConnectivityRuleID};
 use crate::basis::connectivity_rule::voxel_to_voxel::all_to_all::ConnectivityRuleVoxelAllToAll;
 use crate::basis::connectivity_rule::voxel_to_voxel::ConnectivityRuleVoxelIdentifierEnum;
-
-pub mod designer;
-pub mod storage;
 
 /// Allows access to internal data states of a Genome Implementation
 pub trait Genome<FIQ: FeagiIndexQuantization>: GenomeInternal<FIQ> {
@@ -27,6 +28,7 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: GenomeInternal<FIQ> {
         &self,
     ) -> &HashMap<InnerBrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext)>;
 
+    //region Defined
     /// Returns the brain region ref for an inner region by id
     fn get_brain_region_inner(
         &self,
@@ -61,10 +63,13 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: GenomeInternal<FIQ> {
 
     //endregion
 
+    //endregion
+
     //region Cortical Area
 
     fn get_cortical_areas(&self) -> &HashMap<CorticalIdentifier, (CorticalAreaContainer<FIQ, Self::NeuroGenesisContext>, Self::CorticalAreaContext)>;
 
+    //region Defined
     /// Returns true if the given cortical identifier has a cortical area
     fn contains_cortical_area_id(&self, cortical_identifier: &CorticalIdentifier) -> bool {
         self.get_cortical_areas().contains_key(cortical_identifier)
@@ -80,12 +85,12 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: GenomeInternal<FIQ> {
 
     //endregion
 
+    //endregion
+
     //region Connectivity Rules
 
-    fn get_user_defined_connectivity_rules(&self) -> &HashMap<UserDefinedConnectivityRuleID, (GenomeObjectMetadata, UserDefinedConnectivityRuleTypeEnum<FIQ>)>;
-
-
-
+    /*
+    /// Get the metadata of a connectivity rule
     fn get_connectivity_rule_metadata(
         &self,
         connectivity_identifier: &ConnectivityRuleIdentifierEnum,
@@ -93,7 +98,7 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: GenomeInternal<FIQ> {
 
         fn return_id<'a, FIQ: FeagiIndexQuantization>(
             id: &UserDefinedConnectivityRuleID,
-            map: &'a HashMap<UserDefinedConnectivityRuleID, (GenomeObjectMetadata, UserDefinedConnectivityRuleTypeEnum<FIQ>)>
+            map: &'a HashMap<UserDefinedConnectivityRuleID, (GenomeObjectMetadata, UserDefinedConnectivityRuleEnum<FIQ>)>
         ) -> Option<&'a GenomeObjectMetadata> {
             if let Some(a) = map.get(id) {
                 Some(&(&a).0)
@@ -102,13 +107,12 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: GenomeInternal<FIQ> {
             }
         }
 
-
         // TODO debug assertion checks to enforce typing
 
         match connectivity_identifier {
             ConnectivityRuleIdentifierEnum::VoxelToVoxel(v2v) => {
                 match v2v {
-                    ConnectivityRuleVoxelIdentifierEnum::AllToAll => Some(&ConnectivityRuleVoxelAllToAll::<FIQ>::get_metadata()),
+                    ConnectivityRuleVoxelIdentifierEnum::AllToAll => Some(&ConnectivityRuleVoxelAllToAll::get_metadata()),
                     ConnectivityRuleVoxelIdentifierEnum::AllToVoxel(id) => return_id(id, &self.get_user_defined_connectivity_rules()),
                     ConnectivityRuleVoxelIdentifierEnum::SingleVoxel(id) => return_id(id, &self.get_user_defined_connectivity_rules()),
                     ConnectivityRuleVoxelIdentifierEnum::VoxelToAll(id) => return_id(id, &self.get_user_defined_connectivity_rules()),
@@ -119,6 +123,8 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: GenomeInternal<FIQ> {
 
 
     }
+
+     */
 
     //endregion
 
@@ -209,6 +215,9 @@ pub(crate) trait GenomeInternal<FIQ: FeagiIndexQuantization> {
     //endregion
 
     //region Connectivity Rules
+
+    fn get_user_defined_connectivity_rules(&self) -> &HashMap<UserDefinedConnectivityRuleID, (GenomeObjectMetadata, UserDefinedConnectivityRuleEnum<FIQ>)>;
+
 
     //endregion
 
