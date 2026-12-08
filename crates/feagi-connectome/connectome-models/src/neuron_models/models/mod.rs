@@ -43,7 +43,7 @@ pub trait NMMember: NeuronModel<QuantKind: core::fmt::Debug> {
 pub struct NMNeurogenesisGenerator<FIQ>(PhantomData<FIQ>);
 
 impl<FIQ: FeagiIndexQuantization> NMContainer for NMNeurogenesisGenerator<FIQ> {
-    type Of<NM: NeuronModel> = NeurogenesisByGeneratorTypeOf<FIQ, NM>;
+    type Of<NM: NeuronModel> = NM::NeurogenesisByGenerator<FIQ>;
 }
 
 /// The stored neuron data of a cortical area
@@ -135,23 +135,23 @@ where
 
 //endregion
 
-// These are types that allow easy referencing to certain structs
-//region Proxies
-
-/// The generator of a neuron model, the saveable data a cortical area is generated from. Its
-/// defaults are set by the cortical type
-pub type NeurogenesisByGeneratorTypeOf<FIQ, NM> = <NM as NeuronModel>::NeurogenesisByGenerator<FIQ>;
-
-/// Stored neuron data of a neuron model, generating the cortical area as it was saved
-#[cfg(feature = "alloc")]
-pub type NeurogenesisFromStorageOf<FIQ, NM> = NeurogenesisByStorage<FIQ, NM>;
-
-/// Either the stored neuron data or the generator of a neuron model. Useful for exports where
-/// storage is optional, to control export sizes
-#[cfg(feature = "alloc")]
-pub type NeurogenesisFromStorageOrByGeneratorOf<FIQ, NM> = NeurogenesisStorageOrGenerator<FIQ, NM>;
-
-//endregion
+// // These are types that allow easy referencing to certain structs
+// //region Proxies
+// 
+// /// The generator of a neuron model, the saveable data a cortical area is generated from. Its
+// /// defaults are set by the cortical type
+// pub type NeurogenesisByGeneratorTypeOf<FIQ, NM> = <NM as NeuronModel>::NeurogenesisByGenerator<FIQ>;
+// 
+// /// Stored neuron data of a neuron model, generating the cortical area as it was saved
+// #[cfg(feature = "alloc")]
+// pub type NeurogenesisFromStorageOf<FIQ, NM> = NeurogenesisByStorage<FIQ, NM>;
+// 
+// /// Either the stored neuron data or the generator of a neuron model. Useful for exports where
+// /// storage is optional, to control export sizes
+// #[cfg(feature = "alloc")]
+// pub type NeurogenesisFromStorageOrByGeneratorOf<FIQ, NM> = NeurogenesisStorageOrGenerator<FIQ, NM>;
+// 
+// //endregion
 
 /// when going from some enums to others. `K` is the kind enum of the enum being unwrapped, such
 /// as the `QuantKind` of a neuron model

@@ -1,5 +1,5 @@
 use crate::neuron_models::models::kind::NMKind;
-use crate::neuron_models::models::{NMContainer, NMMember, NMModeled, NMNeurogenesisStorageOrGenerator, NeuronModelEnumConversionError};
+use crate::neuron_models::models::{NMContainer, NMMember, NMModeled, NMNeurogenesisGenerator, NMNeurogenesisStorageOrGenerator, NeuronModelEnumConversionError};
 use connectome_basis::neuron_model::NeuronModel;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use quant_float_16::NMExclusivePowerQuantFloat16;
@@ -221,6 +221,17 @@ where
             Self::BFloat16(v) => f.debug_tuple("BFloat16").field(v).finish(),
             Self::Float32(v) => f.debug_tuple("Float32").field(v).finish(),
             Self::Float64(v) => f.debug_tuple("Float64").field(v).finish(),
+        }
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> From<NMExclusivePowerQuanted<NMNeurogenesisGenerator<FIQ>>> for NMExclusivePowerQuanted<NMNeurogenesisStorageOrGenerator<FIQ>> {
+    fn from(value: NMExclusivePowerQuanted<NMNeurogenesisGenerator<FIQ>>) -> Self {
+        match value {
+            NMExclusivePowerQuanted::Float16(a) => {}
+            NMExclusivePowerQuanted::BFloat16(a) => {}
+            NMExclusivePowerQuanted::Float32(a) => {}
+            NMExclusivePowerQuanted::Float64(a) => {}
         }
     }
 }

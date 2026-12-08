@@ -76,9 +76,9 @@ pub mod interconnect {
         const ALLOWED_REGIONS: CorticalAllowedRegions = CorticalAllowedRegions::InnerOnly;
         const ALLOWED_TO_BE_ADDED_BY_AUGMENT: bool = true;
 
-        type NeuronModelNeurogenesisGenerator<FIQ: FeagiIndexQuantization> = CTProcessingInterconnectNMModeledGenerator<FIQ>;
+        type NeuronModelNeurogenesisGeneratorEnum<FIQ: FeagiIndexQuantization> = CTProcessingInterconnectNMModeledGenerator<FIQ>;
         #[cfg(feature = "alloc")]
-        type NeuronModelNeuroGenesisStorageOrGenerator<FIQ: FeagiIndexQuantization> = CTProcessingInterconnectNMModeledStorageOrGenerator<FIQ>;
+        type NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ: FeagiIndexQuantization> = CTProcessingInterconnectNMModeledStorageOrGenerator<FIQ>;
 
         fn wrap_cortical_identifier_inner(inner: CorticalIdentifierInner<Self::InnerCorticalIDEncoder>) -> CorticalIdentifier {
             CorticalIdentifier::Processing(CorticalIdentifierProcessing::Interconnect(inner))
@@ -90,7 +90,7 @@ pub mod interconnect {
 
         /// Storage is converted using this cortical type's default neuron internal data
         #[cfg(feature = "alloc")]
-        fn copy_storage_or_generator_as_generator<FIQ: FeagiIndexQuantization>(neurogenesis_model_enum: &Self::NeuronModelNeuroGenesisStorageOrGenerator<FIQ>) -> Self::NeuronModelNeurogenesisGenerator<FIQ> {
+        fn copy_storage_or_generator_as_generator<FIQ: FeagiIndexQuantization>(neurogenesis_model_enum: &Self::NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ>) -> Self::NeuronModelNeurogenesisGeneratorEnum<FIQ> {
             match neurogenesis_model_enum {
                 CTProcessingInterconnectNMModeledStorageOrGenerator::FeagiAdvanced(quant_enum) => {
                     match quant_enum {

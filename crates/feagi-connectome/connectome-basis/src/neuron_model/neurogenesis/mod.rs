@@ -79,3 +79,23 @@ where
         }
     }
 }
+
+impl<FIQ, NM> From<NeurogenesisByStorage<FIQ, NM>> for NeurogenesisStorageOrGenerator<FIQ, NM>
+where
+    FIQ: FeagiIndexQuantization,
+    NM: NeuronModel,
+{
+    fn from(value: NeurogenesisByStorage<FIQ, NM>) -> Self {
+        NeurogenesisStorageOrGenerator::Storage(value)
+    }
+}
+
+impl<FIQ, NM> From<NM::NeurogenesisByGenerator<FIQ>> for NeurogenesisStorageOrGenerator<FIQ, NM>
+where
+    FIQ: FeagiIndexQuantization,
+    NM: NeuronModel,
+{
+    fn from(value: NM::NeurogenesisByGenerator<FIQ>) -> Self {
+        NeurogenesisStorageOrGenerator::Generator(value)
+    }
+}

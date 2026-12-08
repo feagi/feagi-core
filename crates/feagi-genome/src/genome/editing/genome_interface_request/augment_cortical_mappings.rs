@@ -1,8 +1,7 @@
 use serde::{Deserialize, Serialize};
-use crate::basis::connectivity_rule::ConnectivityRuleID;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 
-
+/*
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GenomeInterfaceRequestAugmentCorticalMappings {
     source_area: CorticalIdentifier,
@@ -33,3 +32,5 @@ pub enum CorticalMappingEntryChange {
     Added(ConnectivityRuleID),
     Removed(ConnectivityRuleID),
 }
+
+ */

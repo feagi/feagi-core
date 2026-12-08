@@ -81,9 +81,11 @@ pub mod power {
         const ALLOWED_REGIONS: CorticalAllowedRegions = CorticalAllowedRegions::RootOnly;
         const ALLOWED_TO_BE_ADDED_BY_AUGMENT: bool = true;
 
-        type NeuronModelNeurogenesisGenerator<FIQ: FeagiIndexQuantization> = CTFoundationPowerNMModeledGenerator<FIQ>;
+        type NeuronModelNeurogenesisGeneratorEnum<FIQ: FeagiIndexQuantization> = CTFoundationPowerNMModeledGenerator<FIQ>;
+        
+        type NeuronModelNeurogenesisStorageEnum<FIQ: FeagiIndexQuantization> = CTFoundationPowerNMModeledStorage<FIQ>;
         #[cfg(feature = "alloc")]
-        type NeuronModelNeuroGenesisStorageOrGenerator<FIQ: FeagiIndexQuantization> = CTFoundationPowerNMModeledStorageOrGenerator<FIQ>;
+        type NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ: FeagiIndexQuantization> = CTFoundationPowerNMModeledStorageOrGenerator<FIQ>;
 
         fn wrap_cortical_identifier_inner(inner: CorticalIdentifierInner<Self::InnerCorticalIDEncoder>) -> CorticalIdentifier {
             CorticalIdentifier::Foundation(CorticalIdentifierFoundation::Power(inner))
@@ -95,8 +97,8 @@ pub mod power {
 
         #[cfg(feature = "alloc")]
         fn copy_storage_or_generator_as_generator<FIQ: FeagiIndexQuantization>(
-            sog: &Self::NeuronModelNeuroGenesisStorageOrGenerator<FIQ>,
-        ) -> Self::NeuronModelNeurogenesisGenerator<FIQ> {
+            sog: &Self::NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ>,
+        ) -> Self::NeuronModelNeurogenesisGeneratorEnum<FIQ> {
             match sog {
                 CTFoundationPowerNMModeledStorageOrGenerator::ExclusivePower(a) => match a {
                     NMExclusivePowerQuanted::Float16(b) => {
@@ -293,6 +295,17 @@ pub mod power {
         }
     }
 
+    impl<FIQ: FeagiIndexQuantization> From<CTFoundationPowerNMModeledGenerator<FIQ>> for CTFoundationPowerNMModeledStorageOrGenerator<FIQ> {
+        fn from(value: CTFoundationPowerNMModeledGenerator<FIQ>) -> Self {
+            match value {
+                CTFoundationPowerNMModeledGenerator::ExclusivePower(v) => {
+                    let v: NMExclusivePowerQuanted<NMNeurogenesisStorageOrGenerator<FIQ>> = v.into();
+                    CTFoundationPowerNMModeledStorageOrGenerator::ExclusivePower(v)
+                },
+            }
+        }
+    }
+
     #[cfg(feature = "alloc")]
     #[derive(Debug, Clone, Serialize, Deserialize)]
     #[serde(bound(
@@ -301,6 +314,15 @@ pub mod power {
     ))]
     pub enum CTFoundationPowerNMModeledStorage<FIQ: FeagiIndexQuantization> {
         ExclusivePower(NMExclusivePowerQuanted<NMNeurogenesisStorage<FIQ>>),
+    }
+
+    #[cfg(feature = "alloc")]
+    impl<FIQ: FeagiIndexQuantization> From<CTFoundationPowerNMModeledStorage<FIQ>> for NMModeled<NMNeurogenesisStorage<FIQ>> {
+        fn from(value: CTFoundationPowerNMModeledStorage<FIQ>) -> Self {
+            match value {
+                CTFoundationPowerNMModeledStorage::ExclusivePower(v) => {NMModeled::ExclusivePower(v)}
+            }
+        }
     }
 
     #[cfg(feature = "alloc")]

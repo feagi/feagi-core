@@ -1,7 +1,6 @@
 pub mod cortical_identifiers;
 pub mod foundation;
 pub mod processing;
-pub mod cortical_types;
 
 use crate::basis::cortical_area::foundation::{CTFoundationSubtypedGenerator, CTFoundationSubtypedKind, CTFoundationSubtypedSpawningRequest, CTFoundationSubtypedSpawningValidated};
 #[cfg(feature = "alloc")]
@@ -20,13 +19,11 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use feagi_connectome::connectome_models::neuron_models::models::kind::NMKind;
 #[cfg(feature = "alloc")]
 use feagi_connectome::connectome_models::neuron_models::models::NMNeurogenesisStorageOrGenerator;
-use feagi_connectome::connectome_models::neuron_models::models::{NMModeled, NMNeurogenesisGenerator};
+use feagi_connectome::connectome_models::neuron_models::models::{NMModeled, NMNeurogenesisGenerator, NMNeurogenesisStorage};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError, FauxCorticalIdentifier};
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
-
-
 
 /// A cortical type is a higher level description of a cortical area. It has a set layout, but
 /// could be a variety of neuron layouts (of that given layout). This is first extended by another
@@ -49,13 +46,16 @@ pub trait CorticalType: Sized + Copy + Into<NMKind> {
     /// If this given cortical type can be added by Augmenting Genome Interface Requests
     const ALLOWED_TO_BE_ADDED_BY_AUGMENT: bool;
 
-    /// The default generator for this given cortical type, enumed for the neuron model and quant
-    type NeuronModelNeurogenesisGenerator<FIQ: FeagiIndexQuantization>: Into<NMModeled<NMNeurogenesisGenerator<FIQ>>>;
+    /// The default generator enum for this given cortical type, enumed for the neuron model and quant
+    type NeuronModelNeurogenesisGeneratorEnum<FIQ: FeagiIndexQuantization>: Into<NMModeled<NMNeurogenesisGenerator<FIQ>>> + Into<Self::NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ>>;
 
-
-    /// The default storage OR generator for this given cortical type, enumed for the neuron model and quant
     #[cfg(feature = "alloc")]
-    type NeuronModelNeuroGenesisStorageOrGenerator<FIQ: FeagiIndexQuantization>: Into<NMModeled<NMNeurogenesisStorageOrGenerator<FIQ>>>
+    /// The storage enum 
+    type NeuronModelNeurogenesisStorageEnum<FIQ: FeagiIndexQuantization>: Into<NMModeled<NMNeurogenesisStorage<FIQ>>> + Into<Self::NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ>>;
+    
+    /// The default storage OR generator enum for this given cortical type, enumed for the neuron model and quant
+    #[cfg(feature = "alloc")]
+    type NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ: FeagiIndexQuantization>: Into<NMModeled<NMNeurogenesisStorageOrGenerator<FIQ>>>
         + Serialize
         + DeserializeOwned;
 
@@ -67,8 +67,8 @@ pub trait CorticalType: Sized + Copy + Into<NMKind> {
     /// Given a storage or generator, copies it and returns a generator (converts first if its a storage)
     #[cfg(feature = "alloc")]
     fn copy_storage_or_generator_as_generator<FIQ: FeagiIndexQuantization>(
-        sog: &Self::NeuronModelNeuroGenesisStorageOrGenerator<FIQ>
-    ) -> Self::NeuronModelNeurogenesisGenerator<FIQ>;
+        sog: &Self::NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ>
+    ) -> Self::NeuronModelNeurogenesisGeneratorEnum<FIQ>;
     
     //region Default impls
     
@@ -95,19 +95,9 @@ pub trait CorticalType: Sized + Copy + Into<NMKind> {
     //endregion
 }
 
-/// Spawning logic for cortical areas via Augments
-#[cfg(feature = "alloc")]
-pub mod augment {
-    
-    
-    
-    
-}
-
-
 
 /// Logic for spawning Cortical areas by their Cortical Type
-#[cfg(feature = "alloc")]
+#[cfg(feature = "alloc")] // TODO lock behind genome requirement too
 pub mod spawning {
     use crate::basis::cortical_area::cortical_identifiers::inner::{CorticalIdentifierCollisionPolicy, CorticalIdentifierInner, CorticalIdentifierInnerEncoder, CorticalIdentifierInnerParseError};
     use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError, FauxCorticalIdentifier};
@@ -115,7 +105,9 @@ pub mod spawning {
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
     use serde::{Deserialize, Serialize};
     use std::fmt::Debug;
-    
+    use crate::basis::cortical_area::foundation::CTFoundationSubtypedSpawningRequest;
+    use crate::basis::cortical_area::processing::CTProcessingSubtypedSpawningRequest;
+
     /// Cortical typed spawning parameters at the request stage. Contains the neurogenesis, and
     /// the previously used cortical identifier inner (which also encodes the parameters). This
     /// allows us to relate this ID (as a faux) to mappings in a request, and also allow
@@ -127,38 +119,38 @@ pub mod spawning {
         FIQ: FeagiIndexQuantization,
         CT: CorticalType,
     {
-        neurogenesis: CT::NeuronModelNeuroGenesisStorageOrGenerator<FIQ>,
-        used_cortical_id_inner: CorticalIdentifierInner<CT::InnerCorticalIDEncoder>,
+        pub neurogenesis: CT::NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ>,
+        pub cortical_id_inner_parameters: <CT::InnerCorticalIDEncoder as CorticalIdentifierInnerEncoder>::ContainedData
     }
-
-
-
+    
+    
     impl<FIQ, CT> CorticalTypeSpawningRequest<FIQ, CT>
     where
         FIQ: FeagiIndexQuantization,
         CT: CorticalType,
     {
-        pub fn new(
-            neurogenesis: CT::NeuronModelNeuroGenesisStorageOrGenerator<FIQ>,
-            used_cortical_id_inner: CorticalIdentifierInner<CT::InnerCorticalIDEncoder>,
+        pub fn new_from_storage(
+            neurogenesis_from_storage: CT::NeuronModelNeurogenesisStorageEnum<FIQ>,
+            cortical_id_inner_parameters: <CT::InnerCorticalIDEncoder as CorticalIdentifierInnerEncoder>::ContainedData
         ) -> Self {
+            let generator_or_storage
+            
             Self {
-                neurogenesis,
-                used_cortical_id_inner,
+                neurogenesis: neurogenesis_from_storage,
+                cortical_id_inner_parameters,
             }
         }
+        
+        
+        
 
-        pub fn get_neurogenesis(&self) -> &CT::NeuronModelNeuroGenesisStorageOrGenerator<FIQ> {
+
+        pub fn get_neurogenesis(&self) -> &CT::NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ> {
             &self.neurogenesis
         }
 
-        /// Get the used cortical identifier inner as a faux cortical ID
-        pub fn copy_used_cortical_id_as_faux(&self) -> FauxCorticalIdentifier {
-            CT::wrap_faux_cortical_identifier_inner(self.used_cortical_id_inner.clone())
-        }
-
         /// Copy out the neurogenesis method as a generator, converting it if needed
-        pub fn copy_neurogenesis_as_generator(&self) -> CT::NeuronModelNeurogenesisGenerator<FIQ> {
+        pub fn copy_neurogenesis_as_generator(&self) -> CT::NeuronModelNeurogenesisGeneratorEnum<FIQ> {
             CT::copy_storage_or_generator_as_generator(&self.neurogenesis)
         }
 
@@ -198,7 +190,7 @@ pub mod spawning {
         FIQ: FeagiIndexQuantization,
         CT: CorticalType,
     {
-        pub(crate) neurogenesis: CT::NeuronModelNeuroGenesisStorageOrGenerator<FIQ>,
+        pub(crate) neurogenesis: CT::NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ>,
         pub(crate) verified_cortical_identifier_inner: CorticalIdentifierInner<CT::InnerCorticalIDEncoder>
     }
 
@@ -213,7 +205,16 @@ pub mod spawning {
             CT::wrap_cortical_identifier_inner(self.verified_cortical_identifier_inner)
         }
     }
-    
+
+    #[cfg(feature = "alloc")]
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    #[serde(bound = "")]
+    pub enum CorticalTypedSpawningRequest<FIQ: FeagiIndexQuantization> {
+        Foundation(CTFoundationSubtypedSpawningRequest<FIQ>),
+        Processing(CTProcessingSubtypedSpawningRequest<FIQ>)
+    }
+
+
 }
 
 //region Cortical Type Enums
@@ -229,6 +230,7 @@ pub enum CorticalTypedKind {
 
 impl CorticalTypedKind {}
 
+/*
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound = "")]
 pub enum CorticalTypedGenerator<FIQ: FeagiIndexQuantization> {
@@ -251,23 +253,9 @@ pub enum CorticalTypedStorageOrGenerator<FIQ: FeagiIndexQuantization> {
     Foundation(CTFoundationSubtypedStorageOrGenerator<FIQ>),
     Processing(CTProcessingSubtypedStorageOrGenerator<FIQ>),
 }
+ */
 
 
-#[cfg(feature = "alloc")]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(bound = "")]
-pub enum CorticalTypedSpawningRequest<FIQ: FeagiIndexQuantization> {
-    Foundation(CTFoundationSubtypedSpawningRequest<FIQ>),
-    Processing(CTProcessingSubtypedSpawningRequest<FIQ>)
-}
-
-#[cfg(feature = "alloc")]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(bound = "")]
-pub(crate) enum CorticalTypedSpawningValidated<FIQ: FeagiIndexQuantization> {
-    Foundation(CTFoundationSubtypedSpawningValidated<FIQ>),
-    Processing(CTProcessingSubtypedSpawningValidated<FIQ>)
-}
 
 
 //endregion
