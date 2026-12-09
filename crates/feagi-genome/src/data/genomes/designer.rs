@@ -1,5 +1,5 @@
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_area::{CorticalTypedGenerator, NMNeurogenesisSource};
+use feagi_connectome::connectome_models::neuron_models::models::NMNeurogenesisGeneratorTag;
 use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
 use crate::data::containers::cortical_area::{CorticalAreaContainer};
 use crate::data::genomes::Genome;
@@ -19,7 +19,7 @@ pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     pub(crate) target_frequency: TargetFrequency,
     pub(crate) root_brain_region: ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextRoot>, BrainRegionDesignerContext>,
     pub(crate) inner_brain_regions: HashMap<BrainRegionID, ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextInner>, BrainRegionDesignerContext>>,
-    pub(crate) cortical_areas: HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, CorticalTypedGenerator<FIQ>>, CorticalAreaDesignerContext<FIQ>>>,
+    pub(crate) cortical_areas: HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>, CorticalAreaDesignerContext<FIQ>>>,
 }
 
 
@@ -46,14 +46,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             designer.insert_inner_brain_region(region_id, no_context);
         }
 
+        // TODO vectorize
         for (cortical_id, no_context) in storage.cortical_areas{
-            // TODO vectorize
+
 
             let generator = no_context.base_data.neurogenesis.copy_neurogenesis_as_generator();
 
             // TODO use neurogenesis on connectome
 
-            // TODO proper index retrieval
+            // TODO proper index retrieval (get data from connectome)
             let context = CorticalAreaDesignerContext {
                 incoming_mappings: Default::default(),
                 outgoing_mappings: Default::default(),
@@ -100,7 +101,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     // TODO add checks
-    pub(crate) async fn insert_cortical_area(&mut self, this_id: CorticalIdentifier, new_area: ContainerWithContext<CorticalAreaContainer<FIQ, CorticalTypedGenerator<FIQ>>, CorticalAreaDesignerContext<FIQ>>) {
+    pub(crate) async fn insert_cortical_area(&mut self, this_id: CorticalIdentifier, new_area: ContainerWithContext<CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>, CorticalAreaDesignerContext<FIQ>>) {
 
         // TODO confirm no collisions
 
@@ -125,7 +126,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 impl<FIQ: FeagiIndexQuantization> Genome<FIQ> for GenomeDesigner<FIQ> {
     type BrainRegionContext = BrainRegionDesignerContext;
     type CorticalAreaContext = CorticalAreaDesignerContext<FIQ>;
-    type NeuroGenesisContext = CorticalTypedGenerator<FIQ>;
+    type NeurogenesisTag = NMNeurogenesisGeneratorTag<FIQ>;
 
     fn get_root_brain_region(&self) -> &ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextRoot>, Self::BrainRegionContext> {
         &self.root_brain_region
@@ -135,7 +136,7 @@ impl<FIQ: FeagiIndexQuantization> Genome<FIQ> for GenomeDesigner<FIQ> {
         &self.inner_brain_regions
     }
 
-    fn get_cortical_areas(&self) -> &HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, Self::NeuroGenesisContext>, Self::CorticalAreaContext>> {
+    fn get_cortical_areas(&self) -> &HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, Self::NeurogenesisTag>, Self::CorticalAreaContext>> {
         &self.cortical_areas
     }
 }

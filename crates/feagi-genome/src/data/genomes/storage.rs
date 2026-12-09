@@ -30,7 +30,7 @@ pub struct GenomeStorage<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDe
     pub(crate) target_frequency: TargetFrequency,
     pub(crate) root_brain_region: ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextRoot>, ()>,
     pub(crate) inner_brain_regions: HashMap<BrainRegionID, ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextInner>, ()>>,
-    pub(crate) cortical_areas: HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, Density::NeurogenesisType<FIQ>>, ()>>,
+    pub(crate) cortical_areas: HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, Density::NeurogenesisTag<FIQ>>, ()>>,
 }
 
 impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage<FIQ, Density> {
@@ -62,7 +62,7 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
 impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> Genome<FIQ> for GenomeStorage<FIQ, Density> {
     type BrainRegionContext = ();
     type CorticalAreaContext = ();
-    type NeuroGenesisContext = Density::NeurogenesisType<FIQ>;
+    type NeurogenesisTag = Density::NeurogenesisTag<FIQ>;
 
     fn get_root_brain_region(&self) -> &ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextRoot>, ()> {
         &self.root_brain_region
@@ -72,7 +72,7 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> Genome<FIQ> f
         &self.inner_brain_regions
     }
 
-    fn get_cortical_areas(&self) -> &HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, Self::NeuroGenesisContext>, ()>> {
+    fn get_cortical_areas(&self) -> &HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, Self::NeurogenesisTag>, ()>> {
         &self.cortical_areas
     }
 }
@@ -82,19 +82,19 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> Genome<FIQ> f
 
 pub(crate) mod sealed {
     use crate::basis::cortical_area::NMNeurogenesisSource;
-    use crate::basis::cortical_area::{CorticalTypedGenerator, CorticalTypedStorageOrGenerator};
+    use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag};
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
-    /// defines the types of genesis allowed
+    /// Defines the forms of neurogenesis allowed, as the tag selecting them
     pub trait GenesisDensity {
-        type NeurogenesisType<FIQ: FeagiIndexQuantization>: NMNeurogenesisSource<FIQ>;
+        type NeurogenesisTag<FIQ: FeagiIndexQuantization>: NMNeurogenesisSource<FIQ>;
     }
     
     /// Allows the use of storage or generator types (storage being a full replica but very large in memory)
     pub struct GenesisDensityStorageOrGenerator;
     
     impl GenesisDensity for GenesisDensityStorageOrGenerator {
-        type NeurogenesisType<FIQ: FeagiIndexQuantization> = CorticalTypedStorageOrGenerator<FIQ>;
+        type NeurogenesisTag<FIQ: FeagiIndexQuantization> = NMNeurogenesisStorageOrGeneratorTag<FIQ>;
     }
 
     /// Allows only the use of generator representations, which recreates data from parameters but
@@ -102,7 +102,7 @@ pub(crate) mod sealed {
     pub struct GenesisDensityGeneratorOnly;
 
     impl GenesisDensity for GenesisDensityGeneratorOnly {
-        type NeurogenesisType<FIQ: FeagiIndexQuantization> = CorticalTypedGenerator<FIQ>;
+        type NeurogenesisTag<FIQ: FeagiIndexQuantization> = NMNeurogenesisGeneratorTag<FIQ>;
     }
 }
 

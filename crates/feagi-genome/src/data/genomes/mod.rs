@@ -21,8 +21,8 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: {
     type BrainRegionContext;
     /// Specific Genome implementations of a cortical area
     type CorticalAreaContext;
-    /// What type of neurogenesis is stored per cortical area (storage, Generator, or Either)
-    type NeuroGenesisContext: NMNeurogenesisSource<FIQ>;
+    /// Tag selecting what form of neurogenesis is stored per cortical area (storage, generator, or either)
+    type NeurogenesisTag: NMNeurogenesisSource<FIQ>;
     
     //region Brain Region
 
@@ -80,7 +80,7 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: {
     fn get_cortical_areas(&self) -> &HashMap<
         CorticalIdentifier,
         ContainerWithContext<
-            CorticalAreaContainer<FIQ, Self::NeuroGenesisContext>,
+            CorticalAreaContainer<FIQ, Self::NeurogenesisTag>,
             Self::CorticalAreaContext
         >>;
 
@@ -92,7 +92,7 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: {
         cortical_identifier: &CorticalIdentifier,
     ) -> Option<
         &ContainerWithContext<
-            CorticalAreaContainer<FIQ, Self::NeuroGenesisContext>, 
+            CorticalAreaContainer<FIQ, Self::NeurogenesisTag>, 
             Self::CorticalAreaContext
         >> 
     { 
