@@ -1,7 +1,7 @@
 use crate::neuron_models::models::kind::NMKind;
-use crate::neuron_models::models::{NMContainer, NMMember, NMModeled, NeuronModelEnumConversionError};
+use crate::neuron_models::models::{NMPayloadTag, NeuronModelExtension, NMEnum, NeuronModelEnumConversionError};
 #[cfg(feature = "alloc")]
-use crate::neuron_models::models::{NMNeurogenesisGenerator, NMNeurogenesisStorage, NMNeurogenesisStorageOrGenerator};
+use crate::neuron_models::models::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageTag, NMNeurogenesisStorageOrGeneratorTag};
 #[cfg(feature = "alloc")]
 use connectome_basis::neuron_model::neurogenesis::NeurogenesisStorageOrGenerator;
 use connectome_basis::neuron_model::NeuronModel;
@@ -169,22 +169,22 @@ pub mod quant_float_64 {
 
 //region Shared
 
-//region Quanted
+//region QuantEnum
 
-/// Data of container `C` for a given quantization of the Exclusive Power Neuron Model
+/// Data of payload tag `P` for a given quantization of the Exclusive Power Neuron Model
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(bound(
-    serialize = "C::Of<NMExclusivePowerQuantFloat16>: ::serde::Serialize, C::Of<NMExclusivePowerQuantBFloat16>: ::serde::Serialize, C::Of<NMExclusivePowerQuantFloat32>: ::serde::Serialize, C::Of<NMExclusivePowerQuantFloat64>: ::serde::Serialize",
-    deserialize = "C::Of<NMExclusivePowerQuantFloat16>: ::serde::Deserialize<'de>, C::Of<NMExclusivePowerQuantBFloat16>: ::serde::Deserialize<'de>, C::Of<NMExclusivePowerQuantFloat32>: ::serde::Deserialize<'de>, C::Of<NMExclusivePowerQuantFloat64>: ::serde::Deserialize<'de>"
+    serialize = "P::Of<NMExclusivePowerQuantFloat16>: ::serde::Serialize, P::Of<NMExclusivePowerQuantBFloat16>: ::serde::Serialize, P::Of<NMExclusivePowerQuantFloat32>: ::serde::Serialize, P::Of<NMExclusivePowerQuantFloat64>: ::serde::Serialize",
+    deserialize = "P::Of<NMExclusivePowerQuantFloat16>: ::serde::Deserialize<'de>, P::Of<NMExclusivePowerQuantBFloat16>: ::serde::Deserialize<'de>, P::Of<NMExclusivePowerQuantFloat32>: ::serde::Deserialize<'de>, P::Of<NMExclusivePowerQuantFloat64>: ::serde::Deserialize<'de>"
 ))]
-pub enum NMExclusivePowerQuanted<C: NMContainer> {
-    Float16(C::Of<NMExclusivePowerQuantFloat16>),
-    BFloat16(C::Of<NMExclusivePowerQuantBFloat16>),
-    Float32(C::Of<NMExclusivePowerQuantFloat32>),
-    Float64(C::Of<NMExclusivePowerQuantFloat64>),
+pub enum NMExclusivePowerQuantEnum<P: NMPayloadTag> {
+    Float16(P::Of<NMExclusivePowerQuantFloat16>),
+    BFloat16(P::Of<NMExclusivePowerQuantBFloat16>),
+    Float32(P::Of<NMExclusivePowerQuantFloat32>),
+    Float64(P::Of<NMExclusivePowerQuantFloat64>),
 }
 
-impl<C: NMContainer> NMExclusivePowerQuanted<C> {
+impl<P: NMPayloadTag> NMExclusivePowerQuantEnum<P> {
     /// The quantization of the data held
     pub const fn quant_kind(&self) -> NMExclusivePowerQuantKind {
         match self {
@@ -196,12 +196,12 @@ impl<C: NMContainer> NMExclusivePowerQuanted<C> {
     }
 }
 
-impl<C: NMContainer> Clone for NMExclusivePowerQuanted<C>
+impl<P: NMPayloadTag> Clone for NMExclusivePowerQuantEnum<P>
 where
-    C::Of<NMExclusivePowerQuantFloat16>: Clone,
-    C::Of<NMExclusivePowerQuantBFloat16>: Clone,
-    C::Of<NMExclusivePowerQuantFloat32>: Clone,
-    C::Of<NMExclusivePowerQuantFloat64>: Clone,
+    P::Of<NMExclusivePowerQuantFloat16>: Clone,
+    P::Of<NMExclusivePowerQuantBFloat16>: Clone,
+    P::Of<NMExclusivePowerQuantFloat32>: Clone,
+    P::Of<NMExclusivePowerQuantFloat64>: Clone,
 {
     fn clone(&self) -> Self {
         match self {
@@ -213,12 +213,12 @@ where
     }
 }
 
-impl<C: NMContainer> core::fmt::Debug for NMExclusivePowerQuanted<C>
+impl<P: NMPayloadTag> core::fmt::Debug for NMExclusivePowerQuantEnum<P>
 where
-    C::Of<NMExclusivePowerQuantFloat16>: core::fmt::Debug,
-    C::Of<NMExclusivePowerQuantBFloat16>: core::fmt::Debug,
-    C::Of<NMExclusivePowerQuantFloat32>: core::fmt::Debug,
-    C::Of<NMExclusivePowerQuantFloat64>: core::fmt::Debug,
+    P::Of<NMExclusivePowerQuantFloat16>: core::fmt::Debug,
+    P::Of<NMExclusivePowerQuantBFloat16>: core::fmt::Debug,
+    P::Of<NMExclusivePowerQuantFloat32>: core::fmt::Debug,
+    P::Of<NMExclusivePowerQuantFloat64>: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -231,39 +231,39 @@ where
 }
 
 #[cfg(feature = "alloc")]
-impl<FIQ: FeagiIndexQuantization> From<NMExclusivePowerQuanted<NMNeurogenesisGenerator<FIQ>>> for NMExclusivePowerQuanted<NMNeurogenesisStorageOrGenerator<FIQ>> {
-    fn from(value: NMExclusivePowerQuanted<NMNeurogenesisGenerator<FIQ>>) -> Self {
+impl<FIQ: FeagiIndexQuantization> From<NMExclusivePowerQuantEnum<NMNeurogenesisGeneratorTag<FIQ>>> for NMExclusivePowerQuantEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>> {
+    fn from(value: NMExclusivePowerQuantEnum<NMNeurogenesisGeneratorTag<FIQ>>) -> Self {
         match value {
-            NMExclusivePowerQuanted::Float16(g) => Self::Float16(NeurogenesisStorageOrGenerator::Generator(g)),
-            NMExclusivePowerQuanted::BFloat16(g) => Self::BFloat16(NeurogenesisStorageOrGenerator::Generator(g)),
-            NMExclusivePowerQuanted::Float32(g) => Self::Float32(NeurogenesisStorageOrGenerator::Generator(g)),
-            NMExclusivePowerQuanted::Float64(g) => Self::Float64(NeurogenesisStorageOrGenerator::Generator(g)),
+            NMExclusivePowerQuantEnum::Float16(g) => Self::Float16(NeurogenesisStorageOrGenerator::Generator(g)),
+            NMExclusivePowerQuantEnum::BFloat16(g) => Self::BFloat16(NeurogenesisStorageOrGenerator::Generator(g)),
+            NMExclusivePowerQuantEnum::Float32(g) => Self::Float32(NeurogenesisStorageOrGenerator::Generator(g)),
+            NMExclusivePowerQuantEnum::Float64(g) => Self::Float64(NeurogenesisStorageOrGenerator::Generator(g)),
         }
     }
 }
 
 #[cfg(feature = "alloc")]
-impl<FIQ: FeagiIndexQuantization> From<NMExclusivePowerQuanted<NMNeurogenesisStorage<FIQ>>> for NMExclusivePowerQuanted<NMNeurogenesisStorageOrGenerator<FIQ>> {
-    fn from(value: NMExclusivePowerQuanted<NMNeurogenesisStorage<FIQ>>) -> Self {
+impl<FIQ: FeagiIndexQuantization> From<NMExclusivePowerQuantEnum<NMNeurogenesisStorageTag<FIQ>>> for NMExclusivePowerQuantEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>> {
+    fn from(value: NMExclusivePowerQuantEnum<NMNeurogenesisStorageTag<FIQ>>) -> Self {
         match value {
-            NMExclusivePowerQuanted::Float16(s) => Self::Float16(NeurogenesisStorageOrGenerator::Storage(s)),
-            NMExclusivePowerQuanted::BFloat16(s) => Self::BFloat16(NeurogenesisStorageOrGenerator::Storage(s)),
-            NMExclusivePowerQuanted::Float32(s) => Self::Float32(NeurogenesisStorageOrGenerator::Storage(s)),
-            NMExclusivePowerQuanted::Float64(s) => Self::Float64(NeurogenesisStorageOrGenerator::Storage(s)),
+            NMExclusivePowerQuantEnum::Float16(s) => Self::Float16(NeurogenesisStorageOrGenerator::Storage(s)),
+            NMExclusivePowerQuantEnum::BFloat16(s) => Self::BFloat16(NeurogenesisStorageOrGenerator::Storage(s)),
+            NMExclusivePowerQuantEnum::Float32(s) => Self::Float32(NeurogenesisStorageOrGenerator::Storage(s)),
+            NMExclusivePowerQuantEnum::Float64(s) => Self::Float64(NeurogenesisStorageOrGenerator::Storage(s)),
         }
     }
 }
 
-impl NMMember for NMExclusivePowerQuantFloat16 {
-    type Quanted<C: NMContainer> = NMExclusivePowerQuanted<C>;
+impl NeuronModelExtension for NMExclusivePowerQuantFloat16 {
+    type QuantEnum<P: NMPayloadTag> = NMExclusivePowerQuantEnum<P>;
 
-    fn wrap<C: NMContainer>(data: C::Of<Self>) -> NMExclusivePowerQuanted<C> {
-        NMExclusivePowerQuanted::Float16(data)
+    fn wrap<P: NMPayloadTag>(data: P::Of<Self>) -> NMExclusivePowerQuantEnum<P> {
+        NMExclusivePowerQuantEnum::Float16(data)
     }
 
-    fn unwrap<C: NMContainer>(quanted: NMExclusivePowerQuanted<C>) -> Result<C::Of<Self>, NeuronModelEnumConversionError<NMExclusivePowerQuantKind>> {
-        match quanted {
-            NMExclusivePowerQuanted::Float16(v) => Ok(v),
+    fn try_unwrap<P: NMPayloadTag>(quant_enum: NMExclusivePowerQuantEnum<P>) -> Result<P::Of<Self>, NeuronModelEnumConversionError<NMExclusivePowerQuantKind>> {
+        match quant_enum {
+            NMExclusivePowerQuantEnum::Float16(v) => Ok(v),
             other => Err(NeuronModelEnumConversionError::IncompatibleUnwrap {
                 expected: Self::QUANT_KIND,
                 actual: other.quant_kind(),
@@ -272,16 +272,16 @@ impl NMMember for NMExclusivePowerQuantFloat16 {
     }
 }
 
-impl NMMember for NMExclusivePowerQuantBFloat16 {
-    type Quanted<C: NMContainer> = NMExclusivePowerQuanted<C>;
+impl NeuronModelExtension for NMExclusivePowerQuantBFloat16 {
+    type QuantEnum<P: NMPayloadTag> = NMExclusivePowerQuantEnum<P>;
 
-    fn wrap<C: NMContainer>(data: C::Of<Self>) -> NMExclusivePowerQuanted<C> {
-        NMExclusivePowerQuanted::BFloat16(data)
+    fn wrap<P: NMPayloadTag>(data: P::Of<Self>) -> NMExclusivePowerQuantEnum<P> {
+        NMExclusivePowerQuantEnum::BFloat16(data)
     }
 
-    fn unwrap<C: NMContainer>(quanted: NMExclusivePowerQuanted<C>) -> Result<C::Of<Self>, NeuronModelEnumConversionError<NMExclusivePowerQuantKind>> {
-        match quanted {
-            NMExclusivePowerQuanted::BFloat16(v) => Ok(v),
+    fn try_unwrap<P: NMPayloadTag>(quant_enum: NMExclusivePowerQuantEnum<P>) -> Result<P::Of<Self>, NeuronModelEnumConversionError<NMExclusivePowerQuantKind>> {
+        match quant_enum {
+            NMExclusivePowerQuantEnum::BFloat16(v) => Ok(v),
             other => Err(NeuronModelEnumConversionError::IncompatibleUnwrap {
                 expected: Self::QUANT_KIND,
                 actual: other.quant_kind(),
@@ -290,16 +290,16 @@ impl NMMember for NMExclusivePowerQuantBFloat16 {
     }
 }
 
-impl NMMember for NMExclusivePowerQuantFloat32 {
-    type Quanted<C: NMContainer> = NMExclusivePowerQuanted<C>;
+impl NeuronModelExtension for NMExclusivePowerQuantFloat32 {
+    type QuantEnum<P: NMPayloadTag> = NMExclusivePowerQuantEnum<P>;
 
-    fn wrap<C: NMContainer>(data: C::Of<Self>) -> NMExclusivePowerQuanted<C> {
-        NMExclusivePowerQuanted::Float32(data)
+    fn wrap<P: NMPayloadTag>(data: P::Of<Self>) -> NMExclusivePowerQuantEnum<P> {
+        NMExclusivePowerQuantEnum::Float32(data)
     }
 
-    fn unwrap<C: NMContainer>(quanted: NMExclusivePowerQuanted<C>) -> Result<C::Of<Self>, NeuronModelEnumConversionError<NMExclusivePowerQuantKind>> {
-        match quanted {
-            NMExclusivePowerQuanted::Float32(v) => Ok(v),
+    fn try_unwrap<P: NMPayloadTag>(quant_enum: NMExclusivePowerQuantEnum<P>) -> Result<P::Of<Self>, NeuronModelEnumConversionError<NMExclusivePowerQuantKind>> {
+        match quant_enum {
+            NMExclusivePowerQuantEnum::Float32(v) => Ok(v),
             other => Err(NeuronModelEnumConversionError::IncompatibleUnwrap {
                 expected: Self::QUANT_KIND,
                 actual: other.quant_kind(),
@@ -308,16 +308,16 @@ impl NMMember for NMExclusivePowerQuantFloat32 {
     }
 }
 
-impl NMMember for NMExclusivePowerQuantFloat64 {
-    type Quanted<C: NMContainer> = NMExclusivePowerQuanted<C>;
+impl NeuronModelExtension for NMExclusivePowerQuantFloat64 {
+    type QuantEnum<P: NMPayloadTag> = NMExclusivePowerQuantEnum<P>;
 
-    fn wrap<C: NMContainer>(data: C::Of<Self>) -> NMExclusivePowerQuanted<C> {
-        NMExclusivePowerQuanted::Float64(data)
+    fn wrap<P: NMPayloadTag>(data: P::Of<Self>) -> NMExclusivePowerQuantEnum<P> {
+        NMExclusivePowerQuantEnum::Float64(data)
     }
 
-    fn unwrap<C: NMContainer>(quanted: NMExclusivePowerQuanted<C>) -> Result<C::Of<Self>, NeuronModelEnumConversionError<NMExclusivePowerQuantKind>> {
-        match quanted {
-            NMExclusivePowerQuanted::Float64(v) => Ok(v),
+    fn try_unwrap<P: NMPayloadTag>(quant_enum: NMExclusivePowerQuantEnum<P>) -> Result<P::Of<Self>, NeuronModelEnumConversionError<NMExclusivePowerQuantKind>> {
+        match quant_enum {
+            NMExclusivePowerQuantEnum::Float64(v) => Ok(v),
             other => Err(NeuronModelEnumConversionError::IncompatibleUnwrap {
                 expected: Self::QUANT_KIND,
                 actual: other.quant_kind(),
@@ -354,18 +354,18 @@ impl TryFrom<NMKind> for NMExclusivePowerQuantKind {
     }
 }
 
-impl<C: NMContainer> From<NMExclusivePowerQuanted<C>> for NMModeled<C> {
-    fn from(value: NMExclusivePowerQuanted<C>) -> Self {
-        NMModeled::ExclusivePower(value)
+impl<P: NMPayloadTag> From<NMExclusivePowerQuantEnum<P>> for NMEnum<P> {
+    fn from(value: NMExclusivePowerQuantEnum<P>) -> Self {
+        NMEnum::ExclusivePower(value)
     }
 }
 
-impl<C: NMContainer> TryFrom<NMModeled<C>> for NMExclusivePowerQuanted<C> {
+impl<P: NMPayloadTag> TryFrom<NMEnum<P>> for NMExclusivePowerQuantEnum<P> {
     type Error = NeuronModelEnumConversionError<NMKind>;
 
-    fn try_from(value: NMModeled<C>) -> Result<Self, Self::Error> {
+    fn try_from(value: NMEnum<P>) -> Result<Self, Self::Error> {
         match value {
-            NMModeled::ExclusivePower(v) => Ok(v),
+            NMEnum::ExclusivePower(v) => Ok(v),
             _ => Err(NeuronModelEnumConversionError::IncompatibleModel),
         }
     }

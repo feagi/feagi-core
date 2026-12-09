@@ -1,9 +1,9 @@
-use crate::neuron_models::models::exclusive_death::quantizations::NMExclusiveDeathQuanted;
-use crate::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuanted;
-use crate::neuron_models::models::feagi_advanced::quantizations::NMFeagiAdvancedQuanted;
-use crate::neuron_models::models::feagi_simple::quantizations::NMFeagiSimpleQuanted;
+use crate::neuron_models::models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum;
+use crate::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
+use crate::neuron_models::models::feagi_advanced::quantizations::NMFeagiAdvancedQuantEnum;
+use crate::neuron_models::models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum;
 use crate::neuron_models::models::kind::NMKind;
-use crate::neuron_models::models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuanted;
+use crate::neuron_models::models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
 use core::marker::PhantomData;
 #[cfg(feature = "alloc")]
 use connectome_basis::neuron_model::neurogenesis::from_storage::NeurogenesisByStorage;
@@ -19,70 +19,72 @@ pub mod feagi_simple;
 pub mod kind;
 pub mod memory_fire_hashing;
 
-//region Containers
+/// Extends 'NeuronModel' (IE is a neuron model) To add the ability to wrap and unwrap
+/// quantized enums of various `NMPayloadTag`s. The only reason it is separate from NeuronModel
+/// is due to crate division, where the root crate is unaware of the models here
+pub trait NeuronModelExtension: NeuronModel {
+    /// The `NM*QuantEnum` enum of this neuron model
+    type QuantEnum<P: NMPayloadTag>: Into<NMEnum<P>> + TryFrom<NMEnum<P>>;
 
-/// A kind of data held per neuron model and quantization, such as the generator of a cortical
-/// area. The enums [`NMModeled`] and `NM*Quanted` hold the data of a container
-pub trait NMContainer {
+    fn wrap<P: NMPayloadTag>(data: P::Of<Self>) -> Self::QuantEnum<P>;
+
+    fn try_unwrap<P: NMPayloadTag>(quant_enum: Self::QuantEnum<P>) -> Result<P::Of<Self>, NeuronModelEnumConversionError<Self::QuantKind>>;
+}
+
+//region Payload Tags
+
+/// A tag selecting a kind of data held per neuron model and quantization, such as the generator of
+/// a cortical area. A tag holds no data itself: the enums [`NMEnum`] and `NM*QuantEnum` hold the
+/// data it selects
+pub trait NMPayloadTag {
     /// The data held for neuron model `NM`
     type Of<NM: NeuronModel>;
 }
 
-/// A neuron model at a quantization, able to wrap and unwrap the data of any container into its
-/// `NM*Quanted` enum
-pub trait NMMember: NeuronModel<QuantKind: core::fmt::Debug> {
-    /// The `NM*Quanted` enum of this neuron model
-    type Quanted<C: NMContainer>: Into<NMModeled<C>> + TryFrom<NMModeled<C>>;
+/// Tag selecting the generator of a neuron model's cortical area
+pub struct NMNeurogenesisGeneratorTag<FIQ>(PhantomData<FIQ>);
 
-    fn wrap<C: NMContainer>(data: C::Of<Self>) -> Self::Quanted<C>;
-
-    fn unwrap<C: NMContainer>(quanted: Self::Quanted<C>) -> Result<C::Of<Self>, NeuronModelEnumConversionError<Self::QuantKind>>;
-}
-
-/// The generator of a neuron model's cortical area
-pub struct NMNeurogenesisGenerator<FIQ>(PhantomData<FIQ>);
-
-impl<FIQ: FeagiIndexQuantization> NMContainer for NMNeurogenesisGenerator<FIQ> {
+impl<FIQ: FeagiIndexQuantization> NMPayloadTag for NMNeurogenesisGeneratorTag<FIQ> {
     type Of<NM: NeuronModel> = NM::NeurogenesisByGenerator<FIQ>;
 }
 
-/// The stored neuron data of a cortical area
+/// Tag selecting the stored neuron data of a cortical area
 #[cfg(feature = "alloc")]
-pub struct NMNeurogenesisStorage<FIQ>(PhantomData<FIQ>);
+pub struct NMNeurogenesisStorageTag<FIQ>(PhantomData<FIQ>);
 
 #[cfg(feature = "alloc")]
-impl<FIQ: FeagiIndexQuantization> NMContainer for NMNeurogenesisStorage<FIQ> {
+impl<FIQ: FeagiIndexQuantization> NMPayloadTag for NMNeurogenesisStorageTag<FIQ> {
     type Of<NM: NeuronModel> = NeurogenesisByStorage<FIQ, NM>;
 }
 
-/// The stored neuron data or the generator of a cortical area
+/// Tag selecting the stored neuron data or the generator of a cortical area
 #[cfg(feature = "alloc")]
-pub struct NMNeurogenesisStorageOrGenerator<FIQ>(PhantomData<FIQ>);
+pub struct NMNeurogenesisStorageOrGeneratorTag<FIQ>(PhantomData<FIQ>);
 
 #[cfg(feature = "alloc")]
-impl<FIQ: FeagiIndexQuantization> NMContainer for NMNeurogenesisStorageOrGenerator<FIQ> {
+impl<FIQ: FeagiIndexQuantization> NMPayloadTag for NMNeurogenesisStorageOrGeneratorTag<FIQ> {
     type Of<NM: NeuronModel> = NeurogenesisStorageOrGenerator<FIQ, NM>;
 }
 
 //endregion
 
-//region Modeled
+//region Enum
 
-/// Data of container `C` for any neuron model, with a nested enum specifying the quantization
+/// Data of payload tag `P` for any neuron model, with a nested enum specifying the quantization
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(bound(
-    serialize = "NMFeagiAdvancedQuanted<C>: ::serde::Serialize, NMFeagiSimpleQuanted<C>: ::serde::Serialize, NMExclusiveDeathQuanted<C>: ::serde::Serialize, NMExclusivePowerQuanted<C>: ::serde::Serialize, NMMemoryFireHashingQuanted<C>: ::serde::Serialize",
-    deserialize = "NMFeagiAdvancedQuanted<C>: ::serde::Deserialize<'de>, NMFeagiSimpleQuanted<C>: ::serde::Deserialize<'de>, NMExclusiveDeathQuanted<C>: ::serde::Deserialize<'de>, NMExclusivePowerQuanted<C>: ::serde::Deserialize<'de>, NMMemoryFireHashingQuanted<C>: ::serde::Deserialize<'de>"
+    serialize = "NMFeagiAdvancedQuantEnum<P>: ::serde::Serialize, NMFeagiSimpleQuantEnum<P>: ::serde::Serialize, NMExclusiveDeathQuantEnum<P>: ::serde::Serialize, NMExclusivePowerQuantEnum<P>: ::serde::Serialize, NMMemoryFireHashingQuantEnum<P>: ::serde::Serialize",
+    deserialize = "NMFeagiAdvancedQuantEnum<P>: ::serde::Deserialize<'de>, NMFeagiSimpleQuantEnum<P>: ::serde::Deserialize<'de>, NMExclusiveDeathQuantEnum<P>: ::serde::Deserialize<'de>, NMExclusivePowerQuantEnum<P>: ::serde::Deserialize<'de>, NMMemoryFireHashingQuantEnum<P>: ::serde::Deserialize<'de>"
 ))]
-pub enum NMModeled<C: NMContainer> {
-    FeagiAdvanced(NMFeagiAdvancedQuanted<C>),
-    FeagiSimple(NMFeagiSimpleQuanted<C>),
-    ExclusiveDeath(NMExclusiveDeathQuanted<C>),
-    ExclusivePower(NMExclusivePowerQuanted<C>),
-    MemoryFireHashing(NMMemoryFireHashingQuanted<C>),
+pub enum NMEnum<P: NMPayloadTag> {
+    FeagiAdvanced(NMFeagiAdvancedQuantEnum<P>),
+    FeagiSimple(NMFeagiSimpleQuantEnum<P>),
+    ExclusiveDeath(NMExclusiveDeathQuantEnum<P>),
+    ExclusivePower(NMExclusivePowerQuantEnum<P>),
+    MemoryFireHashing(NMMemoryFireHashingQuantEnum<P>),
 }
 
-impl<C: NMContainer> NMModeled<C> {
+impl<P: NMPayloadTag> NMEnum<P> {
     /// The neuron model and quantization of the data held
     pub const fn kind(&self) -> NMKind {
         match self {
@@ -95,13 +97,13 @@ impl<C: NMContainer> NMModeled<C> {
     }
 }
 
-impl<C: NMContainer> Clone for NMModeled<C>
+impl<P: NMPayloadTag> Clone for NMEnum<P>
 where
-    NMFeagiAdvancedQuanted<C>: Clone,
-    NMFeagiSimpleQuanted<C>: Clone,
-    NMExclusiveDeathQuanted<C>: Clone,
-    NMExclusivePowerQuanted<C>: Clone,
-    NMMemoryFireHashingQuanted<C>: Clone,
+    NMFeagiAdvancedQuantEnum<P>: Clone,
+    NMFeagiSimpleQuantEnum<P>: Clone,
+    NMExclusiveDeathQuantEnum<P>: Clone,
+    NMExclusivePowerQuantEnum<P>: Clone,
+    NMMemoryFireHashingQuantEnum<P>: Clone,
 {
     fn clone(&self) -> Self {
         match self {
@@ -114,13 +116,13 @@ where
     }
 }
 
-impl<C: NMContainer> core::fmt::Debug for NMModeled<C>
+impl<P: NMPayloadTag> core::fmt::Debug for NMEnum<P>
 where
-    NMFeagiAdvancedQuanted<C>: core::fmt::Debug,
-    NMFeagiSimpleQuanted<C>: core::fmt::Debug,
-    NMExclusiveDeathQuanted<C>: core::fmt::Debug,
-    NMExclusivePowerQuanted<C>: core::fmt::Debug,
-    NMMemoryFireHashingQuanted<C>: core::fmt::Debug,
+    NMFeagiAdvancedQuantEnum<P>: core::fmt::Debug,
+    NMFeagiSimpleQuantEnum<P>: core::fmt::Debug,
+    NMExclusiveDeathQuantEnum<P>: core::fmt::Debug,
+    NMExclusivePowerQuantEnum<P>: core::fmt::Debug,
+    NMMemoryFireHashingQuantEnum<P>: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -134,27 +136,27 @@ where
 }
 
 #[cfg(feature = "alloc")]
-impl<FIQ: FeagiIndexQuantization> From<NMModeled<NMNeurogenesisGenerator<FIQ>>> for NMModeled<NMNeurogenesisStorageOrGenerator<FIQ>> {
-    fn from(value: NMModeled<NMNeurogenesisGenerator<FIQ>>) -> Self {
+impl<FIQ: FeagiIndexQuantization> From<NMEnum<NMNeurogenesisGeneratorTag<FIQ>>> for NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>> {
+    fn from(value: NMEnum<NMNeurogenesisGeneratorTag<FIQ>>) -> Self {
         match value {
-            NMModeled::FeagiAdvanced(q) => Self::FeagiAdvanced(q.into()),
-            NMModeled::FeagiSimple(q) => Self::FeagiSimple(q.into()),
-            NMModeled::ExclusiveDeath(q) => Self::ExclusiveDeath(q.into()),
-            NMModeled::ExclusivePower(q) => Self::ExclusivePower(q.into()),
-            NMModeled::MemoryFireHashing(q) => Self::MemoryFireHashing(q.into()),
+            NMEnum::FeagiAdvanced(q) => Self::FeagiAdvanced(q.into()),
+            NMEnum::FeagiSimple(q) => Self::FeagiSimple(q.into()),
+            NMEnum::ExclusiveDeath(q) => Self::ExclusiveDeath(q.into()),
+            NMEnum::ExclusivePower(q) => Self::ExclusivePower(q.into()),
+            NMEnum::MemoryFireHashing(q) => Self::MemoryFireHashing(q.into()),
         }
     }
 }
 
 #[cfg(feature = "alloc")]
-impl<FIQ: FeagiIndexQuantization> From<NMModeled<NMNeurogenesisStorage<FIQ>>> for NMModeled<NMNeurogenesisStorageOrGenerator<FIQ>> {
-    fn from(value: NMModeled<NMNeurogenesisStorage<FIQ>>) -> Self {
+impl<FIQ: FeagiIndexQuantization> From<NMEnum<NMNeurogenesisStorageTag<FIQ>>> for NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>> {
+    fn from(value: NMEnum<NMNeurogenesisStorageTag<FIQ>>) -> Self {
         match value {
-            NMModeled::FeagiAdvanced(q) => Self::FeagiAdvanced(q.into()),
-            NMModeled::FeagiSimple(q) => Self::FeagiSimple(q.into()),
-            NMModeled::ExclusiveDeath(q) => Self::ExclusiveDeath(q.into()),
-            NMModeled::ExclusivePower(q) => Self::ExclusivePower(q.into()),
-            NMModeled::MemoryFireHashing(q) => Self::MemoryFireHashing(q.into()),
+            NMEnum::FeagiAdvanced(q) => Self::FeagiAdvanced(q.into()),
+            NMEnum::FeagiSimple(q) => Self::FeagiSimple(q.into()),
+            NMEnum::ExclusiveDeath(q) => Self::ExclusiveDeath(q.into()),
+            NMEnum::ExclusivePower(q) => Self::ExclusivePower(q.into()),
+            NMEnum::MemoryFireHashing(q) => Self::MemoryFireHashing(q.into()),
         }
     }
 }

@@ -56,9 +56,9 @@ pub fn quant_kind_name(model: &Ident) -> Ident {
     format_ident!("NM{}QuantKind", model)
 }
 
-/// `NMContainer`, written by hand, deciding the data held per member
-pub fn container_trait_name() -> Ident {
-    format_ident!("NMContainer")
+/// `NMPayloadTag`, written by hand, deciding the data held per member
+pub fn payload_tag_trait_name() -> Ident {
+    format_ident!("NMPayloadTag")
 }
 
 /// `NMEnum`, the data of any member of the family
@@ -130,7 +130,7 @@ fn family_root_in_macro() -> proc_macro2::TokenStream {
 /// }
 /// ```
 /// Expanded in the module defining the hand written items of the family: the base trait `{Family}`
-/// in scope, and `NMContainer`, `NMMember`, and `NMAccessError` (see [`container_trait_name`]).
+/// in scope, and `NMPayloadTag`, `NMMember`, and `NMAccessError` (see [`payload_tag_trait_name`]).
 /// That module must be re-exported as [`family_root`], next to a module per model named its snake
 /// case, holding the model trait `NM{Model}Trait`, the tag `NM{Model}Tag` (a type distinct per model
 /// implementing the base trait), the marker struct `NM{Model}Quant{Level}` of each of its
@@ -320,7 +320,7 @@ impl ModelFamilyTemplate {
 
     //region Enums
 
-    /// The `NM{Model}QuantEnum<C>` of `model`, with a variant holding the data of container `C` per
+    /// The `NM{Model}QuantEnum<P>` of `model`, with a variant holding the data of payload tag `P` per
     /// quantization level
     fn generate_quant_enum(&self, model: &Ident) -> proc_macro2::TokenStream {
         let family_name = &self.family_name;
@@ -328,7 +328,7 @@ impl ModelFamilyTemplate {
         let quant_enum = quant_enum_name(model);
         let quant_kind = quant_kind_name(model);
         let kind = kind_name();
-        let container = container_trait_name();
+        let payload_tag = payload_tag_trait_name();
         let model_member = model_member_trait_name(model);
         let error = error_name();
 
@@ -339,20 +339,20 @@ impl ModelFamilyTemplate {
             .iter()
             .map(|level| {
                 let marker = Self::marker_path(model, level, false);
-                quote!(C::Of<#marker>)
+                quote!(P::Of<#marker>)
             })
             .collect();
 
         let serde_derive = serde_derive();
         let serde_bounds = serde_bounds(&held);
-        let manual_impls = manual_enum_impls(&quant_enum, &container, &levels, &level_names, &held);
-        let doc = format!("Data of container `C`, for any quantization level of the `{model}` model of the `{family_name}` family");
+        let manual_impls = manual_enum_impls(&quant_enum, &payload_tag, &levels, &level_names, &held);
+        let doc = format!("Data of payload tag `P`, for any quantization level of the `{model}` model of the `{family_name}` family");
 
         quote! {
             #[doc = #doc]
             #serde_derive
             #serde_bounds
-            pub enum #quant_enum<C: #container> {
+            pub enum #quant_enum<P: #payload_tag> {
                 #(
                     #( #level_attributes )*
                     #levels(#held),
@@ -361,7 +361,7 @@ impl ModelFamilyTemplate {
 
             #manual_impls
 
-            impl<C: #container> #quant_enum<C> {
+            impl<P: #payload_tag> #quant_enum<P> {
                 /// The quantization level held
                 pub const fn quant_kind(&self) -> #quant_kind {
                     match self {
@@ -375,35 +375,35 @@ impl ModelFamilyTemplate {
                 }
 
                 /// Wraps the data of member `M`
-                pub fn from_data<M: #model_member>(data: C::Of<M>) -> Self {
+                pub fn from_data<M: #model_member>(data: P::Of<M>) -> Self {
                     M::into_quant_enum(data)
                 }
 
                 /// The data held, if held for member `M`
-                pub fn try_as<M: #model_member>(&self) -> ::core::result::Result<&C::Of<M>, #error> {
+                pub fn try_as<M: #model_member>(&self) -> ::core::result::Result<&P::Of<M>, #error> {
                     M::try_ref_quant_enum(self)
                 }
 
                 /// The data held, if held for member `M`
-                pub fn try_as_mut<M: #model_member>(&mut self) -> ::core::result::Result<&mut C::Of<M>, #error> {
+                pub fn try_as_mut<M: #model_member>(&mut self) -> ::core::result::Result<&mut P::Of<M>, #error> {
                     M::try_mut_quant_enum(self)
                 }
 
                 /// Unwraps the data held, if held for member `M`
-                pub fn try_into_data<M: #model_member>(self) -> ::core::result::Result<C::Of<M>, #error> {
+                pub fn try_into_data<M: #model_member>(self) -> ::core::result::Result<P::Of<M>, #error> {
                     M::try_from_quant_enum(self)
                 }
             }
         }
     }
 
-    /// `NMEnum<C>`, with a variant holding the `NM{Model}QuantEnum<C>` per model, and the
+    /// `NMEnum<P>`, with a variant holding the `NM{Model}QuantEnum<P>` per model, and the
     /// conversions between it and each of them
     fn generate_family_enum(&self) -> proc_macro2::TokenStream {
         let family_name = &self.family_name;
         let enum_name = enum_name();
         let kind = kind_name();
-        let container = container_trait_name();
+        let payload_tag = payload_tag_trait_name();
         let member_trait = member_trait_name();
         let error = error_name();
 
@@ -411,18 +411,18 @@ impl ModelFamilyTemplate {
         let model_attributes = self.models.values().map(|template| &template.attributes);
         let model_names: Vec<String> = models.iter().map(|model| model.to_string()).collect();
         let quant_enums: Vec<Ident> = models.iter().map(|model| quant_enum_name(model)).collect();
-        let held: Vec<proc_macro2::TokenStream> = quant_enums.iter().map(|quant_enum| quote!(#quant_enum<C>)).collect();
+        let held: Vec<proc_macro2::TokenStream> = quant_enums.iter().map(|quant_enum| quote!(#quant_enum<P>)).collect();
 
         let serde_derive = serde_derive();
         let serde_bounds = serde_bounds(&held);
-        let manual_impls = manual_enum_impls(&enum_name, &container, &models, &model_names, &held);
-        let doc = format!("Data of container `C`, for any member of the `{family_name}` family");
+        let manual_impls = manual_enum_impls(&enum_name, &payload_tag, &models, &model_names, &held);
+        let doc = format!("Data of payload tag `P`, for any member of the `{family_name}` family");
 
         quote! {
             #[doc = #doc]
             #serde_derive
             #serde_bounds
-            pub enum #enum_name<C: #container> {
+            pub enum #enum_name<P: #payload_tag> {
                 #(
                     #( #model_attributes )*
                     #models(#held),
@@ -431,7 +431,7 @@ impl ModelFamilyTemplate {
 
             #manual_impls
 
-            impl<C: #container> #enum_name<C> {
+            impl<P: #payload_tag> #enum_name<P> {
                 /// The member of the family held
                 pub const fn kind(&self) -> #kind {
                     match self {
@@ -440,38 +440,38 @@ impl ModelFamilyTemplate {
                 }
 
                 /// Wraps the data of member `M`
-                pub fn from_data<M: #member_trait>(data: C::Of<M>) -> Self {
+                pub fn from_data<M: #member_trait>(data: P::Of<M>) -> Self {
                     M::into_family_enum(data)
                 }
 
                 /// The data held, if held for member `M`
-                pub fn try_as<M: #member_trait>(&self) -> ::core::result::Result<&C::Of<M>, #error> {
+                pub fn try_as<M: #member_trait>(&self) -> ::core::result::Result<&P::Of<M>, #error> {
                     M::try_ref_family_enum(self)
                 }
 
                 /// The data held, if held for member `M`
-                pub fn try_as_mut<M: #member_trait>(&mut self) -> ::core::result::Result<&mut C::Of<M>, #error> {
+                pub fn try_as_mut<M: #member_trait>(&mut self) -> ::core::result::Result<&mut P::Of<M>, #error> {
                     M::try_mut_family_enum(self)
                 }
 
                 /// Unwraps the data held, if held for member `M`
-                pub fn try_into_data<M: #member_trait>(self) -> ::core::result::Result<C::Of<M>, #error> {
+                pub fn try_into_data<M: #member_trait>(self) -> ::core::result::Result<P::Of<M>, #error> {
                     M::try_from_family_enum(self)
                 }
             }
 
             #(
-                impl<C: #container> ::core::convert::From<#held> for #enum_name<C> {
+                impl<P: #payload_tag> ::core::convert::From<#held> for #enum_name<P> {
                     fn from(value: #held) -> Self {
                         Self::#models(value)
                     }
                 }
 
-                impl<C: #container> ::core::convert::TryFrom<#enum_name<C>> for #held {
+                impl<P: #payload_tag> ::core::convert::TryFrom<#enum_name<P>> for #held {
                     type Error = #error;
 
                     #[allow(unreachable_patterns)]
-                    fn try_from(value: #enum_name<C>) -> ::core::result::Result<Self, Self::Error> {
+                    fn try_from(value: #enum_name<P>) -> ::core::result::Result<Self, Self::Error> {
                         match value {
                             #enum_name::#models(inner) => ::core::result::Result::Ok(inner),
                             other => ::core::result::Result::Err(#error::IncorrectModel { expected: #model_names, actual: other.kind() }),
@@ -493,7 +493,7 @@ impl ModelFamilyTemplate {
         let family_name = &self.family_name;
         let member_trait = member_trait_name();
         let kind = kind_name();
-        let container = container_trait_name();
+        let payload_tag = payload_tag_trait_name();
         let enum_name = enum_name();
         let error = error_name();
 
@@ -504,19 +504,19 @@ impl ModelFamilyTemplate {
             let quant_kind = quant_kind_name(model);
             let quant_enum = quant_enum_name(model);
             let model_member_doc = format!(
-                "A member of the `{model}` model of the `{family_name}` family. Converts data of any container of the family between itself and `{quant_enum}`"
+                "A member of the `{model}` model of the `{family_name}` family. Converts data of any payload tag of the family between itself and `{quant_enum}`"
             );
 
             let impls = template.quantization_levels.keys().map(|level| {
                 let marker = Self::marker_path(model, level, false);
                 quote! {
                     impl #model_member for #marker {
-                        fn into_quant_enum<C: #container>(data: C::Of<Self>) -> #quant_enum<C> {
+                        fn into_quant_enum<P: #payload_tag>(data: P::Of<Self>) -> #quant_enum<P> {
                             #quant_enum::#level(data)
                         }
 
                         #[allow(unreachable_patterns)]
-                        fn try_from_quant_enum<C: #container>(value: #quant_enum<C>) -> ::core::result::Result<C::Of<Self>, #error> {
+                        fn try_from_quant_enum<P: #payload_tag>(value: #quant_enum<P>) -> ::core::result::Result<P::Of<Self>, #error> {
                             match value {
                                 #quant_enum::#level(data) => ::core::result::Result::Ok(data),
                                 other => ::core::result::Result::Err(#error::IncorrectMember { expected: <Self as #member_trait>::KIND, actual: other.kind() }),
@@ -524,7 +524,7 @@ impl ModelFamilyTemplate {
                         }
 
                         #[allow(unreachable_patterns)]
-                        fn try_ref_quant_enum<C: #container>(value: &#quant_enum<C>) -> ::core::result::Result<&C::Of<Self>, #error> {
+                        fn try_ref_quant_enum<P: #payload_tag>(value: &#quant_enum<P>) -> ::core::result::Result<&P::Of<Self>, #error> {
                             match value {
                                 #quant_enum::#level(data) => ::core::result::Result::Ok(data),
                                 other => ::core::result::Result::Err(#error::IncorrectMember { expected: <Self as #member_trait>::KIND, actual: other.kind() }),
@@ -532,7 +532,7 @@ impl ModelFamilyTemplate {
                         }
 
                         #[allow(unreachable_patterns)]
-                        fn try_mut_quant_enum<C: #container>(value: &mut #quant_enum<C>) -> ::core::result::Result<&mut C::Of<Self>, #error> {
+                        fn try_mut_quant_enum<P: #payload_tag>(value: &mut #quant_enum<P>) -> ::core::result::Result<&mut P::Of<Self>, #error> {
                             match value {
                                 #quant_enum::#level(data) => ::core::result::Result::Ok(data),
                                 other => ::core::result::Result::Err(#error::IncorrectMember { expected: <Self as #member_trait>::KIND, actual: other.kind() }),
@@ -544,12 +544,12 @@ impl ModelFamilyTemplate {
                         type Tag = #tag;
                         const KIND: #kind = #kind::#model(#quant_kind::#level);
 
-                        fn into_family_enum<C: #container>(data: C::Of<Self>) -> #enum_name<C> {
+                        fn into_family_enum<P: #payload_tag>(data: P::Of<Self>) -> #enum_name<P> {
                             #enum_name::#model(<Self as #model_member>::into_quant_enum(data))
                         }
 
                         #[allow(unreachable_patterns)]
-                        fn try_from_family_enum<C: #container>(value: #enum_name<C>) -> ::core::result::Result<C::Of<Self>, #error> {
+                        fn try_from_family_enum<P: #payload_tag>(value: #enum_name<P>) -> ::core::result::Result<P::Of<Self>, #error> {
                             match value {
                                 #enum_name::#model(inner) => <Self as #model_member>::try_from_quant_enum(inner),
                                 other => ::core::result::Result::Err(#error::IncorrectMember { expected: <Self as #member_trait>::KIND, actual: other.kind() }),
@@ -557,7 +557,7 @@ impl ModelFamilyTemplate {
                         }
 
                         #[allow(unreachable_patterns)]
-                        fn try_ref_family_enum<C: #container>(value: &#enum_name<C>) -> ::core::result::Result<&C::Of<Self>, #error> {
+                        fn try_ref_family_enum<P: #payload_tag>(value: &#enum_name<P>) -> ::core::result::Result<&P::Of<Self>, #error> {
                             match value {
                                 #enum_name::#model(inner) => <Self as #model_member>::try_ref_quant_enum(inner),
                                 other => ::core::result::Result::Err(#error::IncorrectMember { expected: <Self as #member_trait>::KIND, actual: other.kind() }),
@@ -565,7 +565,7 @@ impl ModelFamilyTemplate {
                         }
 
                         #[allow(unreachable_patterns)]
-                        fn try_mut_family_enum<C: #container>(value: &mut #enum_name<C>) -> ::core::result::Result<&mut C::Of<Self>, #error> {
+                        fn try_mut_family_enum<P: #payload_tag>(value: &mut #enum_name<P>) -> ::core::result::Result<&mut P::Of<Self>, #error> {
                             match value {
                                 #enum_name::#model(inner) => <Self as #model_member>::try_mut_quant_enum(inner),
                                 other => ::core::result::Result::Err(#error::IncorrectMember { expected: <Self as #member_trait>::KIND, actual: other.kind() }),
@@ -579,16 +579,16 @@ impl ModelFamilyTemplate {
                 #[doc = #model_member_doc]
                 pub trait #model_member: #member_trait + #model_trait {
                     /// Wraps data of this member
-                    fn into_quant_enum<C: #container>(data: C::Of<Self>) -> #quant_enum<C>;
+                    fn into_quant_enum<P: #payload_tag>(data: P::Of<Self>) -> #quant_enum<P>;
 
                     /// Unwraps the data held, if held for this member
-                    fn try_from_quant_enum<C: #container>(value: #quant_enum<C>) -> ::core::result::Result<C::Of<Self>, #error>;
+                    fn try_from_quant_enum<P: #payload_tag>(value: #quant_enum<P>) -> ::core::result::Result<P::Of<Self>, #error>;
 
                     /// The data held, if held for this member
-                    fn try_ref_quant_enum<C: #container>(value: &#quant_enum<C>) -> ::core::result::Result<&C::Of<Self>, #error>;
+                    fn try_ref_quant_enum<P: #payload_tag>(value: &#quant_enum<P>) -> ::core::result::Result<&P::Of<Self>, #error>;
 
                     /// The data held, if held for this member
-                    fn try_mut_quant_enum<C: #container>(value: &mut #quant_enum<C>) -> ::core::result::Result<&mut C::Of<Self>, #error>;
+                    fn try_mut_quant_enum<P: #payload_tag>(value: &mut #quant_enum<P>) -> ::core::result::Result<&mut P::Of<Self>, #error>;
                 }
 
                 #( #impls )*
@@ -716,25 +716,25 @@ pub(crate) fn serde_derive() -> proc_macro2::TokenStream {
 }
 
 /// Bounds a serde derive by every held type, so an enum is serializable exactly when the data it
-/// may hold is, regardless of its container
+/// may hold is, regardless of its payload tag
 pub(crate) fn serde_bounds(held: &[proc_macro2::TokenStream]) -> proc_macro2::TokenStream {
     let serialize = held.iter().map(|held| format!("{held}: ::serde::Serialize")).collect::<Vec<_>>().join(", ");
     let deserialize = held.iter().map(|held| format!("{held}: ::serde::Deserialize<'de>")).collect::<Vec<_>>().join(", ");
     quote!(#[serde(bound(serialize = #serialize, deserialize = #deserialize))])
 }
 
-/// Clone, Debug, and PartialEq of an enum generic over container `C`, each bound by every held
-/// type implementing it, as derives would instead bound `C` itself. `container` is the trait `C`
+/// Clone, Debug, and PartialEq of an enum generic over payload tag `P`, each bound by every held
+/// type implementing it, as derives would instead bound `P` itself. `payload_tag` is the trait `P`
 /// is bound by
 pub(crate) fn manual_enum_impls(
     enum_name: &Ident,
-    container: &impl ToTokens,
+    payload_tag: &impl ToTokens,
     variants: &[&Ident],
     variant_names: &[String],
     held: &[proc_macro2::TokenStream],
 ) -> proc_macro2::TokenStream {
     quote! {
-        impl<C: #container> ::core::clone::Clone for #enum_name<C>
+        impl<P: #payload_tag> ::core::clone::Clone for #enum_name<P>
         where
             #( #held: ::core::clone::Clone, )*
         {
@@ -745,7 +745,7 @@ pub(crate) fn manual_enum_impls(
             }
         }
 
-        impl<C: #container> ::core::fmt::Debug for #enum_name<C>
+        impl<P: #payload_tag> ::core::fmt::Debug for #enum_name<P>
         where
             #( #held: ::core::fmt::Debug, )*
         {
@@ -756,7 +756,7 @@ pub(crate) fn manual_enum_impls(
             }
         }
 
-        impl<C: #container> ::core::cmp::PartialEq for #enum_name<C>
+        impl<P: #payload_tag> ::core::cmp::PartialEq for #enum_name<P>
         where
             #( #held: ::core::cmp::PartialEq, )*
         {

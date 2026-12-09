@@ -11,9 +11,9 @@ use cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::{NeuronLayoutRestrictor, NeuronLayoutTag};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_models::neuron_models::models::kind::NMKind;
-use feagi_connectome::connectome_models::neuron_models::models::{NMModeled, NMNeurogenesisGenerator};
+use feagi_connectome::connectome_models::neuron_models::models::{NMEnum, NMNeurogenesisGeneratorTag};
 #[cfg(feature = "alloc")]
-use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisStorage, NMNeurogenesisStorageOrGenerator};
+use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisStorageTag, NMNeurogenesisStorageOrGeneratorTag};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
@@ -41,15 +41,15 @@ pub trait CorticalType: Sized + Copy + Into<NMKind> {
     const ALLOWED_TO_BE_ADDED_BY_AUGMENT: bool;
 
     /// The default generator enum for this given cortical type, enumed for the neuron model and quant
-    type NeuronModelNeurogenesisGeneratorEnum<FIQ: FeagiIndexQuantization>: Into<NMModeled<NMNeurogenesisGenerator<FIQ>>> + Into<Self::NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ>>;
+    type NeuronModelNeurogenesisGeneratorEnum<FIQ: FeagiIndexQuantization>: Into<NMEnum<NMNeurogenesisGeneratorTag<FIQ>>> + Into<Self::NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ>>;
 
     #[cfg(feature = "alloc")]
     /// The storage enum
-    type NeuronModelNeurogenesisStorageEnum<FIQ: FeagiIndexQuantization>: Into<NMModeled<NMNeurogenesisStorage<FIQ>>> + Into<Self::NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ>>;
+    type NeuronModelNeurogenesisStorageEnum<FIQ: FeagiIndexQuantization>: Into<NMEnum<NMNeurogenesisStorageTag<FIQ>>> + Into<Self::NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ>>;
 
     /// The default storage OR generator enum for this given cortical type, enumed for the neuron model and quant
     #[cfg(feature = "alloc")]
-    type NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ: FeagiIndexQuantization>: Into<NMModeled<NMNeurogenesisStorageOrGenerator<FIQ>>>
+    type NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ: FeagiIndexQuantization>: Into<NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>>
         + Serialize
         + DeserializeOwned;
 
@@ -326,7 +326,7 @@ impl<FIQ: FeagiIndexQuantization> From<CTProcessingSubtypedStorageOrGenerator<FI
 }
 
 #[cfg(feature = "alloc")]
-impl<FIQ: FeagiIndexQuantization> From<CorticalTypedStorageOrGenerator<FIQ>> for NMModeled<NMNeurogenesisStorageOrGenerator<FIQ>> {
+impl<FIQ: FeagiIndexQuantization> From<CorticalTypedStorageOrGenerator<FIQ>> for NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>> {
     fn from(value: CorticalTypedStorageOrGenerator<FIQ>) -> Self {
         match value {
             CorticalTypedStorageOrGenerator::Foundation(subtyped) => match subtyped {

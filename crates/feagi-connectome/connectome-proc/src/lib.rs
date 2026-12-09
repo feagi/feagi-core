@@ -145,19 +145,19 @@ pub fn define_model_family_template(input: proc_macro::TokenStream) -> proc_macr
 /// - `NM{Model}QuantKind` per model, a data less enum with a variant per quantization level, and
 ///   `NMKind`, with a variant per model holding its `NM{Model}QuantKind`. Both are `Copy`,
 ///   serializable, and name their variants
-/// - `NM{Model}QuantEnum<C>` per model, with a variant per quantization level holding
-///   `C::Of<marker>`, and `NMEnum<C>`, with a variant per model holding its
-///   `NM{Model}QuantEnum<C>`, with `From` and `TryFrom` between them. Each is `Clone`, `Debug`,
+/// - `NM{Model}QuantEnum<P>` per model, with a variant per quantization level holding
+///   `P::Of<marker>`, and `NMEnum<P>`, with a variant per model holding its
+///   `NM{Model}QuantEnum<P>`, with `From` and `TryFrom` between them. Each is `Clone`, `Debug`,
 ///   `PartialEq`, and serializable whenever all the data it may hold is, and has `kind`,
 ///   `from_data`, `try_as`, `try_as_mut`, and `try_into_data`
 /// - `NM{Model}Member` per model, converting data of a member between itself and
-///   `NM{Model}QuantEnum<C>`, and the implementations of it and of `NMMember` for every marker struct
+///   `NM{Model}QuantEnum<P>`, and the implementations of it and of `NMMember` for every marker struct
 /// - The exported dispatch macros `with_nm!` and `with_nm_{model}!` per model, which run the same
 ///   code against whichever member is held, optionally aliasing its marker struct and model module.
 ///   Their paths start at `$crate::connectome_basis::neuron_model`, so they need no imports
 ///
 /// Expanded in the module of the hand written items of the family, which has the base trait
-/// `{Family}` in scope and defines `NMContainer` (`type Of<M: {Family}>`), `NMMember`, and
+/// `{Family}` in scope and defines `NMPayloadTag` (`type Of<M: {Family}>`), `NMMember`, and
 /// `NMAccessError`. That module must be re-exported as `crate::connectome_basis::neuron_model`,
 /// next to a module per model named its snake case, such as `exclusive_power`, holding the model
 /// trait `NM{Model}Trait`, the tag `NM{Model}Tag` (a type distinct per model implementing
@@ -224,9 +224,9 @@ pub fn define_cortical_type_family_template(input: proc_macro::TokenStream) -> p
 ///   a variant per cortical type. All are data less, `Copy`, and serializable, with `name` and `key`
 /// - The error `{Error}`, of accessing data as a cortical type or super type it does not hold,
 ///   which wraps `NMAccessError`
-/// - `{Family}Enum<C>`, `{SuperType}SuperTypeEnum<C>` per super type, and
-///   `{SuperType}{Type}ModelEnum<C>` per cortical type, generic over a container of the model family
-///   and nested as the kinds are. A model enum holds the `NM{Model}QuantEnum<C>` of each model the
+/// - `{Family}Enum<P>`, `{SuperType}SuperTypeEnum<P>` per super type, and
+///   `{SuperType}{Type}ModelEnum<P>` per cortical type, generic over a payload tag of the model family
+///   and nested as the kinds are. A model enum holds the `NM{Model}QuantEnum<P>` of each model the
 ///   cortical type allows. Each is `Clone`, `Debug`, `PartialEq`, and serializable whenever all the
 ///   data it may hold is, and has `{model_family}_kind`, with `From` and `TryFrom` between each enum
 ///   and the one above it
@@ -237,10 +237,10 @@ pub fn define_cortical_type_family_template(input: proc_macro::TokenStream) -> p
 ///   holding the defaults of the cortical type for that model, which a client may edit before the
 ///   area is created
 /// - The trait `{Family}Member`, implemented for every cortical type, holding its kind and its model
-///   enum as `type Models<C>`, and
+///   enum as `type Models<P>`, and
 ///   `{Family}MemberAt<M>`, implemented for every cortical type at every member of the models it
-///   allows, converting its data between itself and `{Family}Enum<C>`, through which
-///   `{Family}Enum<C>` has `from_data`, `try_as`, `try_as_mut`, and `try_into_data`
+///   allows, converting its data between itself and `{Family}Enum<P>`, through which
+///   `{Family}Enum<P>` has `from_data`, `try_as`, `try_as_mut`, and `try_into_data`
 /// - The dispatch macro `with_{family}!`, which runs the same code against whichever cortical
 ///   type is held, optionally aliasing its struct and model member
 ///

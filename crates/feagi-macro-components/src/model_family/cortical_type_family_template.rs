@@ -162,10 +162,10 @@ impl CorticalTypeFamilyTemplate {
         quote!(#family_module::#family_name)
     }
 
-    fn model_container_path(&self) -> proc_macro2::TokenStream {
+    fn model_payload_tag_path(&self) -> proc_macro2::TokenStream {
         let module = self.model_family_module();
-        let container = model_names::container_trait_name();
-        quote!(#module::#container)
+        let payload_tag = model_names::payload_tag_trait_name();
+        quote!(#module::#payload_tag)
     }
 
     fn model_member_path(&self) -> proc_macro2::TokenStream {
@@ -526,8 +526,8 @@ impl CorticalTypeFamilyTemplate {
 
     //region Data Enums
 
-    /// `{Family}Enum<C>`, a `{SuperType}SuperTypeEnum<C>` per super type, and a
-    /// `{SuperType}{Type}ModelEnum<C>` per cortical type, holding the data of container `C` for the
+    /// `{Family}Enum<P>`, a `{SuperType}SuperTypeEnum<P>` per super type, and a
+    /// `{SuperType}{Type}ModelEnum<P>` per cortical type, holding the data of payload tag `P` for the
     /// models that cortical type allows
     fn generate_enums(&self) -> proc_macro2::TokenStream {
         let model_enums = self.cortical_types().into_iter().map(|leaf| self.generate_model_enum(&leaf));
@@ -544,7 +544,7 @@ impl CorticalTypeFamilyTemplate {
         let family_name = &self.family_name;
         let (super_type, cortical_type) = (leaf.super_type, leaf.name);
         let model_enum = Self::model_enum_name(super_type, cortical_type);
-        let container = self.model_container_path();
+        let payload_tag = self.model_payload_tag_path();
         let model_kind = self.model_kind_path();
         let model_kind_method = self.model_kind_method();
         let model_error = self.model_error_path();
@@ -557,25 +557,25 @@ impl CorticalTypeFamilyTemplate {
             .iter()
             .map(|model| {
                 let quant_enum = self.model_quant_enum_path(model);
-                quote!(#quant_enum<C>)
+                quote!(#quant_enum<P>)
             })
             .collect();
 
-        let manual_impls = manual_enum_impls(&model_enum, &container, &models, &model_strings, &held);
+        let manual_impls = manual_enum_impls(&model_enum, &payload_tag, &models, &model_strings, &held);
         let serde_bounds = serde_bounds(&held);
-        let doc = format!("Data of container `C`, for any model the `{super_type}::{cortical_type}` cortical type of the `{family_name}` family allows");
+        let doc = format!("Data of payload tag `P`, for any model the `{super_type}::{cortical_type}` cortical type of the `{family_name}` family allows");
 
         quote! {
             #[doc = #doc]
             #serde_derive
             #serde_bounds
-            pub enum #model_enum<C: #container> {
+            pub enum #model_enum<P: #payload_tag> {
                 #( #models(#held), )*
             }
 
             #manual_impls
 
-            impl<C: #container> #model_enum<C> {
+            impl<P: #payload_tag> #model_enum<P> {
                 /// The member of the model family held
                 pub const fn #model_kind_method(&self) -> #model_kind {
                     match self {
@@ -585,17 +585,17 @@ impl CorticalTypeFamilyTemplate {
             }
 
             #(
-                impl<C: #container> ::core::convert::From<#held> for #model_enum<C> {
+                impl<P: #payload_tag> ::core::convert::From<#held> for #model_enum<P> {
                     fn from(value: #held) -> Self {
                         Self::#models(value)
                     }
                 }
 
-                impl<C: #container> ::core::convert::TryFrom<#model_enum<C>> for #held {
+                impl<P: #payload_tag> ::core::convert::TryFrom<#model_enum<P>> for #held {
                     type Error = #error;
 
                     #[allow(unreachable_patterns)]
-                    fn try_from(value: #model_enum<C>) -> ::core::result::Result<Self, Self::Error> {
+                    fn try_from(value: #model_enum<P>) -> ::core::result::Result<Self, Self::Error> {
                         match value {
                             #model_enum::#models(inner) => ::core::result::Result::Ok(inner),
                             other => ::core::result::Result::Err(#error::from(#model_error::IncorrectModel { expected: #model_strings, actual: other.#model_kind_method() })),
@@ -611,7 +611,7 @@ impl CorticalTypeFamilyTemplate {
         let family_kind = self.family_kind_name();
         let kind = Self::super_type_kind_name(super_type);
         let enum_name = Self::super_type_enum_name(super_type);
-        let container = self.model_container_path();
+        let payload_tag = self.model_payload_tag_path();
         let model_kind = self.model_kind_path();
         let model_kind_method = self.model_kind_method();
         let error = &self.error_name;
@@ -624,19 +624,19 @@ impl CorticalTypeFamilyTemplate {
             .iter()
             .map(|name| {
                 let model_enum = Self::model_enum_name(super_type, name);
-                quote!(#model_enum<C>)
+                quote!(#model_enum<P>)
             })
             .collect();
 
-        let manual_impls = manual_enum_impls(&enum_name, &container, &names, &name_strings, &held);
+        let manual_impls = manual_enum_impls(&enum_name, &payload_tag, &names, &name_strings, &held);
         let serde_bounds = serde_bounds(&held);
-        let doc = format!("Data of container `C`, for any cortical type of the `{super_type}` super type of the `{family_name}` family, at any model it allows");
+        let doc = format!("Data of payload tag `P`, for any cortical type of the `{super_type}` super type of the `{family_name}` family, at any model it allows");
 
         quote! {
             #[doc = #doc]
             #serde_derive
             #serde_bounds
-            pub enum #enum_name<C: #container> {
+            pub enum #enum_name<P: #payload_tag> {
                 #(
                     #( #attributes )*
                     #names(#held),
@@ -645,7 +645,7 @@ impl CorticalTypeFamilyTemplate {
 
             #manual_impls
 
-            impl<C: #container> #enum_name<C> {
+            impl<P: #payload_tag> #enum_name<P> {
                 /// The cortical type held
                 pub const fn kind(&self) -> #kind {
                     match self {
@@ -662,17 +662,17 @@ impl CorticalTypeFamilyTemplate {
             }
 
             #(
-                impl<C: #container> ::core::convert::From<#held> for #enum_name<C> {
+                impl<P: #payload_tag> ::core::convert::From<#held> for #enum_name<P> {
                     fn from(value: #held) -> Self {
                         Self::#names(value)
                     }
                 }
 
-                impl<C: #container> ::core::convert::TryFrom<#enum_name<C>> for #held {
+                impl<P: #payload_tag> ::core::convert::TryFrom<#enum_name<P>> for #held {
                     type Error = #error;
 
                     #[allow(unreachable_patterns)]
-                    fn try_from(value: #enum_name<C>) -> ::core::result::Result<Self, Self::Error> {
+                    fn try_from(value: #enum_name<P>) -> ::core::result::Result<Self, Self::Error> {
                         match value {
                             #enum_name::#names(inner) => ::core::result::Result::Ok(inner),
                             other => ::core::result::Result::Err(#error::IncorrectCorticalType {
@@ -690,7 +690,7 @@ impl CorticalTypeFamilyTemplate {
         let family_name = &self.family_name;
         let family_kind = self.family_kind_name();
         let enum_name = self.family_enum_name();
-        let container = self.model_container_path();
+        let payload_tag = self.model_payload_tag_path();
         let model_kind = self.model_kind_path();
         let model_kind_method = self.model_kind_method();
         let error = &self.error_name;
@@ -703,19 +703,19 @@ impl CorticalTypeFamilyTemplate {
             .iter()
             .map(|name| {
                 let super_type_enum = Self::super_type_enum_name(name);
-                quote!(#super_type_enum<C>)
+                quote!(#super_type_enum<P>)
             })
             .collect();
 
-        let manual_impls = manual_enum_impls(&enum_name, &container, &names, &name_strings, &held);
+        let manual_impls = manual_enum_impls(&enum_name, &payload_tag, &names, &name_strings, &held);
         let serde_bounds = serde_bounds(&held);
-        let doc = format!("Data of container `C`, for any cortical type of the `{family_name}` family, at any model it allows");
+        let doc = format!("Data of payload tag `P`, for any cortical type of the `{family_name}` family, at any model it allows");
 
         quote! {
             #[doc = #doc]
             #serde_derive
             #serde_bounds
-            pub enum #enum_name<C: #container> {
+            pub enum #enum_name<P: #payload_tag> {
                 #(
                     #( #attributes )*
                     #names(#held),
@@ -724,7 +724,7 @@ impl CorticalTypeFamilyTemplate {
 
             #manual_impls
 
-            impl<C: #container> #enum_name<C> {
+            impl<P: #payload_tag> #enum_name<P> {
                 /// The cortical type held
                 pub const fn kind(&self) -> #family_kind {
                     match self {
@@ -741,17 +741,17 @@ impl CorticalTypeFamilyTemplate {
             }
 
             #(
-                impl<C: #container> ::core::convert::From<#held> for #enum_name<C> {
+                impl<P: #payload_tag> ::core::convert::From<#held> for #enum_name<P> {
                     fn from(value: #held) -> Self {
                         Self::#names(value)
                     }
                 }
 
-                impl<C: #container> ::core::convert::TryFrom<#enum_name<C>> for #held {
+                impl<P: #payload_tag> ::core::convert::TryFrom<#enum_name<P>> for #held {
                     type Error = #error;
 
                     #[allow(unreachable_patterns)]
-                    fn try_from(value: #enum_name<C>) -> ::core::result::Result<Self, Self::Error> {
+                    fn try_from(value: #enum_name<P>) -> ::core::result::Result<Self, Self::Error> {
                         match value {
                             #enum_name::#names(inner) => ::core::result::Result::Ok(inner),
                             other => ::core::result::Result::Err(#error::IncorrectSuperType { expected: #name_strings, actual: other.kind().super_type_name() }),
@@ -819,7 +819,7 @@ impl CorticalTypeFamilyTemplate {
         let base_trait = self.base_trait_path();
         let model_member = self.model_member_path();
         let model_error = self.model_error_path();
-        let container = self.model_container_path();
+        let payload_tag = self.model_payload_tag_path();
         let family_kind = self.family_kind_name();
         let enum_name = self.family_enum_name();
         let error = &self.error_name;
@@ -855,7 +855,7 @@ impl CorticalTypeFamilyTemplate {
             quote! {
                 impl #member_trait for #cortical_type {
                     const KIND: #family_kind = #kind_value;
-                    type Models<C: #container> = #model_enum<C>;
+                    type Models<P: #payload_tag> = #model_enum<P>;
                 }
             }
         });
@@ -879,12 +879,12 @@ impl CorticalTypeFamilyTemplate {
                 let generator = forward_generator(quote!(<Self as #uses_trait>), quote!(M));
                 quote! {
                     impl<M: #model_model_member> #via_trait<M, #tag> for #cortical_type {
-                        fn into_family_enum<C: #container>(data: C::Of<M>) -> #enum_name<C> {
+                        fn into_family_enum<P: #payload_tag>(data: P::Of<M>) -> #enum_name<P> {
                             #wrap
                         }
 
                         #[allow(unreachable_patterns)]
-                        fn try_from_family_enum<C: #container>(value: #enum_name<C>) -> ::core::result::Result<C::Of<M>, #error> {
+                        fn try_from_family_enum<P: #payload_tag>(value: #enum_name<P>) -> ::core::result::Result<P::Of<M>, #error> {
                             match value {
                                 #pattern => <M as #model_model_member>::try_from_quant_enum(#data).map_err(#error::from),
                                 #mismatch
@@ -892,7 +892,7 @@ impl CorticalTypeFamilyTemplate {
                         }
 
                         #[allow(unreachable_patterns)]
-                        fn try_ref_family_enum<C: #container>(value: &#enum_name<C>) -> ::core::result::Result<&C::Of<M>, #error> {
+                        fn try_ref_family_enum<P: #payload_tag>(value: &#enum_name<P>) -> ::core::result::Result<&P::Of<M>, #error> {
                             match value {
                                 #pattern => <M as #model_model_member>::try_ref_quant_enum(#data).map_err(#error::from),
                                 #mismatch
@@ -900,7 +900,7 @@ impl CorticalTypeFamilyTemplate {
                         }
 
                         #[allow(unreachable_patterns)]
-                        fn try_mut_family_enum<C: #container>(value: &mut #enum_name<C>) -> ::core::result::Result<&mut C::Of<M>, #error> {
+                        fn try_mut_family_enum<P: #payload_tag>(value: &mut #enum_name<P>) -> ::core::result::Result<&mut P::Of<M>, #error> {
                             match value {
                                 #pattern => <M as #model_model_member>::try_mut_quant_enum(#data).map_err(#error::from),
                                 #mismatch
@@ -920,7 +920,7 @@ impl CorticalTypeFamilyTemplate {
             "A cortical type of the `{family_name}` family at member `M` of the model named by `Tag`. Implemented for the models a cortical type allows. Use [`{at_trait}`] instead"
         );
         let at_doc = format!(
-            "A cortical type of the `{family_name}` family at member `M` of a model it allows. Converts data of any container of the model family between itself and `{enum_name}`"
+            "A cortical type of the `{family_name}` family at member `M` of a model it allows. Converts data of any payload tag of the model family between itself and `{enum_name}`"
         );
 
         quote! {
@@ -929,21 +929,21 @@ impl CorticalTypeFamilyTemplate {
                 /// The cortical type this is
                 const KIND: #family_kind;
 
-                /// The models this cortical type allows, holding the data of container `C`
-                type Models<C: #container>;
+                /// The models this cortical type allows, holding the data of payload tag `P`
+                type Models<P: #payload_tag>;
             }
 
             #( #member_impls )*
 
             #[doc = #via_doc]
             pub trait #via_trait<M: #model_member, Tag>: #member_trait {
-                fn into_family_enum<C: #container>(data: C::Of<M>) -> #enum_name<C>;
+                fn into_family_enum<P: #payload_tag>(data: P::Of<M>) -> #enum_name<P>;
 
-                fn try_from_family_enum<C: #container>(value: #enum_name<C>) -> ::core::result::Result<C::Of<M>, #error>;
+                fn try_from_family_enum<P: #payload_tag>(value: #enum_name<P>) -> ::core::result::Result<P::Of<M>, #error>;
 
-                fn try_ref_family_enum<C: #container>(value: &#enum_name<C>) -> ::core::result::Result<&C::Of<M>, #error>;
+                fn try_ref_family_enum<P: #payload_tag>(value: &#enum_name<P>) -> ::core::result::Result<&P::Of<M>, #error>;
 
-                fn try_mut_family_enum<C: #container>(value: &mut #enum_name<C>) -> ::core::result::Result<&mut C::Of<M>, #error>;
+                fn try_mut_family_enum<P: #payload_tag>(value: &mut #enum_name<P>) -> ::core::result::Result<&mut P::Of<M>, #error>;
 
                 #( #generator_sigs )*
             }
@@ -953,16 +953,16 @@ impl CorticalTypeFamilyTemplate {
             #[doc = #at_doc]
             pub trait #at_trait<M: #model_member>: #member_trait {
                 /// Wraps data of this cortical type at this member
-                fn into_family_enum<C: #container>(data: C::Of<M>) -> #enum_name<C>;
+                fn into_family_enum<P: #payload_tag>(data: P::Of<M>) -> #enum_name<P>;
 
                 /// Unwraps the data held, if held for this cortical type and member
-                fn try_from_family_enum<C: #container>(value: #enum_name<C>) -> ::core::result::Result<C::Of<M>, #error>;
+                fn try_from_family_enum<P: #payload_tag>(value: #enum_name<P>) -> ::core::result::Result<P::Of<M>, #error>;
 
                 /// The data held, if held for this cortical type and member
-                fn try_ref_family_enum<C: #container>(value: &#enum_name<C>) -> ::core::result::Result<&C::Of<M>, #error>;
+                fn try_ref_family_enum<P: #payload_tag>(value: &#enum_name<P>) -> ::core::result::Result<&P::Of<M>, #error>;
 
                 /// The data held, if held for this cortical type and member
-                fn try_mut_family_enum<C: #container>(value: &mut #enum_name<C>) -> ::core::result::Result<&mut C::Of<M>, #error>;
+                fn try_mut_family_enum<P: #payload_tag>(value: &mut #enum_name<P>) -> ::core::result::Result<&mut P::Of<M>, #error>;
 
                 #( #generator_sigs )*
             }
@@ -972,44 +972,44 @@ impl CorticalTypeFamilyTemplate {
                 M: #model_member,
                 T: #via_trait<M, <M as #model_member>::Tag>,
             {
-                fn into_family_enum<C: #container>(data: C::Of<M>) -> #enum_name<C> {
-                    <T as #via_trait<M, <M as #model_member>::Tag>>::into_family_enum::<C>(data)
+                fn into_family_enum<P: #payload_tag>(data: P::Of<M>) -> #enum_name<P> {
+                    <T as #via_trait<M, <M as #model_member>::Tag>>::into_family_enum::<P>(data)
                 }
 
-                fn try_from_family_enum<C: #container>(value: #enum_name<C>) -> ::core::result::Result<C::Of<M>, #error> {
-                    <T as #via_trait<M, <M as #model_member>::Tag>>::try_from_family_enum::<C>(value)
+                fn try_from_family_enum<P: #payload_tag>(value: #enum_name<P>) -> ::core::result::Result<P::Of<M>, #error> {
+                    <T as #via_trait<M, <M as #model_member>::Tag>>::try_from_family_enum::<P>(value)
                 }
 
-                fn try_ref_family_enum<C: #container>(value: &#enum_name<C>) -> ::core::result::Result<&C::Of<M>, #error> {
-                    <T as #via_trait<M, <M as #model_member>::Tag>>::try_ref_family_enum::<C>(value)
+                fn try_ref_family_enum<P: #payload_tag>(value: &#enum_name<P>) -> ::core::result::Result<&P::Of<M>, #error> {
+                    <T as #via_trait<M, <M as #model_member>::Tag>>::try_ref_family_enum::<P>(value)
                 }
 
-                fn try_mut_family_enum<C: #container>(value: &mut #enum_name<C>) -> ::core::result::Result<&mut C::Of<M>, #error> {
-                    <T as #via_trait<M, <M as #model_member>::Tag>>::try_mut_family_enum::<C>(value)
+                fn try_mut_family_enum<P: #payload_tag>(value: &mut #enum_name<P>) -> ::core::result::Result<&mut P::Of<M>, #error> {
+                    <T as #via_trait<M, <M as #model_member>::Tag>>::try_mut_family_enum::<P>(value)
                 }
 
                 #forward_to_via
             }
 
-            impl<C: #container> #enum_name<C> {
+            impl<P: #payload_tag> #enum_name<P> {
                 /// Wraps the data of cortical type `T` at member `M`
-                pub fn from_data<T: #at_trait<M>, M: #model_member>(data: C::Of<M>) -> Self {
-                    <T as #at_trait<M>>::into_family_enum::<C>(data)
+                pub fn from_data<T: #at_trait<M>, M: #model_member>(data: P::Of<M>) -> Self {
+                    <T as #at_trait<M>>::into_family_enum::<P>(data)
                 }
 
                 /// The data held, if held for cortical type `T` at member `M`
-                pub fn try_as<T: #at_trait<M>, M: #model_member>(&self) -> ::core::result::Result<&C::Of<M>, #error> {
-                    <T as #at_trait<M>>::try_ref_family_enum::<C>(self)
+                pub fn try_as<T: #at_trait<M>, M: #model_member>(&self) -> ::core::result::Result<&P::Of<M>, #error> {
+                    <T as #at_trait<M>>::try_ref_family_enum::<P>(self)
                 }
 
                 /// The data held, if held for cortical type `T` at member `M`
-                pub fn try_as_mut<T: #at_trait<M>, M: #model_member>(&mut self) -> ::core::result::Result<&mut C::Of<M>, #error> {
-                    <T as #at_trait<M>>::try_mut_family_enum::<C>(self)
+                pub fn try_as_mut<T: #at_trait<M>, M: #model_member>(&mut self) -> ::core::result::Result<&mut P::Of<M>, #error> {
+                    <T as #at_trait<M>>::try_mut_family_enum::<P>(self)
                 }
 
                 /// Unwraps the data held, if held for cortical type `T` at member `M`
-                pub fn try_into_data<T: #at_trait<M>, M: #model_member>(self) -> ::core::result::Result<C::Of<M>, #error> {
-                    <T as #at_trait<M>>::try_from_family_enum::<C>(self)
+                pub fn try_into_data<T: #at_trait<M>, M: #model_member>(self) -> ::core::result::Result<P::Of<M>, #error> {
+                    <T as #at_trait<M>>::try_from_family_enum::<P>(self)
                 }
             }
         }

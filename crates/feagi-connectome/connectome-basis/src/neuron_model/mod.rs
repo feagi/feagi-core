@@ -63,7 +63,7 @@ pub trait NeuronModel: MembranePotentialQuantization {
 
 
     /// The Quant Kind enum for this neuron model
-    type QuantKind;
+    type QuantKind: core::fmt::Debug;
     
     
     /// The Quant of this model represented as the Quant Kind Enum wrapper

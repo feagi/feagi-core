@@ -1,7 +1,7 @@
 use crate::neuron_models::models::kind::NMKind;
-use crate::neuron_models::models::{NMContainer, NMMember, NMModeled, NeuronModelEnumConversionError};
+use crate::neuron_models::models::{NMPayloadTag, NeuronModelExtension, NMEnum, NeuronModelEnumConversionError};
 #[cfg(feature = "alloc")]
-use crate::neuron_models::models::{NMNeurogenesisGenerator, NMNeurogenesisStorage, NMNeurogenesisStorageOrGenerator};
+use crate::neuron_models::models::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageTag, NMNeurogenesisStorageOrGeneratorTag};
 #[cfg(feature = "alloc")]
 use connectome_basis::neuron_model::neurogenesis::NeurogenesisStorageOrGenerator;
 #[cfg(feature = "alloc")]
@@ -51,19 +51,19 @@ pub mod quant_standard_32_bit {
 
 //region Shared
 
-//region Quanted
+//region QuantEnum
 
-/// Data of container `C` for a given quantization of the Memory Fire Hashing Neuron Model
+/// Data of payload tag `P` for a given quantization of the Memory Fire Hashing Neuron Model
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(bound(
-    serialize = "C::Of<NMMemoryFireHashingQuantStandard32Bit>: ::serde::Serialize",
-    deserialize = "C::Of<NMMemoryFireHashingQuantStandard32Bit>: ::serde::Deserialize<'de>"
+    serialize = "P::Of<NMMemoryFireHashingQuantStandard32Bit>: ::serde::Serialize",
+    deserialize = "P::Of<NMMemoryFireHashingQuantStandard32Bit>: ::serde::Deserialize<'de>"
 ))]
-pub enum NMMemoryFireHashingQuanted<C: NMContainer> {
-    Standard32Bit(C::Of<NMMemoryFireHashingQuantStandard32Bit>),
+pub enum NMMemoryFireHashingQuantEnum<P: NMPayloadTag> {
+    Standard32Bit(P::Of<NMMemoryFireHashingQuantStandard32Bit>),
 }
 
-impl<C: NMContainer> NMMemoryFireHashingQuanted<C> {
+impl<P: NMPayloadTag> NMMemoryFireHashingQuantEnum<P> {
     /// The quantization of the data held
     pub const fn quant_kind(&self) -> NMMemoryFireHashingQuantKind {
         match self {
@@ -72,9 +72,9 @@ impl<C: NMContainer> NMMemoryFireHashingQuanted<C> {
     }
 }
 
-impl<C: NMContainer> Clone for NMMemoryFireHashingQuanted<C>
+impl<P: NMPayloadTag> Clone for NMMemoryFireHashingQuantEnum<P>
 where
-    C::Of<NMMemoryFireHashingQuantStandard32Bit>: Clone,
+    P::Of<NMMemoryFireHashingQuantStandard32Bit>: Clone,
 {
     fn clone(&self) -> Self {
         match self {
@@ -83,9 +83,9 @@ where
     }
 }
 
-impl<C: NMContainer> core::fmt::Debug for NMMemoryFireHashingQuanted<C>
+impl<P: NMPayloadTag> core::fmt::Debug for NMMemoryFireHashingQuantEnum<P>
 where
-    C::Of<NMMemoryFireHashingQuantStandard32Bit>: core::fmt::Debug,
+    P::Of<NMMemoryFireHashingQuantStandard32Bit>: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -95,35 +95,35 @@ where
 }
 
 #[cfg(feature = "alloc")]
-impl<FIQ: FeagiIndexQuantization> From<NMMemoryFireHashingQuanted<NMNeurogenesisGenerator<FIQ>>> for NMMemoryFireHashingQuanted<NMNeurogenesisStorageOrGenerator<FIQ>> {
-    fn from(value: NMMemoryFireHashingQuanted<NMNeurogenesisGenerator<FIQ>>) -> Self {
+impl<FIQ: FeagiIndexQuantization> From<NMMemoryFireHashingQuantEnum<NMNeurogenesisGeneratorTag<FIQ>>> for NMMemoryFireHashingQuantEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>> {
+    fn from(value: NMMemoryFireHashingQuantEnum<NMNeurogenesisGeneratorTag<FIQ>>) -> Self {
         match value {
-            NMMemoryFireHashingQuanted::Standard32Bit(g) => Self::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(g)),
+            NMMemoryFireHashingQuantEnum::Standard32Bit(g) => Self::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(g)),
         }
     }
 }
 
 #[cfg(feature = "alloc")]
-impl<FIQ: FeagiIndexQuantization> From<NMMemoryFireHashingQuanted<NMNeurogenesisStorage<FIQ>>> for NMMemoryFireHashingQuanted<NMNeurogenesisStorageOrGenerator<FIQ>> {
-    fn from(value: NMMemoryFireHashingQuanted<NMNeurogenesisStorage<FIQ>>) -> Self {
+impl<FIQ: FeagiIndexQuantization> From<NMMemoryFireHashingQuantEnum<NMNeurogenesisStorageTag<FIQ>>> for NMMemoryFireHashingQuantEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>> {
+    fn from(value: NMMemoryFireHashingQuantEnum<NMNeurogenesisStorageTag<FIQ>>) -> Self {
         match value {
-            NMMemoryFireHashingQuanted::Standard32Bit(s) => Self::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(s)),
+            NMMemoryFireHashingQuantEnum::Standard32Bit(s) => Self::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(s)),
         }
     }
 }
 
-impl NMMember for NMMemoryFireHashingQuantStandard32Bit {
-    type Quanted<C: NMContainer> = NMMemoryFireHashingQuanted<C>;
+impl NeuronModelExtension for NMMemoryFireHashingQuantStandard32Bit {
+    type QuantEnum<P: NMPayloadTag> = NMMemoryFireHashingQuantEnum<P>;
 
-    fn wrap<C: NMContainer>(data: C::Of<Self>) -> NMMemoryFireHashingQuanted<C> {
-        NMMemoryFireHashingQuanted::Standard32Bit(data)
+    fn wrap<P: NMPayloadTag>(data: P::Of<Self>) -> NMMemoryFireHashingQuantEnum<P> {
+        NMMemoryFireHashingQuantEnum::Standard32Bit(data)
     }
 
-    fn unwrap<C: NMContainer>(
-        quanted: NMMemoryFireHashingQuanted<C>,
-    ) -> Result<C::Of<Self>, NeuronModelEnumConversionError<NMMemoryFireHashingQuantKind>> {
-        match quanted {
-            NMMemoryFireHashingQuanted::Standard32Bit(v) => Ok(v),
+    fn try_unwrap<P: NMPayloadTag>(
+        quant_enum: NMMemoryFireHashingQuantEnum<P>,
+    ) -> Result<P::Of<Self>, NeuronModelEnumConversionError<NMMemoryFireHashingQuantKind>> {
+        match quant_enum {
+            NMMemoryFireHashingQuantEnum::Standard32Bit(v) => Ok(v),
         }
     }
 }
@@ -154,18 +154,18 @@ impl TryFrom<NMKind> for NMMemoryFireHashingQuantKind {
     }
 }
 
-impl<C: NMContainer> From<NMMemoryFireHashingQuanted<C>> for NMModeled<C> {
-    fn from(value: NMMemoryFireHashingQuanted<C>) -> Self {
-        NMModeled::MemoryFireHashing(value)
+impl<P: NMPayloadTag> From<NMMemoryFireHashingQuantEnum<P>> for NMEnum<P> {
+    fn from(value: NMMemoryFireHashingQuantEnum<P>) -> Self {
+        NMEnum::MemoryFireHashing(value)
     }
 }
 
-impl<C: NMContainer> TryFrom<NMModeled<C>> for NMMemoryFireHashingQuanted<C> {
+impl<P: NMPayloadTag> TryFrom<NMEnum<P>> for NMMemoryFireHashingQuantEnum<P> {
     type Error = NeuronModelEnumConversionError<NMKind>;
 
-    fn try_from(value: NMModeled<C>) -> Result<Self, Self::Error> {
+    fn try_from(value: NMEnum<P>) -> Result<Self, Self::Error> {
         match value {
-            NMModeled::MemoryFireHashing(v) => Ok(v),
+            NMEnum::MemoryFireHashing(v) => Ok(v),
             _ => Err(NeuronModelEnumConversionError::IncompatibleModel),
         }
     }

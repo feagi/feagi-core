@@ -1,7 +1,7 @@
 use crate::neuron_models::models::kind::NMKind;
-use crate::neuron_models::models::{NMContainer, NMMember, NMModeled, NeuronModelEnumConversionError};
+use crate::neuron_models::models::{NMPayloadTag, NeuronModelExtension, NMEnum, NeuronModelEnumConversionError};
 #[cfg(feature = "alloc")]
-use crate::neuron_models::models::{NMNeurogenesisGenerator, NMNeurogenesisStorage, NMNeurogenesisStorageOrGenerator};
+use crate::neuron_models::models::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageTag, NMNeurogenesisStorageOrGeneratorTag};
 #[cfg(feature = "alloc")]
 use connectome_basis::neuron_model::neurogenesis::NeurogenesisStorageOrGenerator;
 #[cfg(feature = "alloc")]
@@ -51,19 +51,19 @@ pub mod quant_standard_32_bit {
 
 //region Shared
 
-//region Quanted
+//region QuantEnum
 
-/// Data of container `C` for a given quantization of the Feagi Advanced Neuron Model
+/// Data of payload tag `P` for a given quantization of the Feagi Advanced Neuron Model
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(bound(
-    serialize = "C::Of<NMFeagiAdvancedQuantStandard32Bit>: ::serde::Serialize",
-    deserialize = "C::Of<NMFeagiAdvancedQuantStandard32Bit>: ::serde::Deserialize<'de>"
+    serialize = "P::Of<NMFeagiAdvancedQuantStandard32Bit>: ::serde::Serialize",
+    deserialize = "P::Of<NMFeagiAdvancedQuantStandard32Bit>: ::serde::Deserialize<'de>"
 ))]
-pub enum NMFeagiAdvancedQuanted<C: NMContainer> {
-    Standard32Bit(C::Of<NMFeagiAdvancedQuantStandard32Bit>),
+pub enum NMFeagiAdvancedQuantEnum<P: NMPayloadTag> {
+    Standard32Bit(P::Of<NMFeagiAdvancedQuantStandard32Bit>),
 }
 
-impl<C: NMContainer> NMFeagiAdvancedQuanted<C> {
+impl<P: NMPayloadTag> NMFeagiAdvancedQuantEnum<P> {
     /// The quantization of the data held
     pub const fn quant_kind(&self) -> NMFeagiAdvancedQuantKind {
         match self {
@@ -72,9 +72,9 @@ impl<C: NMContainer> NMFeagiAdvancedQuanted<C> {
     }
 }
 
-impl<C: NMContainer> Clone for NMFeagiAdvancedQuanted<C>
+impl<P: NMPayloadTag> Clone for NMFeagiAdvancedQuantEnum<P>
 where
-    C::Of<NMFeagiAdvancedQuantStandard32Bit>: Clone,
+    P::Of<NMFeagiAdvancedQuantStandard32Bit>: Clone,
 {
     fn clone(&self) -> Self {
         match self {
@@ -83,9 +83,9 @@ where
     }
 }
 
-impl<C: NMContainer> core::fmt::Debug for NMFeagiAdvancedQuanted<C>
+impl<P: NMPayloadTag> core::fmt::Debug for NMFeagiAdvancedQuantEnum<P>
 where
-    C::Of<NMFeagiAdvancedQuantStandard32Bit>: core::fmt::Debug,
+    P::Of<NMFeagiAdvancedQuantStandard32Bit>: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -95,33 +95,33 @@ where
 }
 
 #[cfg(feature = "alloc")]
-impl<FIQ: FeagiIndexQuantization> From<NMFeagiAdvancedQuanted<NMNeurogenesisGenerator<FIQ>>> for NMFeagiAdvancedQuanted<NMNeurogenesisStorageOrGenerator<FIQ>> {
-    fn from(value: NMFeagiAdvancedQuanted<NMNeurogenesisGenerator<FIQ>>) -> Self {
+impl<FIQ: FeagiIndexQuantization> From<NMFeagiAdvancedQuantEnum<NMNeurogenesisGeneratorTag<FIQ>>> for NMFeagiAdvancedQuantEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>> {
+    fn from(value: NMFeagiAdvancedQuantEnum<NMNeurogenesisGeneratorTag<FIQ>>) -> Self {
         match value {
-            NMFeagiAdvancedQuanted::Standard32Bit(g) => Self::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(g)),
+            NMFeagiAdvancedQuantEnum::Standard32Bit(g) => Self::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(g)),
         }
     }
 }
 
 #[cfg(feature = "alloc")]
-impl<FIQ: FeagiIndexQuantization> From<NMFeagiAdvancedQuanted<NMNeurogenesisStorage<FIQ>>> for NMFeagiAdvancedQuanted<NMNeurogenesisStorageOrGenerator<FIQ>> {
-    fn from(value: NMFeagiAdvancedQuanted<NMNeurogenesisStorage<FIQ>>) -> Self {
+impl<FIQ: FeagiIndexQuantization> From<NMFeagiAdvancedQuantEnum<NMNeurogenesisStorageTag<FIQ>>> for NMFeagiAdvancedQuantEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>> {
+    fn from(value: NMFeagiAdvancedQuantEnum<NMNeurogenesisStorageTag<FIQ>>) -> Self {
         match value {
-            NMFeagiAdvancedQuanted::Standard32Bit(s) => Self::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(s)),
+            NMFeagiAdvancedQuantEnum::Standard32Bit(s) => Self::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(s)),
         }
     }
 }
 
-impl NMMember for NMFeagiAdvancedQuantStandard32Bit {
-    type Quanted<C: NMContainer> = NMFeagiAdvancedQuanted<C>;
+impl NeuronModelExtension for NMFeagiAdvancedQuantStandard32Bit {
+    type QuantEnum<P: NMPayloadTag> = NMFeagiAdvancedQuantEnum<P>;
 
-    fn wrap<C: NMContainer>(data: C::Of<Self>) -> NMFeagiAdvancedQuanted<C> {
-        NMFeagiAdvancedQuanted::Standard32Bit(data)
+    fn wrap<P: NMPayloadTag>(data: P::Of<Self>) -> NMFeagiAdvancedQuantEnum<P> {
+        NMFeagiAdvancedQuantEnum::Standard32Bit(data)
     }
 
-    fn unwrap<C: NMContainer>(quanted: NMFeagiAdvancedQuanted<C>) -> Result<C::Of<Self>, NeuronModelEnumConversionError<NMFeagiAdvancedQuantKind>> {
-        match quanted {
-            NMFeagiAdvancedQuanted::Standard32Bit(v) => Ok(v),
+    fn try_unwrap<P: NMPayloadTag>(quant_enum: NMFeagiAdvancedQuantEnum<P>) -> Result<P::Of<Self>, NeuronModelEnumConversionError<NMFeagiAdvancedQuantKind>> {
+        match quant_enum {
+            NMFeagiAdvancedQuantEnum::Standard32Bit(v) => Ok(v),
         }
     }
 }
@@ -152,18 +152,18 @@ impl TryFrom<NMKind> for NMFeagiAdvancedQuantKind {
     }
 }
 
-impl<C: NMContainer> From<NMFeagiAdvancedQuanted<C>> for NMModeled<C> {
-    fn from(value: NMFeagiAdvancedQuanted<C>) -> Self {
-        NMModeled::FeagiAdvanced(value)
+impl<P: NMPayloadTag> From<NMFeagiAdvancedQuantEnum<P>> for NMEnum<P> {
+    fn from(value: NMFeagiAdvancedQuantEnum<P>) -> Self {
+        NMEnum::FeagiAdvanced(value)
     }
 }
 
-impl<C: NMContainer> TryFrom<NMModeled<C>> for NMFeagiAdvancedQuanted<C> {
+impl<P: NMPayloadTag> TryFrom<NMEnum<P>> for NMFeagiAdvancedQuantEnum<P> {
     type Error = NeuronModelEnumConversionError<NMKind>;
 
-    fn try_from(value: NMModeled<C>) -> Result<Self, Self::Error> {
+    fn try_from(value: NMEnum<P>) -> Result<Self, Self::Error> {
         match value {
-            NMModeled::FeagiAdvanced(v) => Ok(v),
+            NMEnum::FeagiAdvanced(v) => Ok(v),
             _ => Err(NeuronModelEnumConversionError::IncompatibleModel),
         }
     }

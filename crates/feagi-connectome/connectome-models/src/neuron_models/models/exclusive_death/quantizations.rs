@@ -1,7 +1,7 @@
 use crate::neuron_models::models::kind::NMKind;
-use crate::neuron_models::models::{NMContainer, NMMember, NMModeled, NeuronModelEnumConversionError};
+use crate::neuron_models::models::{NMPayloadTag, NeuronModelExtension, NMEnum, NeuronModelEnumConversionError};
 #[cfg(feature = "alloc")]
-use crate::neuron_models::models::{NMNeurogenesisGenerator, NMNeurogenesisStorage, NMNeurogenesisStorageOrGenerator};
+use crate::neuron_models::models::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageTag, NMNeurogenesisStorageOrGeneratorTag};
 #[cfg(feature = "alloc")]
 use connectome_basis::neuron_model::neurogenesis::NeurogenesisStorageOrGenerator;
 use connectome_basis::neuron_model::NeuronModel;
@@ -169,22 +169,22 @@ pub mod quant_float_64 {
 
 //region Shared
 
-//region Quanted
+//region QuantEnum
 
-/// Data of container `C` for a given quantization of the Exclusive Death Neuron Model
+/// Data of payload tag `P` for a given quantization of the Exclusive Death Neuron Model
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(bound(
-    serialize = "C::Of<NMExclusiveDeathQuantFloat16>: ::serde::Serialize, C::Of<NMExclusiveDeathQuantBFloat16>: ::serde::Serialize, C::Of<NMExclusiveDeathQuantFloat32>: ::serde::Serialize, C::Of<NMExclusiveDeathQuantFloat64>: ::serde::Serialize",
-    deserialize = "C::Of<NMExclusiveDeathQuantFloat16>: ::serde::Deserialize<'de>, C::Of<NMExclusiveDeathQuantBFloat16>: ::serde::Deserialize<'de>, C::Of<NMExclusiveDeathQuantFloat32>: ::serde::Deserialize<'de>, C::Of<NMExclusiveDeathQuantFloat64>: ::serde::Deserialize<'de>"
+    serialize = "P::Of<NMExclusiveDeathQuantFloat16>: ::serde::Serialize, P::Of<NMExclusiveDeathQuantBFloat16>: ::serde::Serialize, P::Of<NMExclusiveDeathQuantFloat32>: ::serde::Serialize, P::Of<NMExclusiveDeathQuantFloat64>: ::serde::Serialize",
+    deserialize = "P::Of<NMExclusiveDeathQuantFloat16>: ::serde::Deserialize<'de>, P::Of<NMExclusiveDeathQuantBFloat16>: ::serde::Deserialize<'de>, P::Of<NMExclusiveDeathQuantFloat32>: ::serde::Deserialize<'de>, P::Of<NMExclusiveDeathQuantFloat64>: ::serde::Deserialize<'de>"
 ))]
-pub enum NMExclusiveDeathQuanted<C: NMContainer> {
-    Float16(C::Of<NMExclusiveDeathQuantFloat16>),
-    BFloat16(C::Of<NMExclusiveDeathQuantBFloat16>),
-    Float32(C::Of<NMExclusiveDeathQuantFloat32>),
-    Float64(C::Of<NMExclusiveDeathQuantFloat64>),
+pub enum NMExclusiveDeathQuantEnum<P: NMPayloadTag> {
+    Float16(P::Of<NMExclusiveDeathQuantFloat16>),
+    BFloat16(P::Of<NMExclusiveDeathQuantBFloat16>),
+    Float32(P::Of<NMExclusiveDeathQuantFloat32>),
+    Float64(P::Of<NMExclusiveDeathQuantFloat64>),
 }
 
-impl<C: NMContainer> NMExclusiveDeathQuanted<C> {
+impl<P: NMPayloadTag> NMExclusiveDeathQuantEnum<P> {
     /// The quantization of the data held
     pub const fn quant_kind(&self) -> NMExclusiveDeathQuantKind {
         match self {
@@ -196,12 +196,12 @@ impl<C: NMContainer> NMExclusiveDeathQuanted<C> {
     }
 }
 
-impl<C: NMContainer> Clone for NMExclusiveDeathQuanted<C>
+impl<P: NMPayloadTag> Clone for NMExclusiveDeathQuantEnum<P>
 where
-    C::Of<NMExclusiveDeathQuantFloat16>: Clone,
-    C::Of<NMExclusiveDeathQuantBFloat16>: Clone,
-    C::Of<NMExclusiveDeathQuantFloat32>: Clone,
-    C::Of<NMExclusiveDeathQuantFloat64>: Clone,
+    P::Of<NMExclusiveDeathQuantFloat16>: Clone,
+    P::Of<NMExclusiveDeathQuantBFloat16>: Clone,
+    P::Of<NMExclusiveDeathQuantFloat32>: Clone,
+    P::Of<NMExclusiveDeathQuantFloat64>: Clone,
 {
     fn clone(&self) -> Self {
         match self {
@@ -213,12 +213,12 @@ where
     }
 }
 
-impl<C: NMContainer> core::fmt::Debug for NMExclusiveDeathQuanted<C>
+impl<P: NMPayloadTag> core::fmt::Debug for NMExclusiveDeathQuantEnum<P>
 where
-    C::Of<NMExclusiveDeathQuantFloat16>: core::fmt::Debug,
-    C::Of<NMExclusiveDeathQuantBFloat16>: core::fmt::Debug,
-    C::Of<NMExclusiveDeathQuantFloat32>: core::fmt::Debug,
-    C::Of<NMExclusiveDeathQuantFloat64>: core::fmt::Debug,
+    P::Of<NMExclusiveDeathQuantFloat16>: core::fmt::Debug,
+    P::Of<NMExclusiveDeathQuantBFloat16>: core::fmt::Debug,
+    P::Of<NMExclusiveDeathQuantFloat32>: core::fmt::Debug,
+    P::Of<NMExclusiveDeathQuantFloat64>: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -231,39 +231,39 @@ where
 }
 
 #[cfg(feature = "alloc")]
-impl<FIQ: FeagiIndexQuantization> From<NMExclusiveDeathQuanted<NMNeurogenesisGenerator<FIQ>>> for NMExclusiveDeathQuanted<NMNeurogenesisStorageOrGenerator<FIQ>> {
-    fn from(value: NMExclusiveDeathQuanted<NMNeurogenesisGenerator<FIQ>>) -> Self {
+impl<FIQ: FeagiIndexQuantization> From<NMExclusiveDeathQuantEnum<NMNeurogenesisGeneratorTag<FIQ>>> for NMExclusiveDeathQuantEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>> {
+    fn from(value: NMExclusiveDeathQuantEnum<NMNeurogenesisGeneratorTag<FIQ>>) -> Self {
         match value {
-            NMExclusiveDeathQuanted::Float16(g) => Self::Float16(NeurogenesisStorageOrGenerator::Generator(g)),
-            NMExclusiveDeathQuanted::BFloat16(g) => Self::BFloat16(NeurogenesisStorageOrGenerator::Generator(g)),
-            NMExclusiveDeathQuanted::Float32(g) => Self::Float32(NeurogenesisStorageOrGenerator::Generator(g)),
-            NMExclusiveDeathQuanted::Float64(g) => Self::Float64(NeurogenesisStorageOrGenerator::Generator(g)),
+            NMExclusiveDeathQuantEnum::Float16(g) => Self::Float16(NeurogenesisStorageOrGenerator::Generator(g)),
+            NMExclusiveDeathQuantEnum::BFloat16(g) => Self::BFloat16(NeurogenesisStorageOrGenerator::Generator(g)),
+            NMExclusiveDeathQuantEnum::Float32(g) => Self::Float32(NeurogenesisStorageOrGenerator::Generator(g)),
+            NMExclusiveDeathQuantEnum::Float64(g) => Self::Float64(NeurogenesisStorageOrGenerator::Generator(g)),
         }
     }
 }
 
 #[cfg(feature = "alloc")]
-impl<FIQ: FeagiIndexQuantization> From<NMExclusiveDeathQuanted<NMNeurogenesisStorage<FIQ>>> for NMExclusiveDeathQuanted<NMNeurogenesisStorageOrGenerator<FIQ>> {
-    fn from(value: NMExclusiveDeathQuanted<NMNeurogenesisStorage<FIQ>>) -> Self {
+impl<FIQ: FeagiIndexQuantization> From<NMExclusiveDeathQuantEnum<NMNeurogenesisStorageTag<FIQ>>> for NMExclusiveDeathQuantEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>> {
+    fn from(value: NMExclusiveDeathQuantEnum<NMNeurogenesisStorageTag<FIQ>>) -> Self {
         match value {
-            NMExclusiveDeathQuanted::Float16(s) => Self::Float16(NeurogenesisStorageOrGenerator::Storage(s)),
-            NMExclusiveDeathQuanted::BFloat16(s) => Self::BFloat16(NeurogenesisStorageOrGenerator::Storage(s)),
-            NMExclusiveDeathQuanted::Float32(s) => Self::Float32(NeurogenesisStorageOrGenerator::Storage(s)),
-            NMExclusiveDeathQuanted::Float64(s) => Self::Float64(NeurogenesisStorageOrGenerator::Storage(s)),
+            NMExclusiveDeathQuantEnum::Float16(s) => Self::Float16(NeurogenesisStorageOrGenerator::Storage(s)),
+            NMExclusiveDeathQuantEnum::BFloat16(s) => Self::BFloat16(NeurogenesisStorageOrGenerator::Storage(s)),
+            NMExclusiveDeathQuantEnum::Float32(s) => Self::Float32(NeurogenesisStorageOrGenerator::Storage(s)),
+            NMExclusiveDeathQuantEnum::Float64(s) => Self::Float64(NeurogenesisStorageOrGenerator::Storage(s)),
         }
     }
 }
 
-impl NMMember for NMExclusiveDeathQuantFloat16 {
-    type Quanted<C: NMContainer> = NMExclusiveDeathQuanted<C>;
+impl NeuronModelExtension for NMExclusiveDeathQuantFloat16 {
+    type QuantEnum<P: NMPayloadTag> = NMExclusiveDeathQuantEnum<P>;
 
-    fn wrap<C: NMContainer>(data: C::Of<Self>) -> NMExclusiveDeathQuanted<C> {
-        NMExclusiveDeathQuanted::Float16(data)
+    fn wrap<P: NMPayloadTag>(data: P::Of<Self>) -> NMExclusiveDeathQuantEnum<P> {
+        NMExclusiveDeathQuantEnum::Float16(data)
     }
 
-    fn unwrap<C: NMContainer>(quanted: NMExclusiveDeathQuanted<C>) -> Result<C::Of<Self>, NeuronModelEnumConversionError<NMExclusiveDeathQuantKind>> {
-        match quanted {
-            NMExclusiveDeathQuanted::Float16(v) => Ok(v),
+    fn try_unwrap<P: NMPayloadTag>(quant_enum: NMExclusiveDeathQuantEnum<P>) -> Result<P::Of<Self>, NeuronModelEnumConversionError<NMExclusiveDeathQuantKind>> {
+        match quant_enum {
+            NMExclusiveDeathQuantEnum::Float16(v) => Ok(v),
             other => Err(NeuronModelEnumConversionError::IncompatibleUnwrap {
                 expected: Self::QUANT_KIND,
                 actual: other.quant_kind(),
@@ -272,16 +272,16 @@ impl NMMember for NMExclusiveDeathQuantFloat16 {
     }
 }
 
-impl NMMember for NMExclusiveDeathQuantBFloat16 {
-    type Quanted<C: NMContainer> = NMExclusiveDeathQuanted<C>;
+impl NeuronModelExtension for NMExclusiveDeathQuantBFloat16 {
+    type QuantEnum<P: NMPayloadTag> = NMExclusiveDeathQuantEnum<P>;
 
-    fn wrap<C: NMContainer>(data: C::Of<Self>) -> NMExclusiveDeathQuanted<C> {
-        NMExclusiveDeathQuanted::BFloat16(data)
+    fn wrap<P: NMPayloadTag>(data: P::Of<Self>) -> NMExclusiveDeathQuantEnum<P> {
+        NMExclusiveDeathQuantEnum::BFloat16(data)
     }
 
-    fn unwrap<C: NMContainer>(quanted: NMExclusiveDeathQuanted<C>) -> Result<C::Of<Self>, NeuronModelEnumConversionError<NMExclusiveDeathQuantKind>> {
-        match quanted {
-            NMExclusiveDeathQuanted::BFloat16(v) => Ok(v),
+    fn try_unwrap<P: NMPayloadTag>(quant_enum: NMExclusiveDeathQuantEnum<P>) -> Result<P::Of<Self>, NeuronModelEnumConversionError<NMExclusiveDeathQuantKind>> {
+        match quant_enum {
+            NMExclusiveDeathQuantEnum::BFloat16(v) => Ok(v),
             other => Err(NeuronModelEnumConversionError::IncompatibleUnwrap {
                 expected: Self::QUANT_KIND,
                 actual: other.quant_kind(),
@@ -290,16 +290,16 @@ impl NMMember for NMExclusiveDeathQuantBFloat16 {
     }
 }
 
-impl NMMember for NMExclusiveDeathQuantFloat32 {
-    type Quanted<C: NMContainer> = NMExclusiveDeathQuanted<C>;
+impl NeuronModelExtension for NMExclusiveDeathQuantFloat32 {
+    type QuantEnum<P: NMPayloadTag> = NMExclusiveDeathQuantEnum<P>;
 
-    fn wrap<C: NMContainer>(data: C::Of<Self>) -> NMExclusiveDeathQuanted<C> {
-        NMExclusiveDeathQuanted::Float32(data)
+    fn wrap<P: NMPayloadTag>(data: P::Of<Self>) -> NMExclusiveDeathQuantEnum<P> {
+        NMExclusiveDeathQuantEnum::Float32(data)
     }
 
-    fn unwrap<C: NMContainer>(quanted: NMExclusiveDeathQuanted<C>) -> Result<C::Of<Self>, NeuronModelEnumConversionError<NMExclusiveDeathQuantKind>> {
-        match quanted {
-            NMExclusiveDeathQuanted::Float32(v) => Ok(v),
+    fn try_unwrap<P: NMPayloadTag>(quant_enum: NMExclusiveDeathQuantEnum<P>) -> Result<P::Of<Self>, NeuronModelEnumConversionError<NMExclusiveDeathQuantKind>> {
+        match quant_enum {
+            NMExclusiveDeathQuantEnum::Float32(v) => Ok(v),
             other => Err(NeuronModelEnumConversionError::IncompatibleUnwrap {
                 expected: Self::QUANT_KIND,
                 actual: other.quant_kind(),
@@ -308,16 +308,16 @@ impl NMMember for NMExclusiveDeathQuantFloat32 {
     }
 }
 
-impl NMMember for NMExclusiveDeathQuantFloat64 {
-    type Quanted<C: NMContainer> = NMExclusiveDeathQuanted<C>;
+impl NeuronModelExtension for NMExclusiveDeathQuantFloat64 {
+    type QuantEnum<P: NMPayloadTag> = NMExclusiveDeathQuantEnum<P>;
 
-    fn wrap<C: NMContainer>(data: C::Of<Self>) -> NMExclusiveDeathQuanted<C> {
-        NMExclusiveDeathQuanted::Float64(data)
+    fn wrap<P: NMPayloadTag>(data: P::Of<Self>) -> NMExclusiveDeathQuantEnum<P> {
+        NMExclusiveDeathQuantEnum::Float64(data)
     }
 
-    fn unwrap<C: NMContainer>(quanted: NMExclusiveDeathQuanted<C>) -> Result<C::Of<Self>, NeuronModelEnumConversionError<NMExclusiveDeathQuantKind>> {
-        match quanted {
-            NMExclusiveDeathQuanted::Float64(v) => Ok(v),
+    fn try_unwrap<P: NMPayloadTag>(quant_enum: NMExclusiveDeathQuantEnum<P>) -> Result<P::Of<Self>, NeuronModelEnumConversionError<NMExclusiveDeathQuantKind>> {
+        match quant_enum {
+            NMExclusiveDeathQuantEnum::Float64(v) => Ok(v),
             other => Err(NeuronModelEnumConversionError::IncompatibleUnwrap {
                 expected: Self::QUANT_KIND,
                 actual: other.quant_kind(),
@@ -355,18 +355,18 @@ impl TryFrom<NMKind> for NMExclusiveDeathQuantKind {
     }
 }
 
-impl<C: NMContainer> From<NMExclusiveDeathQuanted<C>> for NMModeled<C> {
-    fn from(value: NMExclusiveDeathQuanted<C>) -> Self {
-        NMModeled::ExclusiveDeath(value)
+impl<P: NMPayloadTag> From<NMExclusiveDeathQuantEnum<P>> for NMEnum<P> {
+    fn from(value: NMExclusiveDeathQuantEnum<P>) -> Self {
+        NMEnum::ExclusiveDeath(value)
     }
 }
 
-impl<C: NMContainer> TryFrom<NMModeled<C>> for NMExclusiveDeathQuanted<C> {
+impl<P: NMPayloadTag> TryFrom<NMEnum<P>> for NMExclusiveDeathQuantEnum<P> {
     type Error = NeuronModelEnumConversionError<NMKind>;
 
-    fn try_from(value: NMModeled<C>) -> Result<Self, Self::Error> {
+    fn try_from(value: NMEnum<P>) -> Result<Self, Self::Error> {
         match value {
-            NMModeled::ExclusiveDeath(v) => Ok(v),
+            NMEnum::ExclusiveDeath(v) => Ok(v),
             _ => Err(NeuronModelEnumConversionError::IncompatibleModel),
         }
     }

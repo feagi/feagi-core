@@ -2,16 +2,16 @@ use crate::basis::cortical_area::cortical_identifiers::inner::inner_random::Cort
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
-use crate::basis::cortical_area::foundation::power::{CTFoundationPower, CTFoundationPowerNMModeledGenerator};
+use crate::basis::cortical_area::foundation::power::{CTFoundationPower, CTFoundationPowerNMEnumGenerator};
 #[cfg(feature = "alloc")]
-use crate::basis::cortical_area::foundation::power::{CTFoundationPowerNMModeledStorage, CTFoundationPowerNMModeledStorageOrGenerator};
+use crate::basis::cortical_area::foundation::power::{CTFoundationPowerNMEnumStorage, CTFoundationPowerNMEnumStorageOrGenerator};
 use crate::basis::cortical_area::{CorticalType, CorticalTypedGenerator, CorticalTypedStorageOrGenerator};
 #[cfg(feature = "alloc")]
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutTagVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::{Deserialize, Serialize};
-use feagi_connectome::connectome_models::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuanted;
-use feagi_connectome::connectome_models::neuron_models::models::NMNeurogenesisStorageOrGenerator;
+use feagi_connectome::connectome_models::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
+use feagi_connectome::connectome_models::neuron_models::models::NMNeurogenesisStorageOrGeneratorTag;
 use crate::basis::cortical_area::spawning::{CorticalTypeSpawningRequest};
 // TODO this is very noisy in this file, yes, but these will be migrated to macros eventually
 
@@ -43,13 +43,13 @@ pub mod power {
     use feagi_connectome::connectome_basis::neuron_model::neuron_layout::{NeuronLayoutOf, NeuronLayoutRestrictor};
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
     use feagi_connectome::connectome_models::neuron_models::models::exclusive_power::quantizations::{
-        NMExclusivePowerQuantKind, NMExclusivePowerQuanted,
+        NMExclusivePowerQuantKind, NMExclusivePowerQuantEnum,
     };
     use feagi_connectome::connectome_models::neuron_models::models::exclusive_power::NMExclusivePowerDataNeuronInternal;
     use feagi_connectome::connectome_models::neuron_models::models::kind::NMKind;
-    use feagi_connectome::connectome_models::neuron_models::models::{NMMember, NMModeled, NMNeurogenesisGenerator};
+    use feagi_connectome::connectome_models::neuron_models::models::{NeuronModelExtension, NMEnum, NMNeurogenesisGeneratorTag};
     #[cfg(feature = "alloc")]
-    use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisStorage, NMNeurogenesisStorageOrGenerator};
+    use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisStorageTag, NMNeurogenesisStorageOrGeneratorTag};
     use serde::{Deserialize, Serialize};
 
     //region CorticalType
@@ -83,11 +83,11 @@ pub mod power {
         const ALLOWED_REGIONS: CorticalAllowedRegions = CorticalAllowedRegions::RootOnly;
         const ALLOWED_TO_BE_ADDED_BY_AUGMENT: bool = true;
 
-        type NeuronModelNeurogenesisGeneratorEnum<FIQ: FeagiIndexQuantization> = CTFoundationPowerNMModeledGenerator<FIQ>;
+        type NeuronModelNeurogenesisGeneratorEnum<FIQ: FeagiIndexQuantization> = CTFoundationPowerNMEnumGenerator<FIQ>;
 
-        type NeuronModelNeurogenesisStorageEnum<FIQ: FeagiIndexQuantization> = CTFoundationPowerNMModeledStorage<FIQ>;
+        type NeuronModelNeurogenesisStorageEnum<FIQ: FeagiIndexQuantization> = CTFoundationPowerNMEnumStorage<FIQ>;
         #[cfg(feature = "alloc")]
-        type NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ: FeagiIndexQuantization> = CTFoundationPowerNMModeledStorageOrGenerator<FIQ>;
+        type NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ: FeagiIndexQuantization> = CTFoundationPowerNMEnumStorageOrGenerator<FIQ>;
 
         fn wrap_cortical_identifier_inner(inner: CorticalIdentifierInner<Self::InnerCorticalIDEncoder>) -> CorticalIdentifier {
             CorticalIdentifier::Foundation(CorticalIdentifierFoundation::Power(inner))
@@ -102,17 +102,17 @@ pub mod power {
             sog: &Self::NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ>,
         ) -> Self::NeuronModelNeurogenesisGeneratorEnum<FIQ> {
             match sog {
-                CTFoundationPowerNMModeledStorageOrGenerator::ExclusivePower(a) => match a {
-                    NMExclusivePowerQuanted::Float16(b) => {
+                CTFoundationPowerNMEnumStorageOrGenerator::ExclusivePower(a) => match a {
+                    NMExclusivePowerQuantEnum::Float16(b) => {
                         CTFoundationPowerNM::copy_generator_from_storage_or_generator_wrapped(b, NMExclusivePowerDataNeuronInternal::new())
                     }
-                    NMExclusivePowerQuanted::BFloat16(b) => {
+                    NMExclusivePowerQuantEnum::BFloat16(b) => {
                         CTFoundationPowerNM::copy_generator_from_storage_or_generator_wrapped(b, NMExclusivePowerDataNeuronInternal::new())
                     }
-                    NMExclusivePowerQuanted::Float32(b) => {
+                    NMExclusivePowerQuantEnum::Float32(b) => {
                         CTFoundationPowerNM::copy_generator_from_storage_or_generator_wrapped(b, NMExclusivePowerDataNeuronInternal::new())
                     }
-                    NMExclusivePowerQuanted::Float64(b) => {
+                    NMExclusivePowerQuantEnum::Float64(b) => {
                         CTFoundationPowerNM::copy_generator_from_storage_or_generator_wrapped(b, NMExclusivePowerDataNeuronInternal::new())
                     }
                 },
@@ -124,17 +124,17 @@ pub mod power {
             storage: &Self::NeuronModelNeurogenesisStorageEnum<FIQ>,
         ) -> Self::NeuronModelNeurogenesisGeneratorEnum<FIQ> {
             match storage {
-                CTFoundationPowerNMModeledStorage::ExclusivePower(a) => match a {
-                    NMExclusivePowerQuanted::Float16(b) => {
+                CTFoundationPowerNMEnumStorage::ExclusivePower(a) => match a {
+                    NMExclusivePowerQuantEnum::Float16(b) => {
                         CTFoundationPowerNM::spawn_neurogenesis_generator_from_storage_wrapped(b, NMExclusivePowerDataNeuronInternal::new())
                     }
-                    NMExclusivePowerQuanted::BFloat16(b) => {
+                    NMExclusivePowerQuantEnum::BFloat16(b) => {
                         CTFoundationPowerNM::spawn_neurogenesis_generator_from_storage_wrapped(b, NMExclusivePowerDataNeuronInternal::new())
                     }
-                    NMExclusivePowerQuanted::Float32(b) => {
+                    NMExclusivePowerQuantEnum::Float32(b) => {
                         CTFoundationPowerNM::spawn_neurogenesis_generator_from_storage_wrapped(b, NMExclusivePowerDataNeuronInternal::new())
                     }
-                    NMExclusivePowerQuanted::Float64(b) => {
+                    NMExclusivePowerQuantEnum::Float64(b) => {
                         CTFoundationPowerNM::spawn_neurogenesis_generator_from_storage_wrapped(b, NMExclusivePowerDataNeuronInternal::new())
                     }
                 },
@@ -149,7 +149,7 @@ pub mod power {
     //region NeuronModel
 
     /// The NMs / Quants allowed for this Cortical Type
-    pub trait CTFoundationPowerNM: NMMember {
+    pub trait CTFoundationPowerNM: NeuronModelExtension {
         /// Spawns the generator precursor, effectively the default parameters for creating a cortical area
         fn spawn_neurogenesis_generator<FIQ: FeagiIndexQuantization, Res: NeuronLayoutRestrictor<FIQ, NeuronLayout = NeuronLayoutOf<FIQ, Self>>>(
         ) -> Self::NeurogenesisByGenerator<FIQ>;
@@ -159,12 +159,12 @@ pub mod power {
         fn spawn_neurogenesis_generator_wrapped<
             FIQ: FeagiIndexQuantization,
             Res: NeuronLayoutRestrictor<FIQ, NeuronLayout = NeuronLayoutOf<FIQ, Self>>,
-        >() -> CTFoundationPowerNMModeledGenerator<FIQ>
+        >() -> CTFoundationPowerNMEnumGenerator<FIQ>
         where
-            Self: NMMember<Quanted<NMNeurogenesisGenerator<FIQ>> = NMExclusivePowerQuanted<NMNeurogenesisGenerator<FIQ>>>,
+            Self: NeuronModelExtension<QuantEnum<NMNeurogenesisGeneratorTag<FIQ>> = NMExclusivePowerQuantEnum<NMNeurogenesisGeneratorTag<FIQ>>>,
         {
             let generator = Self::spawn_neurogenesis_generator::<FIQ, Res>();
-            CTFoundationPowerNMModeledGenerator::ExclusivePower(Self::wrap::<NMNeurogenesisGenerator<FIQ>>(generator))
+            CTFoundationPowerNMEnumGenerator::ExclusivePower(Self::wrap::<NMNeurogenesisGeneratorTag<FIQ>>(generator))
         }
 
         /// [`NeurogenesisByStorage::to_generator`], wrapped in this cortical type's enum
@@ -172,12 +172,12 @@ pub mod power {
         fn spawn_neurogenesis_generator_from_storage_wrapped<FIQ: FeagiIndexQuantization>(
             storage: &NeurogenesisByStorage<FIQ, Self>,
             other_data: NeurogenesisOtherDataForStorageOf<FIQ, Self>,
-        ) -> CTFoundationPowerNMModeledGenerator<FIQ>
+        ) -> CTFoundationPowerNMEnumGenerator<FIQ>
         where
-            Self: NMMember<Quanted<NMNeurogenesisGenerator<FIQ>> = NMExclusivePowerQuanted<NMNeurogenesisGenerator<FIQ>>>,
+            Self: NeuronModelExtension<QuantEnum<NMNeurogenesisGeneratorTag<FIQ>> = NMExclusivePowerQuantEnum<NMNeurogenesisGeneratorTag<FIQ>>>,
         {
             let generator = storage.to_generator(other_data);
-            CTFoundationPowerNMModeledGenerator::ExclusivePower(Self::wrap::<NMNeurogenesisGenerator<FIQ>>(generator))
+            CTFoundationPowerNMEnumGenerator::ExclusivePower(Self::wrap::<NMNeurogenesisGeneratorTag<FIQ>>(generator))
         }
 
         /// [`NeurogenesisStorageOrGenerator::copy_as_generator`], wrapped in this cortical type's enum
@@ -185,12 +185,12 @@ pub mod power {
         fn copy_generator_from_storage_or_generator_wrapped<FIQ: FeagiIndexQuantization>(
             storage_or_generator: &NeurogenesisStorageOrGenerator<FIQ, Self>,
             other_data: NeurogenesisOtherDataForStorageOf<FIQ, Self>,
-        ) -> CTFoundationPowerNMModeledGenerator<FIQ>
+        ) -> CTFoundationPowerNMEnumGenerator<FIQ>
         where
-            Self: NMMember<Quanted<NMNeurogenesisGenerator<FIQ>> = NMExclusivePowerQuanted<NMNeurogenesisGenerator<FIQ>>>,
+            Self: NeuronModelExtension<QuantEnum<NMNeurogenesisGeneratorTag<FIQ>> = NMExclusivePowerQuantEnum<NMNeurogenesisGeneratorTag<FIQ>>>,
         {
             let generator = storage_or_generator.copy_as_generator(other_data);
-            CTFoundationPowerNMModeledGenerator::ExclusivePower(Self::wrap::<NMNeurogenesisGenerator<FIQ>>(generator))
+            CTFoundationPowerNMEnumGenerator::ExclusivePower(Self::wrap::<NMNeurogenesisGeneratorTag<FIQ>>(generator))
         }
 
         //endregion
@@ -304,27 +304,27 @@ pub mod power {
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
     #[serde(bound(
-        serialize = "NMExclusivePowerQuanted<NMNeurogenesisGenerator<FIQ>>: Serialize",
-        deserialize = "NMExclusivePowerQuanted<NMNeurogenesisGenerator<FIQ>>: Deserialize<'de>"
+        serialize = "NMExclusivePowerQuantEnum<NMNeurogenesisGeneratorTag<FIQ>>: Serialize",
+        deserialize = "NMExclusivePowerQuantEnum<NMNeurogenesisGeneratorTag<FIQ>>: Deserialize<'de>"
     ))]
-    pub enum CTFoundationPowerNMModeledGenerator<FIQ: FeagiIndexQuantization> {
-        ExclusivePower(NMExclusivePowerQuanted<NMNeurogenesisGenerator<FIQ>>),
+    pub enum CTFoundationPowerNMEnumGenerator<FIQ: FeagiIndexQuantization> {
+        ExclusivePower(NMExclusivePowerQuantEnum<NMNeurogenesisGeneratorTag<FIQ>>),
     }
 
-    impl<FIQ: FeagiIndexQuantization> From<CTFoundationPowerNMModeledGenerator<FIQ>> for NMModeled<NMNeurogenesisGenerator<FIQ>> {
-        fn from(value: CTFoundationPowerNMModeledGenerator<FIQ>) -> Self {
+    impl<FIQ: FeagiIndexQuantization> From<CTFoundationPowerNMEnumGenerator<FIQ>> for NMEnum<NMNeurogenesisGeneratorTag<FIQ>> {
+        fn from(value: CTFoundationPowerNMEnumGenerator<FIQ>) -> Self {
             match value {
-                CTFoundationPowerNMModeledGenerator::ExclusivePower(v) => NMModeled::ExclusivePower(v),
+                CTFoundationPowerNMEnumGenerator::ExclusivePower(v) => NMEnum::ExclusivePower(v),
             }
         }
     }
 
-    impl<FIQ: FeagiIndexQuantization> From<CTFoundationPowerNMModeledGenerator<FIQ>> for CTFoundationPowerNMModeledStorageOrGenerator<FIQ> {
-        fn from(value: CTFoundationPowerNMModeledGenerator<FIQ>) -> Self {
+    impl<FIQ: FeagiIndexQuantization> From<CTFoundationPowerNMEnumGenerator<FIQ>> for CTFoundationPowerNMEnumStorageOrGenerator<FIQ> {
+        fn from(value: CTFoundationPowerNMEnumGenerator<FIQ>) -> Self {
             match value {
-                CTFoundationPowerNMModeledGenerator::ExclusivePower(v) => {
-                    let v: NMExclusivePowerQuanted<NMNeurogenesisStorageOrGenerator<FIQ>> = v.into();
-                    CTFoundationPowerNMModeledStorageOrGenerator::ExclusivePower(v)
+                CTFoundationPowerNMEnumGenerator::ExclusivePower(v) => {
+                    let v: NMExclusivePowerQuantEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>> = v.into();
+                    CTFoundationPowerNMEnumStorageOrGenerator::ExclusivePower(v)
                 },
             }
         }
@@ -333,29 +333,29 @@ pub mod power {
     #[cfg(feature = "alloc")]
     #[derive(Debug, Clone, Serialize, Deserialize)]
     #[serde(bound(
-        serialize = "NMExclusivePowerQuanted<NMNeurogenesisStorage<FIQ>>: Serialize",
-        deserialize = "NMExclusivePowerQuanted<NMNeurogenesisStorage<FIQ>>: Deserialize<'de>"
+        serialize = "NMExclusivePowerQuantEnum<NMNeurogenesisStorageTag<FIQ>>: Serialize",
+        deserialize = "NMExclusivePowerQuantEnum<NMNeurogenesisStorageTag<FIQ>>: Deserialize<'de>"
     ))]
-    pub enum CTFoundationPowerNMModeledStorage<FIQ: FeagiIndexQuantization> {
-        ExclusivePower(NMExclusivePowerQuanted<NMNeurogenesisStorage<FIQ>>),
+    pub enum CTFoundationPowerNMEnumStorage<FIQ: FeagiIndexQuantization> {
+        ExclusivePower(NMExclusivePowerQuantEnum<NMNeurogenesisStorageTag<FIQ>>),
     }
 
     #[cfg(feature = "alloc")]
-    impl<FIQ: FeagiIndexQuantization> From<CTFoundationPowerNMModeledStorage<FIQ>> for NMModeled<NMNeurogenesisStorage<FIQ>> {
-        fn from(value: CTFoundationPowerNMModeledStorage<FIQ>) -> Self {
+    impl<FIQ: FeagiIndexQuantization> From<CTFoundationPowerNMEnumStorage<FIQ>> for NMEnum<NMNeurogenesisStorageTag<FIQ>> {
+        fn from(value: CTFoundationPowerNMEnumStorage<FIQ>) -> Self {
             match value {
-                CTFoundationPowerNMModeledStorage::ExclusivePower(v) => {NMModeled::ExclusivePower(v)}
+                CTFoundationPowerNMEnumStorage::ExclusivePower(v) => {NMEnum::ExclusivePower(v)}
             }
         }
     }
 
     #[cfg(feature = "alloc")]
-    impl<FIQ: FeagiIndexQuantization> From<CTFoundationPowerNMModeledStorage<FIQ>> for CTFoundationPowerNMModeledStorageOrGenerator<FIQ> {
-        fn from(value: CTFoundationPowerNMModeledStorage<FIQ>) -> Self {
+    impl<FIQ: FeagiIndexQuantization> From<CTFoundationPowerNMEnumStorage<FIQ>> for CTFoundationPowerNMEnumStorageOrGenerator<FIQ> {
+        fn from(value: CTFoundationPowerNMEnumStorage<FIQ>) -> Self {
             match value {
-                CTFoundationPowerNMModeledStorage::ExclusivePower(v) => {
-                    let v: NMExclusivePowerQuanted<NMNeurogenesisStorageOrGenerator<FIQ>> = v.into();
-                    CTFoundationPowerNMModeledStorageOrGenerator::ExclusivePower(v)
+                CTFoundationPowerNMEnumStorage::ExclusivePower(v) => {
+                    let v: NMExclusivePowerQuantEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>> = v.into();
+                    CTFoundationPowerNMEnumStorageOrGenerator::ExclusivePower(v)
                 }
             }
         }
@@ -364,18 +364,18 @@ pub mod power {
     #[cfg(feature = "alloc")]
     #[derive(Debug, Clone, Serialize, Deserialize)]
     #[serde(bound(
-        serialize = "NMExclusivePowerQuanted<NMNeurogenesisStorageOrGenerator<FIQ>>: Serialize",
-        deserialize = "NMExclusivePowerQuanted<NMNeurogenesisStorageOrGenerator<FIQ>>: Deserialize<'de>"
+        serialize = "NMExclusivePowerQuantEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>: Serialize",
+        deserialize = "NMExclusivePowerQuantEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>: Deserialize<'de>"
     ))]
-    pub enum CTFoundationPowerNMModeledStorageOrGenerator<FIQ: FeagiIndexQuantization> {
-        ExclusivePower(NMExclusivePowerQuanted<NMNeurogenesisStorageOrGenerator<FIQ>>),
+    pub enum CTFoundationPowerNMEnumStorageOrGenerator<FIQ: FeagiIndexQuantization> {
+        ExclusivePower(NMExclusivePowerQuantEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>),
     }
 
     #[cfg(feature = "alloc")]
-    impl<FIQ: FeagiIndexQuantization> From<CTFoundationPowerNMModeledStorageOrGenerator<FIQ>> for NMModeled<NMNeurogenesisStorageOrGenerator<FIQ>> {
-        fn from(value: CTFoundationPowerNMModeledStorageOrGenerator<FIQ>) -> Self {
+    impl<FIQ: FeagiIndexQuantization> From<CTFoundationPowerNMEnumStorageOrGenerator<FIQ>> for NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>> {
+        fn from(value: CTFoundationPowerNMEnumStorageOrGenerator<FIQ>) -> Self {
             match value {
-                CTFoundationPowerNMModeledStorageOrGenerator::ExclusivePower(sog) => NMModeled::ExclusivePower(sog),
+                CTFoundationPowerNMEnumStorageOrGenerator::ExclusivePower(sog) => NMEnum::ExclusivePower(sog),
             }
         }
     }
@@ -390,21 +390,21 @@ pub enum CTFoundationSubtypedKind {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound(
-    serialize = "CTFoundationPowerNMModeledGenerator<FIQ>: Serialize",
-    deserialize = "CTFoundationPowerNMModeledGenerator<FIQ>: Deserialize<'de>"
+    serialize = "CTFoundationPowerNMEnumGenerator<FIQ>: Serialize",
+    deserialize = "CTFoundationPowerNMEnumGenerator<FIQ>: Deserialize<'de>"
 ))]
 pub enum CTFoundationSubtypedGenerator<FIQ: FeagiIndexQuantization> {
-    Power(CTFoundationPowerNMModeledGenerator<FIQ>),
+    Power(CTFoundationPowerNMEnumGenerator<FIQ>),
 }
 
 #[cfg(feature = "alloc")]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound(
-    serialize = "CTFoundationPowerNMModeledStorage<FIQ>: Serialize",
-    deserialize = "CTFoundationPowerNMModeledStorage<FIQ>: Deserialize<'de>"
+    serialize = "CTFoundationPowerNMEnumStorage<FIQ>: Serialize",
+    deserialize = "CTFoundationPowerNMEnumStorage<FIQ>: Deserialize<'de>"
 ))]
 pub enum CTFoundationSubtypedStorage<FIQ: FeagiIndexQuantization> {
-    Power(CTFoundationPowerNMModeledStorage<FIQ>),
+    Power(CTFoundationPowerNMEnumStorage<FIQ>),
 }
 
 #[cfg(feature = "alloc")]
@@ -420,11 +420,11 @@ impl<FIQ: FeagiIndexQuantization> CTFoundationSubtypedStorage<FIQ> {
 #[cfg(feature = "alloc")]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound(
-    serialize = "CTFoundationPowerNMModeledStorageOrGenerator<FIQ>: Serialize",
-    deserialize = "CTFoundationPowerNMModeledStorageOrGenerator<FIQ>: Deserialize<'de>"
+    serialize = "CTFoundationPowerNMEnumStorageOrGenerator<FIQ>: Serialize",
+    deserialize = "CTFoundationPowerNMEnumStorageOrGenerator<FIQ>: Deserialize<'de>"
 ))]
 pub enum CTFoundationSubtypedStorageOrGenerator<FIQ: FeagiIndexQuantization> {
-    Power(CTFoundationPowerNMModeledStorageOrGenerator<FIQ>),
+    Power(CTFoundationPowerNMEnumStorageOrGenerator<FIQ>),
 }
 
 #[cfg(feature = "alloc")]

@@ -5,7 +5,7 @@ use connectome_basis::neuron_model::wrapped_indexing::CorticalAreaEngineIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_model::wrapped_indexing::AxonBundleEngineIndex;
 use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
-use connectome_models::neuron_models::models::{NMModeled, NMNeurogenesisStorageOrGenerator};
+use connectome_models::neuron_models::models::{NMEnum, NMNeurogenesisStorageOrGeneratorTag};
 
 /// Implements `ConnectomeReshapeStep`, `ConnectomeReshapeStepResultant`, and the conversions into
 /// `ConnectomeReshapeStepEnum` / `ConnectomeReshapeStepResultantEnum` for a single step.
@@ -111,7 +111,7 @@ create_step_and_result_enums! {
 //region Add Cortical Area
 
 pub struct ConnectomeReshapeStepCorticalAreaAdd<FIQ: FeagiIndexQuantization> {
-    pub cortical_area_neurogenesis: NMModeled<NMNeurogenesisStorageOrGenerator<FIQ>>,
+    pub cortical_area_neurogenesis: NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>,
 }
 
 #[derive(Debug)]
