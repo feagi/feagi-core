@@ -13,7 +13,7 @@ use crate::data::containers::cortical_area::{CorticalAreaContainer};
 use crate::data::containers::ContainerWithContext;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::HashMap;
-use crate::basis::cortical_area::NMNeurogenesisSource;
+use feagi_connectome::connectome_models::neuron_models::models::NMNeurogenesisTagType;
 
 /// Allows access to internal data states of a Genome Implementation
 pub trait Genome<FIQ: FeagiIndexQuantization>: {
@@ -22,7 +22,7 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: {
     /// Specific Genome implementations of a cortical area
     type CorticalAreaContext;
     /// Tag selecting what form of neurogenesis is stored per cortical area (storage, generator, or either)
-    type NeurogenesisTag: NMNeurogenesisSource<FIQ>;
+    type NeurogenesisTag: NMNeurogenesisTagType<FIQ>;
     
     //region Brain Region
 

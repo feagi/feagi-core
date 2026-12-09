@@ -9,6 +9,8 @@ use core::marker::PhantomData;
 use connectome_basis::neuron_model::neurogenesis::from_storage::NeurogenesisByStorage;
 #[cfg(feature = "alloc")]
 use connectome_basis::neuron_model::neurogenesis::NeurogenesisStorageOrGenerator;
+#[cfg(feature = "alloc")]
+use connectome_basis::neuron_model::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
 use connectome_basis::neuron_model::neurogenesis::NeurogenesisMethod;
 use connectome_basis::neuron_model::neuron_layout::{CorticalLayoutContextEnum, NeuronLayout, NeuronLayoutOf};
 use connectome_basis::neuron_model::NeuronModel;
@@ -48,6 +50,15 @@ pub trait NMPayloadTag {
 pub trait NMNeurogenesisTagType<FIQ: FeagiIndexQuantization>: NMPayloadTag {
     /// The cortical level context of the layout of the given neurogenesis, as an enum
     fn get_layout_cortical_context<NM: NeuronModel>(data: &Self::Of<NM>) -> CorticalLayoutContextEnum<FIQ>;
+
+    #[cfg(feature = "alloc")]
+    fn into_storage_or_generator<NM: NeuronModel>(data: Self::Of<NM>) -> NeurogenesisStorageOrGenerator<FIQ, NM>;
+
+    /// `other_data` is only called if a storage is being converted
+    fn copy_as_generator<NM: NeuronModel>(
+        data: &Self::Of<NM>,
+        #[cfg(feature = "alloc")] other_data: impl FnOnce() -> NeurogenesisOtherDataForStorageOf<FIQ, NM>,
+    ) -> NM::NeurogenesisByGenerator<FIQ>;
 }
 
 /// Tag selecting the generator of a neuron model's cortical area
@@ -60,6 +71,18 @@ impl<FIQ: FeagiIndexQuantization> NMPayloadTag for NMNeurogenesisGeneratorTag<FI
 impl<FIQ: FeagiIndexQuantization> NMNeurogenesisTagType<FIQ> for NMNeurogenesisGeneratorTag<FIQ> {
     fn get_layout_cortical_context<NM: NeuronModel>(data: &NM::NeurogenesisByGenerator<FIQ>) -> CorticalLayoutContextEnum<FIQ> {
         layout_cortical_context_of::<FIQ, NM, _>(data)
+    }
+
+    #[cfg(feature = "alloc")]
+    fn into_storage_or_generator<NM: NeuronModel>(data: NM::NeurogenesisByGenerator<FIQ>) -> NeurogenesisStorageOrGenerator<FIQ, NM> {
+        NeurogenesisStorageOrGenerator::Generator(data)
+    }
+
+    fn copy_as_generator<NM: NeuronModel>(
+        data: &NM::NeurogenesisByGenerator<FIQ>,
+        #[cfg(feature = "alloc")] _other_data: impl FnOnce() -> NeurogenesisOtherDataForStorageOf<FIQ, NM>,
+    ) -> NM::NeurogenesisByGenerator<FIQ> {
+        data.clone()
     }
 }
 
@@ -76,6 +99,17 @@ impl<FIQ: FeagiIndexQuantization> NMPayloadTag for NMNeurogenesisStorageTag<FIQ>
 impl<FIQ: FeagiIndexQuantization> NMNeurogenesisTagType<FIQ> for NMNeurogenesisStorageTag<FIQ> {
     fn get_layout_cortical_context<NM: NeuronModel>(data: &NeurogenesisByStorage<FIQ, NM>) -> CorticalLayoutContextEnum<FIQ> {
         layout_cortical_context_of::<FIQ, NM, _>(data)
+    }
+
+    fn into_storage_or_generator<NM: NeuronModel>(data: NeurogenesisByStorage<FIQ, NM>) -> NeurogenesisStorageOrGenerator<FIQ, NM> {
+        NeurogenesisStorageOrGenerator::Storage(data)
+    }
+
+    fn copy_as_generator<NM: NeuronModel>(
+        data: &NeurogenesisByStorage<FIQ, NM>,
+        other_data: impl FnOnce() -> NeurogenesisOtherDataForStorageOf<FIQ, NM>,
+    ) -> NM::NeurogenesisByGenerator<FIQ> {
+        data.to_generator(other_data())
     }
 }
 
@@ -94,6 +128,20 @@ impl<FIQ: FeagiIndexQuantization> NMNeurogenesisTagType<FIQ> for NMNeurogenesisS
         match data {
             NeurogenesisStorageOrGenerator::Storage(storage) => layout_cortical_context_of::<FIQ, NM, _>(storage),
             NeurogenesisStorageOrGenerator::Generator(generator) => layout_cortical_context_of::<FIQ, NM, _>(generator),
+        }
+    }
+
+    fn into_storage_or_generator<NM: NeuronModel>(data: NeurogenesisStorageOrGenerator<FIQ, NM>) -> NeurogenesisStorageOrGenerator<FIQ, NM> {
+        data
+    }
+
+    fn copy_as_generator<NM: NeuronModel>(
+        data: &NeurogenesisStorageOrGenerator<FIQ, NM>,
+        other_data: impl FnOnce() -> NeurogenesisOtherDataForStorageOf<FIQ, NM>,
+    ) -> NM::NeurogenesisByGenerator<FIQ> {
+        match data {
+            NeurogenesisStorageOrGenerator::Storage(storage) => storage.to_generator(other_data()),
+            NeurogenesisStorageOrGenerator::Generator(generator) => generator.clone(),
         }
     }
 }

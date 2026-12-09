@@ -12,14 +12,11 @@ use cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
 #[cfg(feature = "alloc")]
 use feagi_connectome::connectome_basis::neuron_model::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
 #[cfg(feature = "alloc")]
-use feagi_connectome::connectome_basis::neuron_model::neurogenesis::from_storage::NeurogenesisByStorage;
-#[cfg(feature = "alloc")]
 use feagi_connectome::connectome_basis::neuron_model::neurogenesis::NeurogenesisStorageOrGenerator;
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::{NeuronLayoutOf, NeuronLayoutRestrictor, NeuronLayoutTag};
-use feagi_connectome::connectome_basis::neuron_model::NeuronModel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_models::neuron_models::models::kind::NMKind;
-use feagi_connectome::connectome_models::neuron_models::models::{NMEnum, NMNeurogenesisGeneratorTag, NMPayloadTag, NeuronModelExtension};
+use feagi_connectome::connectome_models::neuron_models::models::{NMEnum, NMNeurogenesisGeneratorTag, NMNeurogenesisTagType, NMPayloadTag, NeuronModelExtension};
 #[cfg(feature = "alloc")]
 use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
 use serde::{Deserialize, Serialize};
@@ -84,7 +81,7 @@ pub trait CorticalSubType: Sized + Copy + Into<NMKind> {
 
     /// Copies any neurogenesis source of this subtype (a generator, a storage, or either) as a
     /// generator, converting it first if it is a storage
-    fn copy_as_generator<FIQ: FeagiIndexQuantization, P: NMNeurogenesisSource<FIQ>>(
+    fn copy_as_generator<FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType<FIQ>>(
         data: &Self::SubTypeNMEnum<P>,
     ) -> Self::SubTypeNMEnum<NMNeurogenesisGeneratorTag<FIQ>> {
         Self::map_nm_payload_ref::<P, NMNeurogenesisGeneratorTag<FIQ>, _>(data, NMMapCopyAsGenerator)
@@ -93,7 +90,7 @@ pub trait CorticalSubType: Sized + Copy + Into<NMKind> {
     /// Holds any neurogenesis source of this subtype (a generator, a storage, or either) as a
     /// storage or generator
     #[cfg(feature = "alloc")]
-    fn into_storage_or_generator<FIQ: FeagiIndexQuantization, P: NMNeurogenesisSource<FIQ>>(
+    fn into_storage_or_generator<FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType<FIQ>>(
         data: Self::SubTypeNMEnum<P>,
     ) -> Self::SubTypeNMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>> {
         Self::map_nm_payload::<P, NMNeurogenesisStorageOrGeneratorTag<FIQ>, _>(data, NMMapIntoStorageOrGenerator)
@@ -102,7 +99,7 @@ pub trait CorticalSubType: Sized + Copy + Into<NMKind> {
     /// Creates the spawning request of a cortical area of this subtype, from any neurogenesis
     /// source (a generator, a storage, or either) and the parameters of its cortical identifier
     #[cfg(feature = "alloc")]
-    fn new_spawning_request<FIQ: FeagiIndexQuantization, P: NMNeurogenesisSource<FIQ>>(
+    fn new_spawning_request<FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType<FIQ>>(
         neurogenesis: Self::SubTypeNMEnum<P>,
         cortical_id_inner_parameters: <Self::InnerCorticalIDEncoder as CorticalIdentifierInnerEncoder>::ContainedData,
     ) -> CorticalTypedSpawningRequest<FIQ> {
@@ -463,7 +460,7 @@ impl<P: NMPayloadTag> CorticalTypedEnum<CSTNeurogenesisTag<P>> {
     /// source: a generator, a storage, or either
     pub fn copy_neurogenesis_as_generator<FIQ: FeagiIndexQuantization>(&self) -> CorticalTypedGenerator<FIQ>
     where
-        P: NMNeurogenesisSource<FIQ>,
+        P: NMNeurogenesisTagType<FIQ>,
     {
         self.map_ref(CSTMapCopyAsGenerator)
     }
@@ -481,78 +478,18 @@ impl<P: NMPayloadTag> CSTPayloadTag for CSTNeurogenesisTag<P> {
     type Of<CST: CorticalSubType> = CST::SubTypeNMEnum<P>;
 }
 
-/// Parameters to spawn the neuron model of a given cortical area. Can be in the form
-/// of a generator, storage (all data saved), or either (enum)
-pub trait NMNeurogenesisSource<FIQ: FeagiIndexQuantization>: NMPayloadTag {
-    /// Holds the data as a storage or generator
-    #[cfg(feature = "alloc")]
-    fn into_storage_or_generator<NM: NeuronModel>(data: Self::Of<NM>) -> NeurogenesisStorageOrGenerator<FIQ, NM>;
-
-    /// Copies the data as a generator. `other_data` is what a generator needs beyond what a storage
-    /// holds, only called if a storage is being converted
-    fn copy_as_generator<NM: NeuronModel>(
-        data: &Self::Of<NM>,
-        #[cfg(feature = "alloc")] other_data: impl FnOnce() -> NeurogenesisOtherDataForStorageOf<FIQ, NM>,
-    ) -> NM::NeurogenesisByGenerator<FIQ>;
-}
-
-impl<FIQ: FeagiIndexQuantization> NMNeurogenesisSource<FIQ> for NMNeurogenesisGeneratorTag<FIQ> {
-    #[cfg(feature = "alloc")]
-    fn into_storage_or_generator<NM: NeuronModel>(data: NM::NeurogenesisByGenerator<FIQ>) -> NeurogenesisStorageOrGenerator<FIQ, NM> {
-        NeurogenesisStorageOrGenerator::Generator(data)
-    }
-
-    fn copy_as_generator<NM: NeuronModel>(
-        data: &NM::NeurogenesisByGenerator<FIQ>,
-        #[cfg(feature = "alloc")] _other_data: impl FnOnce() -> NeurogenesisOtherDataForStorageOf<FIQ, NM>,
-    ) -> NM::NeurogenesisByGenerator<FIQ> {
-        data.clone()
-    }
-}
-
-#[cfg(feature = "alloc")]
-impl<FIQ: FeagiIndexQuantization> NMNeurogenesisSource<FIQ> for NMNeurogenesisStorageTag<FIQ> {
-    fn into_storage_or_generator<NM: NeuronModel>(data: NeurogenesisByStorage<FIQ, NM>) -> NeurogenesisStorageOrGenerator<FIQ, NM> {
-        NeurogenesisStorageOrGenerator::Storage(data)
-    }
-
-    fn copy_as_generator<NM: NeuronModel>(
-        data: &NeurogenesisByStorage<FIQ, NM>,
-        other_data: impl FnOnce() -> NeurogenesisOtherDataForStorageOf<FIQ, NM>,
-    ) -> NM::NeurogenesisByGenerator<FIQ> {
-        data.to_generator(other_data())
-    }
-}
-
-#[cfg(feature = "alloc")]
-impl<FIQ: FeagiIndexQuantization> NMNeurogenesisSource<FIQ> for NMNeurogenesisStorageOrGeneratorTag<FIQ> {
-    fn into_storage_or_generator<NM: NeuronModel>(data: NeurogenesisStorageOrGenerator<FIQ, NM>) -> NeurogenesisStorageOrGenerator<FIQ, NM> {
-        data
-    }
-
-    fn copy_as_generator<NM: NeuronModel>(
-        data: &NeurogenesisStorageOrGenerator<FIQ, NM>,
-        other_data: impl FnOnce() -> NeurogenesisOtherDataForStorageOf<FIQ, NM>,
-    ) -> NM::NeurogenesisByGenerator<FIQ> {
-        match data {
-            NeurogenesisStorageOrGenerator::Storage(storage) => storage.to_generator(other_data()),
-            NeurogenesisStorageOrGenerator::Generator(generator) => generator.clone(),
-        }
-    }
-}
-
 /// Copies any neurogenesis source as a generator. Storage is converted using the defaults the
 /// subtype sets for the neuron model
 struct NMMapCopyAsGenerator;
 
-impl<CST: CorticalSubType, FIQ: FeagiIndexQuantization, P: NMNeurogenesisSource<FIQ>> CSTNMMapRef<CST, P, NMNeurogenesisGeneratorTag<FIQ>>
+impl<CST: CorticalSubType, FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType<FIQ>> CSTNMMapRef<CST, P, NMNeurogenesisGeneratorTag<FIQ>>
 for NMMapCopyAsGenerator
 {
     fn map_ref<NM: CorticalSubTypeNM<CST>>(self, data: &P::Of<NM>) -> NM::NeurogenesisByGenerator<FIQ> {
         #[cfg(feature = "alloc")]
-        return <P as NMNeurogenesisSource<FIQ>>::copy_as_generator::<NM>(data, || NM::storage_other_data::<FIQ>());
+        return <P as NMNeurogenesisTagType<FIQ>>::copy_as_generator::<NM>(data, || NM::storage_other_data::<FIQ>());
         #[cfg(not(feature = "alloc"))]
-        return <P as NMNeurogenesisSource<FIQ>>::copy_as_generator::<NM>(data);
+        return <P as NMNeurogenesisTagType<FIQ>>::copy_as_generator::<NM>(data);
     }
 }
 
@@ -561,11 +498,11 @@ for NMMapCopyAsGenerator
 struct NMMapIntoStorageOrGenerator;
 
 #[cfg(feature = "alloc")]
-impl<CST: CorticalSubType, FIQ: FeagiIndexQuantization, P: NMNeurogenesisSource<FIQ>> CSTNMMap<CST, P, NMNeurogenesisStorageOrGeneratorTag<FIQ>>
+impl<CST: CorticalSubType, FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType<FIQ>> CSTNMMap<CST, P, NMNeurogenesisStorageOrGeneratorTag<FIQ>>
 for NMMapIntoStorageOrGenerator
 {
     fn map<NM: CorticalSubTypeNM<CST>>(self, data: P::Of<NM>) -> NeurogenesisStorageOrGenerator<FIQ, NM> {
-        <P as NMNeurogenesisSource<FIQ>>::into_storage_or_generator::<NM>(data)
+        <P as NMNeurogenesisTagType<FIQ>>::into_storage_or_generator::<NM>(data)
     }
 }
 
@@ -584,7 +521,7 @@ impl<P: NMPayloadTag> CSTConsume<CSTNeurogenesisTag<P>> for CSTConsumeIntoNMEnum
 /// source, or from the neurogenesis of a spawning request
 struct CSTMapCopyAsGenerator;
 
-impl<FIQ: FeagiIndexQuantization, P: NMNeurogenesisSource<FIQ>> CSTMapRef<CSTNeurogenesisTag<P>, CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>>
+impl<FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType<FIQ>> CSTMapRef<CSTNeurogenesisTag<P>, CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>>
 for CSTMapCopyAsGenerator
 {
     fn map_ref<CST: CorticalSubType>(self, data: &CST::SubTypeNMEnum<P>) -> CST::SubTypeNMEnum<NMNeurogenesisGeneratorTag<FIQ>> {

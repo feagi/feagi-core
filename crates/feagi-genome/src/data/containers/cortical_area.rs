@@ -1,5 +1,6 @@
 use crate::basis::brain_region::BrainRegionID;
-use crate::basis::cortical_area::{CSTNeurogenesisTag, CorticalTypedEnum, NMNeurogenesisSource};
+use crate::basis::cortical_area::{CSTNeurogenesisTag, CorticalTypedEnum};
+use feagi_connectome::connectome_models::neuron_models::models::NMNeurogenesisTagType;
 use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
@@ -8,7 +9,7 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 pub struct CorticalAreaContainer<FIQ, NeurogenesisTag>
 where
     FIQ: FeagiIndexQuantization,
-    NeurogenesisTag: NMNeurogenesisSource<FIQ>,
+    NeurogenesisTag: NMNeurogenesisTagType<FIQ>,
 {
     pub(crate) metadata: GenomeObjectMetadata,
     pub(crate) positioning: GenomeObjectPositioning,
@@ -20,7 +21,7 @@ where
 impl<FIQ, NeurogenesisTag> CorticalAreaContainer<FIQ, NeurogenesisTag>
 where
     FIQ: FeagiIndexQuantization,
-    NeurogenesisTag: NMNeurogenesisSource<FIQ>,
+    NeurogenesisTag: NMNeurogenesisTagType<FIQ>,
 {
     pub fn new(
         metadata: GenomeObjectMetadata,
@@ -41,7 +42,7 @@ where
 impl<FIQ, NeurogenesisTag> core::fmt::Debug for CorticalAreaContainer<FIQ, NeurogenesisTag>
 where
     FIQ: FeagiIndexQuantization,
-    NeurogenesisTag: NMNeurogenesisSource<FIQ>,
+    NeurogenesisTag: NMNeurogenesisTagType<FIQ>,
     CorticalTypedEnum<CSTNeurogenesisTag<NeurogenesisTag>>: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
