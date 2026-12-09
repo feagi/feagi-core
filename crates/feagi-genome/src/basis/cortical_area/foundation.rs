@@ -500,6 +500,17 @@ impl CorticalIdentifierFoundation {
         })
     }
 
+    /// Given the first byte is already written, write the following bytes
+    pub(crate) fn write_to_cortical_identifier_bytes(&self, bytes: &mut [u8; 8]) {
+        let [_, subtype, inner_bytes @ ..] = bytes;
+        match self {
+            CorticalIdentifierFoundation::Power(inner) => {
+                *subtype = 0;
+                inner.copy_to_bytes(inner_bytes);
+            }
+        }
+    }
+
     /// Rerolls the inner cortical ID RNG portion of the ID, keeping the same data
     pub fn reroll_inner<RNG: CorticalIDInnerRNG>(self, rng: &RNG) -> Self {
         match self {

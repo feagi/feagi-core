@@ -4,6 +4,12 @@ use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiC
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::HashMap;
+use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
+use crate::basis::brain_region::Base64EncodedBrainRegionID;
+use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
+use crate::basis::cortical_area::CorticalTypedGenerator;
+use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D};
+use crate::data::containers::cortical_area::CorticalAreaContainer;
 
 pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<CorticalAreaRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
@@ -22,48 +28,137 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     CorticalAreaRequestCategory::not_implemented_response(&request)
                 }
                 CorticalAreaRequests::ReadIpuTypes(m) => {
+                    // TODO
                     CorticalAreaResponses::ReadIpuTypes(Ok(ReadIpuTypesFeagiRequestMessageResponse {
                         types: HashMap::new(),
                     }))
                 }
                 CorticalAreaRequests::ReadOpuTypes(m) => {
+                    // TODO
                     CorticalAreaResponses::ReadOpuTypes(Ok(ReadOpuTypesFeagiRequestMessageResponse {
                         types: HashMap::new(),
                     }))
                 }
                 CorticalAreaRequests::ReadCorticalAreaIdList(_m) => {
 
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
-                    
-                    //let map = graph.get_cortical_area_map();
-                    //let ids_64 = map.keys().map(|id| id.to_base_64()).collect();
-                    //CorticalAreaResponses::ReadCorticalAreaIdList(Ok(ReadCorticalAreaIdListFeagiRequestMessageResponse {
-                    //    cortical_ids: ids_64,
-                    //}))
+
+                    let mut cortical_ids: Vec<CorticalIdentifierBase64> = Vec::with_capacity(graph.cortical_areas.len());
+                    for area_id in graph.cortical_areas.keys() {
+                        cortical_ids.push(area_id.to_base_64())
+                    }
+
+                    CorticalAreaResponses::ReadCorticalAreaIdList(Ok(ReadCorticalAreaIdListFeagiRequestMessageResponse {
+                        cortical_ids
+                    }))
                 }
                 CorticalAreaRequests::ReadCorticalAreaNameList(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
+
+                    let mut cortical_area_name_list: Vec<String> = Vec::with_capacity(graph.cortical_areas.len());
+                    for area in graph.cortical_areas.values() {
+                        cortical_area_name_list.push(area.base_data.metadata.name.clone());
+                    }
+                    CorticalAreaResponses::ReadCorticalAreaNameList(Ok(ReadCorticalAreaNameListFeagiRequestMessageResponse {
+                        cortical_area_name_list,
+                    }))
                 }
                 CorticalAreaRequests::ReadCorticalIdNameMapping(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
+
+                    let mut mapping: HashMap<CorticalIdentifierBase64, String> = HashMap::new();
+                    for (cortical_id, area) in &graph.cortical_areas {
+                        mapping.insert(cortical_id.to_base_64(), area.base_data.metadata.name.clone());
+                    }
+
+                    CorticalAreaResponses::ReadCorticalIdNameMapping(Ok(ReadCorticalIdNameMappingFeagiRequestMessageResponse {
+                        mapping,
+                    }))
                 }
                 CorticalAreaRequests::ReadCorticalTypes(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
+
+                    // From my understanding, this is constant?
+                    CorticalAreaResponses::ReadCorticalTypes(Ok(ReadCorticalTypesFeagiRequestMessageResponse {
+                        cortical_types: vec![
+                            "sensory".to_string(),
+                            "motor".to_string(),
+                            "memory".to_string(),
+                            "custom".to_string()
+                        ],
+                    }))
                 }
                 CorticalAreaRequests::ReadCorticalMapDetailed(m) => {
+
+
+
+
+
+                    // TODO FILL ME IN
+
                     CorticalAreaResponses::ReadCorticalMapDetailed(Ok(ReadCorticalMapDetailedFeagiRequestMessageResponse {
                         mappings: HashMap::new(),
                     }))
                 }
                 CorticalAreaRequests::ReadCorticalLocations2d(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
+
+                    let mut locations: HashMap<CorticalIdentifierBase64, (i32, i32)> = HashMap::new();
+                    for (id, area) in &graph.cortical_areas {
+                        locations.insert(id.to_base_64(), from_coord_2d_to_bv_coord(&area.base_data.positioning.position_2d));
+                    };
+
+                    CorticalAreaResponses::ReadCorticalLocations2d(Ok(ReadCorticalLocations2dFeagiRequestMessageResponse {
+                        locations,
+                    }))
                 }
                 CorticalAreaRequests::ReadCorticalAreaGeometry(m) => {
+
+                    let mut areas: HashMap<CorticalIdentifierBase64, CorticalAreaGeometry> = HashMap::with_capacity(graph.cortical_areas.len());
+                    for (id, area) in &graph.cortical_areas {
+                        let (x, y, z) = from_coord_3d_to_bv_coord(&area.base_data.positioning.position_3d);
+                        let (x_2d, y_2d) = from_coord_2d_to_bv_coord(&area.base_data.positioning.position_2d);
+                        let (cortical_group, cortical_type) = cortical_group_and_type(id);
+                        let cortical_dimensions: [u32; 3] = [0, 0, 0];
+                        let geometry = CorticalAreaGeometry {
+                            classifier_role: None,
+                            scan_twin: false,
+                            sensory_hold_last_frame: None,
+                            temporal_depth: None,
+                            visualization_voxel_granularity: [1, 1, 1],
+                            cortical_id: id.to_base_64(),
+                            cortical_name: area.base_data.metadata.name.clone(),
+                            cortical_group: cortical_group.to_string(),
+                            cortical_type: cortical_type.to_string(),
+                            cortical_sub_group: String::new(),
+                            coordinates_3d: [x, y, z],
+                            coordinates_2d: [x_2d, y_2d],
+                            cortical_dimensions,
+                            cortical_neuron_per_vox_count: 0,
+                            visualization: true,
+                            visible: true,
+                            dimensions: CorticalXyzU32 {
+                                x: cortical_dimensions[0],
+                                y: cortical_dimensions[1],
+                                z: cortical_dimensions[2],
+                            },
+                            position: CorticalXyzI32 { x, y, z },
+                            neuron_post_synaptic_potential: 0.0,
+                            neuron_fire_threshold: 0.0,
+                            neuron_firing_threshold_limit: 0.0,
+                            plasticity_constant: 0.0,
+                            degeneration: 0.0,
+                            leak_coefficient: 0.0,
+                            refractory_period: 0,
+                            snooze_period: 0,
+                            parent_region_id: Base64EncodedBrainRegionID::from(&area.base_data.parent_region),
+                        };
+                        areas.insert(id.to_base_64(), geometry);
+                    }
+
                     CorticalAreaResponses::ReadCorticalAreaGeometry(Ok(ReadCorticalAreaGeometryFeagiRequestMessageResponse {
-                        areas: HashMap::new(),
+                        areas,
                     }))
                 }
                 CorticalAreaRequests::ReadCorticalVisibility(m) => {
+
+                    // TODO FILL ME IN
+
                     CorticalAreaRequestCategory::not_implemented_response(&request)
                 }
                 CorticalAreaRequests::ReadVoxelNeurons(m) => {
@@ -128,5 +223,47 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
     ).await.is_ok()
 }
 
+fn cortical_group_and_type(cortical_id: &CorticalIdentifier) -> (&'static str, &'static str) {
+    match cortical_id {
+        CorticalIdentifier::Foundation(_) => ("CORE", "core"),
+        CorticalIdentifier::Processing(_) => ("CUSTOM", "custom"),
+    }
+}
 
+/// Returns dimensions if a cortical area has them, if an area is dimensionless, it returns 1,1,1,1
+fn get_equivalent_cortical_dimensions_and_density<FIQ: FeagiIndexQuantization>(
+    container: &CorticalAreaContainer<FIQ, CorticalTypedGenerator<FIQ>>
+) -> ([u32; 3], u32) {
+    
+    match container.neurogenesis {
+        CorticalTypedGenerator::Foundation(n) => {
+            
+        }
+        CorticalTypedGenerator::Processing(n) => {
+            
+        }
+    }
+    
+    
+    
+}
+
+fn from_coord_2d_to_bv_coord(coord: &GenomeObjectCoordinate2D) -> (i32, i32) {
+    // Making the assumption no one will save a cortical area on Neptune...
+    let slice = coord.as_slice();
+    (
+        slice[0] as i32,
+        slice[1] as i32
+    )
+}
+
+fn from_coord_3d_to_bv_coord(coord: &GenomeObjectCoordinate3D) -> (i32, i32, i32) {
+    // Making the assumption no one will save a cortical area on Neptune...
+    let slice = coord.as_slice();
+    (
+        slice[0] as i32,
+        slice[1] as i32,
+        slice[2] as i32,
+    )
+}
 

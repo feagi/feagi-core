@@ -16,6 +16,8 @@ use feagi_connectome::connectome_models::neuron_models::models::{NMModeled, NMNe
 use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisStorage, NMNeurogenesisStorageOrGenerator};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
+// TODO for IDs, we should probably use a seperate enum of const for setting byte indexing
 
 /// A cortical type is a higher level description of a cortical area. It has a set layout, but
 /// could be a variety of neuron layouts (of that given layout). This is first extended by another

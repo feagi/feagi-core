@@ -5,11 +5,12 @@
 
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
+use crate::basis::brain_region::Base64EncodedBrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 
 /// An x/y/z triple keyed by axis name (signed, used for positions)
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct CorticalXyzI32 {
+pub(crate) struct CorticalXyzI32 {
     pub x: i32,
     pub y: i32,
     pub z: i32,
@@ -17,7 +18,7 @@ pub struct CorticalXyzI32 {
 
 /// An x/y/z triple keyed by axis name (unsigned, used for dimensions)
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct CorticalXyzU32 {
+pub(crate) struct CorticalXyzU32 {
     pub x: u32,
     pub y: u32,
     pub z: u32,
@@ -25,7 +26,7 @@ pub struct CorticalXyzU32 {
 
 /// Allowed IO coding options for an IPU/OPU cortical unit
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct CorticalIOCodingOptions {
+pub(crate) struct CorticalIOCodingOptions {
     pub signage_options: Vec<String>,
     pub behavior_options: Vec<String>,
     pub coding_type_options: Vec<String>,
@@ -33,7 +34,7 @@ pub struct CorticalIOCodingOptions {
 
 /// Full properties of one cortical area, as serialized by the old service layer
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct CorticalAreaInfo {
+pub(crate) struct CorticalAreaInfo {
     /// Base64 cortical area ID
     pub cortical_id: CorticalIdentifierBase64,
     /// Human-readable ASCII form of the ID (e.g. "___power")
@@ -109,8 +110,14 @@ pub struct CorticalAreaInfo {
 
 /// Geometry and neural parameters of one cortical area, in the shape the Brain Visualizer expects
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct CorticalAreaGeometry {
-    pub cortical_id: CorticalIdentifierBase64,
+pub(crate) struct CorticalAreaGeometry {
+    pub classifier_role: Option<()>, // TODO
+    pub scan_twin: bool, // TODO
+    pub sensory_hold_last_frame: Option<()>, // TODO
+    pub temporal_depth: Option<()>, // TODO
+    pub visualization_voxel_granularity: [u32; 3], // TODO, set to [1,1,1] for now
+
+    pub cortical_id: CorticalIdentifierBase64, // yes this is redundant
     pub cortical_name: String,
     pub cortical_group: String,
     pub cortical_type: String,
@@ -134,20 +141,20 @@ pub struct CorticalAreaGeometry {
     pub leak_coefficient: f64,
     pub refractory_period: u32,
     pub snooze_period: u32,
-    pub parent_region_id: Option<String>,
-    pub visualization_voxel_granularity: Option<[u32; 3]>,
+    pub parent_region_id: Base64EncodedBrainRegionID,
 }
 
 /// Default placement and size of one sub-unit of an IPU/OPU cortical unit
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct CorticalUnitTopology {
+pub(crate) struct CorticalUnitTopology {
     pub relative_position: [i32; 3],
     pub dimensions: [u32; 3],
 }
 
+// TODO
 /// Metadata describing one IPU or OPU cortical type
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct CorticalTypeMetadata {
+pub(crate) struct CorticalTypeMetadata {
     /// Friendly name of the cortical unit
     pub description: String,
     /// Supported encodings, e.g. "absolute", "incremental"
@@ -164,9 +171,24 @@ pub struct CorticalTypeMetadata {
     pub unit_default_topology: HashMap<u32, CorticalUnitTopology>,
 }
 
+/// Element of the cortical map details, effectively the BV interpretation of a single cortical mapping entry
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CorticalMapDetailedElement {
+    pub ltd_multiplier: f32,
+    pub ltp_multiplier: f32,
+    pub morphology_id: (), // String type
+    pub morphology_scalar: (), // vec of 3 ints, should be 1,1,1 most of the time, is set to be scrapped
+    pub plasticity_constant: f32, // multiplier
+    pub plasticity_flag: bool, // is plasticity on
+    pub plasticity_window: u32,
+    pub postSynapticCurrent_multiplier: f32,
+    pub synaptic_delay_bursts: u32
+}
+
+
 /// Genome memory parameters of a memory cortical area
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct MemoryCorticalAreaParameters {
+pub(crate) struct MemoryCorticalAreaParameters {
     pub temporal_depth: u32,
     pub longterm_mem_threshold: u32,
     pub lifespan_growth_rate: f32,
@@ -176,7 +198,7 @@ pub struct MemoryCorticalAreaParameters {
 
 /// Runtime state reset outcome for one cortical area
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct CorticalAreaResetItem {
+pub(crate) struct CorticalAreaResetItem {
     pub cortical_idx: u32,
     pub neurons_reset: u64,
 }
@@ -186,7 +208,7 @@ define_request_message_category! {
     base_path: "v1/cortical_area",
     category_description: "Cortical area management: listing, properties, creation, cloning, updates, runtime resets and deletion, plus IPU/OPU type metadata and voxel/memory introspection",
     read: {
-        "Ipu": {
+        "Ipu": { // Skip
             path: "ipu",
             description: "List the IDs of all IPU (sensory) cortical areas",
             alloc_only: true,
@@ -195,7 +217,7 @@ define_request_message_category! {
                 cortical_ids: Vec<CorticalIdentifierBase64>, "IDs of all IPU cortical areas",
             },
         },
-        "Opu": {
+        "Opu": { // Skip
             path: "opu",
             description: "List the IDs of all OPU (motor) cortical areas",
             alloc_only: true,
@@ -204,7 +226,7 @@ define_request_message_category! {
                 cortical_ids: Vec<CorticalIdentifierBase64>, "IDs of all OPU cortical areas",
             },
         },
-        "IpuTypes": {
+        "IpuTypes": { // Skip
             path: "ipu/types",
             description: "Get metadata (encodings, formats, units, topology) for every available IPU type",
             alloc_only: true,
@@ -213,7 +235,7 @@ define_request_message_category! {
                 types: HashMap<String, CorticalTypeMetadata>, "Metadata keyed by IPU type key (e.g. 'isvi')",
             },
         },
-        "OpuTypes": {
+        "OpuTypes": { // Skip
             path: "opu/types",
             description: "Get metadata (encodings, formats, units, topology) for every available OPU type",
             alloc_only: true,
@@ -246,7 +268,7 @@ define_request_message_category! {
                 mapping: HashMap<CorticalIdentifierBase64, String>, "Cortical area ID to name",
             },
         },
-        "CorticalTypes": {
+        "CorticalTypes": { // Skip
             path: "cortical_types",
             description: "Get the available cortical area types (sensory, motor, memory, custom)",
             alloc_only: true,
@@ -259,7 +281,7 @@ define_request_message_category! {
             description: "Get detailed source-to-destination connectivity mappings with mapping rules, for every area that has outgoing mappings",
             alloc_only: true,
             response: {
-                mappings: HashMap<CorticalIdentifierBase64, serde_json::Value>, "Source area ID to its cortical_mapping_dst object (destination ID to list of mapping rules)",
+                mappings: HashMap<CorticalIdentifierBase64, HashMap<CorticalIdentifierBase64, CorticalMapDetailedElement>>, "Source area ID to its cortical_mapping_dst object (destination ID to list of mapping rules)",
             },
         },
         "CorticalLocations2d": {
@@ -286,7 +308,7 @@ define_request_message_category! {
                 visibility: HashMap<CorticalIdentifierBase64, bool>, "Cortical area ID to visibility flag",
             },
         },
-        "VoxelNeurons": { // cannot be implemented
+        "VoxelNeurons": { // cannot be implemented, skip
             path: "voxel_neurons",
             description: "List every neuron at a voxel of a cortical area, with live properties and paginated synapse details (at most 50 outgoing and 50 incoming per page)",
             alloc_only: true,
@@ -314,7 +336,7 @@ define_request_message_category! {
                 IntrospectionUnavailable: "The engine cannot inspect neurons per voxel",
             },
         },
-        "Memory": { // cannot be implemented as is
+        "Memory": { // cannot be implemented as is  // Skip
             path: "memory",
             description: "Get runtime stats, genome memory parameters, upstream wiring, synapse counts and paginated memory neuron IDs of a memory cortical area",
             alloc_only: true,

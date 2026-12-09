@@ -70,24 +70,7 @@ impl CorticalIdentifier {
         }
     }
 
-}
-// TODO can we minimize this? hide it maybe? Its effectively an inbetween step
-// TODO Actually keep it for now, some older impls (BV, NRS) make use of this.
-//region Bytes
-#[derive(Debug, Clone, Copy, Hash, Eq, PartialEq, Serialize, Deserialize)]
-pub struct CorticalIdentifierBytes(pub(crate) [u8; 8]);
-
-impl CorticalIdentifierBytes {
     pub fn try_from_bytes(bytes: [u8; 8]) -> Result<Self, CorticalIdentifierParseError> {
-        let decoded = Self::try_deserialize_from_bytes(bytes)?;
-        Ok(Self::serialize_into_bytes(decoded)) // 0 cost return
-    }
-
-    pub fn to_bytes(self) -> [u8; 8] {
-        self.0
-    }
-
-    fn try_deserialize_from_bytes(bytes: [u8; 8]) -> Result<CorticalIdentifier, CorticalIdentifierParseError> {
         match bytes[0] {
             0 => Ok(CorticalIdentifier::Foundation(
                 CorticalIdentifierFoundation::try_from_cortical_identifier_bytes(bytes)?,
@@ -99,14 +82,26 @@ impl CorticalIdentifierBytes {
         }
     }
 
-    fn serialize_into_bytes(identifier: CorticalIdentifier) -> CorticalIdentifierBytes {
-        const _: () = assert!(core::mem::size_of::<CorticalIdentifier>() == 8); // compile time check
-        let arr: [u8; 8] = unsafe { core::mem::transmute(identifier) };
-        CorticalIdentifierBytes(arr)
+    pub fn to_bytes(self) -> [u8; 8] {
+        let mut bytes = [0u8; 8];
+        match self {
+            CorticalIdentifier::Foundation(foundation) => {
+                bytes[0] = 0;
+                foundation.write_to_cortical_identifier_bytes(&mut bytes);
+            }
+            CorticalIdentifier::Processing(processing) => {
+                bytes[0] = 1;
+                processing.write_to_cortical_identifier_bytes(&mut bytes);
+            }
+        }
+        bytes
     }
-}
 
-//endregion
+    pub fn to_base_64(self) -> CorticalIdentifierBase64 {
+        self.into()
+    }
+
+}
 
 //region Base 64
 
@@ -134,11 +129,15 @@ impl CorticalIdentifierBase64 {
     pub fn try_from_str(text: &str) -> Result<Self, CorticalIdentifierBase64Error> {
         Ok(Self::from(decode_identifier(text.as_bytes())?))
     }
+
+    pub fn to_cortical_identifier(self) -> CorticalIdentifier {
+        self.into()
+    }
 }
 
 /// Decodes the text into the bytes of an identifier, which must be exactly the length of one, and
 /// then validates them
-fn decode_identifier(text: &[u8]) -> Result<CorticalIdentifierBytes, CorticalIdentifierBase64Error> {
+fn decode_identifier(text: &[u8]) -> Result<CorticalIdentifier, CorticalIdentifierBase64Error> {
     if text.len() != TEXT_BYTE_COUNT {
         return Err(FeagiIDBase64Error::WrongLength {
             actual: text.len(),
@@ -153,11 +152,11 @@ fn decode_identifier(text: &[u8]) -> Result<CorticalIdentifierBytes, CorticalIde
     if decoded_length != bytes.len() {
         return Err(FeagiIDBase64Error::InvalidEncoding);
     }
-    Ok(CorticalIdentifierBytes::try_from_bytes(bytes)?)
+    Ok(CorticalIdentifier::try_from_bytes(bytes)?)
 }
 
-impl From<CorticalIdentifierBytes> for CorticalIdentifierBase64 {
-    fn from(identifier: CorticalIdentifierBytes) -> Self {
+impl From<CorticalIdentifier> for CorticalIdentifierBase64 {
+    fn from(identifier: CorticalIdentifier) -> Self {
         let mut text = [0u8; TEXT_BYTE_COUNT];
         match BASE64_URL_SAFE.encode_slice(identifier.to_bytes(), &mut text) {
             Ok(_) => Self(text),
@@ -166,11 +165,12 @@ impl From<CorticalIdentifierBytes> for CorticalIdentifierBase64 {
     }
 }
 
-impl TryFrom<CorticalIdentifierBase64> for CorticalIdentifierBytes {
-    type Error = CorticalIdentifierBase64Error;
-
-    fn try_from(base64: CorticalIdentifierBase64) -> Result<Self, Self::Error> {
-        decode_identifier(&base64.0)
+impl From<CorticalIdentifierBase64> for CorticalIdentifier {
+    fn from(base64: CorticalIdentifierBase64) -> Self {
+        match decode_identifier(&base64.0) {
+            Ok(identifier) => identifier,
+            Err(_) => unreachable!("This struct always confirms validity before instantiation"),
+        }
     }
 }
 
