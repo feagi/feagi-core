@@ -1,5 +1,5 @@
 use crate::basis::brain_region::BrainRegionID;
-use crate::basis::cortical_area::NeuroGenesisContext;
+use crate::basis::cortical_area::NeuroGenesisType;
 use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
@@ -10,7 +10,7 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 pub struct CorticalAreaContainer<FIQ, NeuronGenesisContext>
 where
     FIQ: FeagiIndexQuantization,
-    NeuronGenesisContext: NeuroGenesisContext<FIQ>,
+    NeuronGenesisContext: NeuroGenesisType<FIQ>,
 {
     pub(crate) metadata: GenomeObjectMetadata,
     pub(crate) positioning: GenomeObjectPositioning,
@@ -22,7 +22,7 @@ where
 impl<FIQ, NeuronGenesisContext> CorticalAreaContainer<FIQ, NeuronGenesisContext>
 where
     FIQ: FeagiIndexQuantization,
-    NeuronGenesisContext: NeuroGenesisContext<FIQ>,
+    NeuronGenesisContext: NeuroGenesisType<FIQ>,
 {
     pub fn new(
         metadata: GenomeObjectMetadata,

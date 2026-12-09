@@ -5,7 +5,7 @@ pub mod storage;
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::connectivity_rule::InnateConnectivityRuleType;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_area::NeuroGenesisContext;
+use crate::basis::cortical_area::NeuroGenesisType;
 use crate::data::containers::brain_region::{
     BrainRegionContainer, BrainRegionHierarchyContextInner,
     BrainRegionHierarchyContextRoot,
@@ -22,7 +22,7 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: {
     /// Specific Genome implementations of a cortical area
     type CorticalAreaContext;
     /// What type of neurogenesis is stored per cortical area (storage, Generator, or Either)
-    type NeuroGenesisContext: NeuroGenesisContext<FIQ>;
+    type NeuroGenesisContext: NeuroGenesisType<FIQ>;
     
     //region Brain Region
 

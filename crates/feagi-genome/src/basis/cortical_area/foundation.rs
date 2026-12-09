@@ -10,6 +10,7 @@ use crate::basis::cortical_area::{CorticalType, CorticalTypedGenerator, Cortical
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutTagVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::{Deserialize, Serialize};
+use feagi_connectome::connectome_models::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuanted;
 use feagi_connectome::connectome_models::neuron_models::models::NMNeurogenesisStorageOrGenerator;
 use crate::basis::cortical_area::spawning::{CorticalTypeSpawningRequest};
 // TODO this is very noisy in this file, yes, but these will be migrated to macros eventually
@@ -382,6 +383,14 @@ pub enum CTFoundationSubtypedGenerator<FIQ: FeagiIndexQuantization> {
 ))]
 pub enum CTFoundationSubtypedStorage<FIQ: FeagiIndexQuantization> {
     Power(CTFoundationPowerNMModeledStorage<FIQ>),
+}
+
+impl<FIQ: FeagiIndexQuantization> CTFoundationSubtypedStorage<FIQ> {
+    pub fn clone_as_generator(&self) -> CTFoundationSubtypedGenerator<FIQ>  {
+        match &self {
+            CTFoundationSubtypedStorage::Power(_) => {}
+        }
+    }
 }
 
 #[cfg(feature = "alloc")]

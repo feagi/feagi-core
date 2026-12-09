@@ -234,11 +234,24 @@ use crate::basis::cortical_area::processing::{
     CTProcessingSubtypedStorage, CTProcessingSubtypedStorageOrGenerator,
 };
 
+
+pub trait NeuroGenesisType<FIQ: FeagiIndexQuantization> {
+    fn clone_as_generator(&self) -> CorticalTypedGenerator<FIQ>;
+
+    // TODO Get / Set Properties
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound = "")]
 pub enum CorticalTypedGenerator<FIQ: FeagiIndexQuantization> {
     Foundation(CTFoundationSubtypedGenerator<FIQ>),
     Processing(CTProcessingSubtypedGenerator<FIQ>),
+}
+
+impl<FIQ: FeagiIndexQuantization> NeuroGenesisType<FIQ> for CorticalTypedGenerator<FIQ> {
+    fn clone_as_generator(&self) -> CorticalTypedGenerator<FIQ> {
+        self.clone()
+    }
 }
 
 impl<FIQ: FeagiIndexQuantization> From<CTFoundationSubtypedGenerator<FIQ>> for CorticalTypedGenerator<FIQ> {
@@ -257,6 +270,15 @@ pub enum CorticalTypedStorage<FIQ: FeagiIndexQuantization> {
     Processing(CTProcessingSubtypedStorage<FIQ>),
 }
 
+impl<FIQ: FeagiIndexQuantization> NeuroGenesisType<FIQ> for CorticalTypedStorage<FIQ> {
+    fn clone_as_generator(&self) -> CorticalTypedGenerator<FIQ> {
+        match &self {
+            CorticalTypedStorage::Foundation(v) => {}
+            CorticalTypedStorage::Processing(v) => {}
+        }
+    }
+}
+
 impl<FIQ: FeagiIndexQuantization> From<CTFoundationSubtypedStorage<FIQ>> for CorticalTypedStorage<FIQ> {
     fn from(value: CTFoundationSubtypedStorage<FIQ>) -> Self { CorticalTypedStorage::Foundation(value) }
 }
@@ -264,6 +286,8 @@ impl<FIQ: FeagiIndexQuantization> From<CTFoundationSubtypedStorage<FIQ>> for Cor
 impl<FIQ: FeagiIndexQuantization> From<CTProcessingSubtypedStorage<FIQ>> for CorticalTypedStorage<FIQ> {
     fn from(value: CTProcessingSubtypedStorage<FIQ>) -> Self { CorticalTypedStorage::Processing(value) }
 }
+
+
 
 #[cfg(feature = "alloc")]
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -273,12 +297,12 @@ pub enum CorticalTypedStorageOrGenerator<FIQ: FeagiIndexQuantization> {
     Processing(CTProcessingSubtypedStorageOrGenerator<FIQ>),
 }
 
+impl<FIQ: FeagiIndexQuantization> NeuroGenesisType<FIQ> for CorticalTypedStorageOrGenerator<FIQ> {}
 
 #[cfg(feature = "alloc")]
 impl<FIQ: FeagiIndexQuantization> From<CTFoundationSubtypedStorageOrGenerator<FIQ>> for CorticalTypedStorageOrGenerator<FIQ> {
     fn from(value: CTFoundationSubtypedStorageOrGenerator<FIQ>) -> Self { CorticalTypedStorageOrGenerator::Foundation(value) }
 }
-
 
 #[cfg(feature = "alloc")]
 impl<FIQ: FeagiIndexQuantization> From<CTProcessingSubtypedStorageOrGenerator<FIQ>> for CorticalTypedStorageOrGenerator<FIQ> {
@@ -301,13 +325,10 @@ impl<FIQ: FeagiIndexQuantization> From<CorticalTypedStorageOrGenerator<FIQ>> for
 
 //endregion
 
-/// If we only allow storage, Generator, or Either
-pub trait NeuroGenesisContext<FIQ: FeagiIndexQuantization> {
-    // TODO Get / Set Properties
-}
 
-impl<FIQ: FeagiIndexQuantization> NeuroGenesisContext<FIQ> for CorticalTypedGenerator<FIQ> {}
 
-impl<FIQ: FeagiIndexQuantization> NeuroGenesisContext<FIQ> for CorticalTypedStorage<FIQ> {}
 
-impl<FIQ: FeagiIndexQuantization> NeuroGenesisContext<FIQ> for CorticalTypedStorageOrGenerator<FIQ> {}
+
+
+
+
