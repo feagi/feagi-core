@@ -1,10 +1,11 @@
 use serde::{Deserialize, Serialize};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::brain_region::BrainRegionID;
-use crate::data::containers::GenomeObjectMetadata;
+use crate::data::containers::{ContainerWithContext, GenomeObjectMetadata};
+use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner};
 use crate::data::genomes::designer::GenomeDesigner;
 use crate::data::genomes::Genome;
-use crate::data::requests::{GenomeInterfaceRequest, GenomeInterfaceRequestError, GenomeInterfaceRequestImpact};
+use crate::data::requests::{GenomeInterfaceRequest, GenomeInterfaceRequestError, GenomeInterfaceRequestImpact, GenomeInterfaceResponse};
 
 /// A request that returns a general overview of the genome // TODO this will be used to init the client cache genome
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -25,13 +26,18 @@ impl<FIQ: FeagiIndexQuantization> GenomeInterfaceRequest<FIQ> for GenomeInterfac
 }
 
 
-
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound = "")]
 pub struct GenomeInterfaceResponseReadGenomeSummary<FIQ: FeagiIndexQuantization> {
     root_region_id: BrainRegionID,
     root_region_metadata: GenomeObjectMetadata,
-    
+    inner_brain_regions: Vec<()>,
+    cortical_areas: Vec<()>
 }
 
+impl<FIQ: FeagiIndexQuantization> GenomeInterfaceResponse<FIQ> for GenomeInterfaceResponseReadGenomeSummary<FIQ> {
+
+}
 
 
 

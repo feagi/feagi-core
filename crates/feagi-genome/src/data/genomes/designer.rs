@@ -48,15 +48,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
         for (cortical_id, no_context) in storage.cortical_areas{
             // TODO vectorize
-            
+
             let CorticalAreaContainer {
                 metadata, positioning, parent_region, neurogenesis, _p
             } = no_context.base_data;
-            
+
             let generator = neurogenesis.copy_neurogenesis_as_generator();
-            
+
             // TODO use neurogenesis on connectome
-            
+
             // TODO proper index retrieval
             let context = CorticalAreaDesignerContext {
                 incoming_mappings: Default::default(),
@@ -65,14 +65,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 visualization_array_read_start_index: CorticalAreaVisualizationContext::<FIQ>::DimensionalVoxelIndex(NeuronVisualizationVoxelByteIndex::QUANT_ZERO),
                 engine_index: BurstEngineIndex(0),
             };
-            
+
             designer.insert_cortical_area(
                 cortical_id,
                 ContainerWithContext {
                     base_data: CorticalAreaContainer::new(metadata, positioning, parent_region, generator),
                     context_data: context
                 }
-            )
+            ).await
 
         }
         designer
