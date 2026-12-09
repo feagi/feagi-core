@@ -5,7 +5,6 @@
 pub mod augment_brain_region;
 pub mod augment_cortical_areas;
 pub mod augment_connectivity_rule;
-pub mod read_genome_summary;
 
 use std::fmt::Debug;
 use serde::de::DeserializeOwned;

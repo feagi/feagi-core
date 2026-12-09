@@ -66,6 +66,11 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: {
         }
     }
     
+    /// Returns the number of brain regions, which is the number of inner regions plus the 1 root region
+    fn total_brain_region_count(&self) -> usize { // Not quantized
+        1 + self.get_inner_brain_regions().len()
+    }
+    
     //endregion
 
     //endregion
@@ -151,100 +156,3 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: {
     //endregion
 }
 
-/*
-/// Allows direct modification to genome structures that are accompanied by connectome level
-/// changes. Since this often needs per implementation handling (including verification) this
-/// must not be public. From outside the crate, these types of changes should only be done by
-/// something that does verification first
-pub(crate) trait GenomeInternal<FIQ: FeagiIndexQuantization> {
-
-    /*
-    /// Specific Genome implementations of a brain region
-    type BrainRegionContext: BrainRegionGenomeContext;
-    /// Specific Genome implementations of a cortical area
-    type CorticalAreaContext: GenomeCorticalAreaContext;
-    /// What type of neurogenesis is stored per cortical area (storage, Generator, or Either)
-    type NeuroGenesisContext: NeuroGenesisContext<FIQ>;
-     */
-    //region Brain Region
-
-    fn get_root_brain_region_mut(&mut self) -> &mut (BrainRegionContainer<BrainRegionHierarchyContextRoot>, Self::BrainRegionContext);
-
-    fn get_inner_brain_regions_mut(
-        &mut self,
-    ) -> &mut HashMap<BrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext)>;
-
-    /// Returns the brain region ref for a root or inner region by id
-    fn get_brain_region_any_mut(&mut self, region_id: &BrainRegionID) -> Option<(BrainRegionContainerRefMut<'_>, &mut Self::BrainRegionContext)> {
-        if self.get_root_brain_region_mut().0.get_root_id() == region_id {
-            let (root, root_context) = self.get_root_brain_region_mut();
-            return Some((BrainRegionContainerRefMut::Root(root), root_context));
-        }
-        let id = region_id.clone(); // TODO BAD! we should do some pointer stuff instead
-        let id: BrainRegionID = id.into();
-        self.get_inner_brain_regions_mut()
-            .get_mut(&id)
-            .map(|(inner, inner_context)| (BrainRegionContainerRefMut::Inner(inner), inner_context))
-    }
-
-    /// Assuming valid parameters, adds a brain region to the genome
-    fn add_new_inner_brain_region_to_genome_unchecked(
-        &mut self,
-        new_id: BrainRegionID,
-        ancestor_id: BrainRegionAncestryID,
-        parent_region: BrainRegionID,
-        metadata: GenomeObjectMetadata,
-        positioning: GenomeObjectPositioning,
-    ) {
-        let (_, parent_context) = self.get_brain_region_any_mut(&parent_region).unwrap();
-        parent_context.add_region_as_child(new_id.clone()).unwrap();
-
-        let container = BrainRegionContainer::new_inner(ancestor_id, metadata, positioning, parent_region);
-
-        self.get_inner_brain_regions_mut().insert(new_id.clone(), (container, Default::default()));
-    }
-
-    //endregion
-
-    //region Cortical Area
-
-    fn get_cortical_areas_mut(
-        &mut self,
-    ) -> &mut HashMap<CorticalIdentifier, (CorticalAreaContainer<FIQ, Self::NeuroGenesisContext>, Self::CorticalAreaContext)>;
-
-    /// assuming valid parameters, adds a cortical area to the genome (does NOT do anything to connectome!)
-    fn add_new_cortical_area_to_genome_unchecked(
-        &mut self,
-        metadata: GenomeObjectMetadata,
-        positioning: GenomeObjectPositioning,
-        parent_id: BrainRegionID,
-        cortical_id: CorticalIdentifier,
-        neurogenesis: Self::NeuroGenesisContext,
-        genome_context: Self::CorticalAreaContext,
-    ) {
-        let (_, parent_context) = self.get_brain_region_any_mut(&parent_id).unwrap();
-
-        parent_context.add_area_as_child(cortical_id.clone()).unwrap();
-
-        let container = CorticalAreaContainer::new(metadata, positioning, parent_id, neurogenesis);
-
-        let previous = self.get_cortical_areas_mut().insert(cortical_id, (container, genome_context));
-        debug_assert!(previous.is_none());
-    }
-
-    //endregion
-
-    //region Connectivity Rules
-
-    fn get_user_defined_connectivity_rules(&self) -> &HashMap<UserDefinedConnectivityRuleID, (GenomeObjectMetadata, UserDefinedConnectivityRuleEnum<FIQ>)>;
-
-
-    //endregion
-
-    //region Cortical Mappings
-
-    //endregion
-}
-
-
- */

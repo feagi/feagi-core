@@ -49,11 +49,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         for (cortical_id, no_context) in storage.cortical_areas{
             // TODO vectorize
 
-            let CorticalAreaContainer {
-                metadata, positioning, parent_region, neurogenesis, _p
-            } = no_context.base_data;
-
-            let generator = neurogenesis.copy_neurogenesis_as_generator();
+            let generator = no_context.base_data.neurogenesis.copy_neurogenesis_as_generator();
 
             // TODO use neurogenesis on connectome
 
@@ -69,7 +65,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             designer.insert_cortical_area(
                 cortical_id,
                 ContainerWithContext {
-                    base_data: CorticalAreaContainer::new(metadata, positioning, parent_region, generator),
+                    base_data: CorticalAreaContainer::new(no_context.base_data.metadata, no_context.base_data.positioning, no_context.base_data.parent_region, generator),
                     context_data: context
                 }
             ).await
