@@ -230,23 +230,26 @@ fn cortical_group_and_type(cortical_id: &CorticalIdentifier) -> (&'static str, &
     }
 }
 
+/*
 /// Returns dimensions if a cortical area has them, if an area is dimensionless, it returns 1,1,1,1
 fn get_equivalent_cortical_dimensions_and_density<FIQ: FeagiIndexQuantization>(
     container: &CorticalAreaContainer<FIQ, CorticalTypedGenerator<FIQ>>
 ) -> ([u32; 3], u32) {
-    
+
     match container.neurogenesis {
         CorticalTypedGenerator::Foundation(n) => {
-            
+
         }
         CorticalTypedGenerator::Processing(n) => {
-            
+
         }
     }
-    
-    
-    
+
+
+
 }
+
+ */
 
 fn from_coord_2d_to_bv_coord(coord: &GenomeObjectCoordinate2D) -> (i32, i32) {
     // Making the assumption no one will save a cortical area on Neptune...
