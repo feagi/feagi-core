@@ -1,10 +1,11 @@
 use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
-use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::data::containers::{ContainerWithContext, GenomeObjectMetadata, GenomeObjectPositioning};
 use crate::data::requests::{GenomeInterfaceRequest, GenomeInterfaceRequestError, GenomeInterfaceRequestImpact, GenomeInterfaceResponse};
 use crate::data::genomes::designer::GenomeDesigner;
-use crate::data::genomes::{Genome, GenomeInternal};
+use crate::data::genomes::{Genome};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::{Deserialize, Serialize};
+use crate::data::containers::brain_region::BrainRegionContainer;
 
 /// Requests adding an inner brain region under a specific region
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -59,20 +60,22 @@ impl<FIQ: FeagiIndexQuantization> GenomeInterfaceRequest<FIQ> for GenomeInterfac
 
         let region_id = BrainRegionID::new_now();
         let ancestor_id = self.ancestry_id.unwrap_or(region_id.clone().into());
-        let inner_region_id: BrainRegionID = region_id.into();
 
-        genome.add_new_inner_brain_region_to_genome_unchecked(
-            inner_region_id,
-            ancestor_id,
-            self.parent_region_id,
-            self.metadata,
-            self.positioning
+        let container = ContainerWithContext::new(
+            BrainRegionContainer::new_inner(ancestor_id, self.metadata, self.positioning, self.parent_region_id),
+            ()
         );
-
+        
+        
+        genome.insert_inner_brain_region(
+            region_id.clone(),
+            container
+        );
+        
         // Nothing needed for connectome
 
         Ok(GenomeInterfaceResponseAugmentBrainRegion{
-            created_brain_region_id: inner_region_id,
+            created_brain_region_id: region_id,
             created_ancestry_region_id: ancestor_id,
         })
     }

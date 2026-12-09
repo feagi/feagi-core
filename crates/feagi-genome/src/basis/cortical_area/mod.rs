@@ -61,7 +61,12 @@ pub trait CorticalType: Sized + Copy + Into<NMKind> {
     fn copy_storage_or_generator_as_generator<FIQ: FeagiIndexQuantization>(
         sog: &Self::NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ>
     ) -> Self::NeuronModelNeurogenesisGeneratorEnum<FIQ>;
-    
+
+    #[cfg(feature = "alloc")]
+    fn copy_storage_as_generator<FIQ: FeagiIndexQuantization>(
+        storage: &Self::NeuronModelNeurogenesisStorageEnum<FIQ>
+    ) -> Self::NeuronModelNeurogenesisGeneratorEnum<FIQ>;
+
     //region Default impls
     
     /// Wrap a Cortical Identifier for this Cortical Type, after ensuring validity
@@ -236,7 +241,7 @@ use crate::basis::cortical_area::processing::{
 
 
 pub trait NeuroGenesisType<FIQ: FeagiIndexQuantization> {
-    fn clone_as_generator(&self) -> CorticalTypedGenerator<FIQ>;
+    fn copy_neurogenesis_as_generator(&self) -> CorticalTypedGenerator<FIQ>;
 
     // TODO Get / Set Properties
 }
@@ -249,7 +254,7 @@ pub enum CorticalTypedGenerator<FIQ: FeagiIndexQuantization> {
 }
 
 impl<FIQ: FeagiIndexQuantization> NeuroGenesisType<FIQ> for CorticalTypedGenerator<FIQ> {
-    fn clone_as_generator(&self) -> CorticalTypedGenerator<FIQ> {
+    fn copy_neurogenesis_as_generator(&self) -> CorticalTypedGenerator<FIQ> {
         self.clone()
     }
 }
@@ -270,11 +275,12 @@ pub enum CorticalTypedStorage<FIQ: FeagiIndexQuantization> {
     Processing(CTProcessingSubtypedStorage<FIQ>),
 }
 
+#[cfg(feature = "alloc")]
 impl<FIQ: FeagiIndexQuantization> NeuroGenesisType<FIQ> for CorticalTypedStorage<FIQ> {
-    fn clone_as_generator(&self) -> CorticalTypedGenerator<FIQ> {
+    fn copy_neurogenesis_as_generator(&self) -> CorticalTypedGenerator<FIQ> {
         match &self {
-            CorticalTypedStorage::Foundation(v) => {}
-            CorticalTypedStorage::Processing(v) => {}
+            CorticalTypedStorage::Foundation(v) => CorticalTypedGenerator::Foundation(v.copy_neurogenesis_as_generator()),
+            CorticalTypedStorage::Processing(v) => CorticalTypedGenerator::Processing(v.copy_neurogenesis_as_generator()),
         }
     }
 }
@@ -297,7 +303,15 @@ pub enum CorticalTypedStorageOrGenerator<FIQ: FeagiIndexQuantization> {
     Processing(CTProcessingSubtypedStorageOrGenerator<FIQ>),
 }
 
-impl<FIQ: FeagiIndexQuantization> NeuroGenesisType<FIQ> for CorticalTypedStorageOrGenerator<FIQ> {}
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> NeuroGenesisType<FIQ> for CorticalTypedStorageOrGenerator<FIQ> {
+    fn copy_neurogenesis_as_generator(&self) -> CorticalTypedGenerator<FIQ> {
+        match &self {
+            CorticalTypedStorageOrGenerator::Foundation(v) => CorticalTypedGenerator::Foundation(v.copy_neurogenesis_as_generator()),
+            CorticalTypedStorageOrGenerator::Processing(v) => CorticalTypedGenerator::Processing(v.copy_neurogenesis_as_generator()),
+        }
+    }
+}
 
 #[cfg(feature = "alloc")]
 impl<FIQ: FeagiIndexQuantization> From<CTFoundationSubtypedStorageOrGenerator<FIQ>> for CorticalTypedStorageOrGenerator<FIQ> {

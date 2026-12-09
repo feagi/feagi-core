@@ -10,7 +10,7 @@ use crate::data::containers::brain_region::{
     BrainRegionContainer, BrainRegionHierarchyContextInner,
     BrainRegionHierarchyContextRoot,
 };
-use crate::data::containers::cortical_area::{CorticalAreaContainer, GenomeCorticalAreaContext};
+use crate::data::containers::cortical_area::{CorticalAreaContainer};
 use crate::data::containers::ContainerWithContext;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::HashMap;

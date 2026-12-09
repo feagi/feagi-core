@@ -118,6 +118,28 @@ pub mod power {
                 },
             }
         }
+
+        #[cfg(feature = "alloc")]
+        fn copy_storage_as_generator<FIQ: FeagiIndexQuantization>(
+            storage: &Self::NeuronModelNeurogenesisStorageEnum<FIQ>,
+        ) -> Self::NeuronModelNeurogenesisGeneratorEnum<FIQ> {
+            match storage {
+                CTFoundationPowerNMModeledStorage::ExclusivePower(a) => match a {
+                    NMExclusivePowerQuanted::Float16(b) => {
+                        CTFoundationPowerNM::spawn_neurogenesis_generator_from_storage_wrapped(b, NMExclusivePowerDataNeuronInternal::new())
+                    }
+                    NMExclusivePowerQuanted::BFloat16(b) => {
+                        CTFoundationPowerNM::spawn_neurogenesis_generator_from_storage_wrapped(b, NMExclusivePowerDataNeuronInternal::new())
+                    }
+                    NMExclusivePowerQuanted::Float32(b) => {
+                        CTFoundationPowerNM::spawn_neurogenesis_generator_from_storage_wrapped(b, NMExclusivePowerDataNeuronInternal::new())
+                    }
+                    NMExclusivePowerQuanted::Float64(b) => {
+                        CTFoundationPowerNM::spawn_neurogenesis_generator_from_storage_wrapped(b, NMExclusivePowerDataNeuronInternal::new())
+                    }
+                },
+            }
+        }
     }
 
     impl CorticalTypeFoundation for CTFoundationPower {}
@@ -385,10 +407,12 @@ pub enum CTFoundationSubtypedStorage<FIQ: FeagiIndexQuantization> {
     Power(CTFoundationPowerNMModeledStorage<FIQ>),
 }
 
+#[cfg(feature = "alloc")]
 impl<FIQ: FeagiIndexQuantization> CTFoundationSubtypedStorage<FIQ> {
-    pub fn clone_as_generator(&self) -> CTFoundationSubtypedGenerator<FIQ>  {
+    /// Copy out the neurogenesis method as a generator, converting it from storage
+    pub fn copy_neurogenesis_as_generator(&self) -> CTFoundationSubtypedGenerator<FIQ> {
         match &self {
-            CTFoundationSubtypedStorage::Power(_) => {}
+            CTFoundationSubtypedStorage::Power(v) => CTFoundationSubtypedGenerator::Power(CTFoundationPower::copy_storage_as_generator(v)),
         }
     }
 }
@@ -401,6 +425,16 @@ impl<FIQ: FeagiIndexQuantization> CTFoundationSubtypedStorage<FIQ> {
 ))]
 pub enum CTFoundationSubtypedStorageOrGenerator<FIQ: FeagiIndexQuantization> {
     Power(CTFoundationPowerNMModeledStorageOrGenerator<FIQ>),
+}
+
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> CTFoundationSubtypedStorageOrGenerator<FIQ> {
+    /// Copy out the neurogenesis method as a generator, converting it if needed
+    pub fn copy_neurogenesis_as_generator(&self) -> CTFoundationSubtypedGenerator<FIQ> {
+        match &self {
+            CTFoundationSubtypedStorageOrGenerator::Power(v) => CTFoundationSubtypedGenerator::Power(CTFoundationPower::copy_storage_or_generator_as_generator(v)),
+        }
+    }
 }
 
 

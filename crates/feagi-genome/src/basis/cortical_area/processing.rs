@@ -111,6 +111,28 @@ pub mod interconnect {
                 }
             }
         }
+
+        #[cfg(feature = "alloc")]
+        fn copy_storage_as_generator<FIQ: FeagiIndexQuantization>(storage_model_enum: &Self::NeuronModelNeurogenesisStorageEnum<FIQ>) -> Self::NeuronModelNeurogenesisGeneratorEnum<FIQ> {
+            match storage_model_enum {
+                CTProcessingInterconnectNMModeledStorage::FeagiAdvanced(quant_enum) => {
+                    match quant_enum {
+                        NMFeagiAdvancedQuanted::Standard32Bit(storage) => {
+                            let defaults = NMFeagiAdvancedQuantStandard32Bit::spawn_neurogenesis_generator::<FIQ, Self::NeuronLayoutRestrictor<FIQ>>();
+                            NMFeagiAdvancedQuantStandard32Bit::spawn_neurogenesis_generator_from_storage_wrapped(storage, defaults.neuron_internal)
+                        }
+                    }
+                }
+                CTProcessingInterconnectNMModeledStorage::FeagiSimple(quant_enum) => {
+                    match quant_enum {
+                        NMFeagiSimpleQuanted::Standard32Bit(storage) => {
+                            let defaults = NMFeagiSimpleQuantStandard32Bit::spawn_neurogenesis_generator::<FIQ, Self::NeuronLayoutRestrictor<FIQ>>();
+                            NMFeagiSimpleQuantStandard32Bit::spawn_neurogenesis_generator_from_storage_wrapped(storage, defaults.neuron_internal)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     impl CorticalTypeProcessing for CTProcessingInterconnect {}
@@ -377,10 +399,30 @@ pub enum CTProcessingSubtypedStorage<FIQ: FeagiIndexQuantization> {
 }
 
 #[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> CTProcessingSubtypedStorage<FIQ> {
+    /// Copy out the neurogenesis method as a generator, converting it from storage
+    pub fn copy_neurogenesis_as_generator(&self) -> CTProcessingSubtypedGenerator<FIQ> {
+        match &self {
+            CTProcessingSubtypedStorage::Interconnect(v) => CTProcessingSubtypedGenerator::Interconnect(CTProcessingInterconnect::copy_storage_as_generator(v)),
+        }
+    }
+}
+
+#[cfg(feature = "alloc")]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound(serialize = "CTProcessingInterconnectNMModeledStorageOrGenerator<FIQ>: Serialize", deserialize = "CTProcessingInterconnectNMModeledStorageOrGenerator<FIQ>: Deserialize<'de>"))]
 pub enum CTProcessingSubtypedStorageOrGenerator<FIQ: FeagiIndexQuantization> {
     Interconnect(CTProcessingInterconnectNMModeledStorageOrGenerator<FIQ>)
+}
+
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> CTProcessingSubtypedStorageOrGenerator<FIQ> {
+    /// Copy out the neurogenesis method as a generator, converting it if needed
+    pub fn copy_neurogenesis_as_generator(&self) -> CTProcessingSubtypedGenerator<FIQ> {
+        match &self {
+            CTProcessingSubtypedStorageOrGenerator::Interconnect(v) => CTProcessingSubtypedGenerator::Interconnect(CTProcessingInterconnect::copy_storage_or_generator_as_generator(v)),
+        }
+    }
 }
 
 #[cfg(feature = "alloc")]
