@@ -1,7 +1,7 @@
 pub mod inner_random;
 
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIDType, CorticalIdentifier, CorticalIdentifierParseError, FauxCorticalIdentifier};
-use crate::basis::cortical_area::CorticalType;
+use crate::basis::cortical_area::CorticalSubType;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use core::fmt::Debug;
@@ -81,7 +81,7 @@ impl<Encoder: CorticalIdentifierInnerEncoder> CorticalIdentifierInner<Encoder> {
         rng: &RNG,
     ) -> Result<CorticalIdentifier, CorticalIdentifierParseError>
     where
-        CT: CorticalType<InnerCorticalIDEncoder=Encoder>,
+        CT: CorticalSubType<InnerCorticalIDEncoder=Encoder>,
         RNG: CorticalIDInnerRNG
     {
         let inner = Self::try_new_from_data(data, rng)?;
@@ -93,7 +93,7 @@ impl<Encoder: CorticalIdentifierInnerEncoder> CorticalIdentifierInner<Encoder> {
         bytes: [u8; 6]
     ) -> Result<CorticalIdentifier, CorticalIdentifierParseError>
     where
-        CT: CorticalType<InnerCorticalIDEncoder=Encoder>
+        CT: CorticalSubType<InnerCorticalIDEncoder=Encoder>
     {
         let inner = Self::try_new_from_bytes(bytes)?;
         Ok(CT::wrap_cortical_identifier_inner(inner))
@@ -106,7 +106,7 @@ impl<Encoder: CorticalIdentifierInnerEncoder> CorticalIdentifierInner<Encoder> {
         rng: &RNG,
     ) -> Result<FauxCorticalIdentifier, CorticalIdentifierParseError>
     where
-        CT: CorticalType<InnerCorticalIDEncoder=Encoder>,
+        CT: CorticalSubType<InnerCorticalIDEncoder=Encoder>,
         RNG: CorticalIDInnerRNG
     {
         let inner = Self::try_new_from_data(data, rng)?;
@@ -118,7 +118,7 @@ impl<Encoder: CorticalIdentifierInnerEncoder> CorticalIdentifierInner<Encoder> {
         bytes: [u8; 6]
     ) -> Result<FauxCorticalIdentifier, CorticalIdentifierParseError>
     where
-        CT: CorticalType<InnerCorticalIDEncoder=Encoder>
+        CT: CorticalSubType<InnerCorticalIDEncoder=Encoder>
     {
         let inner = Self::try_new_from_bytes(bytes)?;
         Ok(CT::wrap_faux_cortical_identifier_inner(inner))

@@ -12,7 +12,7 @@ use feagi_basis::feagi_message::feagi_message_path::parameters::FeagiMessagePath
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
-use crate::basis::cortical_area::CorticalType;
+use crate::basis::cortical_area::CorticalSubType;
 // TODO manual byte serialization / deserialization to enforce 8 byte limits, note that serde
 // ignores #[repr(C, u8)] overrides! So when bringing this down to 8 bytes we must do so manually
 
@@ -39,7 +39,7 @@ impl CorticalIDType for CorticalIdentifier {}
 impl CorticalIdentifier {
     
     /// Tries to create the Cortical Identifier given the Cortical Type and the internal data
-    pub fn try_new_id_from_data_and_context<CT: CorticalType, RNG: CorticalIDInnerRNG>(
+    pub fn try_new_id_from_data_and_context<CT: CorticalSubType, RNG: CorticalIDInnerRNG>(
         data: <CT::InnerCorticalIDEncoder as CorticalIdentifierInnerEncoder>::ContainedData,
         rng: &RNG,
     ) -> Result<CorticalIdentifier, CorticalIdentifierParseError>
@@ -48,7 +48,7 @@ impl CorticalIdentifier {
     }
 
     /// Try to init from bytes, after ensuring validity
-    pub fn try_new_id_from_bytes<CT: CorticalType>(
+    pub fn try_new_id_from_bytes<CT: CorticalSubType>(
         bytes: [u8; 6]
     ) -> Result<CorticalIdentifier, CorticalIdentifierParseError>
     {

@@ -1,7 +1,7 @@
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_area::spawning::CorticalTypedSpawningRequest;
+use crate::basis::cortical_area::CorticalTypedSpawningRequest;
 use crate::basis::cortical_area::CorticalTypedGenerator;
 use crate::data::containers::cortical_area::{CorticalAreaContainer};
 use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};

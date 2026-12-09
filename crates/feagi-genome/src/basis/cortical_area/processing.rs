@@ -1,85 +1,172 @@
-use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
-use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
-use crate::basis::cortical_area::processing::interconnect::{CTProcessingInterconnect, CTProcessingInterconnectNMEnumGenerator};
-#[cfg(feature = "alloc")]
-use crate::basis::cortical_area::processing::interconnect::{CTProcessingInterconnectNMEnumStorage, CTProcessingInterconnectNMEnumStorageOrGenerator};
-#[cfg(feature = "alloc")]
-use crate::basis::cortical_area::CorticalType;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use serde::{Deserialize, Serialize};
 use crate::basis::cortical_area::cortical_identifiers::inner::inner_random::CorticalIdentifierInnerEncoderRandom;
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
-use crate::basis::cortical_area::spawning::{CorticalTypeSpawningRequest};
+use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
+use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierParseError;
+use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+#[cfg(feature = "alloc")]
+use crate::basis::cortical_area::CSTSpawningRequestTag;
+use crate::basis::cortical_area::{CSTConsume, CSTMap, CSTMapRef, CSTNeurogenesisTag, CSTPayloadTag, CSTRead, CorticalSubType, CorticalTypedEnum};
+use feagi_connectome::connectome_models::neuron_models::models::NMNeurogenesisGeneratorTag;
+#[cfg(feature = "alloc")]
+use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
+use serde::{Deserialize, Serialize};
+// TODO this is very noisy in this file, yes, but these will be migrated to macros eventually
 
-//region Cortical Subtypes
+//region Cortical Type
 
 /// Cortical areas for general processing, typically between inputs and outputs
-pub trait CorticalTypeProcessing: CorticalType<
+pub trait CorticalTypeProcessing: CorticalSubType<
     InnerCorticalIDEncoder=CorticalIdentifierInnerEncoderRandom
     // Not locked to any specific layout
 >
 {}
 
-/// The most common cortical type for general processing between inputs and outputs
-pub mod interconnect {
-    use crate::basis::cortical_area::processing::CorticalTypeProcessing;
-    use crate::basis::cortical_area::{CorticalAllowedRegions, CorticalType};
-    use feagi_connectome::connectome_basis::neuron_model::neuron_layout::voxel::{NeuronLayoutRestrictorVoxelUnbound, NeuronLayoutTagVoxel};
-    use feagi_connectome::connectome_basis::neuron_model::neuron_layout::{NeuronLayoutOf, NeuronLayoutRestrictor};
-    use feagi_connectome::connectome_basis::neuron_model::NeuronModel;
-    use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-    use feagi_connectome::connectome_models::neuron_models::models::feagi_advanced::quantizations::{NMFeagiAdvancedQuantKind, NMFeagiAdvancedQuantEnum};
-    use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::quantizations::{NMFeagiSimpleQuantKind, NMFeagiSimpleQuantEnum};
-    use feagi_connectome::connectome_models::neuron_models::models::kind::NMKind;
-    use feagi_connectome::connectome_models::neuron_models::models::{NMEnum, NMNeurogenesisGeneratorTag};
-    #[cfg(feature = "alloc")]
-    use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisStorageTag, NMNeurogenesisStorageOrGeneratorTag};
-    #[cfg(feature = "alloc")]
-    use feagi_connectome::connectome_basis::neuron_model::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
-    #[cfg(feature = "alloc")]
-    use feagi_connectome::connectome_basis::neuron_model::neurogenesis::NeurogenesisStorageOrGenerator;
-    #[cfg(feature = "alloc")]
-    use feagi_connectome::connectome_basis::neuron_model::neurogenesis::from_storage::NeurogenesisByStorage;
-    #[cfg(feature = "alloc")]
-    use feagi_connectome::connectome_models::neuron_models::models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
-    #[cfg(feature = "alloc")]
-    use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
-    use serde::{Deserialize, Serialize};
-    use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, FauxCorticalIdentifier};
-    use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
-    use crate::basis::cortical_area::cortical_identifiers::inner::inner_random::CorticalIdentifierInnerEncoderRandom;
-    use crate::basis::cortical_area::processing::CorticalIdentifierProcessing;
-    //region CorticalType
+/// Which subtype of the Processing cortical type, and the neuron model / quant it is using
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CTProcessingKind {
+    Interconnect(CSTProcessingInterconnect),
+}
 
-    /// Cortical Type for general processing. Each variant is a neuron model (and its quantization)
-    /// supported by this cortical type
+/// Data of subtype payload tag `S`, for any subtype of the Processing cortical type
+#[derive(Serialize, Deserialize)]
+#[serde(bound(
+    serialize = "S::Of<CSTProcessingInterconnect>: Serialize",
+    deserialize = "S::Of<CSTProcessingInterconnect>: Deserialize<'de>"
+))]
+pub enum CTProcessingEnum<S: CSTPayloadTag> {
+    Interconnect(S::Of<CSTProcessingInterconnect>),
+}
+
+impl<S: CSTPayloadTag> CTProcessingEnum<S> {
+    /// Runs `visitor` against the data held, whichever subtype it is of
+    pub fn read<V: CSTRead<S>>(&self, visitor: V) -> V::Out {
+        match self {
+            Self::Interconnect(data) => visitor.visit::<CSTProcessingInterconnect>(data),
+        }
+    }
+
+    /// Runs `consumer` against the data held, whichever subtype it is of
+    pub fn consume<V: CSTConsume<S>>(self, consumer: V) -> V::Out {
+        match self {
+            Self::Interconnect(data) => consumer.consume::<CSTProcessingInterconnect>(data),
+        }
+    }
+
+    /// Converts the data held to payload `T`, whichever subtype it is of
+    pub fn map<T: CSTPayloadTag, M: CSTMap<S, T>>(self, mapper: M) -> CTProcessingEnum<T> {
+        match self {
+            Self::Interconnect(data) => CTProcessingEnum::Interconnect(mapper.map::<CSTProcessingInterconnect>(data)),
+        }
+    }
+
+    /// [`Self::map`], without consuming the data
+    pub fn map_ref<T: CSTPayloadTag, M: CSTMapRef<S, T>>(&self, mapper: M) -> CTProcessingEnum<T> {
+        match self {
+            Self::Interconnect(data) => CTProcessingEnum::Interconnect(mapper.map_ref::<CSTProcessingInterconnect>(data)),
+        }
+    }
+}
+
+impl<S: CSTPayloadTag> Clone for CTProcessingEnum<S>
+where
+    S::Of<CSTProcessingInterconnect>: Clone,
+{
+    fn clone(&self) -> Self {
+        match self {
+            Self::Interconnect(data) => Self::Interconnect(data.clone()),
+        }
+    }
+}
+
+impl<S: CSTPayloadTag> core::fmt::Debug for CTProcessingEnum<S>
+where
+    S::Of<CSTProcessingInterconnect>: core::fmt::Debug,
+{
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Interconnect(data) => f.debug_tuple("Interconnect").field(data).finish(),
+        }
+    }
+}
+
+impl<S: CSTPayloadTag> From<CTProcessingEnum<S>> for CorticalTypedEnum<S> {
+    fn from(value: CTProcessingEnum<S>) -> Self {
+        CorticalTypedEnum::Processing(value)
+    }
+}
+
+/// The generator of a cortical area, of any subtype of the Processing cortical type
+pub type CTProcessingGenerator<FIQ> = CTProcessingEnum<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>>;
+
+/// The stored neuron data of a cortical area, of any subtype of the Processing cortical type
+#[cfg(feature = "alloc")]
+pub type CTProcessingStorage<FIQ> = CTProcessingEnum<CSTNeurogenesisTag<NMNeurogenesisStorageTag<FIQ>>>;
+
+/// The stored neuron data or the generator of a cortical area, of any subtype of the Processing
+/// cortical type
+#[cfg(feature = "alloc")]
+pub type CTProcessingStorageOrGenerator<FIQ> = CTProcessingEnum<CSTNeurogenesisTag<NMNeurogenesisStorageOrGeneratorTag<FIQ>>>;
+
+/// The spawning request of a cortical area, of any subtype of the Processing cortical type
+#[cfg(feature = "alloc")]
+pub type CTProcessingSpawningRequest<FIQ> = CTProcessingEnum<CSTSpawningRequestTag<FIQ>>;
+
+//endregion
+
+//region Cortical SubTypes
+
+/// The most common cortical subtype for general processing between inputs and outputs
+pub mod interconnect {
+    use crate::basis::cortical_area::cortical_identifiers::inner::inner_random::CorticalIdentifierInnerEncoderRandom;
+    use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
+    use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, FauxCorticalIdentifier};
+    use crate::basis::cortical_area::processing::{CTProcessingEnum, CorticalIdentifierProcessing, CorticalTypeProcessing};
+    use crate::basis::cortical_area::{CSTNMMap, CSTNMMapRef, CSTPayloadTag, CorticalAllowedRegions, CorticalSubType};
+    use feagi_connectome::connectome_basis::neuron_model::neuron_layout::voxel::{NeuronLayoutRestrictorVoxelUnbound, NeuronLayoutTagVoxel};
+    use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+    use feagi_connectome::connectome_models::neuron_models::models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
+    use feagi_connectome::connectome_models::neuron_models::models::feagi_advanced::quantizations::{NMFeagiAdvancedQuantEnum, NMFeagiAdvancedQuantKind};
+    use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
+    use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::quantizations::{NMFeagiSimpleQuantEnum, NMFeagiSimpleQuantKind};
+    use feagi_connectome::connectome_models::neuron_models::models::kind::NMKind;
+    use feagi_connectome::connectome_models::neuron_models::models::{NMEnum, NMNeurogenesisGeneratorTag, NMPayloadTag};
+    #[cfg(feature = "alloc")]
+    use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
+    use serde::{Deserialize, Serialize};
+
+    //region CorticalSubType
+
+    /// Cortical SubType for general processing. Each variant is a neuron model (and its quantization)
+    /// supported by this cortical subtype
     #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-    pub enum CTProcessingInterconnect {
+    pub enum CSTProcessingInterconnect {
         FeagiAdvanced(NMFeagiAdvancedQuantKind),
         FeagiSimple(NMFeagiSimpleQuantKind),
     }
 
-    impl From<CTProcessingInterconnect> for NMKind {
-        fn from(value: CTProcessingInterconnect) -> Self {
+    impl From<CSTProcessingInterconnect> for NMKind {
+        fn from(value: CSTProcessingInterconnect) -> Self {
             match value {
-                CTProcessingInterconnect::FeagiAdvanced(m) => NMKind::FeagiAdvanced(m),
-                CTProcessingInterconnect::FeagiSimple(m) => NMKind::FeagiSimple(m),
+                CSTProcessingInterconnect::FeagiAdvanced(m) => NMKind::FeagiAdvanced(m),
+                CSTProcessingInterconnect::FeagiSimple(m) => NMKind::FeagiSimple(m),
             }
         }
     }
 
-    impl CorticalType for CTProcessingInterconnect {
-        type NeuronLayout = NeuronLayoutTagVoxel;
+    impl CorticalSubType for CSTProcessingInterconnect {
+        type NeuronLayoutTag = NeuronLayoutTagVoxel;
 
         type NeuronLayoutRestrictor<FIQ: FeagiIndexQuantization> = NeuronLayoutRestrictorVoxelUnbound<FIQ>;
         type InnerCorticalIDEncoder = CorticalIdentifierInnerEncoderRandom;
         const ALLOWED_REGIONS: CorticalAllowedRegions = CorticalAllowedRegions::InnerOnly;
         const ALLOWED_TO_BE_ADDED_BY_AUGMENT: bool = true;
 
-        type NeuronModelNeurogenesisGeneratorEnum<FIQ: FeagiIndexQuantization> = CTProcessingInterconnectNMEnumGenerator<FIQ>;
-        type NeuronModelNeurogenesisStorageEnum<FIQ: FeagiIndexQuantization> = CTProcessingInterconnectNMEnumStorage<FIQ>;
-        #[cfg(feature = "alloc")]
-        type NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ: FeagiIndexQuantization> = CTProcessingInterconnectNMEnumStorageOrGenerator<FIQ>;
+        type SubTypeNMEnum<P: NMPayloadTag> = CSTProcessingInterconnectNMEnum<P>;
+        type TypeEnum<S: CSTPayloadTag> = CTProcessingEnum<S>;
+
+        fn wrap<S: CSTPayloadTag>(data: S::Of<Self>) -> CTProcessingEnum<S> {
+            CTProcessingEnum::Interconnect(data)
+        }
 
         fn wrap_cortical_identifier_inner(inner: CorticalIdentifierInner<Self::InnerCorticalIDEncoder>) -> CorticalIdentifier {
             CorticalIdentifier::Processing(CorticalIdentifierProcessing::Interconnect(inner))
@@ -89,124 +176,144 @@ pub mod interconnect {
             FauxCorticalIdentifier::Processing(CorticalIdentifierProcessing::Interconnect(inner))
         }
 
-        /// Storage is converted using this cortical type's default neuron internal data
-        #[cfg(feature = "alloc")]
-        fn copy_storage_or_generator_as_generator<FIQ: FeagiIndexQuantization>(neurogenesis_model_enum: &Self::NeuronModelNeuroGenesisStorageOrGeneratorEnum<FIQ>) -> Self::NeuronModelNeurogenesisGeneratorEnum<FIQ> {
-            match neurogenesis_model_enum {
-                CTProcessingInterconnectNMEnumStorageOrGenerator::FeagiAdvanced(quant_enum) => {
-                    match quant_enum {
-                        NMFeagiAdvancedQuantEnum::Standard32Bit(storage_or_generator) => {
-                            let defaults = NMFeagiAdvancedQuantStandard32Bit::spawn_neurogenesis_generator::<FIQ, Self::NeuronLayoutRestrictor<FIQ>>();
-                            NMFeagiAdvancedQuantStandard32Bit::copy_generator_from_storage_or_generator_wrapped(storage_or_generator, defaults.neuron_internal)
-                        }
-                    }
-                }
-                CTProcessingInterconnectNMEnumStorageOrGenerator::FeagiSimple(quant_enum) => {
-                    match quant_enum {
-                        NMFeagiSimpleQuantEnum::Standard32Bit(storage_or_generator) => {
-                            let defaults = NMFeagiSimpleQuantStandard32Bit::spawn_neurogenesis_generator::<FIQ, Self::NeuronLayoutRestrictor<FIQ>>();
-                            NMFeagiSimpleQuantStandard32Bit::copy_generator_from_storage_or_generator_wrapped(storage_or_generator, defaults.neuron_internal)
-                        }
-                    }
-                }
+        fn map_nm_payload<P: NMPayloadTag, Q: NMPayloadTag, M: CSTNMMap<Self, P, Q>>(
+            data: CSTProcessingInterconnectNMEnum<P>,
+            mapper: M,
+        ) -> CSTProcessingInterconnectNMEnum<Q> {
+            match data {
+                CSTProcessingInterconnectNMEnum::FeagiAdvanced(quant_enum) => CSTProcessingInterconnectNMEnum::FeagiAdvanced(match quant_enum {
+                    NMFeagiAdvancedQuantEnum::Standard32Bit(v) => NMFeagiAdvancedQuantEnum::Standard32Bit(mapper.map::<NMFeagiAdvancedQuantStandard32Bit>(v)),
+                }),
+                CSTProcessingInterconnectNMEnum::FeagiSimple(quant_enum) => CSTProcessingInterconnectNMEnum::FeagiSimple(match quant_enum {
+                    NMFeagiSimpleQuantEnum::Standard32Bit(v) => NMFeagiSimpleQuantEnum::Standard32Bit(mapper.map::<NMFeagiSimpleQuantStandard32Bit>(v)),
+                }),
             }
         }
 
-        #[cfg(feature = "alloc")]
-        fn copy_storage_as_generator<FIQ: FeagiIndexQuantization>(storage_model_enum: &Self::NeuronModelNeurogenesisStorageEnum<FIQ>) -> Self::NeuronModelNeurogenesisGeneratorEnum<FIQ> {
-            match storage_model_enum {
-                CTProcessingInterconnectNMEnumStorage::FeagiAdvanced(quant_enum) => {
-                    match quant_enum {
-                        NMFeagiAdvancedQuantEnum::Standard32Bit(storage) => {
-                            let defaults = NMFeagiAdvancedQuantStandard32Bit::spawn_neurogenesis_generator::<FIQ, Self::NeuronLayoutRestrictor<FIQ>>();
-                            NMFeagiAdvancedQuantStandard32Bit::spawn_neurogenesis_generator_from_storage_wrapped(storage, defaults.neuron_internal)
-                        }
-                    }
-                }
-                CTProcessingInterconnectNMEnumStorage::FeagiSimple(quant_enum) => {
-                    match quant_enum {
-                        NMFeagiSimpleQuantEnum::Standard32Bit(storage) => {
-                            let defaults = NMFeagiSimpleQuantStandard32Bit::spawn_neurogenesis_generator::<FIQ, Self::NeuronLayoutRestrictor<FIQ>>();
-                            NMFeagiSimpleQuantStandard32Bit::spawn_neurogenesis_generator_from_storage_wrapped(storage, defaults.neuron_internal)
-                        }
-                    }
-                }
+        fn map_nm_payload_ref<P: NMPayloadTag, Q: NMPayloadTag, M: CSTNMMapRef<Self, P, Q>>(
+            data: &CSTProcessingInterconnectNMEnum<P>,
+            mapper: M,
+        ) -> CSTProcessingInterconnectNMEnum<Q> {
+            match data {
+                CSTProcessingInterconnectNMEnum::FeagiAdvanced(quant_enum) => CSTProcessingInterconnectNMEnum::FeagiAdvanced(match quant_enum {
+                    NMFeagiAdvancedQuantEnum::Standard32Bit(v) => NMFeagiAdvancedQuantEnum::Standard32Bit(mapper.map_ref::<NMFeagiAdvancedQuantStandard32Bit>(v)),
+                }),
+                CSTProcessingInterconnectNMEnum::FeagiSimple(quant_enum) => CSTProcessingInterconnectNMEnum::FeagiSimple(match quant_enum {
+                    NMFeagiSimpleQuantEnum::Standard32Bit(v) => NMFeagiSimpleQuantEnum::Standard32Bit(mapper.map_ref::<NMFeagiSimpleQuantStandard32Bit>(v)),
+                }),
             }
         }
     }
 
-    impl CorticalTypeProcessing for CTProcessingInterconnect {}
+    impl CorticalTypeProcessing for CSTProcessingInterconnect {}
 
     //endregion
 
-    //region NeuronModel
+    //region SubType Neuron Model Enum
 
-    /// The NMs / Quants allowed for this Cortical Type
-    pub trait CTProcessingInterconnectNM: NeuronModel
-    {
-        /// Spawns the generator, effectively the default parameters for creating a cortical area
-        fn spawn_neurogenesis_generator<
-            FIQ: FeagiIndexQuantization,
-            Res: NeuronLayoutRestrictor<FIQ, NeuronLayout=NeuronLayoutOf<FIQ, Self>>
-        >() -> Self::NeurogenesisByGenerator<FIQ>;
-
-        /// Wraps a generator of this neuron model in this cortical type's enum. Per model, since
-        /// each neuron model is a different variant
-        fn wrap_generator<FIQ: FeagiIndexQuantization>(
-            generator: Self::NeurogenesisByGenerator<FIQ>
-        ) -> CTProcessingInterconnectNMEnumGenerator<FIQ>;
-
-        //region Default Impls
-
-        /// [`Self::spawn_neurogenesis_generator`], wrapped in this cortical type's enum
-        fn spawn_neurogenesis_generator_wrapped<
-            FIQ: FeagiIndexQuantization,
-            Res: NeuronLayoutRestrictor<FIQ, NeuronLayout=NeuronLayoutOf<FIQ, Self>>
-        >() -> CTProcessingInterconnectNMEnumGenerator<FIQ> {
-            Self::wrap_generator(Self::spawn_neurogenesis_generator::<FIQ, Res>())
-        }
-
-        /// [`NeurogenesisByStorage::to_generator`], wrapped in this cortical type's enum
-        #[cfg(feature = "alloc")]
-        fn spawn_neurogenesis_generator_from_storage_wrapped<
-            FIQ: FeagiIndexQuantization,
-        >(
-            storage: &NeurogenesisByStorage<FIQ, Self>,
-            other_data: NeurogenesisOtherDataForStorageOf<FIQ, Self>,
-        ) -> CTProcessingInterconnectNMEnumGenerator<FIQ> {
-            Self::wrap_generator(storage.to_generator(other_data))
-        }
-
-        /// [`NeurogenesisStorageOrGenerator::copy_as_generator`], wrapped in this cortical type's enum
-        #[cfg(feature = "alloc")]
-        fn copy_generator_from_storage_or_generator_wrapped<
-            FIQ: FeagiIndexQuantization
-        >(
-            storage_or_generator: &NeurogenesisStorageOrGenerator<FIQ, Self>,
-            other_data: NeurogenesisOtherDataForStorageOf<FIQ, Self>,
-        ) -> CTProcessingInterconnectNMEnumGenerator<FIQ> {
-            Self::wrap_generator(storage_or_generator.copy_as_generator(other_data))
-        }
-
-        //endregion
+    /// Data of neuron model payload tag `P`, for any neuron model / quant the Interconnect subtype
+    /// supports
+    #[derive(Serialize, Deserialize)]
+    #[serde(bound(
+        serialize = "NMFeagiAdvancedQuantEnum<P>: Serialize, NMFeagiSimpleQuantEnum<P>: Serialize",
+        deserialize = "NMFeagiAdvancedQuantEnum<P>: Deserialize<'de>, NMFeagiSimpleQuantEnum<P>: Deserialize<'de>"
+    ))]
+    pub enum CSTProcessingInterconnectNMEnum<P: NMPayloadTag> {
+        FeagiAdvanced(NMFeagiAdvancedQuantEnum<P>),
+        FeagiSimple(NMFeagiSimpleQuantEnum<P>),
     }
 
-    /// Default dimensions to use for this cortical type
+    impl<P: NMPayloadTag> CSTProcessingInterconnectNMEnum<P> {
+        /// The subtype, with the neuron model / quant of the data held
+        pub const fn kind(&self) -> CSTProcessingInterconnect {
+            match self {
+                Self::FeagiAdvanced(quant_enum) => CSTProcessingInterconnect::FeagiAdvanced(quant_enum.quant_kind()),
+                Self::FeagiSimple(quant_enum) => CSTProcessingInterconnect::FeagiSimple(quant_enum.quant_kind()),
+            }
+        }
+    }
+
+    impl<P: NMPayloadTag> Clone for CSTProcessingInterconnectNMEnum<P>
+    where
+        NMFeagiAdvancedQuantEnum<P>: Clone,
+        NMFeagiSimpleQuantEnum<P>: Clone,
+    {
+        fn clone(&self) -> Self {
+            match self {
+                Self::FeagiAdvanced(quant_enum) => Self::FeagiAdvanced(quant_enum.clone()),
+                Self::FeagiSimple(quant_enum) => Self::FeagiSimple(quant_enum.clone()),
+            }
+        }
+    }
+
+    impl<P: NMPayloadTag> core::fmt::Debug for CSTProcessingInterconnectNMEnum<P>
+    where
+        NMFeagiAdvancedQuantEnum<P>: core::fmt::Debug,
+        NMFeagiSimpleQuantEnum<P>: core::fmt::Debug,
+    {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            match self {
+                Self::FeagiAdvanced(quant_enum) => f.debug_tuple("FeagiAdvanced").field(quant_enum).finish(),
+                Self::FeagiSimple(quant_enum) => f.debug_tuple("FeagiSimple").field(quant_enum).finish(),
+            }
+        }
+    }
+
+    impl<P: NMPayloadTag> From<CSTProcessingInterconnectNMEnum<P>> for NMEnum<P> {
+        fn from(value: CSTProcessingInterconnectNMEnum<P>) -> Self {
+            match value {
+                CSTProcessingInterconnectNMEnum::FeagiAdvanced(quant_enum) => NMEnum::FeagiAdvanced(quant_enum),
+                CSTProcessingInterconnectNMEnum::FeagiSimple(quant_enum) => NMEnum::FeagiSimple(quant_enum),
+            }
+        }
+    }
+
+    impl<P: NMPayloadTag> From<NMFeagiAdvancedQuantEnum<P>> for CSTProcessingInterconnectNMEnum<P> {
+        fn from(value: NMFeagiAdvancedQuantEnum<P>) -> Self {
+            CSTProcessingInterconnectNMEnum::FeagiAdvanced(value)
+        }
+    }
+
+    impl<P: NMPayloadTag> From<NMFeagiSimpleQuantEnum<P>> for CSTProcessingInterconnectNMEnum<P> {
+        fn from(value: NMFeagiSimpleQuantEnum<P>) -> Self {
+            CSTProcessingInterconnectNMEnum::FeagiSimple(value)
+        }
+    }
+
+    /// The generator of an Interconnect cortical area
+    pub type CSTProcessingInterconnectNMEnumGenerator<FIQ> = CSTProcessingInterconnectNMEnum<NMNeurogenesisGeneratorTag<FIQ>>;
+
+    /// The stored neuron data of an Interconnect cortical area
+    #[cfg(feature = "alloc")]
+    pub type CSTProcessingInterconnectNMEnumStorage<FIQ> = CSTProcessingInterconnectNMEnum<NMNeurogenesisStorageTag<FIQ>>;
+
+    /// The stored neuron data or the generator of an Interconnect cortical area
+    #[cfg(feature = "alloc")]
+    pub type CSTProcessingInterconnectNMEnumStorageOrGenerator<FIQ> = CSTProcessingInterconnectNMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>;
+
+    //endregion
+
+    //region Supported Neuron Models
+
+    /// Default dimensions to use for this cortical subtype
     const DEFAULT_DIMENSIONS: [usize; 4] = [10, 10, 10, 1]; // TODO direct const of DimensionalCorticalAreaDimensions
 
     // Neuron Model: Feagi Advanced
     pub mod feagi_advanced {
-        use crate::basis::cortical_area::processing::interconnect::{CTProcessingInterconnectNM, CTProcessingInterconnectNMEnumGenerator, DEFAULT_DIMENSIONS};
+        use crate::basis::cortical_area::processing::interconnect::{CSTProcessingInterconnect, CSTProcessingInterconnectNMEnum, DEFAULT_DIMENSIONS};
+        use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
         use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
         use feagi_connectome::connectome_basis::neuron_model::model_data::NeuronModelUniversalCorticalProperties;
+        #[cfg(feature = "alloc")]
+        use feagi_connectome::connectome_basis::neuron_model::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
         use feagi_connectome::connectome_basis::neuron_model::neuron_layout::{NeuronLayoutOf, NeuronLayoutRestrictor};
         use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
         use feagi_connectome::connectome_models::neuron_models::models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
-        use feagi_connectome::connectome_models::neuron_models::models::feagi_advanced::quantizations::NMFeagiAdvancedQuantEnum;
         use feagi_connectome::connectome_models::neuron_models::models::feagi_advanced::wrapped::Period;
         use feagi_connectome::connectome_models::neuron_models::models::feagi_advanced::{NMFeagiAdvancedDataCorticalProperties, NMFeagiAdvancedDataCorticalVariance, NMFeagiAdvancedDataNeuronInternal};
+        use feagi_connectome::connectome_models::neuron_models::models::{NMPayloadTag, NeuronModelExtension};
 
-        impl CTProcessingInterconnectNM for NMFeagiAdvancedQuantStandard32Bit {
+        impl CorticalSubTypeNM<CSTProcessingInterconnect> for NMFeagiAdvancedQuantStandard32Bit {
             fn spawn_neurogenesis_generator<FIQ: FeagiIndexQuantization, Res: NeuronLayoutRestrictor<FIQ, NeuronLayout=NeuronLayoutOf<FIQ, Self>>>()
                 -> Self::NeurogenesisByGenerator<FIQ> {
                 Self::NeurogenesisByGenerator {
@@ -237,26 +344,38 @@ pub mod interconnect {
                 }
             }
 
-            fn wrap_generator<FIQ: FeagiIndexQuantization>(generator: Self::NeurogenesisByGenerator<FIQ>)
-                -> CTProcessingInterconnectNMEnumGenerator<FIQ> {
-                CTProcessingInterconnectNMEnumGenerator::FeagiAdvanced(NMFeagiAdvancedQuantEnum::Standard32Bit(generator))
+            fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CSTProcessingInterconnectNMEnum<P> {
+                CSTProcessingInterconnectNMEnum::FeagiAdvanced(<Self as NeuronModelExtension>::wrap::<P>(data))
+            }
+
+            /// Storage is converted using this cortical subtype's default neuron internal data
+            #[cfg(feature = "alloc")]
+            fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self> {
+                <Self as CorticalSubTypeNM<CSTProcessingInterconnect>>::spawn_neurogenesis_generator::<
+                    FIQ,
+                    <CSTProcessingInterconnect as CorticalSubType>::NeuronLayoutRestrictor<FIQ>,
+                >()
+                .neuron_internal
             }
         }
     }
 
     // Neuron Model: Feagi Simple
     pub mod feagi_simple {
-        use crate::basis::cortical_area::processing::interconnect::{CTProcessingInterconnectNM, CTProcessingInterconnectNMEnumGenerator, DEFAULT_DIMENSIONS};
+        use crate::basis::cortical_area::processing::interconnect::{CSTProcessingInterconnect, CSTProcessingInterconnectNMEnum, DEFAULT_DIMENSIONS};
+        use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
         use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
         use feagi_connectome::connectome_basis::neuron_model::model_data::NeuronModelUniversalCorticalProperties;
+        #[cfg(feature = "alloc")]
+        use feagi_connectome::connectome_basis::neuron_model::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
         use feagi_connectome::connectome_basis::neuron_model::neuron_layout::{NeuronLayoutOf, NeuronLayoutRestrictor};
         use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
         use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
-        use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum;
         use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::wrapped::Period;
         use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::{NMFeagiSimpleDataCorticalProperties, NMFeagiSimpleDataCorticalVariance, NMFeagiSimpleDataNeuronInternal};
+        use feagi_connectome::connectome_models::neuron_models::models::{NMPayloadTag, NeuronModelExtension};
 
-        impl CTProcessingInterconnectNM for NMFeagiSimpleQuantStandard32Bit {
+        impl CorticalSubTypeNM<CSTProcessingInterconnect> for NMFeagiSimpleQuantStandard32Bit {
             fn spawn_neurogenesis_generator<FIQ: FeagiIndexQuantization, Res: NeuronLayoutRestrictor<FIQ, NeuronLayout=NeuronLayoutOf<FIQ, Self>>>()
                 -> Self::NeurogenesisByGenerator<FIQ> {
                 Self::NeurogenesisByGenerator {
@@ -280,194 +399,33 @@ pub mod interconnect {
                 }
             }
 
-            fn wrap_generator<FIQ: FeagiIndexQuantization>(generator: Self::NeurogenesisByGenerator<FIQ>)
-                -> CTProcessingInterconnectNMEnumGenerator<FIQ> {
-                CTProcessingInterconnectNMEnumGenerator::FeagiSimple(NMFeagiSimpleQuantEnum::Standard32Bit(generator))
+            fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CSTProcessingInterconnectNMEnum<P> {
+                CSTProcessingInterconnectNMEnum::FeagiSimple(<Self as NeuronModelExtension>::wrap::<P>(data))
+            }
+
+            /// Storage is converted using this cortical subtype's default neuron internal data
+            #[cfg(feature = "alloc")]
+            fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self> {
+                <Self as CorticalSubTypeNM<CSTProcessingInterconnect>>::spawn_neurogenesis_generator::<
+                    FIQ,
+                    <CSTProcessingInterconnect as CorticalSubType>::NeuronLayoutRestrictor<FIQ>,
+                >()
+                .neuron_internal
             }
         }
     }
 
     //endregion
-
-    //region CT Interconnect Other Enums
-
-    #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(bound(
-        serialize = "NMFeagiAdvancedQuantEnum<NMNeurogenesisGeneratorTag<FIQ>>: Serialize, NMFeagiSimpleQuantEnum<NMNeurogenesisGeneratorTag<FIQ>>: Serialize",
-        deserialize = "NMFeagiAdvancedQuantEnum<NMNeurogenesisGeneratorTag<FIQ>>: Deserialize<'de>, NMFeagiSimpleQuantEnum<NMNeurogenesisGeneratorTag<FIQ>>: Deserialize<'de>"
-    ))]
-    pub enum CTProcessingInterconnectNMEnumGenerator<FIQ: FeagiIndexQuantization> {
-        FeagiAdvanced(NMFeagiAdvancedQuantEnum<NMNeurogenesisGeneratorTag<FIQ>>),
-        FeagiSimple(NMFeagiSimpleQuantEnum<NMNeurogenesisGeneratorTag<FIQ>>),
-    }
-
-    impl<FIQ: FeagiIndexQuantization> From<CTProcessingInterconnectNMEnumGenerator<FIQ>> for NMEnum<NMNeurogenesisGeneratorTag<FIQ>> {
-        fn from(value: CTProcessingInterconnectNMEnumGenerator<FIQ>) -> Self {
-            match value {
-                CTProcessingInterconnectNMEnumGenerator::FeagiAdvanced(v) => NMEnum::FeagiAdvanced(v),
-                CTProcessingInterconnectNMEnumGenerator::FeagiSimple(v) => NMEnum::FeagiSimple(v),
-            }
-        }
-    }
-
-    impl<FIQ: FeagiIndexQuantization> From<CTProcessingInterconnectNMEnumGenerator<FIQ>> for CTProcessingInterconnectNMEnumStorageOrGenerator<FIQ> {
-        fn from(value: CTProcessingInterconnectNMEnumGenerator<FIQ>) -> Self {
-            match value {
-                CTProcessingInterconnectNMEnumGenerator::FeagiAdvanced(v) => CTProcessingInterconnectNMEnumStorageOrGenerator::FeagiAdvanced(v.into()),
-                CTProcessingInterconnectNMEnumGenerator::FeagiSimple(v) => CTProcessingInterconnectNMEnumStorageOrGenerator::FeagiSimple(v.into()),
-            }
-        }
-    }
-    
-    #[cfg(feature = "alloc")]
-    #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(bound(
-        serialize = "NMFeagiAdvancedQuantEnum<NMNeurogenesisStorageTag<FIQ>>: Serialize, NMFeagiSimpleQuantEnum<NMNeurogenesisStorageTag<FIQ>>: Serialize",
-        deserialize = "NMFeagiAdvancedQuantEnum<NMNeurogenesisStorageTag<FIQ>>: Deserialize<'de>, NMFeagiSimpleQuantEnum<NMNeurogenesisStorageTag<FIQ>>: Deserialize<'de>"
-    ))]
-    pub enum CTProcessingInterconnectNMEnumStorage<FIQ: FeagiIndexQuantization> {
-        FeagiAdvanced(NMFeagiAdvancedQuantEnum<NMNeurogenesisStorageTag<FIQ>>),
-        FeagiSimple(NMFeagiSimpleQuantEnum<NMNeurogenesisStorageTag<FIQ>>),
-    }
-
-    #[cfg(feature = "alloc")]
-    impl<FIQ: FeagiIndexQuantization> From<CTProcessingInterconnectNMEnumStorage<FIQ>> for NMEnum<NMNeurogenesisStorageTag<FIQ>> {
-        fn from(value: CTProcessingInterconnectNMEnumStorage<FIQ>) -> Self {
-            match value {
-                CTProcessingInterconnectNMEnumStorage::FeagiAdvanced(v) => NMEnum::FeagiAdvanced(v),
-                CTProcessingInterconnectNMEnumStorage::FeagiSimple(v) => NMEnum::FeagiSimple(v),
-            }
-        }
-    }
-
-    #[cfg(feature = "alloc")]
-    impl<FIQ: FeagiIndexQuantization> From<CTProcessingInterconnectNMEnumStorage<FIQ>> for CTProcessingInterconnectNMEnumStorageOrGenerator<FIQ> {
-        fn from(value: CTProcessingInterconnectNMEnumStorage<FIQ>) -> Self {
-            match value {
-                CTProcessingInterconnectNMEnumStorage::FeagiAdvanced(v) => CTProcessingInterconnectNMEnumStorageOrGenerator::FeagiAdvanced(v.into()),
-                CTProcessingInterconnectNMEnumStorage::FeagiSimple(v) => CTProcessingInterconnectNMEnumStorageOrGenerator::FeagiSimple(v.into()),
-            }
-        }
-    }
-    
-
-    #[cfg(feature = "alloc")]
-    #[derive(Debug, Clone, Serialize, Deserialize)]
-    #[serde(bound(
-        serialize = "NMFeagiAdvancedQuantEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>: Serialize, NMFeagiSimpleQuantEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>: Serialize",
-        deserialize = "NMFeagiAdvancedQuantEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>: Deserialize<'de>, NMFeagiSimpleQuantEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>: Deserialize<'de>"
-    ))]
-    pub enum CTProcessingInterconnectNMEnumStorageOrGenerator<FIQ: FeagiIndexQuantization> {
-        FeagiAdvanced(NMFeagiAdvancedQuantEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>),
-        FeagiSimple(NMFeagiSimpleQuantEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>),
-    }
-
-    #[cfg(feature = "alloc")]
-    impl<FIQ: FeagiIndexQuantization> From<CTProcessingInterconnectNMEnumStorageOrGenerator<FIQ>> for NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>> {
-        fn from(value: CTProcessingInterconnectNMEnumStorageOrGenerator<FIQ>) -> Self {
-            match value {
-                CTProcessingInterconnectNMEnumStorageOrGenerator::FeagiAdvanced(sog) => NMEnum::FeagiAdvanced(sog),
-                CTProcessingInterconnectNMEnumStorageOrGenerator::FeagiSimple(sog) => NMEnum::FeagiSimple(sog),
-            }
-        }
-    }
-
-
-    //endregion
-
-}
-
-
-
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum CTProcessingSubtypedKind {
-    Interconnect(CTProcessingInterconnect),
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(bound(serialize = "CTProcessingInterconnectNMEnumGenerator<FIQ>: Serialize", deserialize = "CTProcessingInterconnectNMEnumGenerator<FIQ>: Deserialize<'de>"))]
-pub enum CTProcessingSubtypedGenerator<FIQ: FeagiIndexQuantization> {
-    Interconnect(CTProcessingInterconnectNMEnumGenerator<FIQ>)
-}
-
-#[cfg(feature = "alloc")]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(bound(serialize = "CTProcessingInterconnectNMEnumStorage<FIQ>: Serialize", deserialize = "CTProcessingInterconnectNMEnumStorage<FIQ>: Deserialize<'de>"))]
-pub enum CTProcessingSubtypedStorage<FIQ: FeagiIndexQuantization> {
-    Interconnect(CTProcessingInterconnectNMEnumStorage<FIQ>)
-}
-
-#[cfg(feature = "alloc")]
-impl<FIQ: FeagiIndexQuantization> CTProcessingSubtypedStorage<FIQ> {
-    /// Copy out the neurogenesis method as a generator, converting it from storage
-    pub fn copy_neurogenesis_as_generator(&self) -> CTProcessingSubtypedGenerator<FIQ> {
-        match &self {
-            CTProcessingSubtypedStorage::Interconnect(v) => CTProcessingSubtypedGenerator::Interconnect(CTProcessingInterconnect::copy_storage_as_generator(v)),
-        }
-    }
-}
-
-#[cfg(feature = "alloc")]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(bound(serialize = "CTProcessingInterconnectNMEnumStorageOrGenerator<FIQ>: Serialize", deserialize = "CTProcessingInterconnectNMEnumStorageOrGenerator<FIQ>: Deserialize<'de>"))]
-pub enum CTProcessingSubtypedStorageOrGenerator<FIQ: FeagiIndexQuantization> {
-    Interconnect(CTProcessingInterconnectNMEnumStorageOrGenerator<FIQ>)
-}
-
-#[cfg(feature = "alloc")]
-impl<FIQ: FeagiIndexQuantization> CTProcessingSubtypedStorageOrGenerator<FIQ> {
-    /// Copy out the neurogenesis method as a generator, converting it if needed
-    pub fn copy_neurogenesis_as_generator(&self) -> CTProcessingSubtypedGenerator<FIQ> {
-        match &self {
-            CTProcessingSubtypedStorageOrGenerator::Interconnect(v) => CTProcessingSubtypedGenerator::Interconnect(CTProcessingInterconnect::copy_storage_or_generator_as_generator(v)),
-        }
-    }
-}
-
-#[cfg(feature = "alloc")]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(bound = "")]
-pub enum CTProcessingSubtypedSpawningRequest<FIQ: FeagiIndexQuantization> {
-    Interconnect(CorticalTypeSpawningRequest<FIQ, CTProcessingInterconnect>)
-}
-
-impl<FIQ: FeagiIndexQuantization> CTProcessingSubtypedSpawningRequest<FIQ> {
-    /// Create a valid cortical identifier using the internal parameters. Does not check for collisions
-    pub fn roll_valid_cortical_identifier<RNG: CorticalIDInnerRNG>(&self, rng: &RNG) -> Result<CorticalIdentifier, CorticalIdentifierParseError> {
-        match &self {
-            CTProcessingSubtypedSpawningRequest::Interconnect(v) => {
-                v.roll_valid_cortical_identifier(rng)
-            }
-        }
-    }
-
-    /// Copy out the neurogenesis method as a generator, converting it if needed
-    pub fn copy_neurogenesis_as_generator(&self) -> CTProcessingSubtypedGenerator<FIQ> {
-        match &self {
-            CTProcessingSubtypedSpawningRequest::Interconnect(v) => { CTProcessingSubtypedGenerator::Interconnect(v.copy_neurogenesis_as_generator()) }
-        }
-    }
-
-    /// Export whatever form of neurogenesis was in this request without conversion
-    pub fn export_internal_neurogenesis(self) -> CTProcessingSubtypedStorageOrGenerator<FIQ> {
-        match self {
-            CTProcessingSubtypedSpawningRequest::Interconnect(v) => { CTProcessingSubtypedStorageOrGenerator::Interconnect(v.neurogenesis) }
-        }
-    }
 }
 
 //endregion
-
-// TODO this is very noisy in this file, yes, but these will be migrated to macros eventually
-
 
 //region CorticalIdentifier
 
 #[repr(C, u8)]
 #[derive(Copy, Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CorticalIdentifierProcessing {
-    Interconnect(CorticalIdentifierInner<<CTProcessingInterconnect as CorticalType>::InnerCorticalIDEncoder>)
+    Interconnect(CorticalIdentifierInner<<CSTProcessingInterconnect as CorticalSubType>::InnerCorticalIDEncoder>)
 }
 
 impl CorticalIdentifierProcessing {
