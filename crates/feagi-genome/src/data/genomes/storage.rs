@@ -81,13 +81,13 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> Genome<FIQ> f
 
 
 pub(crate) mod sealed {
-    use crate::basis::cortical_area::NeuroGenesisType;
+    use crate::basis::cortical_area::NMNeurogenesisSource;
     use crate::basis::cortical_area::{CorticalTypedGenerator, CorticalTypedStorageOrGenerator};
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
     /// defines the types of genesis allowed
     pub trait GenesisDensity {
-        type NeurogenesisType<FIQ: FeagiIndexQuantization>: NeuroGenesisType<FIQ>;
+        type NeurogenesisType<FIQ: FeagiIndexQuantization>: NMNeurogenesisSource<FIQ>;
     }
     
     /// Allows the use of storage or generator types (storage being a full replica but very large in memory)

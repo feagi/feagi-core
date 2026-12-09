@@ -1,5 +1,5 @@
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_area::{CorticalTypedGenerator, NeuroGenesisType};
+use crate::basis::cortical_area::{CorticalTypedGenerator, NMNeurogenesisSource};
 use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
 use crate::data::containers::cortical_area::{CorticalAreaContainer};
 use crate::data::genomes::Genome;

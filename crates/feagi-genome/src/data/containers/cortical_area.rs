@@ -1,16 +1,14 @@
 use crate::basis::brain_region::BrainRegionID;
-use crate::basis::cortical_area::NeuroGenesisType;
 use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-
-
+use crate::basis::cortical_area::NMNeurogenesisSource;
 // TODO move this trait to basis\cortical_area\mod.rs
 
 #[derive(Debug)]
 pub struct CorticalAreaContainer<FIQ, NeuronGenesisContext>
 where
     FIQ: FeagiIndexQuantization,
-    NeuronGenesisContext: NeuroGenesisType<FIQ>,
+    NeuronGenesisContext: NMNeurogenesisSource<FIQ>
 {
     pub(crate) metadata: GenomeObjectMetadata,
     pub(crate) positioning: GenomeObjectPositioning,
@@ -22,7 +20,7 @@ where
 impl<FIQ, NeuronGenesisContext> CorticalAreaContainer<FIQ, NeuronGenesisContext>
 where
     FIQ: FeagiIndexQuantization,
-    NeuronGenesisContext: NeuroGenesisType<FIQ>,
+    NeuronGenesisContext: NMNeurogenesisSource<FIQ>,
 {
     pub fn new(
         metadata: GenomeObjectMetadata,

@@ -445,8 +445,6 @@ impl<FIQ: FeagiIndexQuantization> CSTMap<CSTSpawningRequestTag<FIQ>, CSTNeurogen
 //endregion
 
 
-
-
 /// The generator of a cortical area, of any cortical type
 pub type CorticalTypedGenerator<FIQ> = CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>>;
 

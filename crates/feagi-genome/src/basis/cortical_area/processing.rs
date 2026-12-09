@@ -21,11 +21,14 @@ pub trait CorticalTypeProcessing: CorticalSubType<
 >
 {}
 
+//region Data Enums
+
 /// Which subtype of the Processing cortical type, and the neuron model / quant it is using
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CTProcessingKind {
     Interconnect(CSTProcessingInterconnect),
 }
+
 
 /// Data of subtype payload tag `S`, for any subtype of the Processing cortical type
 #[derive(Serialize, Deserialize)]
@@ -36,6 +39,8 @@ pub enum CTProcessingKind {
 pub enum CTProcessingEnum<S: CSTPayloadTag> {
     Interconnect(S::Of<CSTProcessingInterconnect>),
 }
+
+//region Cortical Subtype Enum Internal impls
 
 impl<S: CSTPayloadTag> CTProcessingEnum<S> {
     /// Runs `visitor` against the data held, whichever subtype it is of
@@ -95,6 +100,8 @@ impl<S: CSTPayloadTag> From<CTProcessingEnum<S>> for CorticalTypedEnum<S> {
     }
 }
 
+//endregion
+
 /// The generator of a cortical area, of any subtype of the Processing cortical type
 pub type CTProcessingGenerator<FIQ> = CTProcessingEnum<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>>;
 
@@ -110,6 +117,9 @@ pub type CTProcessingStorageOrGenerator<FIQ> = CTProcessingEnum<CSTNeurogenesisT
 /// The spawning request of a cortical area, of any subtype of the Processing cortical type
 #[cfg(feature = "alloc")]
 pub type CTProcessingSpawningRequest<FIQ> = CTProcessingEnum<CSTSpawningRequestTag<FIQ>>;
+
+//endregion
+
 
 //endregion
 
@@ -142,15 +152,6 @@ pub mod interconnect {
     pub enum CSTProcessingInterconnect {
         FeagiAdvanced(NMFeagiAdvancedQuantKind),
         FeagiSimple(NMFeagiSimpleQuantKind),
-    }
-
-    impl From<CSTProcessingInterconnect> for NMKind {
-        fn from(value: CSTProcessingInterconnect) -> Self {
-            match value {
-                CSTProcessingInterconnect::FeagiAdvanced(m) => NMKind::FeagiAdvanced(m),
-                CSTProcessingInterconnect::FeagiSimple(m) => NMKind::FeagiSimple(m),
-            }
-        }
     }
 
     impl CorticalSubType for CSTProcessingInterconnect {
@@ -206,7 +207,16 @@ pub mod interconnect {
     }
 
     impl CorticalTypeProcessing for CSTProcessingInterconnect {}
-
+    
+    impl From<CSTProcessingInterconnect> for NMKind {
+        fn from(value: CSTProcessingInterconnect) -> Self {
+            match value {
+                CSTProcessingInterconnect::FeagiAdvanced(m) => NMKind::FeagiAdvanced(m),
+                CSTProcessingInterconnect::FeagiSimple(m) => NMKind::FeagiSimple(m),
+            }
+        }
+    }
+    
     //endregion
 
     //region SubType Neuron Model Enum
@@ -279,17 +289,6 @@ pub mod interconnect {
             CSTProcessingInterconnectNMEnum::FeagiSimple(value)
         }
     }
-
-    /// The generator of an Interconnect cortical area
-    pub type CSTProcessingInterconnectNMEnumGenerator<FIQ> = CSTProcessingInterconnectNMEnum<NMNeurogenesisGeneratorTag<FIQ>>;
-
-    /// The stored neuron data of an Interconnect cortical area
-    #[cfg(feature = "alloc")]
-    pub type CSTProcessingInterconnectNMEnumStorage<FIQ> = CSTProcessingInterconnectNMEnum<NMNeurogenesisStorageTag<FIQ>>;
-
-    /// The stored neuron data or the generator of an Interconnect cortical area
-    #[cfg(feature = "alloc")]
-    pub type CSTProcessingInterconnectNMEnumStorageOrGenerator<FIQ> = CSTProcessingInterconnectNMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>;
 
     //endregion
 

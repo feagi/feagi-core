@@ -23,6 +23,8 @@ pub trait CorticalTypeFoundation: CorticalSubType<
 >
 {}
 
+//region Data Enums
+
 /// Which subtype of the Foundation cortical type, and the neuron model / quant it is using
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CTFoundationKind {
@@ -38,6 +40,8 @@ pub enum CTFoundationKind {
 pub enum CTFoundationEnum<S: CSTPayloadTag> {
     Power(S::Of<CSTFoundationPower>),
 }
+
+//region Cortical Subtype Enum Internal impls
 
 impl<S: CSTPayloadTag> CTFoundationEnum<S> {
     /// Runs `visitor` against the data held, whichever subtype it is of
@@ -97,6 +101,8 @@ impl<S: CSTPayloadTag> From<CTFoundationEnum<S>> for CorticalTypedEnum<S> {
     }
 }
 
+//endregion
+
 /// The generator of a cortical area, of any subtype of the Foundation cortical type
 pub type CTFoundationGenerator<FIQ> = CTFoundationEnum<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>>;
 
@@ -112,6 +118,9 @@ pub type CTFoundationStorageOrGenerator<FIQ> = CTFoundationEnum<CSTNeurogenesisT
 /// The spawning request of a cortical area, of any subtype of the Foundation cortical type
 #[cfg(feature = "alloc")]
 pub type CTFoundationSpawningRequest<FIQ> = CTFoundationEnum<CSTSpawningRequestTag<FIQ>>;
+
+
+//endregion
 
 //endregion
 
@@ -146,14 +155,6 @@ pub mod power {
     #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum CSTFoundationPower {
         ExclusivePower(NMExclusivePowerQuantKind),
-    }
-
-    impl From<CSTFoundationPower> for NMKind {
-        fn from(value: CSTFoundationPower) -> Self {
-            match value {
-                CSTFoundationPower::ExclusivePower(m) => NMKind::ExclusivePower(m),
-            }
-        }
     }
 
     impl CorticalSubType for CSTFoundationPower {
@@ -215,6 +216,17 @@ pub mod power {
     }
 
     impl CorticalTypeFoundation for CSTFoundationPower {}
+    
+
+    impl From<CSTFoundationPower> for NMKind {
+        fn from(value: CSTFoundationPower) -> Self {
+            match value {
+                CSTFoundationPower::ExclusivePower(m) => NMKind::ExclusivePower(m),
+            }
+        }
+    }
+    
+
 
     //endregion
 
@@ -275,17 +287,6 @@ pub mod power {
         }
     }
 
-    /// The generator of a Power cortical area
-    pub type CSTFoundationPowerNMEnumGenerator<FIQ> = CSTFoundationPowerNMEnum<NMNeurogenesisGeneratorTag<FIQ>>;
-
-    /// The stored neuron data of a Power cortical area
-    #[cfg(feature = "alloc")]
-    pub type CSTFoundationPowerNMEnumStorage<FIQ> = CSTFoundationPowerNMEnum<NMNeurogenesisStorageTag<FIQ>>;
-
-    /// The stored neuron data or the generator of a Power cortical area
-    #[cfg(feature = "alloc")]
-    pub type CSTFoundationPowerNMEnumStorageOrGenerator<FIQ> = CSTFoundationPowerNMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>;
-
     //endregion
 
     //region Supported Neuron Models
@@ -313,6 +314,7 @@ pub mod power {
         /// Default dimensions to use for this cortical subtype. Power is always exactly a single neuron
         const DEFAULT_DIMENSIONS: [usize; 4] = [1, 1, 1, 1]; // TODO direct const of DimensionalCorticalAreaDimensions
 
+        // TODO quick here for now, but we should make a better version later that is generic
         /// Supports a quantization of Exclusive Power under the Power subtype. Every quantization
         /// has the same defaults
         macro_rules! support_exclusive_power_quant {
