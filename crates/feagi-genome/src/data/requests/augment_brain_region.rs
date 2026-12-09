@@ -1,8 +1,8 @@
 use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
-use crate::genome::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
-use crate::genome::genome_interface_request::{GenomeInterfaceRequest, GenomeInterfaceRequestError, GenomeInterfaceRequestImpact, GenomeInterfaceResponse};
-use crate::genome::genomes::designer::GenomeDesigner;
-use crate::genome::genomes::{Genome, GenomeInternal};
+use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::data::requests::{GenomeInterfaceRequest, GenomeInterfaceRequestError, GenomeInterfaceRequestImpact, GenomeInterfaceResponse};
+use crate::data::genomes::designer::GenomeDesigner;
+use crate::data::genomes::{Genome, GenomeInternal};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::{Deserialize, Serialize};
 

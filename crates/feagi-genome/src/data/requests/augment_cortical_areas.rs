@@ -3,11 +3,11 @@ use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_genera
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_area::spawning::CorticalTypedSpawningRequest;
 use crate::basis::cortical_area::CorticalTypedGenerator;
-use crate::genome::containers::cortical_area::{CorticalAreaContainer, GenomeCorticalAreaContextDesigner};
-use crate::genome::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
-use crate::genome::genome_interface_request::{GenomeInterfaceRequest, GenomeInterfaceRequestError, GenomeInterfaceRequestImpact, GenomeInterfaceResponse};
-use crate::genome::genomes::designer::GenomeDesigner;
-use crate::genome::genomes::Genome;
+use crate::data::containers::cortical_area::{CorticalAreaContainer, GenomeCorticalAreaContextDesigner};
+use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::data::requests::{GenomeInterfaceRequest, GenomeInterfaceRequestError, GenomeInterfaceRequestImpact, GenomeInterfaceResponse};
+use crate::data::genomes::designer::GenomeDesigner;
+use crate::data::genomes::Genome;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeStepCorticalAreaAdd;
 use serde::{Deserialize, Serialize};

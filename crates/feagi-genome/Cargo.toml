@@ -24,6 +24,10 @@ alloc = [
     "feagi-basis/alloc", "feagi-connectome/alloc"
 ]
 
+# TODO feature genome server ( later genome client)
+
+# TODO feature genome data
+
 
 
 [dependencies]

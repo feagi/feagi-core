@@ -1,31 +1,41 @@
-use crate::basis::brain_region::{BrainRegionID};
+use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::genome::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
-use crate::genome::containers::cortical_area::CorticalAreaContainer;
-use crate::genome::genomes::{Genome, GenomeInternal};
+use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
+use crate::data::containers::cortical_area::CorticalAreaContainer;
+use crate::data::containers::{ContainerWithContext, GenomeObjectMetadata};
+use crate::data::genomes::Genome;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use std::collections::HashMap;
-use crate::basis::connectivity_rule::{UserDefinedConnectivityRuleEnum, UserDefinedConnectivityRuleID};
-use crate::genome::containers::GenomeObjectMetadata;
 use sealed::{GenesisDensityGeneratorOnly, GenesisDensityStorageOrGenerator};
+use std::collections::HashMap;
 
+// TODO naming disagreements with team, settle this asap!
 
+/// A storage genome that cannot store per element data. Light on memory but cannot hold trained
+/// data
 pub type GenomeStorageLite<FIQ: FeagiIndexQuantization> = GenomeStorage<FIQ, GenesisDensityGeneratorOnly>;
+
+/// A storage genome that has the ability to hold per element data. Can hold trained data
 pub type GenomeStorageFull<FIQ: FeagiIndexQuantization> = GenomeStorage<FIQ, GenesisDensityStorageOrGenerator>;
+
+/// Enum covering either Lite or Full Storage Genome
+pub enum GenomeStorageLiteOrFull<FIQ: FeagiIndexQuantization> {
+    Lite(GenomeStorageLite<FIQ>),
+    Full(GenomeStorageFull<FIQ>)
+}
 
 /// A genome that is meant to be exported and saved, and importable again. It prioritizes size over
 /// speed.
 pub struct GenomeStorage<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> {
     pub(crate) target_frequency: TargetFrequency,
-    pub(crate) root_brain_region: (BrainRegionContainer<BrainRegionHierarchyContextRoot>, ()),
-    pub(crate) inner_brain_regions: HashMap<BrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, ())>,
-    pub(crate) cortical_areas: HashMap<CorticalIdentifier, (CorticalAreaContainer<FIQ, Density::NeurogenesisType<FIQ>>, ())>,
+    pub(crate) root_brain_region: ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextRoot>, ()>,
+    pub(crate) inner_brain_regions: HashMap<BrainRegionID, ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextInner>, ()>>,
+    pub(crate) cortical_areas: HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, Density::NeurogenesisType<FIQ>>, ()>>,
 }
 
 impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage<FIQ, Density> {
-
-    pub fn new_void_genome_now(
+    
+    pub fn new_void_genome_now( // TODO maybe dont expose this public, have essentials instead exposed
         root_region_metadata: GenomeObjectMetadata,
         starting_freq: TargetFrequency) -> Self {
 
@@ -40,7 +50,7 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
 
         Self {
             target_frequency: starting_freq,
-            root_brain_region: (root, ()),
+            root_brain_region: ContainerWithContext::new(root, ()),
             inner_brain_regions: HashMap::new(),
             cortical_areas: HashMap::new(),
         }
@@ -50,45 +60,30 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
 }
 
 impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> Genome<FIQ> for GenomeStorage<FIQ, Density> {
-    fn get_root_brain_region(&self) -> &(BrainRegionContainer<BrainRegionHierarchyContextRoot>, Self::BrainRegionContext) {
-        &self.root_brain_region
-    }
-
-    fn get_inner_brain_regions(&self) -> &HashMap<BrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext)> {
-        &self.inner_brain_regions
-    }
-
-    fn get_cortical_areas(&self) -> &HashMap<CorticalIdentifier, (CorticalAreaContainer<FIQ, Self::NeuroGenesisContext>, Self::CorticalAreaContext)> {
-        &self.cortical_areas
-    }
-}
-
-impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeInternal<FIQ> for GenomeStorage<FIQ, Density> {
     type BrainRegionContext = ();
     type CorticalAreaContext = ();
     type NeuroGenesisContext = Density::NeurogenesisType<FIQ>;
 
-    fn get_root_brain_region_mut(&mut self) -> &mut (BrainRegionContainer<BrainRegionHierarchyContextRoot>, Self::BrainRegionContext) {
-        &mut self.root_brain_region
+    fn get_root_brain_region(&self) -> &ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextRoot>, ()> {
+        &self.root_brain_region
     }
 
-    fn get_inner_brain_regions_mut(&mut self) -> &mut HashMap<BrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext)> {
-        &mut self.inner_brain_regions
+    fn get_inner_brain_regions(&self) -> &HashMap<BrainRegionID, ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextInner>, ()>> {
+        &self.inner_brain_regions
     }
 
-    fn get_cortical_areas_mut(&mut self) -> &mut HashMap<CorticalIdentifier, (CorticalAreaContainer<FIQ, Self::NeuroGenesisContext>, Self::CorticalAreaContext)> {
-        &mut self.cortical_areas
-    }
-
-    fn get_user_defined_connectivity_rules(&self) -> &HashMap<UserDefinedConnectivityRuleID, (GenomeObjectMetadata, UserDefinedConnectivityRuleEnum<FIQ>)> {
-        todo!()
+    fn get_cortical_areas(&self) -> &HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, Self::NeuroGenesisContext>, ()>> {
+        &self.cortical_areas
     }
 }
 
+
+
+
 pub(crate) mod sealed {
-    use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+    use crate::basis::cortical_area::NeuroGenesisContext;
     use crate::basis::cortical_area::{CorticalTypedGenerator, CorticalTypedStorageOrGenerator};
-    use crate::genome::containers::cortical_area::NeuroGenesisContext;
+    use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
     /// defines the types of genesis allowed
     pub trait GenesisDensity {

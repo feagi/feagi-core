@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use feagi_connectome::connectome_basis::connectivity_generator::voxel_to_voxel::all_to_all::ConnectivityGeneratorVoxelAllToAll;
 use crate::basis::connectivity_rule::{ConnectivityRule, InnateConnectivityRuleType};
 use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleTypeVoxelToVoxel, ConnectivityRuleVoxelToVoxelEnum};
-use crate::genome::containers::GenomeObjectMetadata;
+use crate::data::containers::GenomeObjectMetadata;
 
 /// Connectivity Rule (Voxel to Voxel) that connects every neuron of every voxel of a source area
 /// to every neuron of every voxel of a destination area. Extremely expensive. No Parameters

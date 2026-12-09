@@ -1,104 +1,8 @@
 use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::genome::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use std::collections::HashSet;
 
-//region Contexts
-
-//region Genome Context
-
-/// Defines the additional data stored (or not) depending on the type of genome
-pub trait BrainRegionGenomeContext: Default {
-    /// Adds a given region as a child under this region
-    fn add_region_as_child(&mut self, id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError>;
-
-    fn remove_region_as_child(&mut self, id: &BrainRegionID) -> Result<(), BrainRegionGenomeContextError>;
-
-    /// Adds a given cortical area as a child under this region
-    fn add_area_as_child(&mut self, id: CorticalIdentifier) -> Result<(), BrainRegionGenomeContextError>;
-
-    fn remove_area_as_child(&mut self, id: &CorticalIdentifier) -> Result<(), BrainRegionGenomeContextError>;
-}
-
-//region Storage
-
-/// In the case of dense storage, we dont want to store additional data
-impl BrainRegionGenomeContext for () {
-    fn add_region_as_child(&mut self, _id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
-        Ok(())
-    }
-
-    fn remove_region_as_child(&mut self, _id: &BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
-        Ok(())
-    }
-
-    fn add_area_as_child(&mut self, _id: CorticalIdentifier) -> Result<(), BrainRegionGenomeContextError> {
-        Ok(())
-    }
-
-    fn remove_area_as_child(&mut self, _id: &CorticalIdentifier) -> Result<(), BrainRegionGenomeContextError> {
-        Ok(())
-    }
-}
-
-//endregion
-
-/// In the case of runtime, we will use memory to offer rapid lookups
-#[derive(Default)]
-pub struct BrainRegionContextDesigner {
-    pub contained_brain_regions: HashSet<BrainRegionID>,
-    pub contained_cortical_areas: HashSet<CorticalIdentifier>,
-}
-
-impl BrainRegionGenomeContext for BrainRegionContextDesigner {
-    fn add_region_as_child(&mut self, id: BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
-        if self.contained_brain_regions.insert(id) {
-            Ok(())
-        } else {
-            Err(BrainRegionGenomeContextError::CannotAddDuplicateChildBrainRegionID)
-        }
-    }
-
-    fn remove_region_as_child(&mut self, id: &BrainRegionID) -> Result<(), BrainRegionGenomeContextError> {
-        if self.contained_brain_regions.remove(&id) {
-            Ok(())
-        } else {
-            Err(BrainRegionGenomeContextError::CannotRemoveNonChildBrainRegionID)
-        }
-    }
-
-    fn add_area_as_child(&mut self, id: CorticalIdentifier) -> Result<(), BrainRegionGenomeContextError> {
-        if self.contained_cortical_areas.insert(id) {
-            Ok(())
-        } else {
-            Err(BrainRegionGenomeContextError::CannotAddDuplicateChildCorticalArea)
-        }
-    }
-
-    fn remove_area_as_child(&mut self, id: &CorticalIdentifier) -> Result<(), BrainRegionGenomeContextError> {
-        if self.contained_cortical_areas.remove(&id) {
-            Ok(())
-        } else {
-            Err(BrainRegionGenomeContextError::CannotRemoveNonChildCorticalArea)
-        }
-    }
-}
-
-/// Some error when modifying specific context data for a brain region. Any error here
-/// points to data corruption
-#[derive(Debug, thiserror::Error)]
-pub enum BrainRegionGenomeContextError {
-    #[error("Cannot Add Duplicate Brain Region ID as a child again!")]
-    CannotAddDuplicateChildBrainRegionID,
-    #[error("Cannot remove non-child Brain Region ID!")]
-    CannotRemoveNonChildBrainRegionID,
-    #[error("Cannot Add Duplicate Cortical Area ID as a child again!")]
-    CannotAddDuplicateChildCorticalArea,
-    #[error("Cannot remove non-child Cortical Area ID!")]
-    CannotRemoveNonChildCorticalArea,
-}
-
-//endregion
 
 //region Hierarchy Context
 
@@ -127,9 +31,6 @@ impl BrainRegionHierarchyContext for BrainRegionHierarchyContextInner {
 
 //endregion
 
-//endregion
-
-//region Data
 
 /// Methods expected for any container type, all brain regions will have these immut methods
 pub trait BrainRegionContainerUniversal {
@@ -209,6 +110,7 @@ impl BrainRegionContainer<BrainRegionHierarchyContextInner> {
 
 //endregion
 
+/*
 //region ContainerRef / Mut
 
 pub enum BrainRegionContainerRef<'a> {
@@ -277,4 +179,5 @@ impl<'a> BrainRegionContainerUniversalMut for BrainRegionContainerRefMut<'a> {
 }
 //endregion
 
-//endregion
+
+ */

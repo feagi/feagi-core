@@ -1,0 +1,181 @@
+use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::basis::cortical_area::CorticalTypedGenerator;
+use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
+use crate::data::containers::cortical_area::{CorticalAreaContainer};
+use crate::data::genomes::Genome;
+use feagi_basis::target_frequency::TargetFrequency;
+use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use std::collections::{HashMap, HashSet};
+use feagi_connectome::connectome_basis::neuron_model::wrapped_indexing::CorticalAreaEngineIndex;
+use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, NeuronVisualizationVoxelByteIndex};
+use feagi_connectome::connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
+use crate::basis::brain_region::BrainRegionID;
+use crate::data::containers::ContainerWithContext;
+use crate::data::genomes::storage::GenomeStorage;
+use crate::data::genomes::storage::sealed::GenesisDensity;
+
+pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
+    pub(crate) state: DesignerGenomeState,
+    pub(crate) target_frequency: TargetFrequency,
+    pub(crate) root_brain_region: ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextRoot>, BrainRegionDesignerContext>,
+    pub(crate) inner_brain_regions: HashMap<BrainRegionID, ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextInner>, BrainRegionDesignerContext>>,
+    pub(crate) cortical_areas: HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, CorticalTypedGenerator<FIQ>>, CorticalAreaDesignerContext<FIQ>>>,
+}
+
+
+impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
+    
+    pub async fn new_from_storage<Density: GenesisDensity>(storage: GenomeStorage<FIQ, Density>, ) -> Self {
+
+        // NOTE: Assuming Genome Storage is valid
+
+        let mut designer = Self {
+            state: DesignerGenomeState::WaitingOnNPU,
+            target_frequency: storage.target_frequency,
+            root_brain_region: ContainerWithContext::new(
+                storage.root_brain_region.base_data,
+                BrainRegionDesignerContext::default()
+            ),
+            inner_brain_regions: HashMap::new(),
+            cortical_areas: HashMap::new()
+        };
+
+        //TODO for connectivity_rule in storage.
+
+        for (region_id, no_context) in storage.inner_brain_regions {
+            designer.insert_inner_brain_region(region_id, no_context);
+        }
+
+        for (cortical_id, no_context) in storage.cortical_areas{
+
+            let cortical_data = no_context.base_data;
+            cortical_data.neurogenesis.
+
+
+            // TODO vectorize
+            // TODO proper index retrieval
+            let context = CorticalAreaDesignerContext {
+                incoming_mappings: Default::default(),
+                outgoing_mappings: Default::default(),
+                cortical_area_index: CorticalAreaEngineIndex::QUANT_ZERO,
+                visualization_array_read_start_index: CorticalAreaVisualizationContext::<FIQ>::DimensionalVoxelIndex(NeuronVisualizationVoxelByteIndex::QUANT_ZERO),
+                engine_index: BurstEngineIndex(0),
+            };
+
+
+
+        }
+
+        // TODO connectome
+
+
+
+        designer
+    }
+
+    /// Whats the current state of the designer genome?
+    pub fn get_current_state(&self) -> &DesignerGenomeState {
+        &self.state
+    }
+
+
+
+    // TODO add checks
+    fn insert_inner_brain_region(&mut self, this_id: BrainRegionID, new_region: ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextInner>, ()>) {
+
+        // TODO confirm no collisions
+
+        if &new_region.base_data.hierarchy.parent_region == &self.root_brain_region.base_data.hierarchy.root_id {
+            self.inner_brain_regions.insert(this_id, BrainRegionDesignerContext::from_no_context(new_region));
+            return
+        }
+        if let Some(parent_region) = self.inner_brain_regions.get_mut(&new_region.base_data.hierarchy.parent_region) {
+            parent_region.context_data.contained_brain_regions.insert(this_id.clone());
+            self.inner_brain_regions.insert(this_id, BrainRegionDesignerContext::from_no_context(new_region));
+            return
+        }
+        panic!("Tried to insert region with invalid parent")
+
+    }
+
+    // TODO add checks
+    fn insert_cortical_area(&mut self, this_id: CorticalIdentifier, new_area: ContainerWithContext<CorticalAreaContainer<FIQ, CorticalTypedGenerator<FIQ>>, CorticalAreaDesignerContext<FIQ>>) {
+
+        // TODO confirm no collisions
+
+        if &new_area.base_data.parent_region == &self.root_brain_region.base_data.hierarchy.root_id {
+            // TODO validity space check
+            self.cortical_areas.insert(this_id, new_area);
+            return
+        }
+        if let Some(parent_region) = self.inner_brain_regions.get_mut(&new_area.base_data.parent_region) {
+            // TODO validity space check
+
+            parent_region.context_data.contained_cortical_areas.insert(this_id.clone());
+            self.cortical_areas.insert(this_id, new_area);
+            return
+        }
+        panic!("Tried to insert area with invalid parent")
+
+    }
+}
+
+
+impl<FIQ: FeagiIndexQuantization> Genome<FIQ> for GenomeDesigner<FIQ> {
+    type BrainRegionContext = BrainRegionDesignerContext;
+    type CorticalAreaContext = CorticalAreaDesignerContext<FIQ>;
+    type NeuroGenesisContext = CorticalTypedGenerator<FIQ>;
+
+    fn get_root_brain_region(&self) -> &ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextRoot>, Self::BrainRegionContext> {
+        &self.root_brain_region
+    }
+
+    fn get_inner_brain_regions(&self) -> &HashMap<BrainRegionID, ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext>> {
+        &self.inner_brain_regions
+    }
+
+    fn get_cortical_areas(&self) -> &HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, Self::NeuroGenesisContext>, Self::CorticalAreaContext>> {
+        &self.cortical_areas
+    }
+}
+
+
+
+#[derive(Default)]
+pub struct BrainRegionDesignerContext {
+    pub contained_brain_regions: HashSet<BrainRegionID>,
+    pub contained_cortical_areas: HashSet<CorticalIdentifier>,
+}
+
+impl BrainRegionDesignerContext {
+    pub fn from_no_context(
+        no_context: ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextInner>, ()>
+    ) -> ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextInner>, BrainRegionDesignerContext> {
+        ContainerWithContext::new(no_context.base_data, BrainRegionDesignerContext::default())
+    }
+}
+
+pub struct CorticalAreaDesignerContext<FIQ: FeagiIndexQuantization> {
+    pub incoming_mappings: HashSet<CorticalIdentifier>,
+    pub outgoing_mappings: HashSet<CorticalIdentifier>,
+    /// What index is the cortical area saved under within the engine
+    pub cortical_area_index: CorticalAreaEngineIndex<FIQ::CorticalAreaIndexCountQuant>,
+    /// Where to start reading the information in the visualization feed
+    pub visualization_array_read_start_index: CorticalAreaVisualizationContext<FIQ>,
+    /// What engine is the cortical area under
+    pub engine_index: BurstEngineIndex,
+}
+
+
+
+/// Akin to NPU state, but we keep this local for rapid lookups and responses
+#[repr(u8)]
+pub enum DesignerGenomeState {
+    Paused,
+    WaitingOnNPU,
+    Running
+}
+
+
+
+

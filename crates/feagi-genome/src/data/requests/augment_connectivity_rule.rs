@@ -1,8 +1,8 @@
 use crate::basis::connectivity_rule::{ConnectivityRuleIdentifierEnum, UserDefinedConnectivityRuleEnum};
-use crate::genome::containers::GenomeObjectMetadata;
-use crate::genome::genome_interface_request::{GenomeInterfaceRequest, GenomeInterfaceRequestError, GenomeInterfaceRequestImpact, GenomeInterfaceResponse};
-use crate::genome::genomes::designer::GenomeDesigner;
-use crate::genome::genomes::Genome;
+use crate::data::containers::GenomeObjectMetadata;
+use crate::data::requests::{GenomeInterfaceRequest, GenomeInterfaceRequestError, GenomeInterfaceRequestImpact, GenomeInterfaceResponse};
+use crate::data::genomes::designer::GenomeDesigner;
+use crate::data::genomes::Genome;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::{Deserialize, Serialize};
 

@@ -9,7 +9,7 @@ use feagi_connectome::connectome_basis::connectivity_generator::{ConnectivityGen
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::NeuronLayout;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleVoxelIdentifierEnum, ConnectivityRuleVoxelToVoxelEnum, UserDefinedConnectivityRuleVoxelToVoxelEnum};
-use crate::genome::containers::GenomeObjectMetadata;
+use crate::data::containers::GenomeObjectMetadata;
 
 /// A defines how neurons map to each other between cortical areas within a mapping entry
 pub trait ConnectivityRule<FIQ: FeagiIndexQuantization>:

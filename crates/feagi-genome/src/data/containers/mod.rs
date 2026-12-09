@@ -1,9 +1,10 @@
-use feagi_basis::collections::spatial_context::integer_signed::SignedIntegerSpatial;
-use serde::{Deserialize, Serialize};
-
 pub mod brain_region;
 pub mod cortical_area;
 pub mod cortical_mapping;
+
+use feagi_basis::collections::spatial_context::integer_signed::SignedIntegerSpatial;
+use serde::{Deserialize, Serialize};
+use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 //region Positioning
 
 /// Specifies that a given genome object has positioning context in 2D and 3D space
@@ -50,6 +51,20 @@ SignedIntegerSpatial<i64, 2>;
 pub struct GenomeObjectMetadata {
     pub name: String,
     pub description: String,
+}
+
+//endregion
+
+//region Containers
+
+/// Pairs a container of base universal data with context (additional specific data) for a specific use
+pub struct ContainerWithContext<BaseData, ContextData> {
+    pub base_data: BaseData,
+    pub context_data: ContextData
+}
+
+impl<BaseData, ContextData> ContainerWithContext<BaseData, ContextData> {
+    pub fn new(base_data: BaseData, context_data: ContextData) -> Self { Self{base_data, context_data} }
 }
 
 //endregion

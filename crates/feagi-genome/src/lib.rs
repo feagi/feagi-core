@@ -1,5 +1,5 @@
 pub mod basis;
-pub mod workers;
 
-#[cfg(feature = "std")]
-pub mod genome;
+#[cfg(feature = "std")] // TODO feature genome_data
+pub mod data;
+pub mod genome_worker;

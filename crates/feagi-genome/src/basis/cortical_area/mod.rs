@@ -2,6 +2,8 @@ pub mod cortical_identifiers;
 pub mod foundation;
 pub mod processing;
 
+use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
+use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError, FauxCorticalIdentifier};
 use crate::basis::cortical_area::foundation::{CTFoundationSubtypedGenerator, CTFoundationSubtypedKind};
 use crate::basis::cortical_area::processing::{CTProcessingSubtypedGenerator, CTProcessingSubtypedKind};
 use cortical_identifiers::inner::CorticalIdentifierInner;
@@ -9,13 +11,11 @@ use cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::{NeuronLayoutRestrictor, NeuronLayoutTag};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_models::neuron_models::models::kind::NMKind;
-#[cfg(feature = "alloc")]
-use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisStorageOrGenerator, NMNeurogenesisStorage};
 use feagi_connectome::connectome_models::neuron_models::models::{NMModeled, NMNeurogenesisGenerator};
+#[cfg(feature = "alloc")]
+use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisStorage, NMNeurogenesisStorageOrGenerator};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError, FauxCorticalIdentifier};
-use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
 
 /// A cortical type is a higher level description of a cortical area. It has a set layout, but
 /// could be a variety of neuron layouts (of that given layout). This is first extended by another
@@ -90,15 +90,15 @@ pub trait CorticalType: Sized + Copy + Into<NMKind> {
 /// Logic for spawning Cortical areas by their Cortical Type
 #[cfg(feature = "alloc")] // TODO lock behind genome requirement too
 pub mod spawning {
-    use crate::basis::cortical_area::cortical_identifiers::inner::{CorticalIdentifierCollisionPolicy, CorticalIdentifierInner, CorticalIdentifierInnerEncoder, CorticalIdentifierInnerParseError};
+    use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
+    use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
+    use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
+    use crate::basis::cortical_area::foundation::CTFoundationSubtypedSpawningRequest;
+    use crate::basis::cortical_area::processing::CTProcessingSubtypedSpawningRequest;
     use crate::basis::cortical_area::{CorticalType, CorticalTypedGenerator, CorticalTypedStorageOrGenerator};
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
     use serde::{Deserialize, Serialize};
     use std::fmt::Debug;
-    use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
-    use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
-    use crate::basis::cortical_area::foundation::CTFoundationSubtypedSpawningRequest;
-    use crate::basis::cortical_area::processing::CTProcessingSubtypedSpawningRequest;
 
     /// Cortical typed spawning parameters at the request stage. Contains the neurogenesis,
     /// cortical identifier parameters, and other things needed to keep everything cortical type
@@ -301,4 +301,13 @@ impl<FIQ: FeagiIndexQuantization> From<CorticalTypedStorageOrGenerator<FIQ>> for
 
 //endregion
 
+/// If we only allow storage, Generator, or Either
+pub trait NeuroGenesisContext<FIQ: FeagiIndexQuantization> {
+    // TODO Get / Set Properties
+}
 
+impl<FIQ: FeagiIndexQuantization> NeuroGenesisContext<FIQ> for CorticalTypedGenerator<FIQ> {}
+
+impl<FIQ: FeagiIndexQuantization> NeuroGenesisContext<FIQ> for CorticalTypedStorage<FIQ> {}
+
+impl<FIQ: FeagiIndexQuantization> NeuroGenesisContext<FIQ> for CorticalTypedStorageOrGenerator<FIQ> {}

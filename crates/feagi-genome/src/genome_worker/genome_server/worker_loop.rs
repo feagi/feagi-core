@@ -1,9 +1,11 @@
-use crate::genome::containers::GenomeObjectMetadata;
-use crate::workers::genome_manager::requests::category_structs::GenomeManagerResponders;
-use crate::workers::genome_manager::response_processing::burst_engine::burst_engine_response;
-use crate::workers::genome_manager::response_processing::cortical_area::cortical_area_response;
-use crate::workers::genome_manager::response_processing::morphology::morphology_response;
-use crate::workers::genome_manager::response_processing::region::region_response;
+use crate::data::containers::GenomeObjectMetadata;
+use crate::data::genomes::designer::GenomeDesigner;
+use crate::data::genomes::storage::GenomeStorageLite;
+use crate::genome_worker::genome_server::requests::category_structs::GenomeManagerResponders;
+use crate::genome_worker::genome_server::response_processing::burst_engine::burst_engine_response;
+use crate::genome_worker::genome_server::response_processing::cortical_area::cortical_area_response;
+use crate::genome_worker::genome_server::response_processing::morphology::morphology_response;
+use crate::genome_worker::genome_server::response_processing::region::region_response;
 use core::ops::ControlFlow;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
@@ -12,8 +14,6 @@ use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_comma
 use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::genome::genomes::designer::GenomeDesigner;
-use crate::genome::genomes::storage::GenomeStorageLite;
 
 /// How long the genome manager sleeps when no command or request is waiting. Bounds how late a
 /// request is answered while idle
