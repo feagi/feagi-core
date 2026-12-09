@@ -71,6 +71,17 @@ impl<P: NMPayloadTag> NMFeagiSimpleQuantEnum<P> {
             Self::Standard32Bit(_) => NMFeagiSimpleQuantKind::Standard32Bit(NMFeagiSimpleQuantStandard32Bit),
         }
     }
+
+    /// The cortical level context of the layout of the neurogenesis held, whichever quantization it is
+    pub fn get_layout_cortical_context<FIQ: ::connectome_basis::quantization_levels::FeagiIndexQuantization>(&self) -> ::connectome_basis::neuron_model::neuron_layout::CorticalLayoutContextEnum<FIQ>
+    where
+        P: crate::neuron_models::models::NMNeurogenesisTagType<FIQ>,
+    {
+        use crate::neuron_models::models::NMNeurogenesisTagType;
+        match self {
+            Self::Standard32Bit(v) => <P as NMNeurogenesisTagType<FIQ>>::get_layout_cortical_context::<NMFeagiSimpleQuantStandard32Bit>(v),
+        }
+    }
 }
 
 impl<P: NMPayloadTag> Clone for NMFeagiSimpleQuantEnum<P>

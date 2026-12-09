@@ -194,6 +194,20 @@ impl<P: NMPayloadTag> NMExclusiveDeathQuantEnum<P> {
             Self::Float64(_) => NMExclusiveDeathQuantKind::Float64(NMExclusiveDeathQuantFloat64),
         }
     }
+
+    /// The cortical level context of the layout of the neurogenesis held, whichever quantization it is
+    pub fn get_layout_cortical_context<FIQ: ::connectome_basis::quantization_levels::FeagiIndexQuantization>(&self) -> ::connectome_basis::neuron_model::neuron_layout::CorticalLayoutContextEnum<FIQ>
+    where
+        P: crate::neuron_models::models::NMNeurogenesisTagType<FIQ>,
+    {
+        use crate::neuron_models::models::NMNeurogenesisTagType;
+        match self {
+            Self::Float16(v) => <P as NMNeurogenesisTagType<FIQ>>::get_layout_cortical_context::<NMExclusiveDeathQuantFloat16>(v),
+            Self::BFloat16(v) => <P as NMNeurogenesisTagType<FIQ>>::get_layout_cortical_context::<NMExclusiveDeathQuantBFloat16>(v),
+            Self::Float32(v) => <P as NMNeurogenesisTagType<FIQ>>::get_layout_cortical_context::<NMExclusiveDeathQuantFloat32>(v),
+            Self::Float64(v) => <P as NMNeurogenesisTagType<FIQ>>::get_layout_cortical_context::<NMExclusiveDeathQuantFloat64>(v),
+        }
+    }
 }
 
 impl<P: NMPayloadTag> Clone for NMExclusiveDeathQuantEnum<P>

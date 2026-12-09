@@ -9,6 +9,8 @@ use core::marker::PhantomData;
 use connectome_basis::neuron_model::neurogenesis::from_storage::NeurogenesisByStorage;
 #[cfg(feature = "alloc")]
 use connectome_basis::neuron_model::neurogenesis::NeurogenesisStorageOrGenerator;
+use connectome_basis::neuron_model::neurogenesis::NeurogenesisMethod;
+use connectome_basis::neuron_model::neuron_layout::{CorticalLayoutContextEnum, NeuronLayout, NeuronLayoutOf};
 use connectome_basis::neuron_model::NeuronModel;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 
@@ -41,11 +43,24 @@ pub trait NMPayloadTag {
     type Of<NM: NeuronModel>;
 }
 
+/// A NM Payload that represents some form of Neurogenesis: the generator, the storage, or either.
+/// Each says how to read its own data, for any neuron model
+pub trait NMNeurogenesisTagType<FIQ: FeagiIndexQuantization>: NMPayloadTag {
+    /// The cortical level context of the layout of the given neurogenesis, as an enum
+    fn get_layout_cortical_context<NM: NeuronModel>(data: &Self::Of<NM>) -> CorticalLayoutContextEnum<FIQ>;
+}
+
 /// Tag selecting the generator of a neuron model's cortical area
 pub struct NMNeurogenesisGeneratorTag<FIQ>(PhantomData<FIQ>);
 
 impl<FIQ: FeagiIndexQuantization> NMPayloadTag for NMNeurogenesisGeneratorTag<FIQ> {
     type Of<NM: NeuronModel> = NM::NeurogenesisByGenerator<FIQ>;
+}
+
+impl<FIQ: FeagiIndexQuantization> NMNeurogenesisTagType<FIQ> for NMNeurogenesisGeneratorTag<FIQ> {
+    fn get_layout_cortical_context<NM: NeuronModel>(data: &NM::NeurogenesisByGenerator<FIQ>) -> CorticalLayoutContextEnum<FIQ> {
+        layout_cortical_context_of::<FIQ, NM, _>(data)
+    }
 }
 
 /// Tag selecting the stored neuron data of a cortical area
@@ -57,6 +72,13 @@ impl<FIQ: FeagiIndexQuantization> NMPayloadTag for NMNeurogenesisStorageTag<FIQ>
     type Of<NM: NeuronModel> = NeurogenesisByStorage<FIQ, NM>;
 }
 
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> NMNeurogenesisTagType<FIQ> for NMNeurogenesisStorageTag<FIQ> {
+    fn get_layout_cortical_context<NM: NeuronModel>(data: &NeurogenesisByStorage<FIQ, NM>) -> CorticalLayoutContextEnum<FIQ> {
+        layout_cortical_context_of::<FIQ, NM, _>(data)
+    }
+}
+
 /// Tag selecting the stored neuron data or the generator of a cortical area
 #[cfg(feature = "alloc")]
 pub struct NMNeurogenesisStorageOrGeneratorTag<FIQ>(PhantomData<FIQ>);
@@ -64,6 +86,16 @@ pub struct NMNeurogenesisStorageOrGeneratorTag<FIQ>(PhantomData<FIQ>);
 #[cfg(feature = "alloc")]
 impl<FIQ: FeagiIndexQuantization> NMPayloadTag for NMNeurogenesisStorageOrGeneratorTag<FIQ> {
     type Of<NM: NeuronModel> = NeurogenesisStorageOrGenerator<FIQ, NM>;
+}
+
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> NMNeurogenesisTagType<FIQ> for NMNeurogenesisStorageOrGeneratorTag<FIQ> {
+    fn get_layout_cortical_context<NM: NeuronModel>(data: &NeurogenesisStorageOrGenerator<FIQ, NM>) -> CorticalLayoutContextEnum<FIQ> {
+        match data {
+            NeurogenesisStorageOrGenerator::Storage(storage) => layout_cortical_context_of::<FIQ, NM, _>(storage),
+            NeurogenesisStorageOrGenerator::Generator(generator) => layout_cortical_context_of::<FIQ, NM, _>(generator),
+        }
+    }
 }
 
 //endregion
@@ -161,7 +193,32 @@ impl<FIQ: FeagiIndexQuantization> From<NMEnum<NMNeurogenesisStorageTag<FIQ>>> fo
     }
 }
 
+impl<P: NMPayloadTag> NMEnum<P> {
+    pub fn get_layout_cortical_context<FIQ: FeagiIndexQuantization>(&self) -> CorticalLayoutContextEnum<FIQ>
+    where
+        P: NMNeurogenesisTagType<FIQ>,
+    {
+        match self {
+            Self::FeagiAdvanced(v) => v.get_layout_cortical_context(),
+            Self::FeagiSimple(v) => v.get_layout_cortical_context(),
+            Self::ExclusiveDeath(v) => v.get_layout_cortical_context(),
+            Self::ExclusivePower(v) => v.get_layout_cortical_context(),
+            Self::MemoryFireHashing(v) => v.get_layout_cortical_context(),
+        }
+    }
+}
+
 //endregion
+
+/// The cortical level context of the layout of any neurogenesis method, as an enum
+fn layout_cortical_context_of<FIQ, NM, Method>(method: &Method) -> CorticalLayoutContextEnum<FIQ>
+where
+    FIQ: FeagiIndexQuantization,
+    NM: NeuronModel,
+    Method: NeurogenesisMethod<FIQ, NM>,
+{
+    <NeuronLayoutOf<FIQ, NM> as NeuronLayout<FIQ>>::cortical_layout_context_as_enum(method.get_cortical_layout_context())
+}
 
 
 /// when going from some enums to others. `K` is the kind enum of the enum being unwrapped, such

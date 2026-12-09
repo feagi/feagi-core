@@ -4,9 +4,8 @@ use feagi_basis::collections::spatial_helpers::spatial_index_context::SpatialHel
 use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex, DimensionalCorticalAreaDimensions, DimensionalCorticalAreaNeuronCoordinates};
 use feagi_basis::prelude::{QuantizedUnsignedIntegerTrait, SpatialCoordinate};
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
-use crate::neuron_model::neuron_layout::{NeuronLayout, NeuronLayoutChangePolicy, NeuronLayoutError, NeuronLayoutRestrictor, NeuronLayoutSparsity, NeuronLayoutTag};
+use crate::neuron_model::neuron_layout::{CorticalLayoutContextEnum, NeuronLayout, NeuronLayoutChangePolicy, NeuronLayoutError, NeuronLayoutRestrictor, NeuronLayoutSparsity, NeuronLayoutTag};
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::visualization::NeuronVisualizationVoxelBitIndex;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NeuronLayoutVoxel<FIQ: FeagiIndexQuantization> {
@@ -59,7 +58,11 @@ impl<FIQ: FeagiIndexQuantization, > NeuronLayout<FIQ> for NeuronLayoutVoxel<FIQ>
     type NeuronLevelContext = DimensionalCorticalAreaNeuronCoordinates<FIQ::NeuronIndexQuant>;
 
     fn get_cortical_layout_context(&self) -> &Self::CorticalLevelContext {
-        &self.helper.get_dimensions()
+        self.helper.get_dimensions()
+    }
+
+    fn cortical_layout_context_as_enum(context: &Self::CorticalLevelContext) -> CorticalLayoutContextEnum<FIQ> {
+        CorticalLayoutContextEnum::Voxel(*context)
     }
 
     fn get_number_neurons_to_allocate_for(&self) -> CorticalAreaNeuronCount<FIQ::NeuronIndexQuant> {

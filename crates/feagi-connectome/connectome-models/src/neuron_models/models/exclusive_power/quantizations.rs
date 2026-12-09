@@ -194,6 +194,20 @@ impl<P: NMPayloadTag> NMExclusivePowerQuantEnum<P> {
             Self::Float64(_) => NMExclusivePowerQuantKind::Float64(NMExclusivePowerQuantFloat64),
         }
     }
+
+    /// The cortical level context of the layout of the neurogenesis held, whichever quantization it is
+    pub fn get_layout_cortical_context<FIQ: ::connectome_basis::quantization_levels::FeagiIndexQuantization>(&self) -> ::connectome_basis::neuron_model::neuron_layout::CorticalLayoutContextEnum<FIQ>
+    where
+        P: crate::neuron_models::models::NMNeurogenesisTagType<FIQ>,
+    {
+        use crate::neuron_models::models::NMNeurogenesisTagType;
+        match self {
+            Self::Float16(v) => <P as NMNeurogenesisTagType<FIQ>>::get_layout_cortical_context::<NMExclusivePowerQuantFloat16>(v),
+            Self::BFloat16(v) => <P as NMNeurogenesisTagType<FIQ>>::get_layout_cortical_context::<NMExclusivePowerQuantBFloat16>(v),
+            Self::Float32(v) => <P as NMNeurogenesisTagType<FIQ>>::get_layout_cortical_context::<NMExclusivePowerQuantFloat32>(v),
+            Self::Float64(v) => <P as NMNeurogenesisTagType<FIQ>>::get_layout_cortical_context::<NMExclusivePowerQuantFloat64>(v),
+        }
+    }
 }
 
 impl<P: NMPayloadTag> Clone for NMExclusivePowerQuantEnum<P>

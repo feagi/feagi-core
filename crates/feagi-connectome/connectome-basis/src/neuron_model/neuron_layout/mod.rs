@@ -2,7 +2,8 @@
 
 use core::fmt::Debug;
 use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex};
-use crate::neuron_model::neuron_layout::voxel::NeuronLayoutRestrictionVoxelError;
+use crate::neuron_model::neuron_layout::single_stepped_dynamic::NeuronLayoutSingleSteppedDynamic;
+use crate::neuron_model::neuron_layout::voxel::{NeuronLayoutRestrictionVoxelError, NeuronLayoutVoxel};
 use crate::neuron_model::NeuronModel;
 use crate::quantization_levels::FeagiIndexQuantization;
 
@@ -32,6 +33,14 @@ pub trait NeuronLayout<FIQ: FeagiIndexQuantization, >: Clone + Copy + Debug + Pa
 
     /// Get the saved cortical area layout context (ex: dimensions, size, etc)
     fn get_cortical_layout_context(&self) -> &Self::CorticalLevelContext;
+
+    /// Wraps a cortical level context of this layout as an enum
+    fn cortical_layout_context_as_enum(context: &Self::CorticalLevelContext) -> CorticalLayoutContextEnum<FIQ>;
+
+    /// Copy the cortical level context of the layout as an enum
+    fn copy_cortical_layout_context_as_enum(&self) -> CorticalLayoutContextEnum<FIQ> {
+        Self::cortical_layout_context_as_enum(self.get_cortical_layout_context())
+    }
 
     /// Gets the (max) number of neurons that this layout encloses to have allocation for
     fn get_number_neurons_to_allocate_for(&self) -> CorticalAreaNeuronCount<FIQ::NeuronIndexQuant>;
@@ -64,7 +73,6 @@ pub trait NeuronLayoutRestrictor<FIQ: FeagiIndexQuantization>: Clone + Copy + De
 }
 
 
-
 /// Allows defining the Neuron Layout type without knowing the FIQ in the moment
 pub trait NeuronLayoutTag: Clone + Debug {
     type Layout<FIQ: FeagiIndexQuantization>: NeuronLayout<FIQ>;
@@ -76,6 +84,12 @@ pub type NeuronLayoutOf<FIQ, NM> = <<NM as NeuronModel>::NeuronLayoutTag as Neur
 /// Returns the Cortical Context of the Neuron layout of the given Neuron model at the given index Quant
 pub type CorticalLayoutContextOf<FIQ, NM>
     = <<<NM as NeuronModel>::NeuronLayoutTag as NeuronLayoutTag>::Layout<FIQ> as NeuronLayout<FIQ>>::CorticalLevelContext;
+
+/// The cortical level context of a layout as an enum
+pub enum CorticalLayoutContextEnum<FIQ: FeagiIndexQuantization> {
+    SingleSteppedDynamic(<NeuronLayoutSingleSteppedDynamic<FIQ> as NeuronLayout<FIQ>>::CorticalLevelContext),
+    Voxel(<NeuronLayoutVoxel<FIQ> as NeuronLayout<FIQ>>::CorticalLevelContext),
+}
 
 
 

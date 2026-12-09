@@ -109,6 +109,7 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 }
                 CorticalAreaRequests::ReadCorticalAreaGeometry(m) => {
 
+
                     let mut areas: HashMap<CorticalIdentifierBase64, CorticalAreaGeometry> = HashMap::with_capacity(graph.cortical_areas.len());
                     for (id, area) in &graph.cortical_areas {
                         let (x, y, z) = from_coord_3d_to_bv_coord(&area.base_data.positioning.position_3d);

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use crate::neuron_model::neuron_layout::{NeuronLayout, NeuronLayoutChangePolicy, NeuronLayoutError, NeuronLayoutRestrictor, NeuronLayoutSparsity, NeuronLayoutTag};
+use crate::neuron_model::neuron_layout::{CorticalLayoutContextEnum, NeuronLayout, NeuronLayoutChangePolicy, NeuronLayoutError, NeuronLayoutRestrictor, NeuronLayoutSparsity, NeuronLayoutTag};
 use crate::quantization_levels::FeagiIndexQuantization;
 
 /// General linear layout that can grow up to one neuron per burst
@@ -20,6 +20,10 @@ impl<FIQ: FeagiIndexQuantization, > NeuronLayout<FIQ> for NeuronLayoutSingleStep
 
     fn get_cortical_layout_context(&self) -> &Self::CorticalLevelContext {
         &self.neuron_count
+    }
+
+    fn cortical_layout_context_as_enum(context: &Self::CorticalLevelContext) -> CorticalLayoutContextEnum<FIQ> {
+        CorticalLayoutContextEnum::SingleSteppedDynamic(*context)
     }
 
     fn get_number_neurons_to_allocate_for(&self) -> CorticalAreaNeuronCount<FIQ::NeuronIndexQuant> {
