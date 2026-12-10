@@ -7,7 +7,7 @@ use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 
 /// A morphology definition, as listed by `Morphologies`
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct MorphologyDefinition {
+struct MorphologyDefinition {
     /// Morphology name
     pub name: String,
     /// Morphology type (vectors, patterns, functions, composite)
@@ -16,9 +16,17 @@ pub struct MorphologyDefinition {
     /// Morphology class (e.g. custom)
     pub class: String,
     /// Type specific parameters
-    pub parameters: serde_json::Value,
+    pub parameters: MorphologyDefinitionParameters,
     /// Where the definition came from (always "genome")
     pub source: String,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+enum MorphologyDefinitionParameters {
+    #[serde(rename = "functions")]
+    Functions(),
+    #[serde(rename = "vectors")]
+    Vectors(Vec<[i32; 3]>)
 }
 
 define_request_message_category! {
@@ -30,6 +38,7 @@ define_request_message_category! {
             path: "morphology_list",
             description: "Get all morphology names in alphabetical order",
             alloc_only: true,
+            flatten: true,
             response: {
                 morphology_list: Vec<String>,
             },
@@ -38,6 +47,7 @@ define_request_message_category! {
             path: "morphology_types",
             description: "Get the available morphology types",
             alloc_only: true,
+            flatten: true,
             response: {
                 types: Vec<String>,
             },

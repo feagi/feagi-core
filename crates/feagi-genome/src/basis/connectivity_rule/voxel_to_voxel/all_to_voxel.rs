@@ -3,9 +3,10 @@ use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use feagi_connectome::connectome_basis::connectivity_generator::voxel_to_voxel::all_to_voxel::ConnectivityGeneratorAllToVoxel;
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::basis::connectivity_rule::ConnectivityRule;
-use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleTypeVoxelToVoxel, ConnectivityRuleVoxelToVoxelEnum};
+use crate::basis::connectivity_rule::{ConnectivityRule, ConnectivityRuleContainer, ConnectivityRuleContainerEnum, ConnectivityRuleFlags, ConnectivityRuleLegacyType, UserDefinedConnectivityRule};
+use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleContainerVoxelToVoxelEnum, ConnectivityRuleIdentifierVoxelToVoxelEnum, ConnectivityRuleTypeVoxelToVoxel, ConnectivityRuleVoxelToVoxelEnum};
 use feagi_connectome::connectome_basis::connectivity_generator::ConnectivityGeneratorInitError;
+
 
 /// Connectivity Rule (Voxel to Voxel) that connects every neuron of the source area to every
 /// neuron of a single given voxel in the destination area
@@ -22,9 +23,13 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleAllToVoxel<FIQ> {
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ>
 for ConnectivityRuleAllToVoxel<FIQ> {
+    const IS_INNATE: bool = false;
+    const LEGACY_TYPE: ConnectivityRuleLegacyType = ConnectivityRuleLegacyType::Pattern;
+    const INITIAL_FLAGS: ConnectivityRuleFlags = Default::default();
     type MappingInputLayout = NeuronLayoutVoxel<FIQ>;
     type MappingOutputLayout = NeuronLayoutVoxel<FIQ>;
     type Generator = ConnectivityGeneratorAllToVoxel<FIQ>;
+    type Parameters = CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>;
 
     fn spawn_generator(
         &self,
@@ -33,13 +38,17 @@ for ConnectivityRuleAllToVoxel<FIQ> {
     ) -> Result<Self::Generator, ConnectivityGeneratorInitError> {
         ConnectivityGeneratorAllToVoxel::new(*input_layout, *output_layout, self.destination)
     }
-}
 
-impl<FIQ: FeagiIndexQuantization> Into<ConnectivityRuleVoxelToVoxelEnum<FIQ>> for ConnectivityRuleAllToVoxel<FIQ> {
-    fn into(self) -> ConnectivityRuleVoxelToVoxelEnum<FIQ> {
-        ConnectivityRuleVoxelToVoxelEnum::AllToVoxel(self)
+    fn wrap_into_container_enum(container: ConnectivityRuleContainer<FIQ, Self>) -> ConnectivityRuleContainerEnum<FIQ> {
+        ConnectivityRuleContainerEnum::VoxelToVoxel(
+            ConnectivityRuleContainerVoxelToVoxelEnum::AllToVoxel(container)
+        )
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleTypeVoxelToVoxel<FIQ> for ConnectivityRuleAllToVoxel<FIQ> {}
+impl<FIQ: FeagiIndexQuantization> UserDefinedConnectivityRule<FIQ> for ConnectivityRuleAllToVoxel<FIQ> {
+
+}
+
+
 

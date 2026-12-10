@@ -14,11 +14,13 @@ use feagi_connectome::connectome_models::neuron_models::models::exclusive_power:
 use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
 use feagi_connectome::connectome_models::neuron_models::models::NMPayloadTag;
 use feagi_connectome::connectome_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+use crate::basis::connectivity_rule::ConnectivityRuleEnum;
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
 use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedGenerator, CorticalTypedSpawningRequest};
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
 use crate::basis::cortical_area::foundation::power::{CSTFoundationPower, CSTFoundationPowerNMEnum};
 use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use crate::data::containers::connectivity_rule::{ConnectivityRuleConfigFlags, ConnectivityRuleContainer};
 // TODO naming disagreements with team, settle this asap!
 
 /// A storage genome that cannot store per element data. Light on memory but cannot hold trained
@@ -211,6 +213,40 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> Genome<FIQ> f
 
     fn get_cortical_areas(&self) -> &HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, Self::NeurogenesisTag>, ()>> {
         &self.cortical_areas
+    }
+}
+
+
+
+pub struct ConnectivityRuleStorageContainer<FIQ: FeagiIndexQuantization> {
+    metadata: GenomeObjectMetadata,
+    connectivity_rule: ConnectivityRuleEnum<FIQ>,
+    flags: ConnectivityRuleConfigFlags
+}
+
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleContainer<FIQ> for ConnectivityRuleStorageContainer<FIQ> {
+    fn get_metadata(&self) -> &GenomeObjectMetadata {
+        &self.metadata
+    }
+
+    fn get_metadata_mut(&mut self) -> Option<&mut GenomeObjectMetadata> {
+        if matches!(&Self.connectivity_rule = ConnectivityRuleEnum::)
+    }
+
+    fn get_connectivity_rule(&self) -> &() {
+        todo!()
+    }
+
+    fn get_connectivity_rule_mut(&mut self) -> &mut () {
+        todo!()
+    }
+
+    fn get_config_flags(&self) -> &ConnectivityRuleConfigFlags {
+        todo!()
+    }
+
+    fn get_config_flags_mut(&mut self) -> &mut ConnectivityRuleConfigFlags {
+        todo!()
     }
 }
 

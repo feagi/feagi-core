@@ -4,64 +4,12 @@ use std::fmt::Debug;
 use std::hash::Hash;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use feagi_basis::feagi_basis_proc_common::feagi_id;
+use feagi_basis::feagi_basis_proc_common::{bit_struct_builder, feagi_id};
 use feagi_connectome::connectome_basis::connectivity_generator::{ConnectivityGenerator, ConnectivityGeneratorEnum, ConnectivityGeneratorInitError};
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::NeuronLayout;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleVoxelIdentifierEnum, ConnectivityRuleVoxelToVoxelEnum, UserDefinedConnectivityRuleVoxelToVoxelEnum};
+use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleContainerVoxelToVoxelEnum, ConnectivityRuleIdentifierVoxelToVoxelEnum};
 use crate::data::containers::GenomeObjectMetadata;
-
-/// A defines how neurons map to each other between cortical areas within a mapping entry
-pub trait ConnectivityRule<FIQ: FeagiIndexQuantization>:
-Clone + Debug + Serialize + DeserializeOwned + Sized {
-    type MappingInputLayout: NeuronLayout<FIQ>;
-    type MappingOutputLayout: NeuronLayout<FIQ>;
-    type Generator: ConnectivityGenerator<FIQ,MappingInputLayout=Self::MappingInputLayout, MappingOutputLayout=Self::MappingOutputLayout>;
-
-    /// Spawns this rule's generator, which validates the rule against the given layouts. The layouts are
-    /// passed whole (not just their cortical context) due to neuron index ordering
-    fn spawn_generator(
-        &self,
-        input_layout: &Self::MappingInputLayout,
-        output_layout: &Self::MappingOutputLayout,
-    ) -> Result<Self::Generator, ConnectivityGeneratorInitError>;
-
-
-    fn spawn_generator_enum(
-        &self,
-        input_layout: &Self::MappingInputLayout,
-        output_layout: &Self::MappingOutputLayout,
-    ) -> Result<ConnectivityGeneratorEnum<FIQ>, ConnectivityGeneratorInitError> {
-        Ok(self.spawn_generator(input_layout, output_layout)?.into())
-    }
-}
-
-/// For Connectivity Rules that take no parameters, that are part of the source code and need no
-/// user definition
-pub trait InnateConnectivityRuleType<FIQ: FeagiIndexQuantization>: ConnectivityRule<FIQ> + Default {
-
-    /// Name and description of a connectivity rule, cannot be edited
-    fn get_metadata() -> GenomeObjectMetadata;
-
-    /// Create a new type directly
-    fn innate_new() -> Self {
-        Self::default()
-    }
-}
-
-/// Defines the parameters and type for a connectivity rule
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(bound = "")]
-pub enum ConnectivityRuleEnum<FIQ: FeagiIndexQuantization> {
-    VoxelToVoxel(ConnectivityRuleVoxelToVoxelEnum<FIQ>)
-}
-
-/// Defines the parameters and type for a user defined connectivity rule
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(bound = "")]
-pub enum UserDefinedConnectivityRuleEnum<FIQ: FeagiIndexQuantization> {
-    VoxelToVoxel(UserDefinedConnectivityRuleVoxelToVoxelEnum<FIQ>)
-}
 
 
 //region Identifier
@@ -76,10 +24,150 @@ feagi_id! {
 }
 
 /// Specifies some form of connectivity rule, either an innate one or a user defined one
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Hash, PartialEq, Copy, Serialize, Deserialize)]
 pub enum ConnectivityRuleIdentifierEnum
 {
-    VoxelToVoxel(ConnectivityRuleVoxelIdentifierEnum)
+    VoxelToVoxel(ConnectivityRuleIdentifierVoxelToVoxelEnum)
+}
+
+//endregion
+
+//region Connectivity Rule Typing
+
+/// A defines how neurons map to each other between cortical areas within a mapping entry
+pub trait ConnectivityRule<FIQ: FeagiIndexQuantization>:
+Clone + Debug + Serialize + DeserializeOwned + Sized {
+
+    /// If the Connectivity Rule is included on genome init (IE, core) instead of user defined. Innate has "()" parameters
+    const IS_INNATE: bool; // Innate is legacy class "core", not innate is "custom"
+
+    const LEGACY_TYPE: ConnectivityRuleLegacyType;
+    
+    const INITIAL_FLAGS: ConnectivityRuleFlags;
+
+    type MappingInputLayout: NeuronLayout<FIQ>;
+    type MappingOutputLayout: NeuronLayout<FIQ>;
+    type Generator: ConnectivityGenerator<FIQ,MappingInputLayout=Self::MappingInputLayout, MappingOutputLayout=Self::MappingOutputLayout>;
+
+    /// The user defined parameters that make this. No parameters "()" means this is innate
+    type Parameters: Clone + Debug + Serialize + DeserializeOwned;
+
+    /// Spawns this rule's generator, which validates the rule against the given layouts. The layouts are
+    /// passed whole (not just their cortical context) due to neuron index ordering
+    fn spawn_generator(
+        &self,
+        input_layout: &Self::MappingInputLayout,
+        output_layout: &Self::MappingOutputLayout,
+    ) -> Result<Self::Generator, ConnectivityGeneratorInitError>;
+
+    /// Wrap into a container enum
+    fn wrap_into_container_enum(container: ConnectivityRuleContainer<FIQ, Self>) -> ConnectivityRuleContainerEnum<FIQ>;
+
+    fn spawn_generator_enum(
+        &self,
+        input_layout: &Self::MappingInputLayout,
+        output_layout: &Self::MappingOutputLayout,
+    ) -> Result<ConnectivityGeneratorEnum<FIQ>, ConnectivityGeneratorInitError> {
+        Ok(self.spawn_generator(input_layout, output_layout)?.into())
+    }
+}
+
+pub trait UserDefinedConnectivityRule<FIQ: FeagiIndexQuantization>: ConnectivityRule<FIQ> {}
+
+pub trait InnateConnectivityRule<FIQ: FeagiIndexQuantization>: ConnectivityRule<FIQ, Parameters=()> {
+    const IDENTIFIER: ConnectivityRuleIdentifierEnum;
+}
+
+/// The type to report itself as to legacy applications // TODO remove me in the future
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub enum ConnectivityRuleLegacyType {
+    Pattern,
+    Vector,
+    Function,
+}
+
+//endregion
+
+//region Container
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound = "")]
+pub struct ConnectivityRuleContainer<FIQ: FeagiIndexQuantization, CR: ConnectivityRule<FIQ>> {
+    metadata: GenomeObjectMetadata,
+    parameters: CR::Parameters,
+    flags: ConnectivityRuleFlags
+    // source always says "genome" so dont bother storing
+}
+
+impl<FIQ: FeagiIndexQuantization, CR: ConnectivityRule<FIQ>> ConnectivityRuleContainer<FIQ, CR> {
+    pub fn get_metadata(&self) -> &GenomeObjectMetadata {
+        &self.metadata
+    }
+
+    pub fn wrap_into_enum(self) -> ConnectivityRuleContainerEnum<FIQ> {
+        CR::wrap_into_container_enum(self)
+    }
+    
+    pub fn is_pinned(&self) -> bool {
+        self.flags.pinned()
+    }
+    
+    pub fn set_pinned(&mut self, pinned: bool) {
+        self.flags.set_pinned(pinned)
+    }
+
+    pub fn is_added_by_quick_connect(&self) -> bool {
+        self.flags.added_by_quick_connect()
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization, CR: UserDefinedConnectivityRule<FIQ>> ConnectivityRuleContainer<FIQ, CR> {
+    pub fn new_user_defined(metadata: GenomeObjectMetadata, parameters: CR::Parameters, flags: ConnectivityRuleFlags) -> Self {
+        ConnectivityRuleContainer {metadata, parameters, flags}
+    }
+
+    pub fn get_metadata_mut(&mut self) -> &mut GenomeObjectMetadata {
+        &mut self.metadata
+    }
+
+    pub fn get_parameters(&self) -> &CR::Parameters {
+        &self.parameters
+    }
+
+    pub fn get_parameters_mut(&mut self) -> &mut CR::Parameters {
+        &mut self.parameters
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization, CR: InnateConnectivityRule<FIQ>> ConnectivityRuleContainer<FIQ, CR> where CR: InnateConnectivityRule<FIQ>  {
+    
+    pub(crate) fn init_innate(metadata: GenomeObjectMetadata, flags: ConnectivityRuleFlags) -> Self {
+        ConnectivityRuleContainer {metadata, parameters: (), flags }
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization, CR: ConnectivityRule<FIQ>> From<ConnectivityRuleContainer<FIQ, CR>> for ConnectivityRuleContainerEnum<FIQ> {
+    fn from(value: ConnectivityRuleContainer<FIQ, CR>) -> Self {
+        value.wrap_into_enum()
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound = "")]
+pub enum ConnectivityRuleContainerEnum<FIQ: FeagiIndexQuantization> {
+    VoxelToVoxel(ConnectivityRuleContainerVoxelToVoxelEnum<FIQ>)
+}
+
+bit_struct_builder! {
+    u8,
+    pub ConnectivityRuleFlags,
+    #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+    /// Any bit flags for the connectivity rule. Some are for the user to set for things like
+    /// UI functionality, others are for system book-keeping. None impact computation!
+    {
+        pinned, // Pinned / starred, user would like to see this at the top
+        added_by_quick_connect, // Generated by quick connect. Should probably be hidden in most contexts as the user unlikely cares about the specifics here
+    }
 }
 
 //endregion

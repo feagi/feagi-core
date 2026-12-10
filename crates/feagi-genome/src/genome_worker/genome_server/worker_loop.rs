@@ -65,7 +65,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         busy |= cortical_area_response(&cortical_area, &mut designer_genome).await;
         busy |= answer_not_implemented(&cortical_mapping).await;
         busy |= answer_not_implemented(&genome).await;
-        busy |= morphology_response(&morphology).await;
+        busy |= morphology_response(&morphology, &mut designer_genome).await;
         busy |= region_response(&region, &mut designer_genome).await;
 
         if !busy {

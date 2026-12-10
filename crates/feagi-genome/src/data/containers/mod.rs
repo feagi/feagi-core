@@ -53,9 +53,19 @@ pub struct GenomeObjectMetadata {
     pub description: String,
 }
 
+impl GenomeObjectMetadata {
+    pub fn new(name: String, description: String) -> Self {
+        Self {name, description}
+    }
+}
+
+
+
 //endregion
 
 //region Containers
+
+// TODO ditch this
 
 /// Pairs a container of base universal data with context (additional specific data) for a specific use
 pub struct ContainerWithContext<BaseData, ContextData> {
