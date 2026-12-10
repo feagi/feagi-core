@@ -13,7 +13,7 @@ use cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
 use feagi_connectome::connectome_basis::neuron_model::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
 #[cfg(feature = "alloc")]
 use feagi_connectome::connectome_basis::neuron_model::neurogenesis::NeurogenesisStorageOrGenerator;
-use feagi_connectome::connectome_basis::neuron_model::neuron_layout::{NeuronLayoutOf, NeuronLayoutRestrictor, NeuronLayoutTag};
+use feagi_connectome::connectome_basis::neuron_model::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutOf, NeuronLayoutRestrictor, NeuronLayoutTag};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_models::neuron_models::models::kind::NMKind;
 use feagi_connectome::connectome_models::neuron_models::models::{NMEnum, NMNeurogenesisGeneratorTag, NMNeurogenesisTagType, NMPayloadTag, NeuronModelExtension};
@@ -49,6 +49,11 @@ pub trait CorticalSubType: Sized + Copy + Into<NMKind> {
         data: &Self::SubTypeNMEnum<P>,
         mapper: M,
     ) -> Self::SubTypeNMEnum<Q>;
+
+    /// Get the neuron layout at the cortical level (dimensions, single step, etc) as an enum
+    fn get_layout_cortical_context<FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType<FIQ>>(
+        data: &Self::SubTypeNMEnum<P>,
+    ) -> CorticalLayoutContextEnum<FIQ>;
     
     /// What neuron layout is this cortical subtype restricted to?
     type NeuronLayoutTag: NeuronLayoutTag;
@@ -465,7 +470,12 @@ impl<P: NMPayloadTag> CorticalTypedEnum<CSTNeurogenesisTag<P>> {
         self.map_ref(CSTMapCopyAsGenerator)
     }
 
-
+    pub fn get_layout_cortical_context<FIQ: FeagiIndexQuantization>(&self) -> CorticalLayoutContextEnum<FIQ>
+    where
+        P: NMNeurogenesisTagType<FIQ>,
+    {
+        self.read(CSTReadLayoutCorticalContext(PhantomData))
+    }
 
     // TODO Get / Set Properties
 }
@@ -514,6 +524,16 @@ impl<P: NMPayloadTag> CSTConsume<CSTNeurogenesisTag<P>> for CSTConsumeIntoNMEnum
 
     fn consume<CST: CorticalSubType>(self, data: CST::SubTypeNMEnum<P>) -> NMEnum<P> {
         data.into()
+    }
+}
+
+struct CSTReadLayoutCorticalContext<FIQ>(PhantomData<FIQ>);
+
+impl<FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType<FIQ>> CSTRead<CSTNeurogenesisTag<P>> for CSTReadLayoutCorticalContext<FIQ> {
+    type Out = CorticalLayoutContextEnum<FIQ>;
+
+    fn visit<CST: CorticalSubType>(self, data: &CST::SubTypeNMEnum<P>) -> Self::Out {
+        CST::get_layout_cortical_context::<FIQ, P>(data)
     }
 }
 

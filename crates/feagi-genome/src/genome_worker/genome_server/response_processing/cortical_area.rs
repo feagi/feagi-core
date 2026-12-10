@@ -5,6 +5,8 @@ use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::HashMap;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_connectome::connectome_basis::neuron_model::neuron_layout::CorticalLayoutContextEnum;
 use crate::basis::brain_region::Base64EncodedBrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use crate::basis::cortical_area::CorticalTypedGenerator;
@@ -112,10 +114,24 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
 
                     let mut areas: HashMap<CorticalIdentifierBase64, CorticalAreaGeometry> = HashMap::with_capacity(graph.cortical_areas.len());
                     for (id, area) in &graph.cortical_areas {
+
+
+                        let (dimensions, density) = match area.base_data.neurogenesis.get_layout_cortical_context() {
+                            CorticalLayoutContextEnum::SingleSteppedDynamic(_) => {
+                                (CorticalXyzU32::new(1,1,1), 1)
+                            }
+                            CorticalLayoutContextEnum::Voxel(dim) => {
+                                CorticalXyzU32::from_dimensions_to_xyzd::<FIQ>(dim)
+                            }
+                        };
+                        let dimensions_arr = dimensions.as_arr();
+
+
+
                         let (x, y, z) = from_coord_3d_to_bv_coord(&area.base_data.positioning.position_3d);
                         let (x_2d, y_2d) = from_coord_2d_to_bv_coord(&area.base_data.positioning.position_2d);
                         let (cortical_group, cortical_type) = cortical_group_and_type(id);
-                        let cortical_dimensions: [u32; 3] = [0, 0, 0];
+
                         let geometry = CorticalAreaGeometry {
                             classifier_role: None,
                             scan_twin: false,
@@ -129,15 +145,11 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                             cortical_sub_group: String::new(),
                             coordinates_3d: [x, y, z],
                             coordinates_2d: [x_2d, y_2d],
-                            cortical_dimensions,
-                            cortical_neuron_per_vox_count: 0,
+                            cortical_dimensions: dimensions_arr,
+                            cortical_neuron_per_vox_count: density,
                             visualization: true,
                             visible: true,
-                            dimensions: CorticalXyzU32 {
-                                x: cortical_dimensions[0],
-                                y: cortical_dimensions[1],
-                                z: cortical_dimensions[2],
-                            },
+                            dimensions,
                             position: CorticalXyzI32 { x, y, z },
                             neuron_post_synaptic_potential: 0.0,
                             neuron_fire_threshold: 0.0,

@@ -143,7 +143,8 @@ pub mod power {
         NMExclusivePowerQuantEnum, NMExclusivePowerQuantKind,
     };
     use feagi_connectome::connectome_models::neuron_models::models::kind::NMKind;
-    use feagi_connectome::connectome_models::neuron_models::models::{NMEnum, NMNeurogenesisGeneratorTag, NMPayloadTag};
+    use feagi_connectome::connectome_models::neuron_models::models::{NMEnum, NMNeurogenesisGeneratorTag, NMNeurogenesisTagType, NMPayloadTag};
+    use feagi_connectome::connectome_basis::neuron_model::neuron_layout::CorticalLayoutContextEnum;
     #[cfg(feature = "alloc")]
     use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
     use serde::{Deserialize, Serialize};
@@ -211,6 +212,14 @@ pub mod power {
                     NMExclusivePowerQuantEnum::Float32(v) => NMExclusivePowerQuantEnum::Float32(mapper.map_ref::<NMExclusivePowerQuantFloat32>(v)),
                     NMExclusivePowerQuantEnum::Float64(v) => NMExclusivePowerQuantEnum::Float64(mapper.map_ref::<NMExclusivePowerQuantFloat64>(v)),
                 }),
+            }
+        }
+
+        fn get_layout_cortical_context<FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType<FIQ>>(
+            data: &CSTFoundationPowerNMEnum<P>,
+        ) -> CorticalLayoutContextEnum<FIQ> {
+            match data {
+                CSTFoundationPowerNMEnum::ExclusivePower(quant_enum) => quant_enum.get_layout_cortical_context(),
             }
         }
     }

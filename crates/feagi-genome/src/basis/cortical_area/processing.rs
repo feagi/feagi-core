@@ -139,7 +139,8 @@ pub mod interconnect {
     use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
     use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::quantizations::{NMFeagiSimpleQuantEnum, NMFeagiSimpleQuantKind};
     use feagi_connectome::connectome_models::neuron_models::models::kind::NMKind;
-    use feagi_connectome::connectome_models::neuron_models::models::{NMEnum, NMNeurogenesisGeneratorTag, NMPayloadTag};
+    use feagi_connectome::connectome_models::neuron_models::models::{NMEnum, NMNeurogenesisGeneratorTag, NMNeurogenesisTagType, NMPayloadTag};
+    use feagi_connectome::connectome_basis::neuron_model::neuron_layout::CorticalLayoutContextEnum;
     #[cfg(feature = "alloc")]
     use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
     use serde::{Deserialize, Serialize};
@@ -202,6 +203,15 @@ pub mod interconnect {
                 CSTProcessingInterconnectNMEnum::FeagiSimple(quant_enum) => CSTProcessingInterconnectNMEnum::FeagiSimple(match quant_enum {
                     NMFeagiSimpleQuantEnum::Standard32Bit(v) => NMFeagiSimpleQuantEnum::Standard32Bit(mapper.map_ref::<NMFeagiSimpleQuantStandard32Bit>(v)),
                 }),
+            }
+        }
+
+        fn get_layout_cortical_context<FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType<FIQ>>(
+            data: &CSTProcessingInterconnectNMEnum<P>,
+        ) -> CorticalLayoutContextEnum<FIQ> {
+            match data {
+                CSTProcessingInterconnectNMEnum::FeagiAdvanced(quant_enum) => quant_enum.get_layout_cortical_context(),
+                CSTProcessingInterconnectNMEnum::FeagiSimple(quant_enum) => quant_enum.get_layout_cortical_context(),
             }
         }
     }

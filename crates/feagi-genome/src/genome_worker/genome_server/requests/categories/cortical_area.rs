@@ -5,6 +5,9 @@
 
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
+use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::brain_region::Base64EncodedBrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 
@@ -22,6 +25,31 @@ pub(crate) struct CorticalXyzU32 {
     pub x: u32,
     pub y: u32,
     pub z: u32,
+}
+
+impl CorticalXyzU32 {
+    pub fn new(x: u32, y: u32, z: u32) -> Self {
+        Self {x, y, z}
+    }
+    
+    pub fn from_dimensions_to_xyzd<FIQ: FeagiIndexQuantization>(dims: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>) -> (Self, u32) {
+        let dims = dims.as_slice();
+        (CorticalXyzU32 {
+            x: dims[0].quant_to_u32_unchecked(),
+            y: dims[1].quant_to_u32_unchecked(),
+            z: dims[2].quant_to_u32_unchecked(),
+        },
+         dims[3].quant_to_u32_unchecked()
+        )
+    }
+    
+    pub fn as_arr(&self) -> [u32; 3] {
+        [
+            self.x,
+            self.y,
+            self.z
+        ]
+    }
 }
 
 /// Allowed IO coding options for an IPU/OPU cortical unit
