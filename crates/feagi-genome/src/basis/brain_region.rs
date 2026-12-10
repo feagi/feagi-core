@@ -9,7 +9,6 @@ feagi_id! {
     /// is created, regardless of its new or if its from an almagamation
     pub BrainRegionID: 16,
     uuid = v7,
-    base64 = Base64EncodedBrainRegionID,
 }
 
 impl BrainRegionID {

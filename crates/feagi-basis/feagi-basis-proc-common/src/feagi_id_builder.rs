@@ -307,6 +307,19 @@ fn expand_uuid(name: &Ident, byte_count: &Expr, version: UuidVersion) -> proc_ma
 
         impl #name {
             #constructors
+
+            #basis::__feagi_if_std! {{
+                /// The UUID as hyphenated lowercase hex text
+                pub fn to_uuid_string(&self) -> ::std::string::String {
+                    ::std::string::ToString::to_string(&#uuid::Uuid::from_bytes(self.0).hyphenated())
+                }
+            } else {}}
+
+            /// Parses UUID hex text, which must be of the version this ID holds
+            pub fn try_from_uuid_str(text: &str) -> ::core::result::Result<Self, #basis::feagi_id::uuid::UuidStringError> {
+                let uuid = #uuid::Uuid::try_parse(text).map_err(#basis::feagi_id::uuid::UuidStringError::InvalidText)?;
+                <Self as #basis::feagi_id::uuid::FeagiUuidID>::try_from_uuid(uuid).map_err(#basis::feagi_id::uuid::UuidStringError::WrongVersion)
+            }
         }
     }
 }

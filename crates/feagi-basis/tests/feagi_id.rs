@@ -219,4 +219,17 @@ fn uuid_base_64_roundtrip() {
     assert_eq!(RandomUuidId::from(encoded), id);
 }
 
+#[test]
+fn uuid_string_roundtrip() {
+    use feagi_basis::feagi_id::uuid::UuidStringError;
+    const AT_EPOCH: SortedUuidId = SortedUuidId::new_from_unix_millis(0, &[0; 10]);
+    assert_eq!(AT_EPOCH.to_uuid_string(), "00000000-0000-7000-8000-000000000000");
+    let id = SortedUuidId::new_now();
+    let text = id.to_uuid_string();
+    assert_eq!(SortedUuidId::try_from_uuid_str(&text).expect("v7"), id);
+    assert_eq!(SortedUuidId::try_from_uuid_str(&text.to_uppercase()).expect("uppercase"), id);
+    assert!(matches!(RandomUuidId::try_from_uuid_str(&text), Err(UuidStringError::WrongVersion(_))));
+    assert!(matches!(SortedUuidId::try_from_uuid_str("not a uuid"), Err(UuidStringError::InvalidText(_))));
+}
+
 //endregion

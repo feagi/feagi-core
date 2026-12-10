@@ -37,3 +37,12 @@ pub struct UuidVersionError {
     pub expected: uuid::Version,
     pub actual: Option<uuid::Version>,
 }
+
+/// Text could not be read as a [`FeagiUuidID`]
+#[derive(Debug, Error)]
+pub enum UuidStringError {
+    #[error("Text is not a UUID: {0}")]
+    InvalidText(uuid::Error),
+    #[error(transparent)]
+    WrongVersion(UuidVersionError),
+}

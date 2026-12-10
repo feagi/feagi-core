@@ -8,7 +8,6 @@ use std::collections::HashMap;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::basis::brain_region::Base64EncodedBrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 
 /// An x/y/z triple keyed by axis name (signed, used for positions)
@@ -31,7 +30,7 @@ impl CorticalXyzU32 {
     pub fn new(x: u32, y: u32, z: u32) -> Self {
         Self {x, y, z}
     }
-    
+
     pub fn from_dimensions_to_xyzd<FIQ: FeagiIndexQuantization>(dims: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>) -> (Self, u32) {
         let dims = dims.as_slice();
         (CorticalXyzU32 {
@@ -42,7 +41,7 @@ impl CorticalXyzU32 {
          dims[3].quant_to_u32_unchecked()
         )
     }
-    
+
     pub fn as_arr(&self) -> [u32; 3] {
         [
             self.x,
@@ -169,7 +168,7 @@ pub(crate) struct CorticalAreaGeometry {
     pub leak_coefficient: f64,
     pub refractory_period: u32,
     pub snooze_period: u32,
-    pub parent_region_id: Base64EncodedBrainRegionID,
+    pub parent_region_id: String,
 }
 
 /// Default placement and size of one sub-unit of an IPU/OPU cortical unit

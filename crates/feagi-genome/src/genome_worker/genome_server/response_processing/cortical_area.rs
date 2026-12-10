@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::CorticalLayoutContextEnum;
-use crate::basis::brain_region::Base64EncodedBrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use crate::basis::cortical_area::CorticalTypedGenerator;
 use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D};
@@ -159,7 +158,7 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                             leak_coefficient: 0.0,
                             refractory_period: 0,
                             snooze_period: 0,
-                            parent_region_id: Base64EncodedBrainRegionID::from(&area.base_data.parent_region),
+                            parent_region_id: area.base_data.parent_region.to_uuid_string(),
                         };
                         areas.insert(id.to_base_64(), geometry);
                     }
