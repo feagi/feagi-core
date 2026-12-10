@@ -41,8 +41,8 @@ pub enum ConnectivityRuleContainerVoxelToVoxelEnum<FIQ: FeagiIndexQuantization> 
     AllToAll(ConnectivityRuleContainer<FIQ, ConnectivityRuleAllToAll>),
 
     AllToVoxel(ConnectivityRuleContainer<FIQ, ConnectivityRuleAllToVoxel<FIQ>>),
-    SingleVoxel(ConnectivityRuleContainer<FIQ, ConnectivityRuleAllToVoxel<FIQ>>),
-    VoxelToAll(ConnectivityRuleContainer<FIQ, ConnectivityRuleAllToAll>),
+    SingleVoxel(ConnectivityRuleContainer<FIQ, ConnectivityRuleSingleVoxel<FIQ>>),
+    VoxelToAll(ConnectivityRuleContainer<FIQ, ConnectivityRuleVoxelToAll<FIQ>>),
 }
 
 

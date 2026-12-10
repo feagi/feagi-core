@@ -1,12 +1,11 @@
-use crate::basis::connectivity_rule::ConnectivityRule;
+use crate::basis::connectivity_rule::{ConnectivityRule, ConnectivityRuleContainer, ConnectivityRuleContainerEnum, ConnectivityRuleFlags, ConnectivityRuleLegacyType, UserDefinedConnectivityRule};
+use crate::basis::connectivity_rule::voxel_to_voxel::ConnectivityRuleContainerVoxelToVoxelEnum;
 use feagi_connectome::connectome_basis::connectivity_generator::ConnectivityGeneratorInitError;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::fmt::{Debug};
+use serde::{Deserialize, Serialize};
 use feagi_connectome::connectome_basis::connectivity_generator::voxel_to_voxel::single_voxel::ConnectivityGeneratorSingleVoxel;
-use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleTypeVoxelToVoxel, ConnectivityRuleVoxelToVoxelEnum};
 
 /// Connectivity Rule (Voxel to Voxel) that connects every neuron of a single given voxel in the
 /// source area to every neuron of a single given voxel in the destination area.
@@ -28,9 +27,13 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleSingleVoxel<FIQ> {
 impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ>
     for ConnectivityRuleSingleVoxel<FIQ>
 {
+    const IS_INNATE: bool = false;
+    const LEGACY_TYPE: ConnectivityRuleLegacyType = ConnectivityRuleLegacyType::Pattern;
+    const INITIAL_FLAGS: ConnectivityRuleFlags = Default::default();
     type MappingInputLayout = NeuronLayoutVoxel<FIQ>;
     type MappingOutputLayout = NeuronLayoutVoxel<FIQ>;
     type Generator = ConnectivityGeneratorSingleVoxel<FIQ>;
+    type Parameters = (CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>, CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>);
 
     fn spawn_generator(
         &self,
@@ -39,12 +42,12 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ>
     ) -> Result<Self::Generator, ConnectivityGeneratorInitError> {
         ConnectivityGeneratorSingleVoxel::new(*input_layout, *output_layout, self.source, self.destination)
     }
-}
 
-impl<FIQ: FeagiIndexQuantization> Into<ConnectivityRuleVoxelToVoxelEnum<FIQ>> for ConnectivityRuleSingleVoxel<FIQ> {
-    fn into(self) -> ConnectivityRuleVoxelToVoxelEnum<FIQ> {
-        ConnectivityRuleVoxelToVoxelEnum::SingleVoxel(self)
+    fn wrap_into_container_enum(container: ConnectivityRuleContainer<FIQ, Self>) -> ConnectivityRuleContainerEnum<FIQ> {
+        ConnectivityRuleContainerEnum::VoxelToVoxel(
+            ConnectivityRuleContainerVoxelToVoxelEnum::SingleVoxel(container)
+        )
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleTypeVoxelToVoxel<FIQ> for ConnectivityRuleSingleVoxel<FIQ> {}
+impl<FIQ: FeagiIndexQuantization> UserDefinedConnectivityRule<FIQ> for ConnectivityRuleSingleVoxel<FIQ> {}
