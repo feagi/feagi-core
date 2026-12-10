@@ -222,6 +222,17 @@ pub mod power {
                 CSTFoundationPowerNMEnum::ExclusivePower(quant_enum) => quant_enum.get_layout_cortical_context(),
             }
         }
+
+        fn spawn_default_generator<FIQ: FeagiIndexQuantization>(self) -> CSTFoundationPowerNMEnum<NMNeurogenesisGeneratorTag<FIQ>> {
+            match self {
+                CSTFoundationPower::ExclusivePower(kind) => match kind {
+                    NMExclusivePowerQuantKind::Float16(_) => <NMExclusivePowerQuantFloat16 as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutRestrictor<FIQ>>(),
+                    NMExclusivePowerQuantKind::BFloat16(_) => <NMExclusivePowerQuantBFloat16 as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutRestrictor<FIQ>>(),
+                    NMExclusivePowerQuantKind::Float32(_) => <NMExclusivePowerQuantFloat32 as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutRestrictor<FIQ>>(),
+                    NMExclusivePowerQuantKind::Float64(_) => <NMExclusivePowerQuantFloat64 as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutRestrictor<FIQ>>(),
+                },
+            }
+        }
     }
 
     impl CorticalTypeFoundation for CSTFoundationPower {}

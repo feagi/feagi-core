@@ -214,6 +214,17 @@ pub mod interconnect {
                 CSTProcessingInterconnectNMEnum::FeagiSimple(quant_enum) => quant_enum.get_layout_cortical_context(),
             }
         }
+
+        fn spawn_default_generator<FIQ: FeagiIndexQuantization>(self) -> CSTProcessingInterconnectNMEnum<NMNeurogenesisGeneratorTag<FIQ>> {
+            match self {
+                CSTProcessingInterconnect::FeagiAdvanced(kind) => match kind {
+                    NMFeagiAdvancedQuantKind::Standard32Bit(_) => <NMFeagiAdvancedQuantStandard32Bit as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutRestrictor<FIQ>>(),
+                },
+                CSTProcessingInterconnect::FeagiSimple(kind) => match kind {
+                    NMFeagiSimpleQuantKind::Standard32Bit(_) => <NMFeagiSimpleQuantStandard32Bit as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutRestrictor<FIQ>>(),
+                },
+            }
+        }
     }
 
     impl CorticalTypeProcessing for CSTProcessingInterconnect {}

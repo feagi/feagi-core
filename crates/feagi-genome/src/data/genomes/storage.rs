@@ -40,45 +40,6 @@ pub struct GenomeStorage<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDe
 
 impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage<FIQ, Density> {
 
-    pub fn new_essentials_genome_now(
-        starting_freq: TargetFrequency
-    ) -> Self {
-
-        let root_metadata = GenomeObjectMetadata {
-            name: "The Essentials Genome 2".to_string(),
-            description: "https://www.youtube.com/watch?v=wAGcb4IuVVw".to_string(),
-        };
-
-        let mut void = Self::new_void_genome_now(root_metadata, starting_freq);
-        let root_id = void.get_root_brain_region_id();
-        // Add Power
-
-        {
-            let cortical_id = CSTFoundationPower::wrap_cortical_identifier_from_data_and_context((), &CorticalIDInnerRNGSTD).unwrap();
-            let generator = NMExclusivePowerQuantFloat32::spawn_neurogenesis_generator();
-
-            let container = ContainerWithContext::new(
-                CorticalAreaContainer::new(
-                    GenomeObjectMetadata {
-                        name: "Power".to_string(),
-                        description: "".to_string()
-                    },
-                    Default::default(),
-                    root_id.clone(),
-                    generator.into()
-                ),
-                ()
-            );
-            void.cortical_areas.insert(
-                cortical_id, container
-            );
-        }
-        
-
-        void
-    }
-
-
     pub fn new_void_genome_now( // TODO maybe dont expose this public, have essentials instead exposed
         root_region_metadata: GenomeObjectMetadata,
         starting_freq: TargetFrequency) -> Self {
@@ -100,7 +61,46 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
         }
 
     }
+}
 
+impl<FIQ: FeagiIndexQuantization> GenomeStorage<FIQ, GenesisDensityGeneratorOnly> {
+    pub fn new_essentials_genome_now(
+        starting_freq: TargetFrequency
+    ) -> Self {
+
+        let root_metadata = GenomeObjectMetadata {
+            name: "The Essentials Genome 2".to_string(),
+            description: "https://www.youtube.com/watch?v=wAGcb4IuVVw".to_string(),
+        };
+
+        let mut void = Self::new_void_genome_now(root_metadata, starting_freq);
+        let root_id = void.get_root_brain_region_id();
+        // Add Power
+
+        {
+            let request = CSTFoundationPower::new_default_spawning_request_for::<FIQ, NMExclusivePowerQuantFloat32>(());
+            let cortical_id = request.roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD).unwrap();
+            let neurogenesis = request.copy_neurogenesis_as_generator();
+
+
+            let container = ContainerWithContext::new(
+                CorticalAreaContainer::new(
+                    GenomeObjectMetadata {
+                        name: "Power".to_string(),
+                        description: "".to_string()
+                    },
+                    Default::default(),
+                    root_id.clone(),
+                    neurogenesis
+                ),
+                ()
+            );
+            void.cortical_areas.insert(
+                cortical_id, container
+            );
+        }
+        void
+    }
 }
 
 impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> Genome<FIQ> for GenomeStorage<FIQ, Density> {
@@ -123,7 +123,7 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> Genome<FIQ> f
 
 
 
-
+// TODO this seems redudant?
 pub(crate) mod sealed {
     use feagi_connectome::connectome_models::neuron_models::models::NMNeurogenesisTagType;
     use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag};

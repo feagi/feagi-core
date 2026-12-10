@@ -40,15 +40,12 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
 
     // TODO take starting genome externally
 
-    let root_metadata = GenomeObjectMetadata {
-        name: "Genome Test Name".to_string(),
-        description: "".to_string(),
-    };
+
 
     let default_speed = TargetFrequency::new_from_frequency(30.0).unwrap();
 
-    let storage = GenomeStorageLite::new_void_genome_now(
-        root_metadata, default_speed
+    let storage = GenomeStorageLite::new_essentials_genome_now(
+        default_speed
     );
 
     let mut designer_genome: GenomeDesigner<FIQ> = GenomeDesigner::new_from_storage(storage).await;

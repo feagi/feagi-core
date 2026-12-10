@@ -13,10 +13,14 @@ use cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
 use feagi_connectome::connectome_basis::neuron_model::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
 #[cfg(feature = "alloc")]
 use feagi_connectome::connectome_basis::neuron_model::neurogenesis::NeurogenesisStorageOrGenerator;
-use feagi_connectome::connectome_basis::neuron_model::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutOf, NeuronLayoutRestrictor, NeuronLayoutTag};
+use feagi_connectome::connectome_basis::neuron_model::neuron_layout::{
+    CorticalLayoutContextEnum, NeuronLayoutOf, NeuronLayoutRestrictor, NeuronLayoutTag,
+};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_models::neuron_models::models::kind::NMKind;
-use feagi_connectome::connectome_models::neuron_models::models::{NMEnum, NMNeurogenesisGeneratorTag, NMNeurogenesisTagType, NMPayloadTag, NeuronModelExtension};
+use feagi_connectome::connectome_models::neuron_models::models::{
+    NMEnum, NMNeurogenesisGeneratorTag, NMNeurogenesisTagType, NMPayloadTag, NeuronModelExtension,
+};
 #[cfg(feature = "alloc")]
 use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
 use serde::{Deserialize, Serialize};
@@ -27,7 +31,6 @@ use serde::{Deserialize, Serialize};
 /// Interconnect. It sits under a cortical type (which may restrict it through its own trait), and
 /// is implemented by an enum where each variant is a neuron model / quant that subtype supports
 pub trait CorticalSubType: Sized + Copy + Into<NMKind> {
-    
     /// Data of subtype payload tag `S`, for any subtype of the cortical type this subtype is under
     type TypeEnum<S: CSTPayloadTag>: Into<CorticalTypedEnum<S>>;
 
@@ -39,10 +42,7 @@ pub trait CorticalSubType: Sized + Copy + Into<NMKind> {
 
     /// Converts the data held from payload `P` to payload `Q`, whichever neuron model / quant is
     /// held. Every conversion between payloads goes through this or [`Self::map_nm_payload_ref`]
-    fn map_nm_payload<P: NMPayloadTag, Q: NMPayloadTag, M: CSTNMMap<Self, P, Q>>(
-        data: Self::SubTypeNMEnum<P>,
-        mapper: M,
-    ) -> Self::SubTypeNMEnum<Q>;
+    fn map_nm_payload<P: NMPayloadTag, Q: NMPayloadTag, M: CSTNMMap<Self, P, Q>>(data: Self::SubTypeNMEnum<P>, mapper: M) -> Self::SubTypeNMEnum<Q>;
 
     /// [`Self::map_nm_payload`], without consuming the data
     fn map_nm_payload_ref<P: NMPayloadTag, Q: NMPayloadTag, M: CSTNMMapRef<Self, P, Q>>(
@@ -54,13 +54,15 @@ pub trait CorticalSubType: Sized + Copy + Into<NMKind> {
     fn get_layout_cortical_context<FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType<FIQ>>(
         data: &Self::SubTypeNMEnum<P>,
     ) -> CorticalLayoutContextEnum<FIQ>;
-    
+
     /// What neuron layout is this cortical subtype restricted to?
     type NeuronLayoutTag: NeuronLayoutTag;
 
     /// What restrictions, if any, should be on the neuron layout? Layout types must match
-    type NeuronLayoutRestrictor<FIQ: FeagiIndexQuantization>
-    : NeuronLayoutRestrictor<FIQ, NeuronLayout = <Self::NeuronLayoutTag as NeuronLayoutTag>::Layout<FIQ>, >;
+    type NeuronLayoutRestrictor<FIQ: FeagiIndexQuantization>: NeuronLayoutRestrictor<
+        FIQ,
+        NeuronLayout = <Self::NeuronLayoutTag as NeuronLayoutTag>::Layout<FIQ>,
+    >;
 
     /// What method of inner ID encoding is used for this cortical subtype
     type InnerCorticalIDEncoder: CorticalIdentifierInnerEncoder;
@@ -71,16 +73,17 @@ pub trait CorticalSubType: Sized + Copy + Into<NMKind> {
     /// If this given cortical subtype can be added by Augmenting Genome Interface Requests
     const ALLOWED_TO_BE_ADDED_BY_AUGMENT: bool;
 
-    
+    fn spawn_default_generator<FIQ: FeagiIndexQuantization>(self) -> Self::SubTypeNMEnum<NMNeurogenesisGeneratorTag<FIQ>>;
 
-
+    /// Wraps a specific neurogenesis generator into an enum
+    fn wrap_generator<FIQ: FeagiIndexQuantization>(generator: Self::SubTypeNMEnum<NMNeurogenesisGeneratorTag<FIQ>>) -> CorticalTypedGenerator<FIQ> {
+        Self::wrap::<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>>(generator).into()
+    }
 
     /// Given a relevant cortical ID Inner, wraps it for this cortical subtype
     fn wrap_cortical_identifier_inner(inner: CorticalIdentifierInner<Self::InnerCorticalIDEncoder>) -> CorticalIdentifier;
 
     fn wrap_faux_cortical_identifier_inner(inner: CorticalIdentifierInner<Self::InnerCorticalIDEncoder>) -> FauxCorticalIdentifier;
-
-
 
     //region Default impls
 
@@ -115,6 +118,25 @@ pub trait CorticalSubType: Sized + Copy + Into<NMKind> {
         Self::wrap::<CSTSpawningRequestTag<FIQ>>(request).into()
     }
 
+    #[cfg(feature = "alloc")]
+    fn new_default_spawning_request<FIQ: FeagiIndexQuantization>(
+        self,
+        cortical_id_inner_parameters: <Self::InnerCorticalIDEncoder as CorticalIdentifierInnerEncoder>::ContainedData,
+    ) -> CorticalTypedSpawningRequest<FIQ> {
+        Self::new_spawning_request::<FIQ, NMNeurogenesisGeneratorTag<FIQ>>(self.spawn_default_generator::<FIQ>(), cortical_id_inner_parameters)
+    }
+
+    #[cfg(feature = "alloc")]
+    fn new_default_spawning_request_for<FIQ: FeagiIndexQuantization, NM: CorticalSubTypeNM<Self>>(
+        cortical_id_inner_parameters: <Self::InnerCorticalIDEncoder as CorticalIdentifierInnerEncoder>::ContainedData,
+    ) -> CorticalTypedSpawningRequest<FIQ>
+    where
+        Self::NeuronLayoutRestrictor<FIQ>: NeuronLayoutRestrictor<FIQ, NeuronLayout = NeuronLayoutOf<FIQ, NM>>,
+    {
+        let generator = NM::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutRestrictor<FIQ>>();
+        Self::new_spawning_request::<FIQ, NMNeurogenesisGeneratorTag<FIQ>>(generator, cortical_id_inner_parameters)
+    }
+
     /// Wrap a Cortical Identifier for this Cortical SubType, after ensuring validity
     fn wrap_cortical_identifier_from_data_and_context<RNG: CorticalIDInnerRNG>(
         data: <Self::InnerCorticalIDEncoder as CorticalIdentifierInnerEncoder>::ContainedData,
@@ -124,10 +146,7 @@ pub trait CorticalSubType: Sized + Copy + Into<NMKind> {
     }
 
     /// Try to init from bytes, after ensuring validity
-    fn wrap_cortical_identifier_from_bytes(
-        bytes: [u8; 6]
-    ) -> Result<CorticalIdentifier, CorticalIdentifierParseError>
-    {
+    fn wrap_cortical_identifier_from_bytes(bytes: [u8; 6]) -> Result<CorticalIdentifier, CorticalIdentifierParseError> {
         CorticalIdentifier::try_new_id_from_bytes::<Self>(bytes)
     }
 
@@ -142,10 +161,8 @@ pub trait CorticalSubType: Sized + Copy + Into<NMKind> {
 /// allows the neuron model under the subtype, and it holds the defaults the subtype sets for it
 pub trait CorticalSubTypeNM<CST: CorticalSubType>: NeuronModelExtension {
     /// Spawns the generator, effectively the default parameters for creating a cortical area
-    fn spawn_neurogenesis_generator<
-        FIQ: FeagiIndexQuantization,
-        Res: NeuronLayoutRestrictor<FIQ, NeuronLayout = NeuronLayoutOf<FIQ, Self>>,
-    >() -> Self::NeurogenesisByGenerator<FIQ>;
+    fn spawn_neurogenesis_generator<FIQ: FeagiIndexQuantization, Res: NeuronLayoutRestrictor<FIQ, NeuronLayout = NeuronLayoutOf<FIQ, Self>>>(
+    ) -> Self::NeurogenesisByGenerator<FIQ>;
 
     /// Wraps data of this neuron model in the subtype's enum
     fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CST::SubTypeNMEnum<P>;
@@ -155,6 +172,10 @@ pub trait CorticalSubTypeNM<CST: CorticalSubType>: NeuronModelExtension {
     fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self>;
 
     //region Default Impls
+
+    fn wrap_generator<FIQ: FeagiIndexQuantization>(generator: Self::NeurogenesisByGenerator<FIQ>) -> CorticalTypedGenerator<FIQ> {
+        CST::wrap_generator(Self::wrap_for_subtype::<NMNeurogenesisGeneratorTag<FIQ>>(generator))
+    }
 
     /// [`Self::spawn_neurogenesis_generator`], wrapped in the subtype's enum
     fn spawn_neurogenesis_generator_wrapped<
@@ -236,7 +257,6 @@ pub enum CorticalTypedEnum<S: CSTPayloadTag> {
 //region Cortical Type Enum Internal impls
 
 impl<S: CSTPayloadTag> CorticalTypedEnum<S> {
-
     /// Runs `read` against the data held, whichever subtype it is of
     pub fn read<V: CSTRead<S>>(&self, readee: V) -> V::Out {
         match self {
@@ -304,9 +324,6 @@ impl<P: NMPayloadTag> From<CorticalTypedEnum<CSTNeurogenesisTag<P>>> for NMEnum<
 
 //endregion
 
-
-
-
 /// CT Enum of spawning request, which includes the neurogenesis and cortical id parameters needed
 /// to init a cortical area of a specific cortical subtype and neuron model. Created with
 /// [`CorticalSubType::new_spawning_request`]
@@ -359,7 +376,7 @@ where
     CST: CorticalSubType,
 {
     neurogenesis: CST::SubTypeNMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>,
-    cortical_id_inner_parameters: <CST::InnerCorticalIDEncoder as CorticalIdentifierInnerEncoder>::ContainedData
+    cortical_id_inner_parameters: <CST::InnerCorticalIDEncoder as CorticalIdentifierInnerEncoder>::ContainedData,
 }
 
 #[cfg(feature = "alloc")]
@@ -433,7 +450,9 @@ impl<FIQ: FeagiIndexQuantization, RNG: CorticalIDInnerRNG> CSTRead<CSTSpawningRe
 struct CSTMapExportNeurogenesis;
 
 #[cfg(feature = "alloc")]
-impl<FIQ: FeagiIndexQuantization> CSTMap<CSTSpawningRequestTag<FIQ>, CSTNeurogenesisTag<NMNeurogenesisStorageOrGeneratorTag<FIQ>>> for CSTMapExportNeurogenesis {
+impl<FIQ: FeagiIndexQuantization> CSTMap<CSTSpawningRequestTag<FIQ>, CSTNeurogenesisTag<NMNeurogenesisStorageOrGeneratorTag<FIQ>>>
+    for CSTMapExportNeurogenesis
+{
     fn map<CST: CorticalSubType>(
         self,
         data: CorticalSubTypeSpawningRequest<FIQ, CST>,
@@ -445,7 +464,6 @@ impl<FIQ: FeagiIndexQuantization> CSTMap<CSTSpawningRequestTag<FIQ>, CSTNeurogen
 //endregion
 
 //endregion
-
 
 /// The generator of a cortical area, of any cortical type
 pub type CorticalTypedGenerator<FIQ> = CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>>;
@@ -493,7 +511,7 @@ impl<P: NMPayloadTag> CSTPayloadTag for CSTNeurogenesisTag<P> {
 struct NMMapCopyAsGenerator;
 
 impl<CST: CorticalSubType, FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType<FIQ>> CSTNMMapRef<CST, P, NMNeurogenesisGeneratorTag<FIQ>>
-for NMMapCopyAsGenerator
+    for NMMapCopyAsGenerator
 {
     fn map_ref<NM: CorticalSubTypeNM<CST>>(self, data: &P::Of<NM>) -> NM::NeurogenesisByGenerator<FIQ> {
         #[cfg(feature = "alloc")]
@@ -509,7 +527,7 @@ struct NMMapIntoStorageOrGenerator;
 
 #[cfg(feature = "alloc")]
 impl<CST: CorticalSubType, FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType<FIQ>> CSTNMMap<CST, P, NMNeurogenesisStorageOrGeneratorTag<FIQ>>
-for NMMapIntoStorageOrGenerator
+    for NMMapIntoStorageOrGenerator
 {
     fn map<NM: CorticalSubTypeNM<CST>>(self, data: P::Of<NM>) -> NeurogenesisStorageOrGenerator<FIQ, NM> {
         <P as NMNeurogenesisTagType<FIQ>>::into_storage_or_generator::<NM>(data)
@@ -542,7 +560,7 @@ impl<FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType<FIQ>> CSTRead<CSTNeur
 struct CSTMapCopyAsGenerator;
 
 impl<FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType<FIQ>> CSTMapRef<CSTNeurogenesisTag<P>, CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>>
-for CSTMapCopyAsGenerator
+    for CSTMapCopyAsGenerator
 {
     fn map_ref<CST: CorticalSubType>(self, data: &CST::SubTypeNMEnum<P>) -> CST::SubTypeNMEnum<NMNeurogenesisGeneratorTag<FIQ>> {
         CST::copy_as_generator::<FIQ, P>(data)
@@ -551,18 +569,14 @@ for CSTMapCopyAsGenerator
 
 #[cfg(feature = "alloc")]
 impl<FIQ: FeagiIndexQuantization> CSTMapRef<CSTSpawningRequestTag<FIQ>, CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>>
-for CSTMapCopyAsGenerator
+    for CSTMapCopyAsGenerator
 {
-    fn map_ref<CST: CorticalSubType>(
-        self,
-        data: &CorticalSubTypeSpawningRequest<FIQ, CST>,
-    ) -> CST::SubTypeNMEnum<NMNeurogenesisGeneratorTag<FIQ>> {
+    fn map_ref<CST: CorticalSubType>(self, data: &CorticalSubTypeSpawningRequest<FIQ, CST>) -> CST::SubTypeNMEnum<NMNeurogenesisGeneratorTag<FIQ>> {
         data.copy_neurogenesis_as_generator()
     }
 }
 
 //endregion
-
 
 //endregion
 
