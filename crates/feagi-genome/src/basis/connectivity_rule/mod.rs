@@ -43,7 +43,7 @@ Clone + Debug + Serialize + DeserializeOwned + Sized {
     const IS_INNATE: bool; // Innate is legacy class "core", not innate is "custom"
 
     const LEGACY_TYPE: ConnectivityRuleLegacyType;
-    
+
     const INITIAL_FLAGS: ConnectivityRuleFlags;
 
     type MappingInputLayout: NeuronLayout<FIQ>;
@@ -52,7 +52,7 @@ Clone + Debug + Serialize + DeserializeOwned + Sized {
 
     /// The user defined parameters that make this. No parameters "()" means this is innate
     type Parameters: Clone + Debug + Serialize + DeserializeOwned;
-    
+
     /// The (if) metadata that is saved. Is GenomeMetadata for UserDefined, and () for Innate
     type SavedMetadata: Clone + Debug + Serialize + DeserializeOwned;
 
@@ -68,7 +68,7 @@ Clone + Debug + Serialize + DeserializeOwned + Sized {
     fn wrap_into_container_enum(container: ConnectivityRuleContainer<FIQ, Self>) -> ConnectivityRuleContainerEnum<FIQ>;
 
     fn get_metadata(container: &ConnectivityRuleContainer<FIQ, Self>) -> &GenomeObjectMetadata;
-    
+
     fn spawn_generator_enum(
         &self,
         input_layout: &Self::MappingInputLayout,
@@ -79,16 +79,13 @@ Clone + Debug + Serialize + DeserializeOwned + Sized {
 }
 
 pub trait UserDefinedConnectivityRule<FIQ: FeagiIndexQuantization>: ConnectivityRule<FIQ, SavedMetadata=GenomeObjectMetadata> {
-    
+
 }
 
 pub trait InnateConnectivityRule<FIQ: FeagiIndexQuantization>: ConnectivityRule<FIQ, Parameters=(), SavedMetadata=()> {
     /// The single Identifier this can be (has no 'UserDefinedConnectivityRuleID' field)
     const IDENTIFIER: ConnectivityRuleIdentifier;
-    
-    /// Get the only allowed metadata
-    fn get_innate_metadata() -> GenomeObjectMetadata;
-    
+
     fn init_id_and_container() -> (ConnectivityRuleIdentifier, ConnectivityRuleContainerEnum<FIQ>) {
         let container = ConnectivityRuleContainer::init_innate(Self::INITIAL_FLAGS);
         (Self::IDENTIFIER, Self::wrap_into_container_enum(container))
@@ -116,11 +113,11 @@ impl<FIQ: FeagiIndexQuantization, CR: ConnectivityRule<FIQ>> ConnectivityRuleCon
     pub fn wrap_into_enum(self) -> ConnectivityRuleContainerEnum<FIQ> {
         CR::wrap_into_container_enum(self)
     }
-    
+
     pub fn is_pinned(&self) -> bool {
         self.flags.pinned()
     }
-    
+
     pub fn set_pinned(&mut self, pinned: bool) {
         self.flags.set_pinned(pinned)
     }
@@ -149,7 +146,7 @@ impl<FIQ: FeagiIndexQuantization, CR: UserDefinedConnectivityRule<FIQ>> Connecti
 }
 
 impl<FIQ: FeagiIndexQuantization, CR: InnateConnectivityRule<FIQ>> ConnectivityRuleContainer<FIQ, CR> where CR: InnateConnectivityRule<FIQ>  {
-    
+
     pub(crate) fn init_innate(flags: ConnectivityRuleFlags) -> Self {
         ConnectivityRuleContainer {metadata: (), parameters: (), flags }
     }
@@ -191,7 +188,7 @@ pub enum ConnectivityRuleLegacyType {
 
 /// Loops over all innate connectivity rules, calling the given function to insert / set them. Use
 /// this for init and to enforce existence / state of existing innate connectivity rules
-pub(crate) fn add_innate_connectivity_rules<FIQ, F>(mut adder: F) where 
+pub(crate) fn add_innate_connectivity_rules<FIQ, F>(mut adder: F) where
     FIQ: FeagiIndexQuantization,
     F: FnMut((ConnectivityRuleIdentifier, ConnectivityRuleContainerEnum<FIQ>))
 {

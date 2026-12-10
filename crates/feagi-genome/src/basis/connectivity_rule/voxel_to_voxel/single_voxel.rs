@@ -4,6 +4,7 @@ use feagi_connectome::connectome_basis::connectivity_generator::ConnectivityGene
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::data::containers::GenomeObjectMetadata;
 use serde::{Deserialize, Serialize};
 use feagi_connectome::connectome_basis::connectivity_generator::voxel_to_voxel::single_voxel::ConnectivityGeneratorSingleVoxel;
 
@@ -29,11 +30,12 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ>
 {
     const IS_INNATE: bool = false;
     const LEGACY_TYPE: ConnectivityRuleLegacyType = ConnectivityRuleLegacyType::Pattern;
-    const INITIAL_FLAGS: ConnectivityRuleFlags = Default::default();
+    const INITIAL_FLAGS: ConnectivityRuleFlags = ConnectivityRuleFlags::new(0);
     type MappingInputLayout = NeuronLayoutVoxel<FIQ>;
     type MappingOutputLayout = NeuronLayoutVoxel<FIQ>;
     type Generator = ConnectivityGeneratorSingleVoxel<FIQ>;
     type Parameters = (CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>, CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>);
+    type SavedMetadata = GenomeObjectMetadata;
 
     fn spawn_generator(
         &self,
@@ -47,6 +49,10 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ>
         ConnectivityRuleContainerEnum::VoxelToVoxel(
             ConnectivityRuleContainerVoxelToVoxelEnum::SingleVoxel(container)
         )
+    }
+
+    fn get_metadata(container: &ConnectivityRuleContainer<FIQ, Self>) -> &GenomeObjectMetadata {
+        &container.metadata
     }
 }
 

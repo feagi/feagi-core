@@ -2,6 +2,7 @@ use feagi_connectome::connectome_basis::connectivity_generator::ConnectivityGene
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::{Deserialize, Serialize};
+use std::sync::LazyLock;
 use feagi_connectome::connectome_basis::connectivity_generator::voxel_to_voxel::all_to_all::ConnectivityGeneratorVoxelAllToAll;
 use crate::basis::connectivity_rule::{ConnectivityRule, ConnectivityRuleContainer, ConnectivityRuleContainerEnum, ConnectivityRuleFlags, ConnectivityRuleIdentifier, ConnectivityRuleLegacyType, InnateConnectivityRule};
 use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleContainerVoxelToVoxelEnum, ConnectivityRuleIdentifierVoxelToVoxelEnum, ConnectivityRuleTypeVoxelToVoxel, ConnectivityRuleVoxelToVoxelEnum};
@@ -33,7 +34,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ> for ConnectivityRuleAllT
     }
 
     fn get_metadata(_: &ConnectivityRuleContainer<FIQ, Self>) -> &GenomeObjectMetadata {
-        &<Self as InnateConnectivityRule<FIQ>>::get_innate_metadata()
+        &INNATE_METADATA
     }
 }
 
@@ -41,11 +42,9 @@ impl<FIQ: FeagiIndexQuantization> InnateConnectivityRule<FIQ> for ConnectivityRu
     const IDENTIFIER: ConnectivityRuleIdentifier = ConnectivityRuleIdentifier::VoxelToVoxel(
         ConnectivityRuleIdentifierVoxelToVoxelEnum::AllToAll
     );
-
-    fn get_innate_metadata() -> GenomeObjectMetadata {
-        GenomeObjectMetadata {
-            name: "All To All".to_string(),
-            description: "Connects every neuron from a source dimensional cortical area to every neuron in a dimensional cortical area. Very Expensive.".to_string(),
-        }
-    }
 }
+
+static INNATE_METADATA: LazyLock<GenomeObjectMetadata> = LazyLock::new(|| GenomeObjectMetadata {
+    name: "All To All".to_string(),
+    description: "Connects every neuron from a source dimensional cortical area to every neuron in a dimensional cortical area. Very Expensive.".to_string(),
+});
