@@ -42,6 +42,10 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: {
 
     //region Defined
     
+    fn get_root_brain_region_id(&self) -> &BrainRegionID {
+        &self.get_root_brain_region().base_data.hierarchy.root_id
+    }
+    
     /// Returns the brain region ref for an inner region by id
     fn get_inner_brain_region(
         &self,

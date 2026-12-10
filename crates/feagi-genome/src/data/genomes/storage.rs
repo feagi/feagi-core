@@ -8,7 +8,12 @@ use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use sealed::{GenesisDensityGeneratorOnly, GenesisDensityStorageOrGenerator};
 use std::collections::HashMap;
-
+use feagi_connectome::connectome_models::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
+use feagi_connectome::connectome_models::neuron_models::models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+use feagi_connectome::connectome_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
+use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
+use crate::basis::cortical_area::foundation::power::CSTFoundationPower;
 // TODO naming disagreements with team, settle this asap!
 
 /// A storage genome that cannot store per element data. Light on memory but cannot hold trained
@@ -34,7 +39,46 @@ pub struct GenomeStorage<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDe
 }
 
 impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage<FIQ, Density> {
-    
+
+    pub fn new_essentials_genome_now(
+        starting_freq: TargetFrequency
+    ) -> Self {
+
+        let root_metadata = GenomeObjectMetadata {
+            name: "The Essentials Genome 2".to_string(),
+            description: "https://www.youtube.com/watch?v=wAGcb4IuVVw".to_string(),
+        };
+
+        let mut void = Self::new_void_genome_now(root_metadata, starting_freq);
+        let root_id = void.get_root_brain_region_id();
+        // Add Power
+
+        {
+            let cortical_id = CSTFoundationPower::wrap_cortical_identifier_from_data_and_context((), &CorticalIDInnerRNGSTD).unwrap();
+            let generator = NMExclusivePowerQuantFloat32::spawn_neurogenesis_generator();
+
+            let container = ContainerWithContext::new(
+                CorticalAreaContainer::new(
+                    GenomeObjectMetadata {
+                        name: "Power".to_string(),
+                        description: "".to_string()
+                    },
+                    Default::default(),
+                    root_id.clone(),
+                    generator.into()
+                ),
+                ()
+            );
+            void.cortical_areas.insert(
+                cortical_id, container
+            );
+        }
+        
+
+        void
+    }
+
+
     pub fn new_void_genome_now( // TODO maybe dont expose this public, have essentials instead exposed
         root_region_metadata: GenomeObjectMetadata,
         starting_freq: TargetFrequency) -> Self {
