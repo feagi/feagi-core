@@ -1,7 +1,7 @@
 use crate::basis::cortical_area::cortical_identifiers::inner::inner_random::CorticalIdentifierInnerEncoderRandom;
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierParseError;
+use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
 use crate::basis::cortical_area::foundation::power::CSTFoundationPower;
 #[cfg(feature = "alloc")]
 use crate::basis::cortical_area::CSTSpawningRequestTag;
@@ -14,12 +14,13 @@ use serde::{Deserialize, Serialize};
 
 //region Cortical Type
 
+pub const CORTICAL_TYPE_FOUNDATION_ID_BYTE: u8 = b'_'; // 95, using this for compatibility reasons
+
 /// These are the core cortical areas of FEAGI, that typically have some unique functionality
 /// that are highly specific and possibly integrate with underlying systems. This Cortical Type
 /// is unique in that pretty much every subtype has a specific single neuron model for it.
 pub trait CorticalTypeFoundation: CorticalSubType<
     NeuronLayoutTag=NeuronLayoutTagVoxel, // Locked to voxel layout
-    InnerCorticalIDEncoder=CorticalIdentifierInnerEncoderRandom
 >
 {}
 
@@ -148,8 +149,10 @@ pub mod power {
     #[cfg(feature = "alloc")]
     use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
     use serde::{Deserialize, Serialize};
-
+    use crate::basis::cortical_area::cortical_identifiers::inner::inner_definitive::{definitive_inner_builder_from_bytes, CorticalIdentifierInnerEncoderDefinitive};
     //region CorticalSubType
+
+    const POWER_INNER_ID: u64 = definitive_inner_builder_from_bytes(*b"___pwr");
 
     /// Cortical SubType that fires every burst. Each variant is a neuron model (and its quantization)
     /// supported by this cortical subtype
@@ -168,7 +171,7 @@ pub mod power {
             2, 2, 2, 2, // max x y z d
         >;
 
-        type InnerCorticalIDEncoder = CorticalIdentifierInnerEncoderRandom;
+        type InnerCorticalIDEncoder = CorticalIdentifierInnerEncoderDefinitive<POWER_INNER_ID>;
         const ALLOWED_REGIONS: CorticalAllowedRegions = CorticalAllowedRegions::RootOnly;
         const ALLOWED_TO_BE_ADDED_BY_AUGMENT: bool = true;
 
@@ -233,6 +236,8 @@ pub mod power {
                 },
             }
         }
+
+        const CORTICAL_IDENTIFIER_SUB_TYPE_IDENTIFIER: u8 = b'_';
     }
 
     impl CorticalTypeFoundation for CSTFoundationPower {}
@@ -394,9 +399,20 @@ impl CorticalIdentifierFoundation {
     /// correct inner!
     pub(super) fn try_from_cortical_identifier_bytes(bytes: [u8; 8]) -> Result<Self, CorticalIdentifierParseError> {
         debug_assert_eq!(bytes[0] % 128, 0);
+
+        // TODO hack for now because BV requires all core IDs to share the second byte currently. This must be commented out soon
+
+        match &bytes {
+            b"_____pwr" => {
+                let inner = CorticalIdentifierInner::try_new_from_bytes(*b"___pwr")?;;
+                Ok(CorticalIdentifierFoundation::Power(inner))
+            }
+            _ => Err(CorticalIdentifierParseError::InvalidCorticalSubtype(bytes[1]))
+        }
+
+        /*
         Ok(match bytes[1] {
-            0 => {
-                // Power
+            CSTFoundationPower::CORTICAL_IDENTIFIER_SUB_TYPE_IDENTIFIER => {
                 let [_, _, last_six @ ..] = bytes;
 
                 let inner = CorticalIdentifierInner::try_new_from_bytes(last_six)?;
@@ -404,11 +420,23 @@ impl CorticalIdentifierFoundation {
             }
             err => return Err(CorticalIdentifierParseError::InvalidCorticalSubtype(err)),
         })
+
+         */
     }
 
     /// Must be called from `CorticalIdentifier::try_from_bytes` as it assumes it called the
     /// correct inner!
     pub(super) fn write_to_cortical_identifier_bytes(&self, bytes: &mut [u8; 8]) {
+
+        // TODO hack for now because BV requires all core IDs to share the second byte currently. This must be commented out soon
+
+        match self {
+            CorticalIdentifierFoundation::Power(inner) => {
+                *bytes = *b"_____pwr";
+            }
+        }
+
+        /*
         let [_, subtype, inner_bytes @ ..] = bytes;
         match self {
             CorticalIdentifierFoundation::Power(inner) => {
@@ -416,6 +444,8 @@ impl CorticalIdentifierFoundation {
                 inner.copy_to_bytes(inner_bytes);
             }
         }
+
+         */
     }
 
     /// Rerolls the inner cortical ID RNG portion of the ID, keeping the same data

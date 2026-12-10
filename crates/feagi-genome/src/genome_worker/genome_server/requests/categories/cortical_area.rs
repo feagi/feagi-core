@@ -323,6 +323,7 @@ define_request_message_category! {
             path: "cortical_area/geometry",
             description: "Get full geometry, neural parameters and metadata for every cortical area (used by the Brain Visualizer when loading a genome)",
             alloc_only: true,
+            flatten: true,
             response: {
                 areas: HashMap<CorticalIdentifierBase64, CorticalAreaGeometry>, "Cortical area ID to its geometry",
             },

@@ -1,8 +1,8 @@
 pub mod inner;
 
 use crate::basis::cortical_area::cortical_identifiers::inner::{CorticalIdentifierInner, CorticalIdentifierInnerEncoder, CorticalIdentifierInnerParseError};
-use crate::basis::cortical_area::foundation::CorticalIdentifierFoundation;
-use crate::basis::cortical_area::processing::CorticalIdentifierProcessing;
+use crate::basis::cortical_area::foundation::{CorticalIdentifierFoundation, CORTICAL_TYPE_FOUNDATION_ID_BYTE};
+use crate::basis::cortical_area::processing::{CorticalIdentifierProcessing, CORTICAL_TYPE_PROCESSING_ID_BYTE};
 use base64::engine::general_purpose::URL_SAFE as BASE64_URL_SAFE;
 use base64::Engine;
 use feagi_basis::feagi_id::base_64::FeagiIDBase64Error;
@@ -29,9 +29,8 @@ pub type GenuineCorticalIdentifier = CorticalIdentifier;
 #[repr(C, u8)]
 #[derive(Debug, Clone, Copy, Hash, Eq, PartialEq, Serialize, Deserialize)]
 pub enum CorticalIdentifier {
-    // Due Faux, the max is 127
-    Foundation(CorticalIdentifierFoundation) = 0,
-    Processing(CorticalIdentifierProcessing) = 1,
+    Foundation(CorticalIdentifierFoundation) = CORTICAL_TYPE_FOUNDATION_ID_BYTE,
+    Processing(CorticalIdentifierProcessing) = CORTICAL_TYPE_PROCESSING_ID_BYTE,
 }
 
 impl CorticalIDType for CorticalIdentifier {}
@@ -86,11 +85,11 @@ impl CorticalIdentifier {
         let mut bytes = [0u8; 8];
         match self {
             CorticalIdentifier::Foundation(foundation) => {
-                bytes[0] = 0;
+                bytes[0] = CORTICAL_TYPE_FOUNDATION_ID_BYTE;
                 foundation.write_to_cortical_identifier_bytes(&mut bytes);
             }
             CorticalIdentifier::Processing(processing) => {
-                bytes[0] = 1;
+                bytes[0] = CORTICAL_TYPE_PROCESSING_ID_BYTE;
                 processing.write_to_cortical_identifier_bytes(&mut bytes);
             }
         }

@@ -1,4 +1,5 @@
 pub mod inner_random;
+pub mod inner_definitive;
 
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIDType, CorticalIdentifier, CorticalIdentifierParseError, FauxCorticalIdentifier};
 use crate::basis::cortical_area::CorticalSubType;
@@ -11,6 +12,10 @@ use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_genera
 /// Defines how the CorticalIdentifierInner is encoded to bytes
 pub trait CorticalIdentifierInnerEncoder: Sized + Clone + Debug + Hash{
 
+    /// If true, the RNG is used during encoding to vary the input. If false, the encoded id
+    /// will always be the same with the same parameters, so retrying (rerolling) is ineffective
+    const VARIES_PER_ENCODING: bool = true;
+    
     /// What data itself can be encoded and decoded
     type ContainedData: Clone + Debug + Serialize + DeserializeOwned + PartialEq;
     
@@ -154,6 +159,8 @@ pub enum CorticalIdentifierCollisionPolicy {
 pub enum CorticalIdentifierInnerParseError {
     #[error("Invalid inner parameters to encode! {0}")]
     InvalidEncodingParameters(&'static str),
+    #[error("Expected exact match but failed!")]
+    ExpectedExactMatch,
 }
 
 /// How RNG is handled

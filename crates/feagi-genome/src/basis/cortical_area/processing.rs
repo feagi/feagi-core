@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 
 //region Cortical Type
 
+pub const CORTICAL_TYPE_PROCESSING_ID_BYTE: u8 = 1;
+
 /// Cortical areas for general processing, typically between inputs and outputs
 pub trait CorticalTypeProcessing: CorticalSubType<
     InnerCorticalIDEncoder=CorticalIdentifierInnerEncoderRandom
@@ -225,6 +227,8 @@ pub mod interconnect {
                 },
             }
         }
+
+        const CORTICAL_IDENTIFIER_SUB_TYPE_IDENTIFIER: u8 = 0;
     }
 
     impl CorticalTypeProcessing for CSTProcessingInterconnect {}

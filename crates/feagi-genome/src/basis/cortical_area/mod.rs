@@ -64,6 +64,9 @@ pub trait CorticalSubType: Sized + Copy + Into<NMKind> {
         NeuronLayout = <Self::NeuronLayoutTag as NeuronLayoutTag>::Layout<FIQ>,
     >;
 
+    /// The second byte in a cortical identifier, identifies this type within a group
+    const CORTICAL_IDENTIFIER_SUB_TYPE_IDENTIFIER: u8;
+    
     /// What method of inner ID encoding is used for this cortical subtype
     type InnerCorticalIDEncoder: CorticalIdentifierInnerEncoder;
 

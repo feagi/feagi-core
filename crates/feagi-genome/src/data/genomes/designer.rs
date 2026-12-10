@@ -87,10 +87,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
         // TODO confirm no collisions
 
+        // Is child of root region?
         if &new_region.base_data.hierarchy.parent_region == &self.root_brain_region.base_data.hierarchy.root_id {
             self.inner_brain_regions.insert(this_id, BrainRegionDesignerContext::from_no_context(new_region));
             return
         }
+
+        // Is child of another region?
         if let Some(parent_region) = self.inner_brain_regions.get_mut(&new_region.base_data.hierarchy.parent_region) {
             parent_region.context_data.contained_brain_regions.insert(this_id.clone());
             self.inner_brain_regions.insert(this_id, BrainRegionDesignerContext::from_no_context(new_region));
@@ -104,17 +107,17 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     pub(crate) async fn insert_cortical_area(&mut self, this_id: CorticalIdentifier, new_area: ContainerWithContext<CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>, CorticalAreaDesignerContext<FIQ>>) {
 
         // TODO confirm no collisions
+        let parent_region_id = new_area.base_data.parent_region.clone();
+        self.cortical_areas.insert(this_id.clone(), new_area);
 
-        if &new_area.base_data.parent_region == &self.root_brain_region.base_data.hierarchy.root_id {
+        if &parent_region_id == &self.root_brain_region.base_data.hierarchy.root_id {
             // TODO validity space check
-            self.cortical_areas.insert(this_id, new_area);
+            self.root_brain_region.context_data.contained_cortical_areas.insert(this_id);
             return
         }
-        if let Some(parent_region) = self.inner_brain_regions.get_mut(&new_area.base_data.parent_region) {
+        if let Some(parent_region) = self.inner_brain_regions.get_mut(&parent_region_id) {
             // TODO validity space check
-
             parent_region.context_data.contained_cortical_areas.insert(this_id.clone());
-            self.cortical_areas.insert(this_id, new_area);
             return
         }
         panic!("Tried to insert area with invalid parent")

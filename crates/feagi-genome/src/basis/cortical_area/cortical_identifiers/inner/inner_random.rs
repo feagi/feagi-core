@@ -21,12 +21,12 @@ impl CorticalIdentifierInnerEncoder for CorticalIdentifierInnerEncoderRandom {
         Ok(CorticalIdentifierInner{bytes, _p: Default::default()}) // never fails
     }
 
-    fn decode_data(inner: CorticalIdentifierInner<Self>) -> Self::ContainedData {
+    fn decode_data(_inner: CorticalIdentifierInner<Self>) -> Self::ContainedData {
         // nothing to get
         () 
     }
 
-    fn validate_from_bytes(bytes: &[u8; 6]) -> Result<(), CorticalIdentifierInnerParseError> {
+    fn validate_from_bytes(_bytes: &[u8; 6]) -> Result<(), CorticalIdentifierInnerParseError> {
         // Nothing to verify
         Ok(())
     }
