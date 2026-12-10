@@ -72,6 +72,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             ).await
 
         }
+
         designer
     }
 
@@ -89,6 +90,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
         // Is child of root region?
         if &new_region.base_data.hierarchy.parent_region == &self.root_brain_region.base_data.hierarchy.root_id {
+            self.root_brain_region.context_data.contained_brain_regions.insert(this_id.clone());
             self.inner_brain_regions.insert(this_id, BrainRegionDesignerContext::from_no_context(new_region));
             return
         }

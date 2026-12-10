@@ -2,20 +2,23 @@ use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
 use crate::data::containers::cortical_area::CorticalAreaContainer;
-use crate::data::containers::{ContainerWithContext, GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::data::containers::{ContainerWithContext, GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
 use crate::data::genomes::Genome;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use feagi_connectome::connectome_basis::neuron_model::neuron_layout::{NeuronLayoutOf, NeuronLayoutRestrictor};
 use sealed::{GenesisDensityGeneratorOnly, GenesisDensityStorageOrGenerator};
 use std::collections::HashMap;
 use feagi_connectome::connectome_models::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
 use feagi_connectome::connectome_models::neuron_models::models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
 use feagi_connectome::connectome_models::neuron_models::models::NMPayloadTag;
 use feagi_connectome::connectome_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
 use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedGenerator, CorticalTypedSpawningRequest};
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
 use crate::basis::cortical_area::foundation::power::{CSTFoundationPower, CSTFoundationPowerNMEnum};
+use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 // TODO naming disagreements with team, settle this asap!
 
 /// A storage genome that cannot store per element data. Light on memory but cannot hold trained
@@ -65,47 +68,6 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
     }
 
     // TODO move to factory
-    fn add_default_cortical_area_to_building_genome<CST: CorticalSubType, NM: CorticalSubTypeNM<CST>>(
-        &mut self,
-        cortical_id_params: <CST::InnerCorticalIDEncoder as CorticalIdentifierInnerEncoder>::ContainedData,
-        metadata: GenomeObjectMetadata,
-        pos: GenomeObjectPositioning,
-        parent_region: BrainRegionID
-    ) -> CorticalIdentifier {
-        let req = CST::new_default_spawning_request_for::<FIQ, NM>(cortical_id_params.clone());
-        self.add_cortical_area_to_building_genome(req.export_internal_neurogenesis(), cortical_id_params, metadata, pos, parent_region)
-    }
-
-    // TODO move to factory
-    fn add_cortical_area_to_building_genome<CST: CorticalSubType, NM: CorticalSubTypeNM<CST>>(
-        &mut self,
-        typed_neurogenesis: CST::SubTypeNMEnum<NM>,
-        cortical_id_params: <CST::InnerCorticalIDEncoder as CorticalIdentifierInnerEncoder>::ContainedData,
-        metadata: GenomeObjectMetadata,
-        pos: GenomeObjectPositioning,
-        parent_region: BrainRegionID
-    ) -> CorticalIdentifier {
-
-        let request = CST::new_spawning_request(typed_neurogenesis, cortical_id_params);
-        let cortical_id = request.roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD).unwrap();
-        let neurogenesis = request.copy_neurogenesis_as_generator();
-
-        let container = ContainerWithContext::new(
-            CorticalAreaContainer::new(
-                metadata,
-                pos,
-                parent_region,
-                neurogenesis
-            ),
-            ()
-        );
-        self.cortical_areas.insert(
-            cortical_id.clone(), container
-        );
-        cortical_id
-    }
-
-    // TODO move to factory
     fn add_brain_region_to_building_genome(&mut self, parent_region: BrainRegionID, metadata: GenomeObjectMetadata, positioning: GenomeObjectPositioning, ancestor_id: Option<BrainRegionAncestryID>) -> BrainRegionID {
 
         // TODO some filtering
@@ -129,6 +91,48 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
 
 impl<FIQ: FeagiIndexQuantization> GenomeStorage<FIQ, GenesisDensityGeneratorOnly> {
 
+    // TODO move to factory
+    fn add_default_cortical_area_to_building_genome<CST: CorticalSubType, NM: CorticalSubTypeNM<CST>>(
+        &mut self,
+        cortical_id_params: <CST::InnerCorticalIDEncoder as CorticalIdentifierInnerEncoder>::ContainedData,
+        metadata: GenomeObjectMetadata,
+        pos: GenomeObjectPositioning,
+        parent_region: BrainRegionID
+    ) -> CorticalIdentifier
+    where
+        CST::NeuronLayoutRestrictor<FIQ>: NeuronLayoutRestrictor<FIQ, NeuronLayout = NeuronLayoutOf<FIQ, NM>>,
+    {
+        let request = CST::new_default_spawning_request_for::<FIQ, NM>(cortical_id_params);
+        self.add_cortical_area_to_building_genome(request, metadata, pos, parent_region)
+    }
+
+    // TODO move to factory
+    fn add_cortical_area_to_building_genome(
+        &mut self,
+        request: CorticalTypedSpawningRequest<FIQ>,
+        metadata: GenomeObjectMetadata,
+        pos: GenomeObjectPositioning,
+        parent_region: BrainRegionID
+    ) -> CorticalIdentifier {
+
+        let cortical_id = request.roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD).unwrap();
+        let neurogenesis = request.copy_neurogenesis_as_generator();
+
+        let container = ContainerWithContext::new(
+            CorticalAreaContainer::new(
+                metadata,
+                pos,
+                parent_region,
+                neurogenesis
+            ),
+            ()
+        );
+        self.cortical_areas.insert(
+            cortical_id.clone(), container
+        );
+        cortical_id
+    }
+
     pub fn new_essentials_genome_now(
         starting_freq: TargetFrequency
     ) -> Self {
@@ -139,7 +143,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorage<FIQ, GenesisDensityGeneratorOnly
         };
 
         let mut building = Self::new_void_genome_now(root_metadata, starting_freq);
-        let root_id = building.get_root_brain_region_id();
+        let root_id = building.get_root_brain_region_id().clone();
 
         let region_essentials = building.add_brain_region_to_building_genome(
             root_id.clone(),
@@ -151,14 +155,40 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorage<FIQ, GenesisDensityGeneratorOnly
             None
         );
 
-        building.add_default_cortical_area_to_building_genome::<CSTFoundationPower, CSTFoundationPowerNMEnum<CSTFoundationPower>>(
+        building.add_default_cortical_area_to_building_genome::<CSTFoundationPower, NMExclusivePowerQuantFloat32>(
             (),
             GenomeObjectMetadata {
                 name: "Power".to_string(),
                 description: "Power every burst".to_string()
             },
             Default::default(), // TODO position?
-            root_id.clone()
+            root_id
+        );
+
+        building.add_default_cortical_area_to_building_genome::<CSTProcessingInterconnect, NMFeagiSimpleQuantStandard32Bit>(
+            (),
+            GenomeObjectMetadata {
+                name: "Cortical Area A".to_string(),
+                description: "Apples".to_string()
+            },
+            GenomeObjectPositioning {
+                position_2d: GenomeObjectCoordinate2D::new_from_array_const([10, 10]),
+                position_3d: GenomeObjectCoordinate3D::new_from_array_const([20,0, 20]),
+            },
+            region_essentials
+        );
+
+        building.add_default_cortical_area_to_building_genome::<CSTProcessingInterconnect, NMFeagiSimpleQuantStandard32Bit>(
+            (),
+            GenomeObjectMetadata {
+                name: "Cortical Area B".to_string(),
+                description: "Bannana".to_string()
+            },
+            GenomeObjectPositioning {
+                position_2d: GenomeObjectCoordinate2D::new_from_array_const([-10, 10]),
+                position_3d: GenomeObjectCoordinate3D::new_from_array_const([-20,0, 20]),
+            },
+            region_essentials
         );
 
         building
