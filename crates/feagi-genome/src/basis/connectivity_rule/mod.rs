@@ -33,10 +33,11 @@ pub enum ConnectivityRuleIdentifier
 
 //endregion
 
-//region Connectivity Rule Typing
+//region Connectivity Rule Parameters Typing
 
-/// A defines how neurons map to each other between cortical areas within a mapping entry
-pub trait ConnectivityRule<FIQ: FeagiIndexQuantization>:
+/// A defines how neurons map to each other between cortical areas within a mapping entry. Also contains
+/// the actual parameters to do so (if user defined)
+pub trait ConnectivityRuleParameters<FIQ: FeagiIndexQuantization>:
 Clone + Debug + Serialize + DeserializeOwned + Sized {
 
     /// If the Connectivity Rule is included on genome init (IE, core) instead of user defined. Innate has "()" parameters
@@ -49,9 +50,6 @@ Clone + Debug + Serialize + DeserializeOwned + Sized {
     type MappingInputLayout: NeuronLayout<FIQ>;
     type MappingOutputLayout: NeuronLayout<FIQ>;
     type Generator: ConnectivityGenerator<FIQ,MappingInputLayout=Self::MappingInputLayout, MappingOutputLayout=Self::MappingOutputLayout>;
-
-    /// The user defined parameters that make this. No parameters "()" means this is innate
-    type Parameters: Clone + Debug + Serialize + DeserializeOwned;
 
     /// The (if) metadata that is saved. Is GenomeMetadata for UserDefined, and () for Innate
     type SavedMetadata: Clone + Debug + Serialize + DeserializeOwned;
@@ -78,11 +76,11 @@ Clone + Debug + Serialize + DeserializeOwned + Sized {
     }
 }
 
-pub trait UserDefinedConnectivityRule<FIQ: FeagiIndexQuantization>: ConnectivityRule<FIQ, SavedMetadata=GenomeObjectMetadata> {
+pub trait UserDefinedConnectivityRuleParameters<FIQ: FeagiIndexQuantization>: ConnectivityRuleParameters<FIQ, SavedMetadata=GenomeObjectMetadata> {
 
 }
 
-pub trait InnateConnectivityRule<FIQ: FeagiIndexQuantization>: ConnectivityRule<FIQ, Parameters=(), SavedMetadata=()> {
+pub trait InnateConnectivityRuleParameters<FIQ: FeagiIndexQuantization>: ConnectivityRuleParameters<FIQ , SavedMetadata=()> + Default {
     /// The single Identifier this can be (has no 'UserDefinedConnectivityRuleID' field)
     const IDENTIFIER: ConnectivityRuleIdentifier;
 
@@ -98,14 +96,14 @@ pub trait InnateConnectivityRule<FIQ: FeagiIndexQuantization>: ConnectivityRule<
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(bound = "")]
-pub struct ConnectivityRuleContainer<FIQ: FeagiIndexQuantization, CR: ConnectivityRule<FIQ>> {
+pub struct ConnectivityRuleContainer<FIQ: FeagiIndexQuantization, CR: ConnectivityRuleParameters<FIQ>> {
     metadata: CR::SavedMetadata,
-    parameters: CR::Parameters,
+    parameters: CR,
     flags: ConnectivityRuleFlags
     // source always says "genome" so dont bother storing
 }
 
-impl<FIQ: FeagiIndexQuantization, CR: ConnectivityRule<FIQ>> ConnectivityRuleContainer<FIQ, CR> {
+impl<FIQ: FeagiIndexQuantization, CR: ConnectivityRuleParameters<FIQ>> ConnectivityRuleContainer<FIQ, CR> {
     pub fn get_metadata(&self) -> &GenomeObjectMetadata {
         CR::get_metadata(&self)
     }
@@ -128,8 +126,8 @@ impl<FIQ: FeagiIndexQuantization, CR: ConnectivityRule<FIQ>> ConnectivityRuleCon
     
 }
 
-impl<FIQ: FeagiIndexQuantization, CR: UserDefinedConnectivityRule<FIQ>> ConnectivityRuleContainer<FIQ, CR> {
-    pub fn new_user_defined(metadata: GenomeObjectMetadata, parameters: CR::Parameters, flags: ConnectivityRuleFlags) -> Self {
+impl<FIQ: FeagiIndexQuantization, CR: UserDefinedConnectivityRuleParameters<FIQ>> ConnectivityRuleContainer<FIQ, CR> {
+    pub fn new_user_defined(metadata: GenomeObjectMetadata, parameters: CR, flags: ConnectivityRuleFlags) -> Self {
         ConnectivityRuleContainer {metadata, parameters, flags}
     }
 
@@ -137,23 +135,23 @@ impl<FIQ: FeagiIndexQuantization, CR: UserDefinedConnectivityRule<FIQ>> Connecti
         &mut self.metadata
     }
 
-    pub fn get_parameters(&self) -> &CR::Parameters {
+    pub fn get_connectivity_rule_parameters(&self) -> &CR {
         &self.parameters
     }
 
-    pub fn get_parameters_mut(&mut self) -> &mut CR::Parameters {
+    pub fn get_parameters_mut(&mut self) -> &mut CR {
         &mut self.parameters
     }
 }
 
-impl<FIQ: FeagiIndexQuantization, CR: InnateConnectivityRule<FIQ>> ConnectivityRuleContainer<FIQ, CR> where CR: InnateConnectivityRule<FIQ>  {
+impl<FIQ: FeagiIndexQuantization, CR: InnateConnectivityRuleParameters<FIQ>> ConnectivityRuleContainer<FIQ, CR> where CR: InnateConnectivityRuleParameters<FIQ>  {
 
     pub(crate) fn init_innate(flags: ConnectivityRuleFlags) -> Self {
-        ConnectivityRuleContainer {metadata: (), parameters: (), flags }
+        ConnectivityRuleContainer {metadata: (), parameters: CR::default(), flags }
     }
 }
 
-impl<FIQ: FeagiIndexQuantization, CR: ConnectivityRule<FIQ>> From<ConnectivityRuleContainer<FIQ, CR>> for ConnectivityRuleContainerEnum<FIQ> {
+impl<FIQ: FeagiIndexQuantization, CR: ConnectivityRuleParameters<FIQ>> From<ConnectivityRuleContainer<FIQ, CR>> for ConnectivityRuleContainerEnum<FIQ> {
     fn from(value: ConnectivityRuleContainer<FIQ, CR>) -> Self {
         value.wrap_into_enum()
     }

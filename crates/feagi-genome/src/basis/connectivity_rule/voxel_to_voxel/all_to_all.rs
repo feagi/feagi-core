@@ -4,7 +4,7 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 use feagi_connectome::connectome_basis::connectivity_generator::voxel_to_voxel::all_to_all::ConnectivityGeneratorVoxelAllToAll;
-use crate::basis::connectivity_rule::{ConnectivityRule, ConnectivityRuleContainer, ConnectivityRuleContainerEnum, ConnectivityRuleFlags, ConnectivityRuleIdentifier, ConnectivityRuleLegacyType, InnateConnectivityRule};
+use crate::basis::connectivity_rule::{ConnectivityRuleParameters, ConnectivityRuleContainer, ConnectivityRuleContainerEnum, ConnectivityRuleFlags, ConnectivityRuleIdentifier, ConnectivityRuleLegacyType, InnateConnectivityRuleParameters};
 use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleContainerVoxelToVoxelEnum, ConnectivityRuleIdentifierVoxelToVoxelEnum, ConnectivityRuleTypeVoxelToVoxel, ConnectivityRuleVoxelToVoxelEnum};
 use crate::data::containers::GenomeObjectMetadata;
 
@@ -13,14 +13,13 @@ use crate::data::containers::GenomeObjectMetadata;
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct ConnectivityRuleAllToAll;
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ> for ConnectivityRuleAllToAll {
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleParameters<FIQ> for ConnectivityRuleAllToAll {
     const IS_INNATE: bool = true;
     const LEGACY_TYPE: ConnectivityRuleLegacyType = ConnectivityRuleLegacyType::Pattern;
     const INITIAL_FLAGS: ConnectivityRuleFlags = ConnectivityRuleFlags::new(0);
     type MappingInputLayout = NeuronLayoutVoxel<FIQ>;
     type MappingOutputLayout = NeuronLayoutVoxel<FIQ>;
     type Generator = ConnectivityGeneratorVoxelAllToAll<FIQ>;
-    type Parameters = ();
     type SavedMetadata = ();
 
     fn spawn_generator(&self, input_layout: &Self::MappingInputLayout, output_layout: &Self::MappingOutputLayout) -> Result<Self::Generator, ConnectivityGeneratorInitError> {
@@ -38,7 +37,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ> for ConnectivityRuleAllT
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> InnateConnectivityRule<FIQ> for ConnectivityRuleAllToAll {
+impl<FIQ: FeagiIndexQuantization> InnateConnectivityRuleParameters<FIQ> for ConnectivityRuleAllToAll {
     const IDENTIFIER: ConnectivityRuleIdentifier = ConnectivityRuleIdentifier::VoxelToVoxel(
         ConnectivityRuleIdentifierVoxelToVoxelEnum::AllToAll
     );

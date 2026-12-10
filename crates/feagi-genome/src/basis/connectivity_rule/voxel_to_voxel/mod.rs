@@ -6,7 +6,7 @@ pub mod all_to_all;
 use serde::{Deserialize, Serialize};
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::basis::connectivity_rule::{ConnectivityRule, ConnectivityRuleContainer, UserDefinedConnectivityRuleID};
+use crate::basis::connectivity_rule::{ConnectivityRuleParameters, ConnectivityRuleContainer, UserDefinedConnectivityRuleID};
 use crate::basis::connectivity_rule::voxel_to_voxel::all_to_all::ConnectivityRuleAllToAll;
 use crate::basis::connectivity_rule::voxel_to_voxel::all_to_voxel::ConnectivityRuleAllToVoxel;
 use crate::basis::connectivity_rule::voxel_to_voxel::single_voxel::ConnectivityRuleSingleVoxel;
@@ -14,7 +14,7 @@ use crate::basis::connectivity_rule::voxel_to_voxel::voxel_to_all::ConnectivityR
 use crate::data::containers::GenomeObjectMetadata;
 
 pub trait ConnectivityRuleTypeVoxelToVoxel<FIQ: FeagiIndexQuantization>:
-ConnectivityRule<FIQ,MappingInputLayout=NeuronLayoutVoxel<FIQ>, MappingOutputLayout=NeuronLayoutVoxel<FIQ>>
+ConnectivityRuleParameters<FIQ,MappingInputLayout=NeuronLayoutVoxel<FIQ>, MappingOutputLayout=NeuronLayoutVoxel<FIQ>>
 {}
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, Copy, Serialize, Deserialize)]
@@ -55,12 +55,12 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleContainerVoxelToVoxelEnum<FIQ>
         }
     }
 
-    pub fn get_connectivity_rule(&self) -> &ConnectivityRuleVoxelToVoxelEnum<FIQ> {
+    pub fn copy_out_parameters(&self) -> ConnectivityRuleVoxelToVoxelEnum<FIQ> {
         match &self {
-            ConnectivityRuleContainerVoxelToVoxelEnum::AllToAll(r) => &ConnectivityRuleVoxelToVoxelEnum::AllToAll,
-            ConnectivityRuleContainerVoxelToVoxelEnum::AllToVoxel(r) => &ConnectivityRuleVoxelToVoxelEnum::AllToVoxel(r.),
-            ConnectivityRuleContainerVoxelToVoxelEnum::SingleVoxel(r) => &ConnectivityRuleVoxelToVoxelEnum::SingleVoxel(r),
-            ConnectivityRuleContainerVoxelToVoxelEnum::VoxelToAll(r) => &ConnectivityRuleVoxelToVoxelEnum::VoxelToAll(r),
+            ConnectivityRuleContainerVoxelToVoxelEnum::AllToAll(r) => ConnectivityRuleVoxelToVoxelEnum::AllToAll,
+            ConnectivityRuleContainerVoxelToVoxelEnum::AllToVoxel(r) => ConnectivityRuleVoxelToVoxelEnum::AllToVoxel(r.get_connectivity_rule_parameters().clone()),
+            ConnectivityRuleContainerVoxelToVoxelEnum::SingleVoxel(r) => ConnectivityRuleVoxelToVoxelEnum::SingleVoxel(r.get_connectivity_rule_parameters().clone()),
+            ConnectivityRuleContainerVoxelToVoxelEnum::VoxelToAll(r) => ConnectivityRuleVoxelToVoxelEnum::VoxelToAll(r.get_connectivity_rule_parameters().clone()),
         }
     }
 

@@ -146,8 +146,11 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: {
     // Yes this isnt efficient, but this will do for now as its temporary
     fn get_connectivity_rule_by_name(&self, rule_name: &String) -> Option<&ConnectivityRuleContainerEnum<FIQ>> {
         for (container, context) in self.get_connectivity_rules().values() {
-            if container
+            if &container.get_metadata().name == rule_name {
+                return Some(container)
+            } 
         };
+        None
     }
     
     //endregion

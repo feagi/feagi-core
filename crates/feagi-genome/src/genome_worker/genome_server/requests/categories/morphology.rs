@@ -7,7 +7,7 @@ use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 
 /// A morphology definition, as listed by `Morphologies`
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-struct MorphologyDefinition {
+pub(crate) struct MorphologyDefinition {
     /// Morphology name
     pub name: String,
     /// Morphology type (vectors, patterns, functions, composite)
@@ -22,7 +22,7 @@ struct MorphologyDefinition {
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-enum MorphologyDefinitionParameters {
+pub(crate) enum MorphologyDefinitionParameters {
     #[serde(rename = "functions")]
     Functions(),
     #[serde(rename = "vectors")]

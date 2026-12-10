@@ -3,10 +3,8 @@ use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiC
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use std::collections::HashMap;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::basis::connectivity_rule::{ConnectivityRuleEnum, InnateConnectivityRuleType};
-use crate::basis::connectivity_rule::voxel_to_voxel::all_to_all::ConnectivityRuleVoxelAllToAll;
-use crate::basis::connectivity_rule::voxel_to_voxel::ConnectivityRuleVoxelToVoxelEnum;
 use crate::data::genomes::designer::GenomeDesigner;
+use crate::data::genomes::Genome;
 
 pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<MorphologyRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
@@ -20,13 +18,12 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                     MorphologyResponses::Nothing
                 }
                 MorphologyRequests::ReadMorphologyList(_) => {
-
-                    //let morphology_names = graph.
-
-                    // BV has no concept of innate connectivity rules, so we need to define them explicitly
-                    let morphology_names: Vec<String> = vec![
-                        ConnectivityRuleVoxelAllToAll::get_metadata().name,
-                    ];
+                    
+                    let morphology_names: Vec<String> = graph.get_connectivity_rules().values().map(
+                        |(container, context) | {
+                            container.get_metadata().name.clone()
+                        }
+                    ).collect();
 
                     MorphologyResponses::ReadMorphologyList(Ok(
                         ReadMorphologyListFeagiRequestMessageResponse {
@@ -43,7 +40,7 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                 MorphologyRequests::ReadMorphologies(_) => {
 
                     MorphologyResponses::ReadMorphologies(Ok(ReadMorphologiesFeagiRequestMessageResponse {
-                        morphologies: HashMap::new(),
+                        morphologies: Default::default(),
                     }))
 
 
