@@ -13,11 +13,14 @@ use crate::data::containers::ContainerWithContext;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::HashMap;
 use feagi_connectome::connectome_models::neuron_models::models::NMNeurogenesisTagType;
+use crate::basis::connectivity_rule::{ConnectivityRuleContainerEnum, ConnectivityRuleIdentifier};
 
 /// Allows access to internal data states of a Genome Implementation
 pub trait Genome<FIQ: FeagiIndexQuantization>: {
     /// Specific Genome implementations of a brain region
     type BrainRegionContext;
+    /// Specific Genome implementations of a connectivity rule
+    type ConnectivityRuleContext;
     /// Specific Genome implementations of a cortical area
     type CorticalAreaContext;
     /// Tag selecting what form of neurogenesis is stored per cortical area (storage, generator, or either)
@@ -130,6 +133,25 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: {
 
     //region Connectivity Rules
 
+    fn get_connectivity_rules(&self) -> &HashMap<ConnectivityRuleIdentifier, (ConnectivityRuleContainerEnum<FIQ>, Self::ConnectivityRuleContext)>;
+    
+    //region Default Defined
+    
+    fn get_connectivity_rule(&self, rule_id: &ConnectivityRuleIdentifier) -> Option<&ConnectivityRuleContainerEnum<FIQ>> {
+        self.get_connectivity_rules().get(rule_id).map(|with_context| &with_context.0)
+    }
+    
+    // These name ones exist since Legacy BV doesnt use IDs, it uses names, so this is quite common
+    
+    // Yes this isnt efficient, but this will do for now as its temporary
+    fn get_connectivity_rule_by_name(&self, rule_name: &String) -> Option<&ConnectivityRuleContainerEnum<FIQ>> {
+        for (container, context) in self.get_connectivity_rules().values() {
+            if container
+        };
+    }
+    
+    //endregion
+    
     /*
     /// Get the metadata of a connectivity rule
     fn get_connectivity_rule_metadata(

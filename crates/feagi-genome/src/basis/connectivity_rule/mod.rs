@@ -25,7 +25,7 @@ feagi_id! {
 }
 
 /// Specifies some form of connectivity rule, either an innate one or a user defined one
-#[derive(Clone, Debug, Hash, PartialEq, Copy, Serialize, Deserialize)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq, Copy, Serialize, Deserialize)]
 pub enum ConnectivityRuleIdentifier
 {
     VoxelToVoxel(ConnectivityRuleIdentifierVoxelToVoxelEnum)
@@ -125,6 +125,7 @@ impl<FIQ: FeagiIndexQuantization, CR: ConnectivityRule<FIQ>> ConnectivityRuleCon
     pub fn is_added_by_quick_connect(&self) -> bool {
         self.flags.added_by_quick_connect()
     }
+    
 }
 
 impl<FIQ: FeagiIndexQuantization, CR: UserDefinedConnectivityRule<FIQ>> ConnectivityRuleContainer<FIQ, CR> {
@@ -162,6 +163,16 @@ impl<FIQ: FeagiIndexQuantization, CR: ConnectivityRule<FIQ>> From<ConnectivityRu
 #[serde(bound = "")]
 pub enum ConnectivityRuleContainerEnum<FIQ: FeagiIndexQuantization> {
     VoxelToVoxel(ConnectivityRuleContainerVoxelToVoxelEnum<FIQ>)
+}
+
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleContainerEnum<FIQ> {
+    
+    pub fn get_metadata(&self) -> &GenomeObjectMetadata {
+        match &self { 
+            ConnectivityRuleContainerEnum::VoxelToVoxel(r) => r.get_metadata() 
+        }
+    }
+    
 }
 
 //endregion

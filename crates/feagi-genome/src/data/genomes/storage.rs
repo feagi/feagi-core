@@ -9,16 +9,13 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::{NeuronLayoutOf, NeuronLayoutRestrictor};
 use sealed::{GenesisDensityGeneratorOnly, GenesisDensityStorageOrGenerator};
 use std::collections::HashMap;
-use feagi_connectome::connectome_models::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
 use feagi_connectome::connectome_models::neuron_models::models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
 use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
-use feagi_connectome::connectome_models::neuron_models::models::NMPayloadTag;
-use feagi_connectome::connectome_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use crate::basis::connectivity_rule::{ConnectivityRuleContainerEnum, ConnectivityRuleIdentifier};
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
-use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedGenerator, CorticalTypedSpawningRequest};
+use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedSpawningRequest};
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
-use crate::basis::cortical_area::foundation::power::{CSTFoundationPower, CSTFoundationPowerNMEnum};
+use crate::basis::cortical_area::foundation::power::{CSTFoundationPower};
 use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 // TODO naming disagreements with team, settle this asap!
 
@@ -42,7 +39,7 @@ pub struct GenomeStorage<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDe
     pub(crate) root_brain_region: ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextRoot>, ()>,
     pub(crate) inner_brain_regions: HashMap<BrainRegionID, ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextInner>, ()>>,
     pub(crate) cortical_areas: HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, Density::NeurogenesisTag<FIQ>>, ()>>,
-    pub(crate) connectivity_rules: HashMap<ConnectivityRuleIdentifier, ConnectivityRuleContainerEnum<FIQ>>
+    pub(crate) connectivity_rules: HashMap<ConnectivityRuleIdentifier, (ConnectivityRuleContainerEnum<FIQ>, ())>
 }
 
 impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage<FIQ, Density> {
@@ -60,12 +57,15 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
             root_id
         );
 
+        let mut connectivity_rules = HashMap::new();
+        Self::init_and_enforce_connectivity_rules(&mut connectivity_rules);
+
         Self {
             target_frequency: starting_freq,
             root_brain_region: ContainerWithContext::new(root, ()),
             inner_brain_regions: HashMap::new(),
             cortical_areas: HashMap::new(),
-            connectivity_rules: HashMap::new()
+            connectivity_rules
         }
 
     }
@@ -90,6 +90,15 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
         id
     }
 
+    fn init_and_enforce_connectivity_rules(rules: &mut HashMap<ConnectivityRuleIdentifier, (ConnectivityRuleContainerEnum<FIQ>, ())>) {
+        crate::basis::connectivity_rule::add_innate_connectivity_rules(
+            |(rule, container)| {
+                if !rules.contains_key(&rule) {
+                    rules.insert(rule, (container, ()));
+                } // Right now the only other field are flags TODO we may want to enforce certain flags
+            }
+        )
+    }
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeStorage<FIQ, GenesisDensityGeneratorOnly> {
@@ -201,6 +210,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorage<FIQ, GenesisDensityGeneratorOnly
 
 impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> Genome<FIQ> for GenomeStorage<FIQ, Density> {
     type BrainRegionContext = ();
+    type ConnectivityRuleContext = ();
     type CorticalAreaContext = ();
     type NeurogenesisTag = Density::NeurogenesisTag<FIQ>;
 
@@ -215,8 +225,11 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> Genome<FIQ> f
     fn get_cortical_areas(&self) -> &HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, Self::NeurogenesisTag>, ()>> {
         &self.cortical_areas
     }
-}
 
+    fn get_connectivity_rules(&self) -> &HashMap<ConnectivityRuleIdentifier, (ConnectivityRuleContainerEnum<FIQ>, Self::ConnectivityRuleContext)> {
+        &self.connectivity_rules
+    }
+}
 
 
 

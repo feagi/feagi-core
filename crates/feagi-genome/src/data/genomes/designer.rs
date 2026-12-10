@@ -10,6 +10,7 @@ use feagi_connectome::connectome_basis::neuron_model::wrapped_indexing::Cortical
 use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, NeuronVisualizationVoxelByteIndex};
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
 use crate::basis::brain_region::BrainRegionID;
+use crate::basis::connectivity_rule::{ConnectivityRuleContainerEnum, ConnectivityRuleIdentifier};
 use crate::data::containers::ContainerWithContext;
 use crate::data::genomes::storage::GenomeStorage;
 use crate::data::genomes::storage::sealed::GenesisDensity;
@@ -20,6 +21,7 @@ pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     pub(crate) root_brain_region: ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextRoot>, BrainRegionDesignerContext>,
     pub(crate) inner_brain_regions: HashMap<BrainRegionID, ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextInner>, BrainRegionDesignerContext>>,
     pub(crate) cortical_areas: HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>, CorticalAreaDesignerContext<FIQ>>>,
+    pub(crate) connectivity_rules:  HashMap<ConnectivityRuleIdentifier, (ConnectivityRuleContainerEnum<FIQ>, ConnectivityRulesDesignerContext)>
 }
 
 
@@ -36,8 +38,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 storage.root_brain_region.base_data,
                 BrainRegionDesignerContext::default()
             ),
+            
             inner_brain_regions: HashMap::new(),
-            cortical_areas: HashMap::new()
+            cortical_areas: HashMap::new(),
+            connectivity_rules: HashMap::new(),
         };
 
         //TODO for connectivity_rule in storage.
@@ -46,6 +50,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             designer.insert_inner_brain_region(region_id, no_context);
         }
 
+        for (connectivity_rule_id, source) in storage.connectivity_rules {
+            designer.connectivity_rules.insert(connectivity_rule_id, (source.0, Default::default()));
+        }
+        
         // TODO vectorize
         for (cortical_id, no_context) in storage.cortical_areas{
 
@@ -81,8 +89,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         &self.state
     }
 
-
-
+    
+    
+    
     // TODO add checks
     pub(crate) fn insert_inner_brain_region(&mut self, this_id: BrainRegionID, new_region: ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextInner>, ()>) {
 
@@ -130,6 +139,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
 impl<FIQ: FeagiIndexQuantization> Genome<FIQ> for GenomeDesigner<FIQ> {
     type BrainRegionContext = BrainRegionDesignerContext;
+    type ConnectivityRuleContext = ConnectivityRulesDesignerContext;
     type CorticalAreaContext = CorticalAreaDesignerContext<FIQ>;
     type NeurogenesisTag = NMNeurogenesisGeneratorTag<FIQ>;
 
@@ -144,8 +154,11 @@ impl<FIQ: FeagiIndexQuantization> Genome<FIQ> for GenomeDesigner<FIQ> {
     fn get_cortical_areas(&self) -> &HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, Self::NeurogenesisTag>, Self::CorticalAreaContext>> {
         &self.cortical_areas
     }
-}
 
+    fn get_connectivity_rules(&self) -> &HashMap<ConnectivityRuleIdentifier, (ConnectivityRuleContainerEnum<FIQ>, Self::ConnectivityRuleContext)> {
+        &self.connectivity_rules
+    }
+}
 
 
 #[derive(Default)]
@@ -160,6 +173,12 @@ impl BrainRegionDesignerContext {
     ) -> ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextInner>, BrainRegionDesignerContext> {
         ContainerWithContext::new(no_context.base_data, BrainRegionDesignerContext::default())
     }
+}
+
+#[derive(Default)]
+pub struct ConnectivityRulesDesignerContext {
+    /// How many times a connectivity rule is used in the genome for a mapping entry
+    pub number_uses: usize
 }
 
 pub struct CorticalAreaDesignerContext<FIQ: FeagiIndexQuantization> {

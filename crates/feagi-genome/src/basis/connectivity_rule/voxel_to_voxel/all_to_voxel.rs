@@ -11,6 +11,7 @@ use crate::data::containers::GenomeObjectMetadata;
 /// Connectivity Rule (Voxel to Voxel) that connects every neuron of the source area to every
 /// neuron of a single given voxel in the destination area
 #[derive(Clone, Debug, Serialize, Deserialize)]
+
 pub struct ConnectivityRuleAllToVoxel<FIQ: FeagiIndexQuantization> {
     destination: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>,
 }

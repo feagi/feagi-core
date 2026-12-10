@@ -11,13 +11,13 @@ use crate::basis::connectivity_rule::voxel_to_voxel::all_to_all::ConnectivityRul
 use crate::basis::connectivity_rule::voxel_to_voxel::all_to_voxel::ConnectivityRuleAllToVoxel;
 use crate::basis::connectivity_rule::voxel_to_voxel::single_voxel::ConnectivityRuleSingleVoxel;
 use crate::basis::connectivity_rule::voxel_to_voxel::voxel_to_all::ConnectivityRuleVoxelToAll;
-
+use crate::data::containers::GenomeObjectMetadata;
 
 pub trait ConnectivityRuleTypeVoxelToVoxel<FIQ: FeagiIndexQuantization>:
 ConnectivityRule<FIQ,MappingInputLayout=NeuronLayoutVoxel<FIQ>, MappingOutputLayout=NeuronLayoutVoxel<FIQ>>
 {}
 
-#[derive(Clone, Debug, Hash, PartialEq, Copy, Serialize, Deserialize)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq, Copy, Serialize, Deserialize)]
 #[serde(bound = "")]
 pub enum ConnectivityRuleIdentifierVoxelToVoxelEnum {
     AllToAll,
@@ -44,6 +44,27 @@ pub enum ConnectivityRuleContainerVoxelToVoxelEnum<FIQ: FeagiIndexQuantization> 
     VoxelToAll(ConnectivityRuleContainer<FIQ, ConnectivityRuleVoxelToAll<FIQ>>),
 }
 
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleContainerVoxelToVoxelEnum<FIQ> {
+
+    pub fn get_metadata(&self) -> &GenomeObjectMetadata {
+        match &self {
+            ConnectivityRuleContainerVoxelToVoxelEnum::AllToAll(r) => r.get_metadata(),
+            ConnectivityRuleContainerVoxelToVoxelEnum::AllToVoxel(r) => r.get_metadata(),
+            ConnectivityRuleContainerVoxelToVoxelEnum::SingleVoxel(r) => r.get_metadata(),
+            ConnectivityRuleContainerVoxelToVoxelEnum::VoxelToAll(r) => r.get_metadata(),
+        }
+    }
+
+    pub fn get_connectivity_rule(&self) -> &ConnectivityRuleVoxelToVoxelEnum<FIQ> {
+        match &self {
+            ConnectivityRuleContainerVoxelToVoxelEnum::AllToAll(r) => &ConnectivityRuleVoxelToVoxelEnum::AllToAll,
+            ConnectivityRuleContainerVoxelToVoxelEnum::AllToVoxel(r) => &ConnectivityRuleVoxelToVoxelEnum::AllToVoxel(r.),
+            ConnectivityRuleContainerVoxelToVoxelEnum::SingleVoxel(r) => &ConnectivityRuleVoxelToVoxelEnum::SingleVoxel(r),
+            ConnectivityRuleContainerVoxelToVoxelEnum::VoxelToAll(r) => &ConnectivityRuleVoxelToVoxelEnum::VoxelToAll(r),
+        }
+    }
+
+}
 
 /*
 //region Type
