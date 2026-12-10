@@ -3,7 +3,6 @@ pub(crate) mod designer;
 pub mod storage;
 
 use crate::basis::brain_region::BrainRegionID;
-use crate::basis::connectivity_rule::InnateConnectivityRuleType;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::data::containers::brain_region::{
     BrainRegionContainer, BrainRegionHierarchyContextInner,
@@ -45,7 +44,7 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: {
     fn get_root_brain_region_id(&self) -> &BrainRegionID {
         &self.get_root_brain_region().base_data.hierarchy.root_id
     }
-    
+
     /// Returns None if the brain region is not found at all. Returns true if the id is of the
     /// root, otherwise returns false
     fn is_root_region_id(&self, region_id: &BrainRegionID) -> Option<bool> {
@@ -54,7 +53,7 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: {
         } else {
             if self.get_inner_brain_regions().contains_key(&region_id) {
                 Some(false)
-            } else { 
+            } else {
                 None
             }
         }

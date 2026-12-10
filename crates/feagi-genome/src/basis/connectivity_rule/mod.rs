@@ -9,6 +9,7 @@ use feagi_connectome::connectome_basis::connectivity_generator::{ConnectivityGen
 use feagi_connectome::connectome_basis::neuron_model::neuron_layout::NeuronLayout;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleContainerVoxelToVoxelEnum, ConnectivityRuleIdentifierVoxelToVoxelEnum};
+use crate::basis::connectivity_rule::voxel_to_voxel::all_to_all::ConnectivityRuleAllToAll;
 use crate::data::containers::GenomeObjectMetadata;
 
 
@@ -25,7 +26,7 @@ feagi_id! {
 
 /// Specifies some form of connectivity rule, either an innate one or a user defined one
 #[derive(Clone, Debug, Hash, PartialEq, Copy, Serialize, Deserialize)]
-pub enum ConnectivityRuleIdentifierEnum
+pub enum ConnectivityRuleIdentifier
 {
     VoxelToVoxel(ConnectivityRuleIdentifierVoxelToVoxelEnum)
 }
@@ -51,6 +52,9 @@ Clone + Debug + Serialize + DeserializeOwned + Sized {
 
     /// The user defined parameters that make this. No parameters "()" means this is innate
     type Parameters: Clone + Debug + Serialize + DeserializeOwned;
+    
+    /// The (if) metadata that is saved. Is GenomeMetadata for UserDefined, and () for Innate
+    type SavedMetadata: Clone + Debug + Serialize + DeserializeOwned;
 
     /// Spawns this rule's generator, which validates the rule against the given layouts. The layouts are
     /// passed whole (not just their cortical context) due to neuron index ordering
@@ -63,6 +67,8 @@ Clone + Debug + Serialize + DeserializeOwned + Sized {
     /// Wrap into a container enum
     fn wrap_into_container_enum(container: ConnectivityRuleContainer<FIQ, Self>) -> ConnectivityRuleContainerEnum<FIQ>;
 
+    fn get_metadata(container: &ConnectivityRuleContainer<FIQ, Self>) -> &GenomeObjectMetadata;
+    
     fn spawn_generator_enum(
         &self,
         input_layout: &Self::MappingInputLayout,
@@ -72,18 +78,21 @@ Clone + Debug + Serialize + DeserializeOwned + Sized {
     }
 }
 
-pub trait UserDefinedConnectivityRule<FIQ: FeagiIndexQuantization>: ConnectivityRule<FIQ> {}
-
-pub trait InnateConnectivityRule<FIQ: FeagiIndexQuantization>: ConnectivityRule<FIQ, Parameters=()> {
-    const IDENTIFIER: ConnectivityRuleIdentifierEnum;
+pub trait UserDefinedConnectivityRule<FIQ: FeagiIndexQuantization>: ConnectivityRule<FIQ, SavedMetadata=GenomeObjectMetadata> {
+    
 }
 
-/// The type to report itself as to legacy applications // TODO remove me in the future
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub enum ConnectivityRuleLegacyType {
-    Pattern,
-    Vector,
-    Function,
+pub trait InnateConnectivityRule<FIQ: FeagiIndexQuantization>: ConnectivityRule<FIQ, Parameters=(), SavedMetadata=()> {
+    /// The single Identifier this can be (has no 'UserDefinedConnectivityRuleID' field)
+    const IDENTIFIER: ConnectivityRuleIdentifier;
+    
+    /// Get the only allowed metadata
+    fn get_innate_metadata() -> GenomeObjectMetadata;
+    
+    fn init_id_and_container() -> (ConnectivityRuleIdentifier, ConnectivityRuleContainerEnum<FIQ>) {
+        let container = ConnectivityRuleContainer::init_innate(Self::INITIAL_FLAGS);
+        (Self::IDENTIFIER, Self::wrap_into_container_enum(container))
+    }
 }
 
 //endregion
@@ -93,7 +102,7 @@ pub enum ConnectivityRuleLegacyType {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(bound = "")]
 pub struct ConnectivityRuleContainer<FIQ: FeagiIndexQuantization, CR: ConnectivityRule<FIQ>> {
-    metadata: GenomeObjectMetadata,
+    metadata: CR::SavedMetadata,
     parameters: CR::Parameters,
     flags: ConnectivityRuleFlags
     // source always says "genome" so dont bother storing
@@ -101,7 +110,7 @@ pub struct ConnectivityRuleContainer<FIQ: FeagiIndexQuantization, CR: Connectivi
 
 impl<FIQ: FeagiIndexQuantization, CR: ConnectivityRule<FIQ>> ConnectivityRuleContainer<FIQ, CR> {
     pub fn get_metadata(&self) -> &GenomeObjectMetadata {
-        &self.metadata
+        CR::get_metadata(&self)
     }
 
     pub fn wrap_into_enum(self) -> ConnectivityRuleContainerEnum<FIQ> {
@@ -141,8 +150,8 @@ impl<FIQ: FeagiIndexQuantization, CR: UserDefinedConnectivityRule<FIQ>> Connecti
 
 impl<FIQ: FeagiIndexQuantization, CR: InnateConnectivityRule<FIQ>> ConnectivityRuleContainer<FIQ, CR> where CR: InnateConnectivityRule<FIQ>  {
     
-    pub(crate) fn init_innate(metadata: GenomeObjectMetadata, flags: ConnectivityRuleFlags) -> Self {
-        ConnectivityRuleContainer {metadata, parameters: (), flags }
+    pub(crate) fn init_innate(flags: ConnectivityRuleFlags) -> Self {
+        ConnectivityRuleContainer {metadata: (), parameters: (), flags }
     }
 }
 
@@ -158,10 +167,12 @@ pub enum ConnectivityRuleContainerEnum<FIQ: FeagiIndexQuantization> {
     VoxelToVoxel(ConnectivityRuleContainerVoxelToVoxelEnum<FIQ>)
 }
 
+//endregion
+
 bit_struct_builder! {
     u8,
     pub ConnectivityRuleFlags,
-    #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+    #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
     /// Any bit flags for the connectivity rule. Some are for the user to set for things like
     /// UI functionality, others are for system book-keeping. None impact computation!
     {
@@ -170,4 +181,20 @@ bit_struct_builder! {
     }
 }
 
-//endregion
+/// The type to report itself as to legacy applications // TODO remove me in the future
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub enum ConnectivityRuleLegacyType {
+    Pattern,
+    Vector,
+    Function,
+}
+
+/// Loops over all innate connectivity rules, calling the given function to insert / set them. Use
+/// this for init and to enforce existence / state of existing innate connectivity rules
+pub(crate) fn add_innate_connectivity_rules<FIQ, F>(mut adder: F) where 
+    FIQ: FeagiIndexQuantization,
+    F: FnMut((ConnectivityRuleIdentifier, ConnectivityRuleContainerEnum<FIQ>))
+{
+    adder(ConnectivityRuleAllToAll::init_id_and_container());
+    // TODO add other innate connectivity rules as they get made here
+}
