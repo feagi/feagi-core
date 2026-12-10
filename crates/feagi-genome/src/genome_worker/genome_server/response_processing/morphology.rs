@@ -3,6 +3,8 @@ use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiC
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use std::collections::HashMap;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::connectivity_rule::ConnectivityRuleContainerEnum;
+use crate::basis::connectivity_rule::voxel_to_voxel::ConnectivityRuleContainerVoxelToVoxelEnum;
 use crate::data::genomes::designer::GenomeDesigner;
 use crate::data::genomes::Genome;
 
@@ -18,7 +20,7 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                     MorphologyResponses::Nothing
                 }
                 MorphologyRequests::ReadMorphologyList(_) => {
-                    
+
                     let morphology_names: Vec<String> = graph.get_connectivity_rules().values().map(
                         |(container, context) | {
                             container.get_metadata().name.clone()
@@ -39,11 +41,62 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                 }
                 MorphologyRequests::ReadMorphologies(_) => {
 
+                    // Yes this is a bit cursed, but bv takes this in a very different context
+
+                    let mut morphologies: HashMap<String, MorphologyDefinition> = HashMap::new();
+
+                    for (rule, _) in graph.connectivity_rules.values() {
+
+                        let def = match rule {
+                            ConnectivityRuleContainerEnum::VoxelToVoxel(voxel) => {
+                                match voxel {
+                                    ConnectivityRuleContainerVoxelToVoxelEnum::AllToAll(r) => {
+                                        MorphologyDefinition {
+                                            name: r.get_metadata().name.clone(),
+                                            morphology_type: "functions".to_string(),
+                                            class: "core".to_string(),
+                                            parameters: MorphologyDefinitionParameters::Functions(),
+                                            source: "genome".to_string(),
+                                        }
+                                    }
+                                    ConnectivityRuleContainerVoxelToVoxelEnum::AllToVoxel(r) => {
+                                        MorphologyDefinition {
+                                            name: r.get_metadata().name.clone(),
+                                            morphology_type: "functions".to_string(),
+                                            class: "core".to_string(),
+                                            parameters: MorphologyDefinitionParameters::Functions(),
+                                            source: "genome".to_string(),
+                                        }
+                                    }
+                                    ConnectivityRuleContainerVoxelToVoxelEnum::SingleVoxel(r) => {
+                                        MorphologyDefinition {
+                                            name: r.get_metadata().name.clone(),
+                                            morphology_type: "functions".to_string(),
+                                            class: "core".to_string(),
+                                            parameters: MorphologyDefinitionParameters::Functions(),
+                                            source: "genome".to_string(),
+                                        }
+                                    }
+                                    ConnectivityRuleContainerVoxelToVoxelEnum::VoxelToAll(r) => {
+                                        MorphologyDefinition {
+                                            name: r.get_metadata().name.clone(),
+                                            morphology_type: "functions".to_string(),
+                                            class: "core".to_string(),
+                                            parameters: MorphologyDefinitionParameters::Functions(),
+                                            source: "genome".to_string(),
+                                        }
+                                    }
+                                }
+                            }
+                        };
+
+                        morphologies.insert(def.name.clone(), def);
+
+                    }
+                    
                     MorphologyResponses::ReadMorphologies(Ok(ReadMorphologiesFeagiRequestMessageResponse {
-                        morphologies: Default::default(),
+                        morphologies
                     }))
-
-
 
                 }
                 MorphologyRequests::ReadInfo(_) => {

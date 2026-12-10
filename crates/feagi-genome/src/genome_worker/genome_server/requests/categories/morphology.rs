@@ -26,7 +26,9 @@ pub(crate) enum MorphologyDefinitionParameters {
     #[serde(rename = "functions")]
     Functions(),
     #[serde(rename = "vectors")]
-    Vectors(Vec<[i32; 3]>)
+    Vectors(Vec<[i32; 3]>),
+    #[serde(rename = "patterns")]
+    Patterns(Vec<[i32; 3]>)
 }
 
 define_request_message_category! {
