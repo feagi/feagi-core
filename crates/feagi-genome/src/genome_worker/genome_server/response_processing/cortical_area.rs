@@ -204,6 +204,9 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     CorticalAreaRequestCategory::not_implemented_response(&request)
                 }
                 CorticalAreaRequests::EditCorticalArea(m) => {
+
+
+
                     CorticalAreaRequestCategory::not_implemented_response(&request)
                 }
                 CorticalAreaRequests::EditMultiCorticalArea(m) => {

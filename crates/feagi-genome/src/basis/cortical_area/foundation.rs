@@ -403,7 +403,7 @@ impl CorticalIdentifierFoundation {
         // TODO hack for now because BV requires all core IDs to share the second byte currently. This must be commented out soon
 
         match &bytes {
-            b"_____pwr" => {
+            b"___power" => {
                 let inner = CorticalIdentifierInner::try_new_from_bytes(*b"___pwr")?;;
                 Ok(CorticalIdentifierFoundation::Power(inner))
             }
@@ -432,7 +432,7 @@ impl CorticalIdentifierFoundation {
 
         match self {
             CorticalIdentifierFoundation::Power(inner) => {
-                *bytes = *b"_____pwr";
+                *bytes = *b"___power";
             }
         }
 

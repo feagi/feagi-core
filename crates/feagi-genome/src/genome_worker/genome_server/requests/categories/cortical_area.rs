@@ -307,6 +307,7 @@ define_request_message_category! {
             path: "cortical_map_detailed",
             description: "Get detailed source-to-destination connectivity mappings with mapping rules, for every area that has outgoing mappings",
             alloc_only: true,
+            flatten: true,
             response: {
                 mappings: HashMap<CorticalIdentifierBase64, HashMap<CorticalIdentifierBase64, CorticalMapDetailedElement>>, "Source area ID to its cortical_mapping_dst object (destination ID to list of mapping rules)",
             },

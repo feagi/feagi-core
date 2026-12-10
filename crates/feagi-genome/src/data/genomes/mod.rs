@@ -41,9 +41,23 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: {
     >;
 
     //region Defined
-    
+
     fn get_root_brain_region_id(&self) -> &BrainRegionID {
         &self.get_root_brain_region().base_data.hierarchy.root_id
+    }
+    
+    /// Returns None if the brain region is not found at all. Returns true if the id is of the
+    /// root, otherwise returns false
+    fn is_root_region_id(&self, region_id: &BrainRegionID) -> Option<bool> {
+        if self.get_root_brain_region().base_data.get_root_id() == region_id {
+            Some(true)
+        } else {
+            if self.get_inner_brain_regions().contains_key(&region_id) {
+                Some(false)
+            } else { 
+                None
+            }
+        }
     }
     
     /// Returns the brain region ref for an inner region by id
@@ -58,6 +72,7 @@ pub trait Genome<FIQ: FeagiIndexQuantization>: {
         self.get_inner_brain_regions().get(region_id)
     }
 
+    // TODO redudant by is_root_region_id
     /// Returns true if the given brain region ID is contained by the genome (root or inner)
     fn contains_brain_region_id(
         &self,

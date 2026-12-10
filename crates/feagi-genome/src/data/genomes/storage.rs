@@ -1,8 +1,8 @@
-use crate::basis::brain_region::BrainRegionID;
+use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
 use crate::data::containers::cortical_area::CorticalAreaContainer;
-use crate::data::containers::{ContainerWithContext, GenomeObjectMetadata};
+use crate::data::containers::{ContainerWithContext, GenomeObjectMetadata, GenomeObjectPositioning};
 use crate::data::genomes::Genome;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -10,10 +10,12 @@ use sealed::{GenesisDensityGeneratorOnly, GenesisDensityStorageOrGenerator};
 use std::collections::HashMap;
 use feagi_connectome::connectome_models::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
 use feagi_connectome::connectome_models::neuron_models::models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+use feagi_connectome::connectome_models::neuron_models::models::NMPayloadTag;
 use feagi_connectome::connectome_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
-use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
-use crate::basis::cortical_area::foundation::power::CSTFoundationPower;
+use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedGenerator, CorticalTypedSpawningRequest};
+use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
+use crate::basis::cortical_area::foundation::power::{CSTFoundationPower, CSTFoundationPowerNMEnum};
 // TODO naming disagreements with team, settle this asap!
 
 /// A storage genome that cannot store per element data. Light on memory but cannot hold trained
@@ -61,9 +63,72 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
         }
 
     }
+
+    // TODO move to factory
+    fn add_default_cortical_area_to_building_genome<CST: CorticalSubType, NM: CorticalSubTypeNM<CST>>(
+        &mut self,
+        cortical_id_params: <CST::InnerCorticalIDEncoder as CorticalIdentifierInnerEncoder>::ContainedData,
+        metadata: GenomeObjectMetadata,
+        pos: GenomeObjectPositioning,
+        parent_region: BrainRegionID
+    ) -> CorticalIdentifier {
+        let req = CST::new_default_spawning_request_for::<FIQ, NM>(cortical_id_params.clone());
+        self.add_cortical_area_to_building_genome(req.export_internal_neurogenesis(), cortical_id_params, metadata, pos, parent_region)
+    }
+
+    // TODO move to factory
+    fn add_cortical_area_to_building_genome<CST: CorticalSubType, NM: CorticalSubTypeNM<CST>>(
+        &mut self,
+        typed_neurogenesis: CST::SubTypeNMEnum<NM>,
+        cortical_id_params: <CST::InnerCorticalIDEncoder as CorticalIdentifierInnerEncoder>::ContainedData,
+        metadata: GenomeObjectMetadata,
+        pos: GenomeObjectPositioning,
+        parent_region: BrainRegionID
+    ) -> CorticalIdentifier {
+
+        let request = CST::new_spawning_request(typed_neurogenesis, cortical_id_params);
+        let cortical_id = request.roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD).unwrap();
+        let neurogenesis = request.copy_neurogenesis_as_generator();
+
+        let container = ContainerWithContext::new(
+            CorticalAreaContainer::new(
+                metadata,
+                pos,
+                parent_region,
+                neurogenesis
+            ),
+            ()
+        );
+        self.cortical_areas.insert(
+            cortical_id.clone(), container
+        );
+        cortical_id
+    }
+
+    // TODO move to factory
+    fn add_brain_region_to_building_genome(&mut self, parent_region: BrainRegionID, metadata: GenomeObjectMetadata, positioning: GenomeObjectPositioning, ancestor_id: Option<BrainRegionAncestryID>) -> BrainRegionID {
+
+        // TODO some filtering
+
+        let id = BrainRegionID::new_now();
+        let ancestor_id =  ancestor_id.unwrap_or(id.clone().into());
+
+        let container = BrainRegionContainer::new_inner(
+            ancestor_id,
+            metadata,
+            positioning,
+            parent_region
+        );
+        let container_with_context = ContainerWithContext::new(container, ());
+
+        self.inner_brain_regions.insert(id.clone(), container_with_context);
+        id
+    }
+
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeStorage<FIQ, GenesisDensityGeneratorOnly> {
+
     pub fn new_essentials_genome_now(
         starting_freq: TargetFrequency
     ) -> Self {
@@ -73,34 +138,32 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorage<FIQ, GenesisDensityGeneratorOnly
             description: "https://www.youtube.com/watch?v=wAGcb4IuVVw".to_string(),
         };
 
-        let mut void = Self::new_void_genome_now(root_metadata, starting_freq);
-        let root_id = void.get_root_brain_region_id();
-        // Add Power
+        let mut building = Self::new_void_genome_now(root_metadata, starting_freq);
+        let root_id = building.get_root_brain_region_id();
 
-        {
-            let request = CSTFoundationPower::new_default_spawning_request_for::<FIQ, NMExclusivePowerQuantFloat32>(());
-            let cortical_id = request.roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD).unwrap();
-            let neurogenesis = request.copy_neurogenesis_as_generator();
+        let region_essentials = building.add_brain_region_to_building_genome(
+            root_id.clone(),
+            GenomeObjectMetadata {
+                name: "Essentials Region".to_string(),
+                description: "".to_string(),
+            },
+            Default::default(), // TODO position?
+            None
+        );
 
+        building.add_default_cortical_area_to_building_genome::<CSTFoundationPower, CSTFoundationPowerNMEnum<CSTFoundationPower>>(
+            (),
+            GenomeObjectMetadata {
+                name: "Power".to_string(),
+                description: "Power every burst".to_string()
+            },
+            Default::default(), // TODO position?
+            root_id.clone()
+        );
 
-            let container = ContainerWithContext::new(
-                CorticalAreaContainer::new(
-                    GenomeObjectMetadata {
-                        name: "Power".to_string(),
-                        description: "".to_string()
-                    },
-                    Default::default(),
-                    root_id.clone(),
-                    neurogenesis
-                ),
-                ()
-            );
-            void.cortical_areas.insert(
-                cortical_id, container
-            );
-        }
-        void
+        building
     }
+
 }
 
 impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> Genome<FIQ> for GenomeStorage<FIQ, Density> {
