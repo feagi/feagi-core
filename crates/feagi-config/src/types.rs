@@ -152,6 +152,10 @@ pub struct AgentConfig {
     /// burst rate: at a period near one burst, two packets from the same agent land
     /// in one burst and the burst engine keeps only the newest.
     pub polling_interval_ms: f64,
+    /// Opaque scope string stamped on IO plate reservations. Reservations whose scope
+    /// differs from the current scope are dropped as Unassigned on genome load.
+    /// When unset, FEAGI uses a persisted installation id under `system.data_dir`.
+    pub io_plate_reservation_scope: Option<String>,
 }
 
 impl Default for AgentConfig {
@@ -164,6 +168,7 @@ impl Default for AgentConfig {
             advertised_host: "127.0.0.1".to_string(),
             auto_create_missing_cortical_areas: true,
             polling_interval_ms: 1.0,
+            io_plate_reservation_scope: None,
         }
     }
 }

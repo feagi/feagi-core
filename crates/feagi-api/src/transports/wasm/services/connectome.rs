@@ -521,6 +521,73 @@ impl ConnectomeService for WasmConnectomeService {
         ))
     }
 
+    async fn assign_io_areas(
+        &self,
+        _owner_agent_uuid: &str,
+        _label: &str,
+        _area_ids: Vec<String>,
+    ) -> ServiceResult<String> {
+        Err(ServiceError::NotImplemented(
+            "WASM mode is read-only".to_string(),
+        ))
+    }
+
+    async fn unlock_io_plate(&self, _plate_id: &str) -> ServiceResult<IoPlateUnlockResult> {
+        Err(ServiceError::NotImplemented(
+            "WASM mode is read-only".to_string(),
+        ))
+    }
+
+    async fn set_io_plate_index_map(
+        &self,
+        _owner_agent_uuid: &str,
+        _entries: std::collections::BTreeMap<String, u16>,
+    ) -> ServiceResult<()> {
+        Err(ServiceError::NotImplemented(
+            "WASM mode is read-only".to_string(),
+        ))
+    }
+
+    async fn move_io_plate(&self, _plate_id: &str, _anchor: [i32; 3]) -> ServiceResult<()> {
+        Err(ServiceError::NotImplemented(
+            "WASM mode is read-only".to_string(),
+        ))
+    }
+
+    async fn set_io_plate_label(&self, _plate_id: &str, _label: &str) -> ServiceResult<()> {
+        Err(ServiceError::NotImplemented(
+            "WASM mode is read-only".to_string(),
+        ))
+    }
+
+    async fn set_io_plate_reservation_scope(
+        &self,
+        _scope: Option<String>,
+    ) -> ServiceResult<Vec<String>> {
+        Err(ServiceError::NotImplemented(
+            "WASM mode is read-only".to_string(),
+        ))
+    }
+
+    async fn get_io_plate_reservation_scope(&self) -> ServiceResult<Option<String>> {
+        Ok(None)
+    }
+
+    async fn list_io_plates(&self) -> ServiceResult<Vec<IoPlateInfo>> {
+        Ok(Vec::new())
+    }
+
+    async fn get_io_plate_for_owner(
+        &self,
+        _owner_agent_uuid: &str,
+    ) -> ServiceResult<Option<IoPlateInfo>> {
+        Ok(None)
+    }
+
+    async fn get_io_plate_for_area(&self, _area_id: &str) -> ServiceResult<Option<IoPlateInfo>> {
+        Ok(None)
+    }
+
     async fn import_region_port_encoding(
         &self,
         _region_id: &str,

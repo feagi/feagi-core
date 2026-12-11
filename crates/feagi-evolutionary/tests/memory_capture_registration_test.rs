@@ -57,6 +57,7 @@ fn genome_with(areas: Vec<CorticalArea>) -> feagi_evolutionary::RuntimeGenome {
         cortical_areas: areas.into_iter().map(|a| (a.cortical_id, a)).collect(),
         brain_regions,
         classifiers: HashMap::new(),
+        io_plates: HashMap::new(),
         morphologies: feagi_evolutionary::MorphologyRegistry::new(),
         modulators: feagi_evolutionary::ModulatorRegistry::new(),
         physiology: feagi_evolutionary::PhysiologyConfig::default(),

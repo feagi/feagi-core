@@ -55,7 +55,9 @@ pub use region_export::{
     apply_genome_title_to_unique_top_circuit, subset_runtime_genome_for_region_branch,
     wrap_parentless_regions_under_named_root,
 };
-pub use runtime_saver::{save_genome_to_file, save_genome_to_json};
+pub use runtime_saver::{
+    save_genome_to_file, save_genome_to_json, strip_io_reservations_for_sharing,
+};
 pub use saver::GenomeSaver;
 pub use schema::{
     detect_schema_version, GenomeSchemaVersion, CURRENT_SCHEMA_VERSION, MIN_SCHEMA_VERSION,

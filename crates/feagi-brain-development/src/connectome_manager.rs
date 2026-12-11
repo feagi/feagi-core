@@ -167,6 +167,16 @@ pub struct ConnectomeManager {
     /// First-class classifier assemblies (parallel to brain_regions).
     classifiers: HashMap<String, feagi_structures::genomic::classifiers::Classifier>,
 
+    /// IO plates by plate_id (one per agent that owns IO areas). Membership is the
+    /// `io_plate_id` property on the IPU/OPU areas in `cortical_areas`.
+    io_plates: feagi_structures::genomic::io_plates::IoPlateMap,
+    /// Current IO plate reservation scope (one per process). `None` fails open: every
+    /// reservation is dropped as Unassigned on load. Survives genome loads.
+    io_plate_scope: Option<String>,
+    /// Mappings `(src, dst)` removed because an IO area became Unassigned, not yet copied into
+    /// the RuntimeGenome by the service layer (see [`Self::take_unwired_io_mappings`]).
+    unwired_io_mappings: Vec<(CorticalID, CorticalID)>,
+
     /// True while a genome import writes mappings: the board rule is not enforced then (loading
     /// never fails on violations; the lint reports them).
     board_rule_suspended: bool,
@@ -288,6 +298,9 @@ impl ConnectomeManager {
             next_cortical_idx: 7, // Reserve 0=_death, 1=_power, 2=_fatigue, 3=_pain, 4=_pleasure, 5=_fear, 6=_hope
             brain_regions: BrainRegionHierarchy::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
+            io_plate_scope: None,
+            unwired_io_mappings: Vec::new(),
             board_rule_suspended: false,
             morphology_registry: feagi_evolutionary::MorphologyRegistry::new(),
             config: ConnectomeConfig::default(),
@@ -362,6 +375,9 @@ impl ConnectomeManager {
             next_cortical_idx: 0,
             brain_regions: BrainRegionHierarchy::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
+            io_plate_scope: None,
+            unwired_io_mappings: Vec::new(),
             board_rule_suspended: false,
             morphology_registry: feagi_evolutionary::MorphologyRegistry::new(),
             config: ConnectomeConfig::default(),
@@ -404,6 +420,9 @@ impl ConnectomeManager {
             next_cortical_idx: 7,
             brain_regions: BrainRegionHierarchy::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
+            io_plate_scope: None,
+            unwired_io_mappings: Vec::new(),
             board_rule_suspended: false,
             morphology_registry: feagi_evolutionary::MorphologyRegistry::new(),
             config: ConnectomeConfig::default(),
@@ -3427,6 +3446,189 @@ impl ConnectomeManager {
     ) {
         self.classifiers = classifiers;
         self.refresh_classifiers_hash();
+    }
+
+    /// Replace the live IO plate registry from a loaded genome. Area membership
+    /// (`io_plate_id`) arrives with the areas.
+    ///
+    /// Reservation-scope rule: plates whose scope is missing or differs from the current scope
+    /// are dropped and their areas set Unassigned (`io_plate_id` cleared). Returns the dropped
+    /// plate ids. Call after the areas are in the connectome.
+    pub fn replace_io_plates(
+        &mut self,
+        plates: feagi_structures::genomic::io_plates::IoPlateMap,
+    ) -> Vec<String> {
+        self.io_plates = plates;
+        self.apply_io_plate_scope()
+    }
+
+    /// Current IO plate reservation scope.
+    pub fn io_plate_scope(&self) -> Option<String> {
+        self.io_plate_scope.clone()
+    }
+
+    /// Set the current scope and re-apply the rule to the live plates (fail open). Returns the
+    /// dropped plate ids. Dropped plates are not restored by setting the old scope back.
+    pub fn set_io_plate_scope(&mut self, scope: Option<String>) -> Vec<String> {
+        self.io_plate_scope = scope.filter(|s| !s.trim().is_empty());
+        self.apply_io_plate_scope()
+    }
+
+    fn apply_io_plate_scope(&mut self) -> Vec<String> {
+        let (dropped, cleared) =
+            feagi_structures::genomic::io_plates::filter_io_plates_for_scope_collect(
+                &mut self.io_plates,
+                &mut self.cortical_areas,
+                self.io_plate_scope.as_deref(),
+            );
+        self.unwire_io_areas(&cleared);
+        dropped
+    }
+
+    /// Delete every cortical mapping into and out of `ids`, with their synapses (the mapping
+    /// delete path: the `cortical_mapping_dst` entry goes, then the src -> dst synapses are
+    /// pruned). Areas, neurons and positions stay. Used whenever an IO area leaves a plate to
+    /// become Unassigned, so the next owner never inherits wiring. The removed pairs are queued
+    /// for [`Self::take_unwired_io_mappings`]. Returns the removed pairs.
+    pub fn unwire_io_areas(&mut self, ids: &[CorticalID]) -> Vec<(CorticalID, CorticalID)> {
+        let set: std::collections::HashSet<CorticalID> = ids.iter().copied().collect();
+        let mut pairs: Vec<(CorticalID, CorticalID)> = Vec::new();
+        if set.is_empty() {
+            return pairs;
+        }
+        for (src, area) in &self.cortical_areas {
+            let Some(map) = area
+                .properties
+                .get("cortical_mapping_dst")
+                .and_then(|v| v.as_object())
+            else {
+                continue;
+            };
+            for key in map.keys() {
+                let Ok(dst) = CorticalID::try_from_base_64(key) else {
+                    continue;
+                };
+                if set.contains(src) || set.contains(&dst) {
+                    pairs.push((*src, dst));
+                }
+            }
+        }
+        pairs.sort_by_key(|(s, d)| (s.as_base_64(), d.as_base_64()));
+        for (src, dst) in &pairs {
+            if let Err(e) = self.update_cortical_mapping_with_policy(src, dst, Vec::new(), false) {
+                // A stale entry (for example a destination that is not loaded) still goes.
+                debug!(target: "feagi-bdu", "[IO-PLATE] mapping delete {} -> {} refused ({}); removing the entry directly", src, dst, e);
+                if let Some(map) = self
+                    .cortical_areas
+                    .get_mut(src)
+                    .and_then(|a| a.properties.get_mut("cortical_mapping_dst"))
+                    .and_then(|v| v.as_object_mut())
+                {
+                    map.remove(&dst.as_base_64());
+                }
+                self.refresh_cortical_mappings_hash();
+                continue;
+            }
+            // Prunes the src -> dst synapses (nothing to prune before the NPU knows the areas,
+            // e.g. while a genome is loading).
+            if let Err(e) = self.regenerate_synapses_for_mapping(src, dst) {
+                debug!(target: "feagi-bdu", "[IO-PLATE] no synapse prune for {} -> {}: {}", src, dst, e);
+            }
+        }
+        if !pairs.is_empty() {
+            if let Err(e) = self.recompute_brain_region_io_registry() {
+                warn!(target: "feagi-bdu", "[IO-PLATE] region IO recompute after unwiring failed: {}", e);
+            }
+        }
+        self.unwired_io_mappings.extend(pairs.iter().copied());
+        pairs
+    }
+
+    /// Drain the mappings removed by [`Self::unwire_io_areas`] since the last call.
+    pub fn take_unwired_io_mappings(&mut self) -> Vec<(CorticalID, CorticalID)> {
+        std::mem::take(&mut self.unwired_io_mappings)
+    }
+
+    /// Snapshot of the IO plate registry, keyed by plate_id.
+    pub fn list_io_plates(&self) -> feagi_structures::genomic::io_plates::IoPlateMap {
+        self.io_plates.clone()
+    }
+
+    /// Assign IO areas to the plate of `owner_agent_uuid` (see
+    /// [`feagi_structures::genomic::io_plates::assign_io_areas`]).
+    pub fn assign_io_areas(
+        &mut self,
+        owner_agent_uuid: &str,
+        label: &str,
+        area_ids: &[CorticalID],
+    ) -> Result<
+        feagi_structures::genomic::io_plates::AssignOutcome,
+        feagi_structures::genomic::io_plates::IoPlateError,
+    > {
+        feagi_structures::genomic::io_plates::assign_io_areas(
+            &mut self.io_plates,
+            &mut self.cortical_areas,
+            owner_agent_uuid,
+            label,
+            area_ids,
+            self.io_plate_scope.as_deref(),
+        )
+    }
+
+    /// Delete a plate record and clear `io_plate_id` on its areas, then unwire those areas
+    /// (every mapping into and out of them, with synapses). Areas and neurons stay.
+    /// Returns the cleared area ids and the number of mappings removed.
+    pub fn unlock_io_plate(
+        &mut self,
+        plate_id: &str,
+    ) -> Result<(Vec<CorticalID>, usize), feagi_structures::genomic::io_plates::IoPlateError> {
+        let cleared = feagi_structures::genomic::io_plates::unlock_io_plate(
+            &mut self.io_plates,
+            &mut self.cortical_areas,
+            plate_id,
+        )?;
+        let removed = self.unwire_io_areas(&cleared).len();
+        Ok((cleared, removed))
+    }
+
+    /// Persist the plate's index map entries (merged over the existing ones).
+    pub fn set_io_plate_index_map(
+        &mut self,
+        plate_id: &str,
+        entries: std::collections::BTreeMap<String, u16>,
+    ) -> Result<(), feagi_structures::genomic::io_plates::IoPlateError> {
+        let plate = self.io_plates.get_mut(plate_id).ok_or_else(|| {
+            feagi_structures::genomic::io_plates::IoPlateError::UnknownPlate(plate_id.to_string())
+        })?;
+        plate.index_map.extend(entries);
+        Ok(())
+    }
+
+    /// Move a plate anchor.
+    pub fn move_io_plate(
+        &mut self,
+        plate_id: &str,
+        anchor: [i32; 3],
+    ) -> Result<(), feagi_structures::genomic::io_plates::IoPlateError> {
+        feagi_structures::genomic::io_plates::move_io_plate(&mut self.io_plates, plate_id, anchor)
+    }
+
+    /// Change a plate label.
+    pub fn set_io_plate_label(
+        &mut self,
+        plate_id: &str,
+        label: &str,
+    ) -> Result<(), feagi_structures::genomic::io_plates::IoPlateError> {
+        feagi_structures::genomic::io_plates::set_io_plate_label(
+            &mut self.io_plates,
+            plate_id,
+            label,
+        )
+    }
+
+    /// Area ids on a plate, sorted by base64 id.
+    pub fn io_plate_area_ids(&self, plate_id: &str) -> Vec<CorticalID> {
+        feagi_structures::genomic::io_plates::areas_of_plate(&self.cortical_areas, plate_id)
     }
 
     /// Project a loaded classifier record onto the areas the scan reads.
@@ -15361,6 +15563,7 @@ pub(crate) mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -17273,6 +17476,7 @@ pub(crate) mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -17486,6 +17690,7 @@ pub(crate) mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),

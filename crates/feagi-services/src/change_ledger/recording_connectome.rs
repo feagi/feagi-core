@@ -434,15 +434,206 @@ impl ConnectomeService for RecordingConnectomeService {
         Ok(())
     }
 
+    async fn assign_io_areas(
+        &self,
+        owner_agent_uuid: &str,
+        label: &str,
+        area_ids: Vec<String>,
+    ) -> ServiceResult<String> {
+        let before = self.inner.get_io_plate_for_owner(owner_agent_uuid).await?;
+        let plate_id = self
+            .inner
+            .assign_io_areas(owner_agent_uuid, label, area_ids.clone())
+            .await?;
+        let after = self.inner.get_io_plate_for_owner(owner_agent_uuid).await?;
+        let snapshot =
+            |info: &Option<IoPlateInfo>| info.as_ref().and_then(|i| serde_json::to_value(i).ok());
+        match &before {
+            None => {
+                if let Some(info) = &after {
+                    self.record(
+                        GenomeChangeOperation::CreateIoPlate {
+                            plate_id: plate_id.clone(),
+                            owner_agent_uuid: owner_agent_uuid.to_string(),
+                            label: info.label.clone(),
+                            anchor: info.anchor,
+                        },
+                        None,
+                        snapshot(&after),
+                    );
+                }
+            }
+            Some(previous) if previous.label != label => {
+                self.record(
+                    GenomeChangeOperation::SetIoPlateLabel {
+                        plate_id: plate_id.clone(),
+                        label: label.to_string(),
+                    },
+                    snapshot(&before),
+                    snapshot(&after),
+                );
+            }
+            Some(_) => {}
+        }
+        self.record(
+            GenomeChangeOperation::AssignIoAreas {
+                plate_id: plate_id.clone(),
+                owner_agent_uuid: owner_agent_uuid.to_string(),
+                area_ids,
+            },
+            snapshot(&before),
+            snapshot(&after),
+        );
+        Ok(plate_id)
+    }
+
+    async fn unlock_io_plate(&self, plate_id: &str) -> ServiceResult<IoPlateUnlockResult> {
+        let before = self
+            .inner
+            .list_io_plates()
+            .await?
+            .into_iter()
+            .find(|p| p.plate_id == plate_id)
+            .and_then(|p| serde_json::to_value(p).ok());
+        let result = self.inner.unlock_io_plate(plate_id).await?;
+        self.record(
+            GenomeChangeOperation::UnlockIoPlate {
+                plate_id: plate_id.to_string(),
+            },
+            before,
+            None,
+        );
+        Ok(result)
+    }
+
+    async fn set_io_plate_index_map(
+        &self,
+        owner_agent_uuid: &str,
+        entries: std::collections::BTreeMap<String, u16>,
+    ) -> ServiceResult<()> {
+        let before = self.inner.get_io_plate_for_owner(owner_agent_uuid).await?;
+        self.inner
+            .set_io_plate_index_map(owner_agent_uuid, entries.clone())
+            .await?;
+        if let Some(plate) = before {
+            let after = self.inner.get_io_plate_for_owner(owner_agent_uuid).await?;
+            let snapshot = |info: &Option<IoPlateInfo>| {
+                info.as_ref().and_then(|i| serde_json::to_value(i).ok())
+            };
+            self.record(
+                GenomeChangeOperation::SetIoPlateIndexMap {
+                    plate_id: plate.plate_id.clone(),
+                    entries,
+                },
+                snapshot(&Some(plate)),
+                snapshot(&after),
+            );
+        }
+        Ok(())
+    }
+
+    async fn move_io_plate(&self, plate_id: &str, anchor: [i32; 3]) -> ServiceResult<()> {
+        let before = self
+            .inner
+            .list_io_plates()
+            .await?
+            .into_iter()
+            .find(|p| p.plate_id == plate_id)
+            .and_then(|p| serde_json::to_value(p).ok());
+        self.inner.move_io_plate(plate_id, anchor).await?;
+        self.record(
+            GenomeChangeOperation::MoveIoPlate {
+                plate_id: plate_id.to_string(),
+                anchor,
+            },
+            before,
+            None,
+        );
+        Ok(())
+    }
+
+    async fn set_io_plate_label(&self, plate_id: &str, label: &str) -> ServiceResult<()> {
+        let before = self
+            .inner
+            .list_io_plates()
+            .await?
+            .into_iter()
+            .find(|p| p.plate_id == plate_id)
+            .and_then(|p| serde_json::to_value(p).ok());
+        self.inner.set_io_plate_label(plate_id, label).await?;
+        self.record(
+            GenomeChangeOperation::SetIoPlateLabel {
+                plate_id: plate_id.to_string(),
+                label: label.to_string(),
+            },
+            before,
+            None,
+        );
+        Ok(())
+    }
+
+    async fn set_io_plate_reservation_scope(
+        &self,
+        scope: Option<String>,
+    ) -> ServiceResult<Vec<String>> {
+        let before = self.inner.list_io_plates().await?;
+        let dropped = self.inner.set_io_plate_reservation_scope(scope).await?;
+        // Each drop is an instance-local clear: recorded as the non-replayable UnlockIoPlate op,
+        // so team sync never ships it.
+        for plate_id in &dropped {
+            let snapshot = before
+                .iter()
+                .find(|p| &p.plate_id == plate_id)
+                .and_then(|p| serde_json::to_value(p).ok());
+            self.record(
+                GenomeChangeOperation::UnlockIoPlate {
+                    plate_id: plate_id.clone(),
+                },
+                snapshot,
+                None,
+            );
+        }
+        Ok(dropped)
+    }
+
+    async fn get_io_plate_reservation_scope(&self) -> ServiceResult<Option<String>> {
+        self.inner.get_io_plate_reservation_scope().await
+    }
+
+    async fn list_io_plates(&self) -> ServiceResult<Vec<IoPlateInfo>> {
+        self.inner.list_io_plates().await
+    }
+
+    async fn get_io_plate_for_owner(
+        &self,
+        owner_agent_uuid: &str,
+    ) -> ServiceResult<Option<IoPlateInfo>> {
+        self.inner.get_io_plate_for_owner(owner_agent_uuid).await
+    }
+
+    async fn get_io_plate_for_area(&self, area_id: &str) -> ServiceResult<Option<IoPlateInfo>> {
+        self.inner.get_io_plate_for_area(area_id).await
+    }
+
     async fn import_region_port_encoding(
         &self,
         region_id: &str,
         entries: serde_json::Map<String, serde_json::Value>,
     ) -> ServiceResult<()> {
-        // Part of region import, which is not a replayable ledger operation.
+        let before = region_snapshot(self.inner.as_ref(), region_id).await;
         self.inner
-            .import_region_port_encoding(region_id, entries)
-            .await
+            .import_region_port_encoding(region_id, entries.clone())
+            .await?;
+        let after = region_snapshot(self.inner.as_ref(), region_id).await;
+        self.record(
+            GenomeChangeOperation::ImportRegionPortEncoding {
+                region_id: region_id.to_string(),
+                entries,
+            },
+            before,
+            after,
+        );
+        Ok(())
     }
 
     async fn list_classifiers(&self) -> ServiceResult<Vec<ClassifierInfo>> {

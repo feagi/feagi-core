@@ -116,6 +116,7 @@ fn rig() -> Rig {
         cortical_areas: HashMap::new(),
         brain_regions: HashMap::new(),
         classifiers: HashMap::new(),
+        io_plates: HashMap::new(),
         morphologies: feagi_evolutionary::MorphologyRegistry::new(),
         modulators: feagi_evolutionary::ModulatorRegistry::new(),
         physiology: feagi_evolutionary::PhysiologyConfig::default(),

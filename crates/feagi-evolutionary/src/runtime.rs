@@ -34,6 +34,11 @@ pub struct RuntimeGenome {
     /// not a region and not exportable as a circuit.
     pub classifiers: HashMap<String, Classifier>,
 
+    /// IO plates (by plate_id): one per agent that owns IO areas. Parallel to `classifiers`
+    /// (top-level genome key `io_plates`, omitted when empty). Membership lives on the areas
+    /// as the `io_plate_id` property.
+    pub io_plates: HashMap<String, feagi_structures::genomic::io_plates::IoPlate>,
+
     /// Morphology registry
     pub morphologies: MorphologyRegistry,
 
@@ -616,6 +621,7 @@ mod tests {
             cortical_areas,
             brain_regions: HashMap::new(),
             classifiers: HashMap::from([("clf".to_string(), classifier)]),
+            io_plates: HashMap::new(),
             morphologies: MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),

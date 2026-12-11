@@ -401,3 +401,66 @@ fn server_gone_reaches_cannot_reach_then_retries_every_30s_and_recovers() {
     assert_eq!(server.registered_count(), 1);
     assert!(now >= 92_000, "slow retry came early: {now}");
 }
+
+/// The async client sends the permanent UUID only when one is set, and only a version-7 one.
+#[test]
+fn async_client_sends_agent_uuid_only_when_set_and_rejects_non_v7() {
+    let new_agent = |ports: &Ports| {
+        TokioEmbodimentAgent::new_unconnected(
+            Box::new(
+                FeagiZmqClientRequesterProperties::new(&ports.command_url()).expect("requester"),
+            ),
+            descriptor(),
+            AuthToken::new([0u8; 32]),
+            vec![
+                AgentCapabilities::SendSensorData,
+                AgentCapabilities::ReceiveMotorData,
+            ],
+            TokioDriverConfig {
+                poll_interval: STEP,
+                timing: SessionTimingConfig {
+                    heartbeat_interval_ms: 20,
+                    registration_deadline_ms: Some(REBUILD_TIMEOUT_MS),
+                },
+                sensory_rate_negotiation: None,
+            },
+        )
+    };
+    let ports = Ports::new();
+    let server = ServerThread::start(&ports);
+
+    // Default: no UUID is sent.
+    let mut legacy = new_agent(&ports);
+    register_infrared(&legacy, 0, 1);
+    legacy.connect_and_register_spin().expect("legacy register");
+    let uuids = server.ask(|h| {
+        h.get_all_registered_agents()
+            .keys()
+            .map(|id| h.agent_uuid_for_session(*id))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(uuids, vec![None]);
+
+    drop(legacy);
+    drop(server);
+    let ports = Ports::new();
+    let server = ServerThread::start(&ports);
+
+    // A version-4 UUID is rejected before any I/O.
+    assert!(new_agent(&ports)
+        .with_agent_uuid(uuid::Builder::from_random_bytes([7u8; 16]).into_uuid())
+        .is_err());
+
+    // A version-7 UUID is sent and recorded by the server.
+    let id = uuid::Uuid::now_v7();
+    let mut with_id = new_agent(&ports).with_agent_uuid(id).expect("v7 accepted");
+    register_infrared(&with_id, 0, 1);
+    with_id.connect_and_register_spin().expect("uuid register");
+    let uuids = server.ask(|h| {
+        h.get_all_registered_agents()
+            .keys()
+            .map(|a| h.agent_uuid_for_session(*a))
+            .collect::<Vec<_>>()
+    });
+    assert!(uuids.contains(&Some(id)), "{uuids:?}");
+}

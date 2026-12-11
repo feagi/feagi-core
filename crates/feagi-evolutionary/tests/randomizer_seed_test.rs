@@ -48,6 +48,7 @@ fn genome_with_rule(rule: Value) -> (RuntimeGenome, CorticalID, CorticalID) {
         cortical_areas: HashMap::from([(src, src_area), (dst, area(dst, 10, "Dst"))]),
         brain_regions: HashMap::new(),
         classifiers: HashMap::new(),
+        io_plates: HashMap::new(),
         morphologies: MorphologyRegistry::new(),
         modulators: feagi_evolutionary::ModulatorRegistry::new(),
         physiology: PhysiologyConfig::default(),

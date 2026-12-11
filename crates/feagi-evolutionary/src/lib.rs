@@ -46,6 +46,10 @@ Licensed under the Apache License, Version 2.0
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 // Core modules
+#[cfg(feature = "connectome-artifact")]
+pub mod brain_artifact;
+#[cfg(feature = "connectome-artifact")]
+pub mod connectome;
 mod amalgamation_fit;
 mod amalgamation_modulators;
 mod amalgamation_remap;
@@ -100,11 +104,11 @@ pub use genome::{
     load_genome_from_json, load_genome_value_with_report, load_genome_with_report,
     load_genome_with_report_from_file, migrate_genome, migrate_genome_json_to_current,
     migrate_genome_value_to_current, peek_quantization_precision, save_genome_to_file,
-    save_genome_to_json, subset_runtime_genome_for_region_branch,
-    validate_genome_artifact_file_name, wrap_parentless_regions_under_named_root, ChainResult,
-    GenomeArtifactCodec, GenomeArtifactEncoding, GenomeParser, GenomeSaver,
-    JsonGenomeArtifactCodec, MigrationResult, ParsedGenome, GENOME_ARTIFACT_EXTENSION,
-    GENOME_ARTIFACT_MEDIA_TYPE,
+    save_genome_to_json, strip_io_reservations_for_sharing,
+    subset_runtime_genome_for_region_branch, validate_genome_artifact_file_name,
+    wrap_parentless_regions_under_named_root, ChainResult, GenomeArtifactCodec,
+    GenomeArtifactEncoding, GenomeParser, GenomeSaver, JsonGenomeArtifactCodec, MigrationResult,
+    ParsedGenome, GENOME_ARTIFACT_EXTENSION, GENOME_ARTIFACT_MEDIA_TYPE,
 };
 pub use modulators::{
     driver_locked_properties, driver_locked_property_names, parse_modulator_registry,

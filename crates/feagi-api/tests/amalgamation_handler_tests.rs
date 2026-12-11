@@ -593,6 +593,7 @@ fn empty_guest() -> RuntimeGenome {
         cortical_areas: HashMap::new(),
         brain_regions: HashMap::new(),
         classifiers: HashMap::new(),
+        io_plates: HashMap::new(),
         morphologies,
         modulators: ModulatorRegistry::new(),
         physiology: PhysiologyConfig::default(),
@@ -2794,4 +2795,168 @@ async fn replacing_an_adapter_leaves_everything_outside_it_unchanged() {
         .cloned()
         .collect();
     assert_eq!(areas_now, before.areas, "only the adapter areas are new");
+}
+
+/// Amalgamation never imports IO ownership: the guest's plates are discarded, its new IO areas
+/// arrive Unassigned, and a guest area id that collides with a host area leaves the host's plate
+/// membership intact.
+#[tokio::test]
+async fn guest_io_plates_are_discarded_and_host_plate_wins() {
+    use feagi_structures::genomic::cortical_area::IOCorticalAreaConfigurationFlag::Boolean;
+    use feagi_structures::genomic::io_plates::IoPlate;
+
+    let brain = build_host(1_000_000).await;
+    let host_io = add_host_io(&brain, true, 2).await;
+    let owner = uuid::Uuid::now_v7().to_string();
+    let host_plate = brain
+        .state
+        .connectome_service
+        .assign_io_areas(&owner, "host agent", vec![host_io.clone()])
+        .await
+        .expect("host plate");
+
+    let colliding = Boolean.as_io_cortical_id(true, *b"tst", 0u8.into(), 0u8.into());
+    let fresh = Boolean.as_io_cortical_id(false, *b"tst", 1u8.into(), 0u8.into());
+    let mut guest = empty_guest();
+    for (id, name, x, kind) in [
+        (
+            colliding,
+            "guest_io_same",
+            0,
+            CorticalAreaType::BrainInput(Boolean),
+        ),
+        (
+            fresh,
+            "guest_io_new",
+            5,
+            CorticalAreaType::BrainOutput(Boolean),
+        ),
+    ] {
+        let mut area = guest_area(id, name, kind, x);
+        area.properties
+            .insert("io_plate_id".to_string(), json!("guest-plate"));
+        add_area(&mut guest, area);
+    }
+    guest.io_plates.insert(
+        "guest-plate".to_string(),
+        IoPlate {
+            owner_agent_uuid: uuid::Uuid::now_v7().to_string(),
+            label: "guest agent".to_string(),
+            anchor: [0, 0, 0],
+            reservation_scope: Some("guest".to_string()),
+            index_map: Default::default(),
+        },
+    );
+
+    let (_, result) = brain
+        .augment(&guest, AmalgamationSource::ExternalGenome)
+        .await;
+    result.expect("augment succeeds");
+
+    let service = &brain.state.connectome_service;
+    let plates = service.list_io_plates().await.unwrap();
+    assert_eq!(plates.len(), 1, "only the host plate remains");
+    assert_eq!(plates[0].plate_id, host_plate);
+    assert_eq!(plates[0].owner_agent_uuid, owner);
+    assert_eq!(plates[0].area_ids, vec![host_io.clone()]);
+    let new_id = fresh.as_base_64();
+    assert!(service.cortical_area_exists(&new_id).await.unwrap());
+    assert!(service
+        .get_io_plate_for_area(&new_id)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        service
+            .get_io_plate_for_area(&host_io)
+            .await
+            .unwrap()
+            .unwrap()
+            .plate_id,
+        host_plate
+    );
+}
+
+/// A guest IO area that carried a plate arrives unwired (mappings into and out of it are not
+/// imported); a guest IO area that never had one keeps its wiring.
+#[tokio::test]
+async fn guest_plated_io_areas_arrive_unwired_never_owned_keep_wiring() {
+    use feagi_structures::genomic::cortical_area::IOCorticalAreaConfigurationFlag::Boolean;
+    use feagi_structures::genomic::io_plates::IoPlate;
+
+    let brain = build_host(1_000_000).await;
+    let plated = Boolean.as_io_cortical_id(true, *b"tst", 4u8.into(), 0u8.into());
+    let free = Boolean.as_io_cortical_id(true, *b"tst", 5u8.into(), 0u8.into());
+    let inner = cortical_id(b'c', 9);
+    let mut guest = empty_guest();
+    for (id, name, x, kind) in [
+        (
+            plated,
+            "guest_plated",
+            0,
+            CorticalAreaType::BrainInput(Boolean),
+        ),
+        (free, "guest_free", 5, CorticalAreaType::BrainInput(Boolean)),
+        (inner, "guest_inner", 10, custom_kind()),
+    ] {
+        add_area(&mut guest, guest_area(id, name, kind, x));
+    }
+    guest
+        .cortical_areas
+        .get_mut(&plated)
+        .unwrap()
+        .properties
+        .insert("io_plate_id".to_string(), json!("guest-plate"));
+    guest.io_plates.insert(
+        "guest-plate".to_string(),
+        IoPlate {
+            owner_agent_uuid: uuid::Uuid::now_v7().to_string(),
+            label: "guest agent".to_string(),
+            anchor: [0, 0, 0],
+            reservation_scope: None,
+            index_map: Default::default(),
+        },
+    );
+    add_mapping(&mut guest, &plated, &inner, "projector", &[]);
+    add_mapping(&mut guest, &inner, &plated, "projector", &[]);
+    add_mapping(&mut guest, &free, &inner, "projector", &[]);
+
+    let (_, result) = brain
+        .augment(&guest, AmalgamationSource::ExternalGenome)
+        .await;
+    result.expect("augment succeeds");
+
+    let service = &brain.state.connectome_service;
+    let inner_id = brain.area_id("guest_inner").await;
+    let mapped = |id: String| {
+        let service = service.clone();
+        async move {
+            let area = service.get_cortical_area(&id).await.unwrap();
+            area.properties
+                .get("cortical_mapping_dst")
+                .and_then(|v| v.as_object())
+                .map(|o| o.len())
+                .unwrap_or(0)
+        }
+    };
+    assert_eq!(
+        mapped(plated.as_base_64()).await,
+        0,
+        "plated guest area: nothing out"
+    );
+    assert_eq!(
+        mapped(inner_id).await,
+        0,
+        "nothing back into the plated guest area"
+    );
+    assert_eq!(
+        mapped(free.as_base_64()).await,
+        1,
+        "never-plated guest area keeps its wiring"
+    );
+    assert!(service
+        .get_io_plate_for_area(&plated.as_base_64())
+        .await
+        .unwrap()
+        .is_none());
 }

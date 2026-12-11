@@ -174,6 +174,12 @@ pub struct TokioEmbodimentAgent {
     control_lost: bool,
     /// State reported while not registered, written by the recovery supervisor.
     recovery_state: SessionRecoveryState,
+    /// Permanent agent UUIDv7 sent at every registration (including rebuilds). `None` registers
+    /// as a legacy agent. Set only by [`Self::with_agent_uuid`]; never generated here.
+    agent_uuid: Option<uuid::Uuid>,
+    /// Digest of the `ConfigurationAccepted` whose assignments this agent baked into its
+    /// encoders and decoders and acknowledged. Cleared at every re-registration.
+    applied_assignment_digest: Option<String>,
 }
 
 impl TokioEmbodimentAgent {
@@ -210,7 +216,98 @@ impl TokioEmbodimentAgent {
             last_motor_burst_id: None,
             control_lost: false,
             recovery_state: SessionRecoveryState::Reconnecting,
+            agent_uuid: None,
+            applied_assignment_digest: None,
         }
+    }
+
+    /// Opt in to sending the agent's permanent UUIDv7 at registration (default: none, a legacy
+    /// agent). Only version-7 UUIDs are accepted. The caller owns creating and keeping the
+    /// UUID; this client never generates or stores one.
+    pub fn with_agent_uuid(mut self, agent_uuid: uuid::Uuid) -> Result<Self, FeagiAgentError> {
+        crate::command_and_control::agent_registration_message::RegistrationRequest::check_agent_uuid(
+            &agent_uuid,
+        )?;
+        self.agent_uuid = Some(agent_uuid);
+        Ok(self)
+    }
+
+    /// Opt in to declaring `io_index_assignment` at registration (default off). The agent then
+    /// applies the unit indexes FEAGI assigns (encoders and decoders are baked with them, the
+    /// device registrations and the caller's local indexes stay unchanged) and acknowledges
+    /// them, from `tick`, the sensor send and the motor poll. Needs [`Self::with_agent_uuid`]:
+    /// FEAGI assigns indexes only to agents with a permanent UUID.
+    pub fn with_io_index_assignment(mut self, enabled: bool) -> Self {
+        self.control = self.control.with_io_index_assignment(enabled);
+        self
+    }
+
+    /// Unit indexes of the last `ConfigurationAccepted`, if one arrived.
+    pub fn last_io_assignments(
+        &self,
+    ) -> Option<
+        &[crate::command_and_control::agent_embodiment_configuration_message::IoIndexAssignment],
+    > {
+        self.control.last_io_assignments()
+    }
+
+    /// Digest of the last `ConfigurationAccepted`, if one arrived.
+    pub fn last_io_assignment_digest(&self) -> Option<&str> {
+        self.control.last_io_assignment_digest()
+    }
+
+    /// Tell FEAGI the last received assignments are applied (call after rebuilding encoders and
+    /// decoders with the assigned unit indexes). This agent does both itself, see
+    /// [`Self::apply_pending_io_assignments`]; call this only after baking by hand.
+    pub fn acknowledge_io_assignments(&mut self) -> Result<(), FeagiAgentError> {
+        self.control.acknowledge_io_assignments()
+    }
+
+    /// Bake the encoders and decoders with the unit indexes of a new `ConfigurationAccepted`
+    /// and acknowledge it, so FEAGI ends the session's data gate. Returns `true` when it
+    /// applied one. Runs on its own from `tick`, the sensor send and the motor poll; calling
+    /// it again is cheap and does nothing until a new `ConfigurationAccepted` arrives.
+    pub fn apply_pending_io_assignments(&mut self) -> Result<bool, FeagiAgentError> {
+        let Some(digest) = self.control.last_io_assignment_digest().map(str::to_string) else {
+            return Ok(false);
+        };
+        if self.applied_assignment_digest.as_deref() == Some(digest.as_str()) {
+            return Ok(false);
+        }
+        let overrides: Vec<feagi_sensorimotor::IoIndexOverride> = self
+            .control
+            .last_io_assignments()
+            .unwrap_or_default()
+            .iter()
+            .map(|a| feagi_sensorimotor::IoIndexOverride {
+                is_input: a.direction == "input",
+                unit_key: a.unit.clone(),
+                local_index: a.local_index,
+                assigned_index: a.assigned_index,
+            })
+            .collect();
+        self.embodiment.apply_io_index_overrides(&overrides)?;
+        self.control.acknowledge_io_assignments()?;
+        self.applied_assignment_digest = Some(digest);
+        Ok(true)
+    }
+
+    /// The assignments this agent applied (local index to assigned index), empty until FEAGI
+    /// sent a `ConfigurationAccepted` and it was applied.
+    pub fn applied_io_assignments(
+        &self,
+    ) -> &[crate::command_and_control::agent_embodiment_configuration_message::IoIndexAssignment]
+    {
+        if self.applied_assignment_digest.is_some() {
+            self.control.last_io_assignments().unwrap_or_default()
+        } else {
+            &[]
+        }
+    }
+
+    /// The last `ConfigurationRefused`, if one arrived.
+    pub fn last_configuration_refusal(&self) -> Option<&crate::clients::ConfigurationRefusal> {
+        self.control.last_configuration_refusal()
     }
 
     /// Synchronously connect and register by driving the session state machine in a busy loop.
@@ -379,6 +476,7 @@ impl TokioEmbodimentAgent {
         }
         let _ = self.force_disconnect_transports();
         self.control.reset_connection();
+        self.applied_assignment_digest = None;
         self.sensor_pusher = None;
         self.motor_subscriber = None;
         self.min_sensory_send_interval = None;
@@ -476,6 +574,7 @@ impl TokioEmbodimentAgent {
     pub fn tick(&mut self) -> Result<(), FeagiAgentError> {
         let actions = self.poll_and_step()?;
         self.execute_actions(&actions)?;
+        self.apply_pending_io_assignments()?;
         if self.control_lost || matches!(self.sm.phase(), SessionPhase::Idle | SessionPhase::Failed)
         {
             return Err(self.not_registered_error());
@@ -778,6 +877,7 @@ impl TokioEmbodimentAgent {
     }
 
     fn poll_and_decode_motor_once(&mut self) -> Result<bool, FeagiAgentError> {
+        self.apply_pending_io_assignments()?;
         let Some(sub) = self.motor_subscriber.as_mut() else {
             return Ok(false);
         };
@@ -815,10 +915,11 @@ impl TokioEmbodimentAgent {
                     auth_token,
                     requested_capabilities,
                 } => {
-                    self.control.request_registration(
+                    self.control.request_registration_with_uuid(
                         agent_descriptor.clone(),
                         auth_token.clone(),
                         requested_capabilities.clone(),
+                        self.agent_uuid,
                     )?;
                 }
                 SessionAction::ControlSendHeartbeat => {

@@ -873,6 +873,19 @@ fn create_v1_router() -> Router<ApiState> {
             get(connectome::get_learning_frozen),
         )
         .route("/connectome/stats", get(connectome::get_stats))
+        .route("/connectome/io_plates", get(connectome::get_io_plates))
+        .route(
+            "/connectome/io_plate_scope",
+            get(connectome::get_io_plate_scope).put(connectome::put_io_plate_scope),
+        )
+        .route(
+            "/connectome/io_plates/unlock",
+            axum::routing::post(connectome::post_io_plates_unlock),
+        )
+        .route(
+            "/connectome/io_plates/move",
+            axum::routing::put(connectome::put_io_plates_move),
+        )
         .route(
             "/connectome/batch_neuron_operations",
             axum::routing::post(connectome::post_batch_neuron_operations),

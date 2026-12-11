@@ -59,8 +59,8 @@ std = ["tokio", "feagi-brain-development/async-tokio", "feagi-npu-burst-engine/a
 no_std = []      # Disable async for embedded/RTOS
 wasm = ["feagi-brain-development/wasm", "feagi-npu-burst-engine/wasm"]  # WASM builds without tokio
 connectome-io = ["feagi-npu-burst-engine/connectome-io"]  # Connectome export/import functionality (types in feagi-npu-neural)
-connectome-serialization = ["bincode", "connectome-compression"]  # Connectome file I/O
-connectome-compression = ["lz4"]  # LZ4 compression for connectome files
+connectome-serialization = ["bincode", "connectome-compression", "feagi-evolutionary/connectome-artifact"]  # Connectome file I/O
+connectome-compression = ["lz4", "feagi-evolutionary/connectome-compression"]  # LZ4 compression for connectome files
 plasticity = ["feagi-brain-development/plasticity", "dep:feagi-npu-plasticity", "feagi-npu-burst-engine"]  # Enable plasticity features (memory neurons, STDP)
 
 [dev-dependencies]

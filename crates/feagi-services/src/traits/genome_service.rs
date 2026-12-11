@@ -161,6 +161,22 @@ pub trait GenomeService: Send + Sync {
         write: feagi_evolutionary::ModulatorWrite,
     ) -> ServiceResult<serde_json::Value>;
 
+    /// Like `create_modulator` for a new driver, but the driver area gets `driver_cortical_id`
+    /// (used by replay so the id matches the recorded one).
+    ///
+    /// # Errors
+    /// * `ServiceError::Conflict` - the id is already taken on this instance
+    async fn create_modulator_with_driver(
+        &self,
+        _id: String,
+        _write: feagi_evolutionary::ModulatorWrite,
+        _driver_cortical_id: &str,
+    ) -> ServiceResult<serde_json::Value> {
+        Err(ServiceError::NotImplemented(
+            "create_modulator_with_driver".to_string(),
+        ))
+    }
+
     /// Rewrite an instance and the locked fields of its driver.
     /// Changing type is rejected while subscribers exist.
     async fn update_modulator(

@@ -33,7 +33,7 @@ pub async fn apply_change(
     }
     if !request.operation.is_replayable() {
         return Err(ServiceError::InvalidInput(
-            "operation is a whole-brain marker and cannot be replayed".to_string(),
+            "operation is a marker or instance-local (whole-brain marker, IO plate) and cannot be replayed".to_string(),
         ));
     }
     let agent_id = request
@@ -162,10 +162,54 @@ async fn dispatch(
             .designate_ports_for_mapping(&src_area_id, &dst_area_id)
             .await
             .map(drop),
-        Op::GenomeLoaded { .. } | Op::ConnectomeReset | Op::ConnectomeImported => {
-            Err(ServiceError::InvalidInput(
-                "operation is a whole-brain marker and cannot be replayed".to_string(),
-            ))
+        Op::CreateModulator {
+            modulator_id,
+            write,
+            driver_cortical_id,
+        } => {
+            // An adopting create carries the existing area's id in the write itself.
+            if write.driver_cortical_id.is_some() {
+                genome
+                    .create_modulator(modulator_id, *write)
+                    .await
+                    .map(drop)
+            } else {
+                genome
+                    .create_modulator_with_driver(modulator_id, *write, &driver_cortical_id)
+                    .await
+                    .map(drop)
+            }
         }
+        Op::UpdateModulator {
+            modulator_id,
+            write,
+        } => genome
+            .update_modulator(&modulator_id, *write)
+            .await
+            .map(drop),
+        Op::RenameModulator { old_id, new_id } => genome.rename_modulator(&old_id, new_id).await,
+        Op::DeleteModulator {
+            modulator_id,
+            force,
+        } => genome.delete_modulator(&modulator_id, force).await,
+        Op::SetSimulationTimestep { timestep_s } => {
+            genome.set_simulation_timestep(timestep_s).await.map(drop)
+        }
+        Op::ImportRegionPortEncoding { region_id, entries } => {
+            connectome
+                .import_region_port_encoding(&region_id, entries)
+                .await
+        }
+        Op::GenomeLoaded { .. }
+        | Op::ConnectomeReset
+        | Op::ConnectomeImported
+        | Op::CreateIoPlate { .. }
+        | Op::AssignIoAreas { .. }
+        | Op::UnlockIoPlate { .. }
+        | Op::SetIoPlateIndexMap { .. }
+        | Op::MoveIoPlate { .. }
+        | Op::SetIoPlateLabel { .. } => Err(ServiceError::InvalidInput(
+            "operation is a whole-brain marker and cannot be replayed".to_string(),
+        )),
     }
 }

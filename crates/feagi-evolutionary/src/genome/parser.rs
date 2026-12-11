@@ -77,6 +77,9 @@ pub struct ParsedGenome {
     /// First-class classifier assemblies (parallel to brain_regions)
     pub classifiers: Vec<Classifier>,
 
+    /// IO plates by plate_id (top-level `io_plates` key; absent means none)
+    pub io_plates: HashMap<String, feagi_structures::genomic::io_plates::IoPlate>,
+
     /// Raw neuron morphologies (for later processing)
     pub neuron_morphologies: HashMap<String, Value>,
 
@@ -108,6 +111,8 @@ pub struct RawGenome {
     pub brain_regions: HashMap<String, RawBrainRegion>,
     #[serde(default)]
     pub classifiers: HashMap<String, RawClassifier>,
+    #[serde(default)]
+    pub io_plates: HashMap<String, feagi_structures::genomic::io_plates::IoPlate>,
     #[serde(default)]
     pub neuron_morphologies: HashMap<String, Value>,
     #[serde(default)]
@@ -492,6 +497,7 @@ impl GenomeParser {
             cortical_areas,
             brain_regions,
             classifiers,
+            io_plates: raw.io_plates,
             neuron_morphologies: raw.neuron_morphologies,
             modulators: raw.modulators,
             physiology: raw.physiology,
@@ -590,7 +596,7 @@ impl GenomeParser {
             // Neural properties
             if let Some(v) = raw_area.synapse_attractivity {
                 area.properties
-                    .insert("synapse_attractivity".to_string(), serde_json::json!(v));
+                    .insert("synapse_attractivity".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.refractory_period {
                 area.properties
@@ -598,57 +604,51 @@ impl GenomeParser {
             }
             if let Some(v) = raw_area.firing_threshold {
                 area.properties
-                    .insert("firing_threshold".to_string(), serde_json::json!(v));
+                    .insert("firing_threshold".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.firing_threshold_limit {
                 area.properties
-                    .insert("firing_threshold_limit".to_string(), serde_json::json!(v));
+                    .insert("firing_threshold_limit".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.firing_threshold_increment_x {
-                area.properties.insert(
-                    "firing_threshold_increment_x".to_string(),
-                    serde_json::json!(v),
-                );
+                area.properties
+                    .insert("firing_threshold_increment_x".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.firing_threshold_increment_y {
-                area.properties.insert(
-                    "firing_threshold_increment_y".to_string(),
-                    serde_json::json!(v),
-                );
+                area.properties
+                    .insert("firing_threshold_increment_y".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.firing_threshold_increment_z {
-                area.properties.insert(
-                    "firing_threshold_increment_z".to_string(),
-                    serde_json::json!(v),
-                );
+                area.properties
+                    .insert("firing_threshold_increment_z".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.leak_coefficient {
                 area.properties
-                    .insert("leak_coefficient".to_string(), serde_json::json!(v));
+                    .insert("leak_coefficient".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.leak_variability {
                 area.properties
-                    .insert("leak_variability".to_string(), serde_json::json!(v));
+                    .insert("leak_variability".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.neuron_constant_leak {
                 area.properties
-                    .insert("neuron_constant_leak".to_string(), serde_json::json!(v));
+                    .insert("neuron_constant_leak".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.neuron_excitability {
                 area.properties
-                    .insert("neuron_excitability".to_string(), serde_json::json!(v));
+                    .insert("neuron_excitability".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.postsynaptic_current {
                 area.properties
-                    .insert("postsynaptic_current".to_string(), serde_json::json!(v));
+                    .insert("postsynaptic_current".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.postsynaptic_current_max {
                 area.properties
-                    .insert("postsynaptic_current_max".to_string(), serde_json::json!(v));
+                    .insert("postsynaptic_current_max".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.degeneration {
                 area.properties
-                    .insert("degeneration".to_string(), serde_json::json!(v));
+                    .insert("degeneration".to_string(), f32_json(v));
             }
 
             // Boolean properties
@@ -699,7 +699,7 @@ impl GenomeParser {
             }
             if let Some(v) = raw_area.lifespan_growth_rate {
                 area.properties
-                    .insert("lifespan_growth_rate".to_string(), serde_json::json!(v));
+                    .insert("lifespan_growth_rate".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.init_lifespan {
                 area.properties
@@ -719,11 +719,11 @@ impl GenomeParser {
             }
             if let Some(v) = raw_area.mp_delta_quantization {
                 area.properties
-                    .insert("mp_delta_quantization".to_string(), serde_json::json!(v));
+                    .insert("mp_delta_quantization".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.mp_ratio_quantization {
                 area.properties
-                    .insert("mp_ratio_quantization".to_string(), serde_json::json!(v));
+                    .insert("mp_ratio_quantization".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.min_window_activity {
                 area.properties
@@ -731,7 +731,7 @@ impl GenomeParser {
             }
             if let Some(v) = raw_area.scan_skip_density {
                 area.properties
-                    .insert("scan_skip_density".to_string(), serde_json::json!(v));
+                    .insert("scan_skip_density".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.memory_neuron_cap {
                 area.properties
@@ -1050,6 +1050,20 @@ impl GenomeParser {
         }
         Ok(classifiers)
     }
+}
+
+/// JSON number for an `f32` property: the shortest decimal that round-trips the `f32`.
+///
+/// `json!(f32)` widens to `f64` and writes digits such as `0.10000000149011612` for `0.1`, so a
+/// loaded genome would save different text (and different signatures) than the one it loaded.
+fn f32_json(value: f32) -> serde_json::Value {
+    value
+        .to_string()
+        .parse::<f64>()
+        .ok()
+        .and_then(serde_json::Number::from_f64)
+        .map(serde_json::Value::Number)
+        .unwrap_or(serde_json::Value::Null)
 }
 
 #[cfg(test)]

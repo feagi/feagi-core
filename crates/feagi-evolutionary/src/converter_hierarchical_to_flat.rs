@@ -139,11 +139,12 @@ pub fn convert_hierarchical_to_flat(genome: &RuntimeGenome) -> EvoResult<Value> 
     });
     flat_genome.insert("stats".to_string(), stats);
 
-    // Signatures
+    // Signatures hash the flat sections as written here (shared with the loader).
+    let written = crate::genome::signatures::generate_signatures_for_flat(&flat_genome)?;
     let signatures = json!({
-        "genome": genome.signatures.genome,
-        "blueprint": genome.signatures.blueprint,
-        "physiology": genome.signatures.physiology,
+        "genome": written.genome,
+        "blueprint": written.blueprint,
+        "physiology": written.physiology,
     });
     flat_genome.insert("signatures".to_string(), signatures);
 
@@ -206,6 +207,18 @@ pub fn convert_hierarchical_to_flat(genome: &RuntimeGenome) -> EvoResult<Value> 
         classifiers_map.insert(classifier_id.clone(), classifier_json);
     }
     flat_genome.insert("classifiers".to_string(), Value::Object(classifiers_map));
+    // `io_plates` is omitted when empty so genomes without plates save exactly as before.
+    if !genome.io_plates.is_empty() {
+        let mut plates_map = serde_json::Map::new();
+        for (plate_id, plate) in &genome.io_plates {
+            plates_map.insert(
+                plate_id.clone(),
+                serde_json::to_value(plate)
+                    .map_err(|e| crate::EvoError::JsonError(e.to_string()))?,
+            );
+        }
+        flat_genome.insert("io_plates".to_string(), Value::Object(plates_map));
+    }
     if !genome.change_history.is_empty() {
         flat_genome.insert(
             "change_history".to_string(),
@@ -331,7 +344,7 @@ pub(crate) fn convert_properties_to_flat(
         ("mp_driven_psp", json!(false)),
         ("is_mem_type", json!(false)),
         ("longterm_mem_threshold", json!(100)),
-        ("lifespan_growth_rate", json!(1)),
+        ("lifespan_growth_rate", json!(1.0)),
         ("init_lifespan", json!(9)),
         // A fraction in [0, 1] (the API default and the schema bound), not a percent.
         ("neuron_excitability", json!(1.0)),
@@ -387,7 +400,9 @@ pub(crate) fn convert_properties_to_flat(
             }
         } else if key == "cortical_mapping_dst" {
             // dstmap keys are already in base64 format (converted during genome load)
-            if let Some(dstmap_obj) = value.as_object() {
+            // An empty dstmap is no data (the flat loader's per-area template adds `{}` back),
+            // so it is not written; this keeps save(load(x)) a fixed point.
+            if let Some(dstmap_obj) = value.as_object().filter(|m| !m.is_empty()) {
                 flat_blueprint.insert(format!("{}-cx-dstmap-d", prefix), json!(dstmap_obj));
             }
         } else if key == "2d_coordinate" || key == "coordinate_2d" || key == "coordinates_2d" {
@@ -518,6 +533,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: crate::MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -560,6 +576,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: crate::MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -606,6 +623,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: crate::MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -674,6 +692,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: crate::MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -758,6 +777,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: crate::MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -814,6 +834,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: crate::MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -867,6 +888,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: crate::MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -927,6 +949,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: crate::MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),

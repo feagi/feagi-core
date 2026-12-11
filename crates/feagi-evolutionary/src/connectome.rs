@@ -116,6 +116,17 @@ pub enum ConnectomeError {
     #[error("Brain artifact compatibility error: {0}")]
     BrainArtifact(String),
 
+    /// The embedded genome names a feature (for example a modulator type) this build does not
+    /// read. Distinct from a corrupt artifact: a newer build reads it, so upgrading the reader
+    /// is the remedy.
+    #[error("Brain artifact uses a feature this build does not read: {context}: {feature}")]
+    UnknownFeature {
+        /// Where in the genome it was found.
+        context: String,
+        /// The unknown feature.
+        feature: feagi_structures::genomic::UnknownFeature,
+    },
+
     /// The artifact was written by a newer build than this one. Distinct from a corrupt or
     /// invalid artifact: upgrading the reader is the remedy, not repairing the file.
     #[error(
@@ -1113,10 +1124,8 @@ mod tests {
 
     #[test]
     fn test_save_load_roundtrip_lite_with_memory_and_plasticity_payload() {
-        let (current_genome, _) = feagi_evolutionary::migrate_genome_json_to_current(
-            feagi_evolutionary::BAREBONES_GENOME_JSON,
-        )
-        .unwrap();
+        let (current_genome, _) =
+            crate::migrate_genome_json_to_current(crate::BAREBONES_GENOME_JSON).unwrap();
         let snapshot = ConnectomeSnapshot {
             version: 1,
             neurons: SerializableNeuronArray::default(),
@@ -1469,7 +1478,7 @@ mod tests {
             fire_ledger_window: 20,
             metadata: ConnectomeMetadata::default(),
             persist_mode: mode,
-            genome_json: Some(feagi_evolutionary::BAREBONES_GENOME_JSON.to_string()),
+            genome_json: Some(crate::BAREBONES_GENOME_JSON.to_string()),
             memory_area_ids: vec!["area_mem".to_string()],
             learning_frozen_memory_areas: vec!["area_mem".to_string()],
             learning_frozen_mappings: vec![("area_a".to_string(), "area_mem".to_string())],

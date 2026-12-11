@@ -106,6 +106,25 @@ impl SensoryCorticalUnitCache {
         Ok(sensory_cortical_unit_cache)
     }
 
+    /// Bakes the encoder again for `baked_index`, the unit index FEAGI assigned. The unit keeps
+    /// its local index everywhere else (declared JSON, cache key); only the cortical ids the
+    /// encoder writes change. Pipelines and channel values are kept.
+    pub fn rebake_encoder_for_unit_index(
+        &mut self,
+        sensory_unit: &SensoryCorticalUnit,
+        baked_index: CorticalUnitIndex,
+    ) -> Result<(), FeagiDataError> {
+        let cortical_ids = sensory_unit
+            .get_cortical_id_vector_from_index_and_serde_io_configuration_flags(
+                baked_index,
+                self.io_configuration_flags.clone(),
+            )?;
+        let properties = self.neuron_encoder.get_as_properties();
+        self.neuron_encoder =
+            properties.to_box_encoder(self.number_of_channels(), &cortical_ids)?;
+        Ok(())
+    }
+
     pub fn export_as_jsons(
         &self,
         cortical_unit_index: CorticalUnitIndex,

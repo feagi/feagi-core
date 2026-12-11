@@ -483,6 +483,31 @@ pub struct MembershipReport {
     pub violations: Vec<serde_json::Value>,
 }
 
+/// What unlocking an IO plate did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IoPlateUnlockResult {
+    /// Base64 ids of the areas that were on the plate (now Unassigned).
+    pub unlocked_area_ids: Vec<String>,
+    /// Mappings (src -> dst pairs) deleted when the areas were unwired.
+    pub removed_mapping_count: usize,
+}
+
+/// One IO plate: the IPU/OPU areas owned by one agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IoPlateInfo {
+    pub plate_id: String,
+    pub owner_agent_uuid: String,
+    pub label: String,
+    pub anchor: [i32; 3],
+    pub reservation_scope: Option<String>,
+    /// Base64 ids of the areas on the plate, sorted.
+    pub area_ids: Vec<String>,
+    /// The plate's index map: `"<input|output>/<unit>/<local index>"` to the unit index FEAGI
+    /// assigned on this plate (see `feagi_structures::genomic::io_plates::io_index_key`).
+    #[serde(default)]
+    pub index_map: std::collections::BTreeMap<String, u16>,
+}
+
 /// First-class genome classifier. Its areas live in the circuit region
 /// named by `parent_region_id`. That circuit may sit under root.
 #[derive(Debug, Clone, Serialize, Deserialize)]

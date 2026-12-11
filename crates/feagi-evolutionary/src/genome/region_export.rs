@@ -427,6 +427,13 @@ pub fn subset_runtime_genome_for_region_branch(
             cortical_areas.insert(*cid, a);
         }
     }
+    // A region that leaves its experiment carries no IO plate reservations; plated areas are
+    // unwired (their mappings in and out are removed) and arrive Unassigned.
+    let mut no_plates = feagi_structures::genomic::io_plates::IoPlateMap::new();
+    feagi_structures::genomic::io_plates::strip_io_plate_ownership(
+        &mut no_plates,
+        &mut cortical_areas,
+    );
 
     let mut brain_regions: HashMap<String, BrainRegion> = HashMap::new();
     for rid in &branch_ids {
@@ -490,6 +497,7 @@ pub fn subset_runtime_genome_for_region_branch(
         cortical_areas,
         brain_regions,
         classifiers,
+        io_plates: HashMap::new(),
         morphologies: genome.morphologies.clone(),
         modulators,
         physiology: genome.physiology.clone(),
@@ -548,6 +556,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions,
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -561,6 +570,86 @@ mod tests {
             change_history: Vec::new(),
         };
         (g, parent_key, child_key)
+    }
+
+    #[test]
+    fn subset_strips_io_plate_ids_and_unwires_plated_areas() {
+        use feagi_structures::genomic::cortical_area::{
+            CorticalAreaDimensions, CorticalAreaType, IOCorticalAreaConfigurationFlag,
+        };
+        use feagi_structures::genomic::io_plates::set_area_io_plate_id;
+
+        let (mut genome, _parent_key, child_key) = runtime_parent_and_child();
+        let mk = |group: u16, is_input: bool| {
+            let id = IOCorticalAreaConfigurationFlag::Boolean.as_io_cortical_id(
+                is_input,
+                *b"abc",
+                group.into(),
+                0u8.into(),
+            );
+            let kind = if is_input {
+                CorticalAreaType::BrainInput(IOCorticalAreaConfigurationFlag::Boolean)
+            } else {
+                CorticalAreaType::BrainOutput(IOCorticalAreaConfigurationFlag::Boolean)
+            };
+            CorticalArea::new(
+                id,
+                group as u32,
+                format!("io{group}"),
+                CorticalAreaDimensions::new(1, 1, 1).expect("dims"),
+                (0, 0, 0).into(),
+                kind,
+            )
+            .expect("area")
+        };
+        let (plated, free_a, free_b) = (mk(1, true), mk(2, true), mk(3, false));
+        let (pid, fa, fb) = (plated.cortical_id, free_a.cortical_id, free_b.cortical_id);
+        for a in [plated, free_a, free_b] {
+            genome
+                .brain_regions
+                .get_mut(&child_key)
+                .expect("region")
+                .add_area(a.cortical_id);
+            genome.cortical_areas.insert(a.cortical_id, a);
+        }
+        let wire = |g: &mut RuntimeGenome, s: CorticalID, d: CorticalID| {
+            g.cortical_areas
+                .get_mut(&s)
+                .expect("src")
+                .properties
+                .entry("cortical_mapping_dst".to_string())
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+                .expect("obj")
+                .insert(d.as_base_64(), json!([{"morphology_id": "x"}]));
+        };
+        wire(&mut genome, pid, fa);
+        wire(&mut genome, fb, pid);
+        wire(&mut genome, fa, fb);
+        set_area_io_plate_id(
+            genome.cortical_areas.get_mut(&pid).expect("p"),
+            Some("plate-x"),
+        )
+        .expect("plate");
+
+        let exported =
+            subset_runtime_genome_for_region_branch(&genome, &child_key, |_| 0).expect("subset");
+        assert!(exported.io_plates.is_empty());
+        for a in exported.cortical_areas.values() {
+            assert!(!a.properties.contains_key("io_plate_id"));
+        }
+        assert!(!exported.cortical_areas[&pid]
+            .properties
+            .contains_key("cortical_mapping_dst"));
+        assert!(!exported.cortical_areas[&fb]
+            .properties
+            .contains_key("cortical_mapping_dst"));
+        assert!(
+            exported.cortical_areas[&fa].properties["cortical_mapping_dst"]
+                .as_object()
+                .expect("obj")
+                .contains_key(&fb.as_base_64())
+        );
     }
 
     #[test]
@@ -734,6 +823,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions,
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),

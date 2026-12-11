@@ -314,6 +314,7 @@ pub fn sync_runtime_genome_from_connectome(
     }
 
     genome.classifiers = manager.list_classifiers();
+    genome.io_plates = manager.list_io_plates();
     genome.morphologies = manager.get_morphologies().clone();
 
     let live_ids: HashSet<CorticalID> = manager
@@ -640,13 +641,10 @@ impl GenomeServiceImpl {
             genome.physiology.quantization_precision = active_precision.to_string();
         }
 
-        // Store genome for future updates (source of truth for structural changes)
-        info!(target: "feagi-services", "Storing RuntimeGenome with {} cortical areas, {} morphologies",
-            genome.cortical_areas.len(), genome.morphologies.iter().count());
-        *self.current_genome.write() = Some(genome.clone());
-
-        let genome_num = self.record_genome_load();
-        let genome_timestamp = *self.genome_load_timestamp.read();
+        // The genome becomes the stored source of truth only after the connectome rebuild
+        // succeeds (below). A failed rebuild leaves the previous genome, and the load counter,
+        // exactly as they were instead of a genome the connectome never took.
+        let genome_to_store = genome.clone();
 
         // Load into connectome via ConnectomeManager
         // This involves synaptogenesis which can be CPU-intensive, so run it on a blocking thread
@@ -678,6 +676,15 @@ impl GenomeServiceImpl {
                         tracing::error!(target: "feagi-services", "resize_for_genome failed: {}", e);
                         ServiceError::from(e)
                     })?;
+                }
+
+                // Failure-injection seam for tests: the connectome step fails after prepare.
+                #[cfg(test)]
+                if tests::FAIL_LOAD_AFTER_PREPARE.swap(false, std::sync::atomic::Ordering::SeqCst)
+                {
+                    return Err(ServiceError::Backend(
+                        "injected connectome failure".to_string(),
+                    ));
                 }
 
                 // Now call develop_from_genome without holding the lock
@@ -732,6 +739,16 @@ impl GenomeServiceImpl {
                 };
                 develop_result?;
 
+                // Failure-injection seam for tests: develop_from_genome populated the connectome,
+                // then the load fails (a rebuild that fails late, not just after the wipe).
+                #[cfg(test)]
+                if tests::FAIL_LOAD_AFTER_DEVELOP.swap(false, std::sync::atomic::Ordering::SeqCst)
+                {
+                    return Err(ServiceError::Backend(
+                        "injected failure after develop_from_genome".to_string(),
+                    ));
+                }
+
                 // Ensure core cortical areas exist after neuroembryogenesis
                 // (they may have been added during corticogenesis, but we ensure they exist)
                 {
@@ -756,27 +773,45 @@ impl GenomeServiceImpl {
         );
 
         // Wait with timeout - if timeout expires, abort the blocking task
-        let progress = match tokio::time::timeout(
+        let rebuild: ServiceResult<_> = match tokio::time::timeout(
             tokio::time::Duration::from_secs(300), // 5 minute timeout
             blocking_handle,
         )
         .await
         {
-            Ok(Ok(result)) => result?,
-            Ok(Err(e)) => {
-                return Err(ServiceError::Backend(format!(
-                    "Blocking task panicked: {}",
-                    e
-                )))
-            }
+            Ok(Ok(result)) => result,
+            Ok(Err(e)) => Err(ServiceError::Backend(format!(
+                "Blocking task panicked: {}",
+                e
+            ))),
             Err(_) => {
                 // Timeout expired - abort the task (though it may continue running)
                 warn!(target: "feagi-services", "Genome loading timed out after 5 minutes - aborting");
-                return Err(ServiceError::Backend(
+                Err(ServiceError::Backend(
                     "Genome loading timed out after 5 minutes".to_string(),
-                ));
+                ))
             }
         };
+
+        // The blocking task starts by discarding the connectome, so a failure from here on
+        // leaves it wiped or partial. The stored genome then describes no running brain: clear
+        // it (as `reset_connectome` does) rather than let a later save write a partial genome.
+        // Failures before the task (parse, NPU check) returned earlier with everything intact.
+        let progress = match rebuild {
+            Ok(progress) => progress,
+            Err(err) => {
+                *self.current_genome.write() = None;
+                return Err(err);
+            }
+        };
+
+        // The connectome took the genome: now it is the stored genome.
+        info!(target: "feagi-services", "Storing RuntimeGenome with {} cortical areas, {} morphologies",
+            genome_to_store.cortical_areas.len(), genome_to_store.morphologies.iter().count());
+        *self.current_genome.write() = Some(genome_to_store);
+
+        let genome_num = self.record_genome_load();
+        let genome_timestamp = *self.genome_load_timestamp.read();
 
         info!(
             target: "feagi-services",
@@ -822,6 +857,218 @@ impl GenomeServiceImpl {
             genome_num: Some(genome_num), // Actual load counter
             genome_timestamp,             // Timestamp when genome was loaded
         })
+    }
+}
+
+/// Apply metadata-only `changes` to one area record. Every error depends on `changes` alone, so
+/// a first pass on a copy of the record proves the same pass on the live record cannot fail.
+/// `tag` names the record in the log lines.
+fn apply_metadata_changes(
+    area: &mut CorticalArea,
+    changes: &HashMap<String, Value>,
+    tag: &str,
+) -> ServiceResult<()> {
+    for (key, value) in changes {
+        match key.as_str() {
+            "cortical_name" | "name" => {
+                if let Some(name) = value.as_str() {
+                    area.name = name.to_string();
+                }
+            }
+            "coordinates_3d" | "coordinate_3d" | "coordinates" | "position" => {
+                // Parse coordinates - support both array [x, y, z] and object {"x": x, "y": y, "z": z}
+                if let Some(arr) = value.as_array() {
+                    // Array format: [x, y, z]
+                    if arr.len() >= 3 {
+                        let x = arr[0].as_i64().unwrap_or(0) as i32;
+                        let y = arr[1].as_i64().unwrap_or(0) as i32;
+                        let z = arr[2].as_i64().unwrap_or(0) as i32;
+                        area.position = (x, y, z).into();
+                        info!(target: "feagi-services", "[{tag}-UPDATE] Updated position (array format): ({}, {}, {})", x, y, z);
+                    }
+                } else if let Some(obj) = value.as_object() {
+                    // Object format: {"x": x, "y": y, "z": z}
+                    let x = obj.get("x").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                    let y = obj.get("y").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                    let z = obj.get("z").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                    area.position = (x, y, z).into();
+                    info!(target: "feagi-services", "[{tag}-UPDATE] Updated position (object format): ({}, {}, {})", x, y, z);
+                }
+            }
+            "coordinate_2d" | "coordinates_2d" => {
+                if let Some(arr) = value.as_array() {
+                    if arr.len() >= 2 {
+                        let x = arr[0].as_i64().unwrap_or(0) as i32;
+                        let y = arr[1].as_i64().unwrap_or(0) as i32;
+                        area.properties
+                            .insert("coordinate_2d".to_string(), serde_json::json!([x, y]));
+                        info!(target: "feagi-services", "[{tag}-UPDATE] Updated coordinate_2d: ({}, {})", x, y);
+                    } else {
+                        warn!(target: "feagi-services", "[{tag}-UPDATE] coordinate_2d array must have 2 elements, got {}", arr.len());
+                    }
+                } else if let Some(obj) = value.as_object() {
+                    let x = obj.get("x").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                    let y = obj.get("y").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                    area.properties
+                        .insert("coordinate_2d".to_string(), serde_json::json!([x, y]));
+                    info!(target: "feagi-services", "[{tag}-UPDATE] Updated coordinate_2d (object format): ({}, {})", x, y);
+                } else {
+                    warn!(target: "feagi-services", "[{tag}-UPDATE] coordinate_2d must be array or object, got: {:?}", value);
+                }
+            }
+            "memory_twin_areas" => {
+                let Some(map) = value.as_object() else {
+                    return Err(ServiceError::InvalidInput(
+                        "memory_twin_areas must be an object of field area id to twin area id"
+                            .to_string(),
+                    ));
+                };
+                area.properties.insert(
+                    "memory_twin_areas".to_string(),
+                    serde_json::Value::Object(map.clone()),
+                );
+            }
+            "visualization_voxel_granularity" => {
+                // Only store if != 1x1x1 (default), delete if set to 1x1x1
+                info!(target: "feagi-services", "[{tag}-UPDATE] Received visualization_voxel_granularity update: {:?}", value);
+                if let Some(arr) = value.as_array() {
+                    if arr.len() == 3 {
+                        // Try to parse as integers (u64) or floats (f64), then convert to u32
+                        let x_opt = arr[0]
+                            .as_u64()
+                            .or_else(|| arr[0].as_f64().map(|f| f as u64));
+                        let y_opt = arr[1]
+                            .as_u64()
+                            .or_else(|| arr[1].as_f64().map(|f| f as u64));
+                        let z_opt = arr[2]
+                            .as_u64()
+                            .or_else(|| arr[2].as_f64().map(|f| f as u64));
+
+                        if let (Some(x), Some(y), Some(z)) = (x_opt, y_opt, z_opt) {
+                            let x_u32 = x as u32;
+                            let y_u32 = y as u32;
+                            let z_u32 = z as u32;
+
+                            // Default is 1x1x1 - only store if different
+                            if x_u32 == 1 && y_u32 == 1 && z_u32 == 1 {
+                                // Remove override (return to default)
+                                area.properties.remove("visualization_voxel_granularity");
+                                info!(target: "feagi-services", "[{tag}-UPDATE] Removed visualization_voxel_granularity override (returned to default 1x1x1)");
+                            } else {
+                                // Store override (non-default value) as integer array
+                                area.properties.insert(
+                                    "visualization_voxel_granularity".to_string(),
+                                    serde_json::json!([x_u32, y_u32, z_u32]),
+                                );
+                                info!(target: "feagi-services", "[{tag}-UPDATE] Updated visualization_voxel_granularity: ({}, {}, {})", x_u32, y_u32, z_u32);
+                            }
+                        } else {
+                            warn!(target: "feagi-services", "[{tag}-UPDATE] Failed to parse visualization_voxel_granularity array values as integers");
+                        }
+                    } else {
+                        warn!(target: "feagi-services", "[{tag}-UPDATE] visualization_voxel_granularity array must have 3 elements, got {}", arr.len());
+                    }
+                } else {
+                    warn!(target: "feagi-services", "[{tag}-UPDATE] visualization_voxel_granularity must be an array, got: {:?}", value);
+                }
+            }
+            // Modulator subscriptions and spike trains are plain properties read
+            // by `sync_modulators_from_genome`; store them so the push after this
+            // update sees them.
+            "modulators" => {
+                if let Some(list) = value.as_array() {
+                    let ids: Vec<serde_json::Value> =
+                        list.iter().filter(|v| v.is_string()).cloned().collect();
+                    if ids.is_empty() {
+                        area.properties.remove("modulators");
+                    } else {
+                        area.properties
+                            .insert("modulators".to_string(), serde_json::json!(ids));
+                    }
+                } else {
+                    warn!(target: "feagi-services", "[{tag}-UPDATE] modulators must be an array of instance ids, got: {:?}", value);
+                }
+            }
+            "spike_train" if value.is_boolean() => {
+                area.properties
+                    .insert("spike_train".to_string(), value.clone());
+            }
+            SENSORY_HOLD_LAST_FRAME_PROPERTY => {
+                let Some(enabled) = value.as_bool() else {
+                    return Err(ServiceError::InvalidInput(format!(
+                        "{SENSORY_HOLD_LAST_FRAME_PROPERTY} must be a boolean, got {value}"
+                    )));
+                };
+                area.properties.insert(
+                    SENSORY_HOLD_LAST_FRAME_PROPERTY.to_string(),
+                    serde_json::json!(enabled),
+                );
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Put `areas` into `genome` (area records and region membership). Fails, before changing
+/// anything, when a new area names a parent region the genome does not have.
+fn insert_new_areas_into_genome(
+    genome: &mut feagi_evolutionary::RuntimeGenome,
+    areas: &[CorticalArea],
+) -> ServiceResult<()> {
+    for area in areas {
+        if let Some(parent) = area
+            .properties
+            .get("parent_region_id")
+            .and_then(|v| v.as_str())
+        {
+            if !genome.brain_regions.contains_key(parent) {
+                return Err(ServiceError::InvalidInput(format!(
+                    "Unknown parent_region_id '{}' for new cortical area {}",
+                    parent,
+                    area.cortical_id.as_base_64()
+                )));
+            }
+        }
+    }
+    for area in areas {
+        genome.cortical_areas.insert(area.cortical_id, area.clone());
+        if let Some(parent) = area
+            .properties
+            .get("parent_region_id")
+            .and_then(|v| v.as_str())
+        {
+            if let Some(region) = genome.brain_regions.get_mut(parent) {
+                region.cortical_areas.insert(area.cortical_id);
+            }
+        }
+    }
+    Ok(())
+}
+
+impl GenomeServiceImpl {
+    /// Remove from the connectome every area of `batch` that was not there before the call.
+    fn remove_batch_from_connectome(
+        &self,
+        batch: &[CorticalArea],
+        already_in_connectome: &HashSet<CorticalID>,
+    ) {
+        let mut manager = self.connectome.write();
+        for area in batch {
+            if already_in_connectome.contains(&area.cortical_id)
+                || manager.get_cortical_area(&area.cortical_id).is_none()
+            {
+                continue;
+            }
+            if let Err(e) = manager.remove_cortical_area(&area.cortical_id) {
+                error!(
+                    target: "feagi-services",
+                    "Could not remove {} after a failed create batch: {}",
+                    area.cortical_id.as_base_64(),
+                    e
+                );
+            }
+        }
     }
 }
 
@@ -872,8 +1119,9 @@ impl GenomeService for GenomeServiceImpl {
         // Check if we have a RuntimeGenome stored (includes morphologies, physiology, etc.)
         let genome_opt = self.current_genome.read().clone();
 
+        // Absent state, not a fault: mapped to 409 by the API layer.
         let mut genome = genome_opt.ok_or_else(|| {
-            ServiceError::Internal(
+            ServiceError::InvalidState(
                 "No RuntimeGenome stored. Genome must be loaded via load_genome() before it can be saved.".to_string()
             )
         })?;
@@ -908,7 +1156,7 @@ impl GenomeService for GenomeServiceImpl {
 
     async fn export_region_genome(&self, region_id: String) -> ServiceResult<String> {
         let mut genome = self.current_genome.read().clone().ok_or_else(|| {
-            ServiceError::Internal(
+            ServiceError::InvalidState(
                 "No RuntimeGenome stored. Genome must be loaded before exporting a region."
                     .to_string(),
             )
@@ -1020,6 +1268,9 @@ impl GenomeService for GenomeServiceImpl {
             .prepare_for_new_genome()
             .map_err(ServiceError::from)?;
         self.clear_published_activity();
+        // The runtime genome describes the brain that was just discarded; keeping it would
+        // let `save_genome` export an empty or stale genome.
+        *self.current_genome.write() = None;
 
         info!(target: "feagi-services", "Connectome reset complete");
         Ok(())
@@ -1257,53 +1508,69 @@ impl GenomeService for GenomeServiceImpl {
             areas_to_add.push(area);
         }
 
-        // Step 2: Add to runtime genome (source of truth)
-        {
-            let mut genome_lock = self.current_genome.write();
-            if let Some(ref mut genome) = *genome_lock {
-                for area in &areas_to_add {
-                    genome.cortical_areas.insert(area.cortical_id, area.clone());
-                    info!(target: "feagi-services", "Added {} to runtime genome", area.cortical_id.as_base_64());
-                    if let Some(parent) = area
-                        .properties
-                        .get("parent_region_id")
-                        .and_then(|v| v.as_str())
-                    {
-                        let region = genome.brain_regions.get_mut(parent).ok_or_else(|| {
-                            ServiceError::InvalidInput(format!(
-                                "Unknown parent_region_id '{}' for new cortical area {}",
-                                parent,
-                                area.cortical_id.as_base_64()
-                            ))
-                        })?;
-                        region.cortical_areas.insert(area.cortical_id);
-                    }
-                }
-            } else {
-                return Err(ServiceError::Backend("No genome loaded".to_string()));
-            }
-        }
-
-        // Step 3: Get genome for neuroembryogenesis context
+        // Step 2: Check the whole batch against the genome before anything is written, and build
+        // the genome view neuroembryogenesis needs (current genome plus the new areas). The
+        // stored genome is not touched yet: the connectome is written first, the genome after.
         let genome_clone = {
             let genome_lock = self.current_genome.read();
-            genome_lock
+            let mut genome = genome_lock
                 .as_ref()
                 .ok_or_else(|| ServiceError::Backend("No genome loaded".to_string()))?
-                .clone()
+                .clone();
+            insert_new_areas_into_genome(&mut genome, &areas_to_add)?;
+            genome
         };
 
-        // Step 4: Call neuroembryogenesis to create structures, neurons, and synapses
-        let (neurons_created, synapses_created) = {
+        // Areas of this batch that the connectome already holds are not ours to remove if the
+        // batch fails part-way.
+        let already_in_connectome: HashSet<CorticalID> = {
+            let manager = self.connectome.read();
+            areas_to_add
+                .iter()
+                .map(|area| area.cortical_id)
+                .filter(|id| manager.get_cortical_area(id).is_some())
+                .collect()
+        };
+
+        // Step 3: Call neuroembryogenesis to create structures, neurons, and synapses
+        let batch = areas_to_add.clone();
+        let build_result = {
             let connectome_clone = self.connectome.clone();
             tokio::task::spawn_blocking(move || {
                 let mut neuro = Neuroembryogenesis::new(connectome_clone);
-                neuro.add_cortical_areas(areas_to_add.clone(), &genome_clone)
+                neuro.add_cortical_areas(batch, &genome_clone)
             })
             .await
-            .map_err(|e| ServiceError::Backend(format!("Neuroembryogenesis task failed: {}", e)))?
-            .map_err(|e| ServiceError::Backend(format!("Neuroembryogenesis failed: {}", e)))?
+            .map_err(|e| ServiceError::Backend(format!("Neuroembryogenesis task failed: {}", e)))
         };
+        let build_result = build_result.and_then(|result| {
+            result.map_err(|e| ServiceError::Backend(format!("Neuroembryogenesis failed: {}", e)))
+        });
+        let (neurons_created, synapses_created) = match build_result {
+            Ok(counts) => counts,
+            Err(err) => {
+                // The batch failed part-way: take back every area this call inserted, so the
+                // connectome holds none of the batch (the genome has not been written).
+                self.remove_batch_from_connectome(&areas_to_add, &already_in_connectome);
+                return Err(err);
+            }
+        };
+
+        // Step 4: The connectome holds the batch; now the genome records it. The batch was
+        // checked against the genome in step 2; if a region vanished since, undo the connectome
+        // side so the two stay in step.
+        {
+            let mut genome_lock = self.current_genome.write();
+            let committed = match genome_lock.as_mut() {
+                Some(genome) => insert_new_areas_into_genome(genome, &areas_to_add),
+                None => Err(ServiceError::Backend("No genome loaded".to_string())),
+            };
+            if let Err(err) = committed {
+                drop(genome_lock);
+                self.remove_batch_from_connectome(&areas_to_add, &already_in_connectome);
+                return Err(err);
+            }
+        }
 
         info!(target: "feagi-services",
               "✅ Created {} cortical areas: {} neurons, {} synapses",
@@ -1370,6 +1637,13 @@ impl GenomeService for GenomeServiceImpl {
                     "consecutive_fire_limit, snooze_period, mp_driven_psp, refractory_period, and spike_train on a modulator driver are owned by the modulator instance".to_string(),
                 ));
             }
+        }
+        if changes.contains_key(feagi_structures::genomic::io_plates::IO_PLATE_ID_PROPERTY) {
+            // Only the IO plate operations (assign, unlock) may set it.
+            return Err(ServiceError::InvalidInput(
+                "io_plate_id cannot be written through an area update; use the IO plate operations"
+                    .to_string(),
+            ));
         }
         if let Some(list) = changes.get("modulators").and_then(|value| value.as_array()) {
             // Area subscriptions take `neuro.*` modulators only; synaptic ones belong on mapping
@@ -1639,72 +1913,35 @@ impl GenomeService for GenomeServiceImpl {
         if let Some(adopted) = write.driver_cortical_id.clone() {
             return self.create_adopting_modulator(id, adopted, write).await;
         }
-        let (driver, instance) = {
-            let genome = self.current_genome.read();
-            let genome = genome
-                .as_ref()
-                .ok_or_else(|| ServiceError::InvalidInput("No genome is loaded".to_string()))?;
-            if genome.modulators.contains(&id) {
-                return Err(ServiceError::Conflict(format!(
-                    "modulator '{id}' already exists"
-                )));
-            }
-            let serial = next_modulator_serial(genome);
-            let driver = CorticalID::modulator_driver(serial);
-            let instance = write
-                .into_instance(driver)
-                .map_err(|err| ServiceError::InvalidInput(err.to_string()))?;
-            (driver, instance)
-        };
-        let root_region_id = self.connectome.read().get_root_region_id().ok_or_else(|| {
-            ServiceError::InvalidInput("Root region is required for a modulator driver".to_string())
-        })?;
-        let mut properties = get_default_neural_properties();
-        for (key, value) in feagi_evolutionary::driver_locked_properties(&instance) {
-            properties.insert(key, value);
+        self.create_modulator_new_driver(id, write, None).await
+    }
+
+    async fn create_modulator_with_driver(
+        &self,
+        id: String,
+        write: feagi_evolutionary::ModulatorWrite,
+        driver_cortical_id: &str,
+    ) -> ServiceResult<Value> {
+        if id.is_empty() {
+            return Err(ServiceError::InvalidInput(
+                "modulator id must not be empty".to_string(),
+            ));
         }
-        properties.insert("firing_threshold".to_string(), serde_json::json!(1.0));
-        properties.insert("leak_coefficient".to_string(), serde_json::json!(0.0));
-        properties.insert("excitability".to_string(), serde_json::json!(1.0));
-        properties.insert("modulator_instance_id".to_string(), serde_json::json!(id));
-        properties.insert(
-            "parent_region_id".to_string(),
-            serde_json::json!(root_region_id),
-        );
-        self.create_cortical_areas(vec![CreateCorticalAreaParams {
-            cortical_id: driver.as_base_64(),
-            name: id.clone(),
-            dimensions: (1, 1, 1),
-            position: (0, 0, 0),
-            area_type: "MODULATOR".to_string(),
-            visible: Some(true),
-            sub_group: None,
-            neurons_per_voxel: Some(1),
-            postsynaptic_current: None,
-            plasticity_constant: None,
-            degeneration: None,
-            psp_uniform_distribution: None,
-            firing_threshold_increment: None,
-            firing_threshold_limit: None,
-            consecutive_fire_count: Some(u32::from(instance.effect_duration_bursts)),
-            snooze_period: Some(u32::from(instance.rest_bursts)),
-            refractory_period: Some(0),
-            leak_coefficient: Some(0.0),
-            leak_variability: None,
-            neuron_constant_leak: None,
-            burst_engine_active: Some(true),
-            properties: Some(properties),
-        }])
-        .await?;
-        {
-            let mut genome = self.current_genome.write();
-            let genome = genome
-                .as_mut()
-                .ok_or_else(|| ServiceError::InvalidInput("No genome is loaded".to_string()))?;
-            genome.modulators.insert(id.clone(), instance);
+        if write.driver_cortical_id.is_some() {
+            return Err(ServiceError::InvalidInput(
+                "create_modulator_with_driver makes a new driver; the write must not name one"
+                    .to_string(),
+            ));
         }
-        self.push_modulator_bindings()?;
-        self.get_modulator(&id).await
+        let driver = CorticalID::try_from_base_64(driver_cortical_id.trim())
+            .map_err(|e| ServiceError::InvalidInput(format!("Invalid driver id: {e}")))?;
+        if !driver.is_modulator_driver() {
+            return Err(ServiceError::InvalidInput(format!(
+                "'{driver_cortical_id}' is not a modulator driver id"
+            )));
+        }
+        self.create_modulator_new_driver(id, write, Some(driver))
+            .await
     }
 
     async fn update_modulator(
@@ -1809,7 +2046,11 @@ impl GenomeService for GenomeServiceImpl {
             }
             rewrite_modulator_id(genome, old_id, &new_id);
         }
-        rewrite_runtime_classifier_sources(&mut self.connectome.write(), old_id, Some(&new_id));
+        {
+            let mut manager = self.connectome.write();
+            rewrite_runtime_classifier_sources(&mut manager, old_id, Some(&new_id));
+            rewrite_runtime_area_modulator_ids(&mut manager, old_id, Some(&new_id));
+        }
         // Registered mappings hold the old id in the engine's group table; rewrite it so they
         // stay modulated, then push the renamed bindings and area subscriptions.
         self.connectome
@@ -1872,7 +2113,9 @@ impl GenomeService for GenomeServiceImpl {
             genome.modulators.remove(id);
         }
         if force {
-            rewrite_runtime_classifier_sources(&mut self.connectome.write(), id, None);
+            let mut manager = self.connectome.write();
+            rewrite_runtime_classifier_sources(&mut manager, id, None);
+            rewrite_runtime_area_modulator_ids(&mut manager, id, None);
         }
         if adopted {
             // The adopted area belongs to someone else and stays.
@@ -2049,23 +2292,56 @@ fn rewrite_modulator_id(
         rewrite_classifier_source(classifier, old_id, Some(new_id));
     }
     for area in genome.cortical_areas.values_mut() {
-        rewrite_id_list(area.properties.get_mut("modulators"), old_id, new_id);
-        if let Some(dst) = area
-            .properties
-            .get_mut("cortical_mapping_dst")
-            .and_then(|value| value.as_object_mut())
-        {
-            for rules in dst.values_mut() {
-                let Some(rules) = rules.as_array_mut() else {
+        rewrite_area_modulator_ids(&mut area.properties, old_id, Some(new_id));
+    }
+}
+
+/// Renames (`Some`) or removes (`None`) a modulator id in one area's subscriptions and in the
+/// modulator lists of its outgoing mapping rules. Shared by the genome and the live areas so
+/// both stay equal.
+pub(crate) fn rewrite_area_modulator_ids(
+    properties: &mut HashMap<String, Value>,
+    old_id: &str,
+    new_id: Option<&str>,
+) {
+    let apply = |value: Option<&mut Value>| match new_id {
+        Some(new_id) => rewrite_id_list(value, old_id, new_id),
+        None => strip_id_list(value, old_id),
+    };
+    apply(properties.get_mut("modulators"));
+    if let Some(dst) = properties
+        .get_mut("cortical_mapping_dst")
+        .and_then(|value| value.as_object_mut())
+    {
+        for rules in dst.values_mut() {
+            let Some(rules) = rules.as_array_mut() else {
+                continue;
+            };
+            for rule in rules {
+                let Some(rule) = rule.as_object_mut() else {
                     continue;
                 };
-                for rule in rules {
-                    let Some(rule) = rule.as_object_mut() else {
-                        continue;
-                    };
-                    rewrite_id_list(rule.get_mut("modulators"), old_id, new_id);
-                }
+                apply(rule.get_mut("modulators"));
             }
+        }
+    }
+}
+
+/// Applies the same rename or removal to the live connectome areas, which `save_genome` copies
+/// back into the genome.
+pub(crate) fn rewrite_runtime_area_modulator_ids(
+    manager: &mut feagi_brain_development::ConnectomeManager,
+    old_id: &str,
+    new_id: Option<&str>,
+) {
+    let ids: Vec<CorticalID> = manager
+        .get_cortical_area_ids()
+        .into_iter()
+        .copied()
+        .collect();
+    for id in ids {
+        if let Some(area) = manager.get_cortical_area_mut(&id) {
+            rewrite_area_modulator_ids(&mut area.properties, old_id, new_id);
         }
     }
 }
@@ -2123,24 +2399,7 @@ pub(crate) fn strip_modulator_subscriptions(
         rewrite_classifier_source(classifier, id, None);
     }
     for area in genome.cortical_areas.values_mut() {
-        strip_id_list(area.properties.get_mut("modulators"), id);
-        if let Some(dst) = area
-            .properties
-            .get_mut("cortical_mapping_dst")
-            .and_then(|value| value.as_object_mut())
-        {
-            for rules in dst.values_mut() {
-                let Some(rules) = rules.as_array_mut() else {
-                    continue;
-                };
-                for rule in rules {
-                    let Some(rule) = rule.as_object_mut() else {
-                        continue;
-                    };
-                    strip_id_list(rule.get_mut("modulators"), id);
-                }
-            }
-        }
+        rewrite_area_modulator_ids(&mut area.properties, id, None);
     }
 }
 
@@ -2191,6 +2450,100 @@ impl GenomeServiceImpl {
             let instance = write
                 .into_instance(driver_id)
                 .map_err(|err| ServiceError::InvalidInput(err.to_string()))?;
+            genome.modulators.insert(id.clone(), instance);
+        }
+        self.push_modulator_bindings()?;
+        self.get_modulator(&id).await
+    }
+
+    /// Create an instance with a new driver area. `requested_driver` pins the driver id (replay);
+    /// `None` takes the next free serial.
+    async fn create_modulator_new_driver(
+        &self,
+        id: String,
+        write: feagi_evolutionary::ModulatorWrite,
+        requested_driver: Option<CorticalID>,
+    ) -> ServiceResult<Value> {
+        let (driver, instance) = {
+            let genome = self.current_genome.read();
+            let genome = genome
+                .as_ref()
+                .ok_or_else(|| ServiceError::InvalidInput("No genome is loaded".to_string()))?;
+            if genome.modulators.contains(&id) {
+                return Err(ServiceError::Conflict(format!(
+                    "modulator '{id}' already exists"
+                )));
+            }
+            let driver = match requested_driver {
+                Some(driver) => {
+                    let taken = genome.cortical_areas.contains_key(&driver)
+                        || genome
+                            .modulators
+                            .iter()
+                            .any(|(_, m)| m.driver_cortical_id == driver);
+                    if taken {
+                        return Err(ServiceError::Conflict(format!(
+                            "driver area '{}' is already taken on this instance; the recorded \
+                             create expected it free (next free driver here would be '{}')",
+                            driver.as_base_64(),
+                            CorticalID::modulator_driver(next_modulator_serial(genome))
+                                .as_base_64()
+                        )));
+                    }
+                    driver
+                }
+                None => CorticalID::modulator_driver(next_modulator_serial(genome)),
+            };
+            let instance = write
+                .into_instance(driver)
+                .map_err(|err| ServiceError::InvalidInput(err.to_string()))?;
+            (driver, instance)
+        };
+        let root_region_id = self.connectome.read().get_root_region_id().ok_or_else(|| {
+            ServiceError::InvalidInput("Root region is required for a modulator driver".to_string())
+        })?;
+        let mut properties = get_default_neural_properties();
+        for (key, value) in feagi_evolutionary::driver_locked_properties(&instance) {
+            properties.insert(key, value);
+        }
+        properties.insert("firing_threshold".to_string(), serde_json::json!(1.0));
+        properties.insert("leak_coefficient".to_string(), serde_json::json!(0.0));
+        properties.insert("excitability".to_string(), serde_json::json!(1.0));
+        properties.insert("modulator_instance_id".to_string(), serde_json::json!(id));
+        properties.insert(
+            "parent_region_id".to_string(),
+            serde_json::json!(root_region_id),
+        );
+        self.create_cortical_areas(vec![CreateCorticalAreaParams {
+            cortical_id: driver.as_base_64(),
+            name: id.clone(),
+            dimensions: (1, 1, 1),
+            position: (0, 0, 0),
+            area_type: "MODULATOR".to_string(),
+            visible: Some(true),
+            sub_group: None,
+            neurons_per_voxel: Some(1),
+            postsynaptic_current: None,
+            plasticity_constant: None,
+            degeneration: None,
+            psp_uniform_distribution: None,
+            firing_threshold_increment: None,
+            firing_threshold_limit: None,
+            consecutive_fire_count: Some(u32::from(instance.effect_duration_bursts)),
+            snooze_period: Some(u32::from(instance.rest_bursts)),
+            refractory_period: Some(0),
+            leak_coefficient: Some(0.0),
+            leak_variability: None,
+            neuron_constant_leak: None,
+            burst_engine_active: Some(true),
+            properties: Some(properties),
+        }])
+        .await?;
+        {
+            let mut genome = self.current_genome.write();
+            let genome = genome
+                .as_mut()
+                .ok_or_else(|| ServiceError::InvalidInput("No genome is loaded".to_string()))?;
             genome.modulators.insert(id.clone(), instance);
         }
         self.push_modulator_bindings()?;
@@ -4074,152 +4427,24 @@ impl GenomeServiceImpl {
             effective_cortical_id_str = new_id.as_base_64();
         }
 
-        // Update RuntimeGenome if available
-        if let Some(genome) = self.current_genome.write().as_mut() {
-            if let Some(area) = genome.cortical_areas.get_mut(&effective_cortical_id) {
-                for (key, value) in &changes {
-                    match key.as_str() {
-                        "cortical_name" | "name" => {
-                            if let Some(name) = value.as_str() {
-                                area.name = name.to_string();
-                            }
-                        }
-                        "coordinates_3d" | "coordinate_3d" | "coordinates" | "position" => {
-                            // Parse coordinates - support both array [x, y, z] and object {"x": x, "y": y, "z": z}
-                            if let Some(arr) = value.as_array() {
-                                // Array format: [x, y, z]
-                                if arr.len() >= 3 {
-                                    let x = arr[0].as_i64().unwrap_or(0) as i32;
-                                    let y = arr[1].as_i64().unwrap_or(0) as i32;
-                                    let z = arr[2].as_i64().unwrap_or(0) as i32;
-                                    area.position = (x, y, z).into();
-                                    info!(target: "feagi-services", "[GENOME-UPDATE] Updated position (array format): ({}, {}, {})", x, y, z);
-                                }
-                            } else if let Some(obj) = value.as_object() {
-                                // Object format: {"x": x, "y": y, "z": z}
-                                let x = obj.get("x").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-                                let y = obj.get("y").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-                                let z = obj.get("z").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-                                area.position = (x, y, z).into();
-                                info!(target: "feagi-services", "[GENOME-UPDATE] Updated position (object format): ({}, {}, {})", x, y, z);
-                            }
-                        }
-                        "coordinate_2d" | "coordinates_2d" => {
-                            if let Some(arr) = value.as_array() {
-                                if arr.len() >= 2 {
-                                    let x = arr[0].as_i64().unwrap_or(0) as i32;
-                                    let y = arr[1].as_i64().unwrap_or(0) as i32;
-                                    area.properties.insert(
-                                        "coordinate_2d".to_string(),
-                                        serde_json::json!([x, y]),
-                                    );
-                                    info!(target: "feagi-services", "[GENOME-UPDATE] Updated coordinate_2d: ({}, {})", x, y);
-                                } else {
-                                    warn!(target: "feagi-services", "[GENOME-UPDATE] coordinate_2d array must have 2 elements, got {}", arr.len());
-                                }
-                            } else if let Some(obj) = value.as_object() {
-                                let x = obj.get("x").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-                                let y = obj.get("y").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-                                area.properties
-                                    .insert("coordinate_2d".to_string(), serde_json::json!([x, y]));
-                                info!(target: "feagi-services", "[GENOME-UPDATE] Updated coordinate_2d (object format): ({}, {})", x, y);
-                            } else {
-                                warn!(target: "feagi-services", "[GENOME-UPDATE] coordinate_2d must be array or object, got: {:?}", value);
-                            }
-                        }
-                        "memory_twin_areas" => {
-                            let Some(map) = value.as_object() else {
-                                return Err(ServiceError::InvalidInput(
-                                    "memory_twin_areas must be an object of field area id to twin area id"
-                                        .to_string(),
-                                ));
-                            };
-                            area.properties.insert(
-                                "memory_twin_areas".to_string(),
-                                serde_json::Value::Object(map.clone()),
-                            );
-                        }
-                        "visualization_voxel_granularity" => {
-                            // Only store if != 1x1x1 (default), delete if set to 1x1x1
-                            info!(target: "feagi-services", "[GENOME-UPDATE] Received visualization_voxel_granularity update: {:?}", value);
-                            if let Some(arr) = value.as_array() {
-                                if arr.len() == 3 {
-                                    // Try to parse as integers (u64) or floats (f64), then convert to u32
-                                    let x_opt = arr[0]
-                                        .as_u64()
-                                        .or_else(|| arr[0].as_f64().map(|f| f as u64));
-                                    let y_opt = arr[1]
-                                        .as_u64()
-                                        .or_else(|| arr[1].as_f64().map(|f| f as u64));
-                                    let z_opt = arr[2]
-                                        .as_u64()
-                                        .or_else(|| arr[2].as_f64().map(|f| f as u64));
-
-                                    if let (Some(x), Some(y), Some(z)) = (x_opt, y_opt, z_opt) {
-                                        let x_u32 = x as u32;
-                                        let y_u32 = y as u32;
-                                        let z_u32 = z as u32;
-
-                                        // Default is 1x1x1 - only store if different
-                                        if x_u32 == 1 && y_u32 == 1 && z_u32 == 1 {
-                                            // Remove override (return to default)
-                                            area.properties
-                                                .remove("visualization_voxel_granularity");
-                                            info!(target: "feagi-services", "[GENOME-UPDATE] Removed visualization_voxel_granularity override (returned to default 1x1x1)");
-                                        } else {
-                                            // Store override (non-default value) as integer array
-                                            area.properties.insert(
-                                                "visualization_voxel_granularity".to_string(),
-                                                serde_json::json!([x_u32, y_u32, z_u32]),
-                                            );
-                                            info!(target: "feagi-services", "[GENOME-UPDATE] Updated visualization_voxel_granularity: ({}, {}, {})", x_u32, y_u32, z_u32);
-                                        }
-                                    } else {
-                                        warn!(target: "feagi-services", "[GENOME-UPDATE] Failed to parse visualization_voxel_granularity array values as integers");
-                                    }
-                                } else {
-                                    warn!(target: "feagi-services", "[GENOME-UPDATE] visualization_voxel_granularity array must have 3 elements, got {}", arr.len());
-                                }
-                            } else {
-                                warn!(target: "feagi-services", "[GENOME-UPDATE] visualization_voxel_granularity must be an array, got: {:?}", value);
-                            }
-                        }
-                        // Modulator subscriptions and spike trains are plain properties read
-                        // by `sync_modulators_from_genome`; store them so the push after this
-                        // update sees them.
-                        "modulators" => {
-                            if let Some(list) = value.as_array() {
-                                let ids: Vec<serde_json::Value> =
-                                    list.iter().filter(|v| v.is_string()).cloned().collect();
-                                if ids.is_empty() {
-                                    area.properties.remove("modulators");
-                                } else {
-                                    area.properties
-                                        .insert("modulators".to_string(), serde_json::json!(ids));
-                                }
-                            } else {
-                                warn!(target: "feagi-services", "[GENOME-UPDATE] modulators must be an array of instance ids, got: {:?}", value);
-                            }
-                        }
-                        "spike_train" if value.is_boolean() => {
-                            area.properties
-                                .insert("spike_train".to_string(), value.clone());
-                        }
-                        SENSORY_HOLD_LAST_FRAME_PROPERTY => {
-                            let Some(enabled) = value.as_bool() else {
-                                return Err(ServiceError::InvalidInput(format!(
-                                    "{SENSORY_HOLD_LAST_FRAME_PROPERTY} must be a boolean, got {value}"
-                                )));
-                            };
-                            area.properties.insert(
-                                SENSORY_HOLD_LAST_FRAME_PROPERTY.to_string(),
-                                serde_json::json!(enabled),
-                            );
-                        }
-                        _ => {}
-                    }
-                }
-            }
+        // Check the changes on copies of both records before anything is written: every
+        // error comes from `changes` alone, so what passes here cannot fail below. The
+        // connectome is written first, the genome after.
+        let genome_has_area = self
+            .current_genome
+            .read()
+            .as_ref()
+            .is_some_and(|genome| genome.cortical_areas.contains_key(&effective_cortical_id));
+        {
+            let manager = self.connectome.read();
+            let mut area = manager
+                .get_cortical_area(&effective_cortical_id)
+                .ok_or_else(|| ServiceError::NotFound {
+                    resource: "CorticalArea".to_string(),
+                    id: effective_cortical_id_str.clone(),
+                })?
+                .clone();
+            apply_metadata_changes(&mut area, &changes, "CONNECTOME")?;
         }
 
         // Update ConnectomeManager metadata
@@ -4231,148 +4456,17 @@ impl GenomeServiceImpl {
                     resource: "CorticalArea".to_string(),
                     id: effective_cortical_id_str.clone(),
                 })?;
+            apply_metadata_changes(area, &changes, "CONNECTOME")?;
+            manager.refresh_cortical_area_hashes(properties_changed, geometry_changed);
+        }
 
-            // Update metadata fields
-            for (key, value) in &changes {
-                match key.as_str() {
-                    "cortical_name" | "name" => {
-                        if let Some(name) = value.as_str() {
-                            area.name = name.to_string();
-                        }
-                    }
-                    "visible" => {
-                        if let Some(v) = value.as_bool() {
-                            area.add_property_mut("visible".to_string(), serde_json::json!(v));
-                        }
-                    }
-                    "coordinates_3d" | "coordinate_3d" | "coordinates" | "position" => {
-                        // Parse coordinates - support both array [x, y, z] and object {"x": x, "y": y, "z": z}
-                        if let Some(arr) = value.as_array() {
-                            // Array format: [x, y, z]
-                            if arr.len() >= 3 {
-                                let x = arr[0].as_i64().unwrap_or(0) as i32;
-                                let y = arr[1].as_i64().unwrap_or(0) as i32;
-                                let z = arr[2].as_i64().unwrap_or(0) as i32;
-                                area.position = (x, y, z).into();
-                                info!(target: "feagi-services", "[CONNECTOME-UPDATE] Updated position (array format): ({}, {}, {})", x, y, z);
-                            }
-                        } else if let Some(obj) = value.as_object() {
-                            // Object format: {"x": x, "y": y, "z": z}
-                            let x = obj.get("x").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-                            let y = obj.get("y").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-                            let z = obj.get("z").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-                            area.position = (x, y, z).into();
-                            info!(target: "feagi-services", "[CONNECTOME-UPDATE] Updated position (object format): ({}, {}, {})", x, y, z);
-                        }
-                    }
-                    "coordinate_2d" | "coordinates_2d" => {
-                        if let Some(arr) = value.as_array() {
-                            if arr.len() >= 2 {
-                                let x = arr[0].as_i64().unwrap_or(0) as i32;
-                                let y = arr[1].as_i64().unwrap_or(0) as i32;
-                                area.properties
-                                    .insert("coordinate_2d".to_string(), serde_json::json!([x, y]));
-                                info!(target: "feagi-services", "[CONNECTOME-UPDATE] Updated coordinate_2d: ({}, {})", x, y);
-                            } else {
-                                warn!(target: "feagi-services", "[CONNECTOME-UPDATE] coordinate_2d array must have 2 elements, got {}", arr.len());
-                            }
-                        } else if let Some(obj) = value.as_object() {
-                            let x = obj.get("x").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-                            let y = obj.get("y").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-                            area.properties
-                                .insert("coordinate_2d".to_string(), serde_json::json!([x, y]));
-                            info!(target: "feagi-services", "[CONNECTOME-UPDATE] Updated coordinate_2d (object format): ({}, {})", x, y);
-                        } else {
-                            warn!(target: "feagi-services", "[CONNECTOME-UPDATE] coordinate_2d must be array or object, got: {:?}", value);
-                        }
-                    }
-                    "memory_twin_areas" => {
-                        let Some(map) = value.as_object() else {
-                            return Err(ServiceError::InvalidInput(
-                                "memory_twin_areas must be an object of field area id to twin area id"
-                                    .to_string(),
-                            ));
-                        };
-                        area.properties.insert(
-                            "memory_twin_areas".to_string(),
-                            serde_json::Value::Object(map.clone()),
-                        );
-                    }
-                    "visualization_voxel_granularity" => {
-                        // Only store if != 1x1x1 (default), delete if set to 1x1x1
-                        info!(target: "feagi-services", "[CONNECTOME-UPDATE] Received visualization_voxel_granularity update: {:?}", value);
-                        if let Some(arr) = value.as_array() {
-                            if arr.len() == 3 {
-                                // Try to parse as integers (u64) or floats (f64), then convert to u32
-                                let x_opt = arr[0]
-                                    .as_u64()
-                                    .or_else(|| arr[0].as_f64().map(|f| f as u64));
-                                let y_opt = arr[1]
-                                    .as_u64()
-                                    .or_else(|| arr[1].as_f64().map(|f| f as u64));
-                                let z_opt = arr[2]
-                                    .as_u64()
-                                    .or_else(|| arr[2].as_f64().map(|f| f as u64));
-
-                                if let (Some(x), Some(y), Some(z)) = (x_opt, y_opt, z_opt) {
-                                    let x_u32 = x as u32;
-                                    let y_u32 = y as u32;
-                                    let z_u32 = z as u32;
-
-                                    // Default is 1x1x1 - only store if different
-                                    if x_u32 == 1 && y_u32 == 1 && z_u32 == 1 {
-                                        // Remove override (return to default)
-                                        area.properties.remove("visualization_voxel_granularity");
-                                        info!(target: "feagi-services", "[CONNECTOME-UPDATE] Removed visualization_voxel_granularity override (returned to default 1x1x1)");
-                                    } else {
-                                        // Store override (non-default value) as integer array
-                                        area.properties.insert(
-                                            "visualization_voxel_granularity".to_string(),
-                                            serde_json::json!([x_u32, y_u32, z_u32]),
-                                        );
-                                        info!(target: "feagi-services", "[CONNECTOME-UPDATE] Updated visualization_voxel_granularity: ({}, {}, {})", x_u32, y_u32, z_u32);
-                                    }
-                                } else {
-                                    warn!(target: "feagi-services", "[CONNECTOME-UPDATE] Failed to parse visualization_voxel_granularity array values as integers");
-                                }
-                            } else {
-                                warn!(target: "feagi-services", "[CONNECTOME-UPDATE] visualization_voxel_granularity array must have 3 elements, got {}", arr.len());
-                            }
-                        } else {
-                            warn!(target: "feagi-services", "[CONNECTOME-UPDATE] visualization_voxel_granularity must be an array, got: {:?}", value);
-                        }
-                    }
-                    "modulators" => {
-                        if let Some(list) = value.as_array() {
-                            let ids: Vec<serde_json::Value> =
-                                list.iter().filter(|v| v.is_string()).cloned().collect();
-                            if ids.is_empty() {
-                                area.properties.remove("modulators");
-                            } else {
-                                area.properties
-                                    .insert("modulators".to_string(), serde_json::json!(ids));
-                            }
-                        }
-                    }
-                    "spike_train" if value.is_boolean() => {
-                        area.properties
-                            .insert("spike_train".to_string(), value.clone());
-                    }
-                    SENSORY_HOLD_LAST_FRAME_PROPERTY => {
-                        let Some(enabled) = value.as_bool() else {
-                            return Err(ServiceError::InvalidInput(format!(
-                                "{SENSORY_HOLD_LAST_FRAME_PROPERTY} must be a boolean, got {value}"
-                            )));
-                        };
-                        area.properties.insert(
-                            SENSORY_HOLD_LAST_FRAME_PROPERTY.to_string(),
-                            serde_json::json!(enabled),
-                        );
-                    }
-                    _ => {}
+        // Update RuntimeGenome if available
+        if genome_has_area {
+            if let Some(genome) = self.current_genome.write().as_mut() {
+                if let Some(area) = genome.cortical_areas.get_mut(&effective_cortical_id) {
+                    apply_metadata_changes(area, &changes, "GENOME")?;
                 }
             }
-            manager.refresh_cortical_area_hashes(properties_changed, geometry_changed);
         }
 
         // Refresh burst runner cache so the NPU aggregation path immediately uses new granularity.
@@ -4453,20 +4547,28 @@ impl GenomeServiceImpl {
 
         // Step 1: Update RuntimeGenome dimensions/density
         // Per-device dimensions re-derived from a plain resize of an IPU/OPU area (see below).
-        let mut derived_per_device_dims: Option<Value> = None;
-        let (old_dimensions, old_density, new_dimensions, new_density) = {
-            let mut genome_guard = genome_store.write();
+        //
+        // The stored genome is not written here. The new record is staged on a copy, the
+        // connectome is resized (step 3), and only then is the genome updated from the staged
+        // copy, so a failure before that leaves the genome as it was.
+        let original_area = {
+            let genome_guard = genome_store.read();
             let genome = genome_guard
-                .as_mut()
+                .as_ref()
                 .ok_or_else(|| ServiceError::Backend("No genome loaded".to_string()))?;
-
-            let area = genome
+            genome
                 .cortical_areas
-                .get_mut(&cortical_id_typed)
+                .get(&cortical_id_typed)
                 .ok_or_else(|| ServiceError::NotFound {
                     resource: "CorticalArea".to_string(),
                     id: cortical_id.to_string(),
-                })?;
+                })?
+                .clone()
+        };
+        let mut staged_area = original_area.clone();
+        let mut derived_per_device_dims: Option<Value> = None;
+        let (old_dimensions, old_density, new_dimensions, new_density) = {
+            let area = &mut staged_area;
 
             let old_dims = area.dimensions;
             let old_dens = area.neurons_per_voxel();
@@ -4718,6 +4820,18 @@ impl GenomeServiceImpl {
             );
         }
 
+        // The connectome must hold the area before anything in it is touched.
+        if connectome
+            .read()
+            .get_cortical_area(&cortical_id_typed)
+            .is_none()
+        {
+            return Err(ServiceError::NotFound {
+                resource: "CorticalArea".to_string(),
+                id: cortical_id.to_string(),
+            });
+        }
+
         // Step 2: Delete all neurons in the cortical area
         let neurons_to_delete = {
             let manager = connectome.read();
@@ -4821,6 +4935,24 @@ impl GenomeServiceImpl {
                 }
             }
             manager.refresh_cortical_area_hashes(true, true);
+        }
+
+        // The connectome now holds the new geometry: record it in the genome. Only what this
+        // rebuild changed is written (dimensions and the properties it set), so edits made to
+        // the record meanwhile are kept. Nothing here can fail.
+        {
+            let mut genome_guard = genome_store.write();
+            if let Some(genome_area) = genome_guard
+                .as_mut()
+                .and_then(|genome| genome.cortical_areas.get_mut(&cortical_id_typed))
+            {
+                genome_area.dimensions = staged_area.dimensions;
+                for (key, value) in &staged_area.properties {
+                    if original_area.properties.get(key) != Some(value) {
+                        genome_area.properties.insert(key.clone(), value.clone());
+                    }
+                }
+            }
         }
 
         // Step 4: Recreate neurons with new dimensions/density
@@ -5979,6 +6111,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -6366,6 +6499,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -6525,6 +6659,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -7106,6 +7241,7 @@ mod tests {
             cortical_areas: HashMap::from([(src_id, src), (mem_id, mem)]),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -7229,6 +7365,7 @@ mod tests {
             cortical_areas: HashMap::from([(area_id, area), (driver_id, driver)]),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators,
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -7360,6 +7497,7 @@ mod tests {
             cortical_areas: HashMap::from([(imu_id, imu), (custom_id, custom)]),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -7560,6 +7698,7 @@ mod tests {
             cortical_areas,
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators,
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -7735,6 +7874,166 @@ mod tests {
         assert!(
             genome.cortical_areas.contains_key(&area_id),
             "the adopted area stays"
+        );
+    }
+
+    /// Gives the fixture's driver areas names that differ from the modulator ids, so a count of
+    /// an id in the saved genome counts references only.
+    fn rename_fixture_drivers(svc: &super::GenomeServiceImpl) {
+        use feagi_structures::genomic::cortical_area::CorticalID;
+        for (index, name) in [(0u32, "driver_a"), (1u32, "driver_b")] {
+            let id = CorticalID::modulator_driver(index);
+            svc.connectome
+                .write()
+                .get_cortical_area_mut(&id)
+                .unwrap()
+                .name = name.to_string();
+            svc.get_current_genome_arc()
+                .write()
+                .as_mut()
+                .unwrap()
+                .cortical_areas
+                .get_mut(&id)
+                .unwrap()
+                .name = name.to_string();
+        }
+    }
+
+    async fn saved_genome_text(svc: &super::GenomeServiceImpl) -> String {
+        use crate::traits::GenomeService;
+        use crate::types::SaveGenomeParams;
+        svc.save_genome(SaveGenomeParams {
+            genome_id: None,
+            genome_title: None,
+        })
+        .await
+        .expect("save genome")
+    }
+
+    #[tokio::test]
+    async fn reset_connectome_clears_the_runtime_genome() {
+        use crate::traits::GenomeService;
+        use crate::types::SaveGenomeParams;
+
+        let (svc, _npu, _area_id, _area_idx) = modulator_runtime_fixture();
+        assert!(!saved_genome_text(&svc).await.is_empty());
+        svc.reset_connectome().await.expect("reset");
+        assert!(svc.get_current_genome_arc().read().is_none());
+        let saved = svc
+            .save_genome(SaveGenomeParams {
+                genome_id: None,
+                genome_title: None,
+            })
+            .await;
+        let err = saved.expect_err("save after reset must fail");
+        assert!(err.to_string().contains("No RuntimeGenome stored"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn saved_genome_has_no_stale_modulator_id_after_rename_or_force_delete() {
+        use crate::traits::GenomeService;
+
+        let (svc, _npu, area_id, _area_idx) = modulator_runtime_fixture();
+        rename_fixture_drivers(&svc);
+        svc.update_cortical_area(
+            &area_id.as_base_64(),
+            std::collections::HashMap::from([(
+                "modulators".to_string(),
+                serde_json::json!(["damp"]),
+            )]),
+        )
+        .await
+        .expect("subscribe area");
+        assert!(saved_genome_text(&svc).await.contains("damp"));
+
+        svc.rename_modulator("damp", "calm".to_string())
+            .await
+            .expect("rename");
+        let saved = saved_genome_text(&svc).await;
+        assert_eq!(saved.matches("damp").count(), 0, "stale id after rename");
+        let area_modulators = svc
+            .connectome
+            .read()
+            .get_cortical_area(&area_id)
+            .unwrap()
+            .properties["modulators"]
+            .clone();
+        assert_eq!(area_modulators, serde_json::json!(["calm"]));
+        assert!(saved.contains("calm"));
+
+        svc.delete_modulator("calm", true)
+            .await
+            .expect("force delete");
+        let saved = saved_genome_text(&svc).await;
+        assert_eq!(saved.matches("calm").count(), 0, "stale id after delete");
+    }
+
+    #[tokio::test]
+    async fn saved_genome_has_no_stale_id_after_deleting_an_adopted_modulators_area() {
+        use crate::impls::ConnectomeServiceImpl;
+        use crate::traits::{ConnectomeService, GenomeService};
+        use feagi_structures::genomic::cortical_area::{
+            CorticalArea, CorticalAreaDimensions, CorticalAreaType, CorticalID, CustomCorticalType,
+        };
+
+        let (svc, _npu, area_id, _area_idx) = modulator_runtime_fixture();
+        rename_fixture_drivers(&svc);
+        svc.create_modulator(
+            "adopted".to_string(),
+            feagi_evolutionary::ModulatorWrite {
+                kind: "synaptic.reward".to_string(),
+                magnitude_percent: -100.0,
+                effect_duration_bursts: 1,
+                rest_bursts: 0,
+                graded: false,
+                full_scale_potential: None,
+                driver_cortical_id: Some(area_id.as_base_64()),
+                recency_window_bursts: None,
+            },
+        )
+        .await
+        .expect("adopt existing area");
+        // A second area lists the adopted modulator in a mapping rule and in its subscriptions.
+        let other_id = CorticalID::try_from_bytes(b"cmodrn02").unwrap();
+        let mut other = CorticalArea::new(
+            other_id,
+            0,
+            "other".to_string(),
+            CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+            (5, 0, 0).into(),
+            CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+        )
+        .unwrap();
+        other.properties.insert(
+            "cortical_mapping_dst".to_string(),
+            serde_json::json!({ area_id.as_base_64(): [{ "modulators": ["adopted"] }] }),
+        );
+        other
+            .properties
+            .insert("modulators".to_string(), serde_json::json!(["adopted"]));
+        svc.connectome
+            .write()
+            .add_cortical_area(other.clone())
+            .unwrap();
+        svc.get_current_genome_arc()
+            .write()
+            .as_mut()
+            .unwrap()
+            .cortical_areas
+            .insert(other_id, other);
+        assert!(saved_genome_text(&svc).await.contains("adopted"));
+
+        let connectome_svc =
+            ConnectomeServiceImpl::new(svc.connectome.clone(), svc.get_current_genome_arc());
+        connectome_svc
+            .delete_cortical_area(&area_id.as_base_64())
+            .await
+            .expect("delete adopted area");
+        let saved = saved_genome_text(&svc).await;
+        assert_eq!(
+            saved.matches("adopted").count(),
+            0,
+            "stale id after area delete"
         );
     }
 
@@ -8239,6 +8538,7 @@ mod tests {
             cortical_areas: HashMap::from([(mem_id, mem)]),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -8432,6 +8732,7 @@ mod tests {
             cortical_areas: HashMap::from([(area_id, area)]),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -8622,6 +8923,7 @@ mod tests {
             cortical_areas: stored,
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -8872,6 +9174,7 @@ mod tests {
             cortical_areas: HashMap::from([(area_id, area)]),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -8913,5 +9216,520 @@ mod tests {
             npu.get_synapse_count() > 0,
             "recursive mapping must be regenerated after the area is expanded"
         );
+    }
+    /// Test seam read by `load_genome_inner`: fail the connectome step once, after prepare.
+    pub(super) static FAIL_LOAD_AFTER_PREPARE: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+
+    /// Test seam read by `load_genome_inner`: fail the load once, right after
+    /// `develop_from_genome` succeeded (connectome wiped and rebuilt).
+    pub(super) static FAIL_LOAD_AFTER_DEVELOP: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+
+    // ---- Genome and connectome stay in step when the connectome step fails ----
+
+    fn stored_genome_json(svc: &super::GenomeServiceImpl) -> String {
+        let genome = svc.get_current_genome_arc();
+        let genome = genome.read();
+        feagi_evolutionary::save_genome_to_json(genome.as_ref().expect("genome stored"))
+            .expect("genome json")
+    }
+
+    fn connectome_area_json(
+        svc: &super::GenomeServiceImpl,
+        id: &feagi_structures::genomic::cortical_area::CorticalID,
+    ) -> Option<String> {
+        svc.connectome
+            .read()
+            .get_cortical_area(id)
+            .map(|area| serde_json::to_string(area).expect("area json"))
+    }
+
+    fn neutral_create_params(
+        id: &str,
+        dims: (usize, usize, usize),
+    ) -> crate::types::CreateCorticalAreaParams {
+        crate::types::CreateCorticalAreaParams {
+            cortical_id: id.to_string(),
+            name: "batch-area".to_string(),
+            dimensions: dims,
+            position: (50, 0, 0),
+            area_type: "Custom".to_string(),
+            visible: Some(true),
+            sub_group: None,
+            neurons_per_voxel: Some(1),
+            postsynaptic_current: None,
+            plasticity_constant: None,
+            degeneration: None,
+            psp_uniform_distribution: None,
+            firing_threshold_increment: None,
+            firing_threshold_limit: None,
+            consecutive_fire_count: None,
+            snooze_period: None,
+            refractory_period: None,
+            leak_coefficient: None,
+            leak_variability: None,
+            neuron_constant_leak: None,
+            burst_engine_active: None,
+            properties: None,
+        }
+    }
+
+    /// Path 3: a resize whose connectome step fails leaves the genome, the connectome and the
+    /// saved genome as they were. Seam: the area is in the genome but not in the connectome.
+    #[tokio::test]
+    async fn failed_resize_leaves_genome_connectome_and_save_unchanged() {
+        let f = resize_fixture(b"cst_fs3a", (4, 2, 1), 2);
+        let svc = super::GenomeServiceImpl::new(f.connectome.clone());
+        let genome = f.genome_store.read().clone();
+        *svc.get_current_genome_arc().write() = genome;
+        f.connectome
+            .write()
+            .remove_cortical_area(&f.area_id)
+            .expect("remove area from connectome");
+
+        let genome_before = stored_genome_json(&svc);
+        let saved_before = saved_genome_text(&svc).await;
+        let area_count_before = f.connectome.read().get_cortical_area_count();
+
+        let changes = HashMap::from([("dimensions".to_string(), serde_json::json!([6, 2, 1]))]);
+        let result = super::GenomeServiceImpl::do_localized_rebuild(
+            &f.area_id.as_base_64(),
+            changes,
+            f.connectome.clone(),
+            svc.get_current_genome_arc(),
+            None,
+        );
+        assert!(
+            result.is_err(),
+            "resize must fail without the connectome area"
+        );
+
+        assert_eq!(stored_genome_json(&svc), genome_before, "genome changed");
+        assert_eq!(
+            saved_genome_text(&svc).await,
+            saved_before,
+            "save output changed"
+        );
+        assert_eq!(
+            f.connectome.read().get_cortical_area_count(),
+            area_count_before
+        );
+        assert!(connectome_area_json(&svc, &f.area_id).is_none());
+    }
+
+    /// Path 3 success: genome and connectome both hold the new dimensions.
+    #[tokio::test]
+    async fn successful_resize_updates_genome_and_connectome() {
+        let f = resize_fixture(b"cst_fs3b", (4, 2, 1), 2);
+        let changes = HashMap::from([("dimensions".to_string(), serde_json::json!([6, 2, 1]))]);
+        resize(&f, changes);
+        let genome_dims = f
+            .genome_store
+            .read()
+            .as_ref()
+            .unwrap()
+            .cortical_areas
+            .get(&f.area_id)
+            .unwrap()
+            .dimensions;
+        let manager_dims = f
+            .connectome
+            .read()
+            .get_cortical_area(&f.area_id)
+            .unwrap()
+            .dimensions;
+        assert_eq!(genome_dims, manager_dims);
+        assert_eq!(
+            (genome_dims.width, genome_dims.height, genome_dims.depth),
+            (6, 2, 1)
+        );
+    }
+
+    /// Path 4: a batch that fails part-way in the connectome leaves none of it in the
+    /// connectome or the genome. Seam: the batch names the same area twice, so the connectome
+    /// accepts the first and rejects the second.
+    #[tokio::test]
+    async fn failed_create_batch_leaves_genome_connectome_and_save_unchanged() {
+        use crate::traits::GenomeService;
+        use feagi_structures::genomic::cortical_area::CorticalID;
+
+        let (svc, _npu, _area_id, _idx) = modulator_runtime_fixture();
+        let repeated = CorticalID::try_from_bytes(b"cbatch01").unwrap();
+        let other = CorticalID::try_from_bytes(b"cbatch02").unwrap();
+        let genome_before = stored_genome_json(&svc);
+        let saved_before = saved_genome_text(&svc).await;
+        let area_count_before = svc.connectome.read().get_cortical_area_count();
+
+        let result = svc
+            .create_cortical_areas(vec![
+                neutral_create_params(&other.as_base_64(), (1, 1, 1)),
+                neutral_create_params(&repeated.as_base_64(), (1, 1, 1)),
+                neutral_create_params(&repeated.as_base_64(), (1, 1, 1)),
+            ])
+            .await;
+        assert!(result.is_err(), "the repeated batch member must fail");
+
+        assert_eq!(stored_genome_json(&svc), genome_before, "genome changed");
+        assert_eq!(
+            saved_genome_text(&svc).await,
+            saved_before,
+            "save output changed"
+        );
+        assert_eq!(
+            svc.connectome.read().get_cortical_area_count(),
+            area_count_before
+        );
+        assert!(
+            connectome_area_json(&svc, &other).is_none(),
+            "partial insert"
+        );
+        assert!(
+            connectome_area_json(&svc, &repeated).is_none(),
+            "partial insert"
+        );
+    }
+
+    /// Path 4: a batch naming an unknown parent region is rejected before anything is written.
+    #[tokio::test]
+    async fn create_batch_with_unknown_parent_region_writes_nothing() {
+        use crate::traits::GenomeService;
+        use feagi_structures::genomic::cortical_area::CorticalID;
+
+        let (svc, _npu, _area_id, _idx) = modulator_runtime_fixture();
+        let first = CorticalID::try_from_bytes(b"cbatch03").unwrap();
+        let second = CorticalID::try_from_bytes(b"cbatch04").unwrap();
+        let genome_before = stored_genome_json(&svc);
+        let mut orphan = neutral_create_params(&second.as_base_64(), (1, 1, 1));
+        orphan.properties = Some(HashMap::from([(
+            "parent_region_id".to_string(),
+            serde_json::json!("no-such-region"),
+        )]));
+        let result = svc
+            .create_cortical_areas(vec![
+                neutral_create_params(&first.as_base_64(), (1, 1, 1)),
+                orphan,
+            ])
+            .await;
+        assert!(result.is_err());
+        assert_eq!(stored_genome_json(&svc), genome_before);
+        assert!(connectome_area_json(&svc, &first).is_none());
+        assert!(connectome_area_json(&svc, &second).is_none());
+    }
+
+    /// Path 4 success: both areas are in the connectome and the genome.
+    #[tokio::test]
+    async fn successful_create_batch_updates_genome_and_connectome() {
+        use crate::traits::GenomeService;
+        use feagi_structures::genomic::cortical_area::CorticalID;
+
+        let (svc, _npu, _area_id, _idx) = modulator_runtime_fixture();
+        let a = CorticalID::try_from_bytes(b"cbatch05").unwrap();
+        let b = CorticalID::try_from_bytes(b"cbatch06").unwrap();
+        svc.create_cortical_areas(vec![
+            neutral_create_params(&a.as_base_64(), (1, 1, 1)),
+            neutral_create_params(&b.as_base_64(), (1, 1, 1)),
+        ])
+        .await
+        .expect("create batch");
+        let genome = svc.get_current_genome_arc();
+        let genome = genome.read();
+        let genome = genome.as_ref().unwrap();
+        for id in [a, b] {
+            assert!(genome.cortical_areas.contains_key(&id), "genome");
+            assert!(connectome_area_json(&svc, &id).is_some(), "connectome");
+        }
+    }
+
+    /// Path 5: a metadata update whose connectome step fails leaves the genome, the connectome
+    /// and the saved genome as they were. Seam: the area is in the genome but not the connectome.
+    #[tokio::test]
+    async fn failed_metadata_update_leaves_genome_connectome_and_save_unchanged() {
+        let (svc, _npu, area_id, _idx) = modulator_runtime_fixture();
+        svc.connectome
+            .write()
+            .remove_cortical_area(&area_id)
+            .expect("remove area from connectome");
+        let genome_before = stored_genome_json(&svc);
+        let saved_before = saved_genome_text(&svc).await;
+
+        let result = svc
+            .update_metadata_only(
+                &area_id.as_base_64(),
+                HashMap::from([("name".to_string(), serde_json::json!("renamed"))]),
+            )
+            .await;
+        assert!(
+            result.is_err(),
+            "update must fail without the connectome area"
+        );
+        assert_eq!(stored_genome_json(&svc), genome_before, "genome changed");
+        assert_eq!(
+            saved_genome_text(&svc).await,
+            saved_before,
+            "save output changed"
+        );
+        assert!(connectome_area_json(&svc, &area_id).is_none());
+    }
+
+    /// Path 5: one bad value in the change set rejects the whole set, in both records.
+    #[tokio::test]
+    async fn metadata_update_with_one_bad_value_changes_neither_record() {
+        let (svc, _npu, area_id, _idx) = modulator_runtime_fixture();
+        let genome_before = stored_genome_json(&svc);
+        let area_before = connectome_area_json(&svc, &area_id);
+        let result = svc
+            .update_metadata_only(
+                &area_id.as_base_64(),
+                HashMap::from([
+                    ("name".to_string(), serde_json::json!("renamed")),
+                    (
+                        super::SENSORY_HOLD_LAST_FRAME_PROPERTY.to_string(),
+                        serde_json::json!("not-a-bool"),
+                    ),
+                ]),
+            )
+            .await;
+        assert!(result.is_err());
+        assert_eq!(stored_genome_json(&svc), genome_before);
+        assert_eq!(connectome_area_json(&svc, &area_id), area_before);
+    }
+
+    /// Path 5 success: the new name is in both records.
+    #[tokio::test]
+    async fn successful_metadata_update_changes_both_records() {
+        let (svc, _npu, area_id, _idx) = modulator_runtime_fixture();
+        svc.update_metadata_only(
+            &area_id.as_base_64(),
+            HashMap::from([("name".to_string(), serde_json::json!("renamed"))]),
+        )
+        .await
+        .expect("update");
+        assert_eq!(
+            svc.connectome
+                .read()
+                .get_cortical_area(&area_id)
+                .unwrap()
+                .name,
+            "renamed"
+        );
+        assert_eq!(
+            svc.get_current_genome_arc()
+                .read()
+                .as_ref()
+                .unwrap()
+                .cortical_areas[&area_id]
+                .name,
+            "renamed"
+        );
+    }
+
+    /// Path 6: a genome load whose connectome rebuild fails after the connectome was wiped
+    /// clears the stored genome and leaves the load counter as it was. Seam: a test flag makes the load fail right after the
+    /// connectome was prepared (the earliest point at which the connectome has been touched).
+    #[tokio::test]
+    async fn load_failing_after_prepare_clears_stored_genome() {
+        use super::GenomeServiceImpl;
+        use crate::traits::GenomeService;
+        use crate::types::LoadGenomeParams;
+        use feagi_brain_development::ConnectomeManager;
+        use feagi_npu_burst_engine::backend::CPUBackend;
+        use feagi_npu_burst_engine::{DynamicNPU, RustNPU, TracingMutex};
+        use feagi_npu_runtime::StdRuntime;
+
+        let _state_guard = crate::impls::GENOME_STATE_TEST_LOCK.lock().await;
+        let manager = ConnectomeManager::instance();
+        {
+            let mut singleton = manager.write();
+            if singleton.get_npu().is_none() {
+                let npu = RustNPU::new(StdRuntime, CPUBackend::new(), 100_000, 1_000_000, 10)
+                    .expect("npu construct");
+                singleton.set_npu(Arc::new(TracingMutex::new(
+                    DynamicNPU::F32(npu),
+                    "genome-failed-load-test-npu",
+                )));
+            }
+        }
+        let service = GenomeServiceImpl::new(manager);
+
+        let first = feagi_evolutionary::templates::create_genome_with_core_areas(
+            "first-genome".to_string(),
+            "first-genome".to_string(),
+        );
+        service
+            .load_genome(LoadGenomeParams {
+                json_str: feagi_evolutionary::save_genome_to_json(&first).expect("json"),
+            })
+            .await
+            .expect("first load");
+        let genome_before = stored_genome_json(&service);
+        let counter_before = *service.get_genome_load_counter_arc().read();
+
+        let oversized = feagi_evolutionary::templates::create_genome_with_core_areas(
+            "second-genome".to_string(),
+            "second-genome".to_string(),
+        );
+        FAIL_LOAD_AFTER_PREPARE.store(true, std::sync::atomic::Ordering::SeqCst);
+        let result = service
+            .load_genome(LoadGenomeParams {
+                json_str: feagi_evolutionary::save_genome_to_json(&oversized).expect("json"),
+            })
+            .await;
+        assert!(
+            result.is_err(),
+            "the injected connectome failure must fail the load"
+        );
+
+        assert!(
+            service.get_current_genome_arc().read().is_none(),
+            "the connectome was wiped, so no genome may stay stored"
+        );
+        let err = service
+            .save_genome(crate::types::SaveGenomeParams {
+                genome_id: None,
+                genome_title: None,
+            })
+            .await
+            .expect_err("save after a failed load must fail");
+        assert!(err.to_string().contains("No RuntimeGenome stored"), "{err}");
+        assert_eq!(
+            *service.get_genome_load_counter_arc().read(),
+            counter_before
+        );
+
+        // Success: the same genome, loaded again, is stored and counted.
+        service
+            .load_genome(LoadGenomeParams {
+                json_str: feagi_evolutionary::save_genome_to_json(&oversized).expect("json"),
+            })
+            .await
+            .expect("second load");
+        assert_ne!(stored_genome_json(&service), genome_before);
+        assert_eq!(
+            *service.get_genome_load_counter_arc().read(),
+            counter_before + 1
+        );
+    }
+
+    /// Path 6 (S4): a load that fails after `develop_from_genome` already rebuilt the wiped
+    /// connectome clears the stored genome, keeps the load counter, and a save then reports the
+    /// typed "no genome stored" state (`InvalidState`).
+    #[tokio::test]
+    async fn load_failing_after_develop_clears_stored_genome() {
+        use super::GenomeServiceImpl;
+        use crate::traits::GenomeService;
+        use crate::types::LoadGenomeParams;
+        use crate::ServiceError;
+        use feagi_brain_development::ConnectomeManager;
+        use feagi_npu_burst_engine::backend::CPUBackend;
+        use feagi_npu_burst_engine::{DynamicNPU, RustNPU, TracingMutex};
+        use feagi_npu_runtime::StdRuntime;
+
+        let _state_guard = crate::impls::GENOME_STATE_TEST_LOCK.lock().await;
+        let manager = ConnectomeManager::instance();
+        {
+            let mut singleton = manager.write();
+            if singleton.get_npu().is_none() {
+                let npu = RustNPU::new(StdRuntime, CPUBackend::new(), 100_000, 1_000_000, 10)
+                    .expect("npu construct");
+                singleton.set_npu(Arc::new(TracingMutex::new(
+                    DynamicNPU::F32(npu),
+                    "genome-late-failed-load-test-npu",
+                )));
+            }
+        }
+        let service = GenomeServiceImpl::new(manager);
+        let genome = feagi_evolutionary::templates::create_genome_with_core_areas(
+            "late-fail-genome".to_string(),
+            "late-fail-genome".to_string(),
+        );
+        let json = feagi_evolutionary::save_genome_to_json(&genome).expect("json");
+        service
+            .load_genome(LoadGenomeParams {
+                json_str: json.clone(),
+            })
+            .await
+            .expect("first load");
+        let counter_before = *service.get_genome_load_counter_arc().read();
+
+        FAIL_LOAD_AFTER_DEVELOP.store(true, std::sync::atomic::Ordering::SeqCst);
+        let result = service
+            .load_genome(LoadGenomeParams { json_str: json })
+            .await;
+        assert!(
+            result.is_err(),
+            "the injected late failure must fail the load"
+        );
+        assert!(
+            service.get_current_genome_arc().read().is_none(),
+            "the connectome was wiped, so no genome may stay stored"
+        );
+        assert_eq!(
+            *service.get_genome_load_counter_arc().read(),
+            counter_before,
+            "a failed load is not counted"
+        );
+        let err = service
+            .save_genome(crate::types::SaveGenomeParams {
+                genome_id: None,
+                genome_title: None,
+            })
+            .await
+            .expect_err("save after a failed load must fail");
+        assert!(matches!(err, ServiceError::InvalidState(_)), "{err:?}");
+    }
+
+    /// Path 6: a load rejected before the connectome is touched keeps the previous genome, the
+    /// counter and the save output.
+    #[tokio::test]
+    async fn load_failing_before_prepare_keeps_previous_genome() {
+        use super::GenomeServiceImpl;
+        use crate::traits::GenomeService;
+        use crate::types::LoadGenomeParams;
+        use feagi_brain_development::ConnectomeManager;
+        use feagi_npu_burst_engine::backend::CPUBackend;
+        use feagi_npu_burst_engine::{DynamicNPU, RustNPU, TracingMutex};
+        use feagi_npu_runtime::StdRuntime;
+
+        let _state_guard = crate::impls::GENOME_STATE_TEST_LOCK.lock().await;
+        let manager = ConnectomeManager::instance();
+        {
+            let mut singleton = manager.write();
+            if singleton.get_npu().is_none() {
+                let npu = RustNPU::new(StdRuntime, CPUBackend::new(), 100_000, 1_000_000, 10)
+                    .expect("npu construct");
+                singleton.set_npu(Arc::new(TracingMutex::new(
+                    DynamicNPU::F32(npu),
+                    "genome-rejected-load-test-npu",
+                )));
+            }
+        }
+        let service = GenomeServiceImpl::new(manager);
+        let first = feagi_evolutionary::templates::create_genome_with_core_areas(
+            "kept-genome".to_string(),
+            "kept-genome".to_string(),
+        );
+        service
+            .load_genome(LoadGenomeParams {
+                json_str: feagi_evolutionary::save_genome_to_json(&first).expect("json"),
+            })
+            .await
+            .expect("first load");
+        let genome_before = stored_genome_json(&service);
+        let saved_before = saved_genome_text(&service).await;
+        let counter_before = *service.get_genome_load_counter_arc().read();
+
+        let result = service
+            .load_genome(LoadGenomeParams {
+                json_str: "{\"invalid\": \"payload\"}".to_string(),
+            })
+            .await;
+        assert!(result.is_err());
+        assert_eq!(stored_genome_json(&service), genome_before);
+        assert_eq!(
+            *service.get_genome_load_counter_arc().read(),
+            counter_before
+        );
+        assert_eq!(saved_genome_text(&service).await, saved_before);
     }
 }

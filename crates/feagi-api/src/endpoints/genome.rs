@@ -452,36 +452,8 @@ async fn load_genome_with_priority(
     // Deterministic: create missing IO areas for any registered agents immediately after genome load.
     // Fixes nondeterministic behavior where areas were missing on first run but appeared on restart.
     #[cfg(feature = "feagi-agent")]
-    if let Some(handler) = &state.agent_handler {
-        let device_regs_list: Vec<serde_json::Value> = {
-            let guard = handler.lock().unwrap();
-            guard
-                .get_all_registered_agents()
-                .keys()
-                .filter_map(|sid| guard.get_device_registrations_by_agent(*sid).cloned())
-                .collect()
-        };
-        for device_regs in device_regs_list {
-            let conflicts = crate::common::agent_registration::registration_dimension_conflicts(
-                state,
-                &device_regs,
-            )
-            .await;
-            if !conflicts.is_empty() {
-                // Registration never resizes areas: leave this agent's areas as the genome has them.
-                tracing::warn!(
-                    "[API] Skipping device-registration reconcile after genome load: {} area(s) differ from the declared dimensions",
-                    conflicts.len()
-                );
-                continue;
-            }
-            crate::common::agent_registration::auto_create_cortical_areas_from_device_registrations(
-                state,
-                &device_regs,
-            )
-            .await;
-        }
-    }
+    crate::common::agent_registration::reapply_device_registrations_for_connected_agents(state)
+        .await;
 
     genome_sm_lifecycle.succeed();
     Ok(genome_info)
@@ -909,6 +881,14 @@ async fn apply_amalgamation(
 
     let mut to_create: Vec<feagi_services::types::CreateCorticalAreaParams> = Vec::new();
     let mut skipped_existing: Vec<String> = Vec::new();
+
+    // Amalgamation never imports IO ownership: the guest's plates are discarded and its areas
+    // arrive Unassigned. A guest area id that already exists on the host is skipped below, so
+    // the host's plate membership wins.
+    feagi_structures::genomic::io_plates::strip_io_plate_ownership(
+        &mut imported_genome.io_plates,
+        &mut imported_genome.cortical_areas,
+    );
 
     // Get root region ID for IPU/OPU areas
     let root_region_id = connectome_service
@@ -2325,6 +2305,9 @@ pub async fn post_upload(
     Ok(Json(response))
 }
 
+/// Stable `error_code` of the 409 that `GET /v1/genome/download` returns when no genome is loaded.
+pub const NO_GENOME_LOADED_CODE: &str = "no_genome_loaded";
+
 /// Download the current genome as an encoded `.genome` artifact.
 #[utoipa::path(
     get,
@@ -2336,6 +2319,11 @@ pub async fn post_upload(
             description = "Genome artifact",
             body = HashMap<String, serde_json::Value>,
             content_type = "application/vnd.feagi.genome+json"
+        ),
+        (
+            status = 409,
+            description = "No genome is loaded (error_code `no_genome_loaded`); load a genome, then retry",
+            body = ApiError
         )
     )
 )]
@@ -2350,9 +2338,17 @@ pub async fn get_download(State(state): State<ApiState>) -> ApiResult<(HeaderMap
             genome_title: None,
         })
         .await
-        .map_err(|e| {
-            tracing::error!("Failed to export genome: {}", e);
-            ApiError::internal(format!("Failed to export genome: {}", e))
+        .map_err(|e| match e {
+            // No genome loaded is a state, not a server fault: typed 409 with a stable code.
+            feagi_services::ServiceError::InvalidState(msg) => {
+                info!("Genome download refused: {}", msg);
+                ApiError::from(feagi_services::ServiceError::InvalidState(msg))
+                    .with_error_code(NO_GENOME_LOADED_CODE)
+            }
+            other => {
+                tracing::error!("Failed to export genome: {}", other);
+                ApiError::internal(format!("Failed to export genome: {}", other))
+            }
         })?;
 
     // Parse to Value for JSON response

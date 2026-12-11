@@ -29,6 +29,11 @@ tracing = "0.1"  # Required for tracing macros
 # Error handling
 thiserror = { workspace = true }
 
+# Connectome artifact container (feature `connectome-artifact`; lz4 is a C binding)
+bincode = { version = "1.3", optional = true }
+lz4 = { version = "1.28", optional = true }
+ahash = { workspace = true, optional = true }
+
 # Logging (replaced by feagi-observability)
 # log = "0.4"  # Removed - use feagi-observability instead
 
@@ -53,10 +58,13 @@ web-sys = { version = "0.3", features = ["Window", "Crypto"] }
 [features]
 default = []
 async-tokio = ["tokio"]
+connectome-artifact = ["bincode", "ahash"]
+connectome-compression = ["connectome-artifact", "lz4"]  # LZ4 container compression
 
 [dev-dependencies]
 # Testing
 env_logger = "0.11"
 tempfile = "3.10"
+uuid = { workspace = true }
 
 # Profile configuration is inherited from workspace root

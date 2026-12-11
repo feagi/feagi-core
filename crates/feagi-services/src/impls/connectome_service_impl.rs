@@ -250,7 +250,103 @@ fn copy_live_port_encoding(
     }
 }
 
+/// Map a plate-model refusal onto the service error kinds.
+fn io_plate_error(error: feagi_structures::genomic::io_plates::IoPlateError) -> ServiceError {
+    use feagi_structures::genomic::io_plates::IoPlateError as E;
+    match error {
+        E::UnknownArea(id) => ServiceError::NotFound {
+            resource: "CorticalArea".to_string(),
+            id,
+        },
+        E::UnknownPlate(id) => ServiceError::NotFound {
+            resource: "IoPlate".to_string(),
+            id,
+        },
+        E::OwnedByOther { .. } => ServiceError::Conflict(error.to_string()),
+        E::InvalidOwner(_) | E::NotIoArea(_) => ServiceError::InvalidInput(error.to_string()),
+    }
+}
+
+fn io_plate_info(
+    manager: &ConnectomeManager,
+    plate_id: &str,
+    plate: &feagi_structures::genomic::io_plates::IoPlate,
+) -> IoPlateInfo {
+    IoPlateInfo {
+        plate_id: plate_id.to_string(),
+        owner_agent_uuid: plate.owner_agent_uuid.clone(),
+        label: plate.label.clone(),
+        anchor: plate.anchor,
+        reservation_scope: plate.reservation_scope.clone(),
+        area_ids: manager
+            .io_plate_area_ids(plate_id)
+            .iter()
+            .map(|id| id.as_base_64())
+            .collect(),
+        index_map: plate.index_map.clone(),
+    }
+}
+
 impl ConnectomeServiceImpl {
+    /// Copy the live plate registry and every IO area's `io_plate_id` into the RuntimeGenome.
+    /// Called after a plate mutation succeeded.
+    fn sync_io_plates_to_genome(&self) {
+        let mut guard = self.current_genome.write();
+        let Some(genome) = guard.as_mut() else {
+            return;
+        };
+        let mut manager = self.connectome.write();
+        genome.io_plates = manager.list_io_plates();
+        // Mappings deleted because an IO area became Unassigned: copy the live state of each
+        // pair (gone) into the RuntimeGenome so a save does not bring the wiring back.
+        let unwired = manager.take_unwired_io_mappings();
+        let any_unwired = !unwired.is_empty();
+        for (src, dst) in unwired {
+            let live_rules = manager
+                .get_cortical_area(&src)
+                .and_then(|a| {
+                    get_cortical_mapping_dst_from_properties(&a.properties, &dst.as_base_64())
+                })
+                .unwrap_or_default();
+            if let Some(area) = genome.cortical_areas.get_mut(&src) {
+                let _ = update_cortical_mapping_dst_in_properties(
+                    &mut area.properties,
+                    &dst.as_base_64(),
+                    &live_rules,
+                );
+            }
+        }
+        if any_unwired {
+            let region_ids: Vec<String> = genome.brain_regions.keys().cloned().collect();
+            for region_id in region_ids {
+                if let Some(region) = genome.brain_regions.get_mut(&region_id) {
+                    copy_live_designated_io(&manager, region, &region_id);
+                }
+            }
+        }
+        for (id, area) in genome.cortical_areas.iter_mut() {
+            let live = manager
+                .get_cortical_area(id)
+                .and_then(|a| {
+                    a.properties
+                        .get(feagi_structures::genomic::io_plates::IO_PLATE_ID_PROPERTY)
+                })
+                .cloned();
+            match live {
+                Some(v) => {
+                    area.properties.insert(
+                        feagi_structures::genomic::io_plates::IO_PLATE_ID_PROPERTY.to_string(),
+                        v,
+                    );
+                }
+                None => {
+                    area.properties
+                        .remove(feagi_structures::genomic::io_plates::IO_PLATE_ID_PROPERTY);
+                }
+            }
+        }
+    }
+
     /// Copy region membership, designated lists, observed IO, port encoding and parent links from
     /// the live regions into the RuntimeGenome, plus the `parent_region_id` of moved areas.
     /// Called only after a membership change succeeded.
@@ -718,8 +814,14 @@ impl ConnectomeServiceImpl {
             return Ok(());
         }
         for id in &dropped {
+            let mut manager = self.connectome.write();
             crate::impls::genome_service_impl::rewrite_runtime_classifier_sources(
-                &mut self.connectome.write(),
+                &mut manager,
+                id,
+                None,
+            );
+            crate::impls::genome_service_impl::rewrite_runtime_area_modulator_ids(
+                &mut manager,
                 id,
                 None,
             );
@@ -992,6 +1094,9 @@ impl ConnectomeServiceImpl {
         // memory (`classifier_role`, field scan twins). Full connectome import
         // must do the same or the saved assembly comes back as kernel memory only.
         manager.replace_classifiers(genome.classifiers.clone());
+        manager.replace_io_plates(genome.io_plates.clone());
+        // A scope drop unwired the live areas; the genome being imported is not rewritten here.
+        let _ = manager.take_unwired_io_mappings();
         for classifier in genome.classifiers.values() {
             let accepted = classifier_areas_allowed_in_region(
                 &manager,
@@ -3827,6 +3932,143 @@ impl ConnectomeService for ConnectomeServiceImpl {
             .collect())
     }
 
+    async fn assign_io_areas(
+        &self,
+        owner_agent_uuid: &str,
+        label: &str,
+        area_ids: Vec<String>,
+    ) -> ServiceResult<String> {
+        let ids = area_ids
+            .iter()
+            .map(|id| {
+                CorticalID::try_from_base_64(id).map_err(|_| ServiceError::NotFound {
+                    resource: "CorticalArea".to_string(),
+                    id: id.clone(),
+                })
+            })
+            .collect::<ServiceResult<Vec<_>>>()?;
+        let outcome = self
+            .connectome
+            .write()
+            .assign_io_areas(owner_agent_uuid, label, &ids)
+            .map_err(io_plate_error)?;
+        self.sync_io_plates_to_genome();
+        Ok(outcome.plate_id)
+    }
+
+    async fn unlock_io_plate(&self, plate_id: &str) -> ServiceResult<IoPlateUnlockResult> {
+        let (cleared, removed) = self
+            .connectome
+            .write()
+            .unlock_io_plate(plate_id)
+            .map_err(io_plate_error)?;
+        self.sync_io_plates_to_genome();
+        let mut unlocked_area_ids: Vec<String> = cleared.iter().map(|c| c.as_base_64()).collect();
+        unlocked_area_ids.sort();
+        Ok(IoPlateUnlockResult {
+            unlocked_area_ids,
+            removed_mapping_count: removed,
+        })
+    }
+
+    async fn set_io_plate_index_map(
+        &self,
+        owner_agent_uuid: &str,
+        entries: std::collections::BTreeMap<String, u16>,
+    ) -> ServiceResult<()> {
+        {
+            let mut manager = self.connectome.write();
+            let plates = manager.list_io_plates();
+            let plate_id =
+                feagi_structures::genomic::io_plates::plate_for_owner(&plates, owner_agent_uuid)
+                    .map(|(id, _)| id.clone())
+                    .ok_or_else(|| ServiceError::NotFound {
+                        resource: "IoPlate".to_string(),
+                        id: owner_agent_uuid.to_string(),
+                    })?;
+            manager
+                .set_io_plate_index_map(&plate_id, entries)
+                .map_err(io_plate_error)?;
+        }
+        self.sync_io_plates_to_genome();
+        Ok(())
+    }
+
+    async fn move_io_plate(&self, plate_id: &str, anchor: [i32; 3]) -> ServiceResult<()> {
+        self.connectome
+            .write()
+            .move_io_plate(plate_id, anchor)
+            .map_err(io_plate_error)?;
+        self.sync_io_plates_to_genome();
+        Ok(())
+    }
+
+    async fn set_io_plate_label(&self, plate_id: &str, label: &str) -> ServiceResult<()> {
+        self.connectome
+            .write()
+            .set_io_plate_label(plate_id, label)
+            .map_err(io_plate_error)?;
+        self.sync_io_plates_to_genome();
+        Ok(())
+    }
+
+    async fn set_io_plate_reservation_scope(
+        &self,
+        scope: Option<String>,
+    ) -> ServiceResult<Vec<String>> {
+        let dropped = self.connectome.write().set_io_plate_scope(scope);
+        if !dropped.is_empty() {
+            self.sync_io_plates_to_genome();
+        }
+        Ok(dropped)
+    }
+
+    async fn get_io_plate_reservation_scope(&self) -> ServiceResult<Option<String>> {
+        Ok(self.connectome.read().io_plate_scope())
+    }
+
+    async fn list_io_plates(&self) -> ServiceResult<Vec<IoPlateInfo>> {
+        let manager = self.connectome.read();
+        let plates = manager.list_io_plates();
+        Ok(feagi_structures::genomic::io_plates::sorted_plates(&plates)
+            .into_iter()
+            .map(|(id, plate)| io_plate_info(&manager, id, plate))
+            .collect())
+    }
+
+    async fn get_io_plate_for_owner(
+        &self,
+        owner_agent_uuid: &str,
+    ) -> ServiceResult<Option<IoPlateInfo>> {
+        let manager = self.connectome.read();
+        let plates = manager.list_io_plates();
+        Ok(
+            feagi_structures::genomic::io_plates::plate_for_owner(&plates, owner_agent_uuid)
+                .map(|(id, plate)| io_plate_info(&manager, id, plate)),
+        )
+    }
+
+    async fn get_io_plate_for_area(&self, area_id: &str) -> ServiceResult<Option<IoPlateInfo>> {
+        let cortical_id =
+            CorticalID::try_from_base_64(area_id).map_err(|_| ServiceError::NotFound {
+                resource: "CorticalArea".to_string(),
+                id: area_id.to_string(),
+            })?;
+        let manager = self.connectome.read();
+        let Some(area) = manager.get_cortical_area(&cortical_id) else {
+            return Err(ServiceError::NotFound {
+                resource: "CorticalArea".to_string(),
+                id: area_id.to_string(),
+            });
+        };
+        let plates = manager.list_io_plates();
+        Ok(
+            feagi_structures::genomic::io_plates::assigned_plate_id(&plates, area)
+                .and_then(|id| plates.get_key_value(id))
+                .map(|(id, plate)| io_plate_info(&manager, id, plate)),
+        )
+    }
+
     async fn reset_mapping_weights(
         &self,
         src_area_id: &str,
@@ -4419,6 +4661,7 @@ fn empty_runtime_genome(id: &str) -> feagi_evolutionary::RuntimeGenome {
         cortical_areas: HashMap::new(),
         brain_regions: HashMap::new(),
         classifiers: HashMap::new(),
+        io_plates: HashMap::new(),
         morphologies: feagi_evolutionary::MorphologyRegistry::new(),
         modulators: feagi_evolutionary::ModulatorRegistry::new(),
         physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -6504,6 +6747,7 @@ mod tests {
             cortical_areas,
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -6566,6 +6810,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -6717,6 +6962,7 @@ mod tests {
             cortical_areas: HashMap::from([(src_id, src_area.clone()), (dst_id, dst_area.clone())]),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies,
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -6830,6 +7076,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies,
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -6925,6 +7172,7 @@ mod tests {
             cortical_areas: HashMap::from([(src_id, src), (dst_id, dst), (reward_id, reward)]),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -7057,6 +7305,7 @@ mod tests {
             cortical_areas: HashMap::from([(src_id, src), (dst_id, dst)]),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators,
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -7175,6 +7424,7 @@ mod tests {
             cortical_areas: HashMap::from([(src_id, src_area), (dst_id, dst_area)]),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -7279,6 +7529,7 @@ mod tests {
             cortical_areas: HashMap::from([(cortical_id, area.clone())]),
             brain_regions: HashMap::from([(region_key.clone(), region.clone())]),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -7424,6 +7675,7 @@ mod tests {
                 (grandchild_key.clone(), grandchild.clone()),
             ]),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -7536,6 +7788,7 @@ mod tests {
                 (inner_key.clone(), inner.clone()),
             ]),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -8539,6 +8792,7 @@ mod tests {
             ]),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -9061,6 +9315,7 @@ mod tests {
             cortical_areas,
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -9973,6 +10228,7 @@ mod tests {
             cortical_areas,
             brain_regions,
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig {
@@ -10160,6 +10416,7 @@ mod tests {
             cortical_areas,
             brain_regions,
             classifiers,
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -10320,6 +10577,7 @@ mod tests {
             cortical_areas: HashMap::from([(src_id, src), (dst_id, dst), (driver_id, driver)]),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators,
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -10744,6 +11002,7 @@ mod tests {
             cortical_areas,
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -10846,6 +11105,7 @@ mod tests {
             cortical_areas,
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -10977,6 +11237,7 @@ mod tests {
             cortical_areas: areas.into_iter().map(|a| (a.cortical_id, a)).collect(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -11140,6 +11401,7 @@ mod tests {
             cortical_areas,
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -11288,6 +11550,7 @@ mod tests {
             cortical_areas,
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -11391,6 +11654,7 @@ mod tests {
             cortical_areas,
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -11531,6 +11795,7 @@ mod tests {
             cortical_areas,
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -11732,6 +11997,7 @@ mod tests {
             cortical_areas,
             brain_regions: HashMap::from([(region_id.clone(), region)]),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -12079,6 +12345,7 @@ mod tests {
             cortical_areas,
             brain_regions: HashMap::from([(region_id.clone(), region)]),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -12448,6 +12715,7 @@ mod tests {
             cortical_areas,
             brain_regions: HashMap::from([(region_id.clone(), region)]),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators,
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -12743,6 +13011,7 @@ mod tests {
             cortical_areas,
             brain_regions: HashMap::from([(region_id.clone(), region)]),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators,
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -13771,6 +14040,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::from([(incoming_id.clone(), incoming)]),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),
@@ -13796,6 +14066,63 @@ mod tests {
             manager.get_brain_region_hierarchy().get_root_id(),
             Some(&incoming_id)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn import_applies_io_plate_scope_filter_like_genome_load() -> ServiceResult<()> {
+        use feagi_structures::genomic::cortical_area::{
+            CorticalArea, CorticalAreaDimensions, CorticalAreaType, IOCorticalAreaConfigurationFlag,
+        };
+        use feagi_structures::genomic::io_plates::{raw_io_plate_id, IoPlate};
+
+        let id = IOCorticalAreaConfigurationFlag::Boolean.as_io_cortical_id(
+            true,
+            *b"imp",
+            1u16.into(),
+            0u8.into(),
+        );
+        let mut area = CorticalArea::new(
+            id,
+            0,
+            "io".to_string(),
+            CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+            (0, 0, 0).into(),
+            CorticalAreaType::BrainInput(IOCorticalAreaConfigurationFlag::Boolean),
+        )
+        .unwrap();
+        area.properties
+            .insert("io_plate_id".to_string(), serde_json::json!("p1"));
+        let plate = |scope: Option<&str>| IoPlate {
+            owner_agent_uuid: uuid::Uuid::now_v7().to_string(),
+            label: "a".to_string(),
+            anchor: [0, 0, 0],
+            reservation_scope: scope.map(str::to_string),
+            index_map: Default::default(),
+        };
+        let build = |scope: Option<&str>| {
+            let mut genome =
+                feagi_evolutionary::create_genome_with_core_morphologies("g".into(), "g".into());
+            genome.cortical_areas.insert(id, area.clone());
+            genome.io_plates.insert("p1".to_string(), plate(scope));
+            genome
+        };
+        for (plate_scope, current, kept) in [
+            (Some("S"), Some("S"), true),
+            (Some("S"), Some("T"), false),
+            (None, Some("S"), false),
+            (Some("S"), None, false),
+        ] {
+            let mut manager = ConnectomeManager::new_for_testing();
+            manager.set_io_plate_scope(current.map(str::to_string));
+            let connectome = Arc::new(RwLock::new(manager));
+            let svc = ConnectomeServiceImpl::new(connectome.clone(), Arc::new(RwLock::new(None)));
+            svc.apply_runtime_genome_to_connectome(&build(plate_scope))?;
+            let manager = connectome.read();
+            assert_eq!(manager.list_io_plates().len(), usize::from(kept));
+            let live = manager.get_cortical_area(&id).expect("area kept");
+            assert_eq!(raw_io_plate_id(live).is_some(), kept);
+        }
         Ok(())
     }
 
@@ -15112,6 +15439,7 @@ mod change_encoded_lite_tests {
             cortical_areas: HashMap::from([(id_a, area_a), (id_b, area_b), (id_m, memory)]),
             brain_regions: HashMap::from([(region_id, region)]),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: feagi_evolutionary::PhysiologyConfig::default(),

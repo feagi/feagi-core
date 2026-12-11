@@ -124,6 +124,7 @@ pub const AREA_PROPERTIES: &[AreaProperty] = &[
     p("spike_train", "spktrn-b", "cx"),
     p("modulators", "modls-d", "cx"),
     p("sensory_hold_last_frame", "snhold-b", "cx"),
+    p("io_plate_id", "ioplid-t", "cx"),
 ];
 
 /// Flat suffixes the loader reads that the saver writes through its own handling (coordinates,

@@ -77,8 +77,22 @@ pub fn supported_brain_artifact_versions() -> SupportedArtifactVersions {
         contract: CURRENT_CONTRACT_VERSION,
         container: CURRENT_CONTAINER_VERSION,
         connectome_schema: CURRENT_CONNECTOME_SCHEMA_VERSION,
-        genome_schema: feagi_evolutionary::genome::CURRENT_SCHEMA_VERSION.as_u32(),
+        genome_schema: crate::genome::CURRENT_SCHEMA_VERSION.as_u32(),
     }
+}
+
+/// Genome features (for example modulator types) this build reads, keyed by the machine name
+/// of the feature kind. Derived from the library's own enums, never hand-kept.
+pub fn supported_brain_features() -> std::collections::BTreeMap<String, Vec<String>> {
+    feagi_structures::genomic::supported_features()
+        .into_iter()
+        .map(|(kind, values)| {
+            (
+                kind.as_str().to_string(),
+                values.into_iter().map(str::to_string).collect(),
+            )
+        })
+        .collect()
 }
 
 /// Build the structured error for an artifact component newer than this build supports.
@@ -165,10 +179,10 @@ fn reject_newer_embedded_genome(genome_json: &str) -> Result<()> {
     let Ok(genome) = serde_json::from_str::<Value>(genome_json) else {
         return Ok(());
     };
-    let Ok(detected) = feagi_evolutionary::genome::detect_schema_version(&genome) else {
+    let Ok(detected) = crate::genome::detect_schema_version(&genome) else {
         return Ok(());
     };
-    let supported = feagi_evolutionary::genome::CURRENT_SCHEMA_VERSION.as_u32();
+    let supported = crate::genome::CURRENT_SCHEMA_VERSION.as_u32();
     if detected.as_u32() > supported {
         return Err(unsupported_version(
             ArtifactVersionComponent::GenomeSchema,
@@ -247,14 +261,12 @@ pub(crate) fn embed_manifest_for_current_export(snapshot: &mut ConnectomeSnapsho
     let mut blocking_errors = Vec::new();
     let (genome_schema_version, genome_sha256) = match snapshot.genome_json.as_deref() {
         Some(genome_json) => {
-            let (current_genome, report) = feagi_evolutionary::migrate_genome_json_to_current(
-                genome_json,
-            )
-            .map_err(|error| {
-                ConnectomeError::BrainArtifact(format!(
-                    "exported embedded genome is invalid: {error}"
-                ))
-            })?;
+            let (current_genome, report) = crate::migrate_genome_json_to_current(genome_json)
+                .map_err(|error| {
+                    ConnectomeError::BrainArtifact(format!(
+                        "exported embedded genome is invalid: {error}"
+                    ))
+                })?;
             blocking_errors = report.blocking_errors.clone();
             let canonical_genome = canonical_json_string(&current_genome)?;
             snapshot.genome_json = Some(canonical_genome.clone());
@@ -378,13 +390,11 @@ pub fn validate_and_migrate_brain_artifact(
             }
 
             let (migrated_genome, chain_report) =
-                feagi_evolutionary::migrate_genome_json_to_current(&genome_json).map_err(
-                    |error| {
-                        ConnectomeError::BrainArtifact(format!(
-                            "embedded genome migration failed: {error}"
-                        ))
-                    },
-                )?;
+                crate::migrate_genome_json_to_current(&genome_json).map_err(|error| {
+                    ConnectomeError::BrainArtifact(format!(
+                        "embedded genome migration failed: {error}"
+                    ))
+                })?;
 
             // Blocking errors do not reject the artifact: it resumes in degraded mode. Only a
             // genome that cannot produce a runtime genome (below) is a hard failure.
@@ -402,13 +412,14 @@ pub fn validate_and_migrate_brain_artifact(
                         "failed to serialize migrated embedded genome: {error}"
                     ))
                 })?;
-            feagi_evolutionary::load_genome_with_report(&migrated_genome_json).map_err(
-                |error| {
-                    ConnectomeError::BrainArtifact(format!(
-                        "migrated embedded genome cannot produce a runtime genome: {error}"
-                    ))
-                },
-            )?;
+            crate::load_genome_with_report(&migrated_genome_json).map_err(|error| match error {
+                crate::EvoError::UnknownFeature { context, feature } => {
+                    ConnectomeError::UnknownFeature { context, feature }
+                }
+                other => ConnectomeError::BrainArtifact(format!(
+                    "migrated embedded genome cannot produce a runtime genome: {other}"
+                )),
+            })?;
 
             source_genome_schema_version = Some(chain_report.from_version.as_u32());
             target_genome_schema_version = Some(chain_report.to_version.as_u32());
@@ -689,6 +700,233 @@ fn sha256_hex(bytes: &[u8]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// What [`strip_io_reservations_from_brain_artifact`] removed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrainArtifactStripReport {
+    /// Base64 cortical ids of the areas that carried an IO plate id, sorted.
+    pub plated_areas: Vec<String>,
+    /// Number of plate records removed from the embedded genome.
+    pub io_plates_removed: usize,
+    /// Synapses removed in total.
+    pub synapses_removed: u64,
+    /// Synapses removed per `(source area, target area)` pair (base64 ids), sorted.
+    pub removed_by_area_pair: Vec<(String, String, u64)>,
+    /// `plastic_mappings` pairs removed.
+    pub plastic_mappings_removed: usize,
+    /// `learning_frozen_mappings` pairs removed.
+    pub learning_frozen_mappings_removed: usize,
+}
+
+/// Remove the IO reservations from a brain artifact that leaves its experiment.
+///
+/// Pure: the input bytes are never modified. The artifact is first validated and migrated
+/// ([`validate_and_migrate_brain_artifact`]). The plated set is then read from the embedded
+/// genome (every area with an `io_plate_id`), the genome is stripped with
+/// [`crate::strip_io_reservations_for_sharing`] (no plate records, no plate ids, plated areas
+/// unwired), and every synapse whose source or target neuron belongs to a plated area is
+/// deleted (full mode: through `neurons.cortical_areas` and the long-term-memory neuron
+/// table; lite mode: through the endpoint cortical ids). Pairs touching a plated area are
+/// dropped from `plastic_mappings` and `learning_frozen_mappings`. Everything else is kept
+/// as is: other synapses with their weights and modulation groups, memory neurons and replay
+/// frames. The manifest genome digest is refreshed. A second pass returns identical bytes.
+///
+/// An artifact without an embedded genome holds no plates: it is validated and returned
+/// unchanged with an empty report.
+pub fn strip_io_reservations_from_brain_artifact(
+    source_bytes: &[u8],
+) -> Result<(Vec<u8>, BrainArtifactStripReport)> {
+    let migrated = match validate_and_migrate_brain_artifact(source_bytes) {
+        Ok(migrated) => migrated,
+        // A newer artifact is never passed through unread.
+        Err(error @ ConnectomeError::UnsupportedArtifactVersion { .. }) => return Err(error),
+        Err(error) => {
+            // A valid older artifact that cannot be brought to the current format predates IO
+            // plates: it holds none and is returned unchanged. One that does embed plates
+            // cannot be stripped here (its synapses use ids that cannot be mapped to areas),
+            // so that case keeps the migration error.
+            let snapshot = load_connectome_from_bytes(source_bytes).map_err(|_| {
+                ConnectomeError::BrainArtifact(error.to_string())
+            })?;
+            let has_plates = snapshot
+                .genome_json
+                .as_deref()
+                .is_some_and(|genome| genome.contains("io_plates") || genome.contains("ioplid-t"));
+            if has_plates {
+                return Err(error);
+            }
+            tracing::info!(
+                "IO plate strip: artifact predates IO plates and cannot be migrated ({error}); returned unchanged"
+            );
+            return Ok((source_bytes.to_vec(), BrainArtifactStripReport::default()));
+        }
+    };
+    let mut snapshot = load_connectome_from_bytes(&migrated.artifact_bytes)?;
+    // Plates live only in the genome: an artifact without one holds none, and is returned as is
+    // (already validated above).
+    let Some(genome_json) = snapshot.genome_json.clone() else {
+        return Ok((source_bytes.to_vec(), BrainArtifactStripReport::default()));
+    };
+    let genome: Value = serde_json::from_str(&genome_json).map_err(|error| {
+        ConnectomeError::BrainArtifact(format!("embedded genome is not valid JSON: {error}"))
+    })?;
+
+    let (loaded, _) = crate::genome::loader::load_genome_value_with_report(genome.clone())
+        .map_err(|error| {
+            ConnectomeError::BrainArtifact(format!("embedded genome cannot be loaded: {error}"))
+        })?;
+    let plated: BTreeSet<String> = loaded
+        .cortical_areas
+        .values()
+        .filter(|area| feagi_structures::genomic::io_plates::raw_io_plate_id(area).is_some())
+        .map(|area| area.cortical_id.as_base_64())
+        .collect();
+    let mut report = BrainArtifactStripReport {
+        plated_areas: plated.iter().cloned().collect(),
+        io_plates_removed: loaded.io_plates.len(),
+        ..Default::default()
+    };
+
+    let stripped = crate::strip_io_reservations_for_sharing(&genome).map_err(|error| {
+        ConnectomeError::BrainArtifact(format!("embedded genome strip failed: {error}"))
+    })?;
+    let canonical = canonical_json_string(&stripped)?;
+    snapshot.genome_json = Some(canonical.clone());
+
+    let mut by_pair: BTreeMap<(String, String), u64> = BTreeMap::new();
+    if !plated.is_empty() {
+        strip_full_synapses(&mut snapshot, &plated, &mut by_pair);
+        let before = snapshot.lite_synapses.len();
+        snapshot.lite_synapses.retain(|synapse| {
+            let source = neuron_reference_cortical_id(&synapse.source);
+            let target = neuron_reference_cortical_id(&synapse.target);
+            if plated.contains(source) || plated.contains(target) {
+                *by_pair
+                    .entry((source.to_string(), target.to_string()))
+                    .or_insert(0) += 1;
+                return false;
+            }
+            true
+        });
+        report.synapses_removed += (before - snapshot.lite_synapses.len()) as u64;
+        let touches =
+            |pair: &(String, String)| plated.contains(&pair.0) || plated.contains(&pair.1);
+        let before = snapshot.plastic_mappings.len();
+        snapshot.plastic_mappings.retain(|pair| !touches(pair));
+        report.plastic_mappings_removed = before - snapshot.plastic_mappings.len();
+        let before = snapshot.learning_frozen_mappings.len();
+        snapshot
+            .learning_frozen_mappings
+            .retain(|pair| !touches(pair));
+        report.learning_frozen_mappings_removed = before - snapshot.learning_frozen_mappings.len();
+    }
+    report.synapses_removed = by_pair.values().sum();
+    report.removed_by_area_pair = by_pair
+        .into_iter()
+        .map(|((source, target), count)| (source, target, count))
+        .collect();
+
+    // The manifest digest covers the embedded genome exactly as stored.
+    let mut manifest = migrated.manifest;
+    manifest.genome_sha256 = Some(sha256_hex(canonical.as_bytes()));
+    write_manifest(&mut snapshot, &manifest)?;
+    snapshot.validate().map_err(|error| {
+        ConnectomeError::BrainArtifact(format!("stripped connectome failed validation: {error}"))
+    })?;
+    Ok((save_connectome_to_bytes(&snapshot)?, report))
+}
+
+/// Delete full-mode synapses touching a plated area, keeping every other synapse slot and its
+/// per-synapse state (weights, modulation groups, flags) unchanged.
+fn strip_full_synapses(
+    snapshot: &mut ConnectomeSnapshot,
+    plated: &BTreeSet<String>,
+    by_pair: &mut BTreeMap<(String, String), u64>,
+) {
+    let slots = snapshot.synapses.source_neurons.len();
+    if slots == 0 {
+        return;
+    }
+    let ltm_area: BTreeMap<u32, String> = snapshot
+        .long_term_memory_neurons
+        .iter()
+        .filter_map(|neuron| {
+            let id = neuron.cortical_id.clone().or_else(|| {
+                snapshot
+                    .cortical_area_names
+                    .get(&neuron.cortical_area_idx)
+                    .cloned()
+            })?;
+            Some((neuron.neuron_id, id))
+        })
+        .collect();
+    let area_of = |neuron_id: u32| -> Option<&String> {
+        if feagi_npu_neural::types::connectome::is_memory_neuron_id(neuron_id) {
+            return ltm_area.get(&neuron_id);
+        }
+        let idx = snapshot.neurons.cortical_areas.get(neuron_id as usize)?;
+        snapshot.cortical_area_names.get(idx)
+    };
+    let synapses = &snapshot.synapses;
+    let mut doomed = vec![false; slots];
+    let mut removed = 0usize;
+    for (slot, flag) in doomed.iter_mut().enumerate() {
+        if !synapses.valid_mask.get(slot).copied().unwrap_or(true) {
+            continue;
+        }
+        let source = area_of(synapses.source_neurons[slot]);
+        let target = synapses
+            .target_neurons
+            .get(slot)
+            .and_then(|id| area_of(*id));
+        let hit = source.is_some_and(|id| plated.contains(id))
+            || target.is_some_and(|id| plated.contains(id));
+        if hit {
+            *flag = true;
+            removed += 1;
+            *by_pair
+                .entry((
+                    source.cloned().unwrap_or_default(),
+                    target.cloned().unwrap_or_default(),
+                ))
+                .or_insert(0) += 1;
+        }
+    }
+    if removed == 0 {
+        return;
+    }
+
+    fn keep<T: Clone>(values: &[T], doomed: &[bool]) -> Vec<T> {
+        values
+            .iter()
+            .enumerate()
+            .filter(|(slot, _)| !doomed.get(*slot).copied().unwrap_or(false))
+            .map(|(_, value)| value.clone())
+            .collect()
+    }
+    let old = &snapshot.synapses;
+    let mut rebuilt = old.clone();
+    rebuilt.source_neurons = keep(&old.source_neurons, &doomed);
+    rebuilt.target_neurons = keep(&old.target_neurons, &doomed);
+    rebuilt.weights = keep(&old.weights, &doomed);
+    rebuilt.postsynaptic_potentials = keep(&old.postsynaptic_potentials, &doomed);
+    rebuilt.types = keep(&old.types, &doomed);
+    rebuilt.delay_bursts = keep(&old.delay_bursts, &doomed);
+    rebuilt.valid_mask = keep(&old.valid_mask, &doomed);
+    rebuilt.edge_flags = keep(&old.edge_flags, &doomed);
+    rebuilt.eligibility_traces = keep(&old.eligibility_traces, &doomed);
+    rebuilt.modulation_groups = keep(&old.modulation_groups, &doomed);
+    rebuilt.count = old.count.saturating_sub(removed);
+    rebuilt.capacity = old.capacity.saturating_sub(removed).max(rebuilt.count);
+    let mut source_index: ahash::AHashMap<u32, Vec<usize>> = ahash::AHashMap::new();
+    for (slot, source) in rebuilt.source_neurons.iter().enumerate() {
+        if rebuilt.valid_mask.get(slot).copied().unwrap_or(true) {
+            source_index.entry(*source).or_default().push(slot);
+        }
+    }
+    rebuilt.source_index = source_index;
+    snapshot.synapses = rebuilt;
+}
+
 #[cfg(test)]
 mod tests {
     use ahash::AHashMap;
@@ -798,7 +1036,7 @@ mod tests {
     fn lite_artifact_migrates_embedded_genome_before_persisting_manifest() {
         let source = snapshot(
             ConnectomePersistMode::Lite,
-            Some(feagi_evolutionary::BAREBONES_GENOME_JSON.to_string()),
+            Some(crate::BAREBONES_GENOME_JSON.to_string()),
         );
         let bytes = legacy_v2_bytes(&source);
 
@@ -1008,6 +1246,44 @@ mod tests {
     }
 
     #[test]
+    fn embedded_genome_with_unknown_modulator_type_is_a_typed_unknown_feature() {
+        use feagi_structures::genomic::FeatureKind;
+
+        let mut genome: Value = serde_json::from_str(&both_membership_keys_genome())
+            .expect("fixture genome is valid JSON");
+        genome["modulators"] = json!({
+            "m1": {
+                "type": "neuro.from_a_newer_build",
+                "magnitude_percent": 10.0,
+                "effect_duration_bursts": 1,
+                "rest_bursts": 0,
+                "driver_cortical_id": "_power"
+            }
+        });
+        let source = snapshot(ConnectomePersistMode::Lite, Some(genome.to_string()));
+        let bytes = save_connectome_to_bytes(&source).expect("serialize test snapshot");
+
+        match validate_and_migrate_brain_artifact(&bytes) {
+            Err(ConnectomeError::UnknownFeature { feature, .. }) => {
+                assert_eq!(feature.kind, FeatureKind::ModulatorType);
+                assert_eq!(feature.value, "neuro.from_a_newer_build");
+            }
+            other => panic!("expected UnknownFeature, got {:?}", other.map(|_| ())),
+        }
+    }
+
+    #[test]
+    fn supported_brain_features_list_every_modulator_type() {
+        let features = supported_brain_features();
+        let types = features.get("modulator_type").expect("modulator_type key");
+        assert!(types.contains(&"neuro.constant_leak".to_string()));
+        assert_eq!(
+            types.len(),
+            feagi_structures::genomic::ModulatorKind::all().len()
+        );
+    }
+
+    #[test]
     fn artifact_with_unparseable_genome_still_fails() {
         let source = snapshot(ConnectomePersistMode::Lite, Some("{ not json".to_string()));
         let bytes = legacy_v2_bytes(&source);
@@ -1074,10 +1350,8 @@ mod tests {
         let root = &migrated_genome["brain_regions"]["root"];
         assert!(root.get("areas").is_none());
         assert_eq!(root["cortical_areas"].as_array().unwrap().len(), 2);
-        feagi_evolutionary::load_genome_with_report(
-            migrated_snapshot.genome_json.as_deref().unwrap(),
-        )
-        .expect("folded genome parses");
+        crate::load_genome_with_report(migrated_snapshot.genome_json.as_deref().unwrap())
+            .expect("folded genome parses");
 
         let again = validate_and_migrate_brain_artifact(&result.artifact_bytes)
             .expect("migrated artifact migrates again");
@@ -1418,7 +1692,7 @@ mod tests {
         );
         assert_eq!(
             versions.genome_schema,
-            feagi_evolutionary::genome::CURRENT_SCHEMA_VERSION.as_u32()
+            crate::genome::CURRENT_SCHEMA_VERSION.as_u32()
         );
     }
 
@@ -1519,7 +1793,7 @@ mod tests {
     fn learning_freeze_survives_validation_with_identifier_remap() {
         let mut source = snapshot(
             ConnectomePersistMode::Full,
-            Some(feagi_evolutionary::BAREBONES_GENOME_JSON.to_string()),
+            Some(crate::BAREBONES_GENOME_JSON.to_string()),
         );
         source.memory_area_ids = vec!["_power".to_string()];
         source.learning_frozen_memory_areas = vec!["_power".to_string()];
@@ -1545,18 +1819,16 @@ mod tests {
     const OLDER_CONTAINER_FIXTURE: &str = "tests/fixtures/neutral_pre_freeze_v3.connectome";
 
     /// Neutral older-layout file: two areas, a plastic mapping and a memory area, no freeze
-    /// state. Regenerate with `cargo test -p feagi-services -- --ignored regenerate_older`.
+    /// state. Regenerate with `cargo test -p feagi-evolutionary --features connectome-compression --lib -- --ignored regenerate_older`.
     #[test]
     #[ignore = "writes the committed fixture"]
     fn regenerate_older_container_fixture() {
         let mut source = snapshot(
             ConnectomePersistMode::Full,
-            Some(feagi_evolutionary::BAREBONES_GENOME_JSON.to_string()),
+            Some(crate::BAREBONES_GENOME_JSON.to_string()),
         );
-        let (genome, _) = feagi_evolutionary::migrate_genome_json_to_current(
-            feagi_evolutionary::BAREBONES_GENOME_JSON,
-        )
-        .expect("migrate genome");
+        let (genome, _) = crate::migrate_genome_json_to_current(crate::BAREBONES_GENOME_JSON)
+            .expect("migrate genome");
         let ids: Vec<String> = genome["blueprint"]
             .as_object()
             .expect("blueprint")
@@ -1599,5 +1871,326 @@ mod tests {
         let reloaded = load_connectome_from_bytes(&result.artifact_bytes).expect("reload");
         assert!(reloaded.learning_frozen_memory_areas.is_empty());
         assert_eq!(reloaded.plastic_mappings.len(), 1);
+    }
+
+    // ---- strip_io_reservations_from_brain_artifact ----
+
+    use crate::genome::runtime_saver::tests::sharing_fixture;
+    use feagi_npu_neural::types::connectome::{
+        SerializableLongTermMemoryNeuron, SerializableMemoryReplayFrame,
+    };
+
+    const LTM_B: u32 = 50_000_000;
+    const LTM_A: u32 = 50_000_001;
+
+    fn ltm_neuron(id: u32, idx: u32, cortical_id: &str) -> SerializableLongTermMemoryNeuron {
+        SerializableLongTermMemoryNeuron {
+            neuron_id: id,
+            cortical_area_idx: idx,
+            cortical_id: Some(cortical_id.to_string()),
+            pattern_hash: Some(id as u64),
+            is_longterm_memory: true,
+            is_active: true,
+            lifespan_current: 10,
+            lifespan_initial: 10,
+            lifespan_growth_rate: 0.0,
+            creation_burst: 1,
+            last_activation_burst: 1,
+            activation_count: 1,
+            spatial_signature: None,
+            class_channels: Vec::new(),
+            class_channel_weights: Vec::new(),
+            change_record: None,
+            episode_members: Vec::new(),
+        }
+    }
+
+    /// Areas: ids[0] plated (idx 1), ids[1] (idx 2), ids[2] (idx 3). Neurons 0:A 1:B 2:C 3:B.
+    fn strip_fixture_full() -> (Vec<u8>, [String; 3]) {
+        let (flat, ids) = sharing_fixture();
+        let mut snap = snapshot(ConnectomePersistMode::Full, Some(flat.to_string()));
+        let n = 4usize;
+        let mut neurons = SerializableNeuronArray::new(n);
+        neurons.count = n;
+        neurons.cortical_areas = vec![1, 2, 3, 2];
+        neurons.valid_mask = vec![true; n];
+        neurons.threshold_limits = vec![0.0; n];
+        neurons.consecutive_fire_counts = vec![0; n];
+        neurons.consecutive_fire_limits = vec![0; n];
+        neurons.snooze_periods = vec![0; n];
+        neurons.mp_charge_accumulation = vec![false; n];
+        snap.neurons = neurons;
+        // (source, target, weight, group)
+        let edges: [(u32, u32, f32, u16); 6] = [
+            (0, 1, 0.9, 0),
+            (1, 2, 0.5, 7),
+            (2, 0, 0.8, 0),
+            (1, 3, 0.25, 9),
+            (3, LTM_B, 0.75, 0),
+            (LTM_A, 0, 0.6, 0),
+        ];
+        let s = edges.len();
+        let mut syn = SerializableSynapseArray::new(s);
+        syn.count = s;
+        for (i, (src, dst, w, g)) in edges.iter().enumerate() {
+            syn.source_neurons[i] = *src;
+            syn.target_neurons[i] = *dst;
+            syn.weights[i] = *w;
+            syn.valid_mask[i] = true;
+            syn.source_index.entry(*src).or_default().push(i);
+            syn.modulation_groups.push(*g);
+        }
+        snap.synapses = syn;
+        snap.cortical_area_names = AHashMap::from_iter([
+            (1, ids[0].clone()),
+            (2, ids[1].clone()),
+            (3, ids[2].clone()),
+        ]);
+        snap.long_term_memory_neurons =
+            vec![ltm_neuron(LTM_B, 2, &ids[1]), ltm_neuron(LTM_A, 1, &ids[0])];
+        snap.long_term_memory_replay_frames = vec![(
+            LTM_A,
+            vec![SerializableMemoryReplayFrame {
+                offset: 0,
+                upstream_area_idx: 2,
+                upstream_cortical_id: Some(ids[1].clone()),
+                coords: vec![(0, 0, 0)],
+                membrane_potentials: None,
+            }],
+        )];
+        snap.plastic_mappings = vec![
+            (ids[0].clone(), ids[1].clone()),
+            (ids[1].clone(), ids[2].clone()),
+        ];
+        snap.learning_frozen_mappings = vec![
+            (ids[2].clone(), ids[0].clone()),
+            (ids[1].clone(), ids[2].clone()),
+        ];
+        (save_connectome_to_bytes(&snap).expect("save"), ids)
+    }
+
+    fn lite_ref(id: &str) -> SerializableNeuronReference {
+        SerializableNeuronReference::Regular {
+            cortical_id: id.to_string(),
+            x: 0,
+            y: 0,
+            z: 0,
+            neuron_index: 0,
+        }
+    }
+
+    fn strip_fixture_lite() -> (Vec<u8>, [String; 3]) {
+        use feagi_npu_neural::types::connectome::SerializableSemanticSynapse;
+        let (flat, ids) = sharing_fixture();
+        let mut snap = snapshot(ConnectomePersistMode::Lite, Some(flat.to_string()));
+        let mk = |s: &str, t: &str, w: f32| SerializableSemanticSynapse {
+            source: lite_ref(s),
+            target: lite_ref(t),
+            weight: w,
+            postsynaptic_potential: 1.0,
+            synapse_type: 0,
+            delay_bursts: 1,
+            edge_flags: 0,
+            eligibility_trace: 0.0,
+        };
+        snap.lite_synapses = vec![
+            mk(&ids[0], &ids[1], 0.9),
+            mk(&ids[1], &ids[2], 0.5),
+            mk(&ids[2], &ids[0], 0.8),
+            mk(&ids[1], &ids[1], 0.25),
+        ];
+        snap.plastic_mappings = vec![(ids[2].clone(), ids[0].clone())];
+        (save_connectome_to_bytes(&snap).expect("save"), ids)
+    }
+
+    fn assert_genome_stripped(genome_json: &str) {
+        for needle in [
+            "io_plates",
+            "ioplid-t",
+            "io_plate_id",
+            "plate-one",
+            "0190aaaa-bbbb-7ccc-8ddd-eeeeffff0001",
+            "scope-secret-xyz",
+            "reservation_scope",
+        ] {
+            assert!(!genome_json.contains(needle), "genome still has {needle}");
+        }
+    }
+
+    #[test]
+    fn strip_full_removes_only_plated_synapses_and_keeps_the_rest_equal() {
+        let (bytes, ids) = strip_fixture_full();
+        let input_copy = bytes.clone();
+        let before = load_connectome_from_bytes(&bytes).unwrap();
+        let (out, report) = strip_io_reservations_from_brain_artifact(&bytes).unwrap();
+        assert_eq!(bytes, input_copy, "input bytes changed");
+
+        assert_eq!(report.plated_areas, vec![ids[0].clone()]);
+        assert_eq!(report.io_plates_removed, 1);
+        assert_eq!(report.synapses_removed, 3);
+        assert_eq!(report.plastic_mappings_removed, 1);
+        assert_eq!(report.learning_frozen_mappings_removed, 1);
+        let pairs: BTreeMap<(String, String), u64> = report
+            .removed_by_area_pair
+            .iter()
+            .map(|(s, t, c)| ((s.clone(), t.clone()), *c))
+            .collect();
+        assert_eq!(pairs[&(ids[0].clone(), ids[1].clone())], 1);
+        assert_eq!(pairs[&(ids[2].clone(), ids[0].clone())], 1);
+        assert_eq!(pairs[&(ids[0].clone(), ids[0].clone())], 1, "LTM_A -> n0");
+
+        let after = load_connectome_from_bytes(&out).unwrap();
+        // every other area pair: count, weight bits and modulation group equal
+        let key = |snap: &ConnectomeSnapshot| {
+            let ltm = |id: u32| {
+                snap.long_term_memory_neurons
+                    .iter()
+                    .find(|n| n.neuron_id == id)
+                    .and_then(|n| n.cortical_id.clone())
+                    .unwrap()
+            };
+            let area = |id: u32| {
+                if id >= LTM_B {
+                    ltm(id)
+                } else {
+                    snap.cortical_area_names[&snap.neurons.cortical_areas[id as usize]].clone()
+                }
+            };
+            let mut rows: Vec<(String, String, u32, u16)> = (0..snap.synapses.count)
+                .map(|i| {
+                    (
+                        area(snap.synapses.source_neurons[i]),
+                        area(snap.synapses.target_neurons[i]),
+                        snap.synapses.weights[i].to_bits(),
+                        snap.synapses.modulation_groups.get(i).copied().unwrap_or(0),
+                    )
+                })
+                .collect();
+            rows.sort();
+            rows
+        };
+        let plated = &ids[0];
+        let expected: Vec<_> = key(&before)
+            .into_iter()
+            .filter(|row| &row.0 != plated && &row.1 != plated)
+            .collect();
+        let got = key(&after);
+        assert_eq!(got, expected);
+        assert_eq!(got.len(), 3);
+        assert!(got.iter().any(|row| row.3 == 7) && got.iter().any(|row| row.3 == 9));
+        assert_eq!(after.synapses.count, 3);
+        // memory neurons and replay frames are kept
+        assert_eq!(
+            after.long_term_memory_neurons,
+            before.long_term_memory_neurons
+        );
+        assert_eq!(
+            after.long_term_memory_replay_frames,
+            before.long_term_memory_replay_frames
+        );
+        assert_eq!(
+            after.plastic_mappings,
+            vec![(ids[1].clone(), ids[2].clone())]
+        );
+        assert_eq!(
+            after.learning_frozen_mappings,
+            vec![(ids[1].clone(), ids[2].clone())]
+        );
+        assert_genome_stripped(after.genome_json.as_deref().unwrap());
+        validate_and_migrate_brain_artifact(&out).expect("output validates");
+    }
+
+    const PLATED_FIXTURE: &str = "tests/fixtures/neutral_plated.connectome";
+
+    /// Neutral plated file: one plate, one plated IO area, two free areas, plated and free
+    /// synapses, modulation groups 7 and 9. Regenerate with `cargo test -p feagi-evolutionary --features connectome-compression --lib -- --ignored regenerate_plated`.
+    #[test]
+    #[ignore = "writes the committed fixture"]
+    fn regenerate_plated_fixture() {
+        let (bytes, _) = strip_fixture_full();
+        std::fs::write(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(PLATED_FIXTURE),
+            bytes,
+        )
+        .expect("write fixture");
+    }
+
+    #[test]
+    fn committed_plated_fixture_strips_as_expected() {
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(PLATED_FIXTURE),
+        )
+        .expect("read committed fixture");
+        let before = load_connectome_from_bytes(&bytes).unwrap();
+        assert_eq!(before.synapses.count, 6);
+        let (out, report) = strip_io_reservations_from_brain_artifact(&bytes).unwrap();
+        assert_eq!(report.plated_areas.len(), 1);
+        assert_eq!(report.io_plates_removed, 1);
+        assert_eq!(report.synapses_removed, 3);
+        let after = load_connectome_from_bytes(&out).unwrap();
+        assert_eq!(after.synapses.count, 3);
+        assert_genome_stripped(after.genome_json.as_deref().unwrap());
+    }
+
+    #[test]
+    fn strip_full_second_pass_is_byte_identical() {
+        let (bytes, _) = strip_fixture_full();
+        let (once, _) = strip_io_reservations_from_brain_artifact(&bytes).unwrap();
+        let (twice, report) = strip_io_reservations_from_brain_artifact(&once).unwrap();
+        assert_eq!(once, twice);
+        assert_eq!(report.synapses_removed, 0);
+        assert!(report.plated_areas.is_empty());
+    }
+
+    #[test]
+    fn strip_lite_filters_semantic_synapses() {
+        let (bytes, ids) = strip_fixture_lite();
+        let (out, report) = strip_io_reservations_from_brain_artifact(&bytes).unwrap();
+        assert_eq!(report.synapses_removed, 2);
+        assert_eq!(report.plastic_mappings_removed, 1);
+        let after = load_connectome_from_bytes(&out).unwrap();
+        assert_eq!(after.lite_synapses.len(), 2);
+        assert!(after.lite_synapses.iter().all(|s| {
+            neuron_reference_cortical_id(&s.source) != ids[0]
+                && neuron_reference_cortical_id(&s.target) != ids[0]
+        }));
+        assert_eq!(after.lite_synapses[0].weight, 0.5);
+        assert_eq!(after.lite_synapses[1].weight, 0.25);
+        assert_genome_stripped(after.genome_json.as_deref().unwrap());
+        validate_and_migrate_brain_artifact(&out).expect("output validates");
+        let (twice, _) = strip_io_reservations_from_brain_artifact(&out).unwrap();
+        assert_eq!(out, twice);
+    }
+
+    #[test]
+    fn strip_returns_legacy_lite_artifact_without_plates_unchanged() {
+        // Lite without the semantic-edge tag is the legacy raw-id format: validation rejects it.
+        let (flat, _) = sharing_fixture();
+        let mut legacy = snapshot(ConnectomePersistMode::Lite, Some(flat.to_string()));
+        legacy.metadata.tags.clear();
+        let bytes = save_connectome_to_bytes(&legacy).expect("save");
+        assert!(validate_and_migrate_brain_artifact(&bytes).is_err());
+        // With plates in the embedded genome the error stays (no safe synapse mapping).
+        assert!(strip_io_reservations_from_brain_artifact(&bytes).is_err());
+        // Without plates it passes through unchanged.
+        let plain = serde_json::json!({"blueprint": {}, "version": "3.0"}).to_string();
+        let mut legacy = snapshot(ConnectomePersistMode::Lite, Some(plain));
+        legacy.metadata.tags.clear();
+        let bytes = save_connectome_to_bytes(&legacy).expect("save");
+        assert!(validate_and_migrate_brain_artifact(&bytes).is_err());
+        let (out, report) = strip_io_reservations_from_brain_artifact(&bytes).unwrap();
+        assert_eq!(out, bytes);
+        assert_eq!(report, BrainArtifactStripReport::default());
+    }
+
+    #[test]
+    fn strip_returns_artifact_without_genome_unchanged() {
+        let snap = snapshot(ConnectomePersistMode::Full, None);
+        let bytes = save_connectome_to_bytes(&snap).unwrap();
+        let (out, report) = strip_io_reservations_from_brain_artifact(&bytes).unwrap();
+        assert_eq!(out, bytes);
+        assert_eq!(report, BrainArtifactStripReport::default());
+        assert!(report.plated_areas.is_empty());
+        assert!(strip_io_reservations_from_brain_artifact(b"junk").is_err());
     }
 }

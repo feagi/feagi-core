@@ -207,8 +207,10 @@ fn parse_modulator_instance(id: &str, body: &Value) -> EvoResult<ModulatorInstan
         .get("type")
         .and_then(|v| v.as_str())
         .ok_or_else(|| EvoError::InvalidGenome(format!("modulator '{id}' is missing type")))?;
-    let kind = ModulatorKind::parse(type_name)
-        .map_err(|err| EvoError::InvalidGenome(format!("modulator '{id}': {err}")))?;
+    let kind = ModulatorKind::parse(type_name).map_err(|feature| EvoError::UnknownFeature {
+        context: format!("modulator '{id}'"),
+        feature,
+    })?;
     let magnitude_percent = object
         .get("magnitude_percent")
         .and_then(|v| v.as_f64())
@@ -362,7 +364,11 @@ impl ModulatorWrite {
     }
 
     pub fn into_instance(self, driver_cortical_id: CorticalID) -> EvoResult<ModulatorInstance> {
-        let kind = ModulatorKind::parse(&self.kind).map_err(EvoError::InvalidGenome)?;
+        let kind =
+            ModulatorKind::parse(&self.kind).map_err(|feature| EvoError::UnknownFeature {
+                context: "modulator".to_string(),
+                feature,
+            })?;
         let instance = ModulatorInstance {
             kind,
             magnitude_percent: self.magnitude_percent,

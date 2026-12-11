@@ -38,6 +38,7 @@ agent-js-bridge-wasm = ["feagi-io/js-bridge-wasm"]
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
+uuid = { workspace = true }
 
 # FEAGI internal crates (core)
 feagi-io = { version = "0.0.69", path = "../feagi-io", default-features = false }

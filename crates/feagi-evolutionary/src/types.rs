@@ -19,6 +19,16 @@ pub enum EvoError {
     #[error("Invalid genome: {0}")]
     InvalidGenome(String),
 
+    /// The genome names a feature (for example a modulator type) this build does not read.
+    /// Distinct from `InvalidGenome`: a newer build may read it, so upgrading is the remedy.
+    #[error("Invalid genome: {context}: {feature}")]
+    UnknownFeature {
+        /// Where in the genome it was found (for example `modulator 'm1'`).
+        context: String,
+        /// The unknown feature.
+        feature: feagi_structures::genomic::UnknownFeature,
+    },
+
     #[error("Genome validation failed: {0}")]
     ValidationFailed(String),
 

@@ -586,3 +586,254 @@ async fn membership_move_and_port_designation_replay_to_same_state() {
     );
     assert!(on_a.properties.contains_key("outputs"));
 }
+
+fn modulator_write(kind: &str, magnitude_percent: f32) -> feagi_evolutionary::ModulatorWrite {
+    feagi_evolutionary::ModulatorWrite {
+        kind: kind.to_string(),
+        magnitude_percent,
+        effect_duration_bursts: 2,
+        rest_bursts: 1,
+        graded: false,
+        full_scale_potential: None,
+        driver_cortical_id: None,
+        recency_window_bursts: None,
+    }
+}
+
+#[tokio::test]
+async fn modulator_timestep_and_port_encoding_are_recorded_once_each_and_replay() {
+    let a = Instance::with_shared_areas("ledger-mod-a").await;
+    let b = Instance::with_shared_areas("ledger-mod-b").await;
+    let (src, dst) = two_area_ids();
+    let region_id = "6a1f0e8e-0000-4000-8000-000000000004".to_string();
+    let other_region = "6a1f0e8e-0000-4000-8000-000000000005".to_string();
+    let kind = a.genome.list_modulator_types().await.expect("types")[0].clone();
+
+    // Wire a region edge so a port exists, as in the membership test.
+    with_change_context(member("member-a"), async {
+        for (rid, name) in [(&region_id, "r1"), (&other_region, "r2")] {
+            a.connectome
+                .create_brain_region(CreateBrainRegionParams {
+                    region_id: rid.clone(),
+                    name: name.to_string(),
+                    region_type: "Undefined".to_string(),
+                    parent_id: None,
+                    properties: None,
+                })
+                .await
+                .expect("create region");
+        }
+        a.connectome
+            .change_region_membership(vec![src.clone()], vec![], &region_id)
+            .await
+            .expect("move src");
+        a.connectome
+            .change_region_membership(vec![dst.clone()], vec![], &other_region)
+            .await
+            .expect("move dst");
+        a.connectome
+            .designate_ports_for_mapping(&src, &dst)
+            .await
+            .expect("designate");
+        a.connectome
+            .update_cortical_mapping(
+                src.clone(),
+                dst.clone(),
+                vec![json!({
+                    "morphology_id": "projector",
+                    "morphology_scalar": [1, 1, 1],
+                    "postSynapticCurrent_multiplier": 1.0,
+                    "plasticity_flag": false
+                })],
+            )
+            .await
+            .expect("map");
+        a.connectome
+            .update_brain_region(
+                &region_id,
+                HashMap::from([("designated_outputs".to_string(), json!([src.clone()]))]),
+            )
+            .await
+            .expect("designate output");
+    })
+    .await;
+
+    let step = |ledger: &ChangeLedger| ledger.latest_sequence();
+    let mut expected = step(&a.ledger);
+    with_change_context(member("member-a"), async {
+        a.genome
+            .create_modulator("mod-one".to_string(), modulator_write(&kind, 10.0))
+            .await
+            .expect("create one");
+        expected += 1;
+        assert_eq!(step(&a.ledger), expected, "create is one entry");
+        a.genome
+            .create_modulator("mod-two".to_string(), modulator_write(&kind, 20.0))
+            .await
+            .expect("create two");
+        expected += 1;
+        assert_eq!(step(&a.ledger), expected);
+        a.genome
+            .update_modulator("mod-one", modulator_write(&kind, 30.0))
+            .await
+            .expect("update");
+        expected += 1;
+        assert_eq!(step(&a.ledger), expected, "update is one entry");
+        a.genome
+            .rename_modulator("mod-one", "mod-renamed".to_string())
+            .await
+            .expect("rename");
+        expected += 1;
+        assert_eq!(step(&a.ledger), expected, "rename is one entry");
+        a.genome
+            .delete_modulator("mod-two", false)
+            .await
+            .expect("delete");
+        expected += 1;
+        assert_eq!(step(&a.ledger), expected, "delete is one entry");
+        a.genome
+            .set_simulation_timestep(0.02)
+            .await
+            .expect("timestep");
+        expected += 1;
+        assert_eq!(step(&a.ledger), expected, "timestep is one entry");
+
+        let entries = serde_json::Map::from_iter([(
+            src.clone(),
+            json!({"kind": "Boolean", "signed": false, "frame": null,
+                   "positioning": null, "source": "author"}),
+        )]);
+        a.connectome
+            .import_region_port_encoding(&region_id, entries)
+            .await
+            .expect("import port encoding");
+        expected += 1;
+        assert_eq!(
+            step(&a.ledger),
+            expected,
+            "port encoding import is one entry"
+        );
+    })
+    .await;
+
+    // The create recorded its driver area as a target of the same single entry.
+    let changes = a.local_changes();
+    let create = changes
+        .iter()
+        .find(|c| matches!(&c.operation, GenomeChangeOperation::CreateModulator { modulator_id, .. } if modulator_id == "mod-one"))
+        .expect("create entry");
+    assert_eq!(create.targets.len(), 2);
+
+    for change in &changes {
+        assert!(matches!(
+            b.replay_from(change).await,
+            ApplyGenomeChangeOutcome::Applied { .. }
+        ));
+    }
+    assert_eq!(
+        a.genome.list_modulators().await.expect("A"),
+        b.genome.list_modulators().await.expect("B"),
+    );
+    assert!(a
+        .genome
+        .list_modulators()
+        .await
+        .expect("A")
+        .get("mod-renamed")
+        .is_some());
+    let timestep = |i: &Instance| {
+        let genome = i.genome.clone();
+        async move {
+            genome
+                .get_genome_info()
+                .await
+                .expect("info")
+                .simulation_timestep
+        }
+    };
+    assert_eq!(timestep(&a).await, 0.02);
+    assert_eq!(timestep(&a).await, timestep(&b).await);
+    let on_a = a.connectome.get_brain_region(&region_id).await.expect("A");
+    let on_b = b.connectome.get_brain_region(&region_id).await.expect("B");
+    assert_eq!(
+        on_a.properties.get("port_encoding"),
+        on_b.properties.get("port_encoding")
+    );
+    assert!(on_a.properties.contains_key("port_encoding"));
+}
+
+#[tokio::test]
+async fn plasticity_and_learning_updates_add_nothing_to_the_ledger() {
+    let a = Instance::with_shared_areas("ledger-plastic-a").await;
+    let (src, dst) = two_area_ids();
+    let before = a.ledger.latest_sequence();
+    let _ = a
+        .connectome
+        .set_mapping_plasticity_frozen(&src, &dst, true)
+        .await;
+    let _ = a.connectome.reset_mapping_weights(&src, &dst).await;
+    let _ = a.connectome.reset_area_incoming_weights(&dst).await;
+    assert_eq!(a.ledger.latest_sequence(), before, "plasticity adds 0");
+}
+
+#[tokio::test]
+async fn replayed_modulator_create_keeps_recorded_driver_id_or_fails_clearly() {
+    let a = Instance::with_shared_areas("ledger-drv-a").await;
+    let b = Instance::with_shared_areas("ledger-drv-b").await;
+    async fn root_ready(i: &Instance) {
+        i.connectome
+            .create_brain_region(CreateBrainRegionParams {
+                region_id: "6a1f0e8e-0000-4000-8000-000000000009".to_string(),
+                name: "ready".to_string(),
+                region_type: "Undefined".to_string(),
+                parent_id: None,
+                properties: None,
+            })
+            .await
+            .expect("region");
+    }
+    root_ready(&a).await;
+    root_ready(&b).await;
+    let kind = a.genome.list_modulator_types().await.expect("types")[0].clone();
+
+    // B already holds a modulator, so its next free driver serial differs from A's.
+    b.genome
+        .create_modulator("extra".to_string(), modulator_write(&kind, 5.0))
+        .await
+        .expect("extra on B");
+    let extra_driver = b.genome.get_modulator("extra").await.expect("extra")["driver_cortical_id"]
+        .as_str()
+        .expect("driver")
+        .to_string();
+
+    a.genome
+        .create_modulator("mod-x".to_string(), modulator_write(&kind, 10.0))
+        .await
+        .expect("create on A");
+    let recorded = a.genome.get_modulator("mod-x").await.expect("A")["driver_cortical_id"]
+        .as_str()
+        .expect("driver")
+        .to_string();
+    // Same serial as B's extra: replay must not silently give a different id.
+    assert_eq!(recorded, extra_driver);
+    let create = a.local_changes().pop().expect("create entry");
+    let request: ApplyGenomeChangeRequest =
+        serde_json::from_value(serde_json::to_value(&create).expect("ser")).expect("de");
+    let err = apply_change(request, &b.ledger, b.genome.as_ref(), b.connectome.as_ref())
+        .await
+        .expect_err("driver id taken on B");
+    assert!(matches!(err, ServiceError::Conflict(_)), "{err:?}");
+    assert!(err.to_string().contains(&recorded), "{err}");
+
+    // With a free id (B has no clash) the driver id equals A's recorded id.
+    let c = Instance::with_shared_areas("ledger-drv-c").await;
+    root_ready(&c).await;
+    assert!(matches!(
+        c.replay_from(&create).await,
+        ApplyGenomeChangeOutcome::Applied { .. }
+    ));
+    assert_eq!(
+        c.genome.get_modulator("mod-x").await.expect("C")["driver_cortical_id"],
+        json!(recorded)
+    );
+}

@@ -7,6 +7,7 @@
 //! The signal formulas here are the single definition used by the genome
 //! validator and the burst engine.
 
+use super::feature::{FeatureKind, UnknownFeature};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -68,7 +69,7 @@ impl ModulatorKind {
     }
 
     /// Parse a genome or API type string.
-    pub fn parse(value: &str) -> Result<Self, String> {
+    pub fn parse(value: &str) -> Result<Self, UnknownFeature> {
         match value {
             "neuro.firing_threshold" => Ok(Self::FiringThreshold),
             "neuro.leak" => Ok(Self::Leak),
@@ -82,7 +83,7 @@ impl ModulatorKind {
             "memory.freeze" => Ok(Self::MemoryFreeze),
             "memory.capture" => Ok(Self::MemoryCapture),
             "memory.forget" => Ok(Self::MemoryForget),
-            other => Err(format!("unknown modulator type '{other}'")),
+            other => Err(UnknownFeature::new(FeatureKind::ModulatorType, other)),
         }
     }
 

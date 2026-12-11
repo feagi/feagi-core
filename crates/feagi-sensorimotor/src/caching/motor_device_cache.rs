@@ -795,6 +795,9 @@ pub struct MotorDeviceCache {
     previous_burst: Instant,
     #[allow(dead_code)]
     is_active: bool,
+    /// Local unit index -> unit index FEAGI assigned. Applied when decoders are baked; kept
+    /// across [`Self::reset`] because it belongs to the session, not to the devices.
+    unit_index_overrides: HashMap<(MotorCorticalUnit, CorticalUnitIndex), CorticalUnitIndex>,
 }
 
 impl std::fmt::Debug for MotorDeviceCache {
@@ -819,7 +822,39 @@ impl MotorDeviceCache {
             byte_data: FeagiByteContainer::new_empty(),
             previous_burst: Instant::now(),
             is_active: false,
+            unit_index_overrides: HashMap::new(),
         }
+    }
+
+    /// Replaces the assigned unit indexes and bakes every registered decoder again with them
+    /// (`local index -> assigned index`; units without an entry use their local index). Devices
+    /// registered or imported later are baked with the overrides too. Call before data flows.
+    pub fn set_unit_index_overrides(
+        &mut self,
+        overrides: HashMap<(MotorCorticalUnit, CorticalUnitIndex), CorticalUnitIndex>,
+    ) -> Result<(), FeagiDataError> {
+        self.unit_index_overrides = overrides;
+        for ((motor_unit, local_index), cache) in self.motor_cortical_unit_caches.iter_mut() {
+            let baked = self
+                .unit_index_overrides
+                .get(&(*motor_unit, *local_index))
+                .copied()
+                .unwrap_or(*local_index);
+            cache.rebake_decoder_for_unit_index(motor_unit, baked)?;
+        }
+        Ok(())
+    }
+
+    /// The unit index the decoder of `(motor_unit, local_index)` is baked with.
+    pub fn baked_unit_index(
+        &self,
+        motor_unit: MotorCorticalUnit,
+        local_index: CorticalUnitIndex,
+    ) -> CorticalUnitIndex {
+        self.unit_index_overrides
+            .get(&(motor_unit, local_index))
+            .copied()
+            .unwrap_or(local_index)
     }
 
     /// Ingest already-decoded motor neuron data and run callbacks.
@@ -1005,8 +1040,14 @@ impl MotorDeviceCache {
                     unit_definition,
                     encoder_definition,
                 )?;
+                let mut new_unit = new_unit;
+                let local_index = unit_definition.cortical_unit_index;
+                let baked = self.baked_unit_index(*motor_unit, local_index);
+                if baked != local_index {
+                    new_unit.rebake_decoder_for_unit_index(motor_unit, baked)?;
+                }
                 self.motor_cortical_unit_caches
-                    .insert((*motor_unit, unit_definition.cortical_unit_index), new_unit);
+                    .insert((*motor_unit, local_index), new_unit);
             }
         }
         Ok(())
@@ -1169,15 +1210,18 @@ impl MotorDeviceCache {
             )));
         }
 
-        self.motor_cortical_unit_caches.insert(
-            (motor_type, unit_index),
-            MotorCorticalUnitCache::new(
-                neuron_decoder,
-                io_configuration_flags,
-                number_channels,
-                initial_cached_value,
-            )?,
-        );
+        let mut new_unit = MotorCorticalUnitCache::new(
+            neuron_decoder,
+            io_configuration_flags,
+            number_channels,
+            initial_cached_value,
+        )?;
+        let baked = self.baked_unit_index(motor_type, unit_index);
+        if baked != unit_index {
+            new_unit.rebake_decoder_for_unit_index(&motor_type, baked)?;
+        }
+        self.motor_cortical_unit_caches
+            .insert((motor_type, unit_index), new_unit);
 
         Ok(())
     }

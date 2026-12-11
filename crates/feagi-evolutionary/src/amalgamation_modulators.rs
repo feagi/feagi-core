@@ -430,6 +430,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: MorphologyRegistry::new(),
             modulators: ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),

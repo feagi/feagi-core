@@ -22,6 +22,21 @@ use std::collections::HashSet;
 #[cfg(feature = "std")]
 use std::prelude::rust_2021::*; // Import Vec, String, etc. from std prelude
 
+/// Serialize a map with its keys in ascending order.
+///
+/// The bytes are the same map layout bincode already wrote (length, then entries), so existing
+/// readers decode them unchanged. Hash-map iteration order is per-instance random; sorting keeps
+/// two exports of the same snapshot byte-identical.
+#[cfg(feature = "std")]
+fn serialize_map_sorted<K, V, S>(map: &AHashMap<K, V>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    K: Serialize + Ord,
+    V: Serialize,
+    S: serde::Serializer,
+{
+    serializer.collect_map(std::collections::BTreeMap::from_iter(map.iter()))
+}
+
 /// Memory-neuron global IDs occupy this range (same partition as plasticity).
 #[cfg(feature = "std")]
 pub const MEMORY_NEURON_ID_START: u32 = 50_000_000;
@@ -304,6 +319,7 @@ pub struct SerializableSynapseArray {
 
     /// Source neuron index (for fast lookup)
     /// Maps source_neuron_id -> Vec<synapse_index>
+    #[serde(serialize_with = "serialize_map_sorted")]
     pub source_index: AHashMap<u32, Vec<usize>>,
 
     /// Packed synapse edge flags. Omitted in older snapshots.
@@ -380,6 +396,7 @@ pub struct ConnectomeMetadata {
     pub source: String,
 
     /// Custom tags for organization
+    #[serde(serialize_with = "serialize_map_sorted")]
     pub tags: AHashMap<String, String>,
 }
 
@@ -435,6 +452,7 @@ pub struct ConnectomeSnapshotV1 {
     pub synapses: SerializableSynapseArray,
 
     /// Cortical area ID to name mapping (for visualization)
+    #[serde(serialize_with = "serialize_map_sorted")]
     pub cortical_area_names: AHashMap<u32, String>,
 
     /// Burst count (runtime state)

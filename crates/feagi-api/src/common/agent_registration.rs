@@ -19,9 +19,13 @@ use feagi_structures::genomic::cortical_area::io_cortical_area_configuration_fla
     FrameChangeHandling, PercentageNeuronPositioning,
 };
 use feagi_structures::genomic::cortical_area::CorticalID;
+use feagi_structures::genomic::io_plates::{
+    allocate_unit_indexes, io_index_key, parse_io_index_key, DeclaredIoSubArea, DeclaredIoUnit,
+    ExistingIoArea, IndexAllocationError, MAX_IO_UNIT_INDEX,
+};
 use feagi_structures::genomic::{MotorCorticalUnit, SensoryCorticalUnit, UnitTopology};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use tracing::{info, warn};
 
 const SEGMENTED_VISION_GROUP_X_GAP_VOXELS: i32 = 10;
@@ -1051,6 +1055,37 @@ fn registration_dimension_changes(
     changes
 }
 
+/// Where a UUID agent's new areas go: relative to its plate, not to the wire index.
+#[derive(Debug, Clone, Default)]
+struct PlatePlacement {
+    /// Plate anchor (root-region space), added to every new area's position.
+    anchor: [i32; 3],
+    /// `(is_input, unit key, assigned unit index)` -> the unit's ordinal on the plate. The
+    /// per-unit stride rule uses it where the wire index was used before.
+    ordinals: HashMap<(bool, String, u16), u16>,
+}
+
+impl PlatePlacement {
+    fn stack_index(&self, is_input: bool, unit_key: &str, assigned: u16) -> u16 {
+        self.ordinals
+            .get(&(is_input, unit_key.to_string(), assigned))
+            .copied()
+            .unwrap_or(assigned)
+    }
+}
+
+/// What a UUID agent's placement needs once its plate exists: the plate anchor if it already
+/// existed, the plate's persisted index map, and the declared units.
+type PlacementInputs = (Option<[i32; 3]>, BTreeMap<String, u16>, Vec<DeclaredIoUnit>);
+
+fn offset_position(position: (i32, i32, i32), anchor: [i32; 3]) -> (i32, i32, i32) {
+    (
+        position.0.saturating_add(anchor[0]),
+        position.1.saturating_add(anchor[1]),
+        position.2.saturating_add(anchor[2]),
+    )
+}
+
 /// What a pass over device registrations does with each declared area.
 enum RegistrationPass<'a> {
     /// Create missing areas and reconcile existing ones (agent registration).
@@ -1122,6 +1157,7 @@ pub async fn diff_device_registrations(
         state,
         device_registrations,
         RegistrationPass::Collect(&mut areas),
+        None,
     )
     .await;
     areas
@@ -1168,10 +1204,657 @@ pub fn registration_conflict_error(conflicts: &[RegistrationAreaDiff]) -> ApiErr
     .with_conflicts(serde_json::to_value(conflicts).unwrap_or(serde_json::Value::Null))
 }
 
+/// Stable error code of the 409 returned when a registration declares an IO area that sits
+/// on another agent's IO plate (or, for a legacy agent, on any plate).
+pub const IO_AREA_ASSIGNED_TO_OTHER_AGENT_CODE: &str = "io_area_assigned_to_other_agent";
+
+/// Stable error code of the 409 returned when a delete, re-index or move touches an area that
+/// sits on an IO plate. The plate must be unlocked first.
+pub const IO_AREA_ASSIGNED_CODE: &str = "io_area_assigned";
+
+/// Stable error code of the 400 returned when a generic area update writes `io_plate_id`.
+pub const IO_PLATE_ID_WRITE_REFUSED_CODE: &str = "io_plate_id_not_writable";
+
+/// One declared area that sits on a plate the registering agent does not own.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct IoPlateClash {
+    /// Base64 cortical id.
+    pub cortical_id: String,
+    /// Live area name.
+    pub name: String,
+    /// UUID of the owner of the plate the area is on.
+    pub owner_agent_uuid: String,
+    /// Label of that plate (the owner's agent name).
+    pub owner_label: String,
+    pub plate_id: String,
+}
+
+/// Why a registration was refused. Nothing was changed when this is returned.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct RegistrationRefusal {
+    pub clashes: Vec<IoPlateClash>,
+    pub dimension_conflicts: Vec<RegistrationAreaDiff>,
+    /// Units that found no free unit index (UUID agents only).
+    pub exhausted: Vec<IoIndexExhausted>,
+}
+
+/// A declared unit for which every unit index is taken or in use.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct IoIndexExhausted {
+    /// `"input"` or `"output"`.
+    pub direction: String,
+    pub unit: String,
+    /// Highest index a unit can have (`CorticalUnitIndex` is a `u16`).
+    pub max_index: u16,
+}
+
+/// Stable error code of the 409 returned when a UUID agent's unit finds no free unit index.
+pub const IO_UNIT_INDEXES_EXHAUSTED_CODE: &str = "io_unit_indexes_exhausted";
+
+/// What an accepted registration left behind.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RegistrationOutcome {
+    /// Plate of the agent (UUID agents only; `None` for legacy agents).
+    pub plate_id: Option<String>,
+    /// Declared areas that exist after the registration (base64 ids).
+    pub area_ids: Vec<String>,
+    /// The whole assignment map of the agent's plate (UUID agents only; empty for legacy
+    /// agents): `io_index_key(direction, unit, local index)` to the unit index FEAGI assigned.
+    /// The agent keeps addressing its device by the local index. Callers store the registration
+    /// rewritten by [`remap_registration_indexes`] (see `assigned_registrations`) so routing
+    /// and ownership see the assigned indexes, and keep the declared one as allocator input.
+    pub index_map: BTreeMap<String, u16>,
+    /// Plain developer messages (a declared index could not be taken).
+    pub notices: Vec<String>,
+}
+
+/// The 409 error for a refused registration. IO plate clashes use
+/// [`IO_AREA_ASSIGNED_TO_OTHER_AGENT_CODE`]; a refusal with only dimension conflicts falls back
+/// to [`registration_conflict_error`].
+pub fn registration_refusal_error(refusal: &RegistrationRefusal) -> ApiError {
+    if !refusal.exhausted.is_empty() {
+        let list: Vec<String> = refusal
+            .exhausted
+            .iter()
+            .map(|e| format!("{} unit '{}'", e.direction, e.unit))
+            .collect();
+        return ApiError::conflict(format!(
+            "Registration refused, nothing was changed: no free unit index (0..={}) left for {}",
+            refusal.exhausted.first().map(|e| e.max_index).unwrap_or(0),
+            list.join(", ")
+        ))
+        .with_error_code(IO_UNIT_INDEXES_EXHAUSTED_CODE)
+        .with_conflicts(
+            serde_json::to_value(&refusal.exhausted).unwrap_or(serde_json::Value::Null),
+        );
+    }
+    if refusal.clashes.is_empty() {
+        return registration_conflict_error(&refusal.dimension_conflicts);
+    }
+    let list: Vec<String> = refusal
+        .clashes
+        .iter()
+        .map(|c| {
+            format!(
+                "{} ({}) is owned by '{}'",
+                c.name, c.cortical_id, c.owner_label
+            )
+        })
+        .collect();
+    ApiError::conflict(format!(
+        "Registration refused, nothing was changed: {} declared IO area(s) belong to another agent: {}",
+        refusal.clashes.len(),
+        list.join("; ")
+    ))
+    .with_error_code(IO_AREA_ASSIGNED_TO_OTHER_AGENT_CODE)
+    .with_conflicts(serde_json::to_value(&refusal.clashes).unwrap_or(serde_json::Value::Null))
+}
+
+/// Registration for a legacy agent (no permanent UUID): works on Unassigned areas, never
+/// stamps ownership, and is refused when it declares an Assigned area (the refusal is logged;
+/// nothing is changed). Prefer [`reconcile_device_registrations_for_agent`].
 pub async fn auto_create_cortical_areas_from_device_registrations(
     state: &ApiState,
     device_registrations: &serde_json::Value,
 ) {
+    if let Err(refusal) = reconcile_checked(state, device_registrations, None, false, None).await {
+        warn!(
+            "[API] Legacy registration refused, nothing changed: {} declared IO area(s) are on an IO plate",
+            refusal.clashes.len()
+        );
+    }
+}
+
+/// Registration entry point that knows who is registering.
+///
+/// Check pass (no mutation): every declared area is classified; a UUID agent is refused when
+/// one sits on another owner's plate, a legacy agent when one sits on any plate, and a declared
+/// area whose live size differs is a dimension conflict. Any clash refuses the whole
+/// registration. Apply pass: create or reuse areas as before, then a UUID agent's declared areas
+/// are put on its plate (`label` names the plate).
+#[cfg(feature = "feagi-agent")]
+pub async fn reconcile_device_registrations_for_agent(
+    state: &ApiState,
+    identity: &feagi_agent::server::AgentIdentityKey,
+    label: &str,
+    device_registrations: &serde_json::Value,
+) -> Result<RegistrationOutcome, RegistrationRefusal> {
+    let owner = identity
+        .uuid()
+        .map(|uuid| (uuid.to_string(), label.to_string()));
+    // The id the agent is connected under: areas it feeds or reads itself never block it.
+    let requester: Option<String> = state.agent_handler.as_ref().and_then(|handler| {
+        handler
+            .lock()
+            .ok()
+            .and_then(|guard| guard.get_identity_session_ids().get(identity).cloned())
+    });
+    reconcile_checked(
+        state,
+        device_registrations,
+        owner,
+        true,
+        requester.as_deref(),
+    )
+    .await
+}
+
+/// Re-apply every connected session's device registrations through its own identity, as done
+/// after a genome load: a UUID agent keeps its IO plate and a legacy agent never stamps one.
+/// A refused session is skipped (its areas stay as the genome has them) and logged.
+#[cfg(feature = "feagi-agent")]
+pub async fn reapply_device_registrations_for_connected_agents(state: &ApiState) {
+    let Some(handler) = &state.agent_handler else {
+        return;
+    };
+    // Local (declared) blobs are the allocator input; the stored ones carry assigned indexes.
+    let sessions: Vec<(
+        feagi_io::AgentID,
+        feagi_agent::server::AgentIdentityKey,
+        String,
+        serde_json::Value,
+    )> = {
+        let mut guard = handler.lock().unwrap();
+        let ids: Vec<(feagi_io::AgentID, String)> = guard
+            .get_all_registered_agents()
+            .iter()
+            .map(|(sid, (descriptor, _))| (*sid, descriptor.agent_name().to_string()))
+            .collect();
+        ids.into_iter()
+            .filter_map(|(sid, label)| {
+                let regs = guard.declared_registrations_for_session(sid)?.clone();
+                let identity = guard.reconcile_identity_for_session(sid)?;
+                Some((sid, identity, label, regs))
+            })
+            .collect()
+    };
+    for (session_id, identity, label, device_regs) in sessions {
+        match reconcile_device_registrations_for_agent(state, &identity, &label, &device_regs).await
+        {
+            Ok(outcome) => {
+                // Same assignments as before (the plate keeps them): the stored blobs are
+                // rewritten again and a confirmed session stays confirmed.
+                let (assigned, assignments) = assigned_registrations(&device_regs, &outcome);
+                handler.lock().unwrap().record_reconcile_success(
+                    session_id,
+                    assigned,
+                    &assignments,
+                );
+            }
+            Err(refusal) => {
+                // Registration never resizes areas and never takes another agent's areas:
+                // leave this agent's areas as the genome has them.
+                warn!(
+                    "[API] Skipping device-registration reconcile after genome load for '{}': {} area(s) on another agent's IO plate, {} area(s) differ from the declared dimensions",
+                    label,
+                    refusal.clashes.len(),
+                    refusal.dimension_conflicts.len()
+                );
+            }
+        }
+    }
+}
+
+/// The `io_index_key` of every `(direction, unit, local index)` a registration declares.
+/// Used to pick, from a plate's whole index map, the entries of the units one configuration
+/// declared.
+pub fn declared_io_index_keys(device_registrations: &Value) -> std::collections::BTreeSet<String> {
+    declared_unit_entries(device_registrations)
+        .into_iter()
+        .map(|(is_input, unit_key, local, _)| {
+            feagi_structures::genomic::io_plates::io_index_key(is_input, &unit_key, local)
+        })
+        .collect()
+}
+
+/// Every `(direction, unit, local index)` a registration declares, with the single-entry
+/// registration that derives its areas.
+fn declared_unit_entries(device_registrations: &Value) -> Vec<(bool, String, u16, Value)> {
+    let mut out = Vec::new();
+    for (field, is_input) in [
+        ("input_units_and_encoder_properties", true),
+        ("output_units_and_decoder_properties", false),
+    ] {
+        let Some(units) = device_registrations.get(field).and_then(|v| v.as_object()) else {
+            continue;
+        };
+        for (unit_key, defs) in units {
+            let Some(defs) = defs.as_array() else {
+                continue;
+            };
+            for entry in defs {
+                let Some(local) = entry
+                    .as_array()
+                    .and_then(|pair| pair.first())
+                    .and_then(|def| def.get("cortical_unit_index"))
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u16::try_from(v).ok())
+                else {
+                    continue;
+                };
+                let single = serde_json::json!({
+                    field: { unit_key.clone(): [entry.clone()] }
+                });
+                out.push((is_input, unit_key.clone(), local, single));
+            }
+        }
+    }
+    out
+}
+
+/// Key of the motor unit a servo sensor's `motor_servo_group_id` refers to (the grouped servo
+/// strips sit beside the positional servo with that unit index).
+const SERVO_GROUP_MOTOR_UNIT_KEY: &str = "PositionalServo";
+
+/// Sensor and motor unit keys a feedback registration ties together. Must stay in step with
+/// `FeedBackRegistration::get_sensor_motor_cortical_units` in feagi-sensorimotor (a test
+/// compares them).
+pub fn feedback_unit_keys(variant: &str) -> Option<(&'static str, &'static str)> {
+    match variant {
+        "SegmentedVisionWithGaze" => Some(("SegmentedVision", "Gaze")),
+        "SegmentedVisionWithImageFiltering" => Some(("SegmentedVision", "DynamicImageProcessing")),
+        "VisionWithImageFiltering" => Some(("Vision", "DynamicImageProcessing")),
+        _ => None,
+    }
+}
+
+/// The registration with every unit index it holds replaced by the index assigned on the plate
+/// (`index_map`, keyed by `io_index_key`). Entries without an assignment are kept.
+///
+/// Fields rewritten:
+/// 1. `cortical_unit_index` of every unit in `input_units_and_encoder_properties` and
+///    `output_units_and_decoder_properties`;
+/// 2. `motor_servo_group_id` in every channel's `device_properties` of a `Servo` input unit
+///    (a reference to the `PositionalServo` output unit with that unit index);
+/// 3. `sensor_unit_index` and `motor_unit_index` of every entry of
+///    `feedbacks.registered_feedbacks` (the unit types come from the feedback variant).
+pub fn remap_registration_indexes(
+    device_registrations: &Value,
+    index_map: &BTreeMap<String, u16>,
+) -> Value {
+    let mut out = device_registrations.clone();
+    for (field, is_input) in [
+        ("input_units_and_encoder_properties", true),
+        ("output_units_and_decoder_properties", false),
+    ] {
+        let Some(units) = out.get_mut(field).and_then(|v| v.as_object_mut()) else {
+            continue;
+        };
+        for (unit_key, defs) in units.iter_mut() {
+            let Some(defs) = defs.as_array_mut() else {
+                continue;
+            };
+            for entry in defs {
+                let Some(def) = entry.as_array_mut().and_then(|pair| pair.first_mut()) else {
+                    continue;
+                };
+                let Some(local) = def
+                    .get("cortical_unit_index")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u16::try_from(v).ok())
+                else {
+                    continue;
+                };
+                if let Some(assigned) = index_map.get(&io_index_key(is_input, unit_key, local)) {
+                    def["cortical_unit_index"] = serde_json::json!(*assigned);
+                }
+            }
+        }
+    }
+    remap_servo_group_references(&mut out, index_map);
+    remap_feedback_references(&mut out, index_map);
+    out
+}
+
+/// Field 2 of [`remap_registration_indexes`].
+fn remap_servo_group_references(out: &mut Value, index_map: &BTreeMap<String, u16>) {
+    let Some(defs) = out
+        .get_mut("input_units_and_encoder_properties")
+        .and_then(|v| v.get_mut("Servo"))
+        .and_then(|v| v.as_array_mut())
+    else {
+        return;
+    };
+    for entry in defs {
+        let Some(def) = entry.as_array_mut().and_then(|pair| pair.first_mut()) else {
+            continue;
+        };
+        let Some(channels) = def
+            .get_mut("device_grouping")
+            .and_then(|v| v.as_array_mut())
+        else {
+            continue;
+        };
+        for channel in channels {
+            let Some(props) = channel.get_mut("device_properties") else {
+                continue;
+            };
+            let Some(group) = props
+                .get("motor_servo_group_id")
+                .and_then(|v| v.as_u64())
+                .and_then(|v| u16::try_from(v).ok())
+            else {
+                continue;
+            };
+            if let Some(assigned) =
+                index_map.get(&io_index_key(false, SERVO_GROUP_MOTOR_UNIT_KEY, group))
+            {
+                props["motor_servo_group_id"] = serde_json::json!(*assigned);
+            }
+        }
+    }
+}
+
+/// Field 3 of [`remap_registration_indexes`].
+fn remap_feedback_references(out: &mut Value, index_map: &BTreeMap<String, u16>) {
+    let Some(feedbacks) = out
+        .get_mut("feedbacks")
+        .and_then(|v| v.get_mut("registered_feedbacks"))
+        .and_then(|v| v.as_array_mut())
+    else {
+        return;
+    };
+    for entry in feedbacks {
+        let Some(pair) = entry.as_array_mut() else {
+            continue;
+        };
+        let Some((sensor_key, motor_key)) = pair
+            .get(1)
+            .and_then(|v| v.as_object())
+            .and_then(|variant| variant.keys().next())
+            .and_then(|name| feedback_unit_keys(name))
+        else {
+            continue;
+        };
+        let Some(targets) = pair.first_mut() else {
+            continue;
+        };
+        for (field, is_input, unit_key) in [
+            ("sensor_unit_index", true, sensor_key),
+            ("motor_unit_index", false, motor_key),
+        ] {
+            let Some(local) = targets
+                .get(field)
+                .and_then(|v| v.as_u64())
+                .and_then(|v| u16::try_from(v).ok())
+            else {
+                continue;
+            };
+            if let Some(assigned) = index_map.get(&io_index_key(is_input, unit_key, local)) {
+                targets[field] = serde_json::json!(*assigned);
+            }
+        }
+    }
+}
+
+/// What a reconciled session's registrations hold once the allocation is applied: the
+/// registration rewritten to assigned indexes and the assignment list of the units the
+/// registration declared. One function for every call site (queued pass, auto-create pass,
+/// genome reload).
+#[cfg(feature = "feagi-agent")]
+pub fn assigned_registrations(
+    declared: &Value,
+    outcome: &RegistrationOutcome,
+) -> (
+    Value,
+    Vec<
+        feagi_agent::command_and_control::agent_embodiment_configuration_message::IoIndexAssignment,
+    >,
+) {
+    use feagi_agent::command_and_control::agent_embodiment_configuration_message::IoIndexAssignment;
+    let assigned = remap_registration_indexes(declared, &outcome.index_map);
+    let assignments =
+        IoIndexAssignment::from_index_map(&outcome.index_map, &declared_io_index_keys(declared));
+    (assigned, assignments)
+}
+
+/// Where a UUID agent's new areas go: the plate anchor, and each unit's ordinal on the plate
+/// (entries that were already on the plate first, by assigned index, then new ones in order).
+fn plate_placement(
+    anchor: [i32; 3],
+    persisted: &BTreeMap<String, u16>,
+    declared: &[DeclaredIoUnit],
+    index_map: &BTreeMap<String, u16>,
+) -> PlatePlacement {
+    let mut by_unit: HashMap<(bool, String), (Vec<u16>, Vec<u16>)> = HashMap::new();
+    for (key, assigned) in persisted {
+        if let Some((is_input, unit, _)) = parse_io_index_key(key) {
+            by_unit
+                .entry((is_input, unit.to_string()))
+                .or_default()
+                .0
+                .push(*assigned);
+        }
+    }
+    let mut sorted: Vec<&DeclaredIoUnit> = declared.iter().collect();
+    sorted.sort_by_key(|u| u.local_index);
+    for unit in sorted {
+        let key = unit.key();
+        if persisted.contains_key(&key) {
+            continue;
+        }
+        if let Some(assigned) = index_map.get(&key) {
+            by_unit
+                .entry((unit.is_input, unit.unit_key.clone()))
+                .or_default()
+                .1
+                .push(*assigned);
+        }
+    }
+    let mut ordinals = HashMap::new();
+    for ((is_input, unit), (mut old, new)) in by_unit {
+        old.sort_unstable();
+        for (n, assigned) in old.into_iter().chain(new).enumerate() {
+            ordinals.insert((is_input, unit.clone(), assigned), n as u16);
+        }
+    }
+    PlatePlacement { anchor, ordinals }
+}
+
+async fn reconcile_checked(
+    state: &ApiState,
+    device_registrations: &serde_json::Value,
+    owner: Option<(String, String)>,
+    include_dimension_conflicts: bool,
+    requester: Option<&str>,
+) -> Result<RegistrationOutcome, RegistrationRefusal> {
+    let connectome_service = state.connectome_service.as_ref();
+    let mut refusal = RegistrationRefusal::default();
+
+    // UUID agent: every agent gets its own IO areas. Decide the unit index of each declared
+    // unit on its plate first (nothing written), then work on the registration with the
+    // assigned indexes.
+    let mut remapped: Option<Value> = None;
+    let mut placement_inputs: Option<PlacementInputs> = None;
+    let mut index_map: BTreeMap<String, u16> = BTreeMap::new();
+    let mut notices: Vec<String> = Vec::new();
+    if let Some((uuid, _)) = &owner {
+        let own_plate = connectome_service
+            .get_io_plate_for_owner(uuid)
+            .await
+            .ok()
+            .flatten();
+        let persisted = own_plate
+            .as_ref()
+            .map(|p| p.index_map.clone())
+            .unwrap_or_default();
+        let mut declared: Vec<DeclaredIoUnit> = Vec::new();
+        for (is_input, unit_key, local_index, single) in declared_unit_entries(device_registrations)
+        {
+            let sub_areas: Vec<DeclaredIoSubArea> = diff_device_registrations(state, &single)
+                .await
+                .iter()
+                .filter_map(|d| {
+                    Some(DeclaredIoSubArea {
+                        cortical_id: CorticalID::try_from_base_64(&d.cortical_id).ok()?,
+                        dimensions: (
+                            d.declared_dimensions[0],
+                            d.declared_dimensions[1],
+                            d.declared_dimensions[2],
+                        ),
+                    })
+                })
+                .collect();
+            if !sub_areas.is_empty() {
+                declared.push(DeclaredIoUnit {
+                    is_input,
+                    unit_key,
+                    local_index,
+                    sub_areas,
+                });
+            }
+        }
+        let on_plate: HashSet<String> = connectome_service
+            .list_io_plates()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|p| p.area_ids)
+            .collect();
+        let in_use = connected_agents_using_areas(state, requester);
+        let existing: Vec<ExistingIoArea> = connectome_service
+            .list_cortical_areas()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|a| {
+                let id = CorticalID::try_from_base_64(&a.cortical_id).ok()?;
+                matches!(id.as_bytes()[0], b'i' | b'o').then(|| ExistingIoArea {
+                    cortical_id: id,
+                    dimensions: a.dimensions,
+                    on_plate: on_plate.contains(&a.cortical_id),
+                    in_use: in_use.contains_key(&a.cortical_id),
+                })
+            })
+            .collect();
+        match allocate_unit_indexes(&persisted, &declared, &existing) {
+            Ok(allocation) => {
+                remapped = Some(remap_registration_indexes(
+                    device_registrations,
+                    &allocation.index_map,
+                ));
+                placement_inputs = Some((
+                    own_plate.as_ref().map(|p| p.anchor),
+                    persisted.clone(),
+                    declared,
+                ));
+                index_map = allocation.index_map;
+                notices = allocation.notices;
+            }
+            Err(IndexAllocationError::NoFreeIndex { unit_key, is_input }) => {
+                refusal.exhausted.push(IoIndexExhausted {
+                    direction: if is_input { "input" } else { "output" }.to_string(),
+                    unit: unit_key,
+                    max_index: MAX_IO_UNIT_INDEX,
+                });
+                return Err(refusal);
+            }
+        }
+    }
+    let effective_registrations: &Value = remapped.as_ref().unwrap_or(device_registrations);
+
+    let diffs = diff_device_registrations(state, effective_registrations).await;
+    for diff in &diffs {
+        if diff.live_dimensions.is_none() {
+            continue; // R-a: missing, will be created and assigned.
+        }
+        match connectome_service
+            .get_io_plate_for_area(&diff.cortical_id)
+            .await
+        {
+            Ok(Some(plate)) => {
+                let mine = owner
+                    .as_ref()
+                    .is_some_and(|(uuid, _)| *uuid == plate.owner_agent_uuid);
+                if !mine {
+                    refusal.clashes.push(IoPlateClash {
+                        cortical_id: diff.cortical_id.clone(),
+                        name: diff.name.clone(),
+                        owner_agent_uuid: plate.owner_agent_uuid.clone(),
+                        owner_label: plate.label.clone(),
+                        plate_id: plate.plate_id.clone(),
+                    });
+                }
+            }
+            Ok(None) => {}
+            Err(e) => warn!(
+                "[API] Could not read the IO plate of area '{}' during registration: {}",
+                diff.cortical_id, e
+            ),
+        }
+    }
+    if include_dimension_conflicts {
+        let enabled = matches!(
+            load_config(None, None),
+            Ok(config) if config.agent.auto_create_missing_cortical_areas
+        );
+        if enabled {
+            refusal.dimension_conflicts = diffs
+                .iter()
+                .filter(|d| is_dimension_conflict(d))
+                .cloned()
+                .collect();
+        }
+    }
+    if !refusal.clashes.is_empty() || !refusal.dimension_conflicts.is_empty() {
+        return Err(refusal);
+    }
+
+    // A UUID agent's new areas are placed relative to its plate. A first registration creates the
+    // plate (empty) now, so its anchor is the next free slot before this agent's areas exist.
+    let mut placement: Option<PlatePlacement> = None;
+    if let (Some((uuid, label)), Some((anchor, persisted, declared))) = (&owner, placement_inputs) {
+        let anchor = match anchor {
+            Some(anchor) => Some(anchor),
+            None => {
+                let created = with_change_context(
+                    ChangeContext {
+                        source: ChangeSource::DeviceRegistration,
+                        ..current_change_context()
+                    },
+                    connectome_service.assign_io_areas(uuid, label, Vec::new()),
+                )
+                .await;
+                match created {
+                    Ok(_) => connectome_service
+                        .get_io_plate_for_owner(uuid)
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|p| p.anchor),
+                    Err(e) => {
+                        warn!(
+                            "[API] Could not create the IO plate before placing areas: {}",
+                            e
+                        );
+                        None
+                    }
+                }
+            }
+        };
+        placement = anchor.map(|anchor| plate_placement(anchor, &persisted, &declared, &index_map));
+    }
+
     // Changes made here are machine-local: tag them so consumers that share genome
     // edits between instances can keep them local. Inherit the caller's attribution.
     let context = ChangeContext {
@@ -1180,15 +1863,69 @@ pub async fn auto_create_cortical_areas_from_device_registrations(
     };
     with_change_context(
         context,
-        reconcile_device_registrations(state, device_registrations, RegistrationPass::Apply),
+        reconcile_device_registrations(
+            state,
+            effective_registrations,
+            RegistrationPass::Apply,
+            placement.as_ref(),
+        ),
     )
     .await;
+
+    let mut outcome = RegistrationOutcome::default();
+    for diff in &diffs {
+        if connectome_service
+            .get_cortical_area(&diff.cortical_id)
+            .await
+            .is_ok()
+        {
+            outcome.area_ids.push(diff.cortical_id.clone());
+        }
+    }
+    if let Some((uuid, label)) = owner {
+        if !outcome.area_ids.is_empty() {
+            let assign = with_change_context(
+                ChangeContext {
+                    source: ChangeSource::DeviceRegistration,
+                    ..current_change_context()
+                },
+                connectome_service.assign_io_areas(&uuid, &label, outcome.area_ids.clone()),
+            )
+            .await;
+            match assign {
+                Ok(plate_id) => {
+                    outcome.plate_id = Some(plate_id);
+                    if !index_map.is_empty() {
+                        let saved = with_change_context(
+                            ChangeContext {
+                                source: ChangeSource::DeviceRegistration,
+                                ..current_change_context()
+                            },
+                            connectome_service.set_io_plate_index_map(&uuid, index_map.clone()),
+                        )
+                        .await;
+                        if let Err(e) = saved {
+                            warn!("[API] Could not save the IO plate index map: {}", e);
+                        }
+                    }
+                }
+                Err(e) => warn!(
+                    "[API] Could not assign registered IO areas to a plate: {}",
+                    e
+                ),
+            }
+        }
+    }
+    outcome.index_map = index_map;
+    outcome.notices = notices;
+    Ok(outcome)
 }
 
 async fn reconcile_device_registrations(
     state: &ApiState,
     device_registrations: &serde_json::Value,
     mut pass: RegistrationPass<'_>,
+    placement: Option<&PlatePlacement>,
 ) {
     if matches!(pass, RegistrationPass::Apply) {
         let config = match load_config(None, None) {
@@ -1386,8 +2123,12 @@ async fn reconcile_device_registrations(
                         height: unit_topology.channel_dimensions_default[1] as i32,
                     });
                 }
+                let (stack_index, anchor) = match placement {
+                    Some(p) => (p.stack_index(false, motor_unit_key, group_u16), p.anchor),
+                    None => (group_u16, [0; 3]),
+                };
                 let shared_positions =
-                    unit_sub_area_positions(group_u16, &sub_templates, &sub_widths, true);
+                    unit_sub_area_positions(stack_index, &sub_templates, &sub_widths, true);
                 let mut expected_position_by_sub: Vec<Option<(i32, i32, i32)>> =
                     vec![None; cortical_ids.len()];
                 for i in 0..cortical_ids.len() {
@@ -1397,8 +2138,8 @@ async fn reconcile_device_registrations(
                     else {
                         continue;
                     };
-                    expected_position_by_sub[i] =
-                        Some(if motor_unit == MotorCorticalUnit::SpatialPointer {
+                    expected_position_by_sub[i] = Some(offset_position(
+                        if motor_unit == MotorCorticalUnit::SpatialPointer {
                             spatial_pointer_world_position(
                                 unit_topology.relative_position,
                                 frame_handling.as_deref(),
@@ -1411,7 +2152,9 @@ async fn reconcile_device_registrations(
                             )
                         } else {
                             shared
-                        });
+                        },
+                        anchor,
+                    ));
                 }
 
                 if motor_unit == MotorCorticalUnit::PositionalServo {
@@ -1873,8 +2616,12 @@ async fn reconcile_device_registrations(
                         height: unit_topology.channel_dimensions_default[1] as i32,
                     });
                 }
+                let (stack_index, anchor) = match placement {
+                    Some(p) => (p.stack_index(true, sensory_unit_key, group_u16), p.anchor),
+                    None => (group_u16, [0; 3]),
+                };
                 let shared_positions = unit_sub_area_positions(
-                    group_u16,
+                    stack_index,
                     &sub_templates,
                     &sub_widths,
                     sensory_unit != SensoryCorticalUnit::SegmentedVision,
@@ -1909,11 +2656,14 @@ async fn reconcile_device_registrations(
                         } else {
                             None
                         };
-                    let (shared_x, shared_y, shared_z) = shared_positions[i].unwrap_or((
-                        unit_topology.relative_position[0],
-                        unit_topology.relative_position[1],
-                        unit_topology.relative_position[2],
-                    ));
+                    let (shared_x, shared_y, shared_z) = offset_position(
+                        shared_positions[i].unwrap_or((
+                            unit_topology.relative_position[0],
+                            unit_topology.relative_position[1],
+                            unit_topology.relative_position[2],
+                        )),
+                        anchor,
+                    );
                     let base_expected_position = (
                         shared_x + group_x_offset,
                         existing_segmented_yz.map(|(y, _)| y).unwrap_or(shared_y),
@@ -2361,20 +3111,34 @@ pub fn connected_agents_using_areas(
         };
         let by_agent = guard.get_device_registrations_by_agent_store();
         let by_descriptor = guard.get_device_registrations_by_descriptor_store();
+        let by_identity = guard.get_device_registrations_by_identity_store();
         let descriptor_sessions = guard.get_descriptor_session_ids();
+        let identity_sessions = guard.get_identity_session_ids();
         let mut views: Vec<AgentRegistrationView<'_>> = Vec::new();
         for (session_id, (descriptor, _)) in guard.get_all_registered_agents() {
-            // Auto-create prefers the descriptor-scoped store, so ownership does too.
-            let Some(registrations) = by_descriptor
-                .get(descriptor)
-                .or_else(|| by_agent.get(session_id))
-            else {
+            let identity = guard.identity_for_session(*session_id);
+            let mut agent_ids = vec![session_id.to_base64()];
+            let registrations = match identity {
+                // UUID agents live in the identity-keyed store, not the descriptor one.
+                Some(key @ feagi_agent::server::AgentIdentityKey::Uuid(_)) => {
+                    if let Some(bound) = identity_sessions.get(key) {
+                        agent_ids.push(bound.clone());
+                    }
+                    by_identity.get(key).or_else(|| by_agent.get(session_id))
+                }
+                // Legacy: auto-create prefers the descriptor-scoped store, so ownership does too.
+                _ => {
+                    if let Some(bound) = descriptor_sessions.get(descriptor) {
+                        agent_ids.push(bound.clone());
+                    }
+                    by_descriptor
+                        .get(descriptor)
+                        .or_else(|| by_agent.get(session_id))
+                }
+            };
+            let Some(registrations) = registrations else {
                 continue;
             };
-            let mut agent_ids = vec![session_id.to_base64()];
-            if let Some(bound) = descriptor_sessions.get(descriptor) {
-                agent_ids.push(bound.clone());
-            }
             views.push(AgentRegistrationView {
                 agent_ids,
                 label: descriptor.agent_name().to_string(),
@@ -2421,6 +3185,45 @@ pub fn refuse_moves_used_by_other_agents(
         blocked.join("; ")
     ))
     .with_error_code("area_used_by_other_agent"))
+}
+
+/// The one lock for IO areas that sit on an IO plate (Assigned): delete, batch delete,
+/// `group_id` changes and `move_groups` all call this.
+///
+/// Returns 409 (`io_area_assigned`) naming the owner label and plate id of each Assigned area
+/// in `ids`. It does not look at `requester_agent_id`: that field is caller-supplied and cannot
+/// prove ownership, so even the owner must unlock the plate first (the owner agent changes its
+/// areas by registering again). Unassigned areas pass; the connected-agent guard
+/// ([`refuse_moves_used_by_other_agents`]) still covers them.
+pub async fn refuse_changes_to_assigned_io_areas(
+    state: &ApiState,
+    ids: &[String],
+) -> Result<(), ApiError> {
+    let mut blocked: Vec<String> = Vec::new();
+    let mut plates: Vec<serde_json::Value> = Vec::new();
+    for id in ids {
+        if let Ok(Some(plate)) = state.connectome_service.get_io_plate_for_area(id).await {
+            blocked.push(format!(
+                "{} (plate {}, owner '{}')",
+                id, plate.plate_id, plate.label
+            ));
+            plates.push(serde_json::json!({
+                "cortical_id": id,
+                "plate_id": plate.plate_id,
+                "owner_label": plate.label,
+                "owner_agent_uuid": plate.owner_agent_uuid,
+            }));
+        }
+    }
+    if blocked.is_empty() {
+        return Ok(());
+    }
+    Err(ApiError::conflict(format!(
+        "Refusing to change IO areas that belong to an agent's IO plate; unlock the plate first: {}",
+        blocked.join("; ")
+    ))
+    .with_error_code(IO_AREA_ASSIGNED_CODE)
+    .with_conflicts(serde_json::Value::Array(plates)))
 }
 
 pub fn derive_motor_cortical_ids_from_device_registrations(

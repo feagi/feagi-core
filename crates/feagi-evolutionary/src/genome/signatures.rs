@@ -24,6 +24,26 @@ fn sorted(section: &HashMap<String, Value>) -> BTreeMap<&String, &Value> {
     section.iter().collect()
 }
 
+/// Signatures of a genome in the flat form it is persisted and shared in.
+///
+/// The one signing function: the saver signs the flat document it writes and the loader signs the
+/// flat form of the genome it loaded, so a saved genome reloads with the signatures it carries.
+pub fn generate_signatures_for_flat(
+    flat: &serde_json::Map<String, Value>,
+) -> EvoResult<GenomeSignatures> {
+    let sections = |key: &str| -> HashMap<String, Value> {
+        flat.get(key)
+            .and_then(|v| v.as_object())
+            .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default()
+    };
+    generate_signatures(
+        &sections("blueprint"),
+        &sections("neuron_morphologies"),
+        &flat.get("physiology").cloned(),
+    )
+}
+
 /// Generate all genome signatures
 pub fn generate_signatures(
     blueprint: &HashMap<String, Value>,

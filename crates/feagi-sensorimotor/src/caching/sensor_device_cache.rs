@@ -713,6 +713,9 @@ pub struct SensorDeviceCache {
     previous_burst: Instant,
     neurons_encoded_signal: FeagiSignal<CorticalMappedXYZPNeuronVoxels>,
     bytes_encoded_signal: FeagiSignal<FeagiByteContainer>,
+    /// Local unit index -> unit index FEAGI assigned. Applied when encoders are baked; kept
+    /// across [`Self::reset`] because it belongs to the session, not to the devices.
+    unit_index_overrides: HashMap<(SensoryCorticalUnit, CorticalUnitIndex), CorticalUnitIndex>,
 }
 
 impl fmt::Debug for SensorDeviceCache {
@@ -745,7 +748,39 @@ impl SensorDeviceCache {
             previous_burst: Instant::now(),
             neurons_encoded_signal: FeagiSignal::new(),
             bytes_encoded_signal: FeagiSignal::new(),
+            unit_index_overrides: HashMap::new(),
         }
+    }
+
+    /// Replaces the assigned unit indexes and bakes every registered encoder again with them
+    /// (`local index -> assigned index`; units without an entry use their local index). Devices
+    /// registered or imported later are baked with the overrides too. Call before data flows.
+    pub fn set_unit_index_overrides(
+        &mut self,
+        overrides: HashMap<(SensoryCorticalUnit, CorticalUnitIndex), CorticalUnitIndex>,
+    ) -> Result<(), FeagiDataError> {
+        self.unit_index_overrides = overrides;
+        for ((sensory_unit, local_index), cache) in self.sensor_cortical_unit_caches.iter_mut() {
+            let baked = self
+                .unit_index_overrides
+                .get(&(*sensory_unit, *local_index))
+                .copied()
+                .unwrap_or(*local_index);
+            cache.rebake_encoder_for_unit_index(sensory_unit, baked)?;
+        }
+        Ok(())
+    }
+
+    /// The unit index the encoder of `(sensory_unit, local_index)` is baked with.
+    pub fn baked_unit_index(
+        &self,
+        sensory_unit: SensoryCorticalUnit,
+        local_index: CorticalUnitIndex,
+    ) -> CorticalUnitIndex {
+        self.unit_index_overrides
+            .get(&(sensory_unit, local_index))
+            .copied()
+            .unwrap_or(local_index)
     }
 
     // Clears all registered devices and cache, to allow setting up again
@@ -887,10 +922,14 @@ impl SensorDeviceCache {
                     unit_definition,
                     encoder_definition,
                 )?;
-                self.sensor_cortical_unit_caches.insert(
-                    (*sensory_unit, unit_definition.cortical_unit_index),
-                    new_unit,
-                );
+                let mut new_unit = new_unit;
+                let local_index = unit_definition.cortical_unit_index;
+                let baked = self.baked_unit_index(*sensory_unit, local_index);
+                if baked != local_index {
+                    new_unit.rebake_encoder_for_unit_index(sensory_unit, baked)?;
+                }
+                self.sensor_cortical_unit_caches
+                    .insert((*sensory_unit, local_index), new_unit);
             }
         }
         Ok(())
@@ -939,15 +978,18 @@ impl SensorDeviceCache {
             )));
         }
 
-        self.sensor_cortical_unit_caches.insert(
-            (sensor_type, unit_index),
-            SensoryCorticalUnitCache::new(
-                neuron_encoder,
-                io_configuration_flags,
-                number_channels,
-                initial_cached_value,
-            )?,
-        );
+        let mut new_unit = SensoryCorticalUnitCache::new(
+            neuron_encoder,
+            io_configuration_flags,
+            number_channels,
+            initial_cached_value,
+        )?;
+        let baked = self.baked_unit_index(sensor_type, unit_index);
+        if baked != unit_index {
+            new_unit.rebake_encoder_for_unit_index(&sensor_type, baked)?;
+        }
+        self.sensor_cortical_unit_caches
+            .insert((sensor_type, unit_index), new_unit);
 
         Ok(())
     }

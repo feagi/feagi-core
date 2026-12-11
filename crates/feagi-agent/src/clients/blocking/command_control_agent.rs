@@ -1,3 +1,6 @@
+use crate::command_and_control::agent_embodiment_configuration_message::{
+    AgentEmbodimentConfigurationMessage, ConfigurationClash, IoIndexAssignment,
+};
 use crate::command_and_control::agent_registration_message::{
     AgentRegistrationMessage, DeregistrationRequest, DeregistrationResponse, RegistrationRequest,
     RegistrationResponse,
@@ -10,12 +13,25 @@ use feagi_io::AgentID;
 use feagi_serialization::FeagiByteContainer;
 use std::collections::HashMap;
 
+/// The last `ConfigurationRefused` FEAGI sent to this client.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfigurationRefusal {
+    pub error_code: String,
+    pub clashes: Vec<ConfigurationClash>,
+}
+
 pub struct CommandControlAgent {
     properties: Box<dyn FeagiClientRequesterProperties>,
     requester: Option<Box<dyn FeagiClientRequester>>,
     request_buffer: FeagiByteContainer,
     send_buffer: FeagiByteContainer,
     registration_status: AgentRegistrationStatus,
+    /// Declare `io_index_assignment` at registration (opt-in, default off).
+    declare_io_index_assignment: bool,
+    last_io_assignments: Option<(Vec<IoIndexAssignment>, Vec<String>)>,
+    /// Digest of the last `ConfigurationAccepted` (what `acknowledge_io_assignments` sends back).
+    last_io_assignment_digest: Option<String>,
+    last_configuration_refusal: Option<ConfigurationRefusal>,
 }
 
 impl CommandControlAgent {
@@ -26,7 +42,59 @@ impl CommandControlAgent {
             requester: None,
             request_buffer: FeagiByteContainer::new_empty(),
             send_buffer: FeagiByteContainer::new_empty(),
+            declare_io_index_assignment: false,
+            last_io_assignments: None,
+            last_io_assignment_digest: None,
+            last_configuration_refusal: None,
         }
+    }
+
+    /// Opt in to declaring the `io_index_assignment` protocol feature at registration: FEAGI
+    /// then sends `ConfigurationAccepted` / `ConfigurationRefused`. Off by default. This client
+    /// only records them; it does not apply the assignments.
+    pub fn with_io_index_assignment(mut self, enabled: bool) -> Self {
+        self.declare_io_index_assignment = enabled;
+        self
+    }
+
+    /// Unit indexes of the last `ConfigurationAccepted`, if one arrived.
+    pub fn last_io_assignments(&self) -> Option<&[IoIndexAssignment]> {
+        self.last_io_assignments.as_ref().map(|(a, _)| a.as_slice())
+    }
+
+    /// Digest of the last `ConfigurationAccepted`, if one arrived.
+    pub fn last_io_assignment_digest(&self) -> Option<&str> {
+        self.last_io_assignment_digest.as_deref()
+    }
+
+    /// Tell FEAGI that the assignments of the last `ConfigurationAccepted` are applied (the
+    /// caller rebuilt its encoders and decoders with the assigned unit indexes). Until FEAGI
+    /// gets this, it drops the session's data when an assignment differs from the declared
+    /// index. Never called automatically. Errors when no `ConfigurationAccepted` arrived.
+    pub fn acknowledge_io_assignments(&mut self) -> Result<(), FeagiAgentError> {
+        let Some(digest) = self.last_io_assignment_digest.clone() else {
+            return Err(FeagiAgentError::UnableToSendData(
+                "No ConfigurationAccepted received; nothing to acknowledge".to_string(),
+            ));
+        };
+        self.send_message(
+            FeagiMessage::AgentConfiguration(
+                AgentEmbodimentConfigurationMessage::AssignmentsApplied {
+                    assignment_digest: digest,
+                },
+            ),
+            0,
+        )
+    }
+
+    /// Notices of the last `ConfigurationAccepted`, if one arrived.
+    pub fn last_io_notices(&self) -> Option<&[String]> {
+        self.last_io_assignments.as_ref().map(|(_, n)| n.as_slice())
+    }
+
+    /// The last `ConfigurationRefused`, if one arrived and no later acceptance replaced it.
+    pub fn last_configuration_refusal(&self) -> Option<&ConfigurationRefusal> {
+        self.last_configuration_refusal.as_ref()
     }
 
     //region Properties
@@ -75,6 +143,23 @@ impl CommandControlAgent {
         auth_token: AuthToken,
         requested_capabilities: Vec<AgentCapabilities>,
     ) -> Result<(), FeagiAgentError> {
+        self.request_registration_with_uuid(
+            agent_descriptor,
+            auth_token,
+            requested_capabilities,
+            None,
+        )
+    }
+
+    /// Like [`Self::request_registration`], also sending the agent's permanent UUIDv7.
+    /// `None` registers as a legacy agent. The caller owns creating and keeping the UUID.
+    pub fn request_registration_with_uuid(
+        &mut self,
+        agent_descriptor: AgentDescriptor,
+        auth_token: AuthToken,
+        requested_capabilities: Vec<AgentCapabilities>,
+        agent_uuid: Option<uuid::Uuid>,
+    ) -> Result<(), FeagiAgentError> {
         let transport_protocol = if let Some(requester) = &mut self.requester {
             requester
                 .get_endpoint_target()
@@ -90,7 +175,13 @@ impl CommandControlAgent {
             auth_token,
             requested_capabilities,
             transport_protocol,
-        );
+        )
+        .with_optional_agent_uuid(agent_uuid)?;
+        let request = if self.declare_io_index_assignment {
+            request.with_protocol_feature(RegistrationRequest::IO_INDEX_ASSIGNMENT)
+        } else {
+            request
+        };
 
         let request_message = FeagiMessage::AgentRegistration(
             AgentRegistrationMessage::ClientRequestRegistration(request),
@@ -133,6 +224,9 @@ impl CommandControlAgent {
     pub fn reset_connection(&mut self) {
         self.requester = None;
         self.registration_status = AgentRegistrationStatus::NotRegistered;
+        self.last_io_assignments = None;
+        self.last_io_assignment_digest = None;
+        self.last_configuration_refusal = None;
     }
 
     /// Request transport disconnect for command/control requester.
@@ -244,6 +338,32 @@ impl CommandControlAgent {
                                     }
                                 },
                             }
+                        }
+                        FeagiMessage::AgentConfiguration(
+                            AgentEmbodimentConfigurationMessage::ConfigurationAccepted {
+                                assignments,
+                                notices,
+                                assignment_digest,
+                            },
+                        ) => {
+                            self.last_io_assignments = Some((assignments.clone(), notices.clone()));
+                            self.last_io_assignment_digest = Some(assignment_digest.clone());
+                            self.last_configuration_refusal = None;
+                            Ok(Some(feagi_message))
+                        }
+                        FeagiMessage::AgentConfiguration(
+                            AgentEmbodimentConfigurationMessage::ConfigurationRefused {
+                                error_code,
+                                clashes,
+                            },
+                        ) => {
+                            self.last_configuration_refusal = Some(ConfigurationRefusal {
+                                error_code: error_code.clone(),
+                                clashes: clashes.clone(),
+                            });
+                            self.last_io_assignments = None;
+                            self.last_io_assignment_digest = None;
+                            Ok(Some(feagi_message))
                         }
                         _ => Ok(Some(feagi_message)),
                     }

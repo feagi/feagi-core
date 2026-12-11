@@ -949,6 +949,16 @@ impl Neuroembryogenesis {
             info!(target: "feagi-bdu","  Total brain regions in ConnectomeManager: {}", manager.get_brain_region_ids().len());
 
             manager.replace_classifiers(genome.classifiers.clone());
+            let dropped_plates = manager.replace_io_plates(genome.io_plates.clone());
+            // The scope drop unwired the live areas; the loaded genome is not rewritten here.
+            let _ = manager.take_unwired_io_mappings();
+            if !dropped_plates.is_empty() {
+                info!(
+                    target: "feagi-bdu",
+                    "  Dropped {} IO plate reservation(s) from another reservation scope; their areas are Unassigned",
+                    dropped_plates.len()
+                );
+            }
             for classifier in genome.classifiers.values() {
                 if let Some(region) = manager.get_brain_region_mut(&classifier.parent_region_id) {
                     for area_id in classifier.owned_area_ids() {

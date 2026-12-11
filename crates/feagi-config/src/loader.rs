@@ -140,6 +140,7 @@ pub fn load_config(
 /// - `FEAGI_AGENT_HOST` -> `agent.bind_host` + `agent.advertised_host` (sets both)
 /// - `FEAGI_AGENT_BIND_HOST` -> `agent.bind_host`
 /// - `FEAGI_AGENT_ADVERTISED_HOST` -> `agent.advertised_host`
+/// - `FEAGI_IO_PLATE_RESERVATION_SCOPE` -> `agent.io_plate_reservation_scope`
 /// - `FEAGI_DATA_DIR` -> `system.data_dir`
 /// - `FEAGI_MAX_CORES` -> `system.max_cores`
 /// - `FEAGI_LOG_LEVEL` -> `system.log_level`
@@ -205,6 +206,10 @@ pub fn apply_environment_overrides(config: &mut FeagiConfig) {
     }
     if let Ok(value) = env::var("FEAGI_AGENT_ADVERTISED_HOST") {
         config.agent.advertised_host = value;
+    }
+
+    if let Ok(value) = env::var("FEAGI_IO_PLATE_RESERVATION_SCOPE") {
+        config.agent.io_plate_reservation_scope = Some(value).filter(|v| !v.trim().is_empty());
     }
 
     // System settings

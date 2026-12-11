@@ -152,6 +152,20 @@ pub fn load_genome_value_with_report(
         e
     })?;
 
+    // Signatures cover the flat form that is persisted and shared, whatever form was loaded.
+    match crate::converter_hierarchical_to_flat::convert_hierarchical_to_flat(&runtime_genome) {
+        Ok(flat) => {
+            if let Some(map) = flat.as_object() {
+                runtime_genome.signatures =
+                    crate::genome::signatures::generate_signatures_for_flat(map)?;
+            }
+        }
+        Err(e) => tracing::warn!(
+            target: "feagi-evo",
+            "Genome signatures not recomputed over the flat form: {e}"
+        ),
+    }
+
     // A `randomizer` rule without a seed gets one here, once; the seed is then rule data that
     // the next save writes back.
     crate::randomizer_seed::ensure_randomizer_seeds_in_genome(&mut runtime_genome);
@@ -498,6 +512,44 @@ mod tests {
         let (_genome, report) = load_genome_with_report(json).unwrap();
         assert_eq!(report.from_version.as_u32(), 7);
         assert!(report.migrators_applied.is_empty());
+    }
+
+    #[test]
+    fn unknown_modulator_type_loads_as_a_typed_unknown_feature_error() {
+        use feagi_structures::genomic::FeatureKind;
+
+        let json = r#"{
+            "genome_schema_version": 7,
+            "genome_id": "t-unknown-feature",
+            "genome_title": "t",
+            "version": "2.0",
+            "blueprint": {
+                "_____10c-_power-cx-__name-t": "Power",
+                "_____10c-_power-cx-___bbx-i": 1,
+                "_____10c-_power-cx-___bby-i": 1,
+                "_____10c-_power-cx-___bbz-i": 1
+            },
+            "modulators": {
+                "m1": {
+                    "type": "neuro.from_a_newer_build",
+                    "magnitude_percent": 10.0,
+                    "effect_duration_bursts": 1,
+                    "rest_bursts": 0,
+                    "driver_cortical_id": "_____10c-_power-cx-__name-t"
+                }
+            },
+            "neuron_morphologies": {},
+            "physiology": { "simulation_timestep": 0.025, "max_age": 1 },
+            "timestamp": 0.0
+        }"#;
+        match load_genome_with_report(json) {
+            Err(crate::types::EvoError::UnknownFeature { context, feature }) => {
+                assert_eq!(context, "modulator 'm1'");
+                assert_eq!(feature.kind, FeatureKind::ModulatorType);
+                assert_eq!(feature.value, "neuro.from_a_newer_build");
+            }
+            other => panic!("expected UnknownFeature, got {:?}", other.map(|_| ())),
+        }
     }
 
     #[test]

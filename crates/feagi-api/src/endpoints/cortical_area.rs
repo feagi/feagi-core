@@ -1637,6 +1637,19 @@ pub async fn post_cortical_area(
     Ok(Json(serde_json::Value::Object(response)))
 }
 
+/// Only the IO plate operations may set `io_plate_id`; a generic area update never does.
+fn refuse_io_plate_id_write(
+    properties: &HashMap<String, serde_json::Value>,
+) -> Result<(), ApiError> {
+    if properties.contains_key(feagi_structures::genomic::io_plates::IO_PLATE_ID_PROPERTY) {
+        return Err(ApiError::invalid_input(
+            "io_plate_id cannot be written through an area update; use the IO plate operations",
+        )
+        .with_error_code(crate::common::agent_registration::IO_PLATE_ID_WRITE_REFUSED_CODE));
+    }
+    Ok(())
+}
+
 /// Update properties of an existing cortical area (position, dimensions, neural parameters, etc.).
 #[utoipa::path(put, path = "/v1/cortical_area/cortical_area", tag = "cortical_area")]
 pub async fn put_cortical_area(
@@ -1667,7 +1680,13 @@ pub async fn put_cortical_area(
     let requester_agent_id = request
         .remove("requester_agent_id")
         .and_then(|v| v.as_str().map(String::from));
+    refuse_io_plate_id_write(&request)?;
     if request.contains_key("group_id") {
+        crate::common::agent_registration::refuse_changes_to_assigned_io_areas(
+            &state,
+            std::slice::from_ref(&cortical_id),
+        )
+        .await?;
         crate::common::agent_registration::refuse_moves_used_by_other_agents(
             &state,
             std::slice::from_ref(&cortical_id),
@@ -1728,6 +1747,11 @@ pub async fn delete_cortical_area(
         .get("cortical_id")
         .ok_or_else(|| ApiError::invalid_input("cortical_id required"))?;
 
+    crate::common::agent_registration::refuse_changes_to_assigned_io_areas(
+        &state,
+        std::slice::from_ref(cortical_id),
+    )
+    .await?;
     match connectome_service.delete_cortical_area(cortical_id).await {
         Ok(_) => Ok(Json(HashMap::from([(
             "message".to_string(),
@@ -3663,6 +3687,8 @@ pub async fn post_move_groups(
         .iter()
         .map(|requested| requested.cortical_id.clone())
         .collect();
+    crate::common::agent_registration::refuse_changes_to_assigned_io_areas(&state, &moved_ids)
+        .await?;
     crate::common::agent_registration::refuse_moves_used_by_other_agents(
         &state,
         &moved_ids,
@@ -3768,10 +3794,13 @@ pub async fn put_multi_cortical_area(
                 group_id,
             });
         }
+        refuse_io_plate_id_write(&properties)?;
         per_area_properties.push((cortical_id.clone(), properties));
     }
 
     let moved_ids: Vec<String> = group_moves.iter().map(|m| m.cortical_id.clone()).collect();
+    crate::common::agent_registration::refuse_changes_to_assigned_io_areas(&state, &moved_ids)
+        .await?;
     crate::common::agent_registration::refuse_moves_used_by_other_agents(
         &state,
         &moved_ids,
@@ -3854,6 +3883,8 @@ pub async fn delete_multi_cortical_area(
         request.len()
     );
 
+    crate::common::agent_registration::refuse_changes_to_assigned_io_areas(&state, &request)
+        .await?;
     for cortical_id in &request {
         match connectome_service.delete_cortical_area(cortical_id).await {
             Ok(_) => {

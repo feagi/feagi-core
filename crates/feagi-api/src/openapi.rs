@@ -296,6 +296,11 @@ use crate::{
         crate::endpoints::connectome::get_properties_mappings,
         crate::endpoints::connectome::get_snapshot,
         crate::endpoints::connectome::get_stats,
+        crate::endpoints::connectome::get_io_plates,
+        crate::endpoints::connectome::post_io_plates_unlock,
+        crate::endpoints::connectome::put_io_plates_move,
+        crate::endpoints::connectome::get_io_plate_scope,
+        crate::endpoints::connectome::put_io_plate_scope,
         crate::endpoints::connectome::post_batch_neuron_operations,
         crate::endpoints::connectome::post_batch_synapse_operations,
         crate::endpoints::connectome::get_neuron_count,
@@ -452,6 +457,16 @@ use crate::{
         schemas(
             // Common
             ApiError,
+            crate::endpoints::connectome::IoPlatesResponse,
+            crate::endpoints::connectome::IoPlateEntry,
+            crate::endpoints::connectome::UnassignedIoAreas,
+            crate::endpoints::connectome::IoPlateUnlockRequest,
+            crate::endpoints::connectome::IoPlateUnlockResponse,
+            crate::endpoints::connectome::IoPlateMoveRequest,
+            crate::endpoints::connectome::IoPlateMoveResponse,
+            crate::endpoints::connectome::IoPlateScopeRequest,
+            crate::endpoints::connectome::IoPlateScopeResponse,
+            crate::endpoints::connectome::IoPlateScopeSetResponse,
 
             // Burst engine
             crate::endpoints::burst_engine::StepRequest,

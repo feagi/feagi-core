@@ -86,6 +86,7 @@ pub fn to_runtime_genome(parsed: ParsedGenome, raw_json: &str) -> EvoResult<Runt
         cortical_areas,
         brain_regions,
         classifiers,
+        io_plates: parsed.io_plates,
         morphologies,
         modulators,
         physiology,

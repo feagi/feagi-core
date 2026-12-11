@@ -228,6 +228,246 @@ pub async fn get_stats(
     Ok(Json(response))
 }
 
+/// One IO plate in the plate listing.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct IoPlateEntry {
+    pub owner_agent_uuid: String,
+    pub label: Option<String>,
+    pub anchor: [i32; 3],
+    /// Base64 ids of the plate's input (IPU) areas.
+    pub input_area_ids: Vec<String>,
+    /// Base64 ids of the plate's output (OPU) areas.
+    pub output_area_ids: Vec<String>,
+    /// The owner has a currently registered session.
+    pub connected: bool,
+    /// Area id to the index the owner declared for it, only for areas whose assigned unit
+    /// index differs from that local index. Omitted when empty.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub local_indexes: std::collections::BTreeMap<String, u16>,
+}
+
+/// IO areas that no plate owns.
+#[derive(Debug, Clone, Default, Serialize, ToSchema)]
+pub struct UnassignedIoAreas {
+    pub input_area_ids: Vec<String>,
+    pub output_area_ids: Vec<String>,
+}
+
+/// Response of GET /v1/connectome/io_plates.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct IoPlatesResponse {
+    pub plates: Vec<IoPlateEntry>,
+    pub unassigned: UnassignedIoAreas,
+}
+
+/// Body of POST /v1/connectome/io_plates/unlock.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct IoPlateUnlockRequest {
+    pub owner_agent_uuid: String,
+}
+
+/// Response of POST /v1/connectome/io_plates/unlock.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct IoPlateUnlockResponse {
+    pub unlocked_area_ids: Vec<String>,
+    pub removed_mapping_count: usize,
+}
+
+/// Permanent UUIDs of the sessions registered right now.
+fn connected_agent_uuids(state: &ApiState) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    #[cfg(feature = "feagi-agent")]
+    if let Some(handler) = state.agent_handler.as_ref() {
+        if let Ok(guard) = handler.lock() {
+            for session in guard.get_all_registered_agents().keys() {
+                if let Some(uuid) = guard.agent_uuid_for_session(*session) {
+                    out.insert(uuid.to_string());
+                }
+            }
+        }
+    }
+    #[cfg(not(feature = "feagi-agent"))]
+    let _ = state;
+    out
+}
+
+/// GET /v1/connectome/io_plates
+#[utoipa::path(get, path = "/v1/connectome/io_plates", tag = "connectome", responses((status = 200, body = IoPlatesResponse)))]
+pub async fn get_io_plates(State(state): State<ApiState>) -> ApiResult<Json<IoPlatesResponse>> {
+    let service = state.connectome_service.as_ref();
+    let plates = service.list_io_plates().await?;
+    let areas = service.list_cortical_areas().await?;
+    let kind: HashMap<&str, &str> = areas
+        .iter()
+        .map(|a| (a.cortical_id.as_str(), a.cortical_group.as_str()))
+        .collect();
+    let connected = connected_agent_uuids(&state);
+    let mut owned: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut entries = Vec::with_capacity(plates.len());
+    for plate in &plates {
+        let mut entry = IoPlateEntry {
+            owner_agent_uuid: plate.owner_agent_uuid.clone(),
+            label: if plate.label.is_empty() {
+                None
+            } else {
+                Some(plate.label.clone())
+            },
+            anchor: plate.anchor,
+            input_area_ids: Vec::new(),
+            output_area_ids: Vec::new(),
+            connected: connected.contains(&plate.owner_agent_uuid),
+            local_indexes: std::collections::BTreeMap::new(),
+        };
+        for id in &plate.area_ids {
+            owned.insert(id.as_str());
+            match kind.get(id.as_str()).copied() {
+                Some("IPU") => entry.input_area_ids.push(id.clone()),
+                Some("OPU") => entry.output_area_ids.push(id.clone()),
+                _ => {}
+            }
+            if let Some(local) = feagi_structures::genomic::cortical_area::CorticalID::try_from_base_64(id)
+                .ok()
+                .and_then(|cid| {
+                    feagi_structures::genomic::io_plates::declared_local_index(&plate.index_map, &cid)
+                })
+            {
+                entry.local_indexes.insert(id.clone(), local);
+            }
+        }
+        entries.push(entry);
+    }
+    let mut unassigned = UnassignedIoAreas::default();
+    for area in &areas {
+        if owned.contains(area.cortical_id.as_str()) {
+            continue;
+        }
+        match area.cortical_group.as_str() {
+            "IPU" => unassigned.input_area_ids.push(area.cortical_id.clone()),
+            "OPU" => unassigned.output_area_ids.push(area.cortical_id.clone()),
+            _ => {}
+        }
+    }
+    unassigned.input_area_ids.sort();
+    unassigned.output_area_ids.sort();
+    Ok(Json(IoPlatesResponse {
+        plates: entries,
+        unassigned,
+    }))
+}
+
+/// POST /v1/connectome/io_plates/unlock
+#[utoipa::path(post, path = "/v1/connectome/io_plates/unlock", tag = "connectome", request_body = IoPlateUnlockRequest, responses((status = 200, body = IoPlateUnlockResponse), (status = 404, description = "No plate owned by that UUID")))]
+pub async fn post_io_plates_unlock(
+    State(state): State<ApiState>,
+    Json(request): Json<IoPlateUnlockRequest>,
+) -> ApiResult<Json<IoPlateUnlockResponse>> {
+    let service = state.connectome_service.as_ref();
+    let plate = service
+        .get_io_plate_for_owner(&request.owner_agent_uuid)
+        .await?
+        .ok_or_else(|| ApiError::not_found("IoPlate", &request.owner_agent_uuid))?;
+    let result = service.unlock_io_plate(&plate.plate_id).await?;
+    Ok(Json(IoPlateUnlockResponse {
+        unlocked_area_ids: result.unlocked_area_ids,
+        removed_mapping_count: result.removed_mapping_count,
+    }))
+}
+
+/// Body of PUT /v1/connectome/io_plates/move.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct IoPlateMoveRequest {
+    pub owner_agent_uuid: String,
+    /// New plate anchor in root-region space.
+    pub anchor: [i32; 3],
+}
+
+/// Response of PUT /v1/connectome/io_plates/move.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct IoPlateMoveResponse {
+    pub owner_agent_uuid: String,
+    pub anchor: [i32; 3],
+    /// Areas that moved with the plate. Viewers lay a plate's areas out from its anchor, so no
+    /// per-area coordinate changes.
+    pub moved_area_count: usize,
+}
+
+/// PUT /v1/connectome/io_plates/move
+///
+/// Moves one agent's plate. The plate's IO areas are placed relative to the anchor, so they move
+/// with it in the same single change; the new anchor is saved with the genome.
+#[utoipa::path(put, path = "/v1/connectome/io_plates/move", tag = "connectome", request_body = IoPlateMoveRequest, responses((status = 200, body = IoPlateMoveResponse), (status = 404, description = "No plate owned by that UUID")))]
+pub async fn put_io_plates_move(
+    State(state): State<ApiState>,
+    Json(request): Json<IoPlateMoveRequest>,
+) -> ApiResult<Json<IoPlateMoveResponse>> {
+    let service = state.connectome_service.as_ref();
+    let plate = service
+        .get_io_plate_for_owner(&request.owner_agent_uuid)
+        .await?
+        .ok_or_else(|| ApiError::not_found("IoPlate", &request.owner_agent_uuid))?;
+    service.move_io_plate(&plate.plate_id, request.anchor).await?;
+    Ok(Json(IoPlateMoveResponse {
+        owner_agent_uuid: plate.owner_agent_uuid,
+        anchor: request.anchor,
+        moved_area_count: plate.area_ids.len(),
+    }))
+}
+
+/// Body of PUT /v1/connectome/io_plate_scope.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct IoPlateScopeRequest {
+    pub scope: String,
+}
+
+/// Response of GET /v1/connectome/io_plate_scope.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct IoPlateScopeResponse {
+    pub scope: Option<String>,
+}
+
+/// Response of PUT /v1/connectome/io_plate_scope.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct IoPlateScopeSetResponse {
+    pub scope: String,
+    pub dropped_plate_ids: Vec<String>,
+}
+
+/// GET /v1/connectome/io_plate_scope
+#[utoipa::path(get, path = "/v1/connectome/io_plate_scope", tag = "connectome", responses((status = 200, body = IoPlateScopeResponse)))]
+pub async fn get_io_plate_scope(
+    State(state): State<ApiState>,
+) -> ApiResult<Json<IoPlateScopeResponse>> {
+    let scope = state
+        .connectome_service
+        .as_ref()
+        .get_io_plate_reservation_scope()
+        .await?;
+    Ok(Json(IoPlateScopeResponse { scope }))
+}
+
+/// PUT /v1/connectome/io_plate_scope
+///
+/// Sets the reservation scope on the live brain. Plates whose scope differs are dropped (areas
+/// Unassigned and unwired); setting the same scope drops nothing.
+#[utoipa::path(put, path = "/v1/connectome/io_plate_scope", tag = "connectome", request_body = IoPlateScopeRequest, responses((status = 200, body = IoPlateScopeSetResponse), (status = 400, description = "Empty scope")))]
+pub async fn put_io_plate_scope(
+    State(state): State<ApiState>,
+    Json(request): Json<IoPlateScopeRequest>,
+) -> ApiResult<Json<IoPlateScopeSetResponse>> {
+    if request.scope.trim().is_empty() {
+        return Err(ApiError::invalid_input("scope must not be empty"));
+    }
+    let dropped = state
+        .connectome_service
+        .as_ref()
+        .set_io_plate_reservation_scope(Some(request.scope.clone()))
+        .await?;
+    Ok(Json(IoPlateScopeSetResponse {
+        scope: request.scope,
+        dropped_plate_ids: dropped,
+    }))
+}
+
 /// POST /v1/connectome/batch_neuron_operations
 #[utoipa::path(
     post,

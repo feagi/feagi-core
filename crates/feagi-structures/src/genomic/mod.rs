@@ -8,12 +8,15 @@ pub mod brain_regions; // Made public for external access
 pub mod classifiers;
 pub mod cortical_area;
 pub mod descriptors;
+pub mod feature;
+pub mod io_plates;
 pub mod modulator;
 mod motor_cortical_unit;
 mod sensory_cortical_unit;
 
 pub use brain_regions::{BrainRegion, RegionType, ROOT_BRAIN_REGION_NAME};
 pub use classifiers::{Classifier, ClassifierMapping};
+pub use feature::{supported_features, FeatureKind, UnknownFeature};
 pub use modulator::{
     gate_factor, memory_capture_active, memory_forget_demoted_lifespan, memory_forget_loss,
     memory_formation_factor, memory_freeze_active, modulator_signal, multiplicative_factor,

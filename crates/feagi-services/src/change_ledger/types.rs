@@ -47,8 +47,11 @@ pub enum ChangeTargetKind {
     BrainRegion,
     Morphology,
     Classifier,
+    IoPlate,
     Genome,
     Connectome,
+    /// A modulator instance; for a rename `id` is the old id and `related_id` the new id.
+    Modulator,
 }
 
 /// One genome element touched by a change.
@@ -157,6 +160,70 @@ pub enum GenomeChangeOperation {
         src_area_id: String,
         dst_area_id: String,
     },
+    /// IO plate created for an agent. Not replayable: plates are instance-local.
+    CreateIoPlate {
+        plate_id: String,
+        owner_agent_uuid: String,
+        label: String,
+        anchor: [i32; 3],
+    },
+    /// IO areas put on a plate. Not replayable.
+    AssignIoAreas {
+        plate_id: String,
+        owner_agent_uuid: String,
+        area_ids: Vec<String>,
+    },
+    /// IO plate deleted and its areas set Unassigned and unwired (every mapping into and out of
+    /// them deleted with its synapses). Not replayable, and the unwiring is part of this one
+    /// entry: those deletions run below the recording layer, so no replayable mapping change is
+    /// recorded for them and team sync never ships them.
+    UnlockIoPlate {
+        plate_id: String,
+    },
+    /// Entries merged into a plate's index map (`io_index_key` -> assigned unit index). Not
+    /// replayable.
+    SetIoPlateIndexMap {
+        plate_id: String,
+        entries: std::collections::BTreeMap<String, u16>,
+    },
+    /// IO plate anchor moved. Not replayable.
+    MoveIoPlate {
+        plate_id: String,
+        anchor: [i32; 3],
+    },
+    /// IO plate label changed. Not replayable.
+    SetIoPlateLabel {
+        plate_id: String,
+        label: String,
+    },
+    /// Modulator instance created. `driver_cortical_id` is the driver area the create made (or
+    /// adopted); one entry covers the instance and its driver.
+    CreateModulator {
+        modulator_id: String,
+        write: Box<feagi_evolutionary::ModulatorWrite>,
+        driver_cortical_id: String,
+    },
+    UpdateModulator {
+        modulator_id: String,
+        write: Box<feagi_evolutionary::ModulatorWrite>,
+    },
+    RenameModulator {
+        old_id: String,
+        new_id: String,
+    },
+    DeleteModulator {
+        modulator_id: String,
+        force: bool,
+    },
+    /// `physiology.simulation_timestep` (seconds) written into the stored genome.
+    SetSimulationTimestep {
+        timestep_s: f64,
+    },
+    /// Stored `port_encoding` entries imported onto a region.
+    ImportRegionPortEncoding {
+        region_id: String,
+        entries: serde_json::Map<String, Value>,
+    },
     /// Marker: a whole genome replaced the live brain. Not replayable.
     GenomeLoaded {
         genome_id: String,
@@ -176,7 +243,15 @@ impl GenomeChangeOperation {
     pub fn is_replayable(&self) -> bool {
         !matches!(
             self,
-            Self::GenomeLoaded { .. } | Self::ConnectomeReset | Self::ConnectomeImported
+            Self::GenomeLoaded { .. }
+                | Self::ConnectomeReset
+                | Self::ConnectomeImported
+                | Self::CreateIoPlate { .. }
+                | Self::AssignIoAreas { .. }
+                | Self::UnlockIoPlate { .. }
+                | Self::SetIoPlateIndexMap { .. }
+                | Self::MoveIoPlate { .. }
+                | Self::SetIoPlateLabel { .. }
         )
     }
 
@@ -269,6 +344,49 @@ impl GenomeChangeOperation {
                 src_area_id.clone(),
                 dst_area_id.clone(),
             )],
+            Self::CreateIoPlate { plate_id, .. }
+            | Self::UnlockIoPlate { plate_id }
+            | Self::MoveIoPlate { plate_id, .. }
+            | Self::SetIoPlateIndexMap { plate_id, .. }
+            | Self::SetIoPlateLabel { plate_id, .. } => {
+                vec![ChangeTarget::new(K::IoPlate, plate_id.clone())]
+            }
+            Self::AssignIoAreas {
+                plate_id, area_ids, ..
+            } => {
+                let mut targets = vec![ChangeTarget::new(K::IoPlate, plate_id.clone())];
+                targets.extend(
+                    area_ids
+                        .iter()
+                        .map(|a| ChangeTarget::new(K::CorticalArea, a.clone())),
+                );
+                targets
+            }
+            Self::CreateModulator {
+                modulator_id,
+                driver_cortical_id,
+                ..
+            } => vec![
+                ChangeTarget::new(K::Modulator, modulator_id.clone()),
+                ChangeTarget::new(K::CorticalArea, driver_cortical_id.clone()),
+            ],
+            Self::UpdateModulator { modulator_id, .. }
+            | Self::DeleteModulator { modulator_id, .. } => {
+                vec![ChangeTarget::new(K::Modulator, modulator_id.clone())]
+            }
+            Self::RenameModulator { old_id, new_id } => {
+                vec![ChangeTarget::pair(
+                    K::Modulator,
+                    old_id.clone(),
+                    new_id.clone(),
+                )]
+            }
+            Self::SetSimulationTimestep { .. } => {
+                vec![ChangeTarget::new(K::Genome, "simulation_timestep")]
+            }
+            Self::ImportRegionPortEncoding { region_id, .. } => {
+                vec![ChangeTarget::new(K::BrainRegion, region_id.clone())]
+            }
             Self::GenomeLoaded { genome_id, .. } => {
                 vec![ChangeTarget::new(K::Genome, genome_id.clone())]
             }

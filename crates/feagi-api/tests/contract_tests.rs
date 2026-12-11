@@ -4159,24 +4159,34 @@ async fn test_delete_multi_cortical_area_success() {
 async fn test_genome_validate_minimal() {
     let app = create_test_server().await;
 
-    // Minimal valid genome
-    let genome = json!({
-        "blueprint": {
-            "cortical_areas": {}
-        }
-    });
+    // Smallest genome the loader accepts: the evolutionary crate's minimal template.
+    let genome = feagi_evolutionary::templates::create_minimal_genome(
+        "contract_test".to_string(),
+        "Contract Test".to_string(),
+    );
+    let genome_json = feagi_evolutionary::save_genome_to_json(&genome).expect("serialize genome");
+    let body: serde_json::Value = serde_json::from_str(&genome_json).unwrap();
 
-    let (status, response) = request_json(
+    // The request body is the genome itself.
+    let (status, response) = request_json(app, "POST", "/v1/genome/validate", Some(body)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(response["valid"].is_boolean());
+    assert!(response["errors"].is_array());
+    assert!(response["warnings"].is_array());
+    assert!(response["warnings_total"].is_number());
+}
+
+#[tokio::test]
+async fn test_genome_validate_rejects_non_genome() {
+    let app = create_test_server().await;
+    let (status, _) = request_json(
         app,
         "POST",
         "/v1/genome/validate",
-        Some(json!({ "genome_json": genome.to_string() })),
+        Some(json!({ "genome_json": "not a genome" })),
     )
     .await;
-
-    assert_eq!(status, StatusCode::OK);
-    // Response should indicate validation result
-    assert!(response.is_object());
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 // ============================================================================
@@ -5272,6 +5282,27 @@ async fn test_physiology_timestep_is_stored_and_applied_live() {
     assert_eq!(status, StatusCode::OK);
 }
 
+/// With no genome loaded, download is a typed 409 (`no_genome_loaded`), not an opaque 500.
+#[tokio::test]
+async fn test_genome_download_without_loaded_genome_is_typed_409() {
+    let state = build_test_state();
+    state
+        .genome_service
+        .reset_connectome()
+        .await
+        .expect("reset clears the stored genome");
+    let (status, body) = request_json_as(
+        create_http_server(state.clone()),
+        "GET",
+        "/v1/genome/download",
+        "t",
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error_code"], json!("no_genome_loaded"), "{body}");
+}
+
 #[tokio::test]
 async fn test_burst_engine_config_stores_timestep_and_reloads() {
     let _guard = TIMESTEP_TEST_LOCK.lock().await;
@@ -6237,4 +6268,1092 @@ async fn test_burst_engine_step_route_409_unless_held_then_returns_burst_count()
     let (status, _) = step(0).await;
     assert_eq!(status, StatusCode::CONFLICT);
     runner.write().stop();
+}
+
+// ---- Per-agent IO plates: registration and lock ----
+
+#[cfg(feature = "feagi-agent")]
+mod io_plate_registration {
+    use super::*;
+    use feagi_agent::server::AgentIdentityKey;
+    use feagi_api::common::agent_registration::{
+        reconcile_device_registrations_for_agent, registration_refusal_error, IO_AREA_ASSIGNED_CODE,
+    };
+    use feagi_api::common::{Json as J, State as S};
+    use feagi_api::endpoints::cortical_area::{
+        delete_cortical_area, post_move_groups, put_cortical_area,
+    };
+    use feagi_api::v1::cortical_area_dtos::{MoveGroupEntry, MoveGroupsRequest};
+
+    fn uuid_identity() -> AgentIdentityKey {
+        AgentIdentityKey::Uuid(uuid::Uuid::now_v7())
+    }
+
+    /// Vision unit 0 plus RotaryMotor unit 0.
+    fn blob_a() -> Value {
+        sample_device_registrations()
+    }
+
+    /// Vision unit 0 (clashes with `blob_a`) plus Vision unit 1 (does not).
+    fn blob_b() -> Value {
+        json!({
+            "input_units_and_encoder_properties": {
+                "Vision": [
+                    [{"cortical_unit_index": 0, "frame_change_handling": "Absolute", "device_grouping": [{"id": 0}]}, {}],
+                    [{"cortical_unit_index": 1, "frame_change_handling": "Absolute", "device_grouping": [{"id": 0}]}, {}]
+                ]
+            },
+            "feedbacks": {}
+        })
+    }
+
+    async fn area_count(state: &ApiState) -> usize {
+        state
+            .connectome_service
+            .list_cortical_areas()
+            .await
+            .unwrap()
+            .len()
+    }
+
+    async fn plates(state: &ApiState) -> Vec<feagi_services::types::IoPlateInfo> {
+        state.connectome_service.list_io_plates().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_b_uuid_agent_gets_one_plate_and_reregistering_keeps_it() {
+        let _guard = set_temp_config(true);
+        let state = build_test_state();
+        let id = uuid_identity();
+        let out = reconcile_device_registrations_for_agent(&state, &id, "agent-a", &blob_a())
+            .await
+            .expect("accepted");
+        let n = area_count(&state).await;
+        assert!(n > 0);
+        let list = plates(&state).await;
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].owner_agent_uuid, id.uuid().unwrap().to_string());
+        assert_eq!(list[0].area_ids.len(), n);
+        assert_eq!(out.plate_id.as_deref(), Some(list[0].plate_id.as_str()));
+        // b: same uuid again.
+        reconcile_device_registrations_for_agent(&state, &id, "agent-a", &blob_a())
+            .await
+            .expect("accepted again");
+        assert_eq!(area_count(&state).await, n);
+        let list2 = plates(&state).await;
+        assert_eq!(list2.len(), 1);
+        assert_eq!(list2[0].plate_id, list[0].plate_id);
+        assert_eq!(list2[0].area_ids, list[0].area_ids);
+    }
+
+    /// Every agent gets its own IO areas: a second UUID declaring the same unit and index is
+    /// not refused, it is given another index on its own plate (even with no session).
+    #[tokio::test]
+    async fn c_f_second_uuid_gets_its_own_areas_and_the_first_is_untouched() {
+        let _guard = set_temp_config(true);
+        let state = build_test_state();
+        let owner = uuid_identity();
+        let first = reconcile_device_registrations_for_agent(&state, &owner, "agent-a", &blob_a())
+            .await
+            .unwrap();
+        let n = area_count(&state).await;
+        let before = plates(&state).await;
+        let other = uuid_identity();
+        let second = reconcile_device_registrations_for_agent(&state, &other, "agent-b", &blob_a())
+            .await
+            .expect("a second agent declaring the same index is allocated, not refused");
+        // Acceptance a: A has index 0 for both units, B something else, A's areas untouched.
+        assert_eq!(first.index_map.get("input/Vision/0"), Some(&0));
+        assert_eq!(first.index_map.get("output/RotaryMotor/0"), Some(&0));
+        let k_in = second.index_map["input/Vision/0"];
+        let k_out = second.index_map["output/RotaryMotor/0"];
+        assert!(k_in != 0 && k_out != 0, "{:?}", second.index_map);
+        assert!(second.notices.is_empty());
+        let after = plates(&state).await;
+        assert_eq!(after.len(), 2);
+        let plate_a = after
+            .iter()
+            .find(|p| p.owner_agent_uuid == owner.uuid().unwrap().to_string())
+            .unwrap();
+        let plate_b = after
+            .iter()
+            .find(|p| p.owner_agent_uuid == other.uuid().unwrap().to_string())
+            .unwrap();
+        assert_eq!(
+            plate_a,
+            before
+                .iter()
+                .find(|p| p.plate_id == plate_a.plate_id)
+                .unwrap()
+        );
+        assert_eq!(
+            plate_b.area_ids.len(),
+            n,
+            "B has its own copy of every area"
+        );
+        assert_eq!(area_count(&state).await, 2 * n);
+        assert!(plate_a
+            .area_ids
+            .iter()
+            .all(|a| !plate_b.area_ids.contains(a)));
+        assert_eq!(plate_b.index_map, second.index_map);
+        // The ids B owns carry the assigned indexes.
+        let b_ids: Vec<CorticalID> = plate_b
+            .area_ids
+            .iter()
+            .map(|a| CorticalID::try_from_base_64(a).unwrap())
+            .collect();
+        assert!(b_ids
+            .iter()
+            .any(|id| id.as_bytes()[0] == b'i' && *id.io_cortical_unit_index() == k_in));
+        assert!(b_ids
+            .iter()
+            .any(|id| id.as_bytes()[0] == b'o' && *id.io_cortical_unit_index() == k_out));
+        // Acceptance b: B registers again, same answer, nothing new.
+        let again = reconcile_device_registrations_for_agent(&state, &other, "agent-b", &blob_a())
+            .await
+            .unwrap();
+        assert_eq!(again.index_map, second.index_map);
+        assert_eq!(area_count(&state).await, 2 * n);
+    }
+
+    /// Acceptance e: two groups of one unit on one plate map independently.
+    #[tokio::test]
+    async fn e_two_groups_of_one_unit_map_independently() {
+        let _guard = set_temp_config(true);
+        let state = build_test_state();
+        reconcile_device_registrations_for_agent(&state, &uuid_identity(), "agent-a", &blob_b())
+            .await
+            .unwrap();
+        let out = reconcile_device_registrations_for_agent(
+            &state,
+            &uuid_identity(),
+            "agent-b",
+            &blob_b(),
+        )
+        .await
+        .unwrap();
+        let x = out.index_map["input/Vision/0"];
+        let y = out.index_map["input/Vision/1"];
+        assert!(x != y && x > 1 && y > 1, "{:?}", out.index_map);
+    }
+
+    /// Acceptance d: after A's plate is unlocked its areas are Unassigned and unwired; C
+    /// declaring matching dimensions takes the area at 0, different dimensions get a fresh
+    /// index and a notice.
+    #[tokio::test]
+    async fn d_unlocked_areas_are_taken_when_dimensions_match_else_fresh_index() {
+        let _guard = set_temp_config(true);
+        let state = build_test_state();
+        let a = uuid_identity();
+        reconcile_device_registrations_for_agent(&state, &a, "agent-a", &blob_a())
+            .await
+            .unwrap();
+        let n = area_count(&state).await;
+        let plate = plates(&state).await.remove(0);
+        state
+            .connectome_service
+            .unlock_io_plate(&plate.plate_id)
+            .await
+            .unwrap();
+        let c = reconcile_device_registrations_for_agent(
+            &state,
+            &uuid_identity(),
+            "agent-c",
+            &blob_a(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            c.index_map["input/Vision/0"], 0,
+            "takes the Unassigned area at 0"
+        );
+        assert_eq!(c.index_map["output/RotaryMotor/0"], 0);
+        assert!(c.notices.is_empty());
+        assert_eq!(area_count(&state).await, n, "no new areas");
+        // A different agent declares a Vision unit 0 with another channel count: the Unassigned
+        // area (now on C's plate) is taken anyway, so unlock again and declare a wider unit.
+        let plate_c = plates(&state).await.remove(0);
+        state
+            .connectome_service
+            .unlock_io_plate(&plate_c.plate_id)
+            .await
+            .unwrap();
+        let wider = json!({
+            "output_units_and_decoder_properties": {
+                "RotaryMotor": [
+                    [{"cortical_unit_index": 0, "frame_change_handling": "Absolute",
+                      "device_grouping": [{"id": 0}, {"id": 1}]}, {}]
+                ]
+            },
+            "feedbacks": {}
+        });
+        let d =
+            reconcile_device_registrations_for_agent(&state, &uuid_identity(), "agent-d", &wider)
+                .await
+                .unwrap();
+        assert_ne!(d.index_map["output/RotaryMotor/0"], 0);
+        assert_eq!(d.notices.len(), 1, "{:?}", d.notices);
+        assert!(d.notices[0].contains("different dimensions"));
+    }
+
+    /// Acceptance g: a legacy agent on Unassigned areas works as before.
+    #[tokio::test]
+    async fn g_legacy_agent_works_on_unassigned_after_unlock() {
+        let _guard = set_temp_config(true);
+        let state = build_test_state();
+        reconcile_device_registrations_for_agent(&state, &uuid_identity(), "agent-a", &blob_a())
+            .await
+            .unwrap();
+        let n = area_count(&state).await;
+        let plate = plates(&state).await.remove(0);
+        state
+            .connectome_service
+            .unlock_io_plate(&plate.plate_id)
+            .await
+            .unwrap();
+        auto_create_cortical_areas_from_device_registrations(&state, &blob_a()).await;
+        assert_eq!(area_count(&state).await, n);
+        assert!(plates(&state).await.is_empty());
+    }
+
+    /// Acceptance j: a UUID agent's new areas sit at plate anchor + the per-unit placement; the
+    /// legacy placement stays the template position.
+    #[tokio::test]
+    async fn j_uuid_areas_are_placed_relative_to_the_plate_legacy_unchanged() {
+        let _guard = set_temp_config(true);
+        let legacy_state = build_test_state();
+        auto_create_cortical_areas_from_device_registrations(&legacy_state, &blob_a()).await;
+        let legacy: HashMap<String, (i32, i32, i32)> = legacy_state
+            .connectome_service
+            .list_cortical_areas()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|a| (a.cortical_id, a.position))
+            .collect();
+
+        let state = build_test_state();
+        let a = reconcile_device_registrations_for_agent(
+            &state,
+            &uuid_identity(),
+            "agent-a",
+            &blob_a(),
+        )
+        .await
+        .unwrap();
+        let b = reconcile_device_registrations_for_agent(
+            &state,
+            &uuid_identity(),
+            "agent-b",
+            &blob_a(),
+        )
+        .await
+        .unwrap();
+        let list = plates(&state).await;
+        assert_eq!(list.len(), 2);
+        let positions: HashMap<String, (i32, i32, i32)> = state
+            .connectome_service
+            .list_cortical_areas()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|a| (a.cortical_id, a.position))
+            .collect();
+        for (plate_agent, out) in [("agent-a", &a), ("agent-b", &b)] {
+            let plate = list.iter().find(|p| p.label == plate_agent).unwrap();
+            assert!(!plate.area_ids.is_empty());
+            for id in &plate.area_ids {
+                let cid = CorticalID::try_from_base_64(id).unwrap();
+                let unit_idx = *cid.io_cortical_unit_index();
+                // Same area at index 0 (legacy rule): template position; here shifted by anchor.
+                let local = feagi_structures::genomic::io_plates::with_unit_index(&cid, 0);
+                let base = legacy[&local.as_base_64()];
+                let p = positions[id];
+                assert_eq!(
+                    (
+                        p.0 - plate.anchor[0],
+                        p.1 - plate.anchor[1],
+                        p.2 - plate.anchor[2]
+                    ),
+                    base,
+                    "unit index {unit_idx} of {plate_agent}"
+                );
+            }
+            assert!(!out.index_map.is_empty());
+        }
+        assert_ne!(list[0].anchor, list[1].anchor);
+    }
+
+    /// Exhaustion is a refusal with its own stable code naming the real maximum.
+    #[test]
+    fn f_exhausted_refusal_carries_code_and_max_index() {
+        use feagi_api::common::agent_registration::{
+            IoIndexExhausted, RegistrationRefusal, IO_UNIT_INDEXES_EXHAUSTED_CODE,
+        };
+        let refusal = RegistrationRefusal {
+            exhausted: vec![IoIndexExhausted {
+                direction: "input".to_string(),
+                unit: "Vision".to_string(),
+                max_index: u16::MAX,
+            }],
+            ..Default::default()
+        };
+        let err = registration_refusal_error(&refusal);
+        assert_eq!(
+            err.error_code.as_deref(),
+            Some(IO_UNIT_INDEXES_EXHAUSTED_CODE)
+        );
+        assert!(err.message.contains("65535"), "{}", err.message);
+    }
+
+    #[tokio::test]
+    async fn d_unassigned_declared_is_taken_undeclared_stays_unassigned() {
+        let _guard = set_temp_config(true);
+        let state = build_test_state();
+        let owner = uuid_identity();
+        reconcile_device_registrations_for_agent(&state, &owner, "agent-a", &blob_a())
+            .await
+            .unwrap();
+        let plate = plates(&state).await.remove(0);
+        state
+            .connectome_service
+            .unlock_io_plate(&plate.plate_id)
+            .await
+            .unwrap();
+        assert!(plates(&state).await.is_empty());
+        // Agent B declares only Vision unit 0 + 1; the motor area stays unassigned.
+        let other = uuid_identity();
+        reconcile_device_registrations_for_agent(&state, &other, "agent-b", &blob_b())
+            .await
+            .expect("unassigned areas are taken silently");
+        let list = plates(&state).await;
+        assert_eq!(list.len(), 1);
+        let motor: Vec<String> = derive_motor_cortical_ids_from_device_registrations(&blob_a())
+            .unwrap()
+            .into_iter()
+            .collect();
+        for m in motor {
+            assert!(state
+                .connectome_service
+                .get_io_plate_for_area(&m)
+                .await
+                .unwrap()
+                .is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn e_legacy_agent_stamps_nothing_and_is_refused_on_assigned() {
+        let _guard = set_temp_config(true);
+        let state = build_test_state();
+        auto_create_cortical_areas_from_device_registrations(&state, &blob_a()).await;
+        let n = area_count(&state).await;
+        assert!(n > 0);
+        assert!(plates(&state).await.is_empty());
+        // A UUID agent takes the same (unassigned) areas.
+        let owner = uuid_identity();
+        reconcile_device_registrations_for_agent(&state, &owner, "agent-a", &blob_a())
+            .await
+            .unwrap();
+        let before = plates(&state).await;
+        assert_eq!(before.len(), 1);
+        // Legacy declares an assigned area plus a new one: nothing changes.
+        auto_create_cortical_areas_from_device_registrations(&state, &blob_b()).await;
+        assert_eq!(area_count(&state).await, n);
+        assert_eq!(plates(&state).await, before);
+    }
+
+    /// The post-genome-load step (`endpoints/genome.rs`) re-applies each connected session's
+    /// registrations through its own identity. A connected UUID agent keeps its plate; a
+    /// connected legacy agent with the same blob is refused and changes nothing.
+    #[tokio::test]
+    async fn reload_reapply_keeps_connected_uuid_agents_plate() {
+        use feagi_agent::server::{auth::DummyAuth, FeagiAgentHandler};
+        use feagi_agent::{AgentCapabilities, AgentDescriptor};
+        use feagi_io::AgentID;
+
+        let _guard = set_temp_config(true);
+        let mut state = build_test_state();
+        let handler = Arc::new(Mutex::new(FeagiAgentHandler::new(Box::new(DummyAuth {}))));
+        state.agent_handler = Some(Arc::clone(&handler));
+
+        let owner = uuid_identity();
+        let (uuid_session, legacy_session) = (AgentID::new_random(), AgentID::new_random());
+        let descriptor = AgentDescriptor::new("neuraville", "plate-agent", 1).unwrap();
+        {
+            let mut guard = handler.lock().unwrap();
+            guard.register_logical_agent_with_identity(
+                uuid_session,
+                descriptor.clone(),
+                vec![AgentCapabilities::SendSensorData],
+                owner.clone(),
+            );
+            guard.set_session_protocol_features(
+                uuid_session,
+                vec![feagi_agent::command_and_control::agent_registration_message::RegistrationRequest::IO_INDEX_ASSIGNMENT.to_string()],
+            );
+            guard.set_device_registrations_by_agent(uuid_session, blob_a());
+        }
+        reconcile_device_registrations_for_agent(&state, &owner, "plate-agent", &blob_a())
+            .await
+            .expect("first registration accepted");
+        let n = area_count(&state).await;
+        let before = plates(&state).await;
+        assert_eq!(before.len(), 1);
+
+        // A legacy session with the same blob also connected.
+        {
+            let mut guard = handler.lock().unwrap();
+            guard.register_logical_agent(
+                legacy_session,
+                AgentDescriptor::new("neuraville", "legacy-agent", 1).unwrap(),
+                vec![AgentCapabilities::SendSensorData],
+            );
+            guard.set_device_registrations_by_agent(legacy_session, blob_a());
+        }
+
+        feagi_api::common::agent_registration::reapply_device_registrations_for_connected_agents(
+            &state,
+        )
+        .await;
+
+        let after = plates(&state).await;
+        assert_eq!(after, before, "plate unchanged after the reload re-apply");
+        assert_eq!(after[0].owner_agent_uuid, owner.uuid().unwrap().to_string());
+        assert_eq!(area_count(&state).await, n);
+
+        // Identity path proof: when the areas come back unassigned (a reload that dropped the
+        // reservation), the re-apply stamps the UUID agent's plate again; the legacy session
+        // never stamps one.
+        state
+            .connectome_service
+            .unlock_io_plate(&before[0].plate_id)
+            .await
+            .unwrap();
+        assert!(plates(&state).await.is_empty());
+        feagi_api::common::agent_registration::reapply_device_registrations_for_connected_agents(
+            &state,
+        )
+        .await;
+        let restored = plates(&state).await;
+        assert_eq!(restored.len(), 1);
+        assert_eq!(
+            restored[0].owner_agent_uuid,
+            owner.uuid().unwrap().to_string()
+        );
+        assert_eq!(restored[0].area_ids.len(), n);
+    }
+
+    fn register_session(
+        handler: &Arc<Mutex<feagi_agent::server::FeagiAgentHandler>>,
+        identity: &AgentIdentityKey,
+        name: &str,
+        with_feature: bool,
+        declared: Value,
+    ) -> feagi_io::AgentID {
+        use feagi_agent::{AgentCapabilities, AgentDescriptor};
+        let session = feagi_io::AgentID::new_random();
+        let mut guard = handler.lock().unwrap();
+        guard.register_logical_agent_with_identity(
+            session,
+            AgentDescriptor::new("neuraville", name, 1).unwrap(),
+            vec![AgentCapabilities::SendSensorData],
+            identity.clone(),
+        );
+        if with_feature {
+            guard.set_session_protocol_features(
+                session,
+                vec![feagi_agent::command_and_control::agent_registration_message::RegistrationRequest::IO_INDEX_ASSIGNMENT.to_string()],
+            );
+        }
+        guard.set_device_registrations_by_agent(session, declared);
+        session
+    }
+
+    fn state_with_handler() -> (ApiState, Arc<Mutex<feagi_agent::server::FeagiAgentHandler>>) {
+        use feagi_agent::server::{auth::DummyAuth, FeagiAgentHandler};
+        let mut state = build_test_state();
+        let handler = Arc::new(Mutex::new(FeagiAgentHandler::new(Box::new(DummyAuth {}))));
+        state.agent_handler = Some(Arc::clone(&handler));
+        (state, handler)
+    }
+
+    /// Acceptance a: a session that sent a UUID but did not declare `io_index_assignment` is
+    /// reconciled as legacy: no plate, no allocation, refused on another agent's assigned area.
+    #[tokio::test]
+    async fn io_index_a_uuid_session_without_feature_is_reconciled_as_legacy() {
+        let _guard = set_temp_config(true);
+        let (state, handler) = state_with_handler();
+        let owner = uuid_identity();
+        let _owner_session = register_session(&handler, &owner, "owner", true, blob_a());
+        reconcile_device_registrations_for_agent(&state, &owner, "owner", &blob_a())
+            .await
+            .unwrap();
+        let before = plates(&state).await;
+        let n = area_count(&state).await;
+
+        let old_client = uuid_identity();
+        let session = register_session(&handler, &old_client, "old-client", false, blob_a());
+        let identity = handler
+            .lock()
+            .unwrap()
+            .reconcile_identity_for_session(session)
+            .unwrap();
+        assert!(
+            matches!(identity, AgentIdentityKey::LegacyDescriptor(_)),
+            "{identity:?}"
+        );
+        let refusal =
+            reconcile_device_registrations_for_agent(&state, &identity, "old-client", &blob_a())
+                .await
+                .expect_err("refused on the owner's assigned area");
+        assert!(!refusal.clashes.is_empty());
+        assert_eq!(plates(&state).await, before, "no plate for the old client");
+        assert_eq!(area_count(&state).await, n, "no allocation");
+
+        // The reload re-apply takes the same path: still no plate, nothing allocated.
+        feagi_api::common::agent_registration::reapply_device_registrations_for_connected_agents(
+            &state,
+        )
+        .await;
+        assert_eq!(plates(&state).await, before);
+        assert_eq!(area_count(&state).await, n);
+        assert!(!handler.lock().unwrap().is_session_gated(session));
+    }
+
+    /// Acceptance d: stored blobs carry assigned indexes; B's motor ids differ from A's.
+    #[tokio::test]
+    async fn io_index_d_stored_blobs_carry_assigned_indexes_and_ids_differ() {
+        use feagi_api::common::agent_registration::{
+            assigned_registrations, derive_motor_cortical_ids_from_device_registrations,
+            derive_sensory_cortical_ids_from_device_registrations,
+        };
+        let _guard = set_temp_config(true);
+        let (state, handler) = state_with_handler();
+        let (ida, idb) = (uuid_identity(), uuid_identity());
+        let sa = register_session(&handler, &ida, "agent-a", true, blob_a());
+        let sb = register_session(&handler, &idb, "agent-b", true, blob_a());
+        let mut stored = Vec::new();
+        for (session, id, label) in [(sa, &ida, "agent-a"), (sb, &idb, "agent-b")] {
+            let local = handler
+                .lock()
+                .unwrap()
+                .declared_registrations_for_session(session)
+                .unwrap()
+                .clone();
+            let out = reconcile_device_registrations_for_agent(&state, id, label, &local)
+                .await
+                .unwrap();
+            let (assigned, assignments) = assigned_registrations(&local, &out);
+            handler
+                .lock()
+                .unwrap()
+                .record_reconcile_success(session, assigned, &assignments);
+            let guard = handler.lock().unwrap();
+            stored.push((
+                guard
+                    .device_registrations_for_session(session)
+                    .unwrap()
+                    .clone(),
+                guard
+                    .declared_registrations_for_session(session)
+                    .unwrap()
+                    .clone(),
+                guard.is_session_gated(session),
+            ));
+        }
+        // A kept index 0 (not gated); B got other indexes (gated) and its declared blob is local.
+        assert_eq!(stored[0].0, blob_a());
+        assert!(!stored[0].2);
+        assert_ne!(stored[1].0, blob_a());
+        assert_eq!(stored[1].1, blob_a());
+        assert!(stored[1].2);
+        assert_eq!(
+            stored[1].0["input_units_and_encoder_properties"]["Vision"][0][0]
+                ["cortical_unit_index"],
+            handler_assigned(&state, &idb, "input/Vision/0").await
+        );
+        // Routing derives each agent's own ids from its stored blob.
+        let motor_a = derive_motor_cortical_ids_from_device_registrations(&stored[0].0).unwrap();
+        let motor_b = derive_motor_cortical_ids_from_device_registrations(&stored[1].0).unwrap();
+        assert!(
+            !motor_a.is_empty() && motor_a.is_disjoint(&motor_b),
+            "{motor_a:?} {motor_b:?}"
+        );
+        let sens_a = derive_sensory_cortical_ids_from_device_registrations(&stored[0].0).unwrap();
+        let sens_b = derive_sensory_cortical_ids_from_device_registrations(&stored[1].0).unwrap();
+        assert!(sens_a.is_disjoint(&sens_b));
+    }
+
+    async fn handler_assigned(state: &ApiState, id: &AgentIdentityKey, key: &str) -> u16 {
+        let plate = state
+            .connectome_service
+            .get_io_plate_for_owner(&id.uuid().unwrap().to_string())
+            .await
+            .unwrap()
+            .unwrap();
+        plate.index_map[key]
+    }
+
+    /// Every field that holds a unit index is rewritten by the same map.
+    #[test]
+    fn io_index_d_every_cross_reference_field_is_rewritten() {
+        use feagi_api::common::agent_registration::{
+            feedback_unit_keys, remap_registration_indexes,
+        };
+        use feagi_structures::genomic::{MotorCorticalUnit, SensoryCorticalUnit};
+        let blob = json!({
+            "input_units_and_encoder_properties": {
+                "Servo": [[{"cortical_unit_index": 0, "device_grouping": [
+                    {"device_properties": {"motor_servo_group_id": 0, "sensor_tag": "jointpos"}},
+                    {"device_properties": {"motor_servo_group_id": 0, "sensor_tag": "jointpos"}}]}, {}]],
+                "Vision": [[{"cortical_unit_index": 1, "device_grouping": [{"id": 0}]}, {}]]
+            },
+            "output_units_and_decoder_properties": {
+                "PositionalServo": [[{"cortical_unit_index": 0, "device_grouping": [{"id": 0}]}, {}]],
+                "DynamicImageProcessing": [[{"cortical_unit_index": 2, "device_grouping": [{"id": 0}]}, {}]]
+            },
+            "feedbacks": {"registered_feedbacks": [[
+                {"sensor_unit_index": 1, "sensor_channel_index": 0, "motor_unit_index": 2, "motor_channel_index": 0},
+                {"VisionWithImageFiltering": {}}
+            ]]}
+        });
+        let map: std::collections::BTreeMap<String, u16> = [
+            ("input/Servo/0", 5u16),
+            ("input/Vision/1", 6),
+            ("output/PositionalServo/0", 7),
+            ("output/DynamicImageProcessing/2", 8),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        let out = remap_registration_indexes(&blob, &map);
+        let i = &out["input_units_and_encoder_properties"];
+        let o = &out["output_units_and_decoder_properties"];
+        assert_eq!(i["Servo"][0][0]["cortical_unit_index"], 5);
+        assert_eq!(i["Vision"][0][0]["cortical_unit_index"], 6);
+        assert_eq!(o["PositionalServo"][0][0]["cortical_unit_index"], 7);
+        assert_eq!(o["DynamicImageProcessing"][0][0]["cortical_unit_index"], 8);
+        for channel in 0..2 {
+            assert_eq!(
+                i["Servo"][0][0]["device_grouping"][channel]["device_properties"]
+                    ["motor_servo_group_id"],
+                7
+            );
+        }
+        let fb = &out["feedbacks"]["registered_feedbacks"][0][0];
+        assert_eq!(fb["sensor_unit_index"], 6);
+        assert_eq!(fb["motor_unit_index"], 8);
+        // Unit key strings match the real enums' serde names.
+        let name = |v: serde_json::Value| v.as_str().unwrap().to_string();
+        assert_eq!(
+            name(serde_json::to_value(SensoryCorticalUnit::Servo).unwrap()),
+            "Servo"
+        );
+        assert_eq!(
+            name(serde_json::to_value(MotorCorticalUnit::PositionalServo).unwrap()),
+            "PositionalServo"
+        );
+        for (variant, (sensor, motor)) in [
+            (
+                "SegmentedVisionWithGaze",
+                (
+                    SensoryCorticalUnit::SegmentedVision,
+                    MotorCorticalUnit::Gaze,
+                ),
+            ),
+            (
+                "SegmentedVisionWithImageFiltering",
+                (
+                    SensoryCorticalUnit::SegmentedVision,
+                    MotorCorticalUnit::DynamicImageProcessing,
+                ),
+            ),
+            (
+                "VisionWithImageFiltering",
+                (
+                    SensoryCorticalUnit::Vision,
+                    MotorCorticalUnit::DynamicImageProcessing,
+                ),
+            ),
+        ] {
+            let (sk, mk) = feedback_unit_keys(variant).unwrap();
+            assert_eq!(sk, name(serde_json::to_value(sensor).unwrap()));
+            assert_eq!(mk, name(serde_json::to_value(motor).unwrap()));
+        }
+    }
+
+    /// Acceptance e and f: re-registering with the same UUID (reconnect) or a genome reload
+    /// sends the LOCAL blob into the allocator and gets the same assignments and digest.
+    #[tokio::test]
+    async fn io_index_e_f_reconnect_and_reload_use_the_local_blob_and_keep_assignments() {
+        use feagi_agent::command_and_control::agent_embodiment_configuration_message::assignment_digest;
+        use feagi_api::common::agent_registration::assigned_registrations;
+        let _guard = set_temp_config(true);
+        let (state, handler) = state_with_handler();
+        let (ida, idb) = (uuid_identity(), uuid_identity());
+        register_session(&handler, &ida, "agent-a", true, blob_a());
+        let first = register_session(&handler, &idb, "agent-b", true, blob_a());
+        let mut digests = Vec::new();
+        for round in 0..2 {
+            // Round 1 is a reconnect: a new session, the agent declares its local blob again.
+            let session = if round == 0 {
+                first
+            } else {
+                handler.lock().unwrap().deregister_logical_agent(first);
+                register_session(&handler, &idb, "agent-b", true, blob_a())
+            };
+            let local = handler
+                .lock()
+                .unwrap()
+                .declared_registrations_for_session(session)
+                .unwrap()
+                .clone();
+            assert_eq!(local, blob_a(), "allocator input is the local blob");
+            if round == 0 {
+                // A is first on the plate list so B is reassigned.
+                reconcile_device_registrations_for_agent(&state, &ida, "agent-a", &blob_a())
+                    .await
+                    .unwrap();
+            }
+            let out = reconcile_device_registrations_for_agent(&state, &idb, "agent-b", &local)
+                .await
+                .unwrap();
+            let (assigned, assignments) = assigned_registrations(&local, &out);
+            digests.push(assignment_digest(&assignments));
+            handler
+                .lock()
+                .unwrap()
+                .record_reconcile_success(session, assigned, &assignments);
+        }
+        assert_eq!(digests[0], digests[1], "same assignments after a reconnect");
+
+        // Genome reload re-applies from local blobs: assignments, plate and stored view stay.
+        let session = {
+            let guard = handler.lock().unwrap();
+            *guard
+                .get_all_registered_agents()
+                .keys()
+                .find(|sid| guard.identity_for_session(**sid) == Some(&idb))
+                .unwrap()
+        };
+        let stored_before = handler
+            .lock()
+            .unwrap()
+            .device_registrations_for_session(session)
+            .unwrap()
+            .clone();
+        let plates_before = plates(&state).await;
+        feagi_api::common::agent_registration::reapply_device_registrations_for_connected_agents(
+            &state,
+        )
+        .await;
+        {
+            let guard = handler.lock().unwrap();
+            assert_eq!(
+                guard.device_registrations_for_session(session),
+                Some(&stored_before)
+            );
+            assert_eq!(
+                guard.declared_registrations_for_session(session),
+                Some(&blob_a())
+            );
+        }
+        assert_eq!(plates(&state).await, plates_before);
+    }
+
+    #[tokio::test]
+    async fn g_h_lock_refuses_changes_even_for_owner_and_unlock_allows_delete() {
+        let _guard = set_temp_config(true);
+        let state = build_test_state();
+        let owner = uuid_identity();
+        reconcile_device_registrations_for_agent(&state, &owner, "agent-a", &blob_a())
+            .await
+            .unwrap();
+        let plate = plates(&state).await.remove(0);
+        let target = plate.area_ids[0].clone();
+        let n = area_count(&state).await;
+        let owner_session = owner.uuid().unwrap().to_string();
+
+        let err = delete_cortical_area(
+            S(state.clone()),
+            J(HashMap::from([("cortical_id".to_string(), target.clone())])),
+        )
+        .await
+        .expect_err("delete refused");
+        assert_eq!(err.error_code.as_deref(), Some(IO_AREA_ASSIGNED_CODE));
+        let err = delete_multi_cortical_area(S(state.clone()), J(vec![target.clone()]))
+            .await
+            .expect_err("batch delete refused");
+        assert_eq!(err.error_code.as_deref(), Some(IO_AREA_ASSIGNED_CODE));
+        let err = put_cortical_area(
+            S(state.clone()),
+            J(HashMap::from([
+                ("cortical_id".to_string(), json!(target)),
+                ("group_id".to_string(), json!(5)),
+                ("requester_agent_id".to_string(), json!(owner_session)),
+            ])),
+        )
+        .await
+        .expect_err("group_id refused");
+        assert_eq!(err.error_code.as_deref(), Some(IO_AREA_ASSIGNED_CODE));
+        let err = post_move_groups(
+            S(state.clone()),
+            J(MoveGroupsRequest {
+                moves: vec![MoveGroupEntry {
+                    cortical_id: target.clone(),
+                    group_id: 5,
+                }],
+                requester_agent_id: Some(owner_session.clone()),
+            }),
+        )
+        .await
+        .expect_err("move_groups refused");
+        assert_eq!(err.error_code.as_deref(), Some(IO_AREA_ASSIGNED_CODE));
+        // h: io_plate_id through the generic update.
+        let err = put_cortical_area(
+            S(state.clone()),
+            J(HashMap::from([
+                ("cortical_id".to_string(), json!(target)),
+                ("io_plate_id".to_string(), json!("forged")),
+            ])),
+        )
+        .await
+        .expect_err("io_plate_id write refused");
+        assert_eq!(err.error_code.as_deref(), Some("io_plate_id_not_writable"));
+        assert_eq!(area_count(&state).await, n);
+
+        state
+            .connectome_service
+            .unlock_io_plate(&plate.plate_id)
+            .await
+            .unwrap();
+        let _ = delete_cortical_area(
+            S(state.clone()),
+            J(HashMap::from([("cortical_id".to_string(), target)])),
+        )
+        .await
+        .expect("delete after unlock");
+        assert_eq!(area_count(&state).await, n - 1);
+    }
+
+    fn unit_blob(vision: &[u32], rotary: &[u32]) -> Value {
+        let unit = |i: &u32| {
+            json!([{"cortical_unit_index": i, "frame_change_handling": "Absolute", "device_grouping": [{"id": 0}]}, {}])
+        };
+        json!({
+            "input_units_and_encoder_properties": {"Vision": vision.iter().map(unit).collect::<Vec<_>>()},
+            "output_units_and_decoder_properties": {"RotaryMotor": rotary.iter().map(unit).collect::<Vec<_>>()},
+            "feedbacks": {}
+        })
+    }
+
+    /// GET /v1/connectome/io_plates and POST .../unlock over two owned plates (one connected
+    /// session) and three unowned IO areas.
+    #[tokio::test]
+    async fn io_plates_endpoints_list_and_unlock() {
+        use feagi_api::endpoints::connectome::{
+            get_io_plates, post_io_plates_unlock, IoPlateUnlockRequest,
+        };
+        let _guard = set_temp_config(true);
+        let (state, handler) = state_with_handler();
+        let (id_a, id_b) = (uuid_identity(), uuid_identity());
+        let _session_a = register_session(&handler, &id_a, "plate-a", true, blob_a());
+        reconcile_device_registrations_for_agent(&state, &id_a, "plate-a", &blob_a())
+            .await
+            .unwrap();
+        // Owner B never connected.
+        reconcile_device_registrations_for_agent(&state, &id_b, "plate-b", &blob_a())
+            .await
+            .unwrap();
+        // A legacy agent owns no plate: its three areas (2 IPU, 1 OPU) stay unassigned.
+        let legacy = AgentIdentityKey::LegacyDescriptor(
+            feagi_agent::AgentDescriptor::new("neuraville", "legacy", 1).unwrap(),
+        );
+        reconcile_device_registrations_for_agent(
+            &state,
+            &legacy,
+            "legacy",
+            &unit_blob(&[7, 8], &[7]),
+        )
+        .await
+        .unwrap();
+
+        let J(listed) = get_io_plates(S(state.clone())).await.unwrap();
+        assert_eq!(listed.plates.len(), 2);
+        let uuid_a = id_a.uuid().unwrap().to_string();
+        let uuid_b = id_b.uuid().unwrap().to_string();
+        let plate_a = listed.plates.iter().find(|p| p.owner_agent_uuid == uuid_a).unwrap();
+        let plate_b = listed.plates.iter().find(|p| p.owner_agent_uuid == uuid_b).unwrap();
+        assert!(plate_a.connected);
+        assert!(!plate_b.connected);
+        // A holds the declared indexes; B declared the same ones and was moved, so only B's
+        // areas report a differing local index.
+        assert!(plate_a.local_indexes.is_empty());
+        assert!(!plate_b.local_indexes.is_empty());
+        for (area, local) in &plate_b.local_indexes {
+            assert!(
+                plate_b.input_area_ids.contains(area) || plate_b.output_area_ids.contains(area)
+            );
+            assert_eq!(*local, 0);
+        }
+        assert_eq!(plate_a.input_area_ids.len(), 1);
+        assert_eq!(plate_a.output_area_ids.len(), 1);
+        assert_eq!(listed.unassigned.input_area_ids.len(), 2);
+        assert_eq!(listed.unassigned.output_area_ids.len(), 1);
+        let a_areas: Vec<String> = plate_a
+            .input_area_ids
+            .iter()
+            .chain(plate_a.output_area_ids.iter())
+            .cloned()
+            .collect();
+
+        // Wire one mapping into plate A so unlock has something to remove.
+        let other = &listed.unassigned.input_area_ids[0];
+        state
+            .connectome_service
+            .update_cortical_mapping(
+                other.clone(),
+                plate_a.output_area_ids[0].clone(),
+                vec![json!({"morphology_id": "all_to_all"})],
+            )
+            .await
+            // The test brain has no morphology registry, so synapse generation reports an
+            // error; the mapping entry itself is stored and is what Unlock removes.
+            .ok();
+
+        let J(done) = post_io_plates_unlock(
+            S(state.clone()),
+            J(IoPlateUnlockRequest { owner_agent_uuid: uuid_a.clone() }),
+        )
+        .await
+        .unwrap();
+        let mut unlocked = done.unlocked_area_ids.clone();
+        unlocked.sort();
+        let mut expected = a_areas.clone();
+        expected.sort();
+        assert_eq!(unlocked, expected);
+        println!("removed_mapping_count={}", done.removed_mapping_count);
+        assert!(done.removed_mapping_count > 0, "unlock removed no mapping");
+
+        let J(after) = get_io_plates(S(state.clone())).await.unwrap();
+        assert_eq!(after.plates.len(), 1);
+        assert_eq!(after.plates[0].owner_agent_uuid, uuid_b);
+        assert_eq!(after.unassigned.input_area_ids.len(), 3);
+        assert_eq!(after.unassigned.output_area_ids.len(), 2);
+        for id in &a_areas {
+            assert!(
+                after.unassigned.input_area_ids.contains(id)
+                    || after.unassigned.output_area_ids.contains(id)
+            );
+        }
+
+        let unknown = post_io_plates_unlock(
+            S(state.clone()),
+            J(IoPlateUnlockRequest { owner_agent_uuid: uuid::Uuid::now_v7().to_string() }),
+        )
+        .await
+        .expect_err("unknown owner");
+        assert_eq!(unknown.code, 404);
+    }
+
+    /// PUT /v1/connectome/io_plates/move: anchor changes, areas stay with the plate, other plate
+    /// untouched, unknown owner is 404.
+    #[tokio::test]
+    async fn io_plates_move_endpoint_moves_plate() {
+        use feagi_api::endpoints::connectome::{
+            get_io_plates, put_io_plates_move, IoPlateMoveRequest,
+        };
+        let _guard = set_temp_config(true);
+        let (state, _handler) = state_with_handler();
+        let (id_a, id_b) = (uuid_identity(), uuid_identity());
+        reconcile_device_registrations_for_agent(&state, &id_a, "plate-a", &blob_a())
+            .await
+            .unwrap();
+        reconcile_device_registrations_for_agent(&state, &id_b, "plate-b", &blob_a())
+            .await
+            .unwrap();
+        let uuid_a = id_a.uuid().unwrap().to_string();
+        let uuid_b = id_b.uuid().unwrap().to_string();
+        let J(before) = get_io_plates(S(state.clone())).await.unwrap();
+        let b_before = before.plates.iter().find(|p| p.owner_agent_uuid == uuid_b).unwrap().anchor;
+        let J(done) = put_io_plates_move(
+            S(state.clone()),
+            J(IoPlateMoveRequest { owner_agent_uuid: uuid_a.clone(), anchor: [40, -5, 12] }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(done.anchor, [40, -5, 12]);
+        assert_eq!(done.moved_area_count, 2);
+        let J(after) = get_io_plates(S(state.clone())).await.unwrap();
+        let a = after.plates.iter().find(|p| p.owner_agent_uuid == uuid_a).unwrap();
+        let b = after.plates.iter().find(|p| p.owner_agent_uuid == uuid_b).unwrap();
+        assert_eq!(a.anchor, [40, -5, 12]);
+        assert_eq!(a.input_area_ids.len() + a.output_area_ids.len(), 2);
+        assert_eq!(b.anchor, b_before);
+        let unknown = put_io_plates_move(
+            S(state.clone()),
+            J(IoPlateMoveRequest {
+                owner_agent_uuid: uuid::Uuid::now_v7().to_string(),
+                anchor: [0, 0, 0],
+            }),
+        )
+        .await
+        .expect_err("unknown owner");
+        assert_eq!(unknown.code, 404);
+    }
+
+    /// PUT/GET /v1/connectome/io_plate_scope: set, read back, same scope drops nothing, a
+    /// different scope drops the plate, empty scope is refused.
+    #[tokio::test]
+    async fn io_plate_scope_endpoints_put_and_get() {
+        use feagi_api::endpoints::connectome::{
+            get_io_plate_scope, get_io_plates, put_io_plate_scope, IoPlateScopeRequest,
+        };
+        let _guard = set_temp_config(true);
+        let (state, handler) = state_with_handler();
+        let id_a = uuid_identity();
+        let _session_a = register_session(&handler, &id_a, "plate-a", true, blob_a());
+
+        let J(set) = put_io_plate_scope(
+            S(state.clone()),
+            J(IoPlateScopeRequest { scope: "exp-1".to_string() }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(set.scope, "exp-1");
+        let J(got) = get_io_plate_scope(S(state.clone())).await.unwrap();
+        assert_eq!(got.scope.as_deref(), Some("exp-1"));
+
+        reconcile_device_registrations_for_agent(&state, &id_a, "plate-a", &blob_a())
+            .await
+            .unwrap();
+        let J(before) = get_io_plates(S(state.clone())).await.unwrap();
+        assert_eq!(before.plates.len(), 1);
+        let J(same) = put_io_plate_scope(
+            S(state.clone()),
+            J(IoPlateScopeRequest { scope: "exp-1".to_string() }),
+        )
+        .await
+        .unwrap();
+        assert!(same.dropped_plate_ids.is_empty());
+        let J(other) = put_io_plate_scope(
+            S(state.clone()),
+            J(IoPlateScopeRequest { scope: "exp-2".to_string() }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(other.dropped_plate_ids.len(), 1);
+        let J(after) = get_io_plates(S(state.clone())).await.unwrap();
+        assert!(after.plates.is_empty());
+
+        let empty = put_io_plate_scope(
+            S(state.clone()),
+            J(IoPlateScopeRequest { scope: "  ".to_string() }),
+        )
+        .await
+        .expect_err("empty scope");
+        assert_eq!(empty.code, 400);
+    }
 }

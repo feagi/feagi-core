@@ -25,6 +25,11 @@ changed it, and when. Changes can be replayed on another FEAGI instance.
 - `GenomeLoaded`, `ConnectomeReset` and `ConnectomeImported` are markers. They are not
   replayable and are not persisted.
 
+- Modulator create/update/rename/delete, `SetSimulationTimestep` and
+  `ImportRegionPortEncoding` are one replayable entry each. `CreateModulator` is one
+  entry covering the instance and its driver area (`driver_cortical_id`, also a
+  target). Plasticity and learning-freeze changes add no entry.
+
 ## API (feagi-api)
 
 - `GET /v1/genome/changes?since=<seq>&limit=<n>` returns `{changes, latest_sequence,
@@ -48,3 +53,6 @@ changed it, and when. Changes can be replayed on another FEAGI instance.
   agent id.
 - `load_genome` develops into the process-wide `ConnectomeManager` (pre-existing), so
   the two-instance tests seed their genomes directly.
+- A genome loaded through the library entry point (not `GenomeService::load_genome`) and
+  `set_simulation_timestep` still write the genome and the connectome in separate steps
+  without a failure guard, so a failure between the two steps can leave them differing.

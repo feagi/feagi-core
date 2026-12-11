@@ -168,6 +168,9 @@ pub fn convert_flat_to_hierarchical_full(flat_genome: &Value) -> EvoResult<Value
     } else {
         hierarchical.insert("classifiers".to_string(), json!({}));
     }
+    if let Some(plates) = flat_genome.get("io_plates") {
+        hierarchical.insert("io_plates".to_string(), plates.clone());
+    }
     if let Some(history) = flat_genome.get("change_history") {
         hierarchical.insert("change_history".to_string(), history.clone());
     }

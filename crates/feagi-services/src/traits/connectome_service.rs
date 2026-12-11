@@ -556,6 +556,67 @@ pub trait ConnectomeService: Send + Sync {
 
     async fn list_classifiers(&self) -> ServiceResult<Vec<ClassifierInfo>>;
 
+    /// Put IPU/OPU areas on the IO plate of `owner_agent_uuid` (a UUIDv7), creating the plate
+    /// (new plate id, next free anchor) when the owner has none. Returns the plate id.
+    ///
+    /// # Errors
+    /// * `InvalidInput` - owner is not a UUIDv7, or an area is not an IPU/OPU area
+    /// * `NotFound` - an area does not exist
+    /// * `Conflict` - an area sits on another owner's plate (the message names that owner)
+    async fn assign_io_areas(
+        &self,
+        owner_agent_uuid: &str,
+        label: &str,
+        area_ids: Vec<String>,
+    ) -> ServiceResult<String>;
+
+    /// Delete the plate record and clear `io_plate_id` on its areas. Every mapping into and out
+    /// of those areas is deleted with its synapses; the areas, their neurons and positions stay.
+    ///
+    /// Returns the unlocked area ids and how many mappings were removed.
+    async fn unlock_io_plate(&self, plate_id: &str) -> ServiceResult<IoPlateUnlockResult>;
+
+    /// Merge entries into the index map of the plate owned by `owner_agent_uuid`
+    /// (`io_index_key` -> assigned unit index).
+    ///
+    /// # Errors
+    /// * `NotFound` - the owner has no plate
+    async fn set_io_plate_index_map(
+        &self,
+        owner_agent_uuid: &str,
+        entries: std::collections::BTreeMap<String, u16>,
+    ) -> ServiceResult<()>;
+
+    /// Move a plate anchor (root-region space). Real area coordinates do not change.
+    async fn move_io_plate(&self, plate_id: &str, anchor: [i32; 3]) -> ServiceResult<()>;
+
+    /// Change a plate label.
+    async fn set_io_plate_label(&self, plate_id: &str, label: &str) -> ServiceResult<()>;
+
+    /// Set the current IO plate reservation scope (an opaque string; `None` fails open) and
+    /// re-apply the rule to the live plates: plates whose scope is missing or differs are
+    /// dropped and their areas set Unassigned and unwired. Returns the dropped plate ids. Setting the old
+    /// scope back does not restore them.
+    async fn set_io_plate_reservation_scope(
+        &self,
+        scope: Option<String>,
+    ) -> ServiceResult<Vec<String>>;
+
+    /// The current IO plate reservation scope.
+    async fn get_io_plate_reservation_scope(&self) -> ServiceResult<Option<String>>;
+
+    /// Every plate, sorted by plate id.
+    async fn list_io_plates(&self) -> ServiceResult<Vec<IoPlateInfo>>;
+
+    /// The plate owned by an agent, if any.
+    async fn get_io_plate_for_owner(
+        &self,
+        owner_agent_uuid: &str,
+    ) -> ServiceResult<Option<IoPlateInfo>>;
+
+    /// The plate an area is assigned to; `None` when the area is Unassigned.
+    async fn get_io_plate_for_area(&self, area_id: &str) -> ServiceResult<Option<IoPlateInfo>>;
+
     async fn get_classifier(&self, classifier_id: &str) -> ServiceResult<ClassifierInfo>;
 
     /// Move scan-twin ownership from one field source to another without deleting the stamp.
