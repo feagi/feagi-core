@@ -23,10 +23,20 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     CorticalAreaResponses::Nothing
                 }
                 CorticalAreaRequests::ReadIpu(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
+
+                    // There are no sensory cortical types yet (only foundation and processing), so
+                    // no area can be an IPU. TODO fill in once they exist
+                    CorticalAreaResponses::ReadIpu(Ok(ReadIpuFeagiRequestMessageResponse {
+                        cortical_ids: Vec::new(),
+                    }))
                 }
                 CorticalAreaRequests::ReadOpu(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
+
+                    // There are no motor cortical types yet (only foundation and processing), so
+                    // no area can be an OPU. TODO fill in once they exist
+                    CorticalAreaResponses::ReadOpu(Ok(ReadOpuFeagiRequestMessageResponse {
+                        cortical_ids: Vec::new(),
+                    }))
                 }
                 CorticalAreaRequests::ReadIpuTypes(m) => {
                     // TODO
@@ -169,9 +179,16 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 }
                 CorticalAreaRequests::ReadCorticalVisibility(m) => {
 
-                    // TODO FILL ME IN
+                    // Visibility isn't stored yet, every area is visible (matching what
+                    // ReadCorticalAreaGeometry reports). TODO read the real flag once it exists
+                    let mut visibility: HashMap<CorticalIdentifierBase64, bool> = HashMap::with_capacity(graph.cortical_areas.len());
+                    for id in graph.cortical_areas.keys() {
+                        visibility.insert(id.to_base_64(), true);
+                    }
 
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
+                    CorticalAreaResponses::ReadCorticalVisibility(Ok(ReadCorticalVisibilityFeagiRequestMessageResponse {
+                        visibility,
+                    }))
                 }
                 CorticalAreaRequests::ReadVoxelNeurons(m) => {
                     CorticalAreaRequestCategory::not_implemented_response(&request)
@@ -180,7 +197,19 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     CorticalAreaRequestCategory::not_implemented_response(&request)
                 }
                 CorticalAreaRequests::CreateCorticalNameLocation(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
+
+                    // Names aren't guaranteed unique, so every area of that name is returned. The
+                    // message has no error to report, an unknown name just gets no locations
+                    let mut locations: HashMap<CorticalIdentifierBase64, (i32, i32)> = HashMap::new();
+                    for (id, area) in &graph.cortical_areas {
+                        if area.base_data.metadata.name == m.cortical_name {
+                            locations.insert(id.to_base_64(), from_coord_2d_to_bv_coord(&area.base_data.positioning.position_2d));
+                        }
+                    }
+
+                    CorticalAreaResponses::CreateCorticalNameLocation(Ok(CreateCorticalNameLocationFeagiRequestMessageResponse {
+                        locations,
+                    }))
                 }
                 CorticalAreaRequests::CreateCorticalAreaProperties(m) => {
                     CorticalAreaRequestCategory::not_implemented_response(&request)

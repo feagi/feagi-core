@@ -60,7 +60,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
 
         // TODO actually handle requests. Until then the unhandled ones are answered as not
         // implemented, so requesters don't wait forever
-        busy |= burst_engine_response(&burst_engine).await;
+        busy |= burst_engine_response(&burst_engine, &mut designer_genome).await;
         busy |= answer_not_implemented(&connectome).await;
         busy |= cortical_area_response(&cortical_area, &mut designer_genome).await;
         busy |= answer_not_implemented(&cortical_mapping).await;
