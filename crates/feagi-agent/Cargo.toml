@@ -41,10 +41,10 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 # FEAGI internal crates (core)
-feagi-io = { version = "0.0.69", path = "../feagi-io", default-features = false }
-feagi-serialization = { version = "0.0.69", path = "../feagi-serialization" }
-feagi-structures = { version = "0.0.69", path = "../feagi-structures" }
-feagi-sensorimotor = { version = "0.0.69", path = "../feagi-sensorimotor" }
+feagi-io = { version = "0.0.70", path = "../feagi-io", default-features = false }
+feagi-serialization = { version = "0.0.70", path = "../feagi-serialization" }
+feagi-structures = { version = "0.0.70", path = "../feagi-structures" }
+feagi-sensorimotor = { version = "0.0.70", path = "../feagi-sensorimotor" }
 base64 = "0.22.1"
 
 # Conditional Dependencies
