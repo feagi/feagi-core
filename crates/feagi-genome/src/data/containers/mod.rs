@@ -1,6 +1,7 @@
 pub mod brain_region;
 pub mod cortical_area;
-pub mod cortical_mapping;
+
+// TODO we should make containers part of the type its containing, like we already did for connectivity rules
 
 use feagi_basis::collections::spatial_context::integer_signed::SignedIntegerSpatial;
 use serde::{Deserialize, Serialize};
