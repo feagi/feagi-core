@@ -1,5 +1,5 @@
-use crate::parallel_burst_engines::rayon::errors::BurstEngineCPURayonInitError;
-use crate::parallel_burst_engines::rayon::neuron_model_store::CpuNeuronModelStores;
+use crate::parallel_burst_engines::rayon_engine::errors::BurstEngineCPURayonInitError;
+use crate::parallel_burst_engines::rayon_engine::neuron_model_store::CpuNeuronModelStores;
 use crate::shared_structs::CpuEngineNeuronData;
 use ::rayon::prelude::*;
 use core::ops::DerefMut;
@@ -9,8 +9,7 @@ use connectome_basis::connectome_editing::{
     ConnectomeEditErrorCorticalAreaAdd, ConnectomeEditResultantCorticalAreaAdd, ConnectomeEditResultantEnum, ConnectomeEditStepEnum,
     ConnectomeNeuronModelTypes,
 };
-use connectome_basis::engine::engine_change_command::EngineChangeCommandOtherError;
-use connectome_basis::engine::{BurstEngine, BurstEngineIndex};
+
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::visualization::BurstVisualizationData;
 
@@ -24,7 +23,7 @@ where
 {
     /// The burst about to run
     burst_index: BurstIndex<FIQ::BurstIndexQuant>,
-    neuron_data: CpuEngineNeuronData<FIQ>,
+        neuron_data: CpuEngineNeuronData<FIQ>,
     neuron_models: NeuronModels,
     #[allow(dead_code)] // TODO synapses
     synapse_phase: SynapsePhase,

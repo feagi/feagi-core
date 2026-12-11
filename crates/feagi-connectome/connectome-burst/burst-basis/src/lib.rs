@@ -13,7 +13,6 @@ pub trait BurstEngine<FIQ, VIS>: ConnectomeEditEnumHandler<FIQ>
 where
     FIQ: FeagiIndexQuantization,
     VIS: BurstEngineVisualizationSupport
-// Vis TODO
 {
     /// Whatever is needed for the burst engine to init
     type InitParameters: Send + 'static;

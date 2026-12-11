@@ -14,9 +14,8 @@ pub trait BurstEngineVisualizationSupport {
 }
 
 /// No visualization support possible on this burst engine
-pub struct BurstEngineVisualizationNone;
 
-impl BurstEngineVisualizationSupport for BurstEngineVisualizationNone {
+impl BurstEngineVisualizationSupport for () {
     const VISUALIZATION_SUPPORTED: bool = false;
     type VisualizationTransmitter = ();
 }

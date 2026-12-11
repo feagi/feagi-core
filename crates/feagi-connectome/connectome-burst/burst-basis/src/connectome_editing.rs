@@ -129,7 +129,7 @@ pub trait ConnectomeEditHandler<FIQ: FeagiIndexQuantization, Command: Connectome
 // and the trait / conversion impls for each edit. Append `<FIQ>` if the edit structs are generic over FIQ.
 // The feature gated `EditConnectomeStep` (reshape) variant is added automatically.
 create_step_and_result_enums! {
-    Nothing<FIQ>,
+    Nothing,
 }
 
 //region Steps
@@ -139,11 +139,8 @@ create_step_and_result_enums! {
 /// Does nothing. Effectively a placeholder for some things
 
 #[derive(Default)]
-pub struct ConnectomeEditNothing<FIQ: FeagiIndexQuantization>(core::marker::PhantomData<FIQ>);
+pub struct ConnectomeEditNothing;
 
-impl<FIQ: FeagiIndexQuantization> ConnectomeEditNothing<FIQ> {
-    pub fn new() -> Self { Self(core::marker::PhantomData) }
-}
 
 
 /// Response to a Nothing Command. No possible error
