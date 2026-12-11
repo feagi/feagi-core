@@ -272,6 +272,15 @@ pub struct BurstTaps {
 
 static BURST_TAPS: OnceLock<BurstTaps> = OnceLock::new();
 
+/// Parallel lib tests share [`BurstTaps::instance`]. Hold this for the whole test
+/// before reading or writing that singleton, so one test cannot change another's
+/// burst count.
+#[cfg(test)]
+pub(crate) fn lock_shared_taps() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 impl BurstTaps {
     /// Lazily initialise and return a reference to the global tap instance.
     pub fn instance() -> &'static BurstTaps {
@@ -329,6 +338,7 @@ mod tests {
 
     #[test]
     fn clear_drops_motor_and_sensor_snapshots() {
+        let _shared_taps = super::lock_shared_taps();
         let taps = BurstTaps::instance();
         {
             let mut motor = taps.motor.write();
@@ -416,6 +426,7 @@ mod tests {
 
     #[test]
     fn motor_tap_round_trip() {
+        let _shared_taps = super::lock_shared_taps();
         let taps = BurstTaps::instance();
         {
             let mut motor = taps.motor.write();
@@ -477,6 +488,7 @@ mod tests {
 
     #[test]
     fn sensor_tap_round_trip() {
+        let _shared_taps = super::lock_shared_taps();
         let taps = BurstTaps::instance();
         {
             let mut sensor = taps.sensor.write();

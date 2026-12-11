@@ -4228,6 +4228,8 @@ mod tests {
 
     #[test]
     fn test_step_injects_frame_written_while_held_in_burst_one() {
+        // The sensor tap is process-wide. Other lib tests write it.
+        let _shared_taps = crate::runtime_taps::lock_shared_taps();
         use feagi_structures::genomic::cortical_area::io_cortical_area_configuration_flag::{
             FrameChangeHandling, PercentageNeuronPositioning,
         };
