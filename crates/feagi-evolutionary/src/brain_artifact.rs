@@ -744,9 +744,8 @@ pub fn strip_io_reservations_from_brain_artifact(
             // plates: it holds none and is returned unchanged. One that does embed plates
             // cannot be stripped here (its synapses use ids that cannot be mapped to areas),
             // so that case keeps the migration error.
-            let snapshot = load_connectome_from_bytes(source_bytes).map_err(|_| {
-                ConnectomeError::BrainArtifact(error.to_string())
-            })?;
+            let snapshot = load_connectome_from_bytes(source_bytes)
+                .map_err(|_| ConnectomeError::BrainArtifact(error.to_string()))?;
             let has_plates = snapshot
                 .genome_json
                 .as_deref()
@@ -2117,10 +2116,9 @@ mod tests {
 
     #[test]
     fn committed_plated_fixture_strips_as_expected() {
-        let bytes = std::fs::read(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(PLATED_FIXTURE),
-        )
-        .expect("read committed fixture");
+        let bytes =
+            std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(PLATED_FIXTURE))
+                .expect("read committed fixture");
         let before = load_connectome_from_bytes(&bytes).unwrap();
         assert_eq!(before.synapses.count, 6);
         let (out, report) = strip_io_reservations_from_brain_artifact(&bytes).unwrap();

@@ -7139,9 +7139,7 @@ mod io_plate_registration {
     }
 
     fn unit_blob(vision: &[u32], rotary: &[u32]) -> Value {
-        let unit = |i: &u32| {
-            json!([{"cortical_unit_index": i, "frame_change_handling": "Absolute", "device_grouping": [{"id": 0}]}, {}])
-        };
+        let unit = |i: &u32| json!([{"cortical_unit_index": i, "frame_change_handling": "Absolute", "device_grouping": [{"id": 0}]}, {}]);
         json!({
             "input_units_and_encoder_properties": {"Vision": vision.iter().map(unit).collect::<Vec<_>>()},
             "output_units_and_decoder_properties": {"RotaryMotor": rotary.iter().map(unit).collect::<Vec<_>>()},
@@ -7184,8 +7182,16 @@ mod io_plate_registration {
         assert_eq!(listed.plates.len(), 2);
         let uuid_a = id_a.uuid().unwrap().to_string();
         let uuid_b = id_b.uuid().unwrap().to_string();
-        let plate_a = listed.plates.iter().find(|p| p.owner_agent_uuid == uuid_a).unwrap();
-        let plate_b = listed.plates.iter().find(|p| p.owner_agent_uuid == uuid_b).unwrap();
+        let plate_a = listed
+            .plates
+            .iter()
+            .find(|p| p.owner_agent_uuid == uuid_a)
+            .unwrap();
+        let plate_b = listed
+            .plates
+            .iter()
+            .find(|p| p.owner_agent_uuid == uuid_b)
+            .unwrap();
         assert!(plate_a.connected);
         assert!(!plate_b.connected);
         // A holds the declared indexes; B declared the same ones and was moved, so only B's
@@ -7225,7 +7231,9 @@ mod io_plate_registration {
 
         let J(done) = post_io_plates_unlock(
             S(state.clone()),
-            J(IoPlateUnlockRequest { owner_agent_uuid: uuid_a.clone() }),
+            J(IoPlateUnlockRequest {
+                owner_agent_uuid: uuid_a.clone(),
+            }),
         )
         .await
         .unwrap();
@@ -7251,7 +7259,9 @@ mod io_plate_registration {
 
         let unknown = post_io_plates_unlock(
             S(state.clone()),
-            J(IoPlateUnlockRequest { owner_agent_uuid: uuid::Uuid::now_v7().to_string() }),
+            J(IoPlateUnlockRequest {
+                owner_agent_uuid: uuid::Uuid::now_v7().to_string(),
+            }),
         )
         .await
         .expect_err("unknown owner");
@@ -7277,18 +7287,34 @@ mod io_plate_registration {
         let uuid_a = id_a.uuid().unwrap().to_string();
         let uuid_b = id_b.uuid().unwrap().to_string();
         let J(before) = get_io_plates(S(state.clone())).await.unwrap();
-        let b_before = before.plates.iter().find(|p| p.owner_agent_uuid == uuid_b).unwrap().anchor;
+        let b_before = before
+            .plates
+            .iter()
+            .find(|p| p.owner_agent_uuid == uuid_b)
+            .unwrap()
+            .anchor;
         let J(done) = put_io_plates_move(
             S(state.clone()),
-            J(IoPlateMoveRequest { owner_agent_uuid: uuid_a.clone(), anchor: [40, -5, 12] }),
+            J(IoPlateMoveRequest {
+                owner_agent_uuid: uuid_a.clone(),
+                anchor: [40, -5, 12],
+            }),
         )
         .await
         .unwrap();
         assert_eq!(done.anchor, [40, -5, 12]);
         assert_eq!(done.moved_area_count, 2);
         let J(after) = get_io_plates(S(state.clone())).await.unwrap();
-        let a = after.plates.iter().find(|p| p.owner_agent_uuid == uuid_a).unwrap();
-        let b = after.plates.iter().find(|p| p.owner_agent_uuid == uuid_b).unwrap();
+        let a = after
+            .plates
+            .iter()
+            .find(|p| p.owner_agent_uuid == uuid_a)
+            .unwrap();
+        let b = after
+            .plates
+            .iter()
+            .find(|p| p.owner_agent_uuid == uuid_b)
+            .unwrap();
         assert_eq!(a.anchor, [40, -5, 12]);
         assert_eq!(a.input_area_ids.len() + a.output_area_ids.len(), 2);
         assert_eq!(b.anchor, b_before);
@@ -7318,7 +7344,9 @@ mod io_plate_registration {
 
         let J(set) = put_io_plate_scope(
             S(state.clone()),
-            J(IoPlateScopeRequest { scope: "exp-1".to_string() }),
+            J(IoPlateScopeRequest {
+                scope: "exp-1".to_string(),
+            }),
         )
         .await
         .unwrap();
@@ -7333,14 +7361,18 @@ mod io_plate_registration {
         assert_eq!(before.plates.len(), 1);
         let J(same) = put_io_plate_scope(
             S(state.clone()),
-            J(IoPlateScopeRequest { scope: "exp-1".to_string() }),
+            J(IoPlateScopeRequest {
+                scope: "exp-1".to_string(),
+            }),
         )
         .await
         .unwrap();
         assert!(same.dropped_plate_ids.is_empty());
         let J(other) = put_io_plate_scope(
             S(state.clone()),
-            J(IoPlateScopeRequest { scope: "exp-2".to_string() }),
+            J(IoPlateScopeRequest {
+                scope: "exp-2".to_string(),
+            }),
         )
         .await
         .unwrap();
@@ -7350,7 +7382,9 @@ mod io_plate_registration {
 
         let empty = put_io_plate_scope(
             S(state.clone()),
-            J(IoPlateScopeRequest { scope: "  ".to_string() }),
+            J(IoPlateScopeRequest {
+                scope: "  ".to_string(),
+            }),
         )
         .await
         .expect_err("empty scope");

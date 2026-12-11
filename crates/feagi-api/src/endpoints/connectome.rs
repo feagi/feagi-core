@@ -325,11 +325,15 @@ pub async fn get_io_plates(State(state): State<ApiState>) -> ApiResult<Json<IoPl
                 Some("OPU") => entry.output_area_ids.push(id.clone()),
                 _ => {}
             }
-            if let Some(local) = feagi_structures::genomic::cortical_area::CorticalID::try_from_base_64(id)
-                .ok()
-                .and_then(|cid| {
-                    feagi_structures::genomic::io_plates::declared_local_index(&plate.index_map, &cid)
-                })
+            if let Some(local) =
+                feagi_structures::genomic::cortical_area::CorticalID::try_from_base_64(id)
+                    .ok()
+                    .and_then(|cid| {
+                        feagi_structures::genomic::io_plates::declared_local_index(
+                            &plate.index_map,
+                            &cid,
+                        )
+                    })
             {
                 entry.local_indexes.insert(id.clone(), local);
             }
@@ -405,7 +409,9 @@ pub async fn put_io_plates_move(
         .get_io_plate_for_owner(&request.owner_agent_uuid)
         .await?
         .ok_or_else(|| ApiError::not_found("IoPlate", &request.owner_agent_uuid))?;
-    service.move_io_plate(&plate.plate_id, request.anchor).await?;
+    service
+        .move_io_plate(&plate.plate_id, request.anchor)
+        .await?;
     Ok(Json(IoPlateMoveResponse {
         owner_agent_uuid: plate.owner_agent_uuid,
         anchor: request.anchor,

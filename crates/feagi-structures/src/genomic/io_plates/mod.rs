@@ -1067,7 +1067,8 @@ mod tests {
         };
         assert_eq!(declared_local_index(&map, &mk(true, servo, 5)), Some(0));
         assert_eq!(declared_local_index(&map, &mk(true, vision, 5)), Some(2));
-        let pos = crate::genomic::MotorCorticalUnit::PositionalServo.get_cortical_id_unit_reference();
+        let pos =
+            crate::genomic::MotorCorticalUnit::PositionalServo.get_cortical_id_unit_reference();
         assert_eq!(declared_local_index(&map, &mk(false, pos, 5)), None);
         assert_eq!(declared_local_index(&map, &mk(true, vision, 4)), None);
         assert_eq!(unit_key_id_prefix(true, "NoSuchUnit"), None);

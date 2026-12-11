@@ -46,15 +46,15 @@ Licensed under the Apache License, Version 2.0
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 // Core modules
-#[cfg(feature = "connectome-artifact")]
-pub mod brain_artifact;
-#[cfg(feature = "connectome-artifact")]
-pub mod connectome;
 mod amalgamation_fit;
 mod amalgamation_modulators;
 mod amalgamation_remap;
 pub mod area_property_table;
+#[cfg(feature = "connectome-artifact")]
+pub mod brain_artifact;
 pub mod circuit;
+#[cfg(feature = "connectome-artifact")]
+pub mod connectome;
 pub mod converter_flat;
 pub mod converter_flat_full;
 pub mod converter_hierarchical_to_flat;
