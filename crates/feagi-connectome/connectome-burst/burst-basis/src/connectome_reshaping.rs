@@ -1,9 +1,9 @@
 //! Connectome Reshaping is a subset of connectome edits, and involve edits which add / remove
 //! data from the connectome. Ergo, alloc access is required.
 
-use connectome_basis::neuron_model::wrapped_indexing::CorticalAreaEngineIndex;
+use connectome_basis::neuron_model::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_model::wrapped_indexing::AxonBundleEngineIndex;
+use connectome_basis::synapse_model::wrapped_indexing::EngineAxonBundleIndex;
 use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
 use connectome_models::neuron_models::models::{NMEnum, NMNeurogenesisStorageOrGeneratorTag};
 
@@ -116,8 +116,8 @@ pub struct ConnectomeReshapeStepCorticalAreaAdd<FIQ: FeagiIndexQuantization> {
 
 #[derive(Debug)]
 pub struct ConnectomeReshapeResultantCorticalAreaAdd<FIQ: FeagiIndexQuantization> {
-    pub new_cortical_index: CorticalAreaEngineIndex<FIQ::CorticalAreaIndexCountQuant>,
-    pub visualization_start_index: NeuronVisualizationVoxelByteIndex<FIQ::NeuronIndexQuant>,
+    pub new_cortical_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub visualization_start_index: NeuronVisualizationVoxelByteIndex<FIQ::NeuronIndexCountQuant>,
 }
 
 //endregion
@@ -131,15 +131,15 @@ pub struct ConnectomeReshapeResultantCorticalAreaAdd<FIQ: FeagiIndexQuantization
 //region Add Cortical Mapping
 
 pub struct ConnectomeReshapeStepCorticalMappingAdd<FIQ: FeagiIndexQuantization> {
-    pub source_index: CorticalAreaEngineIndex<FIQ::CorticalAreaIndexCountQuant>,
-    pub destination_index: CorticalAreaEngineIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     // TODO mapping properties
 }
 
 #[derive(Debug)]
 pub struct ConnectomeReshapeResultantCorticalMappingAdd<FIQ: FeagiIndexQuantization> {
     // TODO
-    pub mapping_axon_index: AxonBundleEngineIndex<FIQ::CorticalMappingEntryIndexCountQuant>
+    pub mapping_axon_index: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>
 }
 
 //endregion
@@ -157,7 +157,7 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     #[error("Unknown Failure. Connectome Corruption assumed")]
     UnknownFailure,
     #[error("Cortical area index {0} is invalid and cannot be selected for this operation")]
-    InvalidCorticalAreaIndex(CorticalAreaEngineIndex<FIQ::CorticalAreaIndexCountQuant>),
+    InvalidCorticalAreaIndex(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("A computation exceeding possible quantized indexing limits was attempted!")]
     ExceedsIndexQuantization,
 }

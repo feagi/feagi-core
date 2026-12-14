@@ -15,8 +15,8 @@ pub struct BurstVisualizationData<FIQ: FeagiIndexQuantization> {
     pub version: u8,
     pub change_counter: VisualizationStructureChangeCounter,
     pub bit_data: BitBatchParDataVector<
-        NeuronVisualizationVoxelByteIndex<FIQ::NeuronIndexQuant>,
-        NeuronVisualizationVoxelBitIndex<FIQ::NeuronIndexQuant>,
+        NeuronVisualizationVoxelByteIndex<FIQ::NeuronIndexCountQuant>,
+        NeuronVisualizationVoxelBitIndex<FIQ::NeuronIndexCountQuant>,
         VoxelBitPacked
     >
 }
@@ -47,7 +47,7 @@ pub struct VisualizationStructureChangeCounter(pub u16);
 /// Provides context for a cortical area to understand how to read visualization data
 pub enum CorticalAreaVisualizationContext<FIQ: FeagiIndexQuantization> {
     /// Voxel data, cortical area starts reading at this byte
-    DimensionalVoxelIndex(NeuronVisualizationVoxelByteIndex<FIQ::NeuronBitBatchIndexQuant>)
+    DimensionalVoxelIndex(NeuronVisualizationVoxelByteIndex<FIQ::NeuronIndexCountQuant>)
     // TODO memory
 }
 

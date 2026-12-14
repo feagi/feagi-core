@@ -1,6 +1,6 @@
 use crate::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_model::wrapped_indexing::{AxonBundleSynapseLocalCount, SynapseCount};
+use crate::synapse_model::wrapped_indexing::{AxonBundleLocalSynapseCount, SynapseCount};
 use feagi_basis::prelude::{QuantizedUnsignedIntegerTrait, SpatialCoordinate};
 use feagi_basis::voxels::{CorticalAreaVoxelCoordinateAxisPosition, CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex};
 use crate::connectivity_generator::{checked_pair_count, ConnectivityGenerator, ConnectivityGeneratorEnum, ConnectivityGeneratorInitError, LocalNeuronIndexPair};
@@ -13,7 +13,7 @@ use crate::connectivity_generator::voxel_to_voxel::ConnectivityGeneratorVoxelToV
 pub struct ConnectivityGeneratorVoxelVector<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
     destination_layout: NeuronLayoutVoxel<FIQ>,
-    number_pairs: AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant>,
+    number_pairs: AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>,
     number_skipped: SynapseCount<FIQ::SynapseIndexCountQuant>,
     offsets: Vec<ConnectivityGeneratorVoxelVectorElement<FIQ>>,
 }
@@ -90,7 +90,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for Con
         &self.destination_layout
     }
 
-    fn number_of_neuron_pairs(&self) -> AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant> {
+    fn number_of_neuron_pairs(&self) -> AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant> {
         self.number_pairs
     }
 
@@ -178,7 +178,7 @@ fn offset_axis_position(position: usize, (is_positive, distance): AxisOffset) ->
 
 fn voxel_coordinates<FIQ: FeagiIndexQuantization>(
     [x, y, z]: [usize; 3],
-) -> CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant> {
+) -> CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant> {
     SpatialCoordinate::new_coordinate([
         CorticalAreaVoxelCoordinateAxisPosition::quant_from_usize_unchecked(x),
         CorticalAreaVoxelCoordinateAxisPosition::quant_from_usize_unchecked(y),
@@ -213,7 +213,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelVectorElement<FIQ> {
 /// Defines the offset in directions required. bool defines positive (true if positive, false if negative)
 #[derive(Debug, Clone)]
 pub struct ConnectivityGeneratorVoxelVectorElement<FIQ: FeagiIndexQuantization> {
-    pub x: (bool, CorticalAreaVoxelLinearIndex<FIQ::NeuronIndexQuant>), // yes this is dumb, but I dont care to deal with signed quantization conversion rn
-    pub y: (bool, CorticalAreaVoxelLinearIndex<FIQ::NeuronIndexQuant>),
-    pub z: (bool, CorticalAreaVoxelLinearIndex<FIQ::NeuronIndexQuant>),
+    pub x: (bool, CorticalAreaVoxelLinearIndex<FIQ::NeuronIndexCountQuant>), // yes this is dumb, but I dont care to deal with signed quantization conversion rn
+    pub y: (bool, CorticalAreaVoxelLinearIndex<FIQ::NeuronIndexCountQuant>),
+    pub z: (bool, CorticalAreaVoxelLinearIndex<FIQ::NeuronIndexCountQuant>),
 }

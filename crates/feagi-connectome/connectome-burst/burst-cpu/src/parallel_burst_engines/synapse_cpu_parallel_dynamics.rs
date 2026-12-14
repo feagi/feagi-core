@@ -3,7 +3,9 @@ use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::QuantizedDecimalUnwrappedTrait;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization};
 use connectome_basis::synapse_model::{SynapseBurstEngineDynamics, SynapseModel};
-use connectome_basis::synapse_model::wrapped_indexing::AxonBundleSynapseLocalIndex;
+use connectome_basis::synapse_model::wrapped_indexing::{AxonBundleLocalSynapseIndex};
+
+// TODO should we also have BurstDelta in here?
 
 pub trait SynapseCPUParallelDynamics<FIQ, SM>: SynapseBurstEngineDynamics<FIQ, SM>
 where
@@ -16,7 +18,7 @@ where
         IncomingQuant: QuantizedDecimalUnwrappedTrait,
         OutgoingQuant: QuantizedDecimalUnwrappedTrait
     > (
-        burst_index: &BurstIndex<FIQ::BurstIndexQuant>,
+        burst_index: &BurstIndex,
         axon_bundle_data: (
             &SM::AxonBundleDataProperties,
             &mut SM::AxonBundleDataInternal,
@@ -30,8 +32,8 @@ where
     > (
         incoming_potential: &CorticalAreaNeuronPotential<IncomingQuant>,
         outgoing_potential: &mut CorticalAreaNeuronPotential<IncomingQuant>,
-        burst_index: &BurstIndex<FIQ::BurstIndexQuant>,
-        synapse_linear_index: &AxonBundleSynapseLocalIndex<FIQ::SynapseIndexCountQuant>,
+        burst_index: &BurstIndex,
+        synapse_linear_index: &AxonBundleLocalSynapseIndex<FIQ::SynapseIndexCountQuant>,
         axon_bundle_data: (
             &SM::AxonBundleDataProperties,
             &SM::AxonBundleDataInternal,

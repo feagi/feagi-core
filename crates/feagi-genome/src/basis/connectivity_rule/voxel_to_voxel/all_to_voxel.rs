@@ -13,11 +13,11 @@ use crate::data::containers::GenomeObjectMetadata;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 
 pub struct ConnectivityRuleAllToVoxel<FIQ: FeagiIndexQuantization> {
-    destination: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>,
+    destination: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>,
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleAllToVoxel<FIQ> {
-    pub fn new(destination: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>) -> Self {
+    pub fn new(destination: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>) -> Self {
         Self { destination }
     }
 }

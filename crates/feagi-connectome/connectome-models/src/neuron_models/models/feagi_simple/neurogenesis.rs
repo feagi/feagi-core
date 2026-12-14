@@ -32,7 +32,7 @@ where
     }
 
     fn static_get_neuron_scratch(
-        _index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
+        _index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
         _layout: &NeuronLayoutOf<FIQ, NM>,
         _internal_neuron_data: &NM::NeuronDataInternal,
     ) -> NM::NeuronDataScratch {
@@ -41,7 +41,7 @@ where
 
     /// The variance the model's cortical variance gives the neuron
     fn static_get_neuron_variance(
-        index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
+        index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
         layout: &NeuronLayoutOf<FIQ, NM>,
         variance: &NM::CorticalDataVariance,
     ) -> NM::NeuronDataVariance {
@@ -53,7 +53,7 @@ impl<NM: NMFeagiSimpleTrait> CorticalDataVarianceSpecification<NM> for NMFeagiSi
     fn neuron_variance_at<FIQ: FeagiIndexQuantization>(
         &self,
         _layout: &NeuronLayoutOf<FIQ, NM>,
-        _index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
+        _index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
     ) -> NMFeagiSimpleDataNeuronVariance<NM> {
         NMFeagiSimpleDataNeuronVariance::default()
     }

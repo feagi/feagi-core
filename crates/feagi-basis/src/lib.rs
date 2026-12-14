@@ -11,6 +11,7 @@ extern crate self as feagi_basis;
 extern crate core;
 
 
+// TODO nuke this shit
 /// Dependencies reached by generated code, so crates using the macros do not need them directly
 #[doc(hidden)]
 pub mod __private {
@@ -21,6 +22,7 @@ pub mod __private {
     pub use rand;
 }
 
+// TODO nuke this shit
 /// Used by generated code. Emits the first block when this crate is built with its `alloc`
 /// feature, otherwise the block after `else`
 #[doc(hidden)]
@@ -78,7 +80,7 @@ pub mod quantization;
 
 pub use feagi_basis_error::FeagiBasisError;
 
-pub use burst_index::{BurstIndex, BurstIndexEnum};
+pub use burst_index::{BurstIndex, BurstDelta};
 mod burst_index;
 pub mod capabilities;
 mod feagi_basis_error;

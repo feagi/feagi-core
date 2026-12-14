@@ -9,7 +9,7 @@ use crate::connectivity_generator::{ConnectivityGenerator, LocalNeuronIndexPair}
 use crate::neuron_model::neuron_layout::NeuronLayout;
 use crate::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_model::wrapped_indexing::{AxonBundleSynapseLocalCount, SynapseCount};
+use crate::synapse_model::wrapped_indexing::{AxonBundleLocalSynapseCount, SynapseCount};
 
 // TODO check quant checks, as we are crossing between neuron and synapse quants here!
 
@@ -24,7 +24,7 @@ ConnectivityGenerator<FIQ, MappingInputLayout=NeuronLayoutVoxel<FIQ>,MappingOutp
     /// The layout of the destination area, which owns its dimensions and index ordering
     fn destination_layout(&self) -> &NeuronLayoutVoxel<FIQ>;
 
-    fn number_of_neuron_pairs(&self) -> AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant>;
+    fn number_of_neuron_pairs(&self) -> AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>;
 
     /// How many neurons pairs were skipped as their source or destination voxel does not fit the
     /// given layouts, and so generate no neuron pairs
@@ -34,11 +34,11 @@ ConnectivityGenerator<FIQ, MappingInputLayout=NeuronLayoutVoxel<FIQ>,MappingOutp
         &self,
     ) -> impl ExactSizeIterator<Item=LocalNeuronIndexPair<FIQ>>;
 
-    fn source_dims(&self) -> &DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant> {
+    fn source_dims(&self) -> &DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant> {
         self.source_layout().get_cortical_layout_context()
     }
 
-    fn destination_dims(&self) -> &DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant> {
+    fn destination_dims(&self) -> &DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant> {
         self.destination_layout().get_cortical_layout_context()
     }
 }

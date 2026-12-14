@@ -14,11 +14,11 @@ bit_struct_builder! {
     /// processing. Used during neuron dynamics, neuron post processing, intra-neuron-synapse phase.
     /// Only modified by configuration / genome logic
     {
-        is_psp_uniform, // Cortical property, read during neuron processing phase,
-        is_psp_using_neuron_potential, // Cortical property, read during neuron processing phase
-        has_neuron_postprocessors, // set by calculation, read during neuron postprocessing
-        has_neuron_spike_trains, // set by calculation, read during intra-neuron-synapse phase
-        is_visualizer_active, // Cortical property or config set, read during intra-neuron-synapse phase
+        property_is_psp_uniform, // Cortical property, read during neuron processing phase,
+        property_is_psp_using_neuron_potential, // Cortical property, read during neuron processing phase
+        property_is_visualizer_active, // Cortical property or config set, read during intra-neuron-synapse phase
+        scratch_has_neuron_postprocessors, // set by calculation, read during neuron postprocessing
+        scratch_has_neuron_spike_trains, // set by calculation, read during intra-neuron-synapse phase
     }
 }
 
@@ -36,12 +36,12 @@ bit_struct_builder! {
     /// burst phases. This is written to by config change (rarely) and during neuron dynamics phase,
     /// and read during cortical post processing phase
     {
-        is_getting_incoming_fire, // 0
-        is_firing, // 1
-        is_probe_repressing_fire, // 2
-        is_probe_forcing_fire, // 3
-        is_psp_uniform, // 4
-        is_psp_using_neuron_potential, // 5
+        scratch_is_getting_incoming_fire, // 0
+        scratch_is_firing, // 1
+        property_is_probe_repressing_fire, // 2
+        property_is_probe_forcing_fire, // 3
+        property_is_psp_uniform, // 4
+        property_is_psp_using_neuron_potential, // 5
     }
 }
 
@@ -50,9 +50,9 @@ impl PerNeuronUbiquitousFlags {
     /// Given neuron model firing result, calculates if the final psp is of firing or not, stores
     /// it and returns it as well
     pub fn process_neuron_firing(&mut self, is_neuron_model_firing: bool) -> bool {
-        let mut is_firing = is_neuron_model_firing & !self.is_probe_repressing_fire();
-        is_firing |= self.is_probe_forcing_fire();
-        self.set_is_firing(is_firing);
+        let mut is_firing = is_neuron_model_firing & !self.property_is_probe_repressing_fire();
+        is_firing |= self.property_is_probe_forcing_fire();
+        self.set_scratch_is_firing(is_firing);
         is_firing
     }
 }

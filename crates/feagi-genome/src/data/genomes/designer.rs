@@ -6,7 +6,7 @@ use crate::data::genomes::Genome;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::{HashMap, HashSet};
-use feagi_connectome::connectome_basis::neuron_model::wrapped_indexing::CorticalAreaEngineIndex;
+use feagi_connectome::connectome_basis::neuron_model::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, NeuronVisualizationVoxelByteIndex};
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
 use crate::basis::brain_region::BrainRegionID;
@@ -66,7 +66,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             let context = CorticalAreaDesignerContext {
                 incoming_mappings: Default::default(),
                 outgoing_mappings: Default::default(),
-                cortical_area_index: CorticalAreaEngineIndex::QUANT_ZERO,
+                cortical_area_index: EngineCorticalIndex::QUANT_ZERO,
                 visualization_array_read_start_index: CorticalAreaVisualizationContext::<FIQ>::DimensionalVoxelIndex(NeuronVisualizationVoxelByteIndex::QUANT_ZERO),
                 engine_index: BurstEngineIndex(0),
             };
@@ -185,7 +185,7 @@ pub struct CorticalAreaDesignerContext<FIQ: FeagiIndexQuantization> {
     pub incoming_mappings: HashSet<CorticalIdentifier>,
     pub outgoing_mappings: HashSet<CorticalIdentifier>,
     /// What index is the cortical area saved under within the engine
-    pub cortical_area_index: CorticalAreaEngineIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub cortical_area_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     /// Where to start reading the information in the visualization feed
     pub visualization_array_read_start_index: CorticalAreaVisualizationContext<FIQ>,
     /// What engine is the cortical area under

@@ -95,7 +95,7 @@ pub trait NeuronModel: MembranePotentialQuantization {
     /// Statically generate the neuron scratch data during NeuroGenesis. Proxies through
     /// Self::NeurogenesisScratchVarianceGeneratorType
     fn generate_neuron_scratch<FIQ: FeagiIndexQuantization>(
-        index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
+        index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
         layout: &<Self::NeuronLayoutTag as NeuronLayoutTag>::Layout<FIQ>,
         internal_neuron_data: &Self::NeuronDataInternal
     ) -> Self::NeuronDataScratch {
@@ -109,7 +109,7 @@ pub trait NeuronModel: MembranePotentialQuantization {
     /// Statically generate the neuron variance data during NeuroGenesis. Proxies through
     /// Self::NeurogenesisScratchVarianceGeneratorType
     fn generate_neuron_variance<FIQ: FeagiIndexQuantization>(
-        index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
+        index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
         layout: &<Self::NeuronLayoutTag as NeuronLayoutTag>::Layout<FIQ>,
         variance: &Self::CorticalDataVariance
     ) -> Self::NeuronDataVariance {
@@ -141,17 +141,17 @@ pub mod wrapped_indexing {
 
     create_wrapped_quantized_unsigned_integer!(
         /// Represents the index of a cortical area within a burst engine
-        pub CorticalAreaEngineIndex
+        pub EngineCorticalIndex
     );
 
     create_wrapped_quantized_unsigned_integer!(
         /// Represents the index of a cortical area within a model and quantization
-        pub CorticalAreaQuantIndex
+        pub NeuronModelCorticalQuantIndex
     );
 
     create_wrapped_quantized_unsigned_integer!(
         /// Represents the index of a neuron within a burst engine
-        pub NeuronEngineIndex
+        pub EngineNeuronIndex
     );
 
     create_wrapped_quantized_unsigned_integer!(

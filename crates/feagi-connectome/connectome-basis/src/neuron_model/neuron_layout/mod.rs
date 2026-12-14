@@ -43,12 +43,12 @@ pub trait NeuronLayout<FIQ: FeagiIndexQuantization, >: Clone + Copy + Debug + Pa
     }
 
     /// Gets the (max) number of neurons that this layout encloses to have allocation for
-    fn get_number_neurons_to_allocate_for(&self) -> CorticalAreaNeuronCount<FIQ::NeuronIndexQuant>;
+    fn get_number_neurons_to_allocate_for(&self) -> CorticalAreaNeuronCount<FIQ::NeuronIndexCountQuant>;
 
     /// Gets the struct denoting the "location" of a neuron in the context of the cortical area
     fn get_neuron_layout_context(
         &self,
-        neuron_index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
+        neuron_index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
     ) -> Result<Self::NeuronLevelContext, NeuronLayoutError>; // TODO unchecked version
 }
 

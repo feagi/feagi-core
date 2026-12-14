@@ -31,7 +31,7 @@ impl CorticalXyzU32 {
         Self {x, y, z}
     }
 
-    pub fn from_dimensions_to_xyzd<FIQ: FeagiIndexQuantization>(dims: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>) -> (Self, u32) {
+    pub fn from_dimensions_to_xyzd<FIQ: FeagiIndexQuantization>(dims: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant>) -> (Self, u32) {
         let dims = dims.as_slice();
         (CorticalXyzU32 {
             x: dims[0].quant_to_u32_unchecked(),

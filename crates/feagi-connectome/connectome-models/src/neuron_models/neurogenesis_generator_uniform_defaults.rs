@@ -56,7 +56,7 @@ impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeurogenesisMethod<FIQ, NM> f
     fn spawn_neuron_data_at(
         &self,
         layout: &NeuronLayoutOf<FIQ, NM>,
-        index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
+        index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
     ) -> (NM::NeuronDataInternal, NM::NeuronDataScratch) {
         let internal = self.neuron_internal.clone();
         let scratch = NM::generate_neuron_scratch(index, layout, &internal);

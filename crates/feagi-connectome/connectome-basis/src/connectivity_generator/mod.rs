@@ -6,6 +6,7 @@ pub mod voxel_to_voxel;
 
 use std::fmt::Debug;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::connectivity_generator::voxel_to_voxel::all_to_all::ConnectivityGeneratorVoxelAllToAll;
 use crate::connectivity_generator::voxel_to_voxel::all_to_voxel::ConnectivityGeneratorAllToVoxel;
 use crate::connectivity_generator::voxel_to_voxel::single_voxel::ConnectivityGeneratorSingleVoxel;
@@ -13,8 +14,7 @@ use crate::connectivity_generator::voxel_to_voxel::vector::ConnectivityGenerator
 use crate::connectivity_generator::voxel_to_voxel::voxel_to_all::ConnectivityGeneratorVoxelToAll;
 use crate::neuron_model::neuron_layout::NeuronLayout;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_model::wrapped_indexing::AxonBundleSynapseLocalCount;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::synapse_model::wrapped_indexing::AxonBundleLocalSynapseCount;
 
 /// Used to create or remove connections
 pub trait ConnectivityGenerator<FIQ: FeagiIndexQuantization>:
@@ -24,8 +24,8 @@ Clone + Debug + Into<ConnectivityGeneratorEnum<FIQ>> + Send {
 }
 
 pub type LocalNeuronIndexPair<FIQ: FeagiIndexQuantization> = (
-    CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
-    CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
+    CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
+    CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
 );
 
 #[derive(Clone, Debug)]
@@ -50,11 +50,11 @@ pub enum ConnectivityGeneratorInitError {
 /// if the result does not fit the synapse index quantization
 fn checked_pair_count<FIQ: FeagiIndexQuantization>(
     factors: &[usize],
-) -> Result<AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant>, ConnectivityGeneratorInitError> {
+) -> Result<AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>, ConnectivityGeneratorInitError> {
     let total_pairs = factors.iter()
         .try_fold(1usize, |total, factor| total.checked_mul(*factor))
         .ok_or(ConnectivityGeneratorInitError::TooManySynapses)?;
-    AxonBundleSynapseLocalCount::quant_try_from_usize(total_pairs)
+    AxonBundleLocalSynapseCount::quant_try_from_usize(total_pairs)
         .map_err(|_| ConnectivityGeneratorInitError::TooManySynapses)
 }
 

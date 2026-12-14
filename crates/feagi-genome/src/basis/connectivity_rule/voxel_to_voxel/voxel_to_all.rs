@@ -12,11 +12,11 @@ use feagi_connectome::connectome_basis::connectivity_generator::ConnectivityGene
 /// source area to every neuron of the destination area.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ConnectivityRuleVoxelToAll<FIQ: FeagiIndexQuantization> {
-    source: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>,
+    source: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>,
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleVoxelToAll<FIQ> {
-    pub fn new(source: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>) -> Self {
+    pub fn new(source: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>) -> Self {
         Self { source }
     }
 }

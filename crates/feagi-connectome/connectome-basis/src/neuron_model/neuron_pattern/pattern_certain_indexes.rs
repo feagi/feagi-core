@@ -10,7 +10,7 @@ where
     NM: NeuronModel
 {
     layout: <NM::NeuronLayoutTag as NeuronLayoutTag>::Layout<FIQ>,
-    indexes: Vec<CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>>
+    indexes: Vec<CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>>
 }
 
 impl<FIQ, NM> NeuronPatternCertainIndexes<FIQ, NM>
@@ -20,7 +20,7 @@ where
 {
     pub fn new(
         layout: <NM::NeuronLayoutTag as NeuronLayoutTag>::Layout<FIQ>,
-        indexes: Vec<CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>>) -> Result<Self, NeuronPatternError> {
+        indexes: Vec<CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>>) -> Result<Self, NeuronPatternError> {
         // TODO check first that no index is out of range!
         Ok(Self { layout, indexes })
     }
@@ -35,7 +35,7 @@ where
         &self.layout
     }
 
-    fn iterate_neurons_indexes_to_edit(&self) -> impl Iterator<Item=CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>> {
+    fn iterate_neurons_indexes_to_edit(&self) -> impl Iterator<Item=CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>> {
         self.indexes.iter().copied()
     }
 }

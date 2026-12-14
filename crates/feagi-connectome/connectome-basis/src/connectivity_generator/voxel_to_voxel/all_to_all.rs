@@ -3,7 +3,7 @@ use crate::neuron_model::neuron_layout::NeuronLayout;
 use crate::connectivity_generator::voxel_to_voxel::ConnectivityGeneratorVoxelToVoxel;
 use crate::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_model::wrapped_indexing::{AxonBundleSynapseLocalCount, SynapseCount};
+use crate::synapse_model::wrapped_indexing::{AxonBundleLocalSynapseCount, SynapseCount};
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
@@ -13,7 +13,7 @@ use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 pub struct ConnectivityGeneratorVoxelAllToAll<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
     destination_layout: NeuronLayoutVoxel<FIQ>,
-    number_pairs: AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant>,
+    number_pairs: AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>,
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelAllToAll<FIQ> {
@@ -44,7 +44,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for Con
         &self.destination_layout
     }
 
-    fn number_of_neuron_pairs(&self) -> AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant> {
+    fn number_of_neuron_pairs(&self) -> AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant> {
         self.number_pairs
     }
     

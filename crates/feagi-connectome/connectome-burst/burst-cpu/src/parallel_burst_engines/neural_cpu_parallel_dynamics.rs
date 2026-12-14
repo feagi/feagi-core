@@ -1,5 +1,5 @@
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::BurstIndex;
+use feagi_basis::{BurstDelta, BurstIndex};
 use connectome_basis::neuron_model::{NeuralBurstEngineDynamics, NeuronModel};
 use connectome_basis::neuron_model::neuron_layout::NeuronLayoutOf;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -12,32 +12,29 @@ where
 {
     /// called per area. Called before neuron call
     fn process_model_cortical_area_dynamics(
-        burst_index: &BurstIndex<FIQ::BurstIndexQuant>,
+        // TODO does this need BurstDelta?
         layout_context: &NeuronLayoutOf<FIQ, NM>,
-        cortical_data: (
-            &NM::CorticalDataProperties,
-            &mut NM::CorticalDataInternal,
-            &mut NM::CorticalDataScratch
-        )
+        cortical_properties: &NM::CorticalDataProperties,
+        cortical_internal: &mut NM::CorticalDataInternal,
+        cortical_scratch: &mut NM::CorticalDataScratch,
+        // TODO should it be able to read/write neuron data? Other data? This question is relevant for memory
+        // TODO may be best to have the ability to read prior neuron spiking data for memory
     ) -> (); // TODO return type?
 
     /// called per neuron, outputs the firing potential (to processing buffer) to be further post processed (or ignored) and if we are firing
     fn process_model_neuron_dynamics(
         // Inputs as the incoming potential, but is output as the firing potential
         processing_buffer: &mut CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
-        burst_index: &BurstIndex<FIQ::BurstIndexQuant>,
+        burst_delta: &BurstDelta,
+
         layout_context: &NeuronLayoutOf<FIQ, NM>,
-        neuron_linear_index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
-        cortical_data: (
-            &NM::CorticalDataProperties,
-            &NM::CorticalDataInternal,
-            &NM::CorticalDataScratch
-        ),
-        neuron_data: (
-            &mut NM::NeuronDataInternal,
-            &mut NM::NeuronDataScratch,
-            &NM::NeuronDataVariance
-        ),
+        neuron_linear_index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
+        cortical_properties: &NM::CorticalDataProperties,
+        cortical_internal: &NM::CorticalDataInternal,
+        cortical_scratch: &NM::CorticalDataScratch,
+        neuron_internal:&mut NM::NeuronDataInternal,
+        neuron_scratch:&mut NM::NeuronDataScratch,
+        neuron_variance:&mut NM::NeuronDataVariance,
     ) -> bool; // true if firing
 
 
@@ -47,32 +44,35 @@ where
     fn process_neuron_dynamics_for_psp(
         // Inputs as the incoming potential, but is output as the firing potential
         processing_buffer: &mut CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
-        burst_index: &BurstIndex<FIQ::BurstIndexQuant>,
+        current_burst_index: &BurstIndex,
+        burst_index_of_last_firing: &mut BurstIndex,
         layout_context: &NeuronLayoutOf<FIQ, NM>,
-        neuron_linear_index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
-        cortical_data: (
-            &NM::CorticalDataProperties,
-            &NM::CorticalDataInternal,
-            &NM::CorticalDataScratch
-        ),
-        neuron_data: (
-            &mut NM::NeuronDataInternal,
-            &mut NM::NeuronDataScratch,
-            &NM::NeuronDataVariance
-        ),
+        neuron_linear_index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
+        cortical_properties: &NM::CorticalDataProperties,
+        cortical_internal: &NM::CorticalDataInternal,
+        cortical_scratch: &NM::CorticalDataScratch,
+        neuron_internal:&mut NM::NeuronDataInternal,
+        neuron_scratch:&mut NM::NeuronDataScratch,
+        neuron_variance:&mut NM::NeuronDataVariance,
         cortical_flags: &CorticalAreaUbiquitousFlags,
         cortical_level_psp: &CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         neuron_inversed_outgoing_connection_count: &InverseOutgoingConnectionCount<NM::MembranePotentialQuant>,
         neuron_flags: &mut PerNeuronUbiquitousFlags
     ) {
+        
+        let burst_delta = BurstDelta::from_burst_indexes(current_burst_index, burst_index_of_last_firing);
 
         let model_is_firing = Self::process_model_neuron_dynamics(
             processing_buffer,
-            burst_index,
+            &burst_delta,
             layout_context,
             neuron_linear_index,
-            cortical_data,
-            neuron_data
+            cortical_properties,
+            cortical_internal,
+            cortical_scratch,
+            neuron_internal,
+            neuron_scratch,
+            neuron_variance
         );
 
         // At this point processing_buffer holds the firing potential if the model fired, otherwise
@@ -84,15 +84,20 @@ where
         // The modifiers of the outgoing potential only apply to a neuron that is firing. One that
         // is not keeps what the model left it, as that is the charge it starts its next burst with
         if !is_firing {
+            // TODO shouldn't we be setting our PSP to something?
             return;
         }
 
-        if !cortical_flags.is_psp_using_neuron_potential() {
+        // We are firing
+        
+        *burst_index_of_last_firing = current_burst_index.clone();
+        
+        if !cortical_flags.property_is_psp_using_neuron_potential() {
             *processing_buffer = *cortical_level_psp;
         }
 
         // We divide out the outgoing potential when PSP Uniformity is DISABLED!!!!!!!!!!!
-        if !cortical_flags.is_psp_uniform() {
+        if !cortical_flags.property_is_psp_uniform() {
             *processing_buffer *= CorticalAreaNeuronPotential::new(neuron_inversed_outgoing_connection_count.deref());
         }
     }

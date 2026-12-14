@@ -1,14 +1,58 @@
-use crate::create_wrapped_quantized_unsigned_integer;
-use crate::quantization::prelude::QuantizedUnsignedIntegerUnwrappedTrait;
+use serde::{Deserialize, Serialize};
 
-create_wrapped_quantized_unsigned_integer!(
-    /// Defines the burst index, the current "tick" that the burst engine is on
-    pub BurstIndex
-);
+/// Defines the burst index, the current "tick" that the burst engine is on. u16 only but
+/// has a range of 16k as it starts from 16k and goes to 32k before looping for optimization and
+/// rollover reasons
+#[derive(Copy, Clone, Debug, Serialize, Deserialize, PartialEq, Hash, Eq)]
+pub struct BurstIndex(u16);
 
-impl<Q: QuantizedUnsignedIntegerUnwrappedTrait> BurstIndex<Q> {
-    /// Calculates the halfway point to the max quant value. Needed to know when to rollover
-    pub fn halfway_point() -> Self {
-        BurstIndex::new(Q::QUANT_MAX / (Q::QUANT_ONE + Q::QUANT_ONE))
+impl BurstIndex {
+    /// Burst index starts counting at the half way point of u16
+    pub const HALF_WAY: BurstIndex = BurstIndex(u16::MAX / 2);
+    
+    pub fn get_u16(&self) -> &u16 {
+        &self.0
+    }
+    
+    /// Increments by one. If it is about to rollover, starts over at the HALF_WAY and returns true,
+    /// otherwise simply increments and returns false
+    pub fn increment_with_rollover(&mut self) -> bool {
+        if self.0 == u16::MAX / 2 {
+            self.0 = u16::MAX / 2;
+            true
+        } else {
+            self.0 += 1;
+            false
+        }
+    }
+}
+
+impl Default for BurstIndex {
+    fn default() -> Self {
+        BurstIndex::HALF_WAY
+    }
+}
+
+/// Defines some delta (number of bursts) since some event. Used more commonly in models directly
+/// since we care about the time since something, not timestamps. Dependent on comparing 2
+/// 'BurstIndex's. The effective range is 1 (happened previous burst) to 16k, as the interval of
+/// `BurstIndex` is also 16k. A value of 0 indicates the current burst
+#[derive(Copy, Clone, Debug, Serialize, Deserialize, PartialEq, Hash, Eq, Default)]
+pub struct BurstDelta(u16);
+
+impl BurstDelta {
+    pub fn from_burst_indexes(current_index: &BurstIndex, previous_activity_index: &BurstIndex) -> BurstDelta {
+        // If this happens it means that a rollover happened and we didnt update these values accordingly
+        debug_assert!(current_index.0 < previous_activity_index.0, "Failed to rollover BurstDelta!");
+        Self(current_index.0 - previous_activity_index.0)
+    }
+    
+    /// Inplace variant of `from_burst_indexes`
+    pub fn update_from_burst_indexes(&mut self, current_index: &BurstIndex, previous_activity_index: &BurstIndex) {
+        *self = Self::from_burst_indexes(current_index, previous_activity_index);
+    }
+
+    pub fn get_u16(&self) -> &u16 {
+        &self.0
     }
 }

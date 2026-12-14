@@ -2,12 +2,13 @@ pub mod model_data;
 pub mod voxel_to_voxel;
 
 use crate::neuron_model::neuron_layout::NeuronLayoutTag;
-use crate::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
+use crate::quantization_levels::{FeagiIndexQuantization};
 use crate::synapse_model::model_data::{AxonBundleDataInternalSpecification, AxonBundleDataPropertiesSpecification, AxonBundleDataScratchSpecification, SynapseDataInternalSpecification, SynapseDataScratchSpecification};
 
-pub trait SynapseModel: MembranePotentialQuantization {
 
-    /// What type of layout the source area is allowed to have
+pub trait SynapseModel: Sized {
+
+    /// What type of layout the source area(s) is allowed to have
     type SourceAreaLayoutTagRestriction: NeuronLayoutTag;
 
     /// What type of layout the destination area is allowed to have
@@ -28,6 +29,9 @@ pub trait SynapseModel: MembranePotentialQuantization {
     /// The per synapse level data that should not be saved to the connectome
     /// (starts clean with every init)
     type SynapseDataScratch: SynapseDataScratchSpecification<Self>;
+
+    /// The Quant Kind enum for this synapse model
+    type QuantKind: core::fmt::Debug;
 }
 
 /// Names one synapse model as a whole, across its quantization levels
@@ -50,36 +54,48 @@ pub mod wrapped_indexing {
 
     create_wrapped_quantized_unsigned_integer!(
         /// Represents the index of an axon bundle within a burst engine
-        pub AxonBundleEngineIndex
+        pub EngineAxonBundleIndex
     );
-
+    
     create_wrapped_quantized_unsigned_integer!(
         /// Represents the index of an axon bundle within a model and quantization
-        pub AxonBundleQuantIndex
+        pub SynapseModelAxonBundleQuantIndex
     );
 
     create_wrapped_quantized_unsigned_integer!(
         /// Represents the index of a synapse within a burst engine
-        pub SynapseEngineIndex
+        pub EngineSynapseIndex
     );
 
     create_wrapped_quantized_unsigned_integer!(
         /// Represents the index of a synapse within a model and quantization
-        pub SynapseQuantIndex
+        pub SynapseModelSynapseQuantIndex
     );
 
+    create_wrapped_quantized_unsigned_integer!(
+        /// Index of a synapse within an Axon Bundle
+        pub AxonBundleLocalSynapseIndex
+    );
+
+    create_wrapped_quantized_unsigned_integer!(
+        /// Number of synapses within an Axon Bundle
+        pub AxonBundleLocalSynapseCount
+    );
+
+    create_wrapped_quantized_unsigned_integer!(
+        /// Number of synapses in general
+        pub SynapseCount
+    );
+
+    /*
     create_wrapped_quantized_unsigned_integer!(
     /// Index of a synapse relative to its Axon Bundle
     pub AxonBundleSynapseLocalIndex
 );
 
-    create_wrapped_quantized_unsigned_integer!(
-    /// Number of synapses within an Axon Bundle
-    pub AxonBundleSynapseLocalCount
-);
 
-    create_wrapped_quantized_unsigned_integer!(
-    /// Number of synapses in general
-    pub SynapseCount
-);
+
+
+
+     */
 }

@@ -19,9 +19,13 @@ pub enum NeuralProcessingUnitRequest<FIQ: FeagiIndexQuantization, BEI: EngineInd
     Resume,
     /// Sends connectome edit a specific burst engine
     ConnectomeEdit(BEI, ConnectomeEditEnum<FIQ>),
+    
+    // TODO vectorization
+    /*
     #[cfg(feature = "alloc")]
     /// Sends connectome edits to burst engines in a batch for faster processing
     ConnectomeEdits(Vec<(BEI, ConnectomeEditEnum<FIQ>)>)
+     */
 }
 
 /// (Custom) Responses for a NPU
@@ -36,11 +40,13 @@ pub enum NeuralProcessingUnitResultant<FIQ: FeagiIndexQuantization, BEI: EngineI
     Resumed,
     /// What a single connectome edit returned
     ConnectomeEdit(BEI, Result<ConnectomeEditResultantEnum<FIQ>, ConnectomeEditError<FIQ>>),
+    // TODO Vectorization
+    /*
     #[cfg(feature = "alloc")]
     /// What a batch of connectome edits returned. If any of them error, the batch will stop. 
     /// completed steps will and the errored step will return
     ConnectomeEdits(Result<Vec<ConnectomeEditResultantEnum<FIQ>>, ConnectomeEditError<FIQ>>), // TODO the offending burst engine index must return too!
-
+     */
 }
 
 

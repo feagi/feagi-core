@@ -7,14 +7,14 @@ use crate::quantization_levels::FeagiIndexQuantization;
 /// General linear layout that can grow up to one neuron per burst
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NeuronLayoutSingleSteppedDynamic<FIQ: FeagiIndexQuantization> {
-    neuron_count: CorticalAreaNeuronCount<FIQ::NeuronIndexQuant>
+    neuron_count: CorticalAreaNeuronCount<FIQ::NeuronIndexCountQuant>
 }
 
 impl<FIQ: FeagiIndexQuantization, > NeuronLayout<FIQ> for NeuronLayoutSingleSteppedDynamic<FIQ> {
     const CHANGE_POLICY: NeuronLayoutChangePolicy = NeuronLayoutChangePolicy::GrowthBySingleNeuron;
     const SPARSITY: NeuronLayoutSparsity = NeuronLayoutSparsity::Sparse;
-    type CorticalLevelContext = CorticalAreaNeuronCount<FIQ::NeuronIndexQuant>;
-    type NeuronLevelContext = CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>;
+    type CorticalLevelContext = CorticalAreaNeuronCount<FIQ::NeuronIndexCountQuant>;
+    type NeuronLevelContext = CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>;
     
     // yes these are trivial lol
 
@@ -26,13 +26,13 @@ impl<FIQ: FeagiIndexQuantization, > NeuronLayout<FIQ> for NeuronLayoutSingleStep
         CorticalLayoutContextEnum::SingleSteppedDynamic(*context)
     }
 
-    fn get_number_neurons_to_allocate_for(&self) -> CorticalAreaNeuronCount<FIQ::NeuronIndexQuant> {
+    fn get_number_neurons_to_allocate_for(&self) -> CorticalAreaNeuronCount<FIQ::NeuronIndexCountQuant> {
         self.neuron_count
     }
 
     fn get_neuron_layout_context(
         &self,
-        neuron_index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>)
+        neuron_index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>)
         -> Result<Self::NeuronLevelContext, NeuronLayoutError> {
         Ok(neuron_index.clone())
     }

@@ -3,7 +3,7 @@ use crate::connectivity_generator::{checked_pair_count, ConnectivityGenerator, C
 use crate::neuron_model::neuron_layout::NeuronLayout;
 use crate::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_model::wrapped_indexing::{AxonBundleSynapseLocalCount, SynapseCount};
+use crate::synapse_model::wrapped_indexing::{AxonBundleLocalSynapseCount, SynapseCount};
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
@@ -15,8 +15,8 @@ use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 pub struct ConnectivityGeneratorAllToVoxel<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
     destination_layout: NeuronLayoutVoxel<FIQ>,
-    destination: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>,
-    number_pairs: AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant>,
+    destination: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>,
+    number_pairs: AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>,
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorAllToVoxel<FIQ> {
@@ -24,7 +24,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorAllToVoxel<FIQ> {
     pub fn new(
         source_layout: NeuronLayoutVoxel<FIQ>,
         destination_layout: NeuronLayoutVoxel<FIQ>,
-        destination: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>,
+        destination: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>,
     ) -> Result<Self, ConnectivityGeneratorInitError> {
         // A destination voxel outside the destination area leaves no valid voxel pairs
         let number_pairs = checked_pair_count::<FIQ>(&[
@@ -62,7 +62,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for Con
         &self.destination_layout
     }
 
-    fn number_of_neuron_pairs(&self) -> AxonBundleSynapseLocalCount<FIQ::SynapseIndexCountQuant> {
+    fn number_of_neuron_pairs(&self) -> AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant> {
         self.number_pairs
     }
 

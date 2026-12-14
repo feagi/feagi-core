@@ -16,13 +16,13 @@ where
     ) -> NM::CorticalDataScratch;
 
     fn static_get_neuron_scratch(
-        index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
+        index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
         layout: &<NM::NeuronLayoutTag as NeuronLayoutTag>::Layout<FIQ>,
         internal_neuron_data: &NM::NeuronDataInternal
     ) -> NM::NeuronDataScratch;
 
     fn static_get_neuron_variance(
-        index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
+        index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
         layout: &<NM::NeuronLayoutTag as NeuronLayoutTag>::Layout<FIQ>,
         variance: &NM::CorticalDataVariance
     ) -> NM::NeuronDataVariance;

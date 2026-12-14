@@ -146,6 +146,13 @@ impl<FIQ: FeagiIndexQuantization> NMNeurogenesisTagType<FIQ> for NMNeurogenesisS
     }
 }
 
+/// Tag for selecting cortical level properties of a cortical area of a neuron model
+pub struct NMCorticalPropertiesTag;
+
+impl NMPayloadTag for NMCorticalPropertiesTag {
+    type Of<NM: NeuronModel> = NM::CorticalDataProperties;
+}
+
 //endregion
 
 //region Enum

@@ -35,11 +35,11 @@ where
         &self.layout
     }
 
-    fn iterate_neurons_indexes_to_edit(&self) -> impl Iterator<Item=CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>> {
+    fn iterate_neurons_indexes_to_edit(&self) -> impl Iterator<Item=CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>> {
         let number_neurons = self.layout.get_number_neurons_to_allocate_for().quant_to_usize();
         let range = 0..number_neurons;
         range.map(move |i | {
-            let index= &CorticalAreaNeuronLocalIndex::<FIQ::NeuronIndexQuant>::quant_from_usize_unchecked(i);
+            let index= &CorticalAreaNeuronLocalIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(i);
             *index
         })
     }

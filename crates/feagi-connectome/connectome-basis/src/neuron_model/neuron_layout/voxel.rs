@@ -9,7 +9,7 @@ use crate::quantization_levels::FeagiIndexQuantization;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NeuronLayoutVoxel<FIQ: FeagiIndexQuantization> {
-    helper: SpatialHelper<FIQ::NeuronIndexQuant, AxisOrderDecrementing<4>, 4>
+    helper: SpatialHelper<FIQ::NeuronIndexCountQuant, AxisOrderDecrementing<4>, 4>
 }
 
 impl<FIQ: FeagiIndexQuantization> NeuronLayoutVoxel<FIQ> {
@@ -17,15 +17,15 @@ impl<FIQ: FeagiIndexQuantization> NeuronLayoutVoxel<FIQ> {
     /// `get_neuron_layout_context`. Does NOT check that the coordinates fit this layout!
     pub fn neuron_coordinates_to_index(
         &self,
-        coordinates: &DimensionalCorticalAreaNeuronCoordinates<FIQ::NeuronIndexQuant>,
-    ) -> CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant> {
+        coordinates: &DimensionalCorticalAreaNeuronCoordinates<FIQ::NeuronIndexCountQuant>,
+    ) -> CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant> {
         CorticalAreaNeuronLocalIndex::new(self.helper.coordinate_to_linear(coordinates))
     }
 
     /// If the given voxel lies within the XYZ dimensions of this layout
     pub fn contains_voxel(
         &self,
-        voxel: &CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>,
+        voxel: &CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>,
     ) -> bool {
         // Zipping stops after XYZ, since voxels have no density axis
         voxel.as_slice().iter().zip(self.helper.get_dimensions().as_slice().iter())
@@ -36,15 +36,15 @@ impl<FIQ: FeagiIndexQuantization> NeuronLayoutVoxel<FIQ> {
     /// Does NOT check that the voxel or the density position fit this layout!
     pub fn voxel_neuron_to_index(
         &self,
-        voxel: &CorticalAreaVoxelCoordinates<FIQ::NeuronIndexQuant>,
+        voxel: &CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>,
         density_position: usize,
-    ) -> CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant> {
+    ) -> CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant> {
         let [x, y, z] = voxel.as_slice();
         self.neuron_coordinates_to_index(&SpatialCoordinate::new_coordinate([
             x.deref(),
             y.deref(),
             z.deref(),
-            FIQ::NeuronIndexQuant::quant_from_usize_unchecked(density_position),
+            FIQ::NeuronIndexCountQuant::quant_from_usize_unchecked(density_position),
         ]))
     }
 }
@@ -54,8 +54,8 @@ impl<FIQ: FeagiIndexQuantization, > NeuronLayout<FIQ> for NeuronLayoutVoxel<FIQ>
     const CHANGE_POLICY: NeuronLayoutChangePolicy = NeuronLayoutChangePolicy::Fixed;
     const SPARSITY: NeuronLayoutSparsity = NeuronLayoutSparsity::Dense;
 
-    type CorticalLevelContext = DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>;
-    type NeuronLevelContext = DimensionalCorticalAreaNeuronCoordinates<FIQ::NeuronIndexQuant>;
+    type CorticalLevelContext = DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant>;
+    type NeuronLevelContext = DimensionalCorticalAreaNeuronCoordinates<FIQ::NeuronIndexCountQuant>;
 
     fn get_cortical_layout_context(&self) -> &Self::CorticalLevelContext {
         self.helper.get_dimensions()
@@ -65,13 +65,13 @@ impl<FIQ: FeagiIndexQuantization, > NeuronLayout<FIQ> for NeuronLayoutVoxel<FIQ>
         CorticalLayoutContextEnum::Voxel(*context)
     }
 
-    fn get_number_neurons_to_allocate_for(&self) -> CorticalAreaNeuronCount<FIQ::NeuronIndexQuant> {
+    fn get_number_neurons_to_allocate_for(&self) -> CorticalAreaNeuronCount<FIQ::NeuronIndexCountQuant> {
         CorticalAreaNeuronCount::quant_from_usize_unchecked(
             self.helper.get_dimensions().spatial_element_count()
         )
     }
 
-    fn get_neuron_layout_context(&self, neuron_index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>) -> Result<Self::NeuronLevelContext, NeuronLayoutError> {
+    fn get_neuron_layout_context(&self, neuron_index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>) -> Result<Self::NeuronLevelContext, NeuronLayoutError> {
         Ok(self.helper.linear_to_coordinate(neuron_index.deref()))
     }
 }
@@ -156,7 +156,7 @@ NeuronLayoutRestrictorVoxelBound<FIQ, X_MIN, Y_MIN, Z_MIN, D_MIN, X_MAX, Y_MAX, 
 }
 
 fn validate_quant_limits<FIQ: FeagiIndexQuantization>(
-    context: &DimensionalCorticalAreaDimensions<FIQ::NeuronIndexQuant>
+    context: &DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant>
 ) -> Result<(), NeuronLayoutError> {
     let [x, y, z, d ] = context.as_slice();
     let mut r = x.quant_to_usize().checked_mul(y.quant_to_usize()).ok_or_else(

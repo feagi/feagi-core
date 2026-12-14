@@ -96,7 +96,7 @@ where
     fn spawn_neuron_data_at(
         &self,
         layout: &NeuronLayoutOf<FIQ, NM>,
-        index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
+        index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
     ) -> (NM::NeuronDataInternal, NM::NeuronDataScratch) {
         let internal = self.neuron_internal[index.quant_to_usize()].clone();
         let scratch = NM::generate_neuron_scratch(index, layout, &internal);

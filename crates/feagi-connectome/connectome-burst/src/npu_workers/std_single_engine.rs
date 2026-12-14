@@ -6,7 +6,7 @@ use crate::worker_commands::{NeuralProcessingUnitRequest, NeuralProcessingUnitRe
 use burst_basis::connectome_editing::ConnectomeEditError;
 use burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
 use burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationSupport};
-use burst_basis::BurstEngine;
+use burst_basis::burst_engine::BurstEngine;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
 use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
@@ -192,8 +192,10 @@ where
                 // NOTE: System will pause when edits are submitted, and must be unpaused after
 
                 // index is irrelevant, just return it
-                NeuralProcessingUnitResultant::ConnectomeEdit(i, self.burst_engine.handle_connectome_edit_enum(edit).await)
+                NeuralProcessingUnitResultant::ConnectomeEdit(i, self.burst_engine.run_connectome_edit(edit).await)
             }
+            // TODO Vectorization
+            /*
             NeuralProcessingUnitRequest::ConnectomeEdits(edits) => {
                 self.paused = true; // NOTE: System will pause when edits are submitted, and must be unpaused after
                 let mut successfuls = vec![];
@@ -212,6 +214,7 @@ where
                 }
                 return NeuralProcessingUnitResultant::ConnectomeEdits(Ok(successfuls));
             }
+             */
         }
     }
 }

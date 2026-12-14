@@ -24,30 +24,30 @@ where
 
 /// The cortical level data that should be exposed to genome developers. Not mutable during
 /// cortical processing
-pub trait CorticalDataPropertiesSpecification<NM: NeuronModel>: Clone + Debug + PartialEq + Serialize + DeserializeOwned + Sync + Send {
+pub trait CorticalDataPropertiesSpecification<NM: NeuronModel>: Clone + Debug + PartialEq + Serialize + DeserializeOwned + Sync + Send + Sized {
     // Any cortical area model data should be defined here (for the specification)
 }
 
 /// The cortical level data that is for mutable internal processing, will not be
 /// exposed to genome developers but is saved in the connectome
-pub trait CorticalDataInternalSpecification<NM: NeuronModel>: Clone + Debug + PartialEq + Serialize + DeserializeOwned + Sync + Send {
+pub trait CorticalDataInternalSpecification<NM: NeuronModel>: Clone + Debug + PartialEq + Serialize + DeserializeOwned + Sync + Send + Sized {
     // Any cortical area model data should be defined here (for the specification)
 }
 
 /// The cortical level data that is used for runtime processing, is not exposed to
 /// genome developers nor is it saved (starts clean with every init)
-pub trait CorticalDataScratchSpecification<NM: NeuronModel>: Clone + Debug + PartialEq + Serialize + DeserializeOwned + Sync + Send {
+pub trait CorticalDataScratchSpecification<NM: NeuronModel>: Clone + Debug + PartialEq + Serialize + DeserializeOwned + Sync + Send + Sized {
     // Any cortical area model data should be defined here (for the specification)
 }
 
 /// The cortical level data that the per neuron variance data is derived from. Exposed to genome
 /// developers, and editable during runtime by writing the per neuron variance data again
-pub trait CorticalDataVarianceSpecification<NM: NeuronModel>: Clone + Debug + PartialEq + Serialize + DeserializeOwned + Sync + Send {
+pub trait CorticalDataVarianceSpecification<NM: NeuronModel>: Clone + Debug + PartialEq + Serialize + DeserializeOwned + Sync + Send + Sized {
     /// What the variance data of a neuron should be at the given index
     fn neuron_variance_at<FIQ: FeagiIndexQuantization>(
         &self,
         layout: &NeuronLayoutOf<FIQ, NM>,
-        index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
+        index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
     ) -> NM::NeuronDataVariance;
 
     /// Writes the variance data of every neuron into a preallocated slice, one element per neuron.
@@ -68,19 +68,19 @@ pub trait CorticalDataVarianceSpecification<NM: NeuronModel>: Clone + Debug + Pa
 
 /// The per neuron level data that should be saved to the connectome
 pub trait NeuronDataInternalSpecification<NM: NeuronModel>: Clone + Debug + PartialEq + Serialize
-+ DeserializeOwned + Sync + Send {
++ DeserializeOwned + Sync + Send + Sized {
     // Any cortical area model data should be defined here (for the specification)
 }
 
 /// The per neuron level data that should not be saved to the connectome
 /// (starts clean with every init)
 pub trait NeuronDataScratchSpecification<NM: NeuronModel>: Clone + Debug + PartialEq + Serialize
-+ DeserializeOwned + Sync + Send {
++ DeserializeOwned + Sync + Send + Sized {
     // Any cortical area model data should be defined here (for the specification)
 }
 
 /// The per neuron level data derived from the cortical variance. Read only to neuron dynamics, and
 /// not saved to the connectome
-pub trait NeuronDataVarianceSpecification<NM: NeuronModel>: Clone + Debug + PartialEq + Sync + Send {
+pub trait NeuronDataVarianceSpecification<NM: NeuronModel>: Clone + Debug + PartialEq + Sync + Send + Sized {
     // Any cortical area model data should be defined here (for the specification)
 }

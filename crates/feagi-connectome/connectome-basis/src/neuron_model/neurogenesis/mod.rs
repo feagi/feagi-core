@@ -46,7 +46,7 @@ where
     fn spawn_neuron_data_at(
         &self, // NOTE: make sure the implementation makes use of variance!
         layout: &NeuronLayoutOf<FIQ, NM>,
-        index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
+        index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
     ) -> (NM::NeuronDataInternal, NM::NeuronDataScratch);
 
 }

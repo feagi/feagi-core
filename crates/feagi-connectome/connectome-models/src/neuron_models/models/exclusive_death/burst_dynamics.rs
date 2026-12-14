@@ -59,7 +59,7 @@ where
         _processing_buffer: &mut CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         _burst_index: &BurstIndex<FIQ::BurstIndexQuant>,
         _layout_context: &NeuronLayoutOf<FIQ, NM>,
-        _neuron_linear_index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexQuant>,
+        _neuron_linear_index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
         _cortical_data: (&NM::CorticalDataProperties, &NM::CorticalDataInternal, &NM::CorticalDataScratch),
         _neuron_data: (&mut NM::NeuronDataInternal, &mut NM::NeuronDataScratch, &NM::NeuronDataVariance),
     ) -> bool {
