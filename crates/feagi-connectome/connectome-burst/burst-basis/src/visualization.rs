@@ -1,6 +1,7 @@
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::visualization::BurstVisualizationData;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelBuilder, FeagiChannelTransmitter};
+#[cfg(feature = "alloc")]
 use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
 
 /// Used by a burst engine to indicate visualization support. Only a marker; it never crosses

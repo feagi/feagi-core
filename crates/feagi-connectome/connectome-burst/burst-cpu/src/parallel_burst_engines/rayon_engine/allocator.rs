@@ -1,4 +1,6 @@
-use burst_basis::connectome_editing::{ConnectomeAllocator, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing, ConnectomeEditResultantNothing, ConnectomeEditStep};
+use burst_basis::connectome_editing::{ConnectomeAllocator, ConnectomeAllocatorData, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing, ConnectomeEditResultantNothing, ConnectomeEditStep};
+#[cfg(feature = "allow-reshape-edits")]
+use burst_basis::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStep, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalMappingAdd, ConnectomeReshapeStepHandler, ConnectomeReshapingAllocator};
 use connectome_basis::neuron_model::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
@@ -40,9 +42,14 @@ struct CorticalAreaDetails<FIQ: FeagiIndexQuantization> {
 //endregion
 
 
-impl<FIQ: FeagiIndexQuantization> ConnectomeAllocator<FIQ> for RayonConnectomeAllocator<FIQ> {
+impl<FIQ: FeagiIndexQuantization> ConnectomeAllocatorData for RayonConnectomeAllocator<FIQ> {
     type AllocatorConnectomeData = RayonData<FIQ>;
 }
+
+impl<FIQ: FeagiIndexQuantization> ConnectomeAllocator<FIQ> for RayonConnectomeAllocator<FIQ> {}
+
+#[cfg(feature = "allow-reshape-edits")]
+impl<FIQ: FeagiIndexQuantization> ConnectomeReshapingAllocator<FIQ> for RayonConnectomeAllocator<FIQ> {}
 
 
 //region Handlers
@@ -74,7 +81,42 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCorti
 
 // region Resizing
 
+impl<FIQ: FeagiIndexQuantization> ConnectomeReshapingAllocator<FIQ> for RayonConnectomeAllocator<FIQ> {}
 
+impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCorticalAreaAdd<FIQ>, ConnectomeData=<Self as ConnectomeAllocatorData>::AllocatorConnectomeData> for RayonConnectomeAllocator<FIQ> {
+    type ConnectomeData = ();
+
+    async fn handle_reshape(&mut self, step: ConnectomeReshapeStepCorticalAreaAdd<FIQ>, data: &mut Self::ConnectomeData) -> Result<ConnectomeReshapeStepCorticalAreaAdd<FIQ>::Resultant, ConnectomeReshapeError<FIQ>> {
+        todo!()
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCorticalMappingAdd<FIQ>, ConnectomeData=<Self as ConnectomeAllocatorData>::AllocatorConnectomeData> for RayonConnectomeAllocator<FIQ> {
+    type ConnectomeData = ();
+
+    async fn handle_reshape(&mut self, step: ConnectomeReshapeStepCorticalMappingAdd<FIQ>, data: &mut Self::ConnectomeData) -> Result<ConnectomeReshapeStepCorticalMappingAdd<FIQ>::Resultant, ConnectomeReshapeError<FIQ>> {
+        todo!()
+    }
+}
+
+
+#[cfg(feature = "allow-reshape-edits")]
+impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCorticalAreaAdd<FIQ>> for RayonConnectomeAllocator<FIQ> {
+    type ConnectomeData = RayonData<FIQ>;
+
+    async fn handle_reshape(&mut self, _step: ConnectomeReshapeStepCorticalAreaAdd<FIQ>, _data: &mut Self::ConnectomeData) -> Result<<ConnectomeReshapeStepCorticalAreaAdd<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
+        todo!()
+    }
+}
+
+#[cfg(feature = "allow-reshape-edits")]
+impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCorticalMappingAdd<FIQ>> for RayonConnectomeAllocator<FIQ> {
+    type ConnectomeData = RayonData<FIQ>;
+
+    async fn handle_reshape(&mut self, _step: ConnectomeReshapeStepCorticalMappingAdd<FIQ>, _data: &mut Self::ConnectomeData) -> Result<<ConnectomeReshapeStepCorticalMappingAdd<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
+        todo!()
+    }
+}
 
 //endregion
 

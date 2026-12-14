@@ -30,6 +30,11 @@ burst-esp32 = [
     "connectome-burst/burst-esp32",
 ]
 
+allow-reshape-edits = [
+    "alloc",
+    "connectome-burst/allow-reshape-edits"
+]
+
 
 [dependencies]
 # Child Crates

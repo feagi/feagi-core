@@ -25,6 +25,11 @@ alloc = [
     "burst-cpu?/alloc", "burst-esp32?/alloc",
 ]
 
+allow-reshape-edits = [
+    "alloc",
+    "burst-basis/allow-reshape-edits"
+]
+
 # Multithreaded CPU engine (rayon)
 burst-cpu = [
     "std",

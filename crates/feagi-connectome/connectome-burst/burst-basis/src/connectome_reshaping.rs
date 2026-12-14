@@ -1,82 +1,71 @@
 //! Connectome Reshaping is a subset of connectome edits, and involve edits which add / remove
 //! data from the connectome. Ergo, alloc access is required.
 
+#![cfg(feature = "allow-reshape-edits")]
+
+use crate::connectome_editing::ConnectomeAllocatorData;
 use connectome_basis::neuron_model::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_model::wrapped_indexing::EngineAxonBundleIndex;
 use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
 use connectome_models::neuron_models::models::{NMEnum, NMNeurogenesisStorageOrGeneratorTag};
 
-/// Implements `ConnectomeReshapeStep`, `ConnectomeReshapeStepResultant`, and the conversions into
-/// `ConnectomeReshapeStepEnum` / `ConnectomeReshapeStepResultantEnum` for a single step.
-/// The optional `<FIQ>` marks that the step and resultant structs are generic over FIQ
-macro_rules! _impl_connectome_reshape_step_requirements {
-    {$StepSpecificName:ident $(<$Generic:ident>)?} => {
-        paste::paste! {
 
-            impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStep<FIQ> for [<ConnectomeReshapeStep $StepSpecificName>]$(<$Generic>)? {
-                type Resultant = [<ConnectomeReshapeResultant $StepSpecificName>]$(<$Generic>)?;
+macro_rules! create_step_and_result_enums {
+    {
+        $($StepSpecificName:ident : $Step:ty => $Resultant:ty),+ $(,)?
+    } => {
+
+
+        pub enum ConnectomeReshapeStepEnum<FIQ: FeagiIndexQuantization> {
+            $($StepSpecificName($Step),)+
+        }
+
+        #[derive(Debug)]
+        pub enum ConnectomeReshapeStepResultantEnum<FIQ: FeagiIndexQuantization> {
+            $($StepSpecificName($Resultant),)+
+        }
+
+        /// Implemented by burst engines that can handle every reshape step
+        pub trait ConnectomeReshapingAllocator<FIQ: FeagiIndexQuantization>:
+        ConnectomeAllocatorData
+        $(+ ConnectomeReshapeStepHandler<FIQ, $Step, ConnectomeData=<Self as ConnectomeAllocatorData>::AllocatorConnectomeData>)+
+        {
+            async fn handle_connectome_reshape_step_enum(&mut self, step: ConnectomeReshapeStepEnum<FIQ>, connectome_data: &mut Self::AllocatorConnectomeData)
+                -> Result<ConnectomeReshapeStepResultantEnum<FIQ>, ConnectomeReshapeError<FIQ>> {
+
+                match step {
+                    $(
+                        ConnectomeReshapeStepEnum::$StepSpecificName(step) => {
+                            <Self as ConnectomeReshapeStepHandler<FIQ, $Step>>::handle_reshape(self, step, connectome_data).await.map(Into::into)
+                        }
+                    )+
+                }
+            }
+        }
+
+        $(
+
+            impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStep<FIQ> for $Step {
+                type Resultant = $Resultant;
             }
 
-            impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepResultant<FIQ> for [<ConnectomeReshapeResultant $StepSpecificName>]$(<$Generic>)? {}
+            impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepResultant<FIQ> for $Resultant {}
 
-            impl<FIQ: FeagiIndexQuantization> From<[<ConnectomeReshapeStep $StepSpecificName>]$(<$Generic>)?> for ConnectomeReshapeStepEnum<FIQ> {
-                fn from(value: [<ConnectomeReshapeStep $StepSpecificName>]$(<$Generic>)?) -> Self {
+            impl<FIQ: FeagiIndexQuantization> From<$Step> for ConnectomeReshapeStepEnum<FIQ> {
+                fn from(value: $Step) -> Self {
                     ConnectomeReshapeStepEnum::$StepSpecificName(value)
                 }
             }
 
-            impl<FIQ: FeagiIndexQuantization> From<[<ConnectomeReshapeResultant $StepSpecificName>]$(<$Generic>)?> for ConnectomeReshapeStepResultantEnum<FIQ> {
-                fn from(value: [<ConnectomeReshapeResultant $StepSpecificName>]$(<$Generic>)?) -> Self {
-                    ConnectomeReshapeStepResultantEnum::$StepSpecificName(value)
-                }
-            }
-        }
-    };
-}
-
-/// Creates ConnectomeReshapeStepEnum<FIQ: FeagiIndexQuantization>,
-/// ConnectomeReshapeStepResultantEnum<FIQ: FeagiIndexQuantization>,
-/// ConnectomeReshapeStepEnumHandler<FIQ: FeagiIndexQuantization>
-macro_rules! create_step_and_result_enums {
-    {
-        $($StepSpecificName:ident $(<$Generic:ident>)?, )+
-    } => {
-
-        paste::paste! {
-            
-            pub enum ConnectomeReshapeStepEnum<FIQ: FeagiIndexQuantization> {
-                $($StepSpecificName([<ConnectomeReshapeStep $StepSpecificName>]$(<$Generic>)?),)+
-            }
-
-            #[derive(Debug)]
-            pub enum ConnectomeReshapeStepResultantEnum<FIQ: FeagiIndexQuantization> {
-                $($StepSpecificName([<ConnectomeReshapeResultant $StepSpecificName>]$(<$Generic>)?),)+
-            }
-
-            /// Implemented by burst engines that can handle every reshape step
-            pub trait ConnectomeReshapeStepEnumHandler<FIQ: FeagiIndexQuantization>:
-            Sized
-            $(+ ConnectomeReshapeStepHandler<FIQ, [<ConnectomeReshapeStep $StepSpecificName>]$(<$Generic>)?>)+
-            {
-                async fn handle_connectome_reshape_step_enum(&mut self, step: ConnectomeReshapeStepEnum<FIQ>)
-                    -> Result<ConnectomeReshapeStepResultantEnum<FIQ>, ConnectomeReshapeError<FIQ>> {
-
-                    match step {
-                        $(
-                            ConnectomeReshapeStepEnum::$StepSpecificName(step) => {
-                                <Self as ConnectomeReshapeStepHandler<FIQ, [<ConnectomeReshapeStep $StepSpecificName>]$(<$Generic>)?>>
-                                    ::handle_reshape(self, step).await.map(Into::into)
-                            }
-                        )+
-                    }
+            impl<FIQ: FeagiIndexQuantization> From<$Resultant> for ConnectomeReshapeStepResultantEnum<FIQ> {
+                fn from(value: $Resultant) -> Self {
+                    Self::$StepSpecificName(value)
                 }
             }
 
-            $( _impl_connectome_reshape_step_requirements!($StepSpecificName $(<$Generic>)?); )+
 
-        }
-
+        )+
     }
 }
 
@@ -93,17 +82,20 @@ pub trait ConnectomeReshapeStepResultant<FIQ: FeagiIndexQuantization>: Sized + I
 
 /// A variant of this is implemented for every reshape step on an reshapeable burst engine
 pub trait ConnectomeReshapeStepHandler<FIQ: FeagiIndexQuantization, Reshape: ConnectomeReshapeStep<FIQ>> {
+
+    /// The Connectome Data Struct that the handler uses / interfaces with that holds the actual
+    /// connectome data (not the internal connectome allocator state)
+    type ConnectomeData;
+
     /// Handle running the reshape
-    async fn handle_reshape(&mut self, step: Reshape) -> Result<Reshape::Resultant, ConnectomeReshapeError<FIQ>>;
+    async fn handle_reshape(&mut self, step: Reshape, data: &mut Self::ConnectomeData) -> Result<Reshape::Resultant, ConnectomeReshapeError<FIQ>>;
 }
 
 //endregion
 
-// Generate `ConnectomeReshapeStepEnum`, `ConnectomeReshapeStepResultantEnum`, `ConnectomeReshapeStepEnumHandler`,
-// and the trait / conversion impls for each step. Append `<FIQ>` if the step structs are generic over FIQ.
 create_step_and_result_enums! {
-    CorticalAreaAdd<FIQ>,
-    CorticalMappingAdd<FIQ>,
+    CorticalAreaAdd: ConnectomeReshapeStepCorticalAreaAdd<FIQ> => ConnectomeReshapeResultantCorticalAreaAdd<FIQ>,
+    CorticalMappingAdd: ConnectomeReshapeStepCorticalMappingAdd<FIQ> => ConnectomeReshapeResultantCorticalMappingAdd<FIQ>,
 }
 
 //region Steps

@@ -16,7 +16,7 @@ use feagi_basis::target_frequency::{TargetFrequency, TargetFrequencyError};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
 use feagi_connectome::connectome_burst::burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
-use feagi_connectome::connectome_burst::burst_cpu::placebo_engine::{BurstEngineCPUPlacebo, PlaceboEngineInitError};
+use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
 use feagi_connectome::connectome_burst::npu_workers::std_single_engine::{NeuronProcessorSingleEngineWorkerBuilder, NeuronProcessorSingleEngineWorkerBuilderError};
 use feagi_connectome::connectome_burst::worker_commands::{NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
 use feagi_genome::genome_worker::genome_server::requests::category_structs::{GenomeManagerConfigurables, GenomeManagerRequesters};
@@ -38,7 +38,7 @@ type FIQ = FeagiIndexQuantizationStandard;
 type Visualization = BurstEngineVisualizationFull<FIQ, AllocVisualizationTransmitter<FIQ>>;
 
 /// The burst engine the neural processor runs
-type BurstEngine = BurstEngineCPUPlacebo<FIQ, Visualization>;
+type BurstEngine = CPURayonBurstEngine<FIQ, Visualization>;
 
 /// The neural processor worker, running the burst engine
 type NeuralProcessorWorker = FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, NeuralProcessingUnitRequest<FIQ, SingleEngineIndexing>, NeuralProcessingUnitResultant<FIQ, SingleEngineIndexing>>;
@@ -106,7 +106,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
                 .map_err(|error| WorkerStartError::WorkerError(error.into()))?,
             initial_visualization_frequency: TargetFrequency::new_from_frequency(INITIAL_VISUALIZATION_FREQUENCY_HZ)
                 .map_err(|error| WorkerStartError::WorkerError(error.into()))?,
-            engine_init_parameters: (),
+            engine_init_parameters: CPURayonBurstEngineInitParameters,
         };
         let (visualization_transmitter, visualization_receiver) = neural_processor_builder.spawn_related_channel_pairs();
         let (neural_processor, ()) = neural_processor_builder
@@ -299,7 +299,7 @@ pub enum DesignerBrainServerLaunchError {
     #[error("Genome manager failed to start: {0}")]
     GenomeManager(#[from] WorkerStartError<GenomeManagerWorkerBuilderError>),
     #[error("Neural processor failed to start: {0}")]
-    NeuralProcessor(#[from] WorkerStartError<NeuronProcessorSingleEngineWorkerBuilderError<PlaceboEngineInitError>>),
+    NeuralProcessor(#[from] WorkerStartError<NeuronProcessorSingleEngineWorkerBuilderError<CPURayonBurstEngineInitError>>),
     #[error("REST server failed to start: {0}")]
     RestServer(#[from] WorkerStartError<FeagiRestServerError>),
     #[error("Zenoh worker failed to start: {0}")]
