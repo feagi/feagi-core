@@ -123,19 +123,6 @@ pub trait NeuronModel: MembranePotentialQuantization {
     //endregion
 }
 
-
-/// This marker trait is used to implement per neuron model dynamics per burst engine
-/// backend. Each burst engine has an extension of this trait, then a concrete implementation
-/// per neuron model to handle its math in the way that burst engine does so. Since
-/// Burst Engines differ so wildly in implementation, there are no functions on this trait.
-/// For a general reference for how a specific neuron model operates its math, see the CPU
-/// implementation `CorticalCPUParallelDynamics`
-pub trait NeuralBurstEngineDynamics<FIQ, NM>
-where
-    FIQ: FeagiIndexQuantization,
-    NM: NeuronModel,
-{}
-
 pub mod wrapped_indexing {
     use feagi_basis::create_wrapped_quantized_unsigned_integer;
 

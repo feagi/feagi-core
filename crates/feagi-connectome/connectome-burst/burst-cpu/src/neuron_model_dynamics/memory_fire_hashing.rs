@@ -1,6 +1,6 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use connectome_basis::neuron_model::neuron_layout::NeuronLayoutOf;
-use connectome_basis::neuron_model::{NeuralBurstEngineDynamics, NeuronModel};
+use connectome_basis::neuron_model::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_models::neuron_models::models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
 use connectome_models::neuron_models::models::memory_fire_hashing::NMMemoryFireHashingTrait;
@@ -8,7 +8,7 @@ use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPoten
 use feagi_basis::BurstDelta;
 
 impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeuronCPUParallelDynamics<FIQ, NM>
-for CPUParallelNeuronDynamics<NMMemoryFireHashingQuantKind> where NM: NMMemoryFireHashingTrait {
+for CPUParallelNeuronDynamics<FIQ, NMMemoryFireHashingQuantKind> where NM: NMMemoryFireHashingTrait {
     fn process_model_cortical_area_dynamics(
         layout_context: &NeuronLayoutOf<FIQ, NM>,
         cortical_properties: &NM::CorticalDataProperties,
@@ -35,6 +35,7 @@ for CPUParallelNeuronDynamics<NMMemoryFireHashingQuantKind> where NM: NMMemoryFi
 
         // TODO extremely memory port, redo later
 
+        /*
         // A refractory neuron stays at rest, and any incoming charge is lost
         if neuron_internal.refractory_countdown > Period::QUANT_ONE {
             neuron_internal.refractory_countdown -= Period::QUANT_ONE;
@@ -51,6 +52,8 @@ for CPUParallelNeuronDynamics<NMMemoryFireHashingQuantKind> where NM: NMMemoryFi
             return true;
         }
 
+
+         */
         false
     }
 }

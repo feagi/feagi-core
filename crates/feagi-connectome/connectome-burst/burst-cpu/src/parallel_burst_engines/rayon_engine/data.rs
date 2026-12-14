@@ -121,7 +121,7 @@ impl<FIQ: FeagiIndexQuantization> RayonData<FIQ> {
 
                     let neuron_potential = neuron_potentials.exclusive_power_float_32.get_mut(neuron_quant_index.quant_to_usize()).unwrap();
                     let layout_data = cortical_layouts.voxel.get(cortical_layout_index.quant_to_usize()).unwrap();
-                    let cortical_quant_data = cortical_model_data.exclusive_death_float_32.get(neuron_quant_index.quant_to_usize()).unwrap();
+                    let cortical_quant_data = cortical_model_data.exclusive_power_float_32.get(neuron_quant_index.quant_to_usize()).unwrap();
                     let neuron_quant_data = neuron_model_data.exclusive_power_float_32.get_mut(neuron_quant_index.quant_to_usize()).unwrap();
                     
                     let RayonDataNeuronModelElement {
@@ -132,7 +132,8 @@ impl<FIQ: FeagiIndexQuantization> RayonData<FIQ> {
                     
                     let delta = BurstDelta::from_burst_indexes(current_burst, current_burst); // TODO
 
-                    let is_firing = CPUParallelNeuronDynamics::<NMExclusivePowerQuantKind>::process_model_neuron_dynamics( // TODO use the process_neuron_dynamics_for_psp, this one is an inner!
+                    let is_firing = <CPUParallelNeuronDynamics<FIQ, NMExclusivePowerQuantKind>
+                    as NeuronCPUParallelDynamics<FIQ, NMExclusivePowerQuantFloat32>>::process_model_neuron_dynamics( // TODO use the process_neuron_dynamics_for_psp, this one is an inner!
                         neuron_potential,
                         &delta,
                         layout_data,

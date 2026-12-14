@@ -2,12 +2,10 @@
 //! `connectome_basis::neuron_model::memory_fire_hashing`, and its burst engine dynamics
 use crate::neuron_models::models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
 
-pub(crate) mod burst_dynamics;
 pub mod data;
 pub mod neurogenesis;
 pub mod quantizations;
 
-pub use burst_dynamics::MemoryFireHashingBurstEngineDynamics as BurstEngineDynamics;
 
 pub use data::*;
 use connectome_basis::neuron_model::neuron_layout::single_stepped_dynamic::NeuronLayoutTagSingleSteppedDynamic;

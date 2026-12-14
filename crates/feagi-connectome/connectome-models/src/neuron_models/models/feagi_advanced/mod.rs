@@ -2,13 +2,9 @@
 //! `connectome_basis::neuron_model::feagi_advanced`, and its burst engine dynamics
 use crate::neuron_models::models::feagi_advanced::quantizations::NMFeagiAdvancedQuantKind;
 
-pub(crate) mod burst_dynamics;
 pub mod data;
 pub mod neurogenesis;
 pub mod quantizations;
-
-pub use burst_dynamics::FeagiAdvancedBurstEngineDynamics as BurstEngineDynamics;
-
 pub use data::*;
 use connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutTagVoxel;
 use connectome_basis::neuron_model::NeuronModel;

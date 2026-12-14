@@ -1,6 +1,6 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use connectome_basis::neuron_model::neuron_layout::NeuronLayoutOf;
-use connectome_basis::neuron_model::{NeuralBurstEngineDynamics, NeuronModel};
+use connectome_basis::neuron_model::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_models::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
 use connectome_models::neuron_models::models::exclusive_power::NMExclusivePowerTrait;
@@ -8,7 +8,7 @@ use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPoten
 use feagi_basis::BurstDelta;
 
 impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeuronCPUParallelDynamics<FIQ, NM>
-for CPUParallelNeuronDynamics<NMExclusivePowerQuantKind> where NM: NMExclusivePowerTrait {
+for CPUParallelNeuronDynamics<FIQ, NMExclusivePowerQuantKind> where NM: NMExclusivePowerTrait {
     fn process_model_cortical_area_dynamics(
         layout_context: &NeuronLayoutOf<FIQ, NM>,
         cortical_properties: &NM::CorticalDataProperties,

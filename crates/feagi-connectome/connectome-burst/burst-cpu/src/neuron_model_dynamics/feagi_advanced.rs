@@ -1,6 +1,6 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use connectome_basis::neuron_model::neuron_layout::NeuronLayoutOf;
-use connectome_basis::neuron_model::{NeuralBurstEngineDynamics, NeuronModel};
+use connectome_basis::neuron_model::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_models::neuron_models::models::feagi_advanced::quantizations::NMFeagiAdvancedQuantKind;
 use connectome_models::neuron_models::models::feagi_advanced::NMFeagiAdvancedTrait;
@@ -8,7 +8,7 @@ use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPoten
 use feagi_basis::BurstDelta;
 
 impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeuronCPUParallelDynamics<FIQ, NM>
-for CPUParallelNeuronDynamics<NMFeagiAdvancedQuantKind> where NM: NMFeagiAdvancedTrait {
+for CPUParallelNeuronDynamics<FIQ, NMFeagiAdvancedQuantKind> where NM: NMFeagiAdvancedTrait {
     fn process_model_cortical_area_dynamics(
         layout_context: &NeuronLayoutOf<FIQ, NM>,
         cortical_properties: &NM::CorticalDataProperties,
@@ -34,6 +34,7 @@ for CPUParallelNeuronDynamics<NMFeagiAdvancedQuantKind> where NM: NMFeagiAdvance
         use connectome_models::neuron_models::models::feagi_advanced::wrapped::*;
         // TODO extremely simple port, redo later
 
+        /*
         // A refractory neuron stays at rest, and any incoming charge is lost
         if neuron_internal.refractory_countdown > Period::QUANT_ZERO {
             neuron_internal.refractory_countdown -= Period::QUANT_ONE;
@@ -52,6 +53,9 @@ for CPUParallelNeuronDynamics<NMFeagiAdvancedQuantKind> where NM: NMFeagiAdvance
         let retained_fraction =
             CorticalAreaNeuronPotential::QUANT_ONE - cortical_properties.leak_coefficient;
         *processing_buffer *= retained_fraction;
+        false
+        
+         */
         false
     }
 }

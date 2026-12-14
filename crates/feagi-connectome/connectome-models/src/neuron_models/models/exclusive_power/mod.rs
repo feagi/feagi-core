@@ -2,12 +2,9 @@
 //! `connectome_basis::neuron_model::exclusive_power`, and its burst engine dynamics
 use crate::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
 
-pub(crate) mod burst_dynamics;
 pub mod data;
 pub mod neurogenesis;
 pub mod quantizations;
-
-pub use burst_dynamics::ExclusivePowerBurstEngineDynamics as BurstEngineDynamics;
 
 pub use data::*;
 use connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutTagVoxel;
