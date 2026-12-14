@@ -1,4 +1,8 @@
+pub mod exclusive_death;
 pub mod exclusive_power;
+pub mod feagi_advanced;
+pub mod feagi_simple;
+pub mod memory_fire_hashing;
 
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::{BurstDelta, BurstIndex};
@@ -7,9 +11,9 @@ use connectome_basis::neuron_model::neuron_layout::NeuronLayoutOf;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, PerNeuronUbiquitousFlags};
 
-pub struct CPUParallelNeuronDynamics;
+pub struct CPUParallelNeuronDynamics<K>(core::marker::PhantomData<K>);
 
-impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeuralBurstEngineDynamics<FIQ, NM> for CPUParallelNeuronDynamics {} // TODO this may be redudtant
+impl<FIQ: FeagiIndexQuantization, NM: NeuronModel, K> NeuralBurstEngineDynamics<FIQ, NM> for CPUParallelNeuronDynamics<K> {} // TODO this may be redudtant
 
 pub trait NeuronCPUParallelDynamics<FIQ, NM>: NeuralBurstEngineDynamics<FIQ, NM>
 where

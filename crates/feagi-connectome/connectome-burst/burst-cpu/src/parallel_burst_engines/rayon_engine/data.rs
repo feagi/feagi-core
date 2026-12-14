@@ -16,6 +16,7 @@ use connectome_models::neuron_models::models::exclusive_power::quantizations::qu
 use connectome_models::neuron_models::models::exclusive_power::quantizations::quant_float_64::NMExclusivePowerQuantFloat64;
 use connectome_models::neuron_models::models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
 use connectome_models::neuron_models::models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
+use connectome_models::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
 use connectome_models::neuron_models::models::FlatNeuronModelQuantEnum;
 use feagi_basis::{create_wrapped_quantized_unsigned_integer, BurstDelta, BurstIndex};
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
@@ -131,7 +132,7 @@ impl<FIQ: FeagiIndexQuantization> RayonData<FIQ> {
                     
                     let delta = BurstDelta::from_burst_indexes(current_burst, current_burst); // TODO
 
-                    let is_firing = CPUParallelNeuronDynamics::process_model_neuron_dynamics( // TODO use the process_neuron_dynamics_for_psp, this one is an inner!
+                    let is_firing = CPUParallelNeuronDynamics::<NMExclusivePowerQuantKind>::process_model_neuron_dynamics( // TODO use the process_neuron_dynamics_for_psp, this one is an inner!
                         neuron_potential,
                         &delta,
                         layout_data,

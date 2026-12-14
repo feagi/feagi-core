@@ -1,0 +1,54 @@
+use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use connectome_basis::neuron_model::neuron_layout::NeuronLayoutOf;
+use connectome_basis::neuron_model::{NeuralBurstEngineDynamics, NeuronModel};
+use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use connectome_models::neuron_models::models::feagi_simple::quantizations::NMFeagiSimpleQuantKind;
+use connectome_models::neuron_models::models::feagi_simple::NMFeagiSimpleTrait;
+use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
+use feagi_basis::BurstDelta;
+
+impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeuronCPUParallelDynamics<FIQ, NM>
+for CPUParallelNeuronDynamics<NMFeagiSimpleQuantKind> where NM: NMFeagiSimpleTrait {
+    fn process_model_cortical_area_dynamics(
+        layout_context: &NeuronLayoutOf<FIQ, NM>,
+        cortical_properties: &NM::CorticalDataProperties,
+        cortical_internal: &mut NM::CorticalDataInternal,
+        cortical_scratch: &mut NM::CorticalDataScratch,
+    ) -> () {
+        // Unused
+        ()
+    }
+
+    fn process_model_neuron_dynamics(
+        processing_buffer: &mut CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
+        burst_delta: &BurstDelta,
+        layout_context: &NeuronLayoutOf<FIQ, NM>,
+        neuron_linear_index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
+        cortical_properties: &NM::CorticalDataProperties,
+        cortical_internal: &NM::CorticalDataInternal,
+        cortical_scratch: &NM::CorticalDataScratch,
+        neuron_internal: &mut NM::NeuronDataInternal,
+        neuron_scratch: &mut NM::NeuronDataScratch,
+        neuron_variance: &mut NM::NeuronDataVariance,
+    ) -> bool {
+        use connectome_models::neuron_models::models::feagi_simple::wrapped::*;
+
+        // TODO extremely simple port, redo later
+
+        // A refractory neuron stays at rest, and any incoming charge is lost
+        if neuron_internal.refractory_countdown > Period::QUANT_ONE {
+            neuron_internal.refractory_countdown -= Period::QUANT_ONE;
+            *processing_buffer = CorticalAreaNeuronPotential::QUANT_ZERO;
+            return false;
+        }
+
+        let firing_threshold =
+            cortical_properties.firing_threshold;
+        if *processing_buffer >= firing_threshold {
+            neuron_internal.refractory_countdown = cortical_properties.refractory_period;
+            return true;
+        }
+
+        false
+    }
+}
