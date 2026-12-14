@@ -3,7 +3,7 @@ mod data;
 mod allocator;
 
 use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing, ConnectomeEditStep};
+use burst_basis::connectome_editing::{ConnectomeEditHandler, ConnectomeEditStep};
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::visualization::BurstEngineVisualizationSupport;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -36,10 +36,13 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport> BurstEng
     }
 
     fn get_connectome_allocator_and_connectome_data(&mut self) -> (&mut Self::ConnectomeAllocator, &mut Self::ConnectomeData) {
-        todo!()
+        (&mut self.connectome_allocator, &mut self.rayon_data)
     }
 
     async fn run_burst(&mut self, send_visualization: bool) {
+
+        
+
         todo!()
     }
 }

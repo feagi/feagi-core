@@ -4,7 +4,7 @@ use connectome_basis::neuron_model::neuron_layout::single_stepped_dynamic::Neuro
 use connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_model::NeuronModel;
 use connectome_basis::neuron_model::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex};
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
 use connectome_basis::synapse_model::wrapped_indexing::{EngineAxonBundleIndex, EngineSynapseIndex, SynapseModelAxonBundleQuantIndex, SynapseModelSynapseQuantIndex};
 use connectome_models::neuron_models::models::exclusive_death::quantizations::quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
 use connectome_models::neuron_models::models::exclusive_death::quantizations::quant_float_16::NMExclusiveDeathQuantFloat16;
@@ -16,8 +16,12 @@ use connectome_models::neuron_models::models::exclusive_power::quantizations::qu
 use connectome_models::neuron_models::models::exclusive_power::quantizations::quant_float_64::NMExclusivePowerQuantFloat64;
 use connectome_models::neuron_models::models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
 use connectome_models::neuron_models::models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
-
-
+use connectome_models::neuron_models::models::FlatNeuronModelQuantEnum;
+use feagi_basis::{create_wrapped_quantized_unsigned_integer, BurstDelta, BurstIndex};
+use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use crate::shared_structs::CorticalAreaUbiquitousFlags;
 // TODO Macroize all this
 
 pub struct RayonData<FIQ: FeagiIndexQuantization> {
@@ -34,6 +38,7 @@ pub struct RayonData<FIQ: FeagiIndexQuantization> {
     pub cortical_layouts: RayonDataCorticalLayoutCollection<FIQ>,
     pub cortical_model_data: RayonDataCorticalModelCollection,
     pub neuron_model_data: RayonDataNeuronModelCollection,
+    pub neuron_potentials: RayonDataNeuronMembranePotentialsCollection,
 
     pub visualizer_arr: ()
 }
@@ -62,12 +67,108 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonData<FIQ> {
                 feagi_simple_32_bit: vec![],
                 feagi_advanced_32_bit: vec![],
             },
+            neuron_potentials: RayonDataNeuronMembranePotentialsCollection {
+                exclusive_death_float_16: vec![],
+                exclusive_death_bfloat_16: vec![],
+                exclusive_death_float_32: vec![],
+                exclusive_death_float_64: vec![],
+                exclusive_power_float_16: vec![],
+                exclusive_power_bfloat_16: vec![],
+                exclusive_power_float_32: vec![],
+                exclusive_power_float_64: vec![],
+                feagi_simple_32_bit: vec![],
+                feagi_advanced_32_bit: vec![],
+            },
             visualizer_arr: (),
         }
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> EngineConnectomeData<FIQ> for RayonData<FIQ> {}
+impl<FIQ: FeagiIndexQuantization> EngineConnectomeData<FIQ> for RayonData<FIQ> {
+    // TODO maybe phases belong here?
+}
+
+impl<FIQ: FeagiIndexQuantization> RayonData<FIQ> {
+
+    pub(super) fn burst_phase_1_cortical_dynamics(&mut self) {
+
+    }
+
+    pub(super) fn burst_phase_2_neuron_dynamics(&mut self, current_burst: &BurstIndex) {
+
+        let RayonData {
+            phase_2_neuron_dynamics,
+            table_cortical,
+            cortical_layouts,
+            cortical_model_data,
+            neuron_model_data,
+            neuron_potentials,
+            ..
+        } = self;
+
+
+        for (neuron_index, cortical_index_of_neuron) in phase_2_neuron_dynamics.neuron_indexes_dynamics.iter().enumerate() {
+            let neuron_index = EngineNeuronIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(neuron_index);
+            let neurons_cortical_table = table_cortical.cortical_lookups.get(cortical_index_of_neuron.quant_to_usize()).unwrap();
+            let cortical_layout_index = neurons_cortical_table.layout_cortical_index;
+            let neuron_local_index = neurons_cortical_table.engine_neuron_index_to_local_index(&neuron_index);
+            let neuron_quant_index = neurons_cortical_table.engine_neuron_index_to_model_quant_index(&neuron_index);
+            let neuron_quant_enum = neurons_cortical_table.neuron_model_quant_identifier;
+
+            match neuron_quant_enum {
+                FlatNeuronModelQuantEnum::ExclusivePowerQuantFloat32 => {
+
+                    let neuron_potential = neuron_potentials.exclusive_power_float_32.get_mut(neuron_quant_index.quant_to_usize()).unwrap();
+                    let layout_data = cortical_layouts.voxel.get(cortical_layout_index.quant_to_usize()).unwrap();
+                    let cortical_quant_data = cortical_model_data.exclusive_death_float_32.get(neuron_quant_index.quant_to_usize()).unwrap();
+                    let neuron_quant_data = neuron_model_data.exclusive_power_float_32.get_mut(neuron_quant_index.quant_to_usize()).unwrap();
+                    
+                    let RayonDataNeuronModelElement {
+                        internal: neuron_internal,
+                        scratch: neuron_scratch,
+                        variance: neuron_variance
+                    } = neuron_quant_data;
+                    
+                    let delta = BurstDelta::from_burst_indexes(current_burst, current_burst); // TODO
+
+                    let is_firing = CPUParallelNeuronDynamics::process_model_neuron_dynamics( // TODO use the process_neuron_dynamics_for_psp, this one is an inner!
+                        neuron_potential,
+                        &delta,
+                        layout_data,
+                        &neuron_local_index,
+                        &cortical_quant_data.properties,
+                        &cortical_quant_data.internal,
+                        &cortical_quant_data.scratch,
+                        neuron_internal,
+                        neuron_scratch,
+                        neuron_variance
+                    );
+                }
+            }
+        }
+    }
+
+    /*
+    pub(super) fn burst_phase_3(&mut self) {
+
+    }
+     */
+
+    pub(super) fn burst_phase_4_axon_bundle_dynamics(&mut self) {
+
+    }
+
+    pub(super) fn burst_phase_5_synapse_dynamics(&mut self) {
+
+    }
+
+    pub(super) fn burst_phase_6_synapse_consolidation(&mut self) {
+
+    }
+
+
+
+}
 
 // These single vectors are parallelized on to do a phase
 //region Phases
@@ -81,7 +182,8 @@ pub struct RayonPhase1CorticalDynamics<FIQ: FeagiIndexQuantization> {
 
 /// Iterating over all neurons with neuron level dynamics
 pub struct RayonPhase2NeuronDynamics<FIQ: FeagiIndexQuantization> {
-    pub neuron_indexes_dynamics: Vec<EngineNeuronIndex<FIQ::NeuronIndexCountQuant>>
+    /// This vector has one element per neuron for the cortical index it is under
+    pub neuron_indexes_dynamics: Vec<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>
 }
 
 // TODO neuron activity / visualizer / summerizer / Bring back Spike Train?
@@ -116,13 +218,29 @@ pub struct RayonTableCorticalCollection<FIQ: FeagiIndexQuantization> {
 
 pub struct RayonTableCorticalElement<FIQ: FeagiIndexQuantization> {
     pub model_neuron_quant_start: NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>, // engine index minus this is quant index
+    pub local_neuron_start: CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>, // engine index minus this is the local index
     pub model_cortical_quant_start: NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>,
-    // cortical flags
-    // neuron model identifier
+    pub layout_cortical_index: LayoutCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub neuron_model_quant_identifier: FlatNeuronModelQuantEnum,
+    pub cortical_flags: CorticalAreaUbiquitousFlags
     // engine alerts
     //
     // universal config (quant?)
 }
+
+impl<FIQ: FeagiIndexQuantization> RayonTableCorticalElement<FIQ> {
+    fn engine_neuron_index_to_model_quant_index(&self, engine_index: &EngineNeuronIndex<FIQ::NeuronIndexCountQuant>) -> NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant> {
+        let a = engine_index.deref() - self.model_neuron_quant_start.deref();
+        NeuronModelNeuronQuantIndex::new(a)
+    }
+
+    fn engine_neuron_index_to_local_index(&self, engine_index: &EngineNeuronIndex<FIQ::NeuronIndexCountQuant>) -> CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant> {
+        let a = engine_index.deref() - self.local_neuron_start.deref();
+        CorticalAreaNeuronLocalIndex::new(a)
+    }
+}
+
+
 
 // TODO Spike Trains reintoduce
 
@@ -222,13 +340,28 @@ pub struct RayonDataNeuronModelElement<
     pub variance: NM::NeuronDataVariance,
 }
 
+pub struct RayonDataNeuronMembranePotentialsCollection {
+    pub exclusive_death_float_16: Vec<CorticalAreaNeuronPotential<<NMExclusiveDeathQuantFloat16 as MembranePotentialQuantization>::MembranePotentialQuant>>,
+    pub exclusive_death_bfloat_16: Vec<CorticalAreaNeuronPotential<<NMExclusiveDeathQuantBFloat16 as MembranePotentialQuantization>::MembranePotentialQuant>>,
+    pub exclusive_death_float_32: Vec<CorticalAreaNeuronPotential<<NMExclusiveDeathQuantFloat32 as MembranePotentialQuantization>::MembranePotentialQuant>>,
+    pub exclusive_death_float_64: Vec<CorticalAreaNeuronPotential<<NMExclusiveDeathQuantFloat64 as MembranePotentialQuantization>::MembranePotentialQuant>>,
+    pub exclusive_power_float_16: Vec<CorticalAreaNeuronPotential<<NMExclusivePowerQuantFloat16 as MembranePotentialQuantization>::MembranePotentialQuant>>,
+    pub exclusive_power_bfloat_16: Vec<CorticalAreaNeuronPotential<<NMExclusivePowerQuantBFloat16 as MembranePotentialQuantization>::MembranePotentialQuant>>,
+    pub exclusive_power_float_32: Vec<CorticalAreaNeuronPotential<<NMExclusivePowerQuantFloat32 as MembranePotentialQuantization>::MembranePotentialQuant>>,
+    pub exclusive_power_float_64: Vec<CorticalAreaNeuronPotential<<NMExclusivePowerQuantFloat64 as MembranePotentialQuantization>::MembranePotentialQuant>>,
+    pub feagi_simple_32_bit: Vec<CorticalAreaNeuronPotential<<NMFeagiSimpleQuantStandard32Bit as MembranePotentialQuantization>::MembranePotentialQuant>>,
+    pub feagi_advanced_32_bit: Vec<CorticalAreaNeuronPotential<<NMFeagiAdvancedQuantStandard32Bit as MembranePotentialQuantization>::MembranePotentialQuant>>,
+}
 
 
 
 //endregion
 
 
-
+create_wrapped_quantized_unsigned_integer!(
+        /// Represents the index of a cortical area layout
+        pub LayoutCorticalIndex
+    );
 
 
 

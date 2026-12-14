@@ -37,7 +37,7 @@ where
 //endregion
 
 #[cfg(feature = "burst-cpu")]
-impl<FIQ, NM> connectome_burst::burst_cpu::parallel_burst_engines::neural_cpu_parallel_dynamics::NeuronCPUParallelDynamics<FIQ, NM>
+impl<FIQ, NM> NeuronCPUParallelDynamics<FIQ, NM>
 for ExclusivePowerBurstEngineDynamics<FIQ, NM>
 where
     FIQ: FeagiIndexQuantization,

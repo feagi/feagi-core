@@ -1,9 +1,15 @@
+pub mod exclusive_power;
+
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::{BurstDelta, BurstIndex};
 use connectome_basis::neuron_model::{NeuralBurstEngineDynamics, NeuronModel};
 use connectome_basis::neuron_model::neuron_layout::NeuronLayoutOf;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, PerNeuronUbiquitousFlags};
+
+pub struct CPUParallelNeuronDynamics;
+
+impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeuralBurstEngineDynamics<FIQ, NM> for CPUParallelNeuronDynamics {} // TODO this may be redudtant
 
 pub trait NeuronCPUParallelDynamics<FIQ, NM>: NeuralBurstEngineDynamics<FIQ, NM>
 where

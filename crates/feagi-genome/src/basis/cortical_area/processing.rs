@@ -135,16 +135,14 @@ pub mod interconnect {
     use crate::basis::cortical_area::processing::{CTProcessingEnum, CorticalIdentifierProcessing, CorticalTypeProcessing};
     use crate::basis::cortical_area::{CSTNMMap, CSTNMMapRef, CSTPayloadTag, CorticalAllowedRegions, CorticalSubType};
     use feagi_connectome::connectome_basis::neuron_model::neuron_layout::voxel::{NeuronLayoutRestrictorVoxelUnbound, NeuronLayoutTagVoxel};
+    use feagi_connectome::connectome_basis::neuron_model::neuron_layout::CorticalLayoutContextEnum;
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
     use feagi_connectome::connectome_models::neuron_models::models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
     use feagi_connectome::connectome_models::neuron_models::models::feagi_advanced::quantizations::{NMFeagiAdvancedQuantEnum, NMFeagiAdvancedQuantKind};
     use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
     use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::quantizations::{NMFeagiSimpleQuantEnum, NMFeagiSimpleQuantKind};
-    use feagi_connectome::connectome_models::neuron_models::models::kind::NMKind;
+    use feagi_connectome::connectome_models::neuron_models::models::NMKind;
     use feagi_connectome::connectome_models::neuron_models::models::{NMEnum, NMNeurogenesisGeneratorTag, NMNeurogenesisTagType, NMPayloadTag};
-    use feagi_connectome::connectome_basis::neuron_model::neuron_layout::CorticalLayoutContextEnum;
-    #[cfg(feature = "alloc")]
-    use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
     use serde::{Deserialize, Serialize};
 
     //region CorticalSubType

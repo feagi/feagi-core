@@ -1,7 +1,6 @@
-use crate::basis::cortical_area::cortical_identifiers::inner::inner_random::CorticalIdentifierInnerEncoderRandom;
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
-use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
+use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierParseError;
 use crate::basis::cortical_area::foundation::power::CSTFoundationPower;
 #[cfg(feature = "alloc")]
 use crate::basis::cortical_area::CSTSpawningRequestTag;
@@ -129,12 +128,13 @@ pub type CTFoundationSpawningRequest<FIQ> = CTFoundationEnum<CSTSpawningRequestT
 
 /// Fires every burst
 pub mod power {
-    use crate::basis::cortical_area::cortical_identifiers::inner::inner_random::CorticalIdentifierInnerEncoderRandom;
+    use crate::basis::cortical_area::cortical_identifiers::inner::inner_definitive::{definitive_inner_builder_from_bytes, CorticalIdentifierInnerEncoderDefinitive};
     use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
     use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, FauxCorticalIdentifier};
     use crate::basis::cortical_area::foundation::{CTFoundationEnum, CorticalIdentifierFoundation, CorticalTypeFoundation};
     use crate::basis::cortical_area::{CSTNMMap, CSTNMMapRef, CSTPayloadTag, CorticalAllowedRegions, CorticalSubType};
     use feagi_connectome::connectome_basis::neuron_model::neuron_layout::voxel::{NeuronLayoutRestrictorVoxelBound, NeuronLayoutTagVoxel};
+    use feagi_connectome::connectome_basis::neuron_model::neuron_layout::CorticalLayoutContextEnum;
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
     use feagi_connectome::connectome_models::neuron_models::models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
     use feagi_connectome::connectome_models::neuron_models::models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
@@ -143,13 +143,9 @@ pub mod power {
     use feagi_connectome::connectome_models::neuron_models::models::exclusive_power::quantizations::{
         NMExclusivePowerQuantEnum, NMExclusivePowerQuantKind,
     };
-    use feagi_connectome::connectome_models::neuron_models::models::kind::NMKind;
+    use feagi_connectome::connectome_models::neuron_models::models::NMKind;
     use feagi_connectome::connectome_models::neuron_models::models::{NMEnum, NMNeurogenesisGeneratorTag, NMNeurogenesisTagType, NMPayloadTag};
-    use feagi_connectome::connectome_basis::neuron_model::neuron_layout::CorticalLayoutContextEnum;
-    #[cfg(feature = "alloc")]
-    use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
     use serde::{Deserialize, Serialize};
-    use crate::basis::cortical_area::cortical_identifiers::inner::inner_definitive::{definitive_inner_builder_from_bytes, CorticalIdentifierInnerEncoderDefinitive};
     //region CorticalSubType
 
     const POWER_INNER_ID: u64 = definitive_inner_builder_from_bytes(*b"___pwr");

@@ -1,7 +1,7 @@
-use crate::neuron_models::models::kind::NMKind;
-use crate::neuron_models::models::{NMPayloadTag, NeuronModelExtension, NMEnum, NeuronModelEnumConversionError};
+use crate::neuron_models::models::NMKind;
 #[cfg(feature = "alloc")]
-use crate::neuron_models::models::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageTag, NMNeurogenesisStorageOrGeneratorTag};
+use crate::neuron_models::models::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
+use crate::neuron_models::models::{NMEnum, NMPayloadTag, NeuronModelEnumConversionError, NeuronModelExtension};
 #[cfg(feature = "alloc")]
 use connectome_basis::neuron_model::neurogenesis::NeurogenesisStorageOrGenerator;
 #[cfg(feature = "alloc")]
@@ -10,13 +10,13 @@ use quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 
 
 pub mod quant_standard_32_bit {
+    use crate::neuron_models::models::memory_fire_hashing::neurogenesis::MemoryFireHashingScratchVarianceDefaults;
+    use crate::neuron_models::models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
+    use crate::neuron_models::models::memory_fire_hashing::{NMMemoryFireHashingDataCorticalInternal, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalScratch, NMMemoryFireHashingDataCorticalVariance, NMMemoryFireHashingDataNeuronInternal, NMMemoryFireHashingDataNeuronScratch, NMMemoryFireHashingDataNeuronVariance, NMMemoryFireHashingTrait};
+    use crate::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
     use connectome_basis::neuron_model::neuron_layout::single_stepped_dynamic::NeuronLayoutTagSingleSteppedDynamic;
     use connectome_basis::neuron_model::NeuronModel;
     use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
-    use crate::neuron_models::models::memory_fire_hashing::{NMMemoryFireHashingDataCorticalInternal, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalScratch, NMMemoryFireHashingDataCorticalVariance, NMMemoryFireHashingDataNeuronInternal, NMMemoryFireHashingDataNeuronScratch, NMMemoryFireHashingDataNeuronVariance, NMMemoryFireHashingTrait};
-    use crate::neuron_models::models::memory_fire_hashing::neurogenesis::MemoryFireHashingScratchVarianceDefaults;
-    use crate::neuron_models::models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
-    use crate::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 
     #[derive(Clone, Copy, PartialEq, Debug, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
     pub struct NMMemoryFireHashingQuantStandard32Bit;

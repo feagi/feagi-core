@@ -1,26 +1,26 @@
-use crate::neuron_models::models::kind::NMKind;
-use crate::neuron_models::models::{NMPayloadTag, NeuronModelExtension, NMEnum, NeuronModelEnumConversionError};
+use crate::neuron_models::models::NMKind;
 #[cfg(feature = "alloc")]
-use crate::neuron_models::models::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageTag, NMNeurogenesisStorageOrGeneratorTag};
+use crate::neuron_models::models::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
+use crate::neuron_models::models::{NMEnum, NMPayloadTag, NeuronModelEnumConversionError, NeuronModelExtension};
 #[cfg(feature = "alloc")]
 use connectome_basis::neuron_model::neurogenesis::NeurogenesisStorageOrGenerator;
 use connectome_basis::neuron_model::NeuronModel;
 #[cfg(feature = "alloc")]
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use quant_float_16::NMExclusivePowerQuantFloat16;
 use quant_bfloat_16::NMExclusivePowerQuantBFloat16;
+use quant_float_16::NMExclusivePowerQuantFloat16;
 use quant_float_32::NMExclusivePowerQuantFloat32;
 use quant_float_64::NMExclusivePowerQuantFloat64;
 
 
 pub mod quant_float_16 {
+    use crate::neuron_models::models::exclusive_power::neurogenesis::ExclusivePowerScratchVarianceDefaults;
+    use crate::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
+    use crate::neuron_models::models::exclusive_power::{NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalScratch, NMExclusivePowerDataCorticalVariance, NMExclusivePowerDataNeuronInternal, NMExclusivePowerDataNeuronScratch, NMExclusivePowerDataNeuronVariance, NMExclusivePowerTrait};
+    use crate::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
     use connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutTagVoxel;
     use connectome_basis::neuron_model::NeuronModel;
     use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
-    use crate::neuron_models::models::exclusive_power::{NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalScratch, NMExclusivePowerDataCorticalVariance, NMExclusivePowerDataNeuronInternal, NMExclusivePowerDataNeuronScratch, NMExclusivePowerDataNeuronVariance, NMExclusivePowerTrait};
-    use crate::neuron_models::models::exclusive_power::neurogenesis::ExclusivePowerScratchVarianceDefaults;
-    use crate::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
-    use crate::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
     use half::f16;
 
     #[derive(Clone, Copy, PartialEq, Debug, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
@@ -53,13 +53,13 @@ pub mod quant_float_16 {
 }
 
 pub mod quant_bfloat_16 {
+    use crate::neuron_models::models::exclusive_power::neurogenesis::ExclusivePowerScratchVarianceDefaults;
+    use crate::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
+    use crate::neuron_models::models::exclusive_power::{NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalScratch, NMExclusivePowerDataCorticalVariance, NMExclusivePowerDataNeuronInternal, NMExclusivePowerDataNeuronScratch, NMExclusivePowerDataNeuronVariance, NMExclusivePowerTrait};
+    use crate::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
     use connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutTagVoxel;
     use connectome_basis::neuron_model::NeuronModel;
     use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
-    use crate::neuron_models::models::exclusive_power::{NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalScratch, NMExclusivePowerDataCorticalVariance, NMExclusivePowerDataNeuronInternal, NMExclusivePowerDataNeuronScratch, NMExclusivePowerDataNeuronVariance, NMExclusivePowerTrait};
-    use crate::neuron_models::models::exclusive_power::neurogenesis::ExclusivePowerScratchVarianceDefaults;
-    use crate::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
-    use crate::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
     use half::bf16;
 
     #[derive(Clone, Copy, PartialEq, Debug, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
@@ -92,13 +92,13 @@ pub mod quant_bfloat_16 {
 }
 
 pub mod quant_float_32 {
+    use crate::neuron_models::models::exclusive_power::neurogenesis::ExclusivePowerScratchVarianceDefaults;
+    use crate::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
+    use crate::neuron_models::models::exclusive_power::{NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalScratch, NMExclusivePowerDataCorticalVariance, NMExclusivePowerDataNeuronInternal, NMExclusivePowerDataNeuronScratch, NMExclusivePowerDataNeuronVariance, NMExclusivePowerTrait};
+    use crate::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
     use connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutTagVoxel;
     use connectome_basis::neuron_model::NeuronModel;
     use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
-    use crate::neuron_models::models::exclusive_power::{NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalScratch, NMExclusivePowerDataCorticalVariance, NMExclusivePowerDataNeuronInternal, NMExclusivePowerDataNeuronScratch, NMExclusivePowerDataNeuronVariance, NMExclusivePowerTrait};
-    use crate::neuron_models::models::exclusive_power::neurogenesis::ExclusivePowerScratchVarianceDefaults;
-    use crate::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
-    use crate::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 
     #[derive(Clone, Copy, PartialEq, Debug, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
     pub struct NMExclusivePowerQuantFloat32;
@@ -130,13 +130,13 @@ pub mod quant_float_32 {
 }
 
 pub mod quant_float_64 {
+    use crate::neuron_models::models::exclusive_power::neurogenesis::ExclusivePowerScratchVarianceDefaults;
+    use crate::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
+    use crate::neuron_models::models::exclusive_power::{NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalScratch, NMExclusivePowerDataCorticalVariance, NMExclusivePowerDataNeuronInternal, NMExclusivePowerDataNeuronScratch, NMExclusivePowerDataNeuronVariance, NMExclusivePowerTrait};
+    use crate::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
     use connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutTagVoxel;
     use connectome_basis::neuron_model::NeuronModel;
     use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
-    use crate::neuron_models::models::exclusive_power::{NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalScratch, NMExclusivePowerDataCorticalVariance, NMExclusivePowerDataNeuronInternal, NMExclusivePowerDataNeuronScratch, NMExclusivePowerDataNeuronVariance, NMExclusivePowerTrait};
-    use crate::neuron_models::models::exclusive_power::neurogenesis::ExclusivePowerScratchVarianceDefaults;
-    use crate::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
-    use crate::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 
     #[derive(Clone, Copy, PartialEq, Debug, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
     pub struct NMExclusivePowerQuantFloat64;

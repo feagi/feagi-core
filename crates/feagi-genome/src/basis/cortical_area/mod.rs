@@ -17,7 +17,7 @@ use feagi_connectome::connectome_basis::neuron_model::neuron_layout::{
     CorticalLayoutContextEnum, NeuronLayoutOf, NeuronLayoutRestrictor, NeuronLayoutTag,
 };
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_models::neuron_models::models::kind::NMKind;
+use feagi_connectome::connectome_models::neuron_models::models::NMKind;
 use feagi_connectome::connectome_models::neuron_models::models::{
     NMEnum, NMNeurogenesisGeneratorTag, NMNeurogenesisTagType, NMPayloadTag, NeuronModelExtension,
 };

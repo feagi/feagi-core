@@ -1,26 +1,24 @@
-use crate::neuron_models::models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum;
-use crate::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
-use crate::neuron_models::models::feagi_advanced::quantizations::NMFeagiAdvancedQuantEnum;
-use crate::neuron_models::models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum;
-use crate::neuron_models::models::kind::NMKind;
-use crate::neuron_models::models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
-use core::marker::PhantomData;
-#[cfg(feature = "alloc")]
-use connectome_basis::neuron_model::neurogenesis::from_storage::NeurogenesisByStorage;
-#[cfg(feature = "alloc")]
-use connectome_basis::neuron_model::neurogenesis::NeurogenesisStorageOrGenerator;
+use crate::neuron_models::models::exclusive_death::quantizations::{NMExclusiveDeathQuantEnum, NMExclusiveDeathQuantKind};
+use crate::neuron_models::models::exclusive_power::quantizations::{NMExclusivePowerQuantEnum, NMExclusivePowerQuantKind};
+use crate::neuron_models::models::feagi_advanced::quantizations::{NMFeagiAdvancedQuantEnum, NMFeagiAdvancedQuantKind};
+use crate::neuron_models::models::feagi_simple::quantizations::{NMFeagiSimpleQuantEnum, NMFeagiSimpleQuantKind};
+use crate::neuron_models::models::memory_fire_hashing::quantizations::{NMMemoryFireHashingQuantEnum, NMMemoryFireHashingQuantKind};
 #[cfg(feature = "alloc")]
 use connectome_basis::neuron_model::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
+#[cfg(feature = "alloc")]
+use connectome_basis::neuron_model::neurogenesis::from_storage::NeurogenesisByStorage;
 use connectome_basis::neuron_model::neurogenesis::NeurogenesisMethod;
+#[cfg(feature = "alloc")]
+use connectome_basis::neuron_model::neurogenesis::NeurogenesisStorageOrGenerator;
 use connectome_basis::neuron_model::neuron_layout::{CorticalLayoutContextEnum, NeuronLayout, NeuronLayoutOf};
 use connectome_basis::neuron_model::NeuronModel;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use core::marker::PhantomData;
 
 pub mod exclusive_death;
 pub mod exclusive_power;
 pub mod feagi_advanced;
 pub mod feagi_simple;
-pub mod kind;
 pub mod memory_fire_hashing;
 
 /// Extends 'NeuronModel' (IE is a neuron model) To add the ability to wrap and unwrap
@@ -157,6 +155,16 @@ impl NMPayloadTag for NMCorticalPropertiesTag {
 
 //region Enum
 
+/// Describes the neuron model, with a nested enum then describing the quantization
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, ::serde::Serialize, ::serde::Deserialize)]
+pub enum NMKind {
+    FeagiAdvanced(NMFeagiAdvancedQuantKind),
+    FeagiSimple(NMFeagiSimpleQuantKind),
+    ExclusiveDeath(NMExclusiveDeathQuantKind),
+    ExclusivePower(NMExclusivePowerQuantKind),
+    MemoryFireHashing(NMMemoryFireHashingQuantKind),
+}
+
 /// Data of payload tag `P` for any neuron model, with a nested enum specifying the quantization
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(bound(
@@ -263,6 +271,13 @@ impl<P: NMPayloadTag> NMEnum<P> {
     }
 }
 
+/// Describes, as a flat u16 enum, what neuron model and quant a type is
+#[repr(u16)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, ::serde::Serialize, ::serde::Deserialize)]
+pub enum FlatNeuronModelQuantEnum {
+    ExclusivePowerQuantFloat32 = 0 // TODO move to NM trait
+}
+
 //endregion
 
 /// The cortical level context of the layout of any neurogenesis method, as an enum
@@ -290,3 +305,4 @@ pub enum NeuronModelEnumConversionError<K: core::fmt::Debug> {
     #[error("Unable to unwrap given enum to neuron model! The enum holds a different neuron model")]
     IncompatibleModel,
 }
+
