@@ -3,7 +3,7 @@
 
 #![cfg(feature = "allow-reshape-edits")]
 
-use crate::connectome_editing::ConnectomeAllocatorData;
+use crate::connectome_editing::EngineConnectomeData;
 use connectome_basis::neuron_model::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_model::wrapped_indexing::EngineAxonBundleIndex;
@@ -27,17 +27,16 @@ macro_rules! create_step_and_result_enums {
         }
 
         /// Implemented by burst engines that can handle every reshape step
-        pub trait ConnectomeReshapingAllocator<FIQ: FeagiIndexQuantization>:
-        ConnectomeAllocatorData
-        $(+ ConnectomeReshapeStepHandler<FIQ, $Step, ConnectomeData=<Self as ConnectomeAllocatorData>::AllocatorConnectomeData>)+
+        pub trait ConnectomeReshapingAllocator<FIQ: FeagiIndexQuantization, ConnectomeData: EngineConnectomeData<FIQ>>: Sized
+        $(+ ConnectomeReshapeStepHandler<FIQ, $Step, ConnectomeData>)+
         {
-            async fn handle_connectome_reshape_step_enum(&mut self, step: ConnectomeReshapeStepEnum<FIQ>, connectome_data: &mut Self::AllocatorConnectomeData)
+            async fn handle_connectome_reshape_step_enum(&mut self, step: ConnectomeReshapeStepEnum<FIQ>, connectome_data: &mut ConnectomeData)
                 -> Result<ConnectomeReshapeStepResultantEnum<FIQ>, ConnectomeReshapeError<FIQ>> {
 
                 match step {
                     $(
                         ConnectomeReshapeStepEnum::$StepSpecificName(step) => {
-                            <Self as ConnectomeReshapeStepHandler<FIQ, $Step>>::handle_reshape(self, step, connectome_data).await.map(Into::into)
+                            <Self as ConnectomeReshapeStepHandler<FIQ, $Step, ConnectomeData>>::handle_reshape(self, step, connectome_data).await.map(Into::into)
                         }
                     )+
                 }
@@ -81,14 +80,10 @@ pub trait ConnectomeReshapeStep<FIQ: FeagiIndexQuantization>: Sized + Into<Conne
 pub trait ConnectomeReshapeStepResultant<FIQ: FeagiIndexQuantization>: Sized + Into<ConnectomeReshapeStepResultantEnum<FIQ>> {}
 
 /// A variant of this is implemented for every reshape step on an reshapeable burst engine
-pub trait ConnectomeReshapeStepHandler<FIQ: FeagiIndexQuantization, Reshape: ConnectomeReshapeStep<FIQ>> {
-
-    /// The Connectome Data Struct that the handler uses / interfaces with that holds the actual
-    /// connectome data (not the internal connectome allocator state)
-    type ConnectomeData;
-
+pub trait ConnectomeReshapeStepHandler<FIQ: FeagiIndexQuantization, Reshape: ConnectomeReshapeStep<FIQ>, ConnectomeData: EngineConnectomeData<FIQ>> {
+    
     /// Handle running the reshape
-    async fn handle_reshape(&mut self, step: Reshape, data: &mut Self::ConnectomeData) -> Result<Reshape::Resultant, ConnectomeReshapeError<FIQ>>;
+    async fn handle_reshape(&mut self, step: Reshape, data: &mut ConnectomeData) -> Result<Reshape::Resultant, ConnectomeReshapeError<FIQ>>;
 }
 
 //endregion

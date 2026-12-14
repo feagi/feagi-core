@@ -16,7 +16,7 @@ pub struct FeagiBrainRegistrationRequest {
 
 
 pub enum FeagiBrainRegistrationResponse {
-    // Return paths 
+    // Return paths
 }
 
 

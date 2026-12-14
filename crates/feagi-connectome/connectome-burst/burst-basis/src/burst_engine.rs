@@ -1,5 +1,5 @@
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::connectome_editing::{ConnectomeAllocator, ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
+use crate::connectome_editing::{ConnectomeAllocator, ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum, EngineConnectomeData};
 use crate::multi_engine::BurstEngineIndex;
 use crate::visualization::BurstEngineVisualizationSupport;
 
@@ -15,10 +15,10 @@ where
     type InitError: Send + 'static + core::error::Error;
 
     /// The data of the connectome that the burst engine runs upon
-    type ConnectomeData;
+    type ConnectomeData: EngineConnectomeData<FIQ>;
 
     /// Handles connectome edits (and reshapes if enabled) for the connectome of this burst engine
-    type ConnectomeAllocator: ConnectomeAllocator<FIQ, AllocatorConnectomeData=Self::ConnectomeData>;
+    type ConnectomeAllocator: ConnectomeAllocator<FIQ, Self::ConnectomeData>;
 
 
     /// Init the burst engine, creating it in the process. The engine keeps

@@ -1,3 +1,4 @@
+use burst_basis::connectome_editing::EngineConnectomeData;
 use connectome_basis::neuron_model::model_data::{CorticalDataInternalSpecification, CorticalDataPropertiesSpecification, CorticalDataScratchSpecification, CorticalDataVarianceSpecification};
 use connectome_basis::neuron_model::neuron_layout::single_stepped_dynamic::NeuronLayoutSingleSteppedDynamic;
 use connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
@@ -66,6 +67,7 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonData<FIQ> {
     }
 }
 
+impl<FIQ: FeagiIndexQuantization> EngineConnectomeData<FIQ> for RayonData<FIQ> {}
 
 // These single vectors are parallelized on to do a phase
 //region Phases
