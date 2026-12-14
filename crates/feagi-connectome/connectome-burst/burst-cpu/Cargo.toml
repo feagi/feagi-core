@@ -28,7 +28,8 @@ alloc = [
 
 rayon = [
     "std",
-    "dep:rayon"
+    "dep:rayon",
+    "feagi-basis/rayon",
 ]
 
 allow-reshape-edits = [
@@ -54,3 +55,12 @@ half = {workspace = true, default-features = false, features = ["serde"]}
 ahash = { workspace = true, default-features = false, features = ["serde"]}
 thiserror = {workspace = true}
 rayon = { workspace = true, default-features = false, optional = true}
+
+[dev-dependencies] # TODO move to workspace?
+criterion = { version = "0.8.2", features = ["html_reports"] }
+pollster = "1.0.3"
+
+[[bench]]
+name = "rayon_10_million"
+harness = false
+required-features = ["rayon", "allow-reshape-edits"]

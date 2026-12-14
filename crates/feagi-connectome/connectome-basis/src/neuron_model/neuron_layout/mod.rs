@@ -86,6 +86,7 @@ pub type CorticalLayoutContextOf<FIQ, NM>
     = <<<NM as NeuronModel>::NeuronLayoutTag as NeuronLayoutTag>::Layout<FIQ> as NeuronLayout<FIQ>>::CorticalLevelContext;
 
 /// The cortical level context of a layout as an enum
+#[derive(Clone)]
 pub enum CorticalLayoutContextEnum<FIQ: FeagiIndexQuantization> {
     SingleSteppedDynamic(<NeuronLayoutSingleSteppedDynamic<FIQ> as NeuronLayout<FIQ>>::CorticalLevelContext),
     Voxel(<NeuronLayoutVoxel<FIQ> as NeuronLayout<FIQ>>::CorticalLevelContext),

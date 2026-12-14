@@ -1,5 +1,8 @@
+#[cfg(feature = "alloc")]
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
+#[cfg(feature = "alloc")]
 use connectome_basis::visualization::BurstVisualizationData;
+#[cfg(feature = "alloc")]
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelBuilder, FeagiChannelTransmitter};
 #[cfg(feature = "alloc")]
 use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
@@ -23,6 +26,7 @@ impl BurstEngineVisualizationSupport for () {
 
 
 /// Full visualization features are supported by this burst engine
+#[cfg(feature = "alloc")]
 #[derive(Default)]
 pub struct BurstEngineVisualizationFull<FIQ, Tx>
 where
@@ -33,6 +37,7 @@ where
 }
 
 
+#[cfg(feature = "alloc")]
 impl<FIQ, Tx> BurstEngineVisualizationSupport for BurstEngineVisualizationFull<FIQ, Tx>
 where
     FIQ: FeagiIndexQuantization,

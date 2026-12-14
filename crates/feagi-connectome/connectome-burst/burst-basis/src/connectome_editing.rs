@@ -55,17 +55,17 @@ macro_rules! create_step_and_result_enums {
 
         /// Edits connectomes in running burst engines
         #[cfg(not(feature = "allow-reshape-edits"))]
-        pub trait ConnectomeAllocator<FIQ: FeagiIndexQuantization>: Sized
-        $(+ ConnectomeEditHandler<FIQ, $Step, ConnectomeData=Self::ConnectomeData>)+
+        pub trait ConnectomeAllocator<FIQ: FeagiIndexQuantization, ConnectomeData: EngineConnectomeData<FIQ>>: Sized
+        $(+ ConnectomeEditHandler<FIQ, $Step, ConnectomeData>)+
         {
             /// Has the burst engine run some edit
-            async fn handle_connectome_edit_enum(&mut self, edit: ConnectomeEditEnum<FIQ>, connectome_data: &mut Self::ConnectomeData)
+            async fn handle_connectome_edit_enum(&mut self, edit: ConnectomeEditEnum<FIQ>, connectome_data: &mut ConnectomeData)
                 -> Result<ConnectomeEditResultantEnum<FIQ>, ConnectomeEditError<FIQ>> {
 
                 match edit {
                     $(
                         ConnectomeEditEnum::$StepSpecificName(edit) => {
-                            <Self as ConnectomeEditHandler<FIQ, $Step>>
+                            <Self as ConnectomeEditHandler<FIQ, $Step, ConnectomeData>>
                                 ::handle_edit(self, edit, connectome_data).await.map(Into::into)
                         }
                     )+

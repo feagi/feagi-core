@@ -190,7 +190,6 @@ picoserve = { version = "0.20.1", default-features = false, features = ["json"] 
 serde-json-core = { version = "0.6.0", default-features = false }
 
 
-
 [workspace.lints.rust]
 unused_variables = "warn"
 

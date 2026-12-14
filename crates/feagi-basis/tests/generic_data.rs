@@ -143,6 +143,32 @@ mod vector_backend {
         sub.set(idx(1), -1).unwrap();
         assert_eq!(data.clone_to_vector().into_vec(), vec![1, -1, 3, 4]);
     }
+
+    #[test]
+    fn vector_backend_push_and_extend_return_indexes() {
+        let mut data = QuantIndexedVector::<Idx, u16>::from_vec(vec![10]);
+        assert_eq!(data.push(20).unwrap(), idx(1));
+        let range = data.extend([30, 40, 50]).unwrap();
+        assert_eq!(range, Range { start: idx(2), end: idx(5) });
+        assert_eq!(data.extend([]).unwrap(), Range { start: idx(5), end: idx(5) });
+        assert_eq!(data.into_vec(), vec![10, 20, 30, 40, 50]);
+    }
+
+    #[test]
+    fn vector_backend_push_and_extend_reject_lengths_past_index_quantization() {
+        type SmallIdx = TestQuant<u8>;
+
+        let mut data = QuantIndexedVector::<SmallIdx, u8>::from_vec(vec![0; u8::MAX as usize - 1]);
+        assert!(data.push(1).is_ok()); // length now equals u8::MAX
+        assert!(data.push(2).is_err());
+        assert_eq!(data.len(), u8::MAX as usize);
+
+        let mut data = QuantIndexedVector::<SmallIdx, u8>::from_vec(vec![0; 250]);
+        assert!(data.extend([1; 10]).is_err());
+        assert_eq!(data.len(), 250); // nothing kept on failure
+        assert!(data.extend([1; 5]).is_ok());
+        assert_eq!(data.len(), u8::MAX as usize);
+    }
 }
 
 #[cfg(feature = "heapless")]

@@ -248,7 +248,7 @@ impl<QI: QuantizedUnsignedIntegerTrait, S: QuantContiguousStore> QuantIndexed<QI
     }
 
     /// Rayon parallel iterator
-    #[cfg(feature = "expose_rayon")]
+    #[cfg(feature = "rayon")]
     pub fn rayon_iter(&self) -> rayon::slice::Iter<'_, S::Elem>
     where
         S::Elem: Send + Sync,
@@ -305,7 +305,7 @@ impl<QI: QuantizedUnsignedIntegerTrait, S: QuantContiguousStoreMut> QuantIndexed
         self.data.store_as_mut_slice().iter_mut()
     }
 
-    #[cfg(feature = "expose_rayon")]
+    #[cfg(feature = "rayon")]
     pub fn rayon_iter_mut(&mut self) -> rayon::slice::IterMut<'_, S::Elem>
     where
         S::Elem: Send + Sync,
@@ -395,6 +395,37 @@ impl<QI: QuantizedUnsignedIntegerTrait, D> QuantIndexed<QI, Vec<D>> {
             return;
         }
         self.data.extend(core::iter::repeat_n(value, additional));
+    }
+
+    /// Appends `value` to the end, returning its index. Fails without changing anything if the
+    /// new length could not be represented by `QI`
+    pub fn push(&mut self, value: D) -> Result<QI, QuantIndexedError> {
+        let index = self.data.len();
+        Self::check_length_fits(index + 1)?;
+        self.data.push(value);
+        Ok(QI::quant_from_usize_unchecked(index))
+    }
+
+    /// Appends every element of `values` to the end, returning the index range they now occupy.
+    /// Fails without changing anything if the new length could not be represented by `QI`
+    pub fn extend<I: IntoIterator<Item = D>>(&mut self, values: I) -> Result<Range<QI>, QuantIndexedError> {
+        let start = self.data.len();
+        self.data.extend(values);
+        let end = self.data.len();
+        if let Err(error) = Self::check_length_fits(end) {
+            self.data.truncate(start);
+            return Err(error);
+        }
+        Ok(QI::quant_from_usize_unchecked(start)..QI::quant_from_usize_unchecked(end))
+    }
+
+    /// A length is valid if it is representable by `QI`, so that both every index and the end of
+    /// any range of this vector are
+    fn check_length_fits(length: usize) -> Result<(), QuantIndexedError> {
+        if length > QI::QUANT_MAX_USIZE {
+            return Err(QuantIndexedError::QuantIndexedExceedsIndexQuantization { length, max: QI::QUANT_MAX_USIZE });
+        }
+        Ok(())
     }
 }
 

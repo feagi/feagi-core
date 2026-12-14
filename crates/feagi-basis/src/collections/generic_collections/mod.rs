@@ -11,3 +11,6 @@ mod bi_direction_hashmap;
 pub mod blocking_pool;
 #[cfg(feature = "alloc")]
 mod index_manager;
+
+//#[cfg(feature = "alloc")]
+//mod combining_range_vector;

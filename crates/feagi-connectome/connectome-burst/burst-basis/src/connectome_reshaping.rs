@@ -3,7 +3,7 @@
 
 #![cfg(feature = "allow-reshape-edits")]
 
-use crate::connectome_editing::EngineConnectomeData;
+use crate::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantEnum, EngineConnectomeData};
 use connectome_basis::neuron_model::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_model::wrapped_indexing::EngineAxonBundleIndex;
@@ -57,9 +57,23 @@ macro_rules! create_step_and_result_enums {
                 }
             }
 
+            impl<FIQ: FeagiIndexQuantization> From<$Step> for ConnectomeEditEnum<FIQ> {
+                fn from(value: $Step) -> Self {
+                    let reshape_enum: ConnectomeReshapeStepEnum<FIQ> = value.into();
+                    reshape_enum.into()
+                }
+            }
+
             impl<FIQ: FeagiIndexQuantization> From<$Resultant> for ConnectomeReshapeStepResultantEnum<FIQ> {
                 fn from(value: $Resultant) -> Self {
                     Self::$StepSpecificName(value)
+                }
+            }
+
+            impl<FIQ: FeagiIndexQuantization> From<$Resultant> for ConnectomeEditResultantEnum<FIQ> {
+                fn from(value: $Resultant) -> Self {
+                    let reshape_enum: ConnectomeReshapeStepResultantEnum<FIQ> = value.into();
+                    reshape_enum.into()
                 }
             }
 
@@ -81,7 +95,7 @@ pub trait ConnectomeReshapeStepResultant<FIQ: FeagiIndexQuantization>: Sized + I
 
 /// A variant of this is implemented for every reshape step on an reshapeable burst engine
 pub trait ConnectomeReshapeStepHandler<FIQ: FeagiIndexQuantization, Reshape: ConnectomeReshapeStep<FIQ>, ConnectomeData: EngineConnectomeData<FIQ>> {
-    
+
     /// Handle running the reshape
     async fn handle_reshape(&mut self, step: Reshape, data: &mut ConnectomeData) -> Result<Reshape::Resultant, ConnectomeReshapeError<FIQ>>;
 }
