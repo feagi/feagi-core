@@ -1,9 +1,9 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
-use connectome_basis::neuron_model::neuron_layout::NeuronLayoutOf;
-use connectome_basis::neuron_model::{NeuronModel};
+use connectome_basis::neuron_models::model_basis::neuron_layout::NeuronLayoutOf;
+use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_models::neuron_models::models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
-use connectome_models::neuron_models::models::memory_fire_hashing::NMMemoryFireHashingTrait;
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::BurstDelta;
 
@@ -31,7 +31,7 @@ for CPUParallelNeuronDynamics<FIQ, NMMemoryFireHashingQuantKind> where NM: NMMem
         neuron_scratch: &mut NM::NeuronDataScratch,
         neuron_variance: &mut NM::NeuronDataVariance,
     ) -> bool {
-        use connectome_models::neuron_models::models::memory_fire_hashing::wrapped::*;
+        use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped::*;
 
         // TODO extremely memory port, redo later
 

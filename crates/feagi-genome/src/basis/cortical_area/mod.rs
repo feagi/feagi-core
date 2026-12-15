@@ -10,21 +10,17 @@ use core::marker::PhantomData;
 use cortical_identifiers::inner::CorticalIdentifierInner;
 use cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
 #[cfg(feature = "alloc")]
-use feagi_connectome::connectome_basis::neuron_model::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
 #[cfg(feature = "alloc")]
-use feagi_connectome::connectome_basis::neuron_model::neurogenesis::NeurogenesisStorageOrGenerator;
-use feagi_connectome::connectome_basis::neuron_model::neuron_layout::{
+use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::neuron_layout::{
     CorticalLayoutContextEnum, NeuronLayoutOf, NeuronLayoutRestrictor, NeuronLayoutTag,
 };
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_models::neuron_models::models::NMKind;
-use feagi_connectome::connectome_models::neuron_models::models::{
-    NMEnum, NMNeurogenesisGeneratorTag, NMNeurogenesisTagType, NMPayloadTag, NeuronModelExtension,
-};
-#[cfg(feature = "alloc")]
-use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind, NMNeurogenesisTagType};
+use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
 use serde::{Deserialize, Serialize};
-
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag, NMPayloadTag};
 // TODO for IDs, we should probably use a seperate enum of const for setting byte indexing
 
 /// A cortical subtype is a higher level description of a cortical area, such as Power or
@@ -162,7 +158,7 @@ pub trait CorticalSubType: Sized + Copy + Into<NMKind> {
 
 /// A neuron model at a quantization that cortical subtype `CST` supports. Implementing this is what
 /// allows the neuron model under the subtype, and it holds the defaults the subtype sets for it
-pub trait CorticalSubTypeNM<CST: CorticalSubType>: NeuronModelExtension {
+pub trait CorticalSubTypeNM<CST: CorticalSubType>: NeuronModel {
     /// Spawns the generator, effectively the default parameters for creating a cortical area
     fn spawn_neurogenesis_generator<FIQ: FeagiIndexQuantization, Res: NeuronLayoutRestrictor<FIQ, NeuronLayout = NeuronLayoutOf<FIQ, Self>>>(
     ) -> Self::NeurogenesisByGenerator<FIQ>;
@@ -533,7 +529,7 @@ impl<CST: CorticalSubType, FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType
     for NMMapIntoStorageOrGenerator
 {
     fn map<NM: CorticalSubTypeNM<CST>>(self, data: P::Of<NM>) -> NeurogenesisStorageOrGenerator<FIQ, NM> {
-        <P as NMNeurogenesisTagType<FIQ>>::into_storage_or_generator::<NM>(data)
+        <P as NMNeurogenesisTagType<FIQ>>::neurogenesis_to_storage_or_generator::<NM>(data)
     }
 }
 

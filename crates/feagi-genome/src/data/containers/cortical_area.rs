@@ -1,6 +1,6 @@
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_area::{CSTNeurogenesisTag, CorticalTypedEnum};
-use feagi_connectome::connectome_models::neuron_models::models::NMNeurogenesisTagType;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMNeurogenesisTagType;
 use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 

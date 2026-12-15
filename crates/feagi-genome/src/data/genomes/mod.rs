@@ -12,7 +12,7 @@ use crate::data::containers::cortical_area::{CorticalAreaContainer};
 use crate::data::containers::ContainerWithContext;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::HashMap;
-use feagi_connectome::connectome_models::neuron_models::models::NMNeurogenesisTagType;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMNeurogenesisTagType;
 use crate::basis::connectivity_rule::{ConnectivityRuleContainerEnum, ConnectivityRuleIdentifier};
 
 /// Allows access to internal data states of a Genome Implementation

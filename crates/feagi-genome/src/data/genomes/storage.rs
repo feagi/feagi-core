@@ -6,16 +6,16 @@ use crate::data::containers::{ContainerWithContext, GenomeObjectCoordinate2D, Ge
 use crate::data::genomes::Genome;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::neuron_model::neuron_layout::{NeuronLayoutOf, NeuronLayoutRestrictor};
+use feagi_connectome::connectome_basis::neuron_models::model_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutRestrictor};
 use sealed::{GenesisDensityGeneratorOnly, GenesisDensityStorageOrGenerator};
 use std::collections::HashMap;
-use feagi_connectome::connectome_models::neuron_models::models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
-use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
 use crate::basis::connectivity_rule::{ConnectivityRuleContainerEnum, ConnectivityRuleIdentifier};
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
 use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedSpawningRequest};
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
-use crate::basis::cortical_area::foundation::power::{CSTFoundationPower};
+use crate::basis::cortical_area::foundation::power::CSTFoundationPower;
 use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 // TODO naming disagreements with team, settle this asap!
 
@@ -235,8 +235,8 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> Genome<FIQ> f
 
 // TODO this seems redudant?
 pub(crate) mod sealed {
-    use feagi_connectome::connectome_models::neuron_models::models::NMNeurogenesisTagType;
-    use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag};
+    use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag};
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMNeurogenesisTagType;
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
     /// Defines the forms of neurogenesis allowed, as the tag selecting them

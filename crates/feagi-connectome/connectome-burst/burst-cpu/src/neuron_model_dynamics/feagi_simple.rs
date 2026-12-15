@@ -1,9 +1,9 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
-use connectome_basis::neuron_model::neuron_layout::NeuronLayoutOf;
-use connectome_basis::neuron_model::{NeuronModel};
+use connectome_basis::neuron_models::model_basis::neuron_layout::NeuronLayoutOf;
+use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_models::neuron_models::models::feagi_simple::quantizations::NMFeagiSimpleQuantKind;
-use connectome_models::neuron_models::models::feagi_simple::NMFeagiSimpleTrait;
+use connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantKind;
+use connectome_basis::neuron_models::neuron_models::feagi_simple::NMFeagiSimpleTrait;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::BurstDelta;
 
@@ -31,7 +31,7 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiSimpleQuantKind> where NM: NMFeagiSimp
         neuron_scratch: &mut NM::NeuronDataScratch,
         neuron_variance: &mut NM::NeuronDataVariance,
     ) -> bool {
-        use connectome_models::neuron_models::models::feagi_simple::wrapped::*;
+        use connectome_basis::neuron_models::neuron_models::feagi_simple::wrapped::*;
 
         // TODO extremely simple port, redo later
 

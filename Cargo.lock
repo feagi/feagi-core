@@ -228,7 +228,6 @@ version = "0.1.1"
 dependencies = [
  "ahash",
  "connectome-basis",
- "connectome-models",
  "feagi-basis",
  "half",
  "heapless 0.9.3",
@@ -245,7 +244,6 @@ dependencies = [
  "ahash",
  "burst-basis",
  "connectome-basis",
- "connectome-models",
  "criterion",
  "feagi-basis",
  "half",
@@ -433,19 +431,6 @@ dependencies = [
  "burst-esp32",
  "connectome-basis",
  "feagi-basis",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "connectome-models"
-version = "0.1.1"
-dependencies = [
- "connectome-basis",
- "feagi-basis",
- "half",
- "paste",
- "serde",
- "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -934,7 +919,6 @@ version = "0.1.1"
 dependencies = [
  "connectome-basis",
  "connectome-burst",
- "connectome-models",
  "connectome-proc",
  "feagi-basis",
 ]

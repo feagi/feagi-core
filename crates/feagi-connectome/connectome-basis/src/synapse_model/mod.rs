@@ -1,7 +1,7 @@
 pub mod model_data;
 pub mod voxel_to_voxel;
 
-use crate::neuron_model::neuron_layout::NeuronLayoutTag;
+use crate::neuron_models::model_basis::neuron_layout::NeuronLayoutTag;
 use crate::quantization_levels::{FeagiIndexQuantization};
 use crate::synapse_model::model_data::{AxonBundleDataInternalSpecification, AxonBundleDataPropertiesSpecification, AxonBundleDataScratchSpecification, SynapseDataInternalSpecification, SynapseDataScratchSpecification};
 

@@ -14,11 +14,11 @@ description = "Neural connectome of FEAGI: shared basis, neuron models and burst
 
 std = [
     "alloc",
-    "connectome-basis/std", "connectome-models/std", "connectome-burst/std",
+    "connectome-basis/std", "connectome-burst/std",
 ]
 
 alloc = [
-    "connectome-basis/alloc", "connectome-models/alloc", "connectome-burst/alloc",
+    "connectome-basis/alloc", "connectome-burst/alloc",
 ]
 
 burst-cpu = [
@@ -39,7 +39,6 @@ allow-reshape-edits = [
 [dependencies]
 # Child Crates
 connectome-basis = { path = "connectome-basis", default-features = false }
-connectome-models = { path = "connectome-models", default-features = false }
 connectome-burst = { path = "connectome-burst", default-features = false }
 connectome-proc = { path = "connectome-proc" }
 

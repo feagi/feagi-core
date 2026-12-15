@@ -1,6 +1,6 @@
 use burst_basis::connectome_editing::{ConnectomeAllocator, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing, ConnectomeEditResultantNothing, ConnectomeEditStep};
 
-use connectome_basis::neuron_model::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
+use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::parallel_burst_engines::rayon_engine::connectome::{LayoutCorticalIndex, RayonConnectome, RayonDataCorticalModelElement, RayonTableCorticalElement};
@@ -71,23 +71,23 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCorti
 #[cfg(feature = "allow-reshape-edits")]
 use burst_basis::connectome_reshaping::{ConnectomeReshapeStep, ConnectomeReshapeError, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalMappingAdd, ConnectomeReshapeStepHandler, ConnectomeReshapingAllocator};
 use burst_basis::connectome_reshaping::ConnectomeReshapeResultantCorticalAreaAdd;
-use connectome_basis::neuron_model::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutRestrictor};
-use connectome_basis::neuron_model::neuron_layout::single_stepped_dynamic::{NeuronLayoutRestrictorSingleSteppedDynamicUnbound, NeuronLayoutSingleSteppedDynamic};
-use connectome_basis::neuron_model::neuron_layout::voxel::{NeuronLayoutRestrictorVoxelUnbound, NeuronLayoutVoxel};
-use connectome_models::neuron_models::models::FlatNeuronModelQuantEnum;
+use connectome_basis::neuron_models::model_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutRestrictor};
+use connectome_basis::neuron_models::model_basis::neuron_layout::single_stepped_dynamic::{NeuronLayoutRestrictorSingleSteppedDynamicUnbound, NeuronLayoutSingleSteppedDynamic};
+use connectome_basis::neuron_models::model_basis::neuron_layout::voxel::{NeuronLayoutRestrictorVoxelUnbound, NeuronLayoutVoxel};
+use connectome_basis::neuron_models::neuron_models::FlatNeuronModelQuantEnum;
 use feagi_basis::neurons::CorticalAreaNeuronCount;
 #[cfg(feature = "allow-reshape-edits")]
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 #[cfg(feature = "allow-reshape-edits")]
-use connectome_basis::neuron_model::NeuronModel;
+use connectome_basis::neuron_models::model_basis::NeuronModel;
 #[cfg(feature = "allow-reshape-edits")]
-use connectome_basis::neuron_model::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
+use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
 #[cfg(feature = "allow-reshape-edits")]
-use connectome_models::neuron_models::models::NMEnum;
+use connectome_basis::neuron_models::neuron_models::NMEnum;
 #[cfg(feature = "allow-reshape-edits")]
-use connectome_models::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
+use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
 #[cfg(feature = "allow-reshape-edits")]
-use connectome_models::neuron_models::models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
 #[cfg(feature = "allow-reshape-edits")]
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonDataNeuronModelElement;
 

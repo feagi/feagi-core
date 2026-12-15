@@ -3,9 +3,10 @@
 //! adding / removing cortical areas (these types of edits are considered "reshaping" and require
 //! the flag for this to be enabled and requires alloc).
 
-use connectome_basis::neuron_model::wrapped_indexing::EngineCorticalIndex;
+use connectome_basis::neuron_models::model_basis::payload_tag::NMCorticalPropertiesTag;
+use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_models::neuron_models::models::{NMCorticalPropertiesTag, NMEnum};
+use connectome_basis::neuron_models::neuron_models::NMEnum;
 #[cfg(feature = "allow-reshape-edits")]
 use crate::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepEnum, ConnectomeReshapeStepResultantEnum, ConnectomeReshapingAllocator};
 

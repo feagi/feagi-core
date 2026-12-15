@@ -1,4 +1,4 @@
-use crate::neuron_model::neuron_layout::voxel::NeuronLayoutTagVoxel;
+use crate::neuron_models::model_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_model::{SynapseBurstEngineDynamics, SynapseModel};
 

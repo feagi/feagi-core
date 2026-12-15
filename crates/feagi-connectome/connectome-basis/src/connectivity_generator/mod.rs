@@ -12,7 +12,7 @@ use crate::connectivity_generator::voxel_to_voxel::all_to_voxel::ConnectivityGen
 use crate::connectivity_generator::voxel_to_voxel::single_voxel::ConnectivityGeneratorSingleVoxel;
 use crate::connectivity_generator::voxel_to_voxel::vector::ConnectivityGeneratorVoxelVector;
 use crate::connectivity_generator::voxel_to_voxel::voxel_to_all::ConnectivityGeneratorVoxelToAll;
-use crate::neuron_model::neuron_layout::NeuronLayout;
+use crate::neuron_models::model_basis::neuron_layout::NeuronLayout;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_model::wrapped_indexing::AxonBundleLocalSynapseCount;
 

@@ -1,5 +1,5 @@
 use feagi_connectome::connectome_basis::connectivity_generator::ConnectivityGeneratorInitError;
-use feagi_connectome::connectome_basis::neuron_model::neuron_layout::voxel::NeuronLayoutVoxel;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;

@@ -1,7 +1,5 @@
 //! Defines core structs needed for composable and non-composable burst engines
 
-
-pub mod neuron_model;
 pub mod quantization_levels;
 pub mod synapse_model;
 
@@ -11,3 +9,5 @@ pub mod visualization;
 
 #[cfg(feature = "alloc")]
 pub mod connectivity_generator;
+
+pub mod neuron_models;

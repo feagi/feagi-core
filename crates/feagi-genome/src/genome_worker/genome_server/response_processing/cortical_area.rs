@@ -6,7 +6,7 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use std::collections::HashMap;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::neuron_model::neuron_layout::CorticalLayoutContextEnum;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::neuron_layout::CorticalLayoutContextEnum;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use crate::basis::cortical_area::CorticalTypedGenerator;
 use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D};

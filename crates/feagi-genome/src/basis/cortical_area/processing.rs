@@ -6,10 +6,8 @@ use crate::basis::cortical_area::processing::interconnect::CSTProcessingIntercon
 #[cfg(feature = "alloc")]
 use crate::basis::cortical_area::CSTSpawningRequestTag;
 use crate::basis::cortical_area::{CSTConsume, CSTMap, CSTMapRef, CSTNeurogenesisTag, CSTPayloadTag, CSTRead, CorticalSubType, CorticalTypedEnum};
-use feagi_connectome::connectome_models::neuron_models::models::NMNeurogenesisGeneratorTag;
-#[cfg(feature = "alloc")]
-use feagi_connectome::connectome_models::neuron_models::models::{NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
 use serde::{Deserialize, Serialize};
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
 // TODO this is very noisy in this file, yes, but these will be migrated to macros eventually
 
 //region Cortical Type
@@ -134,17 +132,16 @@ pub mod interconnect {
     use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, FauxCorticalIdentifier};
     use crate::basis::cortical_area::processing::{CTProcessingEnum, CorticalIdentifierProcessing, CorticalTypeProcessing};
     use crate::basis::cortical_area::{CSTNMMap, CSTNMMapRef, CSTPayloadTag, CorticalAllowedRegions, CorticalSubType};
-    use feagi_connectome::connectome_basis::neuron_model::neuron_layout::voxel::{NeuronLayoutRestrictorVoxelUnbound, NeuronLayoutTagVoxel};
-    use feagi_connectome::connectome_basis::neuron_model::neuron_layout::CorticalLayoutContextEnum;
+    use feagi_connectome::connectome_basis::neuron_models::model_basis::neuron_layout::voxel::{NeuronLayoutRestrictorVoxelUnbound, NeuronLayoutTagVoxel};
+    use feagi_connectome::connectome_basis::neuron_models::model_basis::neuron_layout::CorticalLayoutContextEnum;
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-    use feagi_connectome::connectome_models::neuron_models::models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
-    use feagi_connectome::connectome_models::neuron_models::models::feagi_advanced::quantizations::{NMFeagiAdvancedQuantEnum, NMFeagiAdvancedQuantKind};
-    use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
-    use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::quantizations::{NMFeagiSimpleQuantEnum, NMFeagiSimpleQuantKind};
-    use feagi_connectome::connectome_models::neuron_models::models::NMKind;
-    use feagi_connectome::connectome_models::neuron_models::models::{NMEnum, NMNeurogenesisGeneratorTag, NMNeurogenesisTagType, NMPayloadTag};
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::{NMFeagiAdvancedQuantEnum, NMFeagiAdvancedQuantKind};
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::{NMFeagiSimpleQuantEnum, NMFeagiSimpleQuantKind};
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind, NMNeurogenesisTagType};
     use serde::{Deserialize, Serialize};
-
+    use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMPayloadTag};
     //region CorticalSubType
 
     /// Cortical SubType for general processing. Each variant is a neuron model (and its quantization)
@@ -325,15 +322,16 @@ pub mod interconnect {
         use crate::basis::cortical_area::processing::interconnect::{CSTProcessingInterconnect, CSTProcessingInterconnectNMEnum, DEFAULT_DIMENSIONS};
         use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
         use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
-        use feagi_connectome::connectome_basis::neuron_model::model_data::NeuronModelUniversalCorticalProperties;
+        use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
         #[cfg(feature = "alloc")]
-        use feagi_connectome::connectome_basis::neuron_model::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
-        use feagi_connectome::connectome_basis::neuron_model::neuron_layout::{NeuronLayoutOf, NeuronLayoutRestrictor};
+        use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
+        use feagi_connectome::connectome_basis::neuron_models::model_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutRestrictor};
         use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-        use feagi_connectome::connectome_models::neuron_models::models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
-        use feagi_connectome::connectome_models::neuron_models::models::feagi_advanced::wrapped::Period;
-        use feagi_connectome::connectome_models::neuron_models::models::feagi_advanced::{NMFeagiAdvancedDataCorticalProperties, NMFeagiAdvancedDataCorticalVariance, NMFeagiAdvancedDataNeuronInternal};
-        use feagi_connectome::connectome_models::neuron_models::models::{NMPayloadTag, NeuronModelExtension};
+        use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
+        use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_advanced::wrapped::Period;
+        use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_advanced::{NMFeagiAdvancedDataCorticalProperties, NMFeagiAdvancedDataCorticalVariance, NMFeagiAdvancedDataNeuronInternal};
+        use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMPayloadTag;
+        use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
 
         impl CorticalSubTypeNM<CSTProcessingInterconnect> for NMFeagiAdvancedQuantStandard32Bit {
             fn spawn_neurogenesis_generator<FIQ: FeagiIndexQuantization, Res: NeuronLayoutRestrictor<FIQ, NeuronLayout=NeuronLayoutOf<FIQ, Self>>>()
@@ -367,7 +365,7 @@ pub mod interconnect {
             }
 
             fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CSTProcessingInterconnectNMEnum<P> {
-                CSTProcessingInterconnectNMEnum::FeagiAdvanced(<Self as NeuronModelExtension>::wrap::<P>(data))
+                CSTProcessingInterconnectNMEnum::FeagiAdvanced(<Self as NeuronModel>::wrap::<P>(data))
             }
 
             /// Storage is converted using this cortical subtype's default neuron internal data
@@ -387,15 +385,16 @@ pub mod interconnect {
         use crate::basis::cortical_area::processing::interconnect::{CSTProcessingInterconnect, CSTProcessingInterconnectNMEnum, DEFAULT_DIMENSIONS};
         use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
         use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
-        use feagi_connectome::connectome_basis::neuron_model::model_data::NeuronModelUniversalCorticalProperties;
+        use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
         #[cfg(feature = "alloc")]
-        use feagi_connectome::connectome_basis::neuron_model::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
-        use feagi_connectome::connectome_basis::neuron_model::neuron_layout::{NeuronLayoutOf, NeuronLayoutRestrictor};
+        use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
+        use feagi_connectome::connectome_basis::neuron_models::model_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutRestrictor};
         use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-        use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
-        use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::wrapped::Period;
-        use feagi_connectome::connectome_models::neuron_models::models::feagi_simple::{NMFeagiSimpleDataCorticalProperties, NMFeagiSimpleDataCorticalVariance, NMFeagiSimpleDataNeuronInternal};
-        use feagi_connectome::connectome_models::neuron_models::models::{NMPayloadTag, NeuronModelExtension};
+        use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
+        use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::wrapped::Period;
+        use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::{NMFeagiSimpleDataCorticalProperties, NMFeagiSimpleDataCorticalVariance, NMFeagiSimpleDataNeuronInternal};
+        use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMPayloadTag;
+        use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
 
         impl CorticalSubTypeNM<CSTProcessingInterconnect> for NMFeagiSimpleQuantStandard32Bit {
             fn spawn_neurogenesis_generator<FIQ: FeagiIndexQuantization, Res: NeuronLayoutRestrictor<FIQ, NeuronLayout=NeuronLayoutOf<FIQ, Self>>>()
@@ -422,7 +421,7 @@ pub mod interconnect {
             }
 
             fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CSTProcessingInterconnectNMEnum<P> {
-                CSTProcessingInterconnectNMEnum::FeagiSimple(<Self as NeuronModelExtension>::wrap::<P>(data))
+                CSTProcessingInterconnectNMEnum::FeagiSimple(<Self as NeuronModel>::wrap::<P>(data))
             }
 
             /// Storage is converted using this cortical subtype's default neuron internal data

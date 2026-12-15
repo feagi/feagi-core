@@ -1,9 +1,9 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
-use connectome_basis::neuron_model::neuron_layout::NeuronLayoutOf;
-use connectome_basis::neuron_model::{NeuronModel};
+use connectome_basis::neuron_models::model_basis::neuron_layout::NeuronLayoutOf;
+use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_models::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
-use connectome_models::neuron_models::models::exclusive_power::NMExclusivePowerTrait;
+use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
+use connectome_basis::neuron_models::neuron_models::exclusive_power::NMExclusivePowerTrait;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::BurstDelta;
 

@@ -5,12 +5,12 @@ use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, Co
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
 use connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
-use connectome_basis::neuron_model::model_data::NeuronModelUniversalCorticalProperties;
-use connectome_basis::neuron_model::neurogenesis::NeurogenesisStorageOrGenerator;
-use connectome_models::neuron_models::models::NMEnum;
-use connectome_models::neuron_models::models::exclusive_power::{NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalVariance, NMExclusivePowerDataNeuronInternal};
-use connectome_models::neuron_models::models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
-use connectome_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
+use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+use connectome_basis::neuron_models::neuron_models::NMEnum;
+use connectome_basis::neuron_models::neuron_models::exclusive_power::{NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalVariance, NMExclusivePowerDataNeuronInternal};
+use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
+use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 
 const NUMBER_OF_SETS: usize = 100;

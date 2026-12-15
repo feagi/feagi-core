@@ -3,13 +3,13 @@
 
 #![cfg(feature = "allow-reshape-edits")]
 
+use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
 use crate::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantEnum, EngineConnectomeData};
-use connectome_basis::neuron_model::wrapped_indexing::EngineCorticalIndex;
+use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_model::wrapped_indexing::EngineAxonBundleIndex;
 use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
-use connectome_models::neuron_models::models::{NMEnum, NMNeurogenesisStorageOrGeneratorTag};
-
+use connectome_basis::neuron_models::neuron_models::NMEnum;
 
 macro_rules! create_step_and_result_enums {
     {

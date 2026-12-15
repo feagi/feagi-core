@@ -17,13 +17,13 @@ description = "Rayon burst engine logic for multithread / core CPU neuron proces
 std = [
     "alloc",
     "serde/std", "half/std", "ahash/std",
-    "feagi-basis/std", "connectome-basis/std", "connectome-models/std",
+    "feagi-basis/std", "connectome-basis/std",
 ]
 
 alloc = [
     
     "serde/alloc", "heapless/alloc", "half/alloc",
-    "feagi-basis/alloc", "connectome-basis/alloc", "connectome-models/alloc",
+    "feagi-basis/alloc", "connectome-basis/alloc",
 ]
 
 rayon = [
@@ -41,7 +41,6 @@ allow-reshape-edits = [
 # Connectome Crates
 burst-basis = {path = "../burst-basis", default-features = false}
 connectome-basis = {path = "../../connectome-basis", default-features = false }
-connectome-models = {path = "../../connectome-models", default-features = false }
 
 
 # Root Crates
