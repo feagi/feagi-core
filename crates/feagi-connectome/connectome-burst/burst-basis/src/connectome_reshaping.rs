@@ -8,7 +8,7 @@ use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisSto
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::synapse_basis::wrapped_indexing::EngineAxonBundleIndex;
+use connectome_basis::synapse_models::wrapped_indexing::EngineAxonBundleIndex;
 use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
 
 macro_rules! create_step_and_result_enums {
@@ -134,6 +134,7 @@ pub struct ConnectomeReshapeResultantCorticalAreaAdd<FIQ: FeagiIndexQuantization
 pub struct ConnectomeReshapeStepCorticalMappingAdd<FIQ: FeagiIndexQuantization> {
     pub source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    
     // TODO mapping properties
 }
 

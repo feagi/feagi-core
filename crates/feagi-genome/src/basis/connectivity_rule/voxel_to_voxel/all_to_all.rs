@@ -1,12 +1,12 @@
-use feagi_connectome::connectome_basis::connectivity_generator::ConnectivityGeneratorInitError;
+use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleContainerVoxelToVoxelEnum, ConnectivityRuleIdentifierVoxelToVoxelEnum};
+use crate::basis::connectivity_rule::{ConnectivityRuleContainer, ConnectivityRuleContainerEnum, ConnectivityRuleFlags, ConnectivityRuleIdentifier, ConnectivityRuleLegacyType, ConnectivityRuleParameters, InnateConnectivityRuleParameters};
+use crate::data::containers::GenomeObjectMetadata;
+use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use connectome_basis::::voxel_to_voxel::all_to_all::ConnectivityGeneratorVoxelAllToAll;
+use connectome_basis::::ConnectivityGeneratorInitError;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
-use feagi_connectome::connectome_basis::connectivity_generator::voxel_to_voxel::all_to_all::ConnectivityGeneratorVoxelAllToAll;
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use crate::basis::connectivity_rule::{ConnectivityRuleParameters, ConnectivityRuleContainer, ConnectivityRuleContainerEnum, ConnectivityRuleFlags, ConnectivityRuleIdentifier, ConnectivityRuleLegacyType, InnateConnectivityRuleParameters};
-use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleContainerVoxelToVoxelEnum, ConnectivityRuleIdentifierVoxelToVoxelEnum, ConnectivityRuleTypeVoxelToVoxel, ConnectivityRuleVoxelToVoxelEnum};
-use crate::data::containers::GenomeObjectMetadata;
 
 /// Connectivity Rule (Voxel to Voxel) that connects every neuron of every voxel of a source area
 /// to every neuron of every voxel of a destination area. Extremely expensive. No Parameters

@@ -1,12 +1,12 @@
-use serde::{Deserialize, Serialize};
-use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
-use feagi_connectome::connectome_basis::connectivity_generator::voxel_to_voxel::all_to_voxel::ConnectivityGeneratorAllToVoxel;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::basis::connectivity_rule::{ConnectivityRuleParameters, ConnectivityRuleContainer, ConnectivityRuleContainerEnum, ConnectivityRuleFlags, ConnectivityRuleLegacyType, UserDefinedConnectivityRuleParameters};
-use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleContainerVoxelToVoxelEnum};
-use feagi_connectome::connectome_basis::connectivity_generator::ConnectivityGeneratorInitError;
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::basis::connectivity_rule::voxel_to_voxel::ConnectivityRuleContainerVoxelToVoxelEnum;
+use crate::basis::connectivity_rule::{ConnectivityRuleContainer, ConnectivityRuleContainerEnum, ConnectivityRuleFlags, ConnectivityRuleLegacyType, ConnectivityRuleParameters, UserDefinedConnectivityRuleParameters};
 use crate::data::containers::GenomeObjectMetadata;
+use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
+use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use connectome_basis::::voxel_to_voxel::all_to_voxel::ConnectivityGeneratorAllToVoxel;
+use connectome_basis::::ConnectivityGeneratorInitError;
+use serde::{Deserialize, Serialize};
 
 /// Connectivity Rule (Voxel to Voxel) that connects every neuron of the source area to every
 /// neuron of a single given voxel in the destination area

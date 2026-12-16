@@ -1,0 +1,86 @@
+use crate::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::neuron_layout::NeuronLayoutParameters;
+use crate::quantization_levels::FeagiIndexQuantization;
+use crate::synapse_models::voxel_to_voxel::voxel_to_voxel_connectivity_rule_generator::{checked_pair_count, ConnectivityGeneratorInitError, VoxelToVoxelConnectivityRuleGenerator, VoxelToVoxelConnectivityRuleGeneratorEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping};
+use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::synapse_models::wrapped_indexing::{AxonBundleLocalSynapseCount, SynapseCount};
+
+// TODO placeholder: a real pattern is not implemented yet, this only connects a single neuron pair
+
+/// Connectivity Generator (Voxel to Voxel) that will connect neurons by a pattern. For now a
+/// placeholder holding a single neuron pair. If either neuron does not fit its area, the pair is
+/// skipped and nothing is generated
+#[derive(Debug, Clone)]
+pub struct ConnectivityGeneratorVoxelPattern<FIQ: FeagiIndexQuantization> {
+    source_layout: NeuronLayoutVoxel<FIQ>,
+    destination_layout: NeuronLayoutVoxel<FIQ>,
+    pair: (CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>, CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>),
+    number_pairs: AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>,
+}
+
+impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelPattern<FIQ> {
+    /// Validates that the number of neuron pairs fits the synapse index quantization
+    pub fn new(
+        source_layout: NeuronLayoutVoxel<FIQ>,
+        destination_layout: NeuronLayoutVoxel<FIQ>,
+        pair: (CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>, CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>),
+    ) -> Result<Self, ConnectivityGeneratorInitError> {
+        // A neuron outside its area leaves no valid pair
+        let is_valid = pair_fits_layouts(&source_layout, &destination_layout, &pair);
+        let number_pairs = checked_pair_count::<FIQ>(&[usize::from(is_valid)])?;
+
+        Ok(Self {
+            source_layout,
+            destination_layout,
+            pair,
+            number_pairs,
+        })
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> VoxelToVoxelConnectivityRuleGenerator<FIQ> for ConnectivityGeneratorVoxelPattern<FIQ> {
+    fn source_layout(&self) -> &NeuronLayoutVoxel<FIQ> {
+        &self.source_layout
+    }
+
+    fn destination_layout(&self) -> &NeuronLayoutVoxel<FIQ> {
+        &self.destination_layout
+    }
+
+    fn number_of_neuron_pairs(&self) -> AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant> {
+        self.number_pairs
+    }
+
+    fn number_skipped_neuron_pairs(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant> {
+        // There is only the one pair, generated or skipped
+        if pair_fits_layouts(&self.source_layout, &self.destination_layout, &self.pair) {
+            SynapseCount::QUANT_ZERO
+        } else {
+            SynapseCount::quant_from_usize_unchecked(1)
+        }
+    }
+
+    fn into_enum(self) -> VoxelToVoxelConnectivityRuleGeneratorEnum<FIQ> {
+        VoxelToVoxelConnectivityRuleGeneratorEnum::Pattern(self)
+    }
+
+    fn iter(&self) -> impl ExactSizeIterator<Item=VoxelToVoxelGeneratedSynapseMapping<FIQ>> {
+        let pair = self.pair;
+        numbered_synapses((0..self.number_pairs.quant_to_usize()).map(move |_| pair))
+    }
+}
+
+//region Internal
+
+/// If both neurons of the pair fit their layouts
+fn pair_fits_layouts<FIQ: FeagiIndexQuantization>(
+    source_layout: &NeuronLayoutVoxel<FIQ>,
+    destination_layout: &NeuronLayoutVoxel<FIQ>,
+    (source, destination): &(CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>, CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>),
+) -> bool {
+    source.quant_to_usize() < source_layout.get_number_neurons_to_allocate_for().quant_to_usize()
+        && destination.quant_to_usize() < destination_layout.get_number_neurons_to_allocate_for().quant_to_usize()
+}
+
+//endregion

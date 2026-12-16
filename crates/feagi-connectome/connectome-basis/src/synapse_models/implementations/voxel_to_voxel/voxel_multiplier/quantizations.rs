@@ -1,14 +1,19 @@
-use crate::synapse_models::synapse_basis::payload_tag::SMPayloadTag;
-use crate::synapse_models::synapse_models::{SMEnum, SMKind, SynapseModelEnumConversionError};
+use crate::synapse_models::implementations::{SMEnum, SMKind, SynapseModelEnumConversionError};
 use quant_float_32::SMVoxelMultiplierQuantFloat32;
+use crate::synapse_models::payload_tag::SMPayloadTag;
 
 pub mod quant_float_32 {
     use super::{SMVoxelMultiplierQuantEnum, SMVoxelMultiplierQuantKind};
     use crate::neuron_layout::voxel::NeuronLayoutTagVoxel;
-    use crate::synapse_models::synapse_basis::payload_tag::SMPayloadTag;
-    use crate::synapse_models::synapse_basis::SynapseModel;
-    use crate::synapse_models::synapse_models::voxel_multiplier::{SMVoxelMultiplierDataAxonBundleInternal, SMVoxelMultiplierDataAxonBundleProperties, SMVoxelMultiplierDataAxonBundleScratch, SMVoxelMultiplierDataSynapseInternal, SMVoxelMultiplierDataSynapseScratch, SMVoxelMultiplierTrait};
-    use crate::synapse_models::synapse_models::SynapseModelEnumConversionError;
+    use crate::quantization_levels::FeagiIndexQuantization;
+    use crate::synapse_models::implementations::SynapseModelEnumConversionError;
+    use crate::synapse_models::implementations::voxel_to_voxel::voxel_multiplier::{SMVoxelMultiplierDataAxonBundleProperties, SMVoxelMultiplierTrait};
+    use crate::synapse_models::implementations::voxel_to_voxel::voxel_multiplier::wrapped::Multiplier;
+    use crate::synapse_models::payload_tag::SMPayloadTag;
+    use crate::synapse_models::SynapseModelDefinition;
+    use crate::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+    use crate::synapse_models::voxel_to_voxel::voxel_to_voxel_connectivity_rule_generator::VoxelToVoxelConnectivityRuleGeneratorEnum;
+    use crate::synapse_models::voxel_to_voxel::VoxelToVoxelSynapseModelDefinition;
 
     #[derive(Clone, Copy, PartialEq, Debug, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
     pub struct SMVoxelMultiplierQuantFloat32;
@@ -17,20 +22,10 @@ pub mod quant_float_32 {
         type Multiplier = f32;
     }
 
-    impl SynapseModel for SMVoxelMultiplierQuantFloat32 {
-        type SourceAreaLayoutTagRestriction = NeuronLayoutTagVoxel;
-        type DestinationAreaLayoutTagRestriction = NeuronLayoutTagVoxel;
-
-        type AxonBundleDataProperties = SMVoxelMultiplierDataAxonBundleProperties<Self>;
-        type AxonBundleDataInternal = SMVoxelMultiplierDataAxonBundleInternal<Self>;
-        type AxonBundleDataScratch = SMVoxelMultiplierDataAxonBundleScratch<Self>;
-        type SynapseDataInternal = SMVoxelMultiplierDataSynapseInternal<Self>;
-        type SynapseDataScratch = SMVoxelMultiplierDataSynapseScratch<Self>;
-
+    impl SynapseModelDefinition for SMVoxelMultiplierQuantFloat32 {
+        const IS_TRAINABLE: bool = false;
         type QuantKind = SMVoxelMultiplierQuantKind;
-
         const QUANT_KIND: Self::QuantKind = SMVoxelMultiplierQuantKind::Float32(Self);
-
         type QuantEnum<P: SMPayloadTag> = SMVoxelMultiplierQuantEnum<P>;
 
         fn wrap<P: SMPayloadTag>(data: P::Of<Self>) -> SMVoxelMultiplierQuantEnum<P> {
@@ -41,6 +36,28 @@ pub mod quant_float_32 {
             match quant_enum {
                 SMVoxelMultiplierQuantEnum::Float32(v) => Ok(v),
             }
+        }
+    }
+
+    impl VoxelToVoxelSynapseModelDefinition for SMVoxelMultiplierQuantFloat32 {
+        type AxonBundleDataProperties = SMVoxelMultiplierDataAxonBundleProperties<Self>;
+        type AxonBundleDataInternal = ();
+        type AxonBundleDataScratch = ();
+        type AxonBundleDataVariance = ();
+        type SynapseDataInternal = ();
+        type SynapseDataScratch = ();
+        type SynapseDataVariance = ();
+        type SynapseDataFunction<FIQ: FeagiIndexQuantization> = ();
+        type SynapseVarianceFunction<FIQ: FeagiIndexQuantization> = ();
+
+        fn default_voxel_to_voxel_synaptogenesis<FIQ: FeagiIndexQuantization>(
+            connectivity_generator: VoxelToVoxelConnectivityRuleGeneratorEnum<FIQ>)
+            -> VoxelToVoxelSynaptogenesis<FIQ, Self, Self::SynapseDataFunction<FIQ>, Self::SynapseVarianceFunction<FIQ>> {
+            VoxelToVoxelSynaptogenesis::new(
+                connectivity_generator,
+                SMVoxelMultiplierDataAxonBundleProperties { multiplier: Multiplier::QUANT_ONE },
+                (), (), ()
+            )
         }
     }
 }

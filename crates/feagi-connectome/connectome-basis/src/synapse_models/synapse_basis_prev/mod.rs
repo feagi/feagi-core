@@ -51,9 +51,7 @@ pub trait SynapseModel: Clone + core::fmt::Debug + Sized {
 }
 
 /// Names one synapse model as a whole, across its quantization levels
-pub trait SynapseModelTag {
-    
-}
+pub trait SynapseModelTag {}
 
 /// This marker trait is used to implement per synapse model dynamics per burst engine
 /// backend. It is to be extended with a synapse subtype trait due to the radical difference

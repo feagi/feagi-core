@@ -1,12 +1,11 @@
-use crate::connectivity_generator::voxel_to_voxel::ConnectivityGeneratorVoxelToVoxel;
-use crate::connectivity_generator::{checked_pair_count, ConnectivityGenerator, ConnectivityGeneratorEnum, ConnectivityGeneratorInitError, LocalNeuronIndexPair};
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::synapse_basis::wrapped_indexing::{AxonBundleLocalSynapseCount, SynapseCount};
+use crate::synapse_models::voxel_to_voxel::voxel_to_voxel_connectivity_rule_generator::{checked_pair_count, ConnectivityGeneratorInitError, VoxelToVoxelConnectivityRuleGenerator, VoxelToVoxelConnectivityRuleGeneratorEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping};
 use core::ops::Range;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex};
+use crate::synapse_models::wrapped_indexing::{AxonBundleLocalSynapseCount, SynapseCount};
 
 /// Connectivity Generator that connects source voxels to a destination voxels by a delta
 #[derive(Debug, Clone)]
@@ -68,20 +67,9 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelVector<FIQ> {
 }
 
 
-impl<FIQ: FeagiIndexQuantization> Into<ConnectivityGeneratorEnum<FIQ>> for ConnectivityGeneratorVoxelVector<FIQ> {
-    fn into(self) -> ConnectivityGeneratorEnum<FIQ> {
-        ConnectivityGeneratorEnum::Vector(self)
-    }
-}
 
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityGenerator<FIQ> for ConnectivityGeneratorVoxelVector<FIQ> {
-    type MappingInputLayout = NeuronLayoutVoxel<FIQ>;
-    type MappingOutputLayout = NeuronLayoutVoxel<FIQ>;
-}
-
-
-impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for ConnectivityGeneratorVoxelVector<FIQ> {
+impl<FIQ: FeagiIndexQuantization> VoxelToVoxelConnectivityRuleGenerator<FIQ> for ConnectivityGeneratorVoxelVector<FIQ> {
     fn source_layout(&self) -> &NeuronLayoutVoxel<FIQ> {
         &self.source_layout
     }
@@ -98,7 +86,11 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for Con
         self.number_skipped
     }
 
-    fn iter(&self) -> impl ExactSizeIterator<Item=LocalNeuronIndexPair<FIQ>> {
+    fn into_enum(self) -> VoxelToVoxelConnectivityRuleGeneratorEnum<FIQ> {
+        VoxelToVoxelConnectivityRuleGeneratorEnum::Vector(self)
+    }
+
+    fn iter(&self) -> impl ExactSizeIterator<Item=VoxelToVoxelGeneratedSynapseMapping<FIQ>> {
         // for each offset element, we go over each source voxel, then we get the coordinate of the
         // xyz delta (depending on the bool, we go positive or negative in that direction). If the
         // resultant voxel coordinate is out of bounds for the destination, it is skipped. If not,
@@ -145,9 +137,9 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for Con
 
         // The chain above cannot report its own length, so it is driven by the pair count the
         // constructor calculated from the same ranges
-        (0..self.number_pairs.quant_to_usize()).map(move |_| {
+        numbered_synapses((0..self.number_pairs.quant_to_usize()).map(move |_| {
             pairs.next().expect("number_pairs is calculated from the same ranges as the pairs")
-        })
+        }))
     }
 }
 

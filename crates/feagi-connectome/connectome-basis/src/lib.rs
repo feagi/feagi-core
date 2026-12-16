@@ -7,8 +7,5 @@ pub mod synapse_models;
 // visualization data, backed by a heap allocated `BitBatchParDataVector`, requires alloc
 pub mod visualization;
 
-#[cfg(feature = "alloc")]
-pub mod connectivity_generator;
-
 pub mod neuron_models;
 pub mod neuron_layout;

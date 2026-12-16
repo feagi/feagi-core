@@ -1,8 +1,7 @@
-pub mod voxel_multiplier;
+use crate::synapse_models::implementations::voxel_to_voxel::voxel_multiplier::quantizations::{SMVoxelMultiplierQuantEnum, SMVoxelMultiplierQuantKind};
+use crate::synapse_models::payload_tag::SMPayloadTag;
 pub mod synaptogenesis_generator_voxel_to_voxel;
-
-use crate::synapse_models::synapse_basis::payload_tag::SMPayloadTag;
-use voxel_multiplier::quantizations::{SMVoxelMultiplierQuantEnum, SMVoxelMultiplierQuantKind};
+pub mod voxel_to_voxel;
 
 /// Describes the synapse model, with a nested enum then describing the quantization
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, ::serde::Serialize, ::serde::Deserialize)]

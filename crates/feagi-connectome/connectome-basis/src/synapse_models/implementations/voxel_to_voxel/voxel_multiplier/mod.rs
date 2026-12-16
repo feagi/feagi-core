@@ -3,25 +3,22 @@
 
 pub mod data;
 pub mod quantizations;
-pub mod synaptogenesis;
+
 
 pub use data::*;
-use crate::neuron_layout::voxel::NeuronLayoutTagVoxel;
-use crate::synapse_models::synapse_basis::SynapseModel;
-use crate::synapse_models::synapse_models::voxel_multiplier::quantizations::SMVoxelMultiplierQuantKind;
+use crate::synapse_models::implementations::voxel_to_voxel::voxel_multiplier::quantizations::SMVoxelMultiplierQuantKind;
+use crate::synapse_models::voxel_to_voxel::VoxelToVoxelSynapseModelDefinition;
 
 /// Quantization For the Voxel Multiplier type
 // NOTE: The supertraits past the model are what `NeuronModel` gets through
 // `MembranePotentialQuantization`, needed for the data structs to derive their traits
 pub trait SMVoxelMultiplierTrait: Copy + PartialEq + Send + Sync + ::serde::Serialize + ::serde::de::DeserializeOwned + 'static
-+ SynapseModel<
-    SourceAreaLayoutTagRestriction=NeuronLayoutTagVoxel,
-    DestinationAreaLayoutTagRestriction=NeuronLayoutTagVoxel,
++ VoxelToVoxelSynapseModelDefinition<
     AxonBundleDataProperties=SMVoxelMultiplierDataAxonBundleProperties<Self>,
-    AxonBundleDataInternal=SMVoxelMultiplierDataAxonBundleInternal<Self>,
-    AxonBundleDataScratch=SMVoxelMultiplierDataAxonBundleScratch<Self>,
-    SynapseDataInternal=SMVoxelMultiplierDataSynapseInternal<Self>,
-    SynapseDataScratch=SMVoxelMultiplierDataSynapseScratch<Self>,
+    AxonBundleDataInternal=(),
+    AxonBundleDataScratch=(),
+    SynapseDataInternal=(),
+    SynapseDataScratch=(),
     QuantKind = SMVoxelMultiplierQuantKind,
 >
 {
