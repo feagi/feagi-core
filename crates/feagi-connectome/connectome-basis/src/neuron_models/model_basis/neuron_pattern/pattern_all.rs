@@ -1,6 +1,6 @@
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use crate::neuron_models::model_basis::neuron_layout::{NeuronLayout, NeuronLayoutTag};
+use crate::neuron_layout::{NeuronLayoutParameters, NeuronLayoutTag};
 use crate::neuron_models::model_basis::neuron_pattern::NeuronPattern;
 use crate::neuron_models::model_basis::NeuronModel;
 use crate::quantization_levels::FeagiIndexQuantization;

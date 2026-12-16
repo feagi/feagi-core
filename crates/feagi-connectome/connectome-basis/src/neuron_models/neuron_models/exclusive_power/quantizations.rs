@@ -7,14 +7,16 @@ use quant_bfloat_16::NMExclusivePowerQuantBFloat16;
 use quant_float_16::NMExclusivePowerQuantFloat16;
 use quant_float_32::NMExclusivePowerQuantFloat32;
 use quant_float_64::NMExclusivePowerQuantFloat64;
-use crate::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag, NMPayloadTag};
+use crate::neuron_models::model_basis::payload_tag::NMPayloadTag;
+#[cfg(feature = "alloc")]
+use crate::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
 
 pub mod quant_float_16 {
     use crate::neuron_models::neuron_models::exclusive_power::neurogenesis::ExclusivePowerScratchVarianceDefaults;
     use crate::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
     use crate::neuron_models::neuron_models::exclusive_power::{NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalScratch, NMExclusivePowerDataCorticalVariance, NMExclusivePowerDataNeuronInternal, NMExclusivePowerDataNeuronScratch, NMExclusivePowerDataNeuronVariance, NMExclusivePowerTrait};
     use crate::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
-    use crate::neuron_models::model_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
+    use crate::neuron_layout::voxel::NeuronLayoutTagVoxel;
     use crate::neuron_models::model_basis::NeuronModel;
     use crate::neuron_models::neuron_models::NeuronModelEnumConversionError;
     use super::NMExclusivePowerQuantEnum;
@@ -72,7 +74,7 @@ pub mod quant_bfloat_16 {
     use crate::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
     use crate::neuron_models::neuron_models::exclusive_power::{NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalScratch, NMExclusivePowerDataCorticalVariance, NMExclusivePowerDataNeuronInternal, NMExclusivePowerDataNeuronScratch, NMExclusivePowerDataNeuronVariance, NMExclusivePowerTrait};
     use crate::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
-    use crate::neuron_models::model_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
+    use crate::neuron_layout::voxel::NeuronLayoutTagVoxel;
     use crate::neuron_models::model_basis::NeuronModel;
     use crate::neuron_models::neuron_models::NeuronModelEnumConversionError;
     use super::NMExclusivePowerQuantEnum;
@@ -130,7 +132,7 @@ pub mod quant_float_32 {
     use crate::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
     use crate::neuron_models::neuron_models::exclusive_power::{NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalScratch, NMExclusivePowerDataCorticalVariance, NMExclusivePowerDataNeuronInternal, NMExclusivePowerDataNeuronScratch, NMExclusivePowerDataNeuronVariance, NMExclusivePowerTrait};
     use crate::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
-    use crate::neuron_models::model_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
+    use crate::neuron_layout::voxel::NeuronLayoutTagVoxel;
     use crate::neuron_models::model_basis::NeuronModel;
     use crate::neuron_models::model_basis::payload_tag::NMPayloadTag;
     use crate::neuron_models::neuron_models::NeuronModelEnumConversionError;
@@ -187,7 +189,7 @@ pub mod quant_float_64 {
     use crate::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
     use crate::neuron_models::neuron_models::exclusive_power::{NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalScratch, NMExclusivePowerDataCorticalVariance, NMExclusivePowerDataNeuronInternal, NMExclusivePowerDataNeuronScratch, NMExclusivePowerDataNeuronVariance, NMExclusivePowerTrait};
     use crate::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
-    use crate::neuron_models::model_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
+    use crate::neuron_layout::voxel::NeuronLayoutTagVoxel;
     use crate::neuron_models::model_basis::NeuronModel;
     use crate::neuron_models::model_basis::payload_tag::NMPayloadTag;
     use crate::neuron_models::neuron_models::NeuronModelEnumConversionError;
@@ -268,7 +270,7 @@ impl<P: NMPayloadTag> NMExclusivePowerQuantEnum<P> {
     }
 
     /// The cortical level context of the layout of the neurogenesis held, whichever quantization it is
-    pub fn get_layout_cortical_context<FIQ: crate::quantization_levels::FeagiIndexQuantization>(&self) -> crate::neuron_models::model_basis::neuron_layout::CorticalLayoutContextEnum<FIQ>
+    pub fn get_layout_cortical_context<FIQ: crate::quantization_levels::FeagiIndexQuantization>(&self) -> crate::neuron_layout::CorticalLayoutContextEnum<FIQ>
     where
         P: crate::neuron_models::neuron_models::NMNeurogenesisTagType<FIQ>,
     {

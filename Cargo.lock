@@ -29,7 +29,6 @@ dependencies = [
  "const-random",
  "getrandom 0.3.4",
  "once_cell",
- "serde",
  "version_check",
  "zerocopy",
 ]
@@ -226,7 +225,6 @@ checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
 name = "burst-basis"
 version = "0.1.1"
 dependencies = [
- "ahash",
  "connectome-basis",
  "feagi-basis",
  "half",
@@ -241,7 +239,6 @@ dependencies = [
 name = "burst-cpu"
 version = "0.1.1"
 dependencies = [
- "ahash",
  "burst-basis",
  "connectome-basis",
  "criterion",

@@ -6,7 +6,7 @@ pub mod data;
 pub mod neurogenesis;
 pub mod quantizations;
 pub use data::*;
-use crate::neuron_models::model_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
+use crate::neuron_layout::voxel::NeuronLayoutTagVoxel;
 use crate::neuron_models::model_basis::NeuronModel;
 
 /// The main neuron model used by FEAGI, effectively an extended LIF model

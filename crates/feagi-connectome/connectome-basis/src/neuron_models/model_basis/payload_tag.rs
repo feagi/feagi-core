@@ -1,8 +1,12 @@
 use core::marker::PhantomData;
+#[cfg(feature = "alloc")]
 use crate::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
+#[cfg(feature = "alloc")]
 use crate::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
-use crate::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
-use crate::neuron_models::model_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayout, NeuronLayoutOf};
+use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
+#[cfg(feature = "alloc")]
+use crate::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+use crate::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutParameters, NeuronLayoutOf};
 use crate::neuron_models::model_basis::NeuronModel;
 use crate::neuron_models::neuron_models::NMNeurogenesisTagType;
 use crate::quantization_levels::FeagiIndexQuantization;
@@ -114,5 +118,5 @@ where
     NM: NeuronModel,
     Method: NeurogenesisMethod<FIQ, NM>,
 {
-    <NeuronLayoutOf<FIQ, NM> as NeuronLayout<FIQ>>::cortical_layout_context_as_enum(method.get_cortical_layout_context())
+    <NeuronLayoutOf<FIQ, NM> as NeuronLayoutParameters<FIQ>>::cortical_layout_context_as_enum(method.get_cortical_layout_context())
 }

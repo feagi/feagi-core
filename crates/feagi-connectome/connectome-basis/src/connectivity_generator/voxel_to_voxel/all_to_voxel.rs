@@ -1,7 +1,7 @@
 use crate::connectivity_generator::voxel_to_voxel::ConnectivityGeneratorVoxelToVoxel;
 use crate::connectivity_generator::{checked_pair_count, ConnectivityGenerator, ConnectivityGeneratorEnum, ConnectivityGeneratorInitError, LocalNeuronIndexPair};
-use crate::neuron_models::model_basis::neuron_layout::NeuronLayout;
-use crate::neuron_models::model_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::neuron_layout::NeuronLayoutParameters;
+use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_model::wrapped_indexing::{AxonBundleLocalSynapseCount, SynapseCount};
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;

@@ -6,7 +6,7 @@ use crate::data::containers::{ContainerWithContext, GenomeObjectCoordinate2D, Ge
 use crate::data::genomes::Genome;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutRestrictor};
+use connectome_basis::::{NeuronLayoutOf, NeuronLayoutRestrictor};
 use sealed::{GenesisDensityGeneratorOnly, GenesisDensityStorageOrGenerator};
 use std::collections::HashMap;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;

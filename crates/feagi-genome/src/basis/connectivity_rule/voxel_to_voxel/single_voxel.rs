@@ -2,7 +2,7 @@ use crate::basis::connectivity_rule::{ConnectivityRuleParameters, ConnectivityRu
 use crate::basis::connectivity_rule::voxel_to_voxel::ConnectivityRuleContainerVoxelToVoxelEnum;
 use feagi_connectome::connectome_basis::connectivity_generator::ConnectivityGeneratorInitError;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use connectome_basis::::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::data::containers::GenomeObjectMetadata;
 use serde::{Deserialize, Serialize};

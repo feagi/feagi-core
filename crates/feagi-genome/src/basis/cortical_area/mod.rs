@@ -13,7 +13,7 @@ use cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
 #[cfg(feature = "alloc")]
 use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::neuron_layout::{
+use connectome_basis::::{
     CorticalLayoutContextEnum, NeuronLayoutOf, NeuronLayoutRestrictor, NeuronLayoutTag,
 };
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;

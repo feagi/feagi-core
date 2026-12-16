@@ -11,3 +11,4 @@ pub mod visualization;
 pub mod connectivity_generator;
 
 pub mod neuron_models;
+pub mod neuron_layout;

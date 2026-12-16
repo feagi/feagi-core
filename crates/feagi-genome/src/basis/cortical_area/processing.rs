@@ -132,8 +132,8 @@ pub mod interconnect {
     use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, FauxCorticalIdentifier};
     use crate::basis::cortical_area::processing::{CTProcessingEnum, CorticalIdentifierProcessing, CorticalTypeProcessing};
     use crate::basis::cortical_area::{CSTNMMap, CSTNMMapRef, CSTPayloadTag, CorticalAllowedRegions, CorticalSubType};
-    use feagi_connectome::connectome_basis::neuron_models::model_basis::neuron_layout::voxel::{NeuronLayoutRestrictorVoxelUnbound, NeuronLayoutTagVoxel};
-    use feagi_connectome::connectome_basis::neuron_models::model_basis::neuron_layout::CorticalLayoutContextEnum;
+    use connectome_basis::::voxel::{NeuronLayoutRestrictorVoxelUnbound, NeuronLayoutTagVoxel};
+    use connectome_basis::::CorticalLayoutContextEnum;
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::{NMFeagiAdvancedQuantEnum, NMFeagiAdvancedQuantKind};
@@ -325,7 +325,7 @@ pub mod interconnect {
         use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
         #[cfg(feature = "alloc")]
         use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
-        use feagi_connectome::connectome_basis::neuron_models::model_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutRestrictor};
+        use connectome_basis::::{NeuronLayoutOf, NeuronLayoutRestrictor};
         use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
         use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
         use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_advanced::wrapped::Period;
@@ -388,7 +388,7 @@ pub mod interconnect {
         use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
         #[cfg(feature = "alloc")]
         use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
-        use feagi_connectome::connectome_basis::neuron_models::model_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutRestrictor};
+        use connectome_basis::::{NeuronLayoutOf, NeuronLayoutRestrictor};
         use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
         use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
         use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::wrapped::Period;

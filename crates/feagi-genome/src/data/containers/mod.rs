@@ -3,7 +3,7 @@ pub mod cortical_area;
 
 // TODO we should make containers part of the type its containing, like we already did for connectivity rules
 
-use feagi_basis::collections::spatial_context::integer_signed::SignedIntegerSpatial;
+use feagi_basis::collections::spatial::integer_signed::SignedIntegerSpatial;
 use serde::{Deserialize, Serialize};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 //region Positioning

@@ -1,7 +1,7 @@
 use burst_basis::connectome_editing::EngineConnectomeData;
 use connectome_basis::neuron_models::model_basis::model_data::{CorticalDataInternalSpecification, CorticalDataPropertiesSpecification, CorticalDataScratchSpecification, CorticalDataVarianceSpecification};
-use connectome_basis::neuron_models::model_basis::neuron_layout::single_stepped_dynamic::NeuronLayoutSingleSteppedDynamic;
-use connectome_basis::neuron_models::model_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use connectome_basis::neuron_layout::linear::NeuronLayoutSingleSteppedDynamic;
+use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::NeuronModel;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex};
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};

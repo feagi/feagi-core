@@ -1,23 +1,11 @@
-use crate::collections::quant_indexed::quant_indexed::QuantContiguousStore;
 use crate::collections::quant_indexed::spatial::SpatialQuantIndexedOwning;
-use crate::collections::spatial_helpers::axis_order::AxisOrderIncrementing;
-use crate::prelude::{QuantIndexed, QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerUnwrappedTrait, SpatialCoordinate, SpatialDimensions};
-use crate::{create_wrapped_quantized_decimal, create_wrapped_quantized_unsigned_integer};
-use serde::de::DeserializeOwned;
+use crate::collections::spatial::spatial_indexer::SpatialIndexerOf;
+use crate::prelude::QuantIndexed;
+use crate::{create_wrapped_quantized_decimal, create_wrapped_quantized_unsigned_integer, create_wrapped_unsigned_integer_spatial_dimensions};
 
 create_wrapped_quantized_decimal!(
     /// Represents the Membrane Potential of a single neuron
     pub CorticalAreaNeuronPotential
-);
-
-create_wrapped_quantized_unsigned_integer!(
-    /// Index of a neuron relative to its parent cortical area
-    pub CorticalAreaNeuronLocalIndex
-);
-
-create_wrapped_quantized_unsigned_integer!(
-    /// The number of neurons (not voxels) within a cortical area
-    pub CorticalAreaNeuronCount
 );
 
 create_wrapped_quantized_unsigned_integer!(
@@ -43,26 +31,33 @@ pub type CorticalAreaNeuronDataSliceMut<'a, QI, QP> = QuantIndexed<CorticalAreaN
 
 //region Dimensional Collections
 
-/// Defines the 4D coordinates of a dimensional neuron
-pub type DimensionalCorticalAreaNeuronCoordinates<QI: QuantizedUnsignedIntegerUnwrappedTrait> = SpatialCoordinate<QI, 4>;
+create_wrapped_unsigned_integer_spatial_dimensions!(
+    num_dimensions: 4;
+    marker: /// Marks spatial types that address the neurons of a dimensional cortical area
+        pub DimensionalCorticalAreaNeuronMarker;
+    linear: /// Index of a neuron relative to its parent cortical area
+        pub CorticalAreaNeuronLocalIndex;
+    count: /// The number of neurons (not voxels) within a cortical area
+        pub CorticalAreaNeuronCount;
+    coordinate: /// Defines the 4D coordinates of a dimensional neuron
+        pub DimensionalCorticalAreaNeuronCoordinates;
+    dimension: /// Defines the 4D dimensions of a dimensional cortical area
+        pub DimensionalCorticalAreaDimensions;
+    indexer: /// Spatial indexer for the neurons of a dimensional cortical area, with the indexer kind
+        /// chosen by `Of`
+        pub DimensionalCorticalAreaNeuronIndexer;
+);
 
-/// Defines the 4D dimensions of a dimensional cortical area
-pub type DimensionalCorticalAreaDimensions<QI: QuantizedUnsignedIntegerUnwrappedTrait> = SpatialDimensions<QI, 4>;
-
-/// A collection of dimensional neuron potentials that owns all its inner fields, using default
-/// incrementing indexing
-pub type DimensionalCorticalAreaPotentials<
-    QI: QuantizedUnsignedIntegerUnwrappedTrait,
-    QP: QuantizedDecimalUnwrappedTrait,
-    S: QuantContiguousStore + DeserializeOwned + 'static,
-> = SpatialQuantIndexedOwning<
-    QI,
-    DimensionalCorticalAreaNeuronCoordinates<QI>,
-    DimensionalCorticalAreaDimensions<QI>,
-    AxisOrderIncrementing<3>,
+/// A collection of dimensional neuron potentials that owns all its inner fields, with the indexer
+/// kind chosen by `Of`
+pub type DimensionalCorticalAreaPotentials<QI, QP, Of, S> = SpatialQuantIndexedOwning<
+    DimensionalCorticalAreaNeuronMarker,
+    CorticalAreaNeuronLocalIndex<QI>,
+    CorticalAreaNeuronCount<QI>,
+    <Of as SpatialIndexerOf<4>>::Indexer<QI>,
     S,
     CorticalAreaNeuronPotential<QP>,
-    3,
+    4,
 >;
 
 //endregion

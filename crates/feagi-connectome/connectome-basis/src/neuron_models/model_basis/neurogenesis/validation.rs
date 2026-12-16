@@ -1,5 +1,5 @@
 use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
-use crate::neuron_models::model_basis::neuron_layout::NeuronLayoutError;
+use crate::neuron_layout::NeuronLayoutError;
 use crate::neuron_models::model_basis::NeuronModel;
 use crate::quantization_levels::FeagiIndexQuantization;
 

@@ -7,7 +7,7 @@ pub mod memory_fire_hashing;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::{BurstDelta, BurstIndex};
 use connectome_basis::neuron_models::model_basis::{NeuronModel};
-use connectome_basis::neuron_models::model_basis::neuron_layout::NeuronLayoutOf;
+use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, PerNeuronUbiquitousFlags};
 

@@ -6,7 +6,7 @@ use crate::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisB
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use crate::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
-use crate::neuron_models::model_basis::neuron_layout::{CorticalLayoutContextOf, NeuronLayoutOf};
+use crate::neuron_layout::{CorticalLayoutContextOf, NeuronLayoutOf};
 use crate::neuron_models::model_basis::NeuronModel;
 use crate::quantization_levels::FeagiIndexQuantization;
 

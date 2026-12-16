@@ -1,8 +1,10 @@
-use crate::collections::spatial_context::spatial_context_error::SpatialContextError;
+use crate::collections::spatial::SpatialIndexerError;
 use crate::quantization::quantizable::{QuantizedSignedIntegerTrait, QuantizedSignedIntegerUnwrappedTrait, SignedIntegerQuantizationLevel};
 use core::marker::PhantomData;
 use serde::de::{self, IgnoredAny, SeqAccess, Visitor};
 use serde::ser::SerializeSeq;
+
+// TODO migrate this to the marker system
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 pub struct SignedIntegerSpatial<Q: QuantizedSignedIntegerTrait, const NUM_DIMS: usize> {
@@ -80,7 +82,7 @@ pub trait SignedIntegerSpatialTrait<Q: QuantizedSignedIntegerTrait, const NUM_DI
 
     /// Create from a correctly sized array of some other quant, returning an error if any axis
     /// value does not fit in the current quantization.
-    fn new_from_quant<FromQuant: QuantizedSignedIntegerTrait>(value: SignedIntegerSpatial<FromQuant, NUM_DIMS>) -> Result<Self, SpatialContextError>;
+    fn new_from_quant<FromQuant: QuantizedSignedIntegerTrait>(value: SignedIntegerSpatial<FromQuant, NUM_DIMS>) -> Result<Self, SpatialIndexerError>;
 
     /// Create from a correctly sized array of some other quant, clamping each axis value to fit.
     fn new_from_quant_clamped<FromQuant: QuantizedSignedIntegerTrait>(value: SignedIntegerSpatial<FromQuant, NUM_DIMS>) -> Self;
@@ -151,7 +153,7 @@ impl<Q: QuantizedSignedIntegerTrait, const NUM_DIMS: usize> SignedIntegerSpatial
 
     /// Create self from a correctly sized isize array, returning an error if any axis value does
     /// not fit in the current quantization.
-    pub fn new_from_isize_array(isize_array: [isize; NUM_DIMS]) -> Result<Self, SpatialContextError> {
+    pub fn new_from_isize_array(isize_array: [isize; NUM_DIMS]) -> Result<Self, SpatialIndexerError> {
         let mut data = [Q::QUANT_ZERO; NUM_DIMS];
         for (q, &i) in data.iter_mut().zip(isize_array.iter()) {
             *q = Q::quant_try_from_isize(i)?;
@@ -172,7 +174,7 @@ impl<Q: QuantizedSignedIntegerTrait, const NUM_DIMS: usize> SignedIntegerSpatial
     /// axis value does not fit in the current quantization.
     pub fn new_from_quant<FromQuant: QuantizedSignedIntegerTrait>(
         value_array: SignedIntegerSpatial<FromQuant, NUM_DIMS>,
-    ) -> Result<Self, SpatialContextError> {
+    ) -> Result<Self, SpatialIndexerError> {
         let mut data = [Q::QUANT_ZERO; NUM_DIMS];
         for (q, &v) in data.iter_mut().zip(value_array.as_data_slice().iter()) {
             *q = Q::try_from_quantization(v)?;
@@ -201,7 +203,7 @@ impl<Q: QuantizedSignedIntegerTrait, const NUM_DIMS: usize> SignedIntegerSpatial
 
     /// Tries to convert this value from its current quantization to another quantization,
     /// returning an error if any axis value does not fit.
-    pub fn try_to_quantization<ToQuant: QuantizedSignedIntegerTrait>(self) -> Result<SignedIntegerSpatial<ToQuant, NUM_DIMS>, SpatialContextError> {
+    pub fn try_to_quantization<ToQuant: QuantizedSignedIntegerTrait>(self) -> Result<SignedIntegerSpatial<ToQuant, NUM_DIMS>, SpatialIndexerError> {
         let mut out = [ToQuant::QUANT_ZERO; NUM_DIMS];
         for (o, &s) in out.iter_mut().zip(self.data.iter()) {
             *o = s.try_to_quantization()?;
@@ -287,7 +289,7 @@ impl<Q: QuantizedSignedIntegerTrait, const NUM_DIMS: usize> SignedIntegerSpatial
         Self { data }
     }
 
-    fn new_from_quant<FromQuant: QuantizedSignedIntegerTrait>(value: SignedIntegerSpatial<FromQuant, NUM_DIMS>) -> Result<Self, SpatialContextError> {
+    fn new_from_quant<FromQuant: QuantizedSignedIntegerTrait>(value: SignedIntegerSpatial<FromQuant, NUM_DIMS>) -> Result<Self, SpatialIndexerError> {
         let mut data = [Q::QUANT_ZERO; NUM_DIMS];
         for (q, &v) in data.iter_mut().zip(value.as_data_slice().iter()) {
             *q = Q::try_from_quantization(v)?;
@@ -342,7 +344,7 @@ impl<const NUM_DIMS: usize> SignedIntegerSpatialEnum<NUM_DIMS> {
 
     /// Tries to convert to a spatial value of another quantization, returning an error if any axis
     /// value does not fit.
-    pub fn try_into_quant<Quant: QuantizedSignedIntegerTrait>(self) -> Result<SignedIntegerSpatial<Quant, NUM_DIMS>, SpatialContextError> {
+    pub fn try_into_quant<Quant: QuantizedSignedIntegerTrait>(self) -> Result<SignedIntegerSpatial<Quant, NUM_DIMS>, SpatialIndexerError> {
         match self {
             Self::I8(value) => value.try_to_quantization(),
             Self::I16(value) => value.try_to_quantization(),
@@ -385,7 +387,7 @@ pub trait WrappedSignedIntegerSpatialEnum:
 
     fn into_quantization_unchecked<NewQ: QuantizedSignedIntegerUnwrappedTrait>(self) -> Self::Shape<NewQ>;
 
-    fn try_into_quantization<NewQ: QuantizedSignedIntegerUnwrappedTrait>(self) -> Result<Self::Shape<NewQ>, SpatialContextError>;
+    fn try_into_quantization<NewQ: QuantizedSignedIntegerUnwrappedTrait>(self) -> Result<Self::Shape<NewQ>, SpatialIndexerError>;
 
     fn into_quantization_clamped<NewQ: QuantizedSignedIntegerUnwrappedTrait>(self) -> Self::Shape<NewQ>;
 }
@@ -425,7 +427,7 @@ macro_rules! create_wrapped_signed_integer_spatial {
                     )
                 }
 
-                pub fn try_new_from_isizes($( $field: isize ),+ ) -> Result<Self, $crate::collections::spatial_context::spatial_context_error::SpatialContextError> {
+                pub fn try_new_from_isizes($( $field: isize ),+ ) -> Result<Self, $crate::collections::spatial::SpatialIndexerError> {
                     Ok(Self(
                         $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial::new_from_isize_array([
                             $( $field ),+
@@ -471,7 +473,7 @@ macro_rules! create_wrapped_signed_integer_spatial {
 
                 pub fn try_to_quantization<NewQ: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
                     self
-                ) -> Result<$struct_name<NewQ>, $crate::collections::spatial_context::spatial_context_error::SpatialContextError> {
+                ) -> Result<$struct_name<NewQ>, $crate::collections::spatial::SpatialIndexerError> {
                     Ok($struct_name::new_from_spatial(self.0.try_to_quantization()?))
                 }
 
@@ -517,7 +519,7 @@ macro_rules! create_wrapped_signed_integer_spatial {
 
                 fn new_from_quant<FromQuant: $crate::quantization::quantizable::QuantizedSignedIntegerTrait>(
                     value: $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial<FromQuant, $num_dimensions>,
-                ) -> Result<Self, $crate::collections::spatial_context::spatial_context_error::SpatialContextError> {
+                ) -> Result<Self, $crate::collections::spatial::SpatialIndexerError> {
                     Ok(<Self as $crate::collections::spatial_context::integer_signed::SignedIntegerSpatialWrappedTrait<Q, $num_dimensions>>::wrap_unchecked(
                         $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial::<Q, $num_dimensions>::new_from_quant(value)?,
                     ))
@@ -621,7 +623,7 @@ macro_rules! create_wrapped_signed_integer_spatial {
 
                 pub fn try_into_quantization<NewQ: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
                     self
-                ) -> Result<$struct_name<NewQ>, $crate::collections::spatial_context::spatial_context_error::SpatialContextError> {
+                ) -> Result<$struct_name<NewQ>, $crate::collections::spatial::SpatialIndexerError> {
                     <Self as $crate::collections::spatial_context::integer_signed::WrappedSignedIntegerSpatialEnum>::try_into_quantization(self)
                 }
 
@@ -693,7 +695,7 @@ macro_rules! create_wrapped_signed_integer_spatial {
 
                 fn try_into_quantization<NewQ: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
                     self
-                ) -> Result<$struct_name<NewQ>, $crate::collections::spatial_context::spatial_context_error::SpatialContextError> {
+                ) -> Result<$struct_name<NewQ>, $crate::collections::spatial::SpatialIndexerError> {
                     match self {
                         Self::I8(value) => value.try_to_quantization(),
                         Self::I16(value) => value.try_to_quantization(),

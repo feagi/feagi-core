@@ -3,7 +3,7 @@ use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use crate::neuron_models::model_basis::neurogenesis::by_generator::{NeurogenesisByGenerator, NeurogenesisOtherDataForStorageOf};
 use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
-use crate::neuron_models::model_basis::neuron_layout::{CorticalLayoutContextOf, NeuronLayout, NeuronLayoutOf};
+use crate::neuron_layout::{CorticalLayoutContextOf, NeuronLayoutParameters, NeuronLayoutOf};
 use crate::neuron_models::model_basis::neurogenesis::validation::NeurogenesisValidationError;
 use crate::neuron_models::model_basis::NeuronModel;
 use crate::quantization_levels::FeagiIndexQuantization;

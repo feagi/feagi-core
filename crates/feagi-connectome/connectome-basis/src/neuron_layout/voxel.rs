@@ -1,11 +1,12 @@
 use serde::{Deserialize, Serialize};
-use feagi_basis::collections::spatial_helpers::axis_order::AxisOrderDecrementing;
+use feagi_basis::collections::spatial_helpers::axis_order::{AxisOrder, AxisOrderDecrementing};
 use feagi_basis::collections::spatial_helpers::spatial_index_context::SpatialHelper;
 use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex, DimensionalCorticalAreaDimensions, DimensionalCorticalAreaNeuronCoordinates};
 use feagi_basis::prelude::{QuantizedUnsignedIntegerTrait, SpatialCoordinate};
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
-use crate::neuron_models::model_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayout, NeuronLayoutChangePolicy, NeuronLayoutError, NeuronLayoutRestrictor, NeuronLayoutSparsity, NeuronLayoutTag};
+use crate::neuron_layout::{NeuronLayoutParameters, NeuronLayoutError, NeuronLayoutSparsity, NeuronLayoutTag};
 use crate::quantization_levels::FeagiIndexQuantization;
+
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NeuronLayoutVoxel<FIQ: FeagiIndexQuantization> {
@@ -49,7 +50,7 @@ impl<FIQ: FeagiIndexQuantization> NeuronLayoutVoxel<FIQ> {
     }
 }
 
-impl<FIQ: FeagiIndexQuantization, > NeuronLayout<FIQ> for NeuronLayoutVoxel<FIQ> {
+impl<FIQ: FeagiIndexQuantization, > NeuronLayoutParameters<FIQ> for NeuronLayoutVoxel<FIQ> {
 
     const CHANGE_POLICY: NeuronLayoutChangePolicy = NeuronLayoutChangePolicy::Fixed;
     const SPARSITY: NeuronLayoutSparsity = NeuronLayoutSparsity::Dense;
@@ -89,11 +90,11 @@ impl<FIQ: FeagiIndexQuantization> NeuronLayoutRestrictor<FIQ> for NeuronLayoutRe
 {
     type NeuronLayout = NeuronLayoutVoxel<FIQ>;
 
-    fn validate_cortical_context(context: &<Self::NeuronLayout as NeuronLayout<FIQ>>::CorticalLevelContext) -> Result<(), NeuronLayoutError> {
+    fn validate_cortical_context(context: &<Self::NeuronLayout as NeuronLayoutParameters<FIQ>>::CorticalLevelContext) -> Result<(), NeuronLayoutError> {
         validate_quant_limits::<FIQ>(context)
     }
 
-    fn validate_and_create_neuron_layout(context: <Self::NeuronLayout as NeuronLayout<FIQ>>::CorticalLevelContext) -> Result<Self::NeuronLayout, NeuronLayoutError> {
+    fn validate_and_create_neuron_layout(context: <Self::NeuronLayout as NeuronLayoutParameters<FIQ>>::CorticalLevelContext) -> Result<Self::NeuronLayout, NeuronLayoutError> {
         Self::validate_cortical_context(&context)?;
         Ok( NeuronLayoutVoxel{ helper: SpatialHelper::new(context) } )
     }
@@ -131,7 +132,7 @@ impl<FIQ: FeagiIndexQuantization,
 NeuronLayoutRestrictorVoxelBound<FIQ, X_MIN, Y_MIN, Z_MIN, D_MIN, X_MAX, Y_MAX, Z_MAX, D_MAX> {
     type NeuronLayout = NeuronLayoutVoxel<FIQ>;
 
-    fn validate_cortical_context(context: &<Self::NeuronLayout as NeuronLayout<FIQ>>::CorticalLevelContext) -> Result<(), NeuronLayoutError> {
+    fn validate_cortical_context(context: &<Self::NeuronLayout as NeuronLayoutParameters<FIQ>>::CorticalLevelContext) -> Result<(), NeuronLayoutError> {
         validate_quant_limits::<FIQ>(context)?;
         let [x, y, z, d] = context.as_slice();
         if  x.quant_to_usize() < X_MIN || x.quant_to_usize() >= X_MAX {
@@ -149,7 +150,7 @@ NeuronLayoutRestrictorVoxelBound<FIQ, X_MIN, Y_MIN, Z_MIN, D_MIN, X_MAX, Y_MAX, 
         Ok(())
     }
 
-    fn validate_and_create_neuron_layout(context: <Self::NeuronLayout as NeuronLayout<FIQ>>::CorticalLevelContext) -> Result<Self::NeuronLayout, NeuronLayoutError> {
+    fn validate_and_create_neuron_layout(context: <Self::NeuronLayout as NeuronLayoutParameters<FIQ>>::CorticalLevelContext) -> Result<Self::NeuronLayout, NeuronLayoutError> {
         Self::validate_cortical_context(&context)?;
         Ok( NeuronLayoutVoxel{ helper: SpatialHelper::new(context) } )
     }

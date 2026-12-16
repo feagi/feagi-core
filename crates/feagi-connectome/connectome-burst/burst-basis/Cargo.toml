@@ -13,7 +13,7 @@ description = "Rayon burst engine logic for multithread / core CPU neuron proces
 [features]
 std = [
     "alloc",
-    "serde/std", "half/std", "ahash/std",
+    "serde/std", "half/std",
     "feagi-basis/std", "connectome-basis/std",
 ]
 
@@ -39,6 +39,5 @@ paste = { workspace = true}
 serde = {workspace = true} # Required by FeagiError
 heapless = {workspace = true, default-features = false, features = ["serde"]}
 half = {workspace = true, default-features = false, features = ["serde"]}
-ahash = { workspace = true, default-features = false, features = ["serde"]}
 thiserror = {workspace = true}
 rayon = { workspace = true, default-features = false, optional = true}

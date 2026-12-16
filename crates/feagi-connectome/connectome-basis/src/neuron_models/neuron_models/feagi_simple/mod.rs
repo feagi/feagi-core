@@ -8,7 +8,7 @@ pub mod quantizations;
 use crate::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantKind;
 
 pub use data::*;
-use crate::neuron_models::model_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
+use crate::neuron_layout::voxel::NeuronLayoutTagVoxel;
 use crate::neuron_models::model_basis::NeuronModel;
 
 /// Quantization For the Feagi Simple type

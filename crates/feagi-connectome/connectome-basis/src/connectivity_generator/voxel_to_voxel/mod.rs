@@ -6,8 +6,8 @@ pub mod vector;
 
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use crate::connectivity_generator::{ConnectivityGenerator, LocalNeuronIndexPair};
-use crate::neuron_models::model_basis::neuron_layout::NeuronLayout;
-use crate::neuron_models::model_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::neuron_layout::NeuronLayoutParameters;
+use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_model::wrapped_indexing::{AxonBundleLocalSynapseCount, SynapseCount};
 

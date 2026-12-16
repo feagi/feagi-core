@@ -1,5 +1,5 @@
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use crate::neuron_models::model_basis::neuron_layout::NeuronLayoutTag;
+use crate::neuron_layout::NeuronLayoutTag;
 use crate::neuron_models::model_basis::neuron_pattern::{NeuronPattern, NeuronPatternError};
 use crate::neuron_models::model_basis::NeuronModel;
 use crate::quantization_levels::FeagiIndexQuantization;

@@ -1,26 +1,12 @@
-use crate::collections::quant_indexed::quant_indexed::QuantContiguousStore;
 use crate::collections::quant_indexed::spatial::SpatialQuantIndexedOwning;
-use crate::collections::spatial_helpers::axis_order::AxisOrderIncrementing;
-use crate::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerUnwrappedTrait, SpatialCoordinate, SpatialDimensions};
-use crate::{create_wrapped_quantized_decimal, create_wrapped_quantized_unsigned_integer};
-use serde::de::DeserializeOwned;
+use crate::collections::spatial::spatial_indexer::SpatialIndexerOf;
+use crate::{create_wrapped_quantized_decimal, create_wrapped_quantized_unsigned_integer, create_wrapped_unsigned_integer_spatial_dimensions};
 
 create_wrapped_quantized_decimal!(
     /// Represents the Membrane Potential of the neuron(s) in a voxel. Most of the time, each
     /// voxel contains a single neuron, but in cases where there are more, they are averaged to
     /// make this
     pub CorticalAreaVoxelPotential
-);
-
-create_wrapped_quantized_unsigned_integer!(
-    /// Represents the index of a voxel in a collection using a single uint value that represents
-    /// the overall index incrementing from X, Y and Z
-    pub CorticalAreaVoxelLinearIndex
-);
-
-create_wrapped_quantized_unsigned_integer!(
-    /// The number of voxels within a dimensional cortical area
-    pub CorticalAreaVoxelCount
 );
 
 create_wrapped_quantized_unsigned_integer!(
@@ -37,23 +23,30 @@ create_wrapped_quantized_unsigned_integer!(
     pub CorticalAreaVoxelCoordinateAxisPosition
 );
 
-/// Defines the position of a voxel in a voxel cortical area
-pub type CorticalAreaVoxelCoordinates<QI: QuantizedUnsignedIntegerUnwrappedTrait> = SpatialCoordinate<CorticalAreaVoxelCoordinateAxisPosition<QI>, 3>;
+create_wrapped_unsigned_integer_spatial_dimensions!(
+    num_dimensions: 3;
+    marker: /// Marks spatial types that address the voxels of a cortical area
+        pub CorticalAreaVoxelMarker;
+    linear: /// Represents the index of a voxel in a collection using a single uint value, ordered by
+        /// the indexer in use
+        pub CorticalAreaVoxelLinearIndex;
+    count: /// The number of voxels within a dimensional cortical area
+        pub CorticalAreaVoxelCount;
+    coordinate: /// Defines the position of a voxel in a voxel cortical area
+        pub CorticalAreaVoxelCoordinates;
+    dimension: /// Defines the voxel dimensions of a voxel cortical area
+        pub CorticalAreaVoxelDimensions;
+    indexer: /// Spatial indexer for the voxels of a cortical area, with the indexer kind chosen by `Of`
+        pub CorticalAreaVoxelIndexer;
+);
 
-/// Defines the voxel dimensions of a voxel cortical area
-pub type CorticalAreaVoxelDimensions<QI: QuantizedUnsignedIntegerUnwrappedTrait> = SpatialDimensions<CorticalAreaVoxelCoordinateAxisPosition<QI>, 3>;
-
-/// A collection of Cortical Area Voxels that owns all its inner fields, using default incrementing
-/// indexing
-pub type CorticalAreaVoxels<
-    QI: QuantizedUnsignedIntegerUnwrappedTrait,
-    QP: QuantizedDecimalUnwrappedTrait,
-    S: QuantContiguousStore + DeserializeOwned + 'static,
-> = SpatialQuantIndexedOwning<
+/// A collection of Cortical Area Voxels that owns all its inner fields, with the indexer kind
+/// chosen by `Of`
+pub type CorticalAreaVoxels<QI, QP, Of, S> = SpatialQuantIndexedOwning<
+    CorticalAreaVoxelMarker,
     CorticalAreaVoxelLinearIndex<QI>,
-    CorticalAreaVoxelCoordinates<QI>,
-    CorticalAreaVoxelDimensions<QI>,
-    AxisOrderIncrementing<3>,
+    CorticalAreaVoxelCount<QI>,
+    <Of as SpatialIndexerOf<3>>::Indexer<QI>,
     S,
     CorticalAreaVoxelPotential<QP>,
     3,

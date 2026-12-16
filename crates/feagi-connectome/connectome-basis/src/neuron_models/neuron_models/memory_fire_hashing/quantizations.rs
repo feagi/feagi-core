@@ -4,14 +4,16 @@ use crate::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenera
 #[cfg(feature = "alloc")]
 use crate::quantization_levels::FeagiIndexQuantization;
 use quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-use crate::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag, NMPayloadTag};
+use crate::neuron_models::model_basis::payload_tag::NMPayloadTag;
+#[cfg(feature = "alloc")]
+use crate::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
 
 pub mod quant_standard_32_bit {
     use crate::neuron_models::neuron_models::memory_fire_hashing::neurogenesis::MemoryFireHashingScratchVarianceDefaults;
     use crate::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
     use crate::neuron_models::neuron_models::memory_fire_hashing::{NMMemoryFireHashingDataCorticalInternal, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalScratch, NMMemoryFireHashingDataCorticalVariance, NMMemoryFireHashingDataNeuronInternal, NMMemoryFireHashingDataNeuronScratch, NMMemoryFireHashingDataNeuronVariance, NMMemoryFireHashingTrait};
     use crate::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
-    use crate::neuron_models::model_basis::neuron_layout::single_stepped_dynamic::NeuronLayoutTagSingleSteppedDynamic;
+    use crate::neuron_layout::linear::NeuronLayoutTagLinear;
     use crate::neuron_models::model_basis::NeuronModel;
     use crate::neuron_models::model_basis::payload_tag::NMPayloadTag;
     use crate::neuron_models::neuron_models::NeuronModelEnumConversionError;
@@ -26,7 +28,7 @@ pub mod quant_standard_32_bit {
     }
 
     impl NeuronModel for NMMemoryFireHashingQuantStandard32Bit {
-        type NeuronLayoutTag = NeuronLayoutTagSingleSteppedDynamic;
+        type NeuronLayoutTag = NeuronLayoutTagLinear;
 
         type NeurogenesisScratchVarianceDefaults<FIQ: FeagiIndexQuantization> = MemoryFireHashingScratchVarianceDefaults<FIQ, Self>;
 
@@ -86,7 +88,7 @@ impl<P: NMPayloadTag> NMMemoryFireHashingQuantEnum<P> {
     }
 
     /// The cortical level context of the layout of the neurogenesis held, whichever quantization it is
-    pub fn get_layout_cortical_context<FIQ: crate::quantization_levels::FeagiIndexQuantization>(&self) -> crate::neuron_models::model_basis::neuron_layout::CorticalLayoutContextEnum<FIQ>
+    pub fn get_layout_cortical_context<FIQ: crate::quantization_levels::FeagiIndexQuantization>(&self) -> crate::neuron_layout::CorticalLayoutContextEnum<FIQ>
     where
         P: crate::neuron_models::neuron_models::NMNeurogenesisTagType<FIQ>,
     {

@@ -10,7 +10,6 @@ extern crate alloc;
 extern crate self as feagi_basis;
 extern crate core;
 
-
 // TODO nuke this shit
 /// Dependencies reached by generated code, so crates using the macros do not need them directly
 #[doc(hidden)]

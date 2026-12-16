@@ -8,13 +8,13 @@ pub mod quantizations;
 
 
 pub use data::*;
-use crate::neuron_models::model_basis::neuron_layout::single_stepped_dynamic::NeuronLayoutTagSingleSteppedDynamic;
+use crate::neuron_layout::linear::NeuronLayoutTagLinear;
 use crate::neuron_models::model_basis::NeuronModel;
 
 /// Quantization For the Memory type
 pub trait NMMemoryFireHashingTrait:
     NeuronModel<
-    NeuronLayoutTag = NeuronLayoutTagSingleSteppedDynamic,
+    NeuronLayoutTag =NeuronLayoutTagLinear,
     CorticalDataProperties = NMMemoryFireHashingDataCorticalProperties<Self>,
     CorticalDataInternal = NMMemoryFireHashingDataCorticalInternal<Self>,
     CorticalDataScratch = NMMemoryFireHashingDataCorticalScratch<Self>,

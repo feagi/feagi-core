@@ -16,7 +16,7 @@ impl<T: Recyclable, E: core::error::Error> Recyclable for Result<T, E> {
     fn recycle_self(&mut self) {
         match self {
             Ok(t) => t.recycle_self(),
-            Err(e) => {} // skip
+            Err(_e) => {} // skip
         }
     }
 }

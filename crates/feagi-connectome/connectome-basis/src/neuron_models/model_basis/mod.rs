@@ -1,5 +1,5 @@
 use crate::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisByGenerator;
-use crate::neuron_models::model_basis::neuron_layout::NeuronLayoutTag;
+use crate::neuron_layout::NeuronLayoutTag;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::quantization_levels::MembranePotentialQuantization;
 use crate::neuron_models::neuron_models::{NMEnum, NeuronModelEnumConversionError};
@@ -13,7 +13,6 @@ use payload_tag::NMPayloadTag;
 
 //pub mod interfacing;
 pub mod model_data;
-pub mod neuron_layout;
 pub mod neurogenesis;
 pub mod neuron_pattern;
 pub mod payload_tag;

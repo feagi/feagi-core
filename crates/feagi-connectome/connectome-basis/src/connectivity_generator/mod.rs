@@ -12,15 +12,15 @@ use crate::connectivity_generator::voxel_to_voxel::all_to_voxel::ConnectivityGen
 use crate::connectivity_generator::voxel_to_voxel::single_voxel::ConnectivityGeneratorSingleVoxel;
 use crate::connectivity_generator::voxel_to_voxel::vector::ConnectivityGeneratorVoxelVector;
 use crate::connectivity_generator::voxel_to_voxel::voxel_to_all::ConnectivityGeneratorVoxelToAll;
-use crate::neuron_models::model_basis::neuron_layout::NeuronLayout;
+use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_model::wrapped_indexing::AxonBundleLocalSynapseCount;
 
 /// Used to create or remove connections
 pub trait ConnectivityGenerator<FIQ: FeagiIndexQuantization>:
 Clone + Debug + Into<ConnectivityGeneratorEnum<FIQ>> + Send {
-    type MappingInputLayout: NeuronLayout<FIQ>;
-    type MappingOutputLayout: NeuronLayout<FIQ>;
+    type MappingInputLayout: NeuronLayoutParameters<FIQ>;
+    type MappingOutputLayout: NeuronLayoutParameters<FIQ>;
 }
 
 pub type LocalNeuronIndexPair<FIQ: FeagiIndexQuantization> = (

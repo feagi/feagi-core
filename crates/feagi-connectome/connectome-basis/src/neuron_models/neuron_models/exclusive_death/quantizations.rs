@@ -7,14 +7,16 @@ use quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
 use quant_float_16::NMExclusiveDeathQuantFloat16;
 use quant_float_32::NMExclusiveDeathQuantFloat32;
 use quant_float_64::NMExclusiveDeathQuantFloat64;
-use crate::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag, NMPayloadTag};
+use crate::neuron_models::model_basis::payload_tag::NMPayloadTag;
+#[cfg(feature = "alloc")]
+use crate::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
 
 pub mod quant_float_16 {
     use crate::neuron_models::neuron_models::exclusive_death::neurogenesis::ExclusiveDeathScratchVarianceDefaults;
     use crate::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind;
     use crate::neuron_models::neuron_models::exclusive_death::{NMExclusiveDeathDataCorticalInternal, NMExclusiveDeathDataCorticalProperties, NMExclusiveDeathDataCorticalScratch, NMExclusiveDeathDataCorticalVariance, NMExclusiveDeathDataNeuronInternal, NMExclusiveDeathDataNeuronScratch, NMExclusiveDeathDataNeuronVariance, NMExclusiveDeathTrait};
     use crate::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
-    use crate::neuron_models::model_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
+    use crate::neuron_layout::voxel::NeuronLayoutTagVoxel;
     use crate::neuron_models::model_basis::NeuronModel;
     use crate::neuron_models::neuron_models::NeuronModelEnumConversionError;
     use super::NMExclusiveDeathQuantEnum;
@@ -72,7 +74,7 @@ pub mod quant_bfloat_16 {
     use crate::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind;
     use crate::neuron_models::neuron_models::exclusive_death::{NMExclusiveDeathDataCorticalInternal, NMExclusiveDeathDataCorticalProperties, NMExclusiveDeathDataCorticalScratch, NMExclusiveDeathDataCorticalVariance, NMExclusiveDeathDataNeuronInternal, NMExclusiveDeathDataNeuronScratch, NMExclusiveDeathDataNeuronVariance, NMExclusiveDeathTrait};
     use crate::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
-    use crate::neuron_models::model_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
+    use crate::neuron_layout::voxel::NeuronLayoutTagVoxel;
     use crate::neuron_models::model_basis::NeuronModel;
     use crate::neuron_models::neuron_models::NeuronModelEnumConversionError;
     use super::NMExclusiveDeathQuantEnum;
@@ -130,7 +132,7 @@ pub mod quant_float_32 {
     use crate::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind;
     use crate::neuron_models::neuron_models::exclusive_death::{NMExclusiveDeathDataCorticalInternal, NMExclusiveDeathDataCorticalProperties, NMExclusiveDeathDataCorticalScratch, NMExclusiveDeathDataCorticalVariance, NMExclusiveDeathDataNeuronInternal, NMExclusiveDeathDataNeuronScratch, NMExclusiveDeathDataNeuronVariance, NMExclusiveDeathTrait};
     use crate::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
-    use crate::neuron_models::model_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
+    use crate::neuron_layout::voxel::NeuronLayoutTagVoxel;
     use crate::neuron_models::model_basis::NeuronModel;
     use crate::neuron_models::model_basis::payload_tag::NMPayloadTag;
     use crate::neuron_models::neuron_models::NeuronModelEnumConversionError;
@@ -187,7 +189,7 @@ pub mod quant_float_64 {
     use crate::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind;
     use crate::neuron_models::neuron_models::exclusive_death::{NMExclusiveDeathDataCorticalInternal, NMExclusiveDeathDataCorticalProperties, NMExclusiveDeathDataCorticalScratch, NMExclusiveDeathDataCorticalVariance, NMExclusiveDeathDataNeuronInternal, NMExclusiveDeathDataNeuronScratch, NMExclusiveDeathDataNeuronVariance, NMExclusiveDeathTrait};
     use crate::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
-    use crate::neuron_models::model_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
+    use crate::neuron_layout::voxel::NeuronLayoutTagVoxel;
     use crate::neuron_models::model_basis::NeuronModel;
     use crate::neuron_models::model_basis::payload_tag::NMPayloadTag;
     use crate::neuron_models::neuron_models::NeuronModelEnumConversionError;
@@ -268,7 +270,7 @@ impl<P: NMPayloadTag> NMExclusiveDeathQuantEnum<P> {
     }
 
     /// The cortical level context of the layout of the neurogenesis held, whichever quantization it is
-    pub fn get_layout_cortical_context<FIQ: crate::quantization_levels::FeagiIndexQuantization>(&self) -> crate::neuron_models::model_basis::neuron_layout::CorticalLayoutContextEnum<FIQ>
+    pub fn get_layout_cortical_context<FIQ: crate::quantization_levels::FeagiIndexQuantization>(&self) -> crate::neuron_layout::CorticalLayoutContextEnum<FIQ>
     where
         P: crate::neuron_models::neuron_models::NMNeurogenesisTagType<FIQ>,
     {

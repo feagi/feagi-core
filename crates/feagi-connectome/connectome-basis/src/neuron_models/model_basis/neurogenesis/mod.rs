@@ -11,7 +11,7 @@ use crate::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisO
 #[cfg(feature = "alloc")]
 use crate::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
 use crate::neuron_models::model_basis::neurogenesis::validation::NeurogenesisValidationError;
-use crate::neuron_models::model_basis::neuron_layout::{CorticalLayoutContextOf, NeuronLayoutOf};
+use crate::neuron_layout::{CorticalLayoutContextOf, NeuronLayoutOf};
 use crate::neuron_models::model_basis::NeuronModel;
 use crate::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;

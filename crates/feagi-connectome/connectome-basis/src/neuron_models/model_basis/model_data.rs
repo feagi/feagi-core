@@ -1,4 +1,4 @@
-use crate::neuron_models::model_basis::neuron_layout::{NeuronLayout, NeuronLayoutOf};
+use crate::neuron_layout::{NeuronLayoutParameters, NeuronLayoutOf};
 use crate::neuron_models::model_basis::{NeuronModel};
 use crate::quantization_levels::FeagiIndexQuantization;
 use core::fmt::Debug;

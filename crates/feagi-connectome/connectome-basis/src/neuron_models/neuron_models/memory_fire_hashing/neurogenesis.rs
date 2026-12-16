@@ -9,7 +9,7 @@ use crate::neuron_models::neuron_models::memory_fire_hashing::{NMMemoryFireHashi
 use core::marker::PhantomData;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use crate::neuron_models::model_basis::model_data::CorticalDataVarianceSpecification;
-use crate::neuron_models::model_basis::neuron_layout::NeuronLayoutOf;
+use crate::neuron_layout::NeuronLayoutOf;
 use crate::quantization_levels::FeagiIndexQuantization;
 
 //region Scratch Variance Defaults
