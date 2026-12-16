@@ -74,6 +74,8 @@ struct CorticalAreaDetails<FIQ: FeagiIndexQuantization> {
 
 //endregion
 
+//region Inplace Handling
+
 impl<FIQ: FeagiIndexQuantization> ConnectomeAllocator<FIQ, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
 
 }
@@ -97,6 +99,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCorti
     }
 }
 
+//endregion
 
 //region Resizing
 

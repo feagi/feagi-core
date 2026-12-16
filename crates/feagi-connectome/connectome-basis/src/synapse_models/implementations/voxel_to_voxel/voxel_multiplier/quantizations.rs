@@ -52,7 +52,7 @@ pub mod quant_float_32 {
 
         fn default_voxel_to_voxel_synaptogenesis<FIQ: FeagiIndexQuantization>(
             connectivity_generator: VoxelToVoxelConnectivityRuleGeneratorEnum<FIQ>)
-            -> VoxelToVoxelSynaptogenesisGenerator<FIQ, Self, Self::SynapseInternalGeneration<FIQ>, Self::SynapseScratchGeneration<FIQ>, Self::SynapseVarianceGeneration<FIQ>> {
+            -> VoxelToVoxelSynaptogenesisGenerator<FIQ, Self> {
             VoxelToVoxelSynaptogenesisGenerator::new(
                 connectivity_generator,
                 SMVoxelMultiplierDataAxonBundleProperties { multiplier: Multiplier::QUANT_ONE },

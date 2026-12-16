@@ -45,10 +45,5 @@ pub trait VoxelToVoxelSynapseModelDefinition: SynapseModelDefinition {
     /// Spawn default synaptogenesis for this voxel to voxel synapse model
     fn default_voxel_to_voxel_synaptogenesis<FIQ: FeagiIndexQuantization>(
         connectivity_generator: VoxelToVoxelConnectivityRuleGeneratorEnum<FIQ>,
-    ) -> VoxelToVoxelSynaptogenesisGenerator<
-        // TODO move to enum?
-        FIQ,
-        Self,
-        Self::SynapseInternalGeneration<FIQ>,
-    >;
+    ) -> VoxelToVoxelSynaptogenesisGenerator<FIQ, Self>; // TODO move to enum?
 }

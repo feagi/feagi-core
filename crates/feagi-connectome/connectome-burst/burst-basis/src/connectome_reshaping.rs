@@ -8,6 +8,8 @@ use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisSto
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use connectome_basis::synapse_models::implementations::voxel_to_voxel::voxel_multiplier::quantizations::quant_float_32::SMVoxelMultiplierQuantFloat32;
+use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesisStorageOrGenerator;
 use connectome_basis::synapse_models::wrapped_indexing::EngineAxonBundleIndex;
 use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
 
@@ -134,7 +136,7 @@ pub struct ConnectomeReshapeResultantCorticalAreaAdd<FIQ: FeagiIndexQuantization
 pub struct ConnectomeReshapeStepCorticalMappingAdd<FIQ: FeagiIndexQuantization> {
     pub source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-    pub properties: 
+    pub properties: VoxelToVoxelSynaptogenesisStorageOrGenerator<FIQ, SMVoxelMultiplierQuantFloat32> // TODO temp fixed
 }
 
 #[derive(Debug)]
