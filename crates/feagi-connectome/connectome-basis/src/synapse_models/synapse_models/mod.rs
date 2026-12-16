@@ -1,4 +1,5 @@
 pub mod voxel_multiplier;
+pub mod synaptogenesis_generator_voxel_to_voxel;
 
 use crate::synapse_models::synapse_basis::payload_tag::SMPayloadTag;
 use voxel_multiplier::quantizations::{SMVoxelMultiplierQuantEnum, SMVoxelMultiplierQuantKind};
