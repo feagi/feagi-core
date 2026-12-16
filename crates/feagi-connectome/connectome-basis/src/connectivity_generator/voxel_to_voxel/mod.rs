@@ -3,6 +3,7 @@ pub mod all_to_voxel;
 pub mod voxel_to_all;
 pub mod all_to_all;
 pub mod vector;
+pub mod pattern;
 
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use crate::connectivity_generator::{ConnectivityGenerator, LocalNeuronIndexPair};
@@ -34,11 +35,11 @@ ConnectivityGenerator<FIQ, MappingInputLayout=NeuronLayoutVoxel<FIQ>,MappingOutp
         &self,
     ) -> impl ExactSizeIterator<Item=LocalNeuronIndexPair<FIQ>>;
 
-    fn source_dims(&self) -> &DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant> {
+    fn source_dims(&self) -> DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant> {
         self.source_layout().get_cortical_layout_context()
     }
 
-    fn destination_dims(&self) -> &DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant> {
+    fn destination_dims(&self) -> DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant> {
         self.destination_layout().get_cortical_layout_context()
     }
 }

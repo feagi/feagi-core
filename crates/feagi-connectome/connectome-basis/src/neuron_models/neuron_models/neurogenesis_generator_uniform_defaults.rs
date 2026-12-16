@@ -19,8 +19,7 @@ use crate::quantization_levels::FeagiIndexQuantization;
 pub struct NeurogenesisGeneratorUniformDefault<FIQ: FeagiIndexQuantization, NM: NeuronModel> {
     /// Cortical level data used by all models
     pub universal_properties: NeuronModelUniversalCorticalProperties<NM>,
-    /// How the neurons of the area are to be laid out, not yet validated
-    pub cortical_context: CorticalLayoutContextOf<FIQ, NM>,
+    pub neuron_layout: NeuronLayoutOf<FIQ, NM>,
     pub cortical_properties: NM::CorticalDataProperties,
     pub cortical_internal: NM::CorticalDataInternal,
     pub cortical_variance: NM::CorticalDataVariance,
@@ -29,9 +28,10 @@ pub struct NeurogenesisGeneratorUniformDefault<FIQ: FeagiIndexQuantization, NM: 
 }
 
 impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeurogenesisMethod<FIQ, NM> for NeurogenesisGeneratorUniformDefault<FIQ, NM> {
-    fn get_cortical_layout_context(&self) -> &CorticalLayoutContextOf<FIQ, NM> {
-        &self.cortical_context
+    fn get_neuron_layout(&self) -> &NeuronLayoutOf<FIQ, NM> {
+        &self.neuron_layout
     }
+
 
     fn get_universal_cortical_properties(&self) -> &NeuronModelUniversalCorticalProperties<NM> {
         &self.universal_properties
@@ -76,7 +76,7 @@ impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeurogenesisByGenerator<FIQ, 
     fn new_from_storage(storage: &NeurogenesisByStorage<FIQ, NM>, default_neuron_internal: Self::OtherDataNeededForFromStorage) -> Self {
         Self {
             universal_properties: storage.get_universal_cortical_properties().clone(),
-            cortical_context: storage.get_cortical_layout_context().clone(),
+            neuron_layout: storage.get_neuron_layout().clone(),
             cortical_properties: storage.get_model_cortical_properties().clone(),
             cortical_internal: storage.get_model_cortical_internal().clone(),
             cortical_variance: storage.get_model_cortical_variance().clone(),

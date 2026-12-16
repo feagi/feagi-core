@@ -11,7 +11,7 @@ use crate::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisO
 #[cfg(feature = "alloc")]
 use crate::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
 use crate::neuron_models::model_basis::neurogenesis::validation::NeurogenesisValidationError;
-use crate::neuron_layout::{CorticalLayoutContextOf, NeuronLayoutOf};
+use crate::neuron_layout::{CorticalLayoutContextOf, NeuronLayoutOf, NeuronLayoutParameters};
 use crate::neuron_models::model_basis::NeuronModel;
 use crate::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
@@ -24,8 +24,7 @@ where
     FIQ: FeagiIndexQuantization,
     NM: NeuronModel
 {
-    /// The layout context, not yet validated
-    fn get_cortical_layout_context(&self) -> &CorticalLayoutContextOf<FIQ, NM>;
+    fn get_neuron_layout(&self) -> &NeuronLayoutOf<FIQ, NM>;
 
     /// Cortical level data used by all models
     fn get_universal_cortical_properties(&self) -> &NeuronModelUniversalCorticalProperties<NM>;
@@ -49,6 +48,11 @@ where
         index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
     ) -> (NM::NeuronDataInternal, NM::NeuronDataScratch);
 
+    fn copy_cortical_layout_context(&self) -> CorticalLayoutContextOf<FIQ, NM> {
+        let layout = self.get_neuron_layout();
+        layout.get_cortical_layout_context()
+    }
+    
 }
 
 /// Either kind of saveable neurogenesis data of a cortical area

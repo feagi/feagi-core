@@ -1,8 +1,8 @@
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_model::wrapped_indexing::{AxonBundleLocalSynapseCount, SynapseCount};
-use feagi_basis::prelude::{QuantizedUnsignedIntegerTrait, SpatialCoordinate};
-use feagi_basis::voxels::{CorticalAreaVoxelCoordinateAxisPosition, CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex};
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex};
 use crate::connectivity_generator::{checked_pair_count, ConnectivityGenerator, ConnectivityGeneratorEnum, ConnectivityGeneratorInitError, LocalNeuronIndexPair};
 use crate::neuron_layout::NeuronLayoutParameters;
 use core::ops::Range;
@@ -104,7 +104,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for Con
         // resultant voxel coordinate is out of bounds for the destination, it is skipped. If not,
         // we connect every neuron from the source voxel to the given destination voxel. Do this
         // for every source voxel, then do the next element.
-        let (source_layout, destination_layout) = (self.source_layout, self.destination_layout);
+        let (source_layout, destination_layout) = (&self.source_layout, &self.destination_layout);
         let [source_x, source_y, source_z, source_density] =
             self.source_dims().as_slice().map(|axis| axis.quant_to_usize());
         let [destination_x, destination_y, destination_z, destination_density] =
@@ -179,11 +179,7 @@ fn offset_axis_position(position: usize, (is_positive, distance): AxisOffset) ->
 fn voxel_coordinates<FIQ: FeagiIndexQuantization>(
     [x, y, z]: [usize; 3],
 ) -> CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant> {
-    SpatialCoordinate::new_coordinate([
-        CorticalAreaVoxelCoordinateAxisPosition::quant_from_usize_unchecked(x),
-        CorticalAreaVoxelCoordinateAxisPosition::quant_from_usize_unchecked(y),
-        CorticalAreaVoxelCoordinateAxisPosition::quant_from_usize_unchecked(z),
-    ])
+    CorticalAreaVoxelCoordinates::new_from_usizes_unchecked([x, y, z])
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelVectorElement<FIQ> {

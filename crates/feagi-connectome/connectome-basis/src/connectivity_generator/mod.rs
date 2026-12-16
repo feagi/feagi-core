@@ -4,7 +4,7 @@
 
 pub mod voxel_to_voxel;
 
-use std::fmt::Debug;
+use core::fmt::Debug;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::connectivity_generator::voxel_to_voxel::all_to_all::ConnectivityGeneratorVoxelAllToAll;

@@ -20,7 +20,7 @@ where
     FIQ: FeagiIndexQuantization,
     NM: NeuronModel,
 {
-    cortical_layout_context: CorticalLayoutContextOf<FIQ, NM>,
+    neuron_layout: NeuronLayoutOf<FIQ, NM>,
     cortical_universal_properties: NeuronModelUniversalCorticalProperties<NM>,
     cortical_properties: NM::CorticalDataProperties,
     cortical_internal: NM::CorticalDataInternal,
@@ -34,7 +34,7 @@ where
     NM: NeuronModel,
 {
     pub fn new(
-        cortical_layout_context: CorticalLayoutContextOf<FIQ, NM>,
+        neuron_layout: NeuronLayoutOf<FIQ, NM>,
         cortical_universal_properties: NeuronModelUniversalCorticalProperties<NM>,
         cortical_properties: NM::CorticalDataProperties,
         cortical_internal: NM::CorticalDataInternal,
@@ -42,7 +42,7 @@ where
         neuron_internal: Vec<NM::NeuronDataInternal>,
     ) -> Self {
         Self {
-            cortical_layout_context,
+            neuron_layout,
             cortical_universal_properties,
             cortical_properties,
             cortical_internal,
@@ -62,8 +62,8 @@ where
     FIQ: FeagiIndexQuantization,
     NM: NeuronModel,
 {
-    fn get_cortical_layout_context(&self) -> &CorticalLayoutContextOf<FIQ, NM> {
-        &self.cortical_layout_context
+    fn get_neuron_layout(&self) -> &NeuronLayoutOf<FIQ, NM> {
+        &self.neuron_layout
     }
 
     fn get_universal_cortical_properties(&self) -> &NeuronModelUniversalCorticalProperties<NM> {

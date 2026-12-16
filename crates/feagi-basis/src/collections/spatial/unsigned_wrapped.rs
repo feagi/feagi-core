@@ -315,6 +315,11 @@ where
     Count: QuantizedUnsignedIntegerTrait<QuantType=Linear::QuantType>,
     Marker: Clone + Copy + PartialEq + core::fmt::Debug + core::cmp::PartialEq + core::cmp::Eq + core::hash::Hash,
 {
+    pub fn new_with_writer<W: SpatialIndexerWriter<Linear::QuantType, NUM_DIMS>>(dimensions: WrappedUnsignedDimension<Marker, Linear, Count, NUM_DIMS>) -> Self {
+        let dimensions = dimensions.unwrap_to_array().map(|axis| axis.to_quantization_unchecked());
+        Self(SpecificSpatialIndexerEnum::new_with_writer::<W>(dimensions), Default::default())
+    }
+    
     pub fn get_writer_enum(&self) -> SpatialIndexWriterEnum {
         self.0.get_writer_enum()
     }

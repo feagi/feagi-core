@@ -84,7 +84,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for Con
     }
 
     fn iter(&self) -> impl ExactSizeIterator<Item = LocalNeuronIndexPair<FIQ>> {
-        let (source_layout, destination_layout) = (self.source_layout, self.destination_layout);
+        let (source_layout, destination_layout) = (&self.source_layout, &self.destination_layout);
         let destination_density = self.destination_dims().as_slice()[3].quant_to_usize();
         let (source_voxel, destination_voxel) = (self.source, self.destination);
 

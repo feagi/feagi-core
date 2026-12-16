@@ -23,8 +23,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelAllToAll<FIQ> {
         destination_layout: NeuronLayoutVoxel<FIQ>,
     ) -> Result<Self, ConnectivityGeneratorInitError> {
         let number_pairs = checked_pair_count::<FIQ>(&[
-            source_layout.get_cortical_layout_context().spatial_element_count(),
-            destination_layout.get_cortical_layout_context().spatial_element_count(),
+            source_layout.get_cortical_layout_context().number_contained_elements().quant_to_usize(),
+            destination_layout.get_cortical_layout_context().number_contained_elements().quant_to_usize(),
         ])?;
 
         Ok(Self {
@@ -54,7 +54,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for Con
     }
 
     fn iter(&self) -> impl ExactSizeIterator<Item=LocalNeuronIndexPair<FIQ>> {
-        let destination_neurons = self.destination_dims().spatial_element_count();
+        let destination_neurons = self.destination_dims().number_contained_elements().quant_to_usize();
 
         (0..self.number_pairs.quant_to_usize()).map(move |pair_index| {
             (

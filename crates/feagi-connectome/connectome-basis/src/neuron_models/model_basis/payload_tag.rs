@@ -6,7 +6,7 @@ use crate::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisB
 use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
 #[cfg(feature = "alloc")]
 use crate::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-use crate::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutParameters, NeuronLayoutOf};
+use crate::neuron_layout::{NeuronLayoutParameters, NeuronLayoutOf, CorticalLayoutContextEnum};
 use crate::neuron_models::model_basis::NeuronModel;
 use crate::neuron_models::neuron_models::NMNeurogenesisTagType;
 use crate::quantization_levels::FeagiIndexQuantization;
@@ -118,5 +118,6 @@ where
     NM: NeuronModel,
     Method: NeurogenesisMethod<FIQ, NM>,
 {
-    <NeuronLayoutOf<FIQ, NM> as NeuronLayoutParameters<FIQ>>::cortical_layout_context_as_enum(method.get_cortical_layout_context())
+    let layout = method.get_neuron_layout();
+    layout.copy_cortical_layout_context_as_enum()
 }

@@ -5,7 +5,7 @@ use crate::collections::spatial::writer::{SpatialIndexWriterEnum, SpatialIndexer
 use crate::prelude::QuantizedUnsignedIntegerUnwrappedTrait;
 
 pub trait SpatialIndexerOf<const NUM_DIMS: usize> {
-    type Indexer<QI: QuantizedUnsignedIntegerUnwrappedTrait>: SpatialIndexerCommon<QI, NUM_DIMS>;
+    type Indexer<QI: QuantizedUnsignedIntegerUnwrappedTrait>: SpatialIndexerCommon<QI, NUM_DIMS> + Send + Sync + serde::Serialize + serde::de::DeserializeOwned;
 }
 
 /// Selects [SpatialIndexer]
@@ -233,6 +233,15 @@ pub enum SpecificSpatialIndexerEnum<QI: QuantizedUnsignedIntegerUnwrappedTrait, 
 }
 
 impl<QI: QuantizedUnsignedIntegerUnwrappedTrait, const NUM_DIMS: usize> SpecificSpatialIndexerEnum<QI, NUM_DIMS> {
+    pub fn new_with_writer<W: SpatialIndexerWriter<QI, NUM_DIMS>>(dimensions: [QI; NUM_DIMS]) -> Self {
+        match W::WRITER_ENUM {
+            SpatialIndexWriterEnum::Incrementing =>
+                SpecificSpatialIndexerEnum::Incrementing(SpecificSpatialIndexer::<QI, SpatialIndexerWriterIncrementing, NUM_DIMS>::new_specific_spatial_indexer(dimensions)),
+            SpatialIndexWriterEnum::Decrementing =>
+                SpecificSpatialIndexerEnum::Decrementing(SpecificSpatialIndexer::<QI, SpatialIndexerWriterDecrementing, NUM_DIMS>::new_specific_spatial_indexer(dimensions)),
+        }
+    }
+    
     pub fn get_writer_enum(&self) -> SpatialIndexWriterEnum {
         match &self {
             SpecificSpatialIndexerEnum::Incrementing(s) => {s.get_writer_enum()}

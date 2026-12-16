@@ -18,14 +18,6 @@ where
 
     /// Get what neurons to edit. NOTE: We assume that this iterator will not exceed the max neuron count!
     fn iterate_neurons_indexes_to_edit(&self) -> impl Iterator<Item=CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>>;
-
-    /// For engines that support it, allow them to validate that the carried neuron layout of this pattern is valid
-    fn validate_neuron_layout(&self, engine_cortical_layout: &<NM::NeuronLayoutTag as NeuronLayoutTag>::Layout<FIQ>) -> Result<(), NeuronPatternError> {
-        if engine_cortical_layout != self.get_contained_neuron_layout() {
-            return Err(NeuronPatternError::NonMatchingNeuronLayout)
-        }
-        Ok(())
-    }
 }
 
 #[derive(Debug, thiserror::Error)]

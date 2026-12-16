@@ -29,7 +29,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorAllToVoxel<FIQ> {
         // A destination voxel outside the destination area leaves no valid voxel pairs
         let number_pairs = checked_pair_count::<FIQ>(&[
             usize::from(destination_layout.contains_voxel(&destination)),
-            source_layout.get_cortical_layout_context().spatial_element_count(),
+            source_layout.get_cortical_layout_context().number_contained_elements().quant_to_usize(),
             destination_layout.get_cortical_layout_context().as_slice()[3].quant_to_usize(),
         ])?;
 
@@ -72,14 +72,14 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelToVoxel<FIQ> for Con
         if self.destination_layout.contains_voxel(&self.destination) {
             SynapseCount::QUANT_ZERO
         } else {
-            let source_neurons = self.source_dims().spatial_element_count();
+            let source_neurons = self.source_dims().number_contained_elements().quant_to_usize();
             let destination_density = self.destination_dims().as_slice()[3].quant_to_usize();
             SynapseCount::quant_from_usize_unchecked(source_neurons.saturating_mul(destination_density))
         }
     }
 
     fn iter(&self) -> impl ExactSizeIterator<Item = LocalNeuronIndexPair<FIQ>> {
-        let destination_layout = self.destination_layout;
+        let destination_layout = &self.destination_layout;
         let destination_density = self.destination_dims().as_slice()[3].quant_to_usize();
         let destination_voxel = self.destination;
 

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use crate::neuron_layout::{NeuronLayoutParameters, NeuronLayoutError, NeuronLayoutSparsity, NeuronLayoutTag, NeuronLayoutEnum};
+use crate::neuron_layout::{NeuronLayoutParameters, NeuronLayoutError, NeuronLayoutTag, NeuronLayoutEnum, CorticalLayoutContextEnum};
 use crate::quantization_levels::FeagiIndexQuantization;
 
 /// General linear layout
@@ -10,15 +10,20 @@ pub struct NeuronLayoutLinear<FIQ: FeagiIndexQuantization> {
     neuron_count: CorticalAreaNeuronCount<FIQ::NeuronIndexCountQuant>
 }
 
+impl<FIQ: FeagiIndexQuantization> NeuronLayoutLinear<FIQ> {
+    pub fn new(neuron_count: CorticalAreaNeuronCount<FIQ::NeuronIndexCountQuant>) -> Self {
+        Self { neuron_count }
+    }
+}
+
 impl<FIQ: FeagiIndexQuantization> NeuronLayoutParameters<FIQ> for NeuronLayoutLinear<FIQ> {
-    const SPARSITY: NeuronLayoutSparsity = NeuronLayoutSparsity::Sparse;
     type CorticalLevelContext = CorticalAreaNeuronCount<FIQ::NeuronIndexCountQuant>;
     type NeuronLevelContext = CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>;
 
     // yes these are trivial lol
     
-    fn get_cortical_layout_context(&self) -> &Self::CorticalLevelContext {
-        &self.neuron_count
+    fn get_cortical_layout_context(&self) -> Self::CorticalLevelContext {
+        self.neuron_count
     }
 
     fn get_neuron_layout_context(&self, neuron_index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>) -> Result<Self::NeuronLevelContext, NeuronLayoutError> {
@@ -33,44 +38,13 @@ impl<FIQ: FeagiIndexQuantization> NeuronLayoutParameters<FIQ> for NeuronLayoutLi
         self.neuron_count
     }
 
-    fn into_enum(self) -> NeuronLayoutEnum<FIQ::NeuronIndexCountQuant> {
+    fn into_enum(self) -> NeuronLayoutEnum<FIQ> {
         NeuronLayoutEnum::Linear(self)
     }
 
-
-
-    
-    /*
-    
-
-    fn get_cortical_layout_context(&self) -> &Self::CorticalLevelContext {
-        &self.neuron_count
+    fn copy_cortical_layout_context_as_enum(&self) -> CorticalLayoutContextEnum<FIQ> {
+        CorticalLayoutContextEnum::Linear(self.get_cortical_layout_context())
     }
-
-    fn cortical_layout_context_as_enum(context: &Self::CorticalLevelContext) -> CorticalLayoutContextEnum<FIQ> {
-        CorticalLayoutContextEnum::SingleSteppedDynamic(*context)
-    }
-
-    fn get_number_neurons_to_allocate_for(&self) -> CorticalAreaNeuronCount<FIQ::NeuronIndexCountQuant> {
-        self.neuron_count
-    }
-
-    fn get_neuron_layout_context(
-        &self,
-        neuron_index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>)
-        -> Result<Self::NeuronLevelContext, NeuronLayoutError> {
-        Ok(neuron_index.clone())
-    }
-
-    fn get_neuron_layout_context_unchecked(&self, neuron_index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>) -> Self::NeuronLevelContext {
-        todo!()
-    }
-
-    fn into_enum(self) -> NeuronLayoutEnum<FIQ::NeuronIndexCountQuant> {
-        todo!()
-    }
-    
-     */
 }
 
 impl<FIQ: FeagiIndexQuantization> From<NeuronLayoutLinear<FIQ>> for NeuronLayoutEnum<FIQ> {
@@ -78,6 +52,7 @@ impl<FIQ: FeagiIndexQuantization> From<NeuronLayoutLinear<FIQ>> for NeuronLayout
         layout.into_enum()
     }
 }
+
 
 
 /// Neuron Layout Type of SingleSteppedDynamic

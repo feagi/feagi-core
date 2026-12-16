@@ -2,9 +2,10 @@
 
 use core::fmt::Debug;
 use serde::{Deserialize, Serialize};
-use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex};
+use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex, DimensionalCorticalAreaDimensions};
 use crate::neuron_layout::linear::NeuronLayoutLinear;
-use crate::neuron_layout::voxel::{NeuronLayoutRestrictionVoxelError};
+use crate::neuron_layout::voxel::{NeuronLayoutRestrictionVoxelError, NeuronLayoutVoxel};
+use feagi_basis::collections::spatial::writer::{SpatialIndexerWriterDecrementing, SpatialIndexerWriterIncrementing};
 use crate::neuron_models::model_basis::NeuronModel;
 use crate::quantization_levels::FeagiIndexQuantization;
 
@@ -15,13 +16,10 @@ pub mod linear;
 /// Root trait for defining Neuron Layout, the struct that defines how the neurons are laid out
 /// in a cortical area. Cannot construct self, must go through an external constructor that
 /// validates input
-pub trait NeuronLayoutParameters<FIQ: FeagiIndexQuantization, >: Clone + Copy + Debug + PartialEq + Sync + Send
+pub trait NeuronLayoutParameters<FIQ: FeagiIndexQuantization, >: Clone + Debug + Sync + Send
 + serde::Serialize + serde::de::DeserializeOwned + Sized + Into<NeuronLayoutEnum<FIQ>> + 'static
 {
     // Can only be constructed by `NeuronLayoutRestrictor`
-    
-    /// If the neurons is stored in a dense array or some sparse structure
-    const SPARSITY: NeuronLayoutSparsity;
 
     /// What data describes the cortical context that summerizes the state of the whole area
     type CorticalLevelContext: Clone + Debug + PartialEq + Send + Sync + serde::Serialize + serde::de::DeserializeOwned;
@@ -31,7 +29,7 @@ pub trait NeuronLayoutParameters<FIQ: FeagiIndexQuantization, >: Clone + Copy + 
     type NeuronLevelContext;
 
     /// Get the saved cortical area layout context (ex: dimensions, size, etc)
-    fn get_cortical_layout_context(&self) -> &Self::CorticalLevelContext;
+    fn get_cortical_layout_context(&self) -> Self::CorticalLevelContext;
 
     /// Gets the struct denoting the "location" of a neuron in the context of the cortical area
     fn get_neuron_layout_context(
@@ -49,17 +47,10 @@ pub trait NeuronLayoutParameters<FIQ: FeagiIndexQuantization, >: Clone + Copy + 
     /// Gets the (max) number of neurons that this layout encloses to have allocation for
     fn get_number_neurons_to_allocate_for(&self) -> CorticalAreaNeuronCount<FIQ::NeuronIndexCountQuant>;
 
-    fn into_enum(self) -> NeuronLayoutEnum<FIQ::NeuronIndexCountQuant>;
-    
-    /*
-    /// Wraps a cortical level context of this layout as an enum
-    fn cortical_layout_context_as_enum(context: &Self::CorticalLevelContext) -> CorticalLayoutContextEnum<FIQ>;
+    fn into_enum(self) -> NeuronLayoutEnum<FIQ>;
 
-    /// Copy the cortical level context of the layout as an enum
-    fn copy_cortical_layout_context_as_enum(&self) -> CorticalLayoutContextEnum<FIQ> {
-        Self::cortical_layout_context_as_enum(self.get_cortical_layout_context())
-    }
-     */
+    /// Wraps a cortical level context of this layout as an enum
+    fn copy_cortical_layout_context_as_enum(&self) -> CorticalLayoutContextEnum<FIQ>;
 }
 
 /// Allows defining the Neuron Layout type without knowing the FIQ in the moment
@@ -78,17 +69,21 @@ pub type CorticalLayoutContextOf<FIQ, NM>
 //region Enums
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(bound = "")]
 pub enum NeuronLayoutEnum<FIQ: FeagiIndexQuantization> {
     Linear(NeuronLayoutLinear<FIQ>),
-    VoxelXYZ(),
-    VoxelZYX(),
+    Voxel(NeuronLayoutVoxel<FIQ>),
 }
 
-/// Is the neuron data dense (linear) or sparse
-pub enum NeuronLayoutSparsity {
-    Dense,
-    Sparse,
+/// The externally relevant context of how neurons are arranged from a cortical level
+/// (ignoring internal differences such as memory layout)
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(bound = "")]
+pub enum CorticalLayoutContextEnum<FIQ: FeagiIndexQuantization> {
+    Linear(<NeuronLayoutLinear<FIQ> as NeuronLayoutParameters<FIQ>>::CorticalLevelContext),
+    Voxel(DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant>)
 }
+
 
 //endregion
 
@@ -118,30 +113,4 @@ pub enum CorticalLayoutContextEnum<FIQ: FeagiIndexQuantization> {
 
 
 
- */
-
-
-
-
-
-
-/*
-/// May impose restrictions on the cortical level context. Also responsible for spawning NeuronLayouts
-pub trait NeuronLayoutRestrictor<FIQ: FeagiIndexQuantization>: Clone + Copy + Debug + PartialEq
-+ Sync + Send + serde::Serialize + serde::de::DeserializeOwned + Sized + 'static
-{
-    /// The type of layout this supports
-    type NeuronLayout: NeuronLayout<FIQ>;
-
-    /// Simply validates the cortical level context if its valid
-    fn validate_cortical_context(
-        context: &<Self::NeuronLayout as NeuronLayout<FIQ>>::CorticalLevelContext
-    ) -> Result<(), NeuronLayoutError>;
-
-    /// Validates a cortical level context, then returns the Neuron Layout if its valid
-    fn validate_and_create_neuron_layout(
-        context: <Self::NeuronLayout as NeuronLayout<FIQ>>::CorticalLevelContext
-    ) -> Result<Self::NeuronLayout, NeuronLayoutError>;
-
-}
  */
