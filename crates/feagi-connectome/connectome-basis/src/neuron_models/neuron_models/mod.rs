@@ -11,7 +11,7 @@ use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
 use crate::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
 #[cfg(feature = "alloc")]
 use crate::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
-use crate::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutParameters};
+use crate::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutEnum, NeuronLayoutParameters};
 use crate::neuron_models::model_basis::NeuronModel;
 use crate::neuron_models::model_basis::payload_tag::NMPayloadTag;
 #[cfg(feature = "alloc")]
@@ -116,6 +116,8 @@ pub trait NMNeurogenesisTagType<FIQ: FeagiIndexQuantization>: NMPayloadTag {
     /// The cortical level context of the layout of the given neurogenesis, as an enum
     fn get_layout_cortical_context<NM: NeuronModel>(data: &Self::Of<NM>) -> CorticalLayoutContextEnum<FIQ>;
 
+    fn copy_neuron_layout<NM: NeuronModel>(data: &Self::Of<NM>) -> NeuronLayoutEnum<FIQ>;
+    
     #[cfg(feature = "alloc")]
     fn neurogenesis_to_storage_or_generator<NM: NeuronModel>(data: Self::Of<NM>) -> NeurogenesisStorageOrGenerator<FIQ, NM>;
 

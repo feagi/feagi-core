@@ -1,15 +1,20 @@
 use burst_basis::connectome_editing::{ConnectomeAllocator, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing, ConnectomeEditResultantNothing, ConnectomeEditStep};
-
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
+use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex};
+use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
-#[cfg(feature = "allow-reshape-edits")]
-use crate::parallel_burst_engines::rayon_engine::connectome::{LayoutCorticalIndex, RayonDataCorticalModelElement, RayonTableCorticalElement};
 
 pub struct RayonConnectomeAllocator<FIQ: FeagiIndexQuantization> {
     phase_2_unit_free_slots: Vec<(EngineNeuronIndex<FIQ::NeuronIndexCountQuant>, EngineNeuronIndex<FIQ::NeuronIndexCountQuant>)>,
-    cortical_areas: Vec<Option<CorticalAreaDetails<FIQ>>>
+
+    cortical_areas: Vec<Option<CorticalAreaDetails<FIQ>>>,
+    engine_cortical_area_indexes_free: Vec<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>,
+
+    /// Free neuron level ranges (start, end) per neuron model / quant
+    neuron_model_free_slots: Vec<(NMKind, Vec<(NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>, NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>)>)>,
+    /// Free cortical level slots per neuron model / quant
+    cortical_model_free_slots: Vec<(NMKind, Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>)>,
 }
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
@@ -28,19 +33,43 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectomeAllocator<FIQ> {
     fn default() -> Self {
         Self {
             phase_2_unit_free_slots: vec![],
-            cortical_areas: Vec::default()
+            cortical_areas: Vec::default(),
+            engine_cortical_area_indexes_free: vec![],
+            neuron_model_free_slots: vec![],
+            cortical_model_free_slots: vec![],
         }
     }
 }
 
 //region SubStructs
 
+#[derive(Default)]
+struct NeuronModelCorticalQuantFreeSlots<FIQ: FeagiIndexQuantization> {
+    pub exclusive_death_float_16: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    pub exclusive_death_bfloat_16: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    pub exclusive_death_float_32: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    pub exclusive_death_float_64: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    pub exclusive_power_float_16: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    pub exclusive_power_bfloat_16: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    pub exclusive_power_float_32: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    pub exclusive_power_float_64: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    pub feagi_simple_32_bit: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    pub feagi_advanced_32_bit: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    pub feagi_legacy_32_bit: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
+
+}
+
+
+
 struct CorticalAreaDetails<FIQ: FeagiIndexQuantization> {
-    pub cortical_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>
-
-
+    pub cortical_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub neuron_model: NMKind,
+    pub neuron_model_cortical_level_data_index: Option<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    pub occupied_phase_2_engine_neuron_slots: (EngineNeuronIndex<FIQ::NeuronIndexCountQuant>, EngineNeuronIndex<FIQ::NeuronIndexCountQuant>),
+    pub occupied_model_neuron_slots: (NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>, NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>),
     // TODO add other info like ranges of where data is stored
 }
+
 
 
 //endregion
@@ -49,13 +78,14 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeAllocator<FIQ, RayonConnectome<FIQ>>
 
 }
 
-
+/// https://www.youtube.com/watch?v=_-01zszGLV8
 impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditNothing, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
     async fn handle_edit(&mut self, _edit: ConnectomeEditNothing, data: &mut RayonConnectome<FIQ>) -> Result<<ConnectomeEditNothing as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
         Ok(ConnectomeEditResultantNothing)
     }
 }
 
+/// Edit Cortical Area Cortical Level Properties
 impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCorticalAreaProperties<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
     async fn handle_edit(&mut self, edit: ConnectomeEditCorticalAreaProperties<FIQ>, data: &mut RayonConnectome<FIQ>)
         -> Result<<ConnectomeEditCorticalAreaProperties<FIQ> as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
@@ -71,127 +101,261 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCorti
 //region Resizing
 
 #[cfg(feature = "allow-reshape-edits")]
-use burst_basis::connectome_reshaping::{ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStep, ConnectomeReshapeError, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalMappingAdd, ConnectomeReshapeStepHandler, ConnectomeReshapingAllocator};
-#[cfg(feature = "allow-reshape-edits")]
-use connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutRestrictor};
-#[cfg(feature = "allow-reshape-edits")]
-use connectome_basis::neuron_layout::linear::{NeuronLayoutRestrictorSingleSteppedDynamicUnbound, NeuronLayoutSingleSteppedDynamic};
-#[cfg(feature = "allow-reshape-edits")]
-use connectome_basis::neuron_layout::voxel::{NeuronLayoutRestrictorVoxelUnbound, NeuronLayoutVoxel};
-#[cfg(feature = "allow-reshape-edits")]
-use connectome_basis::neuron_models::neuron_models::FlatNeuronModelQuantEnum;
-#[cfg(feature = "allow-reshape-edits")]
-use feagi_basis::neurons::CorticalAreaNeuronCount;
-#[cfg(feature = "allow-reshape-edits")]
-use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-#[cfg(feature = "allow-reshape-edits")]
-use connectome_basis::neuron_models::model_basis::NeuronModel;
-#[cfg(feature = "allow-reshape-edits")]
-use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
-#[cfg(feature = "allow-reshape-edits")]
-use connectome_basis::neuron_models::neuron_models::NMEnum;
-#[cfg(feature = "allow-reshape-edits")]
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
-#[cfg(feature = "allow-reshape-edits")]
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
-#[cfg(feature = "allow-reshape-edits")]
-use crate::parallel_burst_engines::rayon_engine::connectome::RayonDataNeuronModelElement;
+mod reshaping {
+    use burst_basis::connectome_reshaping::{ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStep, ConnectomeReshapeError, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalMappingAdd, ConnectomeReshapeStepHandler, ConnectomeReshapingAllocator};
+    use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
+    use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
+    use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex};
+    use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
+    use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum;
+    use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
+    use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_16::NMExclusiveDeathQuantFloat16;
+    use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_32::NMExclusiveDeathQuantFloat32;
+    use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_64::NMExclusiveDeathQuantFloat64;
+    use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
+    use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
+    use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
+    use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+    use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_64::NMExclusivePowerQuantFloat64;
+    use connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::NMFeagiAdvancedQuantEnum;
+    use connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
+    use connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum;
+    use connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
+    use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+    use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+    use connectome_basis::quantization_levels::FeagiIndexQuantization;
+    use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
+    use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
+    use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+    use crate::parallel_burst_engines::rayon_engine::connectome::{RayonConnectome, RayonDataCorticalModelElement, RayonDataNeuronModelElement, RayonNeuronModel, RayonTableCorticalElement};
+    use super::CorticalAreaDetails;
+    use crate::shared_structs::{CorticalAreaUbiquitousFlags, PerNeuronUbiquitousFlags};
+    use super::RayonConnectomeAllocator;
 
-#[cfg(feature = "allow-reshape-edits")]
-impl<FIQ: FeagiIndexQuantization> ConnectomeReshapingAllocator<FIQ, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {}
+    impl<FIQ: FeagiIndexQuantization> ConnectomeReshapingAllocator<FIQ, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {}
 
+    /// Add Cortical Area
+    impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCorticalAreaAdd<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
+        async fn handle_reshape(&mut self, step: ConnectomeReshapeStepCorticalAreaAdd<FIQ>, data: &mut RayonConnectome<FIQ>) -> Result<<ConnectomeReshapeStepCorticalAreaAdd<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
+            let kind = step.cortical_area_neurogenesis.kind();
+            let model = match step.cortical_area_neurogenesis {
+                NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float16(n)) => self.add_model_data::<NMExclusiveDeathQuantFloat16>(n, kind, data),
+                NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::BFloat16(n)) => self.add_model_data::<NMExclusiveDeathQuantBFloat16>(n, kind, data),
+                NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float32(n)) => self.add_model_data::<NMExclusiveDeathQuantFloat32>(n, kind, data),
+                NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float64(n)) => self.add_model_data::<NMExclusiveDeathQuantFloat64>(n, kind, data),
+                NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float16(n)) => self.add_model_data::<NMExclusivePowerQuantFloat16>(n, kind, data),
+                NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::BFloat16(n)) => self.add_model_data::<NMExclusivePowerQuantBFloat16>(n, kind, data),
+                NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(n)) => self.add_model_data::<NMExclusivePowerQuantFloat32>(n, kind, data),
+                NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float64(n)) => self.add_model_data::<NMExclusivePowerQuantFloat64>(n, kind, data),
+                NMEnum::FeagiSimple(NMFeagiSimpleQuantEnum::Standard32Bit(n)) => self.add_model_data::<NMFeagiSimpleQuantStandard32Bit>(n, kind, data),
+                NMEnum::FeagiAdvanced(NMFeagiAdvancedQuantEnum::Standard32Bit(n)) => self.add_model_data::<NMFeagiAdvancedQuantStandard32Bit>(n, kind, data),
+                NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(n)) => self.add_model_data::<NMFeagiLegacyQuantStandard32Bit>(n, kind, data),
+                NMEnum::MemoryFireHashing(_) => Err(ConnectomeReshapeError::UnknownFailure), // TODO no storage for this model yet
+            }?;
 
-#[cfg(feature = "allow-reshape-edits")]
-impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCorticalAreaAdd<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
-    async fn handle_reshape(&mut self, step: ConnectomeReshapeStepCorticalAreaAdd<FIQ>, data: &mut RayonConnectome<FIQ>) -> Result<<ConnectomeReshapeStepCorticalAreaAdd<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
+            // Engine neuron slots, reusing a free range if one fits
+            let engine_slot = take_first_fit(&mut self.phase_2_unit_free_slots, model.neuron_count);
+            let reused_cortical_index = self.engine_cortical_area_indexes_free.pop();
+            let new_cortical_index = reused_cortical_index
+                .unwrap_or_else(|| EngineCorticalIndex::quant_from_usize_unchecked(data.table_cortical.cortical_lookups.len()));
 
-        let new_cortical_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant> = EngineCorticalIndex::quant_from_usize_unchecked(self.cortical_areas.len()); // TODO Check for unused
-        let cortical_layout_context = step.cortical_area_neurogenesis.get_layout_cortical_context().clone();
+            let engine_neuron_start = write_or_extend(
+                &mut data.phase_2_neuron_dynamics.neuron_indexes_dynamics,
+                engine_slot,
+                core::iter::repeat_n(new_cortical_index, model.neuron_count),
+            )?;
+            let engine_neuron_end = EngineNeuronIndex::quant_from_usize_unchecked(engine_neuron_start.quant_to_usize() + model.neuron_count);
 
-        let (layout_index, neuron_count) = match cortical_layout_context {
-            CorticalLayoutContextEnum::SingleSteppedDynamic(neuron_count) => {
-                // TODO better inertion
-                let layout_index: LayoutCorticalIndex<FIQ::CorticalAreaIndexCountQuant> = LayoutCorticalIndex::quant_from_usize_unchecked(data.cortical_layouts.single_step_dynamic.len());
-                // TODO run check correctly
-
-                let layout = NeuronLayoutRestrictorSingleSteppedDynamicUnbound::validate_and_create_neuron_layout(neuron_count).unwrap();
-                data.cortical_layouts.single_step_dynamic.push(layout);
-
-                (layout_index, neuron_count)
-
+            // The psp properties are stored at both the cortical and neuron level
+            let mut cortical_flags = CorticalAreaUbiquitousFlags::default();
+            cortical_flags.set_property_is_psp_uniform(model.is_psp_uniform);
+            cortical_flags.set_property_is_psp_using_neuron_potential(model.is_psp_using_neuron_potential);
+            let mut neuron_flags = PerNeuronUbiquitousFlags::default();
+            neuron_flags.set_property_is_psp_uniform(model.is_psp_uniform);
+            neuron_flags.set_property_is_psp_using_neuron_potential(model.is_psp_using_neuron_potential);
+            let flags_start = write_or_extend(
+                &mut data.phase_2_neuron_dynamics.neuron_flags,
+                engine_slot,
+                core::iter::repeat_n(neuron_flags, model.neuron_count),
+            )?;
+            if flags_start != engine_neuron_start {
+                return Err(ConnectomeReshapeError::UnknownFailure);
             }
-            CorticalLayoutContextEnum::Voxel(voxel_dims) => {
-                let neuron_count: CorticalAreaNeuronCount<FIQ::NeuronIndexCountQuant> = CorticalAreaNeuronCount::quant_from_usize_unchecked(voxel_dims.spatial_element_count());
-                let layout_index: LayoutCorticalIndex<FIQ::CorticalAreaIndexCountQuant> = LayoutCorticalIndex::quant_from_usize_unchecked(data.cortical_layouts.voxel.len());
-                let layout = NeuronLayoutRestrictorVoxelUnbound::validate_and_create_neuron_layout(voxel_dims).unwrap();
-                data.cortical_layouts.voxel.push(layout);
 
-                (layout_index, neuron_count)
+            let table = RayonTableCorticalElement {
+                neuron_layout_enum: model.neuron_layout_enum,
+                engine_neuron_start,
+                model_neuron_quant_start: model.neuron_start,
+                model_cortical_quant_start: model.cortical_index,
+                neuron_model_quant_identifier: kind,
+                cortical_flags,
+            };
+            let details = CorticalAreaDetails {
+                cortical_index: new_cortical_index,
+                neuron_model: kind,
+                neuron_model_cortical_level_data_index: Some(model.cortical_index),
+                occupied_phase_2_engine_neuron_slots: (engine_neuron_start, engine_neuron_end),
+                occupied_model_neuron_slots: (
+                    model.neuron_start,
+                    NeuronModelNeuronQuantIndex::quant_from_usize_unchecked(model.neuron_start.quant_to_usize() + model.neuron_count),
+                ),
+            };
+
+            match reused_cortical_index {
+                Some(index) => {
+                    data.table_cortical.cortical_lookups.set(index, table).ok_or(ConnectomeReshapeError::UnknownFailure)?;
+                    *self.cortical_areas.get_mut(index.quant_to_usize()).ok_or(ConnectomeReshapeError::UnknownFailure)? = Some(details);
+                }
+                None => {
+                    data.table_cortical.cortical_lookups.push(table).map_err(|_| ConnectomeReshapeError::ExceedsIndexQuantization)?;
+                    self.cortical_areas.push(Some(details));
+                }
             }
-        };
 
-
-
-        let new_table = RayonTableCorticalElement { // TODO
-            model_neuron_quant_start: Default::default(),
-            local_neuron_start: Default::default(),
-            model_cortical_quant_start: Default::default(),
-            layout_cortical_index: layout_index,
-            neuron_model_quant_identifier: FlatNeuronModelQuantEnum::ExclusivePowerQuantFloat32,
-            cortical_flags: Default::default(),
-        };
-
-        data.table_cortical.cortical_lookups.push(new_table);
-
-        data.phase_2_neuron_dynamics.neuron_indexes_dynamics.append(
-            EngineNeuronIndex::from(neuron_count.deref()),
-            new_cortical_index
-        );
-
-        // TEST: only Exclusive Power Float32 generators are supported for now
-        let generator = match step.cortical_area_neurogenesis {
-            NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(NeurogenesisStorageOrGenerator::Generator(generator))) => generator,
-            _ => todo!("Only Exclusive Power Float32 generators can be added so far"),
-        };
-        let layout = data.cortical_layouts.voxel.get(layout_index).unwrap(); // Exclusive Power uses the voxel layout
-        let cortical_variance = generator.get_model_cortical_variance().clone();
-
-        // Neuron level data. Done before the cortical data, which consumes the generator
-        let neuron_elements = (0..neuron_count.quant_to_usize()).map(|neuron| {
-            let local_index = CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron);
-            let (internal, scratch) = generator.spawn_neuron_data_at(layout, &local_index);
-            let variance = NMExclusivePowerQuantFloat32::generate_neuron_variance::<FIQ>(&local_index, layout, &cortical_variance);
-            RayonDataNeuronModelElement { internal, scratch, variance }
-        });
-        let _model_neuron_quant_range = data.neuron_model_data.exclusive_power_float_32.extend(neuron_elements)
-            .map_err(|_| ConnectomeReshapeError::ExceedsIndexQuantization)?;
-
-        // Every neuron starts at rest
-        data.neuron_potentials.exclusive_power_float_32.extend(
-            core::iter::repeat_n(CorticalAreaNeuronPotential::QUANT_ZERO, neuron_count.quant_to_usize())
-        ).map_err(|_| ConnectomeReshapeError::ExceedsIndexQuantization)?;
-
-        // Cortical level data
-        let (properties, internal) = generator.into_model_cortical_data();
-        let scratch = NMExclusivePowerQuantFloat32::generate_cortical_scratch::<FIQ>(layout, &properties, &internal);
-        let _model_cortical_quant_index = data.cortical_model_data.exclusive_power_float_32.push(RayonDataCorticalModelElement {
-            properties,
-            internal,
-            scratch,
-            variance: cortical_variance,
-        }).map_err(|_| ConnectomeReshapeError::ExceedsIndexQuantization)?;
-
-        Ok(ConnectomeReshapeResultantCorticalAreaAdd {
-            new_cortical_index,
-            visualization_start_index: Default::default(), // TODO
-        })
+            Ok(ConnectomeReshapeResultantCorticalAreaAdd {
+                new_cortical_index,
+                visualization_start_index: Default::default(), // TODO
+            })
+        }
     }
-}
 
-#[cfg(feature = "allow-reshape-edits")]
-impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCorticalMappingAdd<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
-    async fn handle_reshape(&mut self, step: ConnectomeReshapeStepCorticalMappingAdd<FIQ>, data: &mut RayonConnectome<FIQ>) -> Result<<ConnectomeReshapeStepCorticalMappingAdd<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
-        todo!()
+    /// Where the neuron model data of a newly added cortical area was placed
+    struct AddedModelData<FIQ: FeagiIndexQuantization> {
+        neuron_layout_enum: NeuronLayoutEnum<FIQ>,
+        neuron_count: usize,
+        neuron_start: NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>,
+        cortical_index: NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>,
+        is_psp_uniform: bool,
+        is_psp_using_neuron_potential: bool,
+    }
+
+    impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
+        fn add_model_data<NM: RayonNeuronModel>(
+            &mut self,
+            neurogenesis: NeurogenesisStorageOrGenerator<FIQ, NM>,
+            kind: NMKind,
+            data: &mut RayonConnectome<FIQ>,
+        ) -> Result<AddedModelData<FIQ>, ConnectomeReshapeError<FIQ>> {
+            match neurogenesis {
+                NeurogenesisStorageOrGenerator::Storage(storage) => self.add_model_data_from_method::<NM, _>(storage, kind, data),
+                NeurogenesisStorageOrGenerator::Generator(generator) => self.add_model_data_from_method::<NM, _>(generator, kind, data),
+            }
+        }
+
+        /// Writes the neuron and cortical level data of a new cortical area, reusing free slots of
+        /// its neuron model if any fit
+        fn add_model_data_from_method<NM: RayonNeuronModel, M: NeurogenesisMethod<FIQ, NM>>(
+            &mut self,
+            method: M,
+            kind: NMKind,
+            data: &mut RayonConnectome<FIQ>,
+        ) -> Result<AddedModelData<FIQ>, ConnectomeReshapeError<FIQ>> {
+            let layout = method.get_neuron_layout().clone();
+            method.check_against_layout(&layout).map_err(|_| ConnectomeReshapeError::UnknownFailure)?; // TODO validation error variant
+            let neuron_count = layout.get_number_neurons_to_allocate_for().quant_to_usize();
+            let cortical_variance = method.get_model_cortical_variance().clone();
+            let universal_properties = method.get_universal_cortical_properties().clone();
+            let collections = NM::collections_mut(data);
+
+            // Neuron level data. Neuron data and potentials share quant indexes, so both use the same slot
+            let neuron_slot = take_first_fit(free_list_for(&mut self.neuron_model_free_slots, kind), neuron_count);
+            let neuron_elements = (0..neuron_count).map(|neuron| {
+                let local_index = CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron);
+                let (internal, scratch) = method.spawn_neuron_data_at(&layout, &local_index);
+                let variance = NM::generate_neuron_variance::<FIQ>(&local_index, &layout, &cortical_variance);
+                RayonDataNeuronModelElement { internal, scratch, variance }
+            });
+            let neuron_start = write_or_extend(collections.neurons, neuron_slot, neuron_elements)?;
+            let potential_start = write_or_extend(
+                collections.potentials,
+                neuron_slot,
+                core::iter::repeat_n(CorticalAreaNeuronPotential::QUANT_ZERO, neuron_count),
+            )?;
+            if potential_start != neuron_start {
+                return Err(ConnectomeReshapeError::UnknownFailure);
+            }
+
+            // Cortical level data
+            let (properties, internal) = method.into_model_cortical_data();
+            let scratch = NM::generate_cortical_scratch::<FIQ>(&layout, &properties, &internal);
+            let element = RayonDataCorticalModelElement {
+                properties,
+                internal,
+                scratch,
+                variance: cortical_variance,
+                cortical_level_psp: universal_properties.cortical_level_psp,
+            };
+            let cortical_index = match free_list_for(&mut self.cortical_model_free_slots, kind).pop() {
+                Some(index) => {
+                    collections.cortical.set(index, element).ok_or(ConnectomeReshapeError::UnknownFailure)?;
+                    index
+                }
+                None => collections.cortical.push(element).map_err(|_| ConnectomeReshapeError::ExceedsIndexQuantization)?,
+            };
+
+            Ok(AddedModelData {
+                neuron_layout_enum: layout.into_enum(),
+                neuron_count,
+                neuron_start,
+                cortical_index,
+                is_psp_uniform: universal_properties.is_psp_uniform,
+                is_psp_using_neuron_potential: universal_properties.is_psp_using_neuron_potential,
+            })
+        }
+    }
+
+    /// The free list of the given neuron model / quant, created empty if missing
+    fn free_list_for<T>(lists: &mut Vec<(NMKind, Vec<T>)>, kind: NMKind) -> &mut Vec<T> {
+        let position = match lists.iter().position(|(k, _)| *k == kind) {
+            Some(position) => position,
+            None => {
+                lists.push((kind, Vec::new()));
+                lists.len() - 1
+            }
+        };
+        &mut lists[position].1
+    }
+
+    /// Takes `count` slots from the first free range (start, end) large enough, returning its start
+    fn take_first_fit<Q: QuantizedUnsignedIntegerTrait>(free: &mut Vec<(Q, Q)>, count: usize) -> Option<Q> {
+        if count == 0 {
+            return None;
+        }
+        let position = free.iter().position(|(start, end)| end.quant_to_usize() - start.quant_to_usize() >= count)?;
+        let (start, end) = free[position];
+        let new_start = start.quant_to_usize() + count;
+        if new_start == end.quant_to_usize() {
+            free.swap_remove(position);
+        } else {
+            free[position].0 = Q::quant_from_usize_unchecked(new_start);
+        }
+        Some(start)
+    }
+
+    /// Writes `values` from `slot` onward if given, otherwise appends them. Returns where they start
+    fn write_or_extend<FIQ: FeagiIndexQuantization, QI: QuantizedUnsignedIntegerTrait, D>(
+        vector: &mut QuantIndexedVector<QI, D>,
+        slot: Option<QI>,
+        values: impl Iterator<Item = D>,
+    ) -> Result<QI, ConnectomeReshapeError<FIQ>> {
+        match slot {
+            Some(start) => {
+                for (offset, value) in values.enumerate() {
+                    vector.set(QI::quant_from_usize_unchecked(start.quant_to_usize() + offset), value)
+                        .ok_or(ConnectomeReshapeError::UnknownFailure)?;
+                }
+                Ok(start)
+            }
+            None => vector.extend(values)
+                .map(|range| range.start)
+                .map_err(|_| ConnectomeReshapeError::ExceedsIndexQuantization),
+        }
+    }
+
+    impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCorticalMappingAdd<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
+        async fn handle_reshape(&mut self, step: ConnectomeReshapeStepCorticalMappingAdd<FIQ>, data: &mut RayonConnectome<FIQ>) -> Result<<ConnectomeReshapeStepCorticalMappingAdd<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
+            todo!()
+        }
     }
 }
 

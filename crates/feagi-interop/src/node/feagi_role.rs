@@ -34,7 +34,8 @@ pub enum FeagiRole {
     FeagiEmbodimentDynamicPipeline = 8,
     /// Embodiment will only register for a specific Embodiment ID and a specific role within it.
     FeagiEmbodimentFixedEmbodimentOnly = 9,
-    // Bit 10 reserved
+    /// Acts as an agent, registering with a Feagi Brain to stream sensory and motor data
+    FeagiEmbodimentAgent = 10,
     // Bit 11 reserved
 
     // TBA (bits 12-15)

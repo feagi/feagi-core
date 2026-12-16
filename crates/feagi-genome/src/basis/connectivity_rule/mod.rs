@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use feagi_basis::feagi_basis_proc_common::{bit_struct_builder, feagi_id};
 use feagi_connectome::connectome_basis::connectivity_generator::{ConnectivityGenerator, ConnectivityGeneratorEnum, ConnectivityGeneratorInitError};
-use connectome_basis::::NeuronLayout;
+use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleContainerVoxelToVoxelEnum, ConnectivityRuleIdentifierVoxelToVoxelEnum};
 use crate::basis::connectivity_rule::voxel_to_voxel::all_to_all::ConnectivityRuleAllToAll;
@@ -47,8 +47,8 @@ Clone + Debug + Serialize + DeserializeOwned + Sized {
 
     const INITIAL_FLAGS: ConnectivityRuleFlags;
 
-    type MappingInputLayout: NeuronLayout<FIQ>;
-    type MappingOutputLayout: NeuronLayout<FIQ>;
+    type MappingInputLayout: NeuronLayoutParameters<FIQ>;
+    type MappingOutputLayout: NeuronLayoutParameters<FIQ>;
     type Generator: ConnectivityGenerator<FIQ,MappingInputLayout=Self::MappingInputLayout, MappingOutputLayout=Self::MappingOutputLayout>;
 
     /// The (if) metadata that is saved. Is GenomeMetadata for UserDefined, and () for Innate

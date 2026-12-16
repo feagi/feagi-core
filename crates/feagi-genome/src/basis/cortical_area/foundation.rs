@@ -5,8 +5,8 @@ use crate::basis::cortical_area::foundation::power::CSTFoundationPower;
 #[cfg(feature = "alloc")]
 use crate::basis::cortical_area::CSTSpawningRequestTag;
 use crate::basis::cortical_area::{CSTConsume, CSTMap, CSTMapRef, CSTNeurogenesisTag, CSTPayloadTag, CSTRead, CorticalSubType, CorticalTypedEnum};
-use connectome_basis::::voxel::NeuronLayoutTagVoxel;
 use serde::{Deserialize, Serialize};
+use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
 //region Cortical Type
 
@@ -129,9 +129,8 @@ pub mod power {
     use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
     use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, FauxCorticalIdentifier};
     use crate::basis::cortical_area::foundation::{CTFoundationEnum, CorticalIdentifierFoundation, CorticalTypeFoundation};
-    use crate::basis::cortical_area::{CSTNMMap, CSTNMMapRef, CSTPayloadTag, CorticalAllowedRegions, CorticalSubType};
-    use connectome_basis::::voxel::{NeuronLayoutRestrictorVoxelBound, NeuronLayoutTagVoxel};
-    use connectome_basis::::CorticalLayoutContextEnum;
+    use crate::basis::cortical_area::{CSTNMMap, CSTNMMapRef, CSTPayloadTag, CorticalAllowedRegions, CorticalSubType, NeuronLayoutGateKeeperVoxelBounded, SizedVoxelLayoutDefault};
+    use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
@@ -142,6 +141,8 @@ pub mod power {
     };
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind, NMNeurogenesisTagType};
     use serde::{Deserialize, Serialize};
+    use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
+    use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
     use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMPayloadTag};
     //region CorticalSubType
 
@@ -157,11 +158,14 @@ pub mod power {
     impl CorticalSubType for CSTFoundationPower {
         type NeuronLayoutTag = NeuronLayoutTagVoxel;
 
+        /// Power is always exactly a single neuron
+        type NeuronLayoutDefault<FIQ: FeagiIndexQuantization> = SizedVoxelLayoutDefault<FIQ, SpatialIndexerWriterIncrementing, 1, 1, 1, 1>;
+
         #[rustfmt::skip]
-        type NeuronLayoutRestrictor<FIQ: FeagiIndexQuantization> = NeuronLayoutRestrictorVoxelBound<
-            FIQ, // Only allow 1x1x1x1
-            1, 1, 1, 1, // min x y z d
-            2, 2, 2, 2, // max x y z d
+        type NeuronLayoutGateKeeper<FIQ: FeagiIndexQuantization> = NeuronLayoutGateKeeperVoxelBounded<
+            FIQ, Self::NeuronLayoutDefault<FIQ>, SpatialIndexerWriterIncrementing, // Only allow 1x1x1x1
+            1, 1, 1, 1, // min x y z p
+            2, 2, 2, 2, // max x y z p
         >;
 
         type InnerCorticalIDEncoder = CorticalIdentifierInnerEncoderDefinitive<POWER_INNER_ID>;
@@ -222,10 +226,10 @@ pub mod power {
         fn spawn_default_generator<FIQ: FeagiIndexQuantization>(self) -> CSTFoundationPowerNMEnum<NMNeurogenesisGeneratorTag<FIQ>> {
             match self {
                 CSTFoundationPower::ExclusivePower(kind) => match kind {
-                    NMExclusivePowerQuantKind::Float16(_) => <NMExclusivePowerQuantFloat16 as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutRestrictor<FIQ>>(),
-                    NMExclusivePowerQuantKind::BFloat16(_) => <NMExclusivePowerQuantBFloat16 as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutRestrictor<FIQ>>(),
-                    NMExclusivePowerQuantKind::Float32(_) => <NMExclusivePowerQuantFloat32 as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutRestrictor<FIQ>>(),
-                    NMExclusivePowerQuantKind::Float64(_) => <NMExclusivePowerQuantFloat64 as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutRestrictor<FIQ>>(),
+                    NMExclusivePowerQuantKind::Float16(_) => <NMExclusivePowerQuantFloat16 as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutDefault<FIQ>>(),
+                    NMExclusivePowerQuantKind::BFloat16(_) => <NMExclusivePowerQuantBFloat16 as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutDefault<FIQ>>(),
+                    NMExclusivePowerQuantKind::Float32(_) => <NMExclusivePowerQuantFloat32 as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutDefault<FIQ>>(),
+                    NMExclusivePowerQuantKind::Float64(_) => <NMExclusivePowerQuantFloat64 as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutDefault<FIQ>>(),
                 },
             }
         }
@@ -312,12 +316,12 @@ pub mod power {
     // Neuron Model: Exclusive Power
     pub mod exclusive_power {
         use crate::basis::cortical_area::foundation::power::{CSTFoundationPower, CSTFoundationPowerNMEnum};
-        use crate::basis::cortical_area::CorticalSubTypeNM;
-        use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
+        use crate::basis::cortical_area::{CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
+        use feagi_basis::neurons::CorticalAreaNeuronPotential;
+        use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
         use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
         #[cfg(feature = "alloc")]
         use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
-        use connectome_basis::::{NeuronLayoutOf, NeuronLayoutRestrictor};
         use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
         use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
         use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
@@ -330,9 +334,6 @@ pub mod power {
         use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMPayloadTag;
         use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
 
-        /// Default dimensions to use for this cortical subtype. Power is always exactly a single neuron
-        const DEFAULT_DIMENSIONS: [usize; 4] = [1, 1, 1, 1]; // TODO direct const of DimensionalCorticalAreaDimensions
-
         // TODO quick here for now, but we should make a better version later that is generic
         /// Supports a quantization of Exclusive Power under the Power subtype. Every quantization
         /// has the same defaults
@@ -341,7 +342,7 @@ pub mod power {
                 impl CorticalSubTypeNM<CSTFoundationPower> for $quant {
                     fn spawn_neurogenesis_generator<
                         FIQ: FeagiIndexQuantization,
-                        Res: NeuronLayoutRestrictor<FIQ, NeuronLayout = NeuronLayoutOf<FIQ, Self>>,
+                        Def: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout = NeuronLayoutOf<FIQ, Self>>,
                     >() -> Self::NeurogenesisByGenerator<FIQ> {
                         Self::NeurogenesisByGenerator {
                             universal_properties: NeuronModelUniversalCorticalProperties {
@@ -349,7 +350,7 @@ pub mod power {
                                 is_psp_uniform: false,
                                 is_psp_using_neuron_potential: false,
                             },
-                            cortical_context: DimensionalCorticalAreaDimensions::new_dimensions_from_usize(DEFAULT_DIMENSIONS).unwrap(),
+                            neuron_layout: Def::default_neuron_layout(),
                             cortical_properties: NMExclusivePowerDataCorticalProperties::new(),
                             cortical_internal: NMExclusivePowerDataCorticalInternal::new(),
                             cortical_variance: NMExclusivePowerDataCorticalVariance::new(),

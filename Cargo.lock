@@ -929,8 +929,7 @@ dependencies = [
  "feagi-genome",
  "feagi-interop",
  "feagi-migrator",
- "feagi-pns-processing",
- "feagi-pns-structures",
+ "feagi-pns",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -991,12 +990,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "feagi-pns-processing"
+name = "feagi-pns"
 version = "0.1.1"
-
-[[package]]
-name = "feagi-pns-structures"
-version = "0.1.1"
+dependencies = [
+ "feagi-basis",
+ "feagi-genome",
+ "feagi-interop",
+ "heapless 0.9.3",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "zenoh",
+]
 
 [[package]]
 name = "find-msvc-tools"

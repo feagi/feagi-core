@@ -3,7 +3,7 @@ use std::task::Context;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
-use feagi_connectome::connectome_basis::neuron_layout::{NeuronLayoutParameters, NeuronLayoutChangePolicy};
+use feagi_connectome::connectome_basis::neuron_layout::{NeuronLayoutParameters};
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
@@ -14,14 +14,7 @@ Sized + Debug + Clone + Serialize + DeserializeOwned + PartialEq + Send
     /// What type of neuron layout for the neuron model gets generated as a result
     type ToNeuronLayout: NeuronLayoutParameters<FIQ>;
 
-
-
     fn generate_neuron_layout(&self) -> Self::ToNeuronLayout;
-
-    /// Get how the neurons layout / arrangement may prompt its own change
-    fn get_neuron_layout_change_policy() -> NeuronLayoutChangePolicy {
-        Self::ToNeuronLayout::CHANGE_POLICY
-    }
 }
 
 

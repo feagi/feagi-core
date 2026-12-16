@@ -1,11 +1,11 @@
 use serde::{Deserialize, Serialize};
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use feagi_connectome::connectome_basis::connectivity_generator::voxel_to_voxel::all_to_voxel::ConnectivityGeneratorAllToVoxel;
-use connectome_basis::::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::connectivity_rule::{ConnectivityRuleParameters, ConnectivityRuleContainer, ConnectivityRuleContainerEnum, ConnectivityRuleFlags, ConnectivityRuleLegacyType, UserDefinedConnectivityRuleParameters};
 use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleContainerVoxelToVoxelEnum};
 use feagi_connectome::connectome_basis::connectivity_generator::ConnectivityGeneratorInitError;
+use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::data::containers::GenomeObjectMetadata;
 
 /// Connectivity Rule (Voxel to Voxel) that connects every neuron of the source area to every
@@ -37,7 +37,7 @@ for ConnectivityRuleAllToVoxel<FIQ> {
         input_layout: &Self::MappingInputLayout,
         output_layout: &Self::MappingOutputLayout,
     ) -> Result<Self::Generator, ConnectivityGeneratorInitError> {
-        ConnectivityGeneratorAllToVoxel::new(*input_layout, *output_layout, self.destination)
+        ConnectivityGeneratorAllToVoxel::new(input_layout.clone(), output_layout.clone(), self.destination)
     }
 
     fn wrap_into_container_enum(container: ConnectivityRuleContainer<FIQ, Self>) -> ConnectivityRuleContainerEnum<FIQ> {

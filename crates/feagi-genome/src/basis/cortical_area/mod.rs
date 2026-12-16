@@ -1,11 +1,15 @@
 pub mod cortical_identifiers;
 pub mod foundation;
 pub mod processing;
+pub mod sensor;
+pub mod motor;
 
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError, FauxCorticalIdentifier};
 use crate::basis::cortical_area::foundation::{CTFoundationEnum, CTFoundationKind};
 use crate::basis::cortical_area::processing::{CTProcessingEnum, CTProcessingKind};
+use crate::basis::cortical_area::sensor::{CTSensorEnum, CTSensorKind};
+use crate::basis::cortical_area::motor::{CTMotorEnum, CTMotorKind};
 use core::marker::PhantomData;
 use cortical_identifiers::inner::CorticalIdentifierInner;
 use cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
@@ -13,14 +17,17 @@ use cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
 #[cfg(feature = "alloc")]
 use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-use connectome_basis::::{
-    CorticalLayoutContextEnum, NeuronLayoutOf, NeuronLayoutRestrictor, NeuronLayoutTag,
-};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind, NMNeurogenesisTagType};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
 use serde::{Deserialize, Serialize};
+use feagi_basis::collections::spatial::writer::SpatialIndexerWriter;
+use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutOf, NeuronLayoutParameters, NeuronLayoutTag};
+use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag, NMPayloadTag};
+use crate::basis::cortical_unit::CorticalUnitChannelCount;
 // TODO for IDs, we should probably use a seperate enum of const for setting byte indexing
 
 /// A cortical subtype is a higher level description of a cortical area, such as Power or
@@ -54,9 +61,16 @@ pub trait CorticalSubType: Sized + Copy + Into<NMKind> {
     /// What neuron layout is this cortical subtype restricted to?
     type NeuronLayoutTag: NeuronLayoutTag;
 
-    /// What restrictions, if any, should be on the neuron layout? Layout types must match
-    type NeuronLayoutRestrictor<FIQ: FeagiIndexQuantization>: NeuronLayoutRestrictor<
+    /// The default neuron layout of this cortical subtype. Layout types must match
+    type NeuronLayoutDefault<FIQ: FeagiIndexQuantization>: CorticalSubTypeLayoutDefault<
         FIQ,
+        NeuronLayout = <Self::NeuronLayoutTag as NeuronLayoutTag>::Layout<FIQ>,
+    >;
+
+    /// What restrictions, if any, should be on the neuron layout? Layout types must match
+    type NeuronLayoutGateKeeper<FIQ: FeagiIndexQuantization>: NeuronLayoutGateKeeper<
+        FIQ,
+        Self::NeuronLayoutDefault<FIQ>,
         NeuronLayout = <Self::NeuronLayoutTag as NeuronLayoutTag>::Layout<FIQ>,
     >;
 
@@ -130,9 +144,9 @@ pub trait CorticalSubType: Sized + Copy + Into<NMKind> {
         cortical_id_inner_parameters: <Self::InnerCorticalIDEncoder as CorticalIdentifierInnerEncoder>::ContainedData,
     ) -> CorticalTypedSpawningRequest<FIQ>
     where
-        Self::NeuronLayoutRestrictor<FIQ>: NeuronLayoutRestrictor<FIQ, NeuronLayout = NeuronLayoutOf<FIQ, NM>>,
+        Self::NeuronLayoutDefault<FIQ>: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout = NeuronLayoutOf<FIQ, NM>>,
     {
-        let generator = NM::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutRestrictor<FIQ>>();
+        let generator = NM::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutDefault<FIQ>>();
         Self::new_spawning_request::<FIQ, NMNeurogenesisGeneratorTag<FIQ>>(generator, cortical_id_inner_parameters)
     }
 
@@ -160,8 +174,10 @@ pub trait CorticalSubType: Sized + Copy + Into<NMKind> {
 /// allows the neuron model under the subtype, and it holds the defaults the subtype sets for it
 pub trait CorticalSubTypeNM<CST: CorticalSubType>: NeuronModel {
     /// Spawns the generator, effectively the default parameters for creating a cortical area
-    fn spawn_neurogenesis_generator<FIQ: FeagiIndexQuantization, Res: NeuronLayoutRestrictor<FIQ, NeuronLayout = NeuronLayoutOf<FIQ, Self>>>(
-    ) -> Self::NeurogenesisByGenerator<FIQ>;
+    fn spawn_neurogenesis_generator<
+        FIQ: FeagiIndexQuantization,
+        Def: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout = NeuronLayoutOf<FIQ, Self>>,
+    >() -> Self::NeurogenesisByGenerator<FIQ>;
 
     /// Wraps data of this neuron model in the subtype's enum
     fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CST::SubTypeNMEnum<P>;
@@ -179,13 +195,178 @@ pub trait CorticalSubTypeNM<CST: CorticalSubType>: NeuronModel {
     /// [`Self::spawn_neurogenesis_generator`], wrapped in the subtype's enum
     fn spawn_neurogenesis_generator_wrapped<
         FIQ: FeagiIndexQuantization,
-        Res: NeuronLayoutRestrictor<FIQ, NeuronLayout = NeuronLayoutOf<FIQ, Self>>,
+        Def: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout = NeuronLayoutOf<FIQ, Self>>,
     >() -> CST::SubTypeNMEnum<NMNeurogenesisGeneratorTag<FIQ>> {
-        Self::wrap_for_subtype::<NMNeurogenesisGeneratorTag<FIQ>>(Self::spawn_neurogenesis_generator::<FIQ, Res>())
+        Self::wrap_for_subtype::<NMNeurogenesisGeneratorTag<FIQ>>(Self::spawn_neurogenesis_generator::<FIQ, Def>())
     }
 
     //endregion
 }
+
+//region LayoutGateKeeper
+
+/// Defines the default neuron layout of an cortical subtype. Defining the whole layout is
+/// important since some layouts (such as voxel) may have different internal orderings not seen
+/// from the outside
+pub trait CorticalSubTypeLayoutDefault<FIQ: FeagiIndexQuantization> {
+    type NeuronLayout: NeuronLayoutParameters<FIQ>;
+
+    fn default_neuron_layout() -> Self::NeuronLayout;
+}
+
+#[derive(Debug, Clone)]
+pub struct SizedVoxelLayoutDefault<
+    FIQ: FeagiIndexQuantization,
+    Order: SpatialIndexerWriter<FIQ::NeuronIndexCountQuant, 4>,
+    const X: usize, const Y: usize, const Z: usize, const P: usize>
+(core::marker::PhantomData<(FIQ, Order)>);
+
+impl<
+    FIQ: FeagiIndexQuantization,
+    Order: SpatialIndexerWriter<FIQ::NeuronIndexCountQuant, 4>,
+    const X: usize, const Y: usize, const Z: usize, const P: usize
+> CorticalSubTypeLayoutDefault<FIQ> for SizedVoxelLayoutDefault<FIQ, Order, X,Y, Z, P> {
+    type NeuronLayout = NeuronLayoutVoxel<FIQ>;
+
+    fn default_neuron_layout() -> Self::NeuronLayout {
+        let dimensions = DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([X, Y, Z, P]);
+        NeuronLayoutVoxel::new_with_writer::<Order>(dimensions)
+    }
+}
+
+pub trait NeuronLayoutGateKeeper<FIQ, DefLayout>
+where
+    FIQ: FeagiIndexQuantization,
+    DefLayout: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout=Self::NeuronLayout>,
+{
+    type NeuronLayout: NeuronLayoutParameters<FIQ>;
+
+    fn validate_and_export_neuron_layout(self) -> Result<Self::NeuronLayout, ()>; // TODO Err
+
+    fn default_neuron_layout() -> Self::NeuronLayout {
+        DefLayout::default_neuron_layout()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct NeuronLayoutGateKeeperVoxelUnbounded<FIQ, DefLayout, Order>
+where
+    FIQ: FeagiIndexQuantization,
+    DefLayout: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout=NeuronLayoutVoxel<FIQ>>,
+    Order: SpatialIndexerWriter<FIQ::NeuronIndexCountQuant, 4>,
+{
+    pub dimensions: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant>,
+    _p: core::marker::PhantomData<(DefLayout, Order)>,
+}
+
+
+impl<FIQ, DefLayout, Order> NeuronLayoutGateKeeper<FIQ, DefLayout> for NeuronLayoutGateKeeperVoxelUnbounded<FIQ, DefLayout, Order>
+where
+    FIQ: FeagiIndexQuantization,
+    DefLayout: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout=NeuronLayoutVoxel<FIQ>>,
+    Order: SpatialIndexerWriter<FIQ::NeuronIndexCountQuant, 4>,
+{
+    type NeuronLayout = NeuronLayoutVoxel<FIQ>;
+
+    fn validate_and_export_neuron_layout(self) -> Result<Self::NeuronLayout, ()> {
+        // TODO at least quant checks
+        Ok(NeuronLayoutVoxel::new_with_writer::<Order>(self.dimensions))
+    }
+}
+
+/// Restricts XYZP dimensions to a specific range, lower inclusive higher exclusive
+#[derive(Debug, Clone)]
+pub struct NeuronLayoutGateKeeperVoxelBounded<FIQ, DefLayout, Order,
+    const X_MIN: usize, const Y_MIN: usize, const Z_MIN: usize, const P_MIN: usize,
+    const X_MAX: usize, const Y_MAX: usize, const Z_MAX: usize, const P_MAX: usize>
+where
+    FIQ: FeagiIndexQuantization,
+    DefLayout: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout=NeuronLayoutVoxel<FIQ>>,
+    Order: SpatialIndexerWriter<FIQ::NeuronIndexCountQuant, 4>,
+{
+    pub dimensions: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant>,
+    _p: core::marker::PhantomData<(DefLayout, Order)>,
+}
+
+impl<FIQ, DefLayout, Order,
+    const X_MIN: usize, const Y_MIN: usize, const Z_MIN: usize, const P_MIN: usize,
+    const X_MAX: usize, const Y_MAX: usize, const Z_MAX: usize, const P_MAX: usize>
+NeuronLayoutGateKeeperVoxelBounded<FIQ, DefLayout, Order, X_MIN, Y_MIN, Z_MIN, P_MIN, X_MAX, Y_MAX, Z_MAX, P_MAX>
+where
+    FIQ: FeagiIndexQuantization,
+    DefLayout: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout=NeuronLayoutVoxel<FIQ>>,
+    Order: SpatialIndexerWriter<FIQ::NeuronIndexCountQuant, 4>,
+{
+    pub fn new(dimensions: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant>) -> Self {
+        Self { dimensions, _p: core::marker::PhantomData }
+    }
+}
+
+impl<FIQ, DefLayout, Order,
+    const X_MIN: usize, const Y_MIN: usize, const Z_MIN: usize, const P_MIN: usize,
+    const X_MAX: usize, const Y_MAX: usize, const Z_MAX: usize, const P_MAX: usize>
+NeuronLayoutGateKeeper<FIQ, DefLayout>
+for NeuronLayoutGateKeeperVoxelBounded<FIQ, DefLayout, Order, X_MIN, Y_MIN, Z_MIN, P_MIN, X_MAX, Y_MAX, Z_MAX, P_MAX>
+where
+    FIQ: FeagiIndexQuantization,
+    DefLayout: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout=NeuronLayoutVoxel<FIQ>>,
+    Order: SpatialIndexerWriter<FIQ::NeuronIndexCountQuant, 4>,
+{
+    type NeuronLayout = NeuronLayoutVoxel<FIQ>;
+
+    fn validate_and_export_neuron_layout(self) -> Result<Self::NeuronLayout, ()> {
+        // TODO at least quant checks
+        let mins = [X_MIN, Y_MIN, Z_MIN, P_MIN];
+        let maxes = [X_MAX, Y_MAX, Z_MAX, P_MAX];
+        let in_bounds = self.dimensions.as_slice().iter().zip(mins.iter().zip(maxes.iter()))
+            .all(|(axis, (min, max))| (*min..*max).contains(&axis.quant_to_usize()));
+        if !in_bounds {
+            return Err(());
+        }
+        Ok(NeuronLayoutVoxel::new_with_writer::<Order>(self.dimensions))
+    }
+}
+
+
+// TODO fix the public access causing risks
+#[derive(Debug, Clone)]
+pub struct NeuronLayoutGateKeeperVoxelChannels<FIQ, DefLayout, Order,
+    const X_MIN: usize, const Y_MIN: usize, const Z_MIN: usize, const P_MIN: usize,
+    const X_MAX: usize, const Y_MAX: usize, const Z_MAX: usize, const P_MAX: usize>
+where
+    FIQ: FeagiIndexQuantization,
+    DefLayout: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout=NeuronLayoutVoxel<FIQ>>,
+    Order: SpatialIndexerWriter<FIQ::NeuronIndexCountQuant, 4>,
+{
+    pub dimensions: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant>,
+    pub number_of_channels: CorticalUnitChannelCount,
+    _p: core::marker::PhantomData<(DefLayout, Order)>,
+}
+
+impl<FIQ, DefLayout, Order,
+    const X_MIN: usize, const Y_MIN: usize, const Z_MIN: usize, const P_MIN: usize,
+    const X_MAX: usize, const Y_MAX: usize, const Z_MAX: usize, const P_MAX: usize>
+NeuronLayoutGateKeeperVoxelChannels<FIQ, DefLayout, Order, X_MIN, Y_MIN, Z_MIN, P_MIN, X_MAX, Y_MAX, Z_MAX, P_MAX>
+where
+    FIQ: FeagiIndexQuantization,
+    DefLayout: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout=NeuronLayoutVoxel<FIQ>>,
+    Order: SpatialIndexerWriter<FIQ::NeuronIndexCountQuant, 4>,
+{
+    pub fn new(channel_dimensions: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant>, number_of_channels: CorticalUnitChannelCount) -> Self {
+        let a = FIQ::NeuronIndexCountQuant::quant_from_usize_unchecked(number_of_channels as usize);
+        let a = a.into();
+        let mut dims = channel_dimensions.unwrap_to_array();
+        dims[0] *= a;
+        let dimensions = DimensionalCorticalAreaDimensions::new(dims).unwrap(); // TODO
+        
+        
+        Self { dimensions, number_of_channels, _p: core::marker::PhantomData }
+    }
+}
+
+
+
+//endregion
 
 //region Tagging Traits
 
@@ -240,17 +421,21 @@ pub trait CSTNMMapRef<CST: CorticalSubType, P: NMPayloadTag, Q: NMPayloadTag> {
 pub enum CorticalTypedKind {
     Foundation(CTFoundationKind) = 0,
     Processing(CTProcessingKind) = 1,
+    Sensor(CTSensorKind) = 2,
+    Motor(CTMotorKind) = 3,
 }
 
 /// Data of subtype payload tag `S`, for any cortical type, with a nested enum specifying the subtype
 #[derive(Serialize, Deserialize)]
 #[serde(bound(
-    serialize = "CTFoundationEnum<S>: Serialize, CTProcessingEnum<S>: Serialize",
-    deserialize = "CTFoundationEnum<S>: Deserialize<'de>, CTProcessingEnum<S>: Deserialize<'de>"
+    serialize = "CTFoundationEnum<S>: Serialize, CTProcessingEnum<S>: Serialize, CTSensorEnum<S>: Serialize, CTMotorEnum<S>: Serialize",
+    deserialize = "CTFoundationEnum<S>: Deserialize<'de>, CTProcessingEnum<S>: Deserialize<'de>, CTSensorEnum<S>: Deserialize<'de>, CTMotorEnum<S>: Deserialize<'de>"
 ))]
 pub enum CorticalTypedEnum<S: CSTPayloadTag> {
     Foundation(CTFoundationEnum<S>),
     Processing(CTProcessingEnum<S>),
+    Sensor(CTSensorEnum<S>),
+    Motor(CTMotorEnum<S>),
 }
 
 //region Cortical Type Enum Internal impls
@@ -261,6 +446,8 @@ impl<S: CSTPayloadTag> CorticalTypedEnum<S> {
         match self {
             Self::Foundation(inner) => inner.read(readee),
             Self::Processing(inner) => inner.read(readee),
+            Self::Sensor(inner) => inner.read(readee),
+            Self::Motor(inner) => inner.read(readee),
         }
     }
 
@@ -269,6 +456,8 @@ impl<S: CSTPayloadTag> CorticalTypedEnum<S> {
         match self {
             Self::Foundation(inner) => inner.consume(consumer),
             Self::Processing(inner) => inner.consume(consumer),
+            Self::Sensor(inner) => inner.consume(consumer),
+            Self::Motor(inner) => inner.consume(consumer),
         }
     }
 
@@ -277,6 +466,8 @@ impl<S: CSTPayloadTag> CorticalTypedEnum<S> {
         match self {
             Self::Foundation(inner) => CorticalTypedEnum::Foundation(inner.map::<T, M>(mapper)),
             Self::Processing(inner) => CorticalTypedEnum::Processing(inner.map::<T, M>(mapper)),
+            Self::Sensor(inner) => CorticalTypedEnum::Sensor(inner.map::<T, M>(mapper)),
+            Self::Motor(inner) => CorticalTypedEnum::Motor(inner.map::<T, M>(mapper)),
         }
     }
 
@@ -285,6 +476,8 @@ impl<S: CSTPayloadTag> CorticalTypedEnum<S> {
         match self {
             Self::Foundation(inner) => CorticalTypedEnum::Foundation(inner.map_ref::<T, M>(mapper)),
             Self::Processing(inner) => CorticalTypedEnum::Processing(inner.map_ref::<T, M>(mapper)),
+            Self::Sensor(inner) => CorticalTypedEnum::Sensor(inner.map_ref::<T, M>(mapper)),
+            Self::Motor(inner) => CorticalTypedEnum::Motor(inner.map_ref::<T, M>(mapper)),
         }
     }
 }
@@ -293,11 +486,15 @@ impl<S: CSTPayloadTag> Clone for CorticalTypedEnum<S>
 where
     CTFoundationEnum<S>: Clone,
     CTProcessingEnum<S>: Clone,
+    CTSensorEnum<S>: Clone,
+    CTMotorEnum<S>: Clone,
 {
     fn clone(&self) -> Self {
         match self {
             Self::Foundation(inner) => Self::Foundation(inner.clone()),
             Self::Processing(inner) => Self::Processing(inner.clone()),
+            Self::Sensor(inner) => Self::Sensor(inner.clone()),
+            Self::Motor(inner) => Self::Motor(inner.clone()),
         }
     }
 }
@@ -306,11 +503,15 @@ impl<S: CSTPayloadTag> core::fmt::Debug for CorticalTypedEnum<S>
 where
     CTFoundationEnum<S>: core::fmt::Debug,
     CTProcessingEnum<S>: core::fmt::Debug,
+    CTSensorEnum<S>: core::fmt::Debug,
+    CTMotorEnum<S>: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Foundation(inner) => f.debug_tuple("Foundation").field(inner).finish(),
             Self::Processing(inner) => f.debug_tuple("Processing").field(inner).finish(),
+            Self::Sensor(inner) => f.debug_tuple("Sensor").field(inner).finish(),
+            Self::Motor(inner) => f.debug_tuple("Motor").field(inner).finish(),
         }
     }
 }

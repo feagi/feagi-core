@@ -13,12 +13,18 @@ use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_comma
 use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
 use zenoh::Wait;
 use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
+use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
+use crate::transport::zenoh::zenoh_liveliness_path::ALL_NODES_WILDCARD_KEY;
+use crate::transport::zenoh::zenoh_worker_requests::{
+    ZenohDiscoveredNode, ZenohIncomingQuery, ZenohItem, ZenohQueryReply, ZenohReceiver, ZenohSample, ZenohTransmitter,
+    ZenohWorkerRequest, ZenohWorkerRequestError, ZenohWorkerResponse,
+};
 // TODO reconsider how we are doing this. A force connection block? vs scouting?
 // TODO common trait to unite seperation?
 // TODO std / no-std seperation, other feature seperation
 
-/// Requests queued for the zenoh worker. Only `Stop` is ever sent so it doesn't need to be long here
-const REQUEST_QUEUE_CAPACITY: usize = 1;
+/// Requests queued for the zenoh worker
+const REQUEST_QUEUE_CAPACITY: usize = 8;
 
 /// How long to wait for the network to answer whether the node ID is already taken
 const NODE_ID_CHECK_TIMEOUT: core::time::Duration = core::time::Duration::from_secs(2);
@@ -50,7 +56,7 @@ impl ZenohWorkerBuilder {
 
 /// The zenoh worker (std). Holds the zenoh session and the node's liveliness token for as long as
 /// it runs
-pub type ZenohStdWorker = FeagiWorker<FeagiStdThreadSpawner, FeagiRequestResponseChannelsAllocBackend, (), ()>;
+pub type ZenohStdWorker = FeagiWorker<FeagiStdThreadSpawner, FeagiRequestResponseChannelsAllocBackend, ZenohWorkerRequest, ZenohWorkerResponse>;
 
 impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for ZenohWorkerBuilder {
     type ChannelBackend = FeagiRequestResponseChannelsAllocBackend;
@@ -100,38 +106,158 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for ZenohWorkerBuilder {
     }
 }
 
-/// Holds the session and token. Stopping withdraws the token and closes the session, so other
-/// nodes see this node leave before the stop is acknowledged
+/// Holds the session, token, and everything declared through it. Stopping withdraws the token and
+/// closes the session, so other nodes see this node leave before the stop is acknowledged
 pub struct ZenohCommandHandler {
     session: zenoh::Session,
     token: Option<zenoh::liveliness::LivelinessToken>,
+    subscribers: Vec<zenoh::pubsub::Subscriber<()>>,
+    queryables: Vec<zenoh::query::Queryable<()>>,
+}
+
+impl ZenohCommandHandler {
+    fn handle(&mut self, request: ZenohWorkerRequest) -> Result<ZenohWorkerResponse, zenoh::Error> {
+        match request {
+            ZenohWorkerRequest::FindNodes { timeout, capacity } => {
+                let (transmitter, receiver) = FeagiChannelAllocBuilder::create_channels(capacity);
+                self.session
+                    .liveliness()
+                    .get(ALL_NODES_WILDCARD_KEY)
+                    .timeout(timeout)
+                    .callback(move |reply| {
+                        let Ok(sample) = reply.result() else { return };
+                        if let Some((node_id, flags)) = FeagiNodeLivelinessPath::parse_any_key(sample.key_expr().as_str()) {
+                            forward(&transmitter, ZenohDiscoveredNode { node_id, flags });
+                        }
+                    })
+                    .wait()?;
+                Ok(ZenohWorkerResponse::Nodes(receiver))
+            }
+            ZenohWorkerRequest::Query { key, payload, timeout, capacity } => {
+                let (transmitter, receiver) = FeagiChannelAllocBuilder::create_channels(capacity);
+                self.session
+                    .get(key)
+                    .payload(payload)
+                    .timeout(timeout)
+                    .callback(move |reply| {
+                        let reply = match reply.result() {
+                            Ok(sample) => ZenohQueryReply::Sample(to_sample(sample)),
+                            Err(error) => ZenohQueryReply::Error(error.payload().to_bytes().into_owned()),
+                        };
+                        forward(&transmitter, reply);
+                    })
+                    .wait()?;
+                Ok(ZenohWorkerResponse::QueryReplies(receiver))
+            }
+            ZenohWorkerRequest::DeclareQueryable { key, capacity } => {
+                let (transmitter, receiver): (ZenohTransmitter<ZenohIncomingQuery>, ZenohReceiver<ZenohIncomingQuery>) = FeagiChannelAllocBuilder::create_channels(capacity);
+                let queryable = self
+                    .session
+                    .declare_queryable(key)
+                    .callback(move |query| forward(&transmitter, ZenohIncomingQuery::new(query)))
+                    .wait()?;
+                self.queryables.push(queryable);
+                Ok(ZenohWorkerResponse::Queryable(receiver))
+            }
+            ZenohWorkerRequest::DeclareSubscriber { key, capacity } => {
+                let (transmitter, receiver) = FeagiChannelAllocBuilder::create_channels(capacity);
+                let subscriber = self
+                    .session
+                    .declare_subscriber(key)
+                    .callback(move |sample| forward(&transmitter, to_sample(&sample)))
+                    .wait()?;
+                self.subscribers.push(subscriber);
+                Ok(ZenohWorkerResponse::Subscriber(receiver))
+            }
+            ZenohWorkerRequest::DeclarePublisher { key } => {
+                Ok(ZenohWorkerResponse::Publisher(self.session.declare_publisher(key).wait()?))
+            }
+        }
+    }
+}
+
+/// Dropped if the channel is full or its receiver is gone
+fn forward<T>(transmitter: &ZenohTransmitter<T>, item: T) {
+    let _ = transmitter.try_send(ZenohItem(Some(item)));
+}
+
+fn to_sample(sample: &zenoh::sample::Sample) -> ZenohSample {
+    ZenohSample {
+        key: sample.key_expr().as_str().to_string(),
+        payload: sample.payload().to_bytes().into_owned(),
+    }
 }
 
 impl FeagiWorkerCommandProcessor for ZenohCommandHandler {
-    // No custom requests are defined
-    type CustomRequest = ();
-    type CustomResponse = ();
+    type CustomRequest = ZenohWorkerRequest;
+    type CustomResponse = ZenohWorkerResponse;
 
     async fn on_stop(&mut self) {
         // Nothing to do if these fail, the node is leaving either way
+        self.subscribers.clear();
+        self.queryables.clear();
         if let Some(token) = self.token.take() {
             let _ = token.undeclare().wait();
         }
         let _ = self.session.close().wait();
     }
 
-    async fn on_custom(&mut self, _request: ()) {}
+    async fn on_custom(&mut self, request: ZenohWorkerRequest) -> ZenohWorkerResponse {
+        self.handle(request).unwrap_or_else(ZenohWorkerResponse::Failed)
+    }
 }
 
 /// Answers commands until stopped or the worker handle is dropped. Dropping the session and token
 /// on exit closes and withdraws them if `Stop` never came
 async fn run_zenoh_worker(
-    requests: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
+    requests: FeagiResponderAlloc<FeagiWorkerRequest<ZenohWorkerRequest>, FeagiWorkerResponse<ZenohWorkerResponse>>,
     session: zenoh::Session,
     token: zenoh::liveliness::LivelinessToken,
 ) {
-    let handler = ZenohCommandHandler { session, token: Some(token) };
+    let handler = ZenohCommandHandler { session, token: Some(token), subscribers: Vec::new(), queryables: Vec::new() };
     FeagiWorkerCommandRouter::new(handler, requests).run_until_stopped().await;
+}
+
+/// Typed requests on the zenoh worker
+pub trait ZenohWorkerRequests {
+    async fn find_nodes(&mut self, timeout: core::time::Duration, capacity: usize) -> Result<ZenohReceiver<ZenohDiscoveredNode>, ZenohWorkerRequestError>;
+    async fn query(&mut self, key: String, payload: Vec<u8>, timeout: core::time::Duration, capacity: usize) -> Result<ZenohReceiver<ZenohQueryReply>, ZenohWorkerRequestError>;
+    async fn declare_queryable(&mut self, key: String, capacity: usize) -> Result<ZenohReceiver<ZenohIncomingQuery>, ZenohWorkerRequestError>;
+    async fn declare_subscriber(&mut self, key: String, capacity: usize) -> Result<ZenohReceiver<ZenohSample>, ZenohWorkerRequestError>;
+    /// Returns the zenoh publisher itself. See [`ZenohWorkerResponse::Publisher`]
+    async fn declare_publisher(&mut self, key: String) -> Result<zenoh::pubsub::Publisher<'static>, ZenohWorkerRequestError>;
+}
+
+macro_rules! expect_response {
+    ($worker:expr, $request:expr, $variant:ident) => {
+        match $worker.make_request($request).await? {
+            ZenohWorkerResponse::$variant(value) => Ok(value),
+            ZenohWorkerResponse::Failed(error) => Err(ZenohWorkerRequestError::Zenoh(error)),
+            _ => Err(ZenohWorkerRequestError::UnexpectedResponse),
+        }
+    };
+}
+
+impl ZenohWorkerRequests for ZenohStdWorker {
+    async fn find_nodes(&mut self, timeout: core::time::Duration, capacity: usize) -> Result<ZenohReceiver<ZenohDiscoveredNode>, ZenohWorkerRequestError> {
+        expect_response!(self, ZenohWorkerRequest::FindNodes { timeout, capacity }, Nodes)
+    }
+
+    async fn query(&mut self, key: String, payload: Vec<u8>, timeout: core::time::Duration, capacity: usize) -> Result<ZenohReceiver<ZenohQueryReply>, ZenohWorkerRequestError> {
+        expect_response!(self, ZenohWorkerRequest::Query { key, payload, timeout, capacity }, QueryReplies)
+    }
+
+    async fn declare_queryable(&mut self, key: String, capacity: usize) -> Result<ZenohReceiver<ZenohIncomingQuery>, ZenohWorkerRequestError> {
+        expect_response!(self, ZenohWorkerRequest::DeclareQueryable { key, capacity }, Queryable)
+    }
+
+    async fn declare_subscriber(&mut self, key: String, capacity: usize) -> Result<ZenohReceiver<ZenohSample>, ZenohWorkerRequestError> {
+        expect_response!(self, ZenohWorkerRequest::DeclareSubscriber { key, capacity }, Subscriber)
+    }
+
+    async fn declare_publisher(&mut self, key: String) -> Result<zenoh::pubsub::Publisher<'static>, ZenohWorkerRequestError> {
+        expect_response!(self, ZenohWorkerRequest::DeclarePublisher { key }, Publisher)
+    }
 }
 
 

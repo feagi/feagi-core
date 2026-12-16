@@ -4,6 +4,7 @@ use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepEnum};
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
+use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
@@ -11,9 +12,12 @@ use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::neuron_models::neuron_models::exclusive_power::{NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalVariance, NMExclusivePowerDataNeuronInternal};
 use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
 use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 
 const NUMBER_OF_SETS: usize = 100;
+
+// cargo bench -p burst-cpu --bench rayon_10_million --features rayon,allow-reshape-edits
 
 fn bench_10_million(c: &mut Criterion) {
 
@@ -33,7 +37,8 @@ fn bench_10_million(c: &mut Criterion) {
                     is_psp_using_neuron_potential: false,
                 },
                 // X, Y, Z, density
-                cortical_context: DimensionalCorticalAreaDimensions::new_dimensions_from_usize([1000, 100, 100, 1]).unwrap(),
+                //cortical_context: DimensionalCorticalAreaDimensions::new_dimensions_from_usize([1000, 100, 100, 1]).unwrap(),
+                neuron_layout: NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([1000, 100, 100, 1])),
                 cortical_properties: NMExclusivePowerDataCorticalProperties::new(),
                 cortical_internal: NMExclusivePowerDataCorticalInternal::new(),
                 cortical_variance: NMExclusivePowerDataCorticalVariance::new(),

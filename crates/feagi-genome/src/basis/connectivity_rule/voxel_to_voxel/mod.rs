@@ -4,7 +4,7 @@ pub mod voxel_to_all;
 pub mod all_to_all;
 
 use serde::{Deserialize, Serialize};
-use connectome_basis::::voxel::NeuronLayoutVoxel;
+use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::connectivity_rule::{ConnectivityRuleParameters, ConnectivityRuleContainer, UserDefinedConnectivityRuleID};
 use crate::basis::connectivity_rule::voxel_to_voxel::all_to_all::ConnectivityRuleAllToAll;

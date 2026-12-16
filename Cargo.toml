@@ -37,14 +37,14 @@ std = [
     "alloc",
     "thiserror/std", "serde/std", "serde_json/std",
     "feagi-basis/std", "feagi-basis/rayon", "feagi-interop/std", "feagi-genome/std", "feagi-connectome/burst-cpu",
-    "feagi-migrator/std", "feagi-pns-structures/std", "feagi-pns-processing/std"
+    "feagi-migrator/std", "feagi-pns/std"
 ]
 
 alloc = [
     "serde_json",
     "serde/alloc", "serde/derive", "serde_json/alloc",
     "feagi-basis/alloc", "feagi-interop/alloc",
-    "feagi-genome/alloc", "feagi-connectome/alloc", "feagi-migrator/alloc", "feagi-pns-structures/alloc", "feagi-pns-processing/alloc"
+    "feagi-genome/alloc", "feagi-connectome/alloc", "feagi-migrator/alloc", "feagi-pns/alloc"
 ]
 
 ### Runtimes are default implementations ###
@@ -85,8 +85,7 @@ feagi-interop = {path = "crates/feagi-interop"}
 feagi-genome = {path = "crates/feagi-genome"}
 feagi-connectome = {path = "crates/feagi-connectome", default-features = false}
 feagi-migrator = {path = "crates/feagi-migrator"}
-feagi-pns-structures = {path = "crates/feagi-pns-structures"}
-feagi-pns-processing = {path = "crates/feagi-pns-processing"}
+feagi-pns = {path = "crates/feagi-pns"}
 
 # External (always)
 thiserror = {workspace = true}
@@ -129,8 +128,7 @@ members = [
     "crates/feagi-migrator",
     "crates/feagi-migrator/migrator-legacy-v5",
 
-    "crates/feagi-pns-structures",
-    "crates/feagi-pns-processing",
+    "crates/feagi-pns",
 
 ]
 

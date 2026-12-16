@@ -6,7 +6,7 @@ use crate::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisB
 use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
 #[cfg(feature = "alloc")]
 use crate::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-use crate::neuron_layout::{NeuronLayoutParameters, NeuronLayoutOf, CorticalLayoutContextEnum};
+use crate::neuron_layout::{NeuronLayoutParameters, NeuronLayoutOf, CorticalLayoutContextEnum, NeuronLayoutEnum};
 use crate::neuron_models::model_basis::NeuronModel;
 use crate::neuron_models::neuron_models::NMNeurogenesisTagType;
 use crate::quantization_levels::FeagiIndexQuantization;
@@ -29,6 +29,10 @@ impl<FIQ: FeagiIndexQuantization> NMPayloadTag for NMNeurogenesisGeneratorTag<FI
 impl<FIQ: FeagiIndexQuantization> NMNeurogenesisTagType<FIQ> for NMNeurogenesisGeneratorTag<FIQ> {
     fn get_layout_cortical_context<NM: NeuronModel>(data: &NM::NeurogenesisByGenerator<FIQ>) -> CorticalLayoutContextEnum<FIQ> {
         layout_cortical_context_of::<FIQ, NM, _>(data)
+    }
+
+    fn copy_neuron_layout<NM: NeuronModel>(data: &NM::NeurogenesisByGenerator<FIQ>) -> NeuronLayoutEnum<FIQ> {
+        data.get_neuron_layout().clone().into_enum()
     }
 
     #[cfg(feature = "alloc")]
@@ -59,6 +63,10 @@ impl<FIQ: FeagiIndexQuantization> NMNeurogenesisTagType<FIQ> for NMNeurogenesisS
         layout_cortical_context_of::<FIQ, NM, _>(data)
     }
 
+    fn copy_neuron_layout<NM: NeuronModel>(data: &NeurogenesisByStorage<FIQ, NM>) -> NeuronLayoutEnum<FIQ> {
+        data.get_neuron_layout().clone().into_enum()
+    }
+
     fn neurogenesis_to_storage_or_generator<NM: NeuronModel>(data: NeurogenesisByStorage<FIQ, NM>) -> NeurogenesisStorageOrGenerator<FIQ, NM> {
         NeurogenesisStorageOrGenerator::Storage(data)
     }
@@ -86,6 +94,17 @@ impl<FIQ: FeagiIndexQuantization> NMNeurogenesisTagType<FIQ> for NMNeurogenesisS
         match data {
             NeurogenesisStorageOrGenerator::Storage(storage) => layout_cortical_context_of::<FIQ, NM, _>(storage),
             NeurogenesisStorageOrGenerator::Generator(generator) => layout_cortical_context_of::<FIQ, NM, _>(generator),
+        }
+    }
+    
+    fn copy_neuron_layout<NM: NeuronModel>(data: &NeurogenesisStorageOrGenerator<FIQ, NM>) -> NeuronLayoutEnum<FIQ> {
+        match data {
+            NeurogenesisStorageOrGenerator::Storage(s) => {
+                s.get_neuron_layout().clone().into_enum()
+            }
+            NeurogenesisStorageOrGenerator::Generator(g) => {
+                g.get_neuron_layout().clone().into_enum()
+            }
         }
     }
 

@@ -3,6 +3,8 @@ pub mod inner;
 use crate::basis::cortical_area::cortical_identifiers::inner::{CorticalIdentifierInner, CorticalIdentifierInnerEncoder, CorticalIdentifierInnerParseError};
 use crate::basis::cortical_area::foundation::{CorticalIdentifierFoundation, CORTICAL_TYPE_FOUNDATION_ID_BYTE};
 use crate::basis::cortical_area::processing::{CorticalIdentifierProcessing, CORTICAL_TYPE_PROCESSING_ID_BYTE};
+use crate::basis::cortical_area::sensor::{CorticalIdentifierSensor, CORTICAL_TYPE_SENSOR_ID_BYTE};
+use crate::basis::cortical_area::motor::{CorticalIdentifierMotor, CORTICAL_TYPE_MOTOR_ID_BYTE};
 use base64::engine::general_purpose::URL_SAFE as BASE64_URL_SAFE;
 use base64::Engine;
 use feagi_basis::feagi_id::base_64::FeagiIDBase64Error;
@@ -31,6 +33,8 @@ pub type GenuineCorticalIdentifier = CorticalIdentifier;
 pub enum CorticalIdentifier {
     Foundation(CorticalIdentifierFoundation) = CORTICAL_TYPE_FOUNDATION_ID_BYTE,
     Processing(CorticalIdentifierProcessing) = CORTICAL_TYPE_PROCESSING_ID_BYTE,
+    Sensor(CorticalIdentifierSensor) = CORTICAL_TYPE_SENSOR_ID_BYTE,
+    Motor(CorticalIdentifierMotor) = CORTICAL_TYPE_MOTOR_ID_BYTE,
 }
 
 impl CorticalIDType for CorticalIdentifier {}
@@ -59,6 +63,8 @@ impl CorticalIdentifier {
         match self {
             CorticalIdentifier::Foundation(f) => CorticalIdentifier::Foundation(f.reroll_inner(rng)),
             CorticalIdentifier::Processing(p) => CorticalIdentifier::Processing(p.reroll_inner(rng)),
+            CorticalIdentifier::Sensor(s) => CorticalIdentifier::Sensor(s.reroll_inner(rng)),
+            CorticalIdentifier::Motor(m) => CorticalIdentifier::Motor(m.reroll_inner(rng)),
         }
     }
     
@@ -66,6 +72,8 @@ impl CorticalIdentifier {
         match self {
             CorticalIdentifier::Foundation(a) => FauxCorticalIdentifier::Foundation(a),
             CorticalIdentifier::Processing(a) => FauxCorticalIdentifier::Processing(a),
+            CorticalIdentifier::Sensor(a) => FauxCorticalIdentifier::Sensor(a),
+            CorticalIdentifier::Motor(a) => FauxCorticalIdentifier::Motor(a),
         }
     }
 
@@ -76,6 +84,12 @@ impl CorticalIdentifier {
             )),
             1 => Ok(CorticalIdentifier::Processing(
                 CorticalIdentifierProcessing::try_from_cortical_identifier_bytes(bytes)?,
+            )),
+            2 => Ok(CorticalIdentifier::Sensor(
+                CorticalIdentifierSensor::try_from_cortical_identifier_bytes(bytes)?,
+            )),
+            3 => Ok(CorticalIdentifier::Motor(
+                CorticalIdentifierMotor::try_from_cortical_identifier_bytes(bytes)?,
             )),
             err => Err(CorticalIdentifierParseError::InvalidCorticalType(err)),
         }
@@ -91,6 +105,14 @@ impl CorticalIdentifier {
             CorticalIdentifier::Processing(processing) => {
                 bytes[0] = CORTICAL_TYPE_PROCESSING_ID_BYTE;
                 processing.write_to_cortical_identifier_bytes(&mut bytes);
+            }
+            CorticalIdentifier::Sensor(sensor) => {
+                bytes[0] = CORTICAL_TYPE_SENSOR_ID_BYTE;
+                sensor.write_to_cortical_identifier_bytes(&mut bytes);
+            }
+            CorticalIdentifier::Motor(motor) => {
+                bytes[0] = CORTICAL_TYPE_MOTOR_ID_BYTE;
+                motor.write_to_cortical_identifier_bytes(&mut bytes);
             }
         }
         bytes
@@ -256,6 +278,8 @@ pub enum FauxCorticalIdentifier {
     // Note: Offset of 128 to maintain difference with Genuine
     Foundation(CorticalIdentifierFoundation) = 128 + 0,
     Processing(CorticalIdentifierProcessing) = 128 + 1,
+    Sensor(CorticalIdentifierSensor) = 128 + 2,
+    Motor(CorticalIdentifierMotor) = 128 + 3,
 }
 
 impl FauxCorticalIdentifier {
@@ -263,6 +287,8 @@ impl FauxCorticalIdentifier {
         match self {
             FauxCorticalIdentifier::Foundation(a) => CorticalIdentifier::Foundation(a),
             FauxCorticalIdentifier::Processing(a) => CorticalIdentifier::Processing(a),
+            FauxCorticalIdentifier::Sensor(a) => CorticalIdentifier::Sensor(a),
+            FauxCorticalIdentifier::Motor(a) => CorticalIdentifier::Motor(a),
         }
     }
 
@@ -271,6 +297,8 @@ impl FauxCorticalIdentifier {
         match self {
             FauxCorticalIdentifier::Foundation(f) => FauxCorticalIdentifier::Foundation(f.reroll_inner(rng)),
             FauxCorticalIdentifier::Processing(p) => FauxCorticalIdentifier::Processing(p.reroll_inner(rng)),
+            FauxCorticalIdentifier::Sensor(s) => FauxCorticalIdentifier::Sensor(s.reroll_inner(rng)),
+            FauxCorticalIdentifier::Motor(m) => FauxCorticalIdentifier::Motor(m.reroll_inner(rng)),
         }
     }
 }

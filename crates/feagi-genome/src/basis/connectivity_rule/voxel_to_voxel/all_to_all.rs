@@ -1,9 +1,9 @@
 use feagi_connectome::connectome_basis::connectivity_generator::ConnectivityGeneratorInitError;
-use connectome_basis::::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 use feagi_connectome::connectome_basis::connectivity_generator::voxel_to_voxel::all_to_all::ConnectivityGeneratorVoxelAllToAll;
+use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::basis::connectivity_rule::{ConnectivityRuleParameters, ConnectivityRuleContainer, ConnectivityRuleContainerEnum, ConnectivityRuleFlags, ConnectivityRuleIdentifier, ConnectivityRuleLegacyType, InnateConnectivityRuleParameters};
 use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleContainerVoxelToVoxelEnum, ConnectivityRuleIdentifierVoxelToVoxelEnum, ConnectivityRuleTypeVoxelToVoxel, ConnectivityRuleVoxelToVoxelEnum};
 use crate::data::containers::GenomeObjectMetadata;
@@ -23,7 +23,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleParameters<FIQ> for Connectivi
     type SavedMetadata = ();
 
     fn spawn_generator(&self, input_layout: &Self::MappingInputLayout, output_layout: &Self::MappingOutputLayout) -> Result<Self::Generator, ConnectivityGeneratorInitError> {
-        ConnectivityGeneratorVoxelAllToAll::new(*input_layout, *output_layout)
+        ConnectivityGeneratorVoxelAllToAll::new(input_layout.clone(), output_layout.clone())
     }
 
     fn wrap_into_container_enum(container: ConnectivityRuleContainer<FIQ, Self>) -> ConnectivityRuleContainerEnum<FIQ> {

@@ -4,13 +4,9 @@ use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiC
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::HashMap;
-use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use connectome_basis::::CorticalLayoutContextEnum;
+use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
-use crate::basis::cortical_area::CorticalTypedGenerator;
 use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D};
-use crate::data::containers::cortical_area::CorticalAreaContainer;
 
 pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<CorticalAreaRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
@@ -126,7 +122,7 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
 
 
                         let (dimensions, density) = match area.base_data.neurogenesis.get_layout_cortical_context() {
-                            CorticalLayoutContextEnum::SingleSteppedDynamic(_) => {
+                            CorticalLayoutContextEnum::Linear(_) => {
                                 (CorticalXyzU32::new(1,1,1), 1)
                             }
                             CorticalLayoutContextEnum::Voxel(dim) => {
@@ -271,6 +267,8 @@ fn cortical_group_and_type(cortical_id: &CorticalIdentifier) -> (&'static str, &
     match cortical_id {
         CorticalIdentifier::Foundation(_) => ("CORE", "core"),
         CorticalIdentifier::Processing(_) => ("CUSTOM", "custom"),
+        CorticalIdentifier::Sensor(_) => ("IPU", "ipu"),
+        CorticalIdentifier::Motor(_) => ("OPU", "opu"),
     }
 }
 

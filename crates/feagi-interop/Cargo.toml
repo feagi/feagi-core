@@ -17,6 +17,7 @@ description = "Root library extending Zenoh for use in FEAGI as a transport medi
 std = [
     "alloc",
     "zenoh",
+    "transport_ws", # Websocket is currently the only transport ZenohConfigurationBuilder supports
     "thiserror/std", "thingbuf/std", "base64/std", "serde/std",
     "serde_json/std", "picoserve?/std", "serde-json-core?/std",
     "feagi-basis/std"
@@ -60,7 +61,7 @@ thingbuf = { workspace = true }
 base64 = { workspace = true }
 paste = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
-heapless = { workspace = true }
+heapless = { workspace = true, features = ["serde"] }
 rand = {workspace = true}
 
 # STD toggled

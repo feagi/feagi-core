@@ -1,5 +1,7 @@
 #[cfg(feature = "std")]
 pub mod zenoh_worker_builder;
+#[cfg(feature = "std")]
+pub mod zenoh_worker_requests;
 pub mod zenoh_std;
 pub mod zenoh_configuration;
 pub mod zenoh_liveliness_path;

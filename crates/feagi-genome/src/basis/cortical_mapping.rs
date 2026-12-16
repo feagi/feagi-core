@@ -2,7 +2,7 @@ use std::fmt::Debug;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use feagi_basis::feagi_basis_proc_common::feagi_id;
-use connectome_basis::::NeuronLayoutTag;
+use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutTag;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_area::CorticalSubType;

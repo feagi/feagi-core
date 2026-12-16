@@ -75,6 +75,23 @@ pub enum NeuronLayoutEnum<FIQ: FeagiIndexQuantization> {
     Voxel(NeuronLayoutVoxel<FIQ>),
 }
 
+impl<FIQ: FeagiIndexQuantization> NeuronLayoutEnum<FIQ> {
+    
+    pub fn as_linear(&self) -> Option<&NeuronLayoutLinear<FIQ>> {
+        match &self {
+            NeuronLayoutEnum::Linear(l) => {Some(l)}
+            _ => None
+        }
+    }
+    
+    pub fn as_voxel(&self) -> Option<&NeuronLayoutVoxel<FIQ>> {
+        match &self {
+            NeuronLayoutEnum::Voxel(v) => {Some(v)}
+            _ => None
+        }
+    }
+}
+
 /// The externally relevant context of how neurons are arranged from a cortical level
 /// (ignoring internal differences such as memory layout)
 #[derive(Clone, Serialize, Deserialize, Debug)]

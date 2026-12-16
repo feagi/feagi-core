@@ -6,14 +6,14 @@ use crate::data::containers::{ContainerWithContext, GenomeObjectCoordinate2D, Ge
 use crate::data::genomes::Genome;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::::{NeuronLayoutOf, NeuronLayoutRestrictor};
 use sealed::{GenesisDensityGeneratorOnly, GenesisDensityStorageOrGenerator};
 use std::collections::HashMap;
+use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
 use crate::basis::connectivity_rule::{ConnectivityRuleContainerEnum, ConnectivityRuleIdentifier};
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
-use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedSpawningRequest};
+use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM, CorticalTypedSpawningRequest};
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
 use crate::basis::cortical_area::foundation::power::CSTFoundationPower;
 use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
@@ -112,7 +112,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorage<FIQ, GenesisDensityGeneratorOnly
         parent_region: BrainRegionID
     ) -> CorticalIdentifier
     where
-        CST::NeuronLayoutRestrictor<FIQ>: NeuronLayoutRestrictor<FIQ, NeuronLayout = NeuronLayoutOf<FIQ, NM>>,
+        CST::NeuronLayoutDefault<FIQ>: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout = NeuronLayoutOf<FIQ, NM>>,
     {
         let request = CST::new_default_spawning_request_for::<FIQ, NM>(cortical_id_params);
         self.add_cortical_area_to_building_genome(request, metadata, pos, parent_region)

@@ -11,6 +11,7 @@ use feagi_basis::feagi_message::feagi_message_description::{FeagiFieldKind, Feag
 use feagi_basis::feagi_message::feagi_message_path::configurables::{ConfigurableSlot, FeagiMessagePathConfigurables, FeagiMessagePathStaticElement};
 use feagi_basis::feagi_message::feagi_message_path::parameters::{FeagiMessagePathParameterElement, FeagiMessagePathParameters, MessagePathSlotElement};
 use feagi_basis::feagi_message::feagi_message_path::{write_wildcard_message_path, FeagiMessagePath};
+use feagi_basis::feagi_id::base_64::FeagiIDBase64;
 
 /// First segment of every FEAGI key
 pub const FEAGI_KEY_ROOT: &str = "feagi";
@@ -20,6 +21,9 @@ pub const LIVELINESS_KEY_LEN: usize = FEAGI_KEY_ROOT.len() + 1 + NUMBER_OF_BASE_
 
 /// Length of a liveliness key with the flags replaced by `*`
 pub const LIVELINESS_WILDCARD_KEY_LEN: usize = FEAGI_KEY_ROOT.len() + 1 + NUMBER_OF_BASE_64_BYTES_NODE_ID + 2;
+
+/// Matches the liveliness token of every node
+pub const ALL_NODES_WILDCARD_KEY: &str = "feagi/*/*";
 
 const NODE_ID_CONFIGURABLE: &str = "node_id";
 const FLAGS_PARAMETER: &str = "flags";
@@ -83,6 +87,17 @@ impl FeagiNodeLivelinessPath {
     /// The flags in `key`, or `None` if `key` is not the liveliness key of the node
     pub fn parse_key(configurables: &FeagiNodeLivelinessPathConfigurables, key: &str) -> Option<FeagiNodeFlags> {
         Self::parse_message_path(configurables, key.split('/')).map(|parameters| parameters.flags)
+    }
+
+    /// The node ID and flags in the liveliness key of any node, or `None` if `key` is not one
+    pub fn parse_any_key(key: &str) -> Option<(FeagiNodeID, FeagiNodeFlags)> {
+        let mut segments = key.split('/');
+        if segments.next()? != FEAGI_KEY_ROOT {
+            return None;
+        }
+        let node_id = Base64EncodedFeagiNodeID::try_from_str(segments.next()?).ok()?.to_original();
+        let configurables = FeagiNodeLivelinessPathConfigurables::new(node_id);
+        Self::parse_key(&configurables, key).map(|flags| (node_id, flags))
     }
 }
 
