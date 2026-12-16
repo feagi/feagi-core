@@ -134,8 +134,7 @@ pub struct ConnectomeReshapeResultantCorticalAreaAdd<FIQ: FeagiIndexQuantization
 pub struct ConnectomeReshapeStepCorticalMappingAdd<FIQ: FeagiIndexQuantization> {
     pub source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-    
-    // TODO mapping properties
+    pub properties: 
 }
 
 #[derive(Debug)]

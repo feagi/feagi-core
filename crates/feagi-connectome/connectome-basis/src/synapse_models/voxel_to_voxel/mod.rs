@@ -1,16 +1,17 @@
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::{SynapseModelDefinition, SynapseModelParameters};
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::synapse_functions::{VoxelToVoxelSynapseDataFunction, VoxelToVoxelSynapseVarianceFunction};
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use crate::synapse_models::voxel_to_voxel::synaptogenesis::synapse_functions::{
+    VoxelToVoxelSynapseInternalGeneration, VoxelToVoxelSynapseScratchGeneration, VoxelToVoxelSynapseVarianceGeneration,
+};
 use crate::synapse_models::voxel_to_voxel::voxel_to_voxel_connectivity_rule_generator::VoxelToVoxelConnectivityRuleGeneratorEnum;
+use crate::synapse_models::{SynapseModelDefinition, SynapseModelParameters};
+use synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
 
-pub mod voxel_to_voxel_connectivity_rule_generator;
 pub mod synaptogenesis;
+pub mod voxel_to_voxel_connectivity_rule_generator;
 
 /// Synapse Model Definition type for all synapse models that map voxel cortical areas to
 /// voxel cortical areas
 pub trait VoxelToVoxelSynapseModelDefinition: SynapseModelDefinition {
-
     /// The axon bundle level data that should be exposed to genome developers. Not mutable during
     /// axon bundle  processing
     type AxonBundleDataProperties: SynapseModelParameters<Self>;
@@ -22,7 +23,7 @@ pub trait VoxelToVoxelSynapseModelDefinition: SynapseModelDefinition {
     type AxonBundleDataScratch: SynapseModelParameters<Self>;
     /// Not directly used as an axon bundle level property, but is used to configure `SynapseDataScratch`
     type AxonBundleDataVariance: SynapseModelParameters<Self>;
-    
+
     // NOTE: unlike cortical areas, Neuron models are generally unique their uses, so we dont need
     // to abstract over an external type
 
@@ -33,15 +34,21 @@ pub trait VoxelToVoxelSynapseModelDefinition: SynapseModelDefinition {
     type SynapseDataScratch: SynapseModelParameters<Self>;
     /// data that is set per synapse but is calculated by `AxonBundleDataVariance`
     type SynapseDataVariance: SynapseModelParameters<Self>;
-    
-    /// Used by `VoxelToVoxelSynaptogenesis` to spawn individual synapses sans the variance
-    type SynapseDataFunction<FIQ: FeagiIndexQuantization>: VoxelToVoxelSynapseDataFunction<FIQ, Self>;
+
+    /// Used by `VoxelToVoxelSynaptogenesis` to spawn individual synapse internal data
+    type SynapseInternalGeneration<FIQ: FeagiIndexQuantization>: VoxelToVoxelSynapseInternalGeneration<FIQ, Self>;
+    /// Used by `VoxelToVoxelSynaptogenesis` to spawn individual synapse scratch data
+    type SynapseScratchGeneration<FIQ: FeagiIndexQuantization>: VoxelToVoxelSynapseScratchGeneration<FIQ, Self>;
     /// Used by `VoxelToVoxelSynaptogenesis` to spawn individual synapse variance
-    type SynapseVarianceFunction<FIQ: FeagiIndexQuantization>: VoxelToVoxelSynapseVarianceFunction<FIQ, Self>;
-    
+    type SynapseVarianceGeneration<FIQ: FeagiIndexQuantization>: VoxelToVoxelSynapseVarianceGeneration<FIQ, Self>;
+
     /// Spawn default synaptogenesis for this voxel to voxel synapse model
-    fn default_voxel_to_voxel_synaptogenesis<FIQ: FeagiIndexQuantization>(connectivity_generator: VoxelToVoxelConnectivityRuleGeneratorEnum<FIQ>)
-                                                                          -> VoxelToVoxelSynaptogenesis< // TODO move to enum?
-        FIQ, Self, Self::SynapseDataFunction<FIQ>, Self::SynapseVarianceFunction<FIQ>
+    fn default_voxel_to_voxel_synaptogenesis<FIQ: FeagiIndexQuantization>(
+        connectivity_generator: VoxelToVoxelConnectivityRuleGeneratorEnum<FIQ>,
+    ) -> VoxelToVoxelSynaptogenesisGenerator<
+        // TODO move to enum?
+        FIQ,
+        Self,
+        Self::SynapseInternalGeneration<FIQ>,
     >;
 }

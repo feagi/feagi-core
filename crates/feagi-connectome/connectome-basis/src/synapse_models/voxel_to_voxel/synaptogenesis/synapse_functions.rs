@@ -5,45 +5,84 @@ use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::voxel_to_voxel_connectivity_rule_generator::VoxelToVoxelGeneratedSynapseMapping;
 use crate::synapse_models::voxel_to_voxel::VoxelToVoxelSynapseModelDefinition;
 
-//region Synapse Spawner Function
-pub trait VoxelToVoxelSynapseDataFunction<FIQ, SM>:
+
+//region Synapse Internal Generation
+
+pub trait VoxelToVoxelSynapseInternalGeneration<FIQ, SM>:
 Clone + core::fmt::Debug + Send + Sync + Default + Serialize + DeserializeOwned + Sized
 where
     FIQ: FeagiIndexQuantization,
     SM: VoxelToVoxelSynapseModelDefinition,
 {
-    /// This function only runs if this is true, otherwise both internal and
-    /// scratch data are assumed empty and skipped
-    const HAS_INTERNAL_OR_SCRATCH_DATA: bool = true;
+    /// This function only runs if this is true, otherwise Internal is assumed to be
+    /// empty units and skipped
+    const HAS_INTERNAL: bool = true;
 
-    fn generate_synapse(
-        synapse_mapping: VoxelToVoxelGeneratedSynapseMapping<FIQ>,
-        source_layout: NeuronLayoutVoxel<FIQ>,
-        destination_layout: NeuronLayoutVoxel<FIQ>,
-    ) -> (SM::SynapseDataInternal, SM::SynapseDataScratch);
+    /// Generates the internal data per synapse
+    fn generate_synapse_internal(
+        synapse_mapping: &VoxelToVoxelGeneratedSynapseMapping<FIQ>,
+        source_layout: &NeuronLayoutVoxel<FIQ>,
+        destination_layout: &NeuronLayoutVoxel<FIQ>,
+    ) -> SM::SynapseDataInternal;
 }
 
-impl<FIQ, SM> VoxelToVoxelSynapseDataFunction<FIQ, SM> for ()
+impl<FIQ, SM> VoxelToVoxelSynapseInternalGeneration<FIQ, SM> for ()
 where
     FIQ: FeagiIndexQuantization,
-    SM: VoxelToVoxelSynapseModelDefinition<SynapseDataInternal = (), SynapseDataScratch = ()>,
+    SM: VoxelToVoxelSynapseModelDefinition<SynapseDataInternal = ()>,
 {
-    const HAS_INTERNAL_OR_SCRATCH_DATA: bool = false;
+    const HAS_INTERNAL: bool = false;
 
-    fn generate_synapse(
-        _synapse_mapping: VoxelToVoxelGeneratedSynapseMapping<FIQ>,
-        _source_layout: NeuronLayoutVoxel<FIQ>,
-        _destination_layout: NeuronLayoutVoxel<FIQ>,
-    ) -> (SM::SynapseDataInternal, SM::SynapseDataScratch) {
-        ((), ())
+    fn generate_synapse_internal(
+        _synapse_mapping: &VoxelToVoxelGeneratedSynapseMapping<FIQ>,
+        _source_layout: &NeuronLayoutVoxel<FIQ>,
+        _destination_layout: &NeuronLayoutVoxel<FIQ>,
+    ) -> SM::SynapseDataInternal {
     }
 }
 
 //endregion
 
-//region Synapse Variance Function
+//region Synapse Scratch Generation
 
-pub trait VoxelToVoxelSynapseVarianceFunction<FIQ, SM>:
+pub trait VoxelToVoxelSynapseScratchGeneration<FIQ, SM>:
+Clone + core::fmt::Debug + Send + Sync + Default + Serialize + DeserializeOwned + Sized
+where
+    FIQ: FeagiIndexQuantization,
+    SM: VoxelToVoxelSynapseModelDefinition,
+{
+    /// This function only runs if this is true, otherwise Scratch is assumed to be
+    /// empty units and skipped
+    const HAS_SCRATCH: bool = true;
+
+    /// Generates the scratch data per synapse
+    fn generate_synapse_scratch(
+        synapse_mapping: &VoxelToVoxelGeneratedSynapseMapping<FIQ>,
+        source_layout: &NeuronLayoutVoxel<FIQ>,
+        destination_layout: &NeuronLayoutVoxel<FIQ>,
+    ) -> SM::SynapseDataScratch;
+}
+
+impl<FIQ, SM> VoxelToVoxelSynapseScratchGeneration<FIQ, SM> for ()
+where
+    FIQ: FeagiIndexQuantization,
+    SM: VoxelToVoxelSynapseModelDefinition<SynapseDataScratch = ()>,
+{
+    const HAS_SCRATCH: bool = false;
+
+    fn generate_synapse_scratch(
+        _synapse_mapping: &VoxelToVoxelGeneratedSynapseMapping<FIQ>,
+        _source_layout: &NeuronLayoutVoxel<FIQ>,
+        _destination_layout: &NeuronLayoutVoxel<FIQ>,
+    ) -> SM::SynapseDataScratch {
+    }
+}
+
+//endregion
+
+//region Synapse Variance Generation
+
+pub trait VoxelToVoxelSynapseVarianceGeneration<FIQ, SM>:
 Clone + core::fmt::Debug + Send + Sync + Default + Serialize + DeserializeOwned + Sized
 where
     FIQ: FeagiIndexQuantization,
@@ -62,7 +101,7 @@ where
     ) -> SM::SynapseDataVariance;
 }
 
-impl<FIQ, SM> VoxelToVoxelSynapseVarianceFunction<FIQ, SM> for ()
+impl<FIQ, SM> VoxelToVoxelSynapseVarianceGeneration<FIQ, SM> for ()
 where
     FIQ: FeagiIndexQuantization,
     SM: VoxelToVoxelSynapseModelDefinition<SynapseDataVariance = (),AxonBundleDataVariance=()>,
