@@ -1,0 +1,142 @@
+use crate::synapse_models::synapse_basis::payload_tag::SMPayloadTag;
+use crate::synapse_models::synapse_models::{SMEnum, SMKind, SynapseModelEnumConversionError};
+use quant_float_32::SMVoxelMultiplierQuantFloat32;
+
+pub mod quant_float_32 {
+    use super::{SMVoxelMultiplierQuantEnum, SMVoxelMultiplierQuantKind};
+    use crate::neuron_layout::voxel::NeuronLayoutTagVoxel;
+    use crate::synapse_models::synapse_basis::payload_tag::SMPayloadTag;
+    use crate::synapse_models::synapse_basis::SynapseModel;
+    use crate::synapse_models::synapse_models::voxel_multiplier::{SMVoxelMultiplierDataAxonBundleInternal, SMVoxelMultiplierDataAxonBundleProperties, SMVoxelMultiplierDataAxonBundleScratch, SMVoxelMultiplierDataSynapseInternal, SMVoxelMultiplierDataSynapseScratch, SMVoxelMultiplierTrait};
+    use crate::synapse_models::synapse_models::SynapseModelEnumConversionError;
+
+    #[derive(Clone, Copy, PartialEq, Debug, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
+    pub struct SMVoxelMultiplierQuantFloat32;
+
+    impl SMVoxelMultiplierTrait for SMVoxelMultiplierQuantFloat32 {
+        type Multiplier = f32;
+    }
+
+    impl SynapseModel for SMVoxelMultiplierQuantFloat32 {
+        type SourceAreaLayoutTagRestriction = NeuronLayoutTagVoxel;
+        type DestinationAreaLayoutTagRestriction = NeuronLayoutTagVoxel;
+
+        type AxonBundleDataProperties = SMVoxelMultiplierDataAxonBundleProperties<Self>;
+        type AxonBundleDataInternal = SMVoxelMultiplierDataAxonBundleInternal<Self>;
+        type AxonBundleDataScratch = SMVoxelMultiplierDataAxonBundleScratch<Self>;
+        type SynapseDataInternal = SMVoxelMultiplierDataSynapseInternal<Self>;
+        type SynapseDataScratch = SMVoxelMultiplierDataSynapseScratch<Self>;
+
+        type QuantKind = SMVoxelMultiplierQuantKind;
+
+        const QUANT_KIND: Self::QuantKind = SMVoxelMultiplierQuantKind::Float32(Self);
+
+        type QuantEnum<P: SMPayloadTag> = SMVoxelMultiplierQuantEnum<P>;
+
+        fn wrap<P: SMPayloadTag>(data: P::Of<Self>) -> SMVoxelMultiplierQuantEnum<P> {
+            SMVoxelMultiplierQuantEnum::Float32(data)
+        }
+
+        fn try_unwrap<P: SMPayloadTag>(quant_enum: SMVoxelMultiplierQuantEnum<P>) -> Result<P::Of<Self>, SynapseModelEnumConversionError<SMVoxelMultiplierQuantKind>> {
+            match quant_enum {
+                SMVoxelMultiplierQuantEnum::Float32(v) => Ok(v),
+            }
+        }
+    }
+}
+
+//region Shared
+
+//region QuantEnum
+
+/// Data of payload tag `P` for a given quantization of the Voxel Multiplier Synapse Model
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(bound(
+    serialize = "P::Of<SMVoxelMultiplierQuantFloat32>: ::serde::Serialize",
+    deserialize = "P::Of<SMVoxelMultiplierQuantFloat32>: ::serde::Deserialize<'de>"
+))]
+pub enum SMVoxelMultiplierQuantEnum<P: SMPayloadTag> {
+    Float32(P::Of<SMVoxelMultiplierQuantFloat32>),
+}
+
+impl<P: SMPayloadTag> SMVoxelMultiplierQuantEnum<P> {
+    /// The quantization of the data held
+    pub const fn quant_kind(&self) -> SMVoxelMultiplierQuantKind {
+        match self {
+            Self::Float32(_) => SMVoxelMultiplierQuantKind::Float32(SMVoxelMultiplierQuantFloat32),
+        }
+    }
+}
+
+impl<P: SMPayloadTag> Clone for SMVoxelMultiplierQuantEnum<P>
+where
+    P::Of<SMVoxelMultiplierQuantFloat32>: Clone,
+{
+    fn clone(&self) -> Self {
+        match self {
+            Self::Float32(v) => Self::Float32(v.clone()),
+        }
+    }
+}
+
+impl<P: SMPayloadTag> core::fmt::Debug for SMVoxelMultiplierQuantEnum<P>
+where
+    P::Of<SMVoxelMultiplierQuantFloat32>: core::fmt::Debug,
+{
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Float32(v) => f.debug_tuple("Float32").field(v).finish(),
+        }
+    }
+}
+
+// NOTE: No From storage / generator into storage-or-generator conversions yet, as `SynapseModel`
+// has no `SynaptogenesisByGenerator` associated type
+
+//endregion
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, ::serde::Serialize, ::serde::Deserialize)]
+/// Describes the quantization of the Voxel Multiplier Synapse Model
+pub enum SMVoxelMultiplierQuantKind {
+    Float32(SMVoxelMultiplierQuantFloat32),
+}
+
+impl From<SMVoxelMultiplierQuantKind> for SMKind {
+    fn from(value: SMVoxelMultiplierQuantKind) -> Self {
+        SMKind::VoxelMultiplier(value)
+    }
+}
+
+impl TryFrom<SMKind> for SMVoxelMultiplierQuantKind {
+    type Error = SynapseModelEnumConversionError<SMKind>;
+
+    // Only one synapse model exists so far, so this cannot fail yet
+    #[allow(unreachable_patterns)]
+    fn try_from(value: SMKind) -> Result<Self, Self::Error> {
+        match value {
+            SMKind::VoxelMultiplier(v) => Ok(v),
+            _ => Err(SynapseModelEnumConversionError::IncompatibleModel),
+        }
+    }
+}
+
+impl<P: SMPayloadTag> From<SMVoxelMultiplierQuantEnum<P>> for SMEnum<P> {
+    fn from(value: SMVoxelMultiplierQuantEnum<P>) -> Self {
+        SMEnum::VoxelMultiplier(value)
+    }
+}
+
+impl<P: SMPayloadTag> TryFrom<SMEnum<P>> for SMVoxelMultiplierQuantEnum<P> {
+    type Error = SynapseModelEnumConversionError<SMKind>;
+
+    // Only one synapse model exists so far, so this cannot fail yet
+    #[allow(unreachable_patterns)]
+    fn try_from(value: SMEnum<P>) -> Result<Self, Self::Error> {
+        match value {
+            SMEnum::VoxelMultiplier(v) => Ok(v),
+            _ => Err(SynapseModelEnumConversionError::IncompatibleModel),
+        }
+    }
+}
+
+//endregion

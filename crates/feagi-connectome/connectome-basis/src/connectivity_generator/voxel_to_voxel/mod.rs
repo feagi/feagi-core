@@ -5,12 +5,12 @@ pub mod all_to_all;
 pub mod vector;
 pub mod pattern;
 
-use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use crate::connectivity_generator::{ConnectivityGenerator, LocalNeuronIndexPair};
-use crate::neuron_layout::NeuronLayoutParameters;
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_model::wrapped_indexing::{AxonBundleLocalSynapseCount, SynapseCount};
+use crate::synapse_models::synapse_basis::wrapped_indexing::{AxonBundleLocalSynapseCount, SynapseCount};
+use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 
 // TODO check quant checks, as we are crossing between neuron and synapse quants here!
 

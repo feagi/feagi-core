@@ -1,9 +1,9 @@
-use feagi_basis::BurstIndex;
+use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use connectome_basis::synapse_models::synapse_basis::wrapped_indexing::AxonBundleLocalSynapseIndex;
+use connectome_basis::synapse_models::synapse_basis::{SynapseBurstEngineDynamics, SynapseModel};
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::QuantizedDecimalUnwrappedTrait;
-use connectome_basis::quantization_levels::{FeagiIndexQuantization};
-use connectome_basis::synapse_model::{SynapseBurstEngineDynamics, SynapseModel};
-use connectome_basis::synapse_model::wrapped_indexing::{AxonBundleLocalSynapseIndex};
+use feagi_basis::BurstIndex;
 
 // TODO should we also have BurstDelta in here?
 

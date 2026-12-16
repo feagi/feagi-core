@@ -1,12 +1,14 @@
-pub mod model_data;
-pub mod voxel_to_voxel;
+pub mod payload_tag;
+pub mod synaptogenesis;
+
+use crate::synapse_models::synapse_basis::payload_tag::SMPayloadTag;
+use crate::synapse_models::synapse_models::{SMEnum, SynapseModelEnumConversionError};
 
 use crate::neuron_layout::NeuronLayoutTag;
-use crate::quantization_levels::{FeagiIndexQuantization};
-use crate::synapse_model::model_data::{AxonBundleDataInternalSpecification, AxonBundleDataPropertiesSpecification, AxonBundleDataScratchSpecification, SynapseDataInternalSpecification, SynapseDataScratchSpecification};
+use crate::quantization_levels::FeagiIndexQuantization;
+use crate::synapse_models::model_data::{AxonBundleDataInternalSpecification, AxonBundleDataPropertiesSpecification, AxonBundleDataScratchSpecification, SynapseDataInternalSpecification, SynapseDataScratchSpecification};
 
-
-pub trait SynapseModel: Sized {
+pub trait SynapseModel: Clone + core::fmt::Debug + Sized {
 
     /// What type of layout the source area(s) is allowed to have
     type SourceAreaLayoutTagRestriction: NeuronLayoutTag;
@@ -32,6 +34,20 @@ pub trait SynapseModel: Sized {
 
     /// The Quant Kind enum for this synapse model
     type QuantKind: core::fmt::Debug;
+
+    /// The Quant of this model represented as the Quant Kind Enum wrapper
+    const QUANT_KIND: Self::QuantKind;
+
+    /// The `SM*QuantEnum` enum of this synapse model, holding the data of payload tag `P` for any
+    /// of the model's quantizations
+    type QuantEnum<P: SMPayloadTag>: Into<SMEnum<P>> + TryFrom<SMEnum<P>>;
+
+    /// Wraps data of this synapse model and quantization into the model's quant enum
+    fn wrap<P: SMPayloadTag>(data: P::Of<Self>) -> Self::QuantEnum<P>;
+
+    /// Unwraps data of this synapse model and quantization from the model's quant enum, failing if
+    /// the enum holds a different quantization
+    fn try_unwrap<P: SMPayloadTag>(quant_enum: Self::QuantEnum<P>) -> Result<P::Of<Self>, SynapseModelEnumConversionError<Self::QuantKind>>;
 }
 
 /// Names one synapse model as a whole, across its quantization levels
@@ -47,7 +63,6 @@ where
     FIQ: FeagiIndexQuantization,
     SM: SynapseModel
 {}
-
 
 pub mod wrapped_indexing {
     use feagi_basis::create_wrapped_quantized_unsigned_integer;

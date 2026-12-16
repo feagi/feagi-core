@@ -4,9 +4,6 @@
 
 pub mod voxel_to_voxel;
 
-use core::fmt::Debug;
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::connectivity_generator::voxel_to_voxel::all_to_all::ConnectivityGeneratorVoxelAllToAll;
 use crate::connectivity_generator::voxel_to_voxel::all_to_voxel::ConnectivityGeneratorAllToVoxel;
 use crate::connectivity_generator::voxel_to_voxel::single_voxel::ConnectivityGeneratorSingleVoxel;
@@ -14,7 +11,10 @@ use crate::connectivity_generator::voxel_to_voxel::vector::ConnectivityGenerator
 use crate::connectivity_generator::voxel_to_voxel::voxel_to_all::ConnectivityGeneratorVoxelToAll;
 use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_model::wrapped_indexing::AxonBundleLocalSynapseCount;
+use crate::synapse_models::synapse_basis::wrapped_indexing::AxonBundleLocalSynapseCount;
+use core::fmt::Debug;
+use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
 /// Used to create or remove connections
 pub trait ConnectivityGenerator<FIQ: FeagiIndexQuantization>:

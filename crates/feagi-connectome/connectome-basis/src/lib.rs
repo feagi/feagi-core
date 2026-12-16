@@ -1,7 +1,7 @@
 //! Defines core structs needed for composable and non-composable burst engines
 
 pub mod quantization_levels;
-pub mod synapse_model;
+pub mod synapse_models;
 
 // Visualization index types are always available (neuron layouts use them). Only the burst
 // visualization data, backed by a heap allocated `BitBatchParDataVector`, requires alloc

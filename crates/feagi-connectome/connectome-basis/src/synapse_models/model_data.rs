@@ -1,7 +1,7 @@
+use crate::synapse_models::synapse_basis::SynapseModel;
 use core::fmt::Debug;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use crate::synapse_model::SynapseModel;
 
 
 /// The axon bundle level data that should be exposed to genome developers. Not mutable during
