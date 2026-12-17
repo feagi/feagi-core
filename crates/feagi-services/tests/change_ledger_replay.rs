@@ -196,6 +196,7 @@ impl GenomeService for LoadOnlyGenomeService {
             simulation_timestep: 0.01,
             genome_num: None,
             genome_timestamp: None,
+            genome_loaded: true,
         })
     }
     async fn save_genome(&self, _params: SaveGenomeParams) -> ServiceResult<String> {

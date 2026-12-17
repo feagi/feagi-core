@@ -179,8 +179,13 @@ pub async fn get_health_check(
             0.0
         }
     });
-    let simulation_timestep =
-        runtime_timestep.or_else(|| genome_info.as_ref().map(|info| info.simulation_timestep));
+    // The genome timestep is a placeholder when no genome is stored: never report it.
+    let simulation_timestep = runtime_timestep.or_else(|| {
+        genome_info
+            .as_ref()
+            .filter(|info| info.genome_loaded)
+            .map(|info| info.simulation_timestep)
+    });
     let genome_num = genome_info.as_ref().and_then(|info| info.genome_num);
     let genome_timestamp = genome_info.as_ref().and_then(|info| info.genome_timestamp);
 
@@ -202,6 +207,8 @@ pub async fn get_health_check(
     // Configuration values (should eventually come from config service)
     let influxdb_availability = false; // TODO: Get from monitoring service
     let latest_changes_saved_externally = false; // TODO: Get from state manager
+    // Connectome has areas. Not the same as `genome_loaded` (`/v1/genome/properties`): a
+    // stored genome that can be saved. The two can differ.
     let genome_availability = health.cortical_area_count > 0;
     // Real genome validity comes from the chain report, written by the
     // loader into core state. Falls back to `None` until a genome has

@@ -728,6 +728,74 @@ async fn test_health_check_reports_genome_loaded_after_service_load() {
     assert_eq!(body["genome_validity"], true, "{body}");
 }
 
+#[tokio::test]
+async fn test_genome_name_properties_and_save_with_no_genome_stored() {
+    let _genome_state = GENOME_STATE_LOCK.lock().await;
+    // The test state preloads a genome; resetting the connectome clears the stored one.
+    let state = build_test_state();
+    state
+        .genome_service
+        .reset_connectome()
+        .await
+        .expect("reset connectome");
+
+    let (status, body) = request_json(
+        create_http_server(state.clone()),
+        "GET",
+        "/v1/genome/name",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.is_null(), "{body}");
+
+    let (status, body) = request_json(
+        create_http_server(state.clone()),
+        "GET",
+        "/v1/genome/properties",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["genome_loaded"], false, "{body}");
+    assert_eq!(body["genome_title"], "", "{body}");
+    assert_eq!(body["genome_id"], "", "{body}");
+    assert!(body["simulation_timestep"].is_null(), "{body}");
+    assert_eq!(body["cortical_area_count"], 0, "{body}");
+
+    let (status, body) = request_json(
+        create_http_server(state.clone()),
+        "POST",
+        "/v1/genome/save",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    // The stored-genome case (real title, loaded true) is covered by the service test
+    // `genome_info_reports_loaded_and_real_title`; the preloaded test state shows it here.
+    let state = build_test_state();
+    let (status, body) = request_json(
+        create_http_server(state.clone()),
+        "GET",
+        "/v1/genome/name",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!("test"), "{body}");
+    let (_, body) = request_json(
+        create_http_server(state),
+        "GET",
+        "/v1/genome/properties",
+        None,
+    )
+    .await;
+    assert_eq!(body["genome_loaded"], true, "{body}");
+    assert_eq!(body["genome_id"], "test-genome", "{body}");
+    assert!(body["simulation_timestep"].as_f64().unwrap() > 0.0, "{body}");
+}
+
 #[cfg(feature = "feagi-agent")]
 struct ConfigEnvGuard {
     previous: Option<std::ffi::OsString>,
@@ -1921,6 +1989,7 @@ impl GenomeService for GatedGenomeService {
             simulation_timestep: 0.025,
             genome_num: None,
             genome_timestamp: None,
+            genome_loaded: true,
         })
     }
     async fn save_genome(

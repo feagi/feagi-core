@@ -835,15 +835,25 @@ impl GenomeServiceImpl {
         self.refresh_burst_runner_cache();
         self.clear_published_activity();
 
+        // The genome was stored above, so its metadata is the real id and title.
+        let (genome_id, genome_title) = {
+            let genome_opt = self.current_genome.read();
+            genome_opt
+                .as_ref()
+                .map(|g| (g.metadata.genome_id.clone(), g.metadata.genome_title.clone()))
+                .unwrap_or_default()
+        };
+
         Ok(GenomeInfo {
-            genome_id: "current".to_string(),
-            genome_title: "Current Genome".to_string(),
+            genome_id,
+            genome_title,
             version: "2.1".to_string(),
             cortical_area_count,
             brain_region_count,
             simulation_timestep,          // From genome physiology
             genome_num: Some(genome_num), // Actual load counter
             genome_timestamp,             // Timestamp when genome was loaded
+            genome_loaded: true,
         })
     }
 }
@@ -1189,13 +1199,20 @@ impl GenomeService for GenomeServiceImpl {
             (cortical_area_count, brain_region_count)
         }; // Lock dropped here
 
-        // Get simulation_timestep from stored genome if available
-        let simulation_timestep = {
+        // Stored genome: its id, title and timestep. With none stored the id and title are
+        // empty, `genome_loaded` is false and the timestep is a placeholder callers must not
+        // report (check `genome_loaded`).
+        let (genome_id, genome_title, simulation_timestep, genome_loaded) = {
             let genome_opt = self.current_genome.read();
-            genome_opt
-                .as_ref()
-                .map(|g| g.physiology.simulation_timestep)
-                .unwrap_or(0.025) // Default if no genome loaded
+            match genome_opt.as_ref() {
+                Some(g) => (
+                    g.metadata.genome_id.clone(),
+                    g.metadata.genome_title.clone(),
+                    g.physiology.simulation_timestep,
+                    true,
+                ),
+                None => (String::new(), String::new(), 0.025, false),
+            }
         };
 
         // Get actual genome load counter and timestamp
@@ -1211,14 +1228,15 @@ impl GenomeService for GenomeServiceImpl {
         let genome_timestamp = *self.genome_load_timestamp.read();
 
         Ok(GenomeInfo {
-            genome_id: "current".to_string(),
-            genome_title: "Current Genome".to_string(),
+            genome_id,
+            genome_title,
             version: "2.1".to_string(),
             cortical_area_count,
             brain_region_count,
             simulation_timestep,
             genome_num,
             genome_timestamp,
+            genome_loaded,
         })
     }
 
@@ -6219,6 +6237,57 @@ mod tests {
         );
         assert_eq!(stats["innate_neuron_count"], expected.innate_neuron_count);
         assert_eq!(stats["innate_synapse_count"], 0);
+    }
+
+    #[tokio::test]
+    async fn genome_info_reports_loaded_and_real_title() {
+        use super::GenomeServiceImpl;
+        use crate::traits::GenomeService;
+        use crate::types::LoadGenomeParams;
+        use feagi_brain_development::ConnectomeManager;
+        use feagi_npu_burst_engine::backend::CPUBackend;
+        use feagi_npu_burst_engine::{DynamicNPU, RustNPU, TracingMutex};
+        use feagi_npu_runtime::StdRuntime;
+        use std::sync::Arc;
+
+        let _state_guard = crate::impls::GENOME_STATE_TEST_LOCK.lock().await;
+        let manager = ConnectomeManager::instance();
+        {
+            let mut singleton = manager.write();
+            if singleton.get_npu().is_none() {
+                let npu = RustNPU::new(StdRuntime, CPUBackend::new(), 100_000, 1_000_000, 10)
+                    .expect("npu construct");
+                singleton.set_npu(Arc::new(TracingMutex::new(
+                    DynamicNPU::F32(npu),
+                    "genome-info-test-singleton-npu",
+                )));
+            }
+        }
+        let service = GenomeServiceImpl::new(manager);
+
+        // Nothing stored: not loaded, empty id and title.
+        let info = service.get_genome_info().await.expect("info");
+        assert!(!info.genome_loaded);
+        assert!(info.genome_id.is_empty());
+        assert!(info.genome_title.is_empty());
+
+        let genome = feagi_evolutionary::templates::create_genome_with_core_areas(
+            "genome-info-id".to_string(),
+            "Genome Info Title".to_string(),
+        );
+        let json_str = feagi_evolutionary::save_genome_to_json(&genome).expect("genome json");
+        let loaded = service
+            .load_genome(LoadGenomeParams { json_str })
+            .await
+            .expect("load genome");
+        assert!(loaded.genome_loaded);
+        assert_eq!(loaded.genome_title, "Genome Info Title");
+
+        let info = service.get_genome_info().await.expect("info");
+        assert!(info.genome_loaded);
+        assert_eq!(info.genome_id, "genome-info-id");
+        assert_eq!(info.genome_title, "Genome Info Title");
+        assert!(info.cortical_area_count > 0);
     }
 
     #[tokio::test]

@@ -2126,13 +2126,17 @@ async fn load_default_genome(
     path = "/v1/genome/name",
     tag = "genome",
     responses(
-        (status = 200, description = "Genome name", body = String)
+        (status = 200, description = "Genome title, or null when no genome is stored", body = Option<String>)
     )
 )]
-pub async fn get_name(State(_state): State<ApiState>) -> ApiResult<Json<String>> {
-    // Get genome metadata to extract name
-    // TODO: Implement proper genome name retrieval from genome service
-    Ok(Json("default_genome".to_string()))
+pub async fn get_name(State(state): State<ApiState>) -> ApiResult<Json<Option<String>>> {
+    // Always 200 (it doubles as a reachability probe); null means no genome is stored.
+    let info = state
+        .genome_service
+        .get_genome_info()
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(info.genome_loaded.then_some(info.genome_title)))
 }
 
 /// Get the genome creation or modification timestamp.
@@ -2155,7 +2159,8 @@ pub async fn get_timestamp(State(_state): State<ApiState>) -> ApiResult<Json<i64
     path = "/v1/genome/save",
     tag = "genome",
     responses(
-        (status = 200, description = "Genome saved", body = HashMap<String, String>)
+        (status = 200, description = "Genome saved", body = HashMap<String, String>),
+        (status = 409, description = "No genome is stored, so there is nothing to save")
     )
 )]
 pub async fn post_save(
@@ -2183,7 +2188,7 @@ pub async fn post_save(
     let genome_json = genome_service
         .save_genome(params)
         .await
-        .map_err(|e| ApiError::internal(format!("Failed to save genome: {}", e)))?;
+        .map_err(ApiError::from)?;
 
     // The stored genome physiology is the artifact. The live runner period is not
     // written over simulation_timestep; a connectome restore applies the stored value.
@@ -2476,20 +2481,54 @@ mod tests {
     }
 }
 
-/// Get genome properties including metadata, size, and configuration details.
+/// Get genome properties: id, title, whether a genome is stored, and its counts.
+///
+/// `genome_loaded` is true when a genome is stored and can be saved. It differs from
+/// `/v1/system/health_check`'s `genome_availability` (the connectome has areas).
+/// `simulation_timestep` is null when no genome is stored.
 #[utoipa::path(
     get,
     path = "/v1/genome/properties",
     tag = "genome",
     responses(
-        (status = 200, description = "Genome properties", body = HashMap<String, serde_json::Value>)
+        (status = 200, description = "Genome properties: genome_id, genome_title, genome_loaded, cortical_area_count, brain_region_count, simulation_timestep (null when no genome is stored)", body = HashMap<String, serde_json::Value>)
     )
 )]
 pub async fn get_properties(
-    State(_state): State<ApiState>,
+    State(state): State<ApiState>,
 ) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
-    // TODO: Implement proper metadata retrieval from genome service
-    Ok(Json(HashMap::new()))
+    let info = state
+        .genome_service
+        .get_genome_info()
+        .await
+        .map_err(ApiError::from)?;
+    let mut props = HashMap::new();
+    props.insert("genome_id".to_string(), serde_json::json!(info.genome_id));
+    props.insert(
+        "genome_title".to_string(),
+        serde_json::json!(info.genome_title),
+    );
+    props.insert(
+        "genome_loaded".to_string(),
+        serde_json::json!(info.genome_loaded),
+    );
+    props.insert(
+        "cortical_area_count".to_string(),
+        serde_json::json!(info.cortical_area_count),
+    );
+    props.insert(
+        "brain_region_count".to_string(),
+        serde_json::json!(info.brain_region_count),
+    );
+    props.insert(
+        "simulation_timestep".to_string(),
+        if info.genome_loaded {
+            serde_json::json!(info.simulation_timestep)
+        } else {
+            serde_json::Value::Null
+        },
+    );
+    Ok(Json(props))
 }
 
 /// Validate a genome structure for correctness and completeness.

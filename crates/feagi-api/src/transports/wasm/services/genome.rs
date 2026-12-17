@@ -61,6 +61,7 @@ impl GenomeService for WasmGenomeService {
             simulation_timestep: 0.0, // TODO: Extract from physiology config
             genome_num: None,
             genome_timestamp: Some(self.genome.metadata.timestamp as i64),
+            genome_loaded: true, // the wasm genome is not optional
         })
     }
 

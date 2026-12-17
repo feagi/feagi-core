@@ -596,9 +596,18 @@ pub struct GenomeInfo {
     pub version: String,
     pub cortical_area_count: usize,
     pub brain_region_count: usize,
-    pub simulation_timestep: f64, // Simulation timestep in seconds from physiology
-    pub genome_num: Option<i32>,  // Genome version/generation number
+    /// Simulation timestep in seconds from physiology. Meaningful only when
+    /// `genome_loaded` is true; with no stored genome it is a placeholder default.
+    pub simulation_timestep: f64,
+    pub genome_num: Option<i32>, // Genome version/generation number
     pub genome_timestamp: Option<i64>, // Unix timestamp when genome was loaded/created
+    /// True when a `RuntimeGenome` is stored, so the genome can be saved.
+    ///
+    /// Not the same as `/v1/system/health_check`'s `genome_availability`, which is
+    /// `cortical_area_count > 0`: a connectome can hold areas with no stored genome
+    /// (and a stored genome can have zero areas).
+    #[serde(default)]
+    pub genome_loaded: bool,
 }
 
 /// Parameters for loading a genome
