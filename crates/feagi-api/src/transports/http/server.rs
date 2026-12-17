@@ -78,6 +78,9 @@ pub struct ApiState {
     pub genome_transition_lock: Arc<tokio::sync::RwLock<()>>,
     /// Indicates whether a prioritized genome transition is currently in progress.
     pub genome_transition_in_progress: Arc<AtomicBool>,
+    /// The genome transition holding the lock now (kind, source, start time), for 409 text and
+    /// health_check. Set and cleared only by `run_genome_transition`.
+    pub genome_transition_holder: crate::common::genome_transition::GenomeTransitionHolderSlot,
     /// Most recent failed mutating HTTP request (POST/PUT/PATCH/DELETE with status >= 400).
     ///
     /// Surfaced by `GET /v1/system/last_failed_mutation` so agents can diagnose

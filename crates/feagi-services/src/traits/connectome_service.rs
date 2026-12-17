@@ -141,6 +141,23 @@ pub trait ConnectomeService: Send + Sync {
         Ok(map)
     }
 
+    /// Map every cortical ID (base64) to its non-empty `cortical_mapping_dst` object.
+    ///
+    /// Cheap (no neuron or synapse counting). The default goes through `list_cortical_areas`.
+    async fn get_cortical_mapping_dst_map(
+        &self,
+    ) -> ServiceResult<HashMap<String, serde_json::Value>> {
+        let mut map = HashMap::new();
+        for area in self.list_cortical_areas().await? {
+            if let Some(dst) = area.properties.get("cortical_mapping_dst") {
+                if dst.as_object().is_some_and(|obj| !obj.is_empty()) {
+                    map.insert(area.cortical_id.clone(), dst.clone());
+                }
+            }
+        }
+        Ok(map)
+    }
+
     /// Map every `cortical_idx` to its base64 cortical ID.
     ///
     /// Cheap (no per-area neuron or synapse counting), for callers that only translate

@@ -33,7 +33,7 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hasher;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tracing::{debug, error, info, trace, warn};
 use xxhash_rust::xxh64::Xxh64;
@@ -127,6 +127,21 @@ pub struct MemoryTwinDiagnostic {
     pub twin_parent_matches_src_parent: Option<bool>,
 }
 
+/// Guard returned by [`ConnectomeManager::begin_bulk_synapse_build`]; clears the deferral
+/// flag when dropped.
+#[must_use = "dropping the guard immediately ends the bulk synapse build"]
+pub struct BulkSynapseBuildGuard {
+    flag: Option<Arc<AtomicBool>>,
+}
+
+impl Drop for BulkSynapseBuildGuard {
+    fn drop(&mut self) {
+        if let Some(flag) = &self.flag {
+            flag.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
 /// Central manager for the FEAGI connectome
 ///
 /// ## Responsibilities
@@ -206,6 +221,20 @@ pub struct ConnectomeManager {
     /// Cached synapse count (lock-free read) - updated by burst engine
     /// This prevents health checks from blocking on NPU lock
     cached_synapse_count: Arc<AtomicUsize>,
+
+    /// True while a full brain load applies many mappings in a row (see
+    /// [`ConnectomeManager::begin_bulk_synapse_build`]). While set, the per-rule
+    /// synapse-index rebuilds in the mapping-application path are skipped and the caller
+    /// rebuilds once at the end. Shared so the guard can clear it without a manager lock.
+    bulk_synapse_build: Arc<AtomicBool>,
+
+    /// Test switch: when true `begin_bulk_synapse_build` leaves deferral off (old behaviour).
+    #[cfg(test)]
+    bulk_synapse_build_disabled_for_test: bool,
+
+    /// Test counter of synapse-index rebuilds performed by the mapping-application path.
+    #[cfg(test)]
+    mapping_index_rebuilds: Arc<AtomicUsize>,
 
     /// Per-area neuron count cache (lock-free reads) - updated when neurons are created/deleted
     /// This prevents health checks from blocking on NPU lock
@@ -309,6 +338,11 @@ impl ConnectomeManager {
             plasticity_executor: None,
             cached_neuron_count: Arc::new(AtomicUsize::new(0)),
             cached_synapse_count: Arc::new(AtomicUsize::new(0)),
+            bulk_synapse_build: Arc::new(AtomicBool::new(false)),
+            #[cfg(test)]
+            bulk_synapse_build_disabled_for_test: false,
+            #[cfg(test)]
+            mapping_index_rebuilds: Arc::new(AtomicUsize::new(0)),
             cached_neuron_counts_per_area: Arc::new(RwLock::new(HashMap::new())),
             cached_synapse_counts_per_area: Arc::new(RwLock::new(HashMap::new())),
             initialized: false,
@@ -386,6 +420,11 @@ impl ConnectomeManager {
             plasticity_executor: None,
             cached_neuron_count: Arc::new(AtomicUsize::new(0)),
             cached_synapse_count: Arc::new(AtomicUsize::new(0)),
+            bulk_synapse_build: Arc::new(AtomicBool::new(false)),
+            #[cfg(test)]
+            bulk_synapse_build_disabled_for_test: false,
+            #[cfg(test)]
+            mapping_index_rebuilds: Arc::new(AtomicUsize::new(0)),
             cached_neuron_counts_per_area: Arc::new(RwLock::new(HashMap::new())),
             cached_synapse_counts_per_area: Arc::new(RwLock::new(HashMap::new())),
             initialized: false,
@@ -431,6 +470,11 @@ impl ConnectomeManager {
             plasticity_executor: None,
             cached_neuron_count: Arc::new(AtomicUsize::new(0)),
             cached_synapse_count: Arc::new(AtomicUsize::new(0)),
+            bulk_synapse_build: Arc::new(AtomicBool::new(false)),
+            #[cfg(test)]
+            bulk_synapse_build_disabled_for_test: false,
+            #[cfg(test)]
+            mapping_index_rebuilds: Arc::new(AtomicUsize::new(0)),
             cached_neuron_counts_per_area: Arc::new(RwLock::new(HashMap::new())),
             cached_synapse_counts_per_area: Arc::new(RwLock::new(HashMap::new())),
             initialized: false,
@@ -6677,6 +6721,53 @@ impl ConnectomeManager {
         }
     }
 
+    /// Start a bulk synapse build: while the returned guard is alive, the mapping-application
+    /// path ([`Self::apply_cortical_mapping`] and everything below it) skips its per-rule
+    /// rebuild of the NPU synapse index (and the STDP mapping index rebuilt with it). The
+    /// caller must call `NPU::rebuild_synapse_index()` once after the last mapping, before
+    /// anything queries or propagates through the index.
+    ///
+    /// Safe because nothing in the mapping-application path reads the synapse index between
+    /// rules: morphologies read neuron storage and area geometry, plastic-mapping registration
+    /// scans synapse storage directly, and the modulation-group stamp uses the raw storage
+    /// count. Dropping the guard (also on error or panic) restores immediate rebuilds.
+    ///
+    /// Only a full genome load should use this; single mappings (REST update, regeneration)
+    /// keep rebuilding immediately.
+    pub fn begin_bulk_synapse_build(&self) -> BulkSynapseBuildGuard {
+        #[cfg(test)]
+        if self.bulk_synapse_build_disabled_for_test {
+            return BulkSynapseBuildGuard { flag: None };
+        }
+        self.bulk_synapse_build.store(true, Ordering::SeqCst);
+        BulkSynapseBuildGuard {
+            flag: Some(Arc::clone(&self.bulk_synapse_build)),
+        }
+    }
+
+    /// Test switch: keep the old behaviour (rebuild after every rule) during a full load.
+    #[cfg(test)]
+    pub(crate) fn set_bulk_synapse_build_disabled_for_test(&mut self, disabled: bool) {
+        self.bulk_synapse_build_disabled_for_test = disabled;
+    }
+
+    /// Test counter: synapse-index rebuilds done by the mapping-application path.
+    #[cfg(test)]
+    pub(crate) fn mapping_index_rebuilds_for_test(&self) -> usize {
+        self.mapping_index_rebuilds.load(Ordering::Relaxed)
+    }
+
+    /// Rebuild the NPU synapse index after a morphology created synapses, unless a bulk
+    /// synapse build is active (then the caller rebuilds once at the end).
+    fn rebuild_synapse_index_unless_bulk(&self, npu: &mut feagi_npu_burst_engine::DynamicNPU) {
+        if self.bulk_synapse_build.load(Ordering::SeqCst) {
+            return;
+        }
+        #[cfg(test)]
+        self.mapping_index_rebuilds.fetch_add(1, Ordering::Relaxed);
+        npu.rebuild_synapse_index();
+    }
+
     /// Apply cortical mapping for a specific area pair
     fn apply_cortical_mapping_for_pair(
         &mut self,
@@ -6959,7 +7050,7 @@ impl ConnectomeManager {
                     delay_bursts,
                 )?;
                 // Ensure the propagation engine sees the newly created synapses immediately
-                npu.rebuild_synapse_index();
+                self.rebuild_synapse_index_unless_bulk(npu);
                 Ok(count as usize)
             }
             "centered_projector" => {
@@ -7000,7 +7091,7 @@ impl ConnectomeManager {
                     delay_bursts,
                 )?;
                 if count > 0 {
-                    npu.rebuild_synapse_index();
+                    self.rebuild_synapse_index_unless_bulk(npu);
                 }
                 Ok(count as usize)
             }
@@ -7092,7 +7183,7 @@ impl ConnectomeManager {
                         SYNAPSE_EDGE_ASSOCIATIVE_MEMORY,
                         delay_bursts,
                     )?;
-                    npu.rebuild_synapse_index();
+                    self.rebuild_synapse_index_unless_bulk(npu);
                     Ok(count as usize)
                 } else {
                     Ok(0)
@@ -7195,7 +7286,7 @@ impl ConnectomeManager {
                     );
                     // Rebuild synapse index while we still have the lock
                     if count > 0 {
-                        npu.rebuild_synapse_index();
+                        self.rebuild_synapse_index_unless_bulk(npu);
                     }
                     count
                 };
@@ -7203,7 +7294,7 @@ impl ConnectomeManager {
                 // Ensure the propagation engine sees the newly created synapses immediately (batched version only)
                 if count > 0 && estimated_neurons > 100_000 {
                     let mut npu_lock = npu_arc.lock().unwrap();
-                    npu_lock.rebuild_synapse_index();
+                    self.rebuild_synapse_index_unless_bulk(&mut npu_lock);
                 }
 
                 Ok(count)
@@ -7278,7 +7369,7 @@ impl ConnectomeManager {
                         delay_bursts,
                     )?;
                 if count > 0 {
-                    npu.rebuild_synapse_index();
+                    self.rebuild_synapse_index_unless_bulk(npu);
                 }
                 Ok(count as usize)
             }
@@ -7308,7 +7399,7 @@ impl ConnectomeManager {
                         delay_bursts,
                     )?;
                 if count > 0 {
-                    npu.rebuild_synapse_index();
+                    self.rebuild_synapse_index_unless_bulk(npu);
                 }
                 Ok(count as usize)
             }
@@ -7349,7 +7440,7 @@ impl ConnectomeManager {
                     delay_bursts,
                 )?;
                 if count > 0 {
-                    npu.rebuild_synapse_index();
+                    self.rebuild_synapse_index_unless_bulk(npu);
                 }
                 Ok(count as usize)
             }
@@ -7390,7 +7481,7 @@ impl ConnectomeManager {
                     delay_bursts,
                 )?;
                 if count > 0 {
-                    npu.rebuild_synapse_index();
+                    self.rebuild_synapse_index_unless_bulk(npu);
                 }
                 Ok(count as usize)
             }
@@ -7431,7 +7522,7 @@ impl ConnectomeManager {
                     delay_bursts,
                 )?;
                 if count > 0 {
-                    npu.rebuild_synapse_index();
+                    self.rebuild_synapse_index_unless_bulk(npu);
                 }
                 Ok(count as usize)
             }
@@ -7473,7 +7564,7 @@ impl ConnectomeManager {
                     delay_bursts,
                 )?;
                 if count > 0 {
-                    npu.rebuild_synapse_index();
+                    self.rebuild_synapse_index_unless_bulk(npu);
                 }
                 Ok(count as usize)
             }
@@ -7627,7 +7718,7 @@ impl ConnectomeManager {
                         )?;
                         // Ensure the propagation engine sees the newly created synapses immediately,
                         // and avoid a second outer NPU mutex acquisition later in the mapping update path.
-                        npu.rebuild_synapse_index();
+                        self.rebuild_synapse_index_unless_bulk(&mut npu);
                         Ok(count as usize)
                     } else {
                         Ok(0)
@@ -7741,7 +7832,7 @@ impl ConnectomeManager {
                         delay_bursts,
                     )?;
                     if count > 0 {
-                        npu.rebuild_synapse_index();
+                        self.rebuild_synapse_index_unless_bulk(&mut npu);
                     }
                     Ok(count as usize)
                 }
@@ -7799,7 +7890,7 @@ impl ConnectomeManager {
                             delay_bursts,
                         )?;
                     if count > 0 {
-                        npu.rebuild_synapse_index();
+                        self.rebuild_synapse_index_unless_bulk(&mut npu);
                     }
                     Ok(count as usize)
                 }
@@ -10117,6 +10208,50 @@ impl ConnectomeManager {
                 .get_cortical_area_stats(&cortical_id_b64)
                 .map(|stats| (stats.incoming_synapse_count, stats.outgoing_synapse_count)),
         }
+    }
+
+    /// `(incoming, outgoing)` synapse counts for one area, computed once (one synapse scan).
+    /// Use this instead of calling both `get_incoming_synapse_count_in_area` and
+    /// `get_outgoing_synapse_count_in_area`, which would scan twice. `(0, 0)` when unknown.
+    pub fn get_synapse_counts_in_area(&self, cortical_id: &CorticalID) -> (usize, usize) {
+        self.area_synapse_counts(cortical_id).unwrap_or((0, 0))
+    }
+
+    /// `(incoming, outgoing)` synapse counts for EVERY area, from one NPU lock and one scan
+    /// of the synapse storage. Refreshes the StateManager stats cache for each area like the
+    /// single-area path, and falls back to that cache when the NPU is unavailable. Areas
+    /// without a count are absent from the map (callers treat them as `(0, 0)`).
+    pub fn get_all_area_synapse_counts(&self) -> HashMap<CorticalID, (usize, usize)> {
+        let counted = self.npu.as_ref().and_then(|npu| {
+            npu.lock()
+                .ok()
+                .map(|npu| npu.get_all_cortical_area_synapse_counts())
+        });
+
+        let state_manager = StateManager::instance();
+        let state_manager = state_manager.read();
+        let mut result = HashMap::with_capacity(self.cortical_id_to_idx.len());
+        for (cortical_id, cortical_idx) in self.cortical_id_to_idx.iter() {
+            let cortical_id_b64 = cortical_id.as_base_64();
+            let entry = match &counted {
+                Some(all) => {
+                    let (incoming, outgoing) = all.get(cortical_idx).copied().unwrap_or((0, 0));
+                    state_manager.set_cortical_area_synapse_counts(
+                        &cortical_id_b64,
+                        incoming,
+                        outgoing,
+                    );
+                    Some((incoming, outgoing))
+                }
+                None => state_manager
+                    .get_cortical_area_stats(&cortical_id_b64)
+                    .map(|stats| (stats.incoming_synapse_count, stats.outgoing_synapse_count)),
+            };
+            if let Some(entry) = entry {
+                result.insert(*cortical_id, entry);
+            }
+        }
+        result
     }
 
     /// Genome-expressed synapses among the given cortical areas, counted from the NPU's

@@ -7238,6 +7238,86 @@ impl<
         (incoming, outgoing)
     }
 
+    /// `(incoming, outgoing)` valid synapse counts for every registered cortical area, in
+    /// ONE pass over the synapse arrays.
+    ///
+    /// Same semantics as [`Self::get_cortical_area_synapse_counts`] (valid synapses only;
+    /// dynamic memory neurons count for the area their `neuron_to_area` mapping names), but
+    /// the cost is one scan for the whole brain instead of one scan per area. Every
+    /// registered area has an entry, zero when it has no synapses.
+    pub fn get_all_cortical_area_synapse_counts(&self) -> ahash::AHashMap<u32, (usize, usize)> {
+        let area_names: Vec<(u32, String)> = self
+            .area_id_to_name
+            .read()
+            .unwrap()
+            .iter()
+            .map(|(idx, name)| (*idx, name.clone()))
+            .collect();
+        let mut counts: ahash::AHashMap<u32, (usize, usize)> = area_names
+            .iter()
+            .map(|(idx, _)| (*idx, (0usize, 0usize)))
+            .collect();
+        if area_names.is_empty() {
+            return counts;
+        }
+        // Dense lookup table indexed by cortical index (None = unregistered index).
+        let max_idx = area_names.iter().map(|(idx, _)| *idx).max().unwrap_or(0) as usize;
+        let mut slot_of_idx: Vec<Option<usize>> = vec![None; max_idx + 1];
+        let mut slots: Vec<(u32, usize, usize)> = Vec::with_capacity(area_names.len());
+        for (idx, _) in &area_names {
+            slot_of_idx[*idx as usize] = Some(slots.len());
+            slots.push((*idx, 0, 0));
+        }
+        // Memory neuron id -> slot, resolved the same way as dynamic_memory_neuron_ids_in_area.
+        let mut idx_of_cortical_id: ahash::AHashMap<CorticalID, u32> = ahash::AHashMap::new();
+        for (idx, name) in &area_names {
+            if let Ok(id) = CorticalID::try_from_base_64(name) {
+                idx_of_cortical_id.insert(id, *idx);
+            }
+        }
+        let memory_slot: ahash::AHashMap<u32, usize> = {
+            let engine = self.propagation_engine.read().unwrap();
+            engine
+                .neuron_to_area
+                .iter()
+                .filter(|(neuron_id, _)| neuron_id.0 >= MEMORY_NEURON_ID_START)
+                .filter_map(|(neuron_id, mapped)| {
+                    let idx = idx_of_cortical_id.get(mapped)?;
+                    Some((neuron_id.0, slot_of_idx[*idx as usize]?))
+                })
+                .collect()
+        };
+
+        let neurons = self.neuron_storage.read().unwrap();
+        let synapses = self.synapse_storage.read().unwrap();
+        let neuron_areas = neurons.cortical_areas();
+        let valid = synapses.valid_mask();
+        let sources = synapses.source_neurons();
+        let targets = synapses.target_neurons();
+        let slot_of = |neuron: u32| -> Option<usize> {
+            if neuron >= MEMORY_NEURON_ID_START {
+                return memory_slot.get(&neuron).copied();
+            }
+            let idx = *neuron_areas.get(neuron as usize)? as usize;
+            slot_of_idx.get(idx).copied().flatten()
+        };
+        for i in 0..synapses.count() {
+            if !valid[i] {
+                continue;
+            }
+            if let Some(slot) = slot_of(targets[i]) {
+                slots[slot].1 += 1;
+            }
+            if let Some(slot) = slot_of(sources[i]) {
+                slots[slot].2 += 1;
+            }
+        }
+        for (idx, incoming, outgoing) in slots {
+            counts.insert(idx, (incoming, outgoing));
+        }
+        counts
+    }
+
     /// Count valid synapses that a genome expresses inside a set of cortical areas.
     ///
     /// A synapse counts when its source and its target are both regular neurons living in
@@ -10903,6 +10983,94 @@ mod tests {
             .fold((0, 0), |a, c| (a.0 + c.0, a.1 + c.1));
         assert_eq!(inc, total);
         assert_eq!(out, total);
+    }
+
+    #[test]
+    fn all_area_synapse_counts_match_per_area_counts() {
+        use feagi_npu_neural::types::NeuronId;
+        use feagi_npu_neural::{SynapseType, SynapticPsp, SynapticWeight};
+        use feagi_structures::genomic::cortical_area::CorticalID;
+
+        let mut npu =
+            <RustNPU<feagi_npu_runtime::StdRuntime, f32, crate::backend::CPUBackend>>::new_cpu_only(
+                100, 1000, 8,
+            );
+        let area_a = CorticalID::try_from_bytes(b"mdns0001").unwrap();
+        let area_b = CorticalID::try_from_bytes(b"mdns0002").unwrap();
+        let area_m = CorticalID::try_from_bytes(b"mmem0001").unwrap();
+        let area_empty = CorticalID::try_from_bytes(b"mdns0003").unwrap();
+        npu.register_cortical_area(10, area_a.as_base_64());
+        npu.register_cortical_area(11, area_b.as_base_64());
+        npu.register_cortical_area(20, area_m.as_base_64());
+        npu.register_cortical_area(30, area_empty.as_base_64());
+        let add = |npu: &mut RustNPU<_, f32, _>, area: u32, x: u32| {
+            npu.add_neuron(
+                1.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                area,
+                x,
+                0,
+                0,
+            )
+            .unwrap()
+        };
+        let a0 = add(&mut npu, 10, 0);
+        let a1 = add(&mut npu, 10, 1);
+        let b0 = add(&mut npu, 11, 0);
+        let b1 = add(&mut npu, 11, 1);
+        let mem = 50_000_000u32;
+        npu.register_dynamic_neuron_mapping(mem, area_m);
+        // Memory neuron whose mapping is never registered: counts for no area.
+        let orphan_mem = 50_000_005u32;
+
+        let edges = [
+            (a0.0, a1.0), // inside A
+            (a0.0, b0.0), // A -> B
+            (a1.0, b0.0), // A -> B
+            (b0.0, a0.0), // B -> A
+            (b1.0, b1.0), // self loop in B
+            (a0.0, mem),  // A -> memory
+            (mem, b1.0),  // memory -> B
+            (mem, mem),   // inside memory
+            (orphan_mem, a0.0),
+            (b0.0, b1.0), // removed below: invalid
+        ];
+        for (src, dst) in edges {
+            npu.add_synapse(
+                NeuronId(src),
+                NeuronId(dst),
+                SynapticWeight(1.0),
+                SynapticPsp(1.0),
+                SynapseType::Excitatory,
+                SYNAPSE_EDGE_ASSOCIATIVE_MEMORY,
+                1,
+            )
+            .unwrap();
+        }
+        assert!(npu.remove_synapse(b0, b1));
+
+        let all = npu.get_all_cortical_area_synapse_counts();
+        assert_eq!(all.len(), 4);
+        for idx in [10u32, 11, 20, 30] {
+            assert_eq!(
+                all[&idx],
+                npu.get_cortical_area_synapse_counts(idx),
+                "area {idx}"
+            );
+        }
+        assert_eq!(all[&10], (3, 4));
+        assert_eq!(all[&11], (4, 2));
+        assert_eq!(all[&20], (2, 2));
+        assert_eq!(all[&30], (0, 0));
     }
 
     #[test]

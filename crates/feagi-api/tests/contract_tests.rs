@@ -406,6 +406,7 @@ fn build_test_state() -> ApiState {
         amalgamation_state: ApiState::init_amalgamation_state(),
         genome_transition_lock,
         genome_transition_in_progress,
+        genome_transition_holder: ApiState::init_genome_transition_holder(),
         last_failed_mutation: ApiState::init_last_failed_mutation(),
         change_ledger: Some(change_ledger),
         #[cfg(feature = "feagi-agent")]
@@ -420,6 +421,8 @@ struct RuntimeTransitionTracker {
     visualization_subscriptions: Mutex<HashSet<String>>,
     /// Every `set_frequency` call, in order (registration must never add one).
     frequency_calls: Mutex<Vec<f64>>,
+    /// Whether the burst engine is running (`start`/`stop` flip it; `get_status` reports it).
+    running: std::sync::atomic::AtomicBool,
 }
 
 #[cfg(feature = "feagi-agent")]
@@ -438,9 +441,11 @@ impl TrackingRuntimeService {
 #[async_trait::async_trait]
 impl feagi_services::RuntimeService for TrackingRuntimeService {
     async fn start(&self) -> feagi_services::ServiceResult<()> {
+        self.tracker.running.store(true, Ordering::SeqCst);
         Ok(())
     }
     async fn stop(&self) -> feagi_services::ServiceResult<()> {
+        self.tracker.running.store(false, Ordering::SeqCst);
         Ok(())
     }
     async fn pause(&self) -> feagi_services::ServiceResult<()> {
@@ -463,7 +468,7 @@ impl feagi_services::RuntimeService for TrackingRuntimeService {
             .copied()
             .unwrap_or(40.0);
         Ok(feagi_services::RuntimeStatus {
-            is_running: false,
+            is_running: self.tracker.running.load(Ordering::SeqCst),
             is_paused: false,
             frequency_hz,
             burst_count: 0,
@@ -1883,9 +1888,263 @@ async fn test_cortical_area_read_waits_for_genome_transition() {
     assert_eq!(status, StatusCode::OK);
 }
 
-#[tokio::test]
-async fn test_reads_overlap_but_exclude_genome_transition() {
-    let state = build_test_state();
+/// A genome service whose `load_genome` waits until released, standing in for a long
+/// synapse build. Everything else is unused by the transition tests.
+#[cfg(feature = "feagi-agent")]
+struct GatedGenomeService {
+    started: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+#[cfg(feature = "feagi-agent")]
+fn gated_not_implemented<T>() -> feagi_services::ServiceResult<T> {
+    Err(feagi_services::ServiceError::NotImplemented(
+        "GatedGenomeService".to_string(),
+    ))
+}
+
+#[cfg(feature = "feagi-agent")]
+#[async_trait::async_trait]
+impl GenomeService for GatedGenomeService {
+    async fn load_genome(
+        &self,
+        _params: feagi_services::LoadGenomeParams,
+    ) -> feagi_services::ServiceResult<feagi_services::types::GenomeInfo> {
+        self.started.notify_one();
+        self.release.notified().await;
+        Ok(feagi_services::types::GenomeInfo {
+            genome_id: "gated".to_string(),
+            genome_title: "gated".to_string(),
+            version: "0".to_string(),
+            cortical_area_count: 0,
+            brain_region_count: 0,
+            simulation_timestep: 0.025,
+            genome_num: None,
+            genome_timestamp: None,
+        })
+    }
+    async fn save_genome(
+        &self,
+        _params: feagi_services::types::SaveGenomeParams,
+    ) -> feagi_services::ServiceResult<String> {
+        gated_not_implemented()
+    }
+    async fn export_region_genome(
+        &self,
+        _region_id: String,
+    ) -> feagi_services::ServiceResult<String> {
+        gated_not_implemented()
+    }
+    async fn get_genome_info(
+        &self,
+    ) -> feagi_services::ServiceResult<feagi_services::types::GenomeInfo> {
+        gated_not_implemented()
+    }
+    async fn validate_genome(&self, _json_str: String) -> feagi_services::ServiceResult<bool> {
+        gated_not_implemented()
+    }
+    async fn reset_connectome(&self) -> feagi_services::ServiceResult<()> {
+        Ok(())
+    }
+    async fn update_cortical_area(
+        &self,
+        _cortical_id: &str,
+        _changes: HashMap<String, Value>,
+    ) -> feagi_services::ServiceResult<feagi_services::types::CorticalAreaInfo> {
+        gated_not_implemented()
+    }
+    async fn create_cortical_areas(
+        &self,
+        _params: Vec<CreateCorticalAreaParams>,
+    ) -> feagi_services::ServiceResult<Vec<feagi_services::types::CorticalAreaInfo>> {
+        gated_not_implemented()
+    }
+    async fn list_modulator_types(&self) -> feagi_services::ServiceResult<Vec<String>> {
+        gated_not_implemented()
+    }
+    async fn list_modulators(&self) -> feagi_services::ServiceResult<Value> {
+        gated_not_implemented()
+    }
+    async fn get_modulator(&self, _id: &str) -> feagi_services::ServiceResult<Value> {
+        gated_not_implemented()
+    }
+    async fn create_modulator(
+        &self,
+        _id: String,
+        _write: feagi_evolutionary::ModulatorWrite,
+    ) -> feagi_services::ServiceResult<Value> {
+        gated_not_implemented()
+    }
+    async fn update_modulator(
+        &self,
+        _id: &str,
+        _write: feagi_evolutionary::ModulatorWrite,
+    ) -> feagi_services::ServiceResult<Value> {
+        gated_not_implemented()
+    }
+    async fn rename_modulator(
+        &self,
+        _old_id: &str,
+        _new_id: String,
+    ) -> feagi_services::ServiceResult<()> {
+        gated_not_implemented()
+    }
+    async fn modulator_usage(&self, _id: &str) -> feagi_services::ServiceResult<Value> {
+        gated_not_implemented()
+    }
+    async fn delete_modulator(&self, _id: &str, _force: bool) -> feagi_services::ServiceResult<()> {
+        gated_not_implemented()
+    }
+    async fn set_simulation_timestep(
+        &self,
+        _timestep_s: f64,
+    ) -> feagi_services::ServiceResult<f64> {
+        gated_not_implemented()
+    }
+}
+
+/// Test state whose genome load is gated and whose burst engine tracks running/stopped.
+#[cfg(feature = "feagi-agent")]
+fn gated_transition_state(
+    running: bool,
+) -> (
+    ApiState,
+    Arc<RuntimeTransitionTracker>,
+    Arc<tokio::sync::Notify>,
+    Arc<tokio::sync::Notify>,
+) {
+    let tracker = Arc::new(RuntimeTransitionTracker::default());
+    tracker.running.store(running, Ordering::SeqCst);
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let mut state = build_test_state();
+    state.runtime_service = Arc::new(TrackingRuntimeService::new(Arc::clone(&tracker)))
+        as Arc<dyn RuntimeService + Send + Sync>;
+    state.genome_service = Arc::new(GatedGenomeService {
+        started: Arc::clone(&started),
+        release: Arc::clone(&release),
+    }) as Arc<dyn GenomeService + Send + Sync>;
+    (state, tracker, started, release)
+}
+
+#[cfg(feature = "feagi-agent")]
+#[tokio::test(start_paused = true)]
+async fn test_dropped_upload_request_leaves_transition_running_and_second_upload_gets_409() {
+    let _genome_state = GENOME_STATE_LOCK.lock().await;
+    let (state, tracker, started, release) = gated_transition_state(true);
+    let lock = Arc::clone(&state.genome_transition_lock);
+    let app = create_http_server(state);
+
+    let upload = tokio::spawn(request_json(
+        app.clone(),
+        "POST",
+        "/v1/genome/upload",
+        Some(json!({"any": "genome"})),
+    ));
+    started.notified().await;
+    // The client goes away mid-build: the handler future is dropped.
+    upload.abort();
+    let _ = upload.await;
+
+    let (status, health) = request_json(app.clone(), "GET", "/v1/system/health_check", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(health["genome_state"], "loading", "{health}");
+    assert_eq!(health["genome_transition"]["kind"], "upload", "{health}");
+    assert_eq!(
+        health["genome_transition"]["source"], "post_upload",
+        "{health}"
+    );
+    assert!(
+        health["genome_transition"]["started_at"].is_string(),
+        "{health}"
+    );
+    assert!(
+        !tracker.running.load(Ordering::SeqCst),
+        "burst engine stays stopped while the build runs"
+    );
+
+    // A second upload in that window is refused with the holder named.
+    let (status, body) = request_json(
+        app.clone(),
+        "POST",
+        "/v1/genome/upload",
+        Some(json!({"any": "genome"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(
+        message.starts_with("A genome upload from post_upload started at ")
+            && message.ends_with(" is still in progress; wait for it to finish."),
+        "{message}"
+    );
+
+    // The build ends: the transition completes on its own.
+    release.notify_one();
+    let _drained = lock.read().await;
+    let (_, health) = request_json(app, "GET", "/v1/system/health_check", None).await;
+    assert_eq!(health["genome_state"], "loaded", "{health}");
+    assert!(health["genome_transition"].is_null(), "{health}");
+    assert!(
+        tracker.running.load(Ordering::SeqCst),
+        "burst engine running state is restored at the end"
+    );
+}
+
+#[cfg(feature = "feagi-agent")]
+#[tokio::test(start_paused = true)]
+async fn test_upload_waits_for_a_slow_get_then_succeeds() {
+    let _genome_state = GENOME_STATE_LOCK.lock().await;
+    let (state, _tracker, _started, release) = gated_transition_state(false);
+    release.notify_one();
+    let lock = Arc::clone(&state.genome_transition_lock);
+    let in_flight_get = Arc::clone(&lock).read_owned().await;
+    let app = create_http_server(state);
+
+    let upload = tokio::spawn(request_json(
+        app,
+        "POST",
+        "/v1/genome/upload",
+        Some(json!({"any": "genome"})),
+    ));
+    // The GET ends within the 5 s bound.
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        drop(in_flight_get);
+    });
+    let (status, body) = upload.await.expect("upload task");
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[cfg(feature = "feagi-agent")]
+#[tokio::test(start_paused = true)]
+async fn test_upload_gets_reader_message_when_gets_outlast_the_wait() {
+    let _genome_state = GENOME_STATE_LOCK.lock().await;
+    let (state, _tracker, _started, _release) = gated_transition_state(false);
+    let in_flight_get = Arc::clone(&state.genome_transition_lock).read_owned().await;
+    let app = create_http_server(state);
+
+    let (status, body) = request_json(
+        app,
+        "POST",
+        "/v1/genome/upload",
+        Some(json!({"any": "genome"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["message"],
+        "Requests reading the brain are still finishing; try again in a moment."
+    );
+    drop(in_flight_get);
+}
+
+#[cfg(feature = "feagi-agent")]
+#[tokio::test(start_paused = true)]
+async fn test_reads_overlap_and_genome_transition_waits_then_proceeds() {
+    let _genome_state = GENOME_STATE_LOCK.lock().await;
+    let (state, _tracker, _started, release) = gated_transition_state(false);
+    release.notify_one();
     let lock = Arc::clone(&state.genome_transition_lock);
     // Simulate a slow in-flight GET that holds the shared transition lock.
     let in_flight_read = Arc::clone(&lock).read_owned().await;
@@ -1893,9 +2152,9 @@ async fn test_reads_overlap_but_exclude_genome_transition() {
 
     // A second GET must run to completion while the first one is still in flight.
     let second = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
+        Duration::from_secs(1),
         request_json(
-            app,
+            app.clone(),
             "GET",
             "/v1/cortical_area/cortical_area_name_list",
             None,
@@ -1905,16 +2164,22 @@ async fn test_reads_overlap_but_exclude_genome_transition() {
     .expect("a GET must not be serialized behind another in-flight GET");
     assert_eq!(second.0, StatusCode::OK);
 
-    // A genome transition (try_write) is still refused while a read is in flight.
+    // A genome transition waits while a read is in flight...
+    let upload = tokio::spawn(request_json(
+        app,
+        "POST",
+        "/v1/genome/upload",
+        Some(json!({"any": "genome"})),
+    ));
+    tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(
-        lock.try_write().is_err(),
+        !upload.is_finished(),
         "transition must not start while a GET is in flight"
     );
+    // ...and proceeds once reads have drained.
     drop(in_flight_read);
-    assert!(
-        lock.try_write().is_ok(),
-        "transition may start once reads have drained"
-    );
+    let (status, body) = upload.await.expect("upload task");
+    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 #[tokio::test]

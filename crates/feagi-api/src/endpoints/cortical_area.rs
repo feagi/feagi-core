@@ -703,25 +703,8 @@ pub async fn get_cortical_map_detailed(
     State(state): State<ApiState>,
 ) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
     let connectome_service = state.connectome_service.as_ref();
-    match connectome_service.list_cortical_areas().await {
-        Ok(areas) => {
-            let mut map: HashMap<String, serde_json::Value> = HashMap::new();
-
-            for area in areas {
-                // Extract cortical_mapping_dst from area properties
-                if let Some(cortical_mapping_dst) = area.properties.get("cortical_mapping_dst") {
-                    if !cortical_mapping_dst.is_null()
-                        && cortical_mapping_dst
-                            .as_object()
-                            .is_some_and(|obj| !obj.is_empty())
-                    {
-                        map.insert(area.cortical_id.clone(), cortical_mapping_dst.clone());
-                    }
-                }
-            }
-
-            Ok(Json(map))
-        }
+    match connectome_service.get_cortical_mapping_dst_map().await {
+        Ok(map) => Ok(Json(map)),
         Err(e) => Err(ApiError::internal(format!(
             "Failed to get detailed map: {}",
             e
@@ -1772,6 +1755,20 @@ fn requested_psp_uniform_distribution(
         .and_then(|v| v.as_bool())
 }
 
+/// Fill byte 7 of a custom/memory cortical id: try `start`, `start+1`, ... (wrapping) until
+/// `is_taken` reports the candidate id free. Returns `None` when all 256 values are taken.
+fn pick_free_custom_cortical_id(
+    prefix: [u8; 8],
+    start: u8,
+    is_taken: impl Fn(&[u8; 8]) -> bool,
+) -> Option<[u8; 8]> {
+    (0..=255u8).find_map(|offset| {
+        let mut candidate = prefix;
+        candidate[7] = start.wrapping_add(offset);
+        (!is_taken(&candidate)).then_some(candidate)
+    })
+}
+
 /// Create a custom cortical area for internal processing with specified dimensions and position.
 #[utoipa::path(
     post,
@@ -1868,8 +1865,9 @@ pub async fn post_custom_cortical_area(
     );
 
     // Generate unique cortical ID for custom cortical area
-    // Format: [b'c', 6 random alphanumeric bytes, group_counter]
-    // Use timestamp + counter to ensure uniqueness
+    // Format: [b'c' or b'm', first 6 name characters (non-alphanumeric -> '_', padded with '_'),
+    // one disambiguating byte]. The last byte starts at the timestamp's low byte and is probed
+    // upward (wrapping) until the id is free.
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -1898,8 +1896,29 @@ pub async fn post_custom_cortical_area(
         };
     }
 
-    // Byte 7: Use timestamp lower byte for uniqueness
-    cortical_id_bytes[7] = (timestamp & 0xFF) as u8;
+    // Byte 7: start from the timestamp's low byte, then probe for a free id. Two names sharing
+    // their first 6 characters would otherwise collide by chance. Any byte value is accepted
+    // here today (only byte 0 discriminates the area type), so all 256 values are candidates.
+    let existing_ids: std::collections::HashSet<String> = state
+        .connectome_service
+        .as_ref()
+        .get_cortical_area_ids()
+        .await
+        .map_err(|e| ApiError::internal(format!("Failed to list cortical areas: {}", e)))?
+        .into_iter()
+        .collect();
+    let cortical_id_bytes = pick_free_custom_cortical_id(
+        cortical_id_bytes,
+        (timestamp & 0xFF) as u8,
+        |candidate| existing_ids.contains(&general_purpose::STANDARD.encode(candidate)),
+    )
+    .ok_or_else(|| {
+        ApiError::conflict(format!(
+            "Cannot create cortical area '{}': too many areas share the same first six name characters ('{}'); all 256 ids for that prefix are taken. Use a different name.",
+            cortical_name,
+            String::from_utf8_lossy(&cortical_id_bytes[1..7])
+        ))
+    })?;
 
     // Encode to base64 for use as cortical_id string
     let cortical_id = general_purpose::STANDARD.encode(cortical_id_bytes);
@@ -5198,5 +5217,26 @@ mod encodings_for_tests {
             encodings_for(muscle.get_allowed_frame_change_handling()),
             vec!["absolute".to_string()]
         );
+    }
+}
+
+#[cfg(test)]
+mod pick_free_cortical_id_tests {
+    use super::pick_free_custom_cortical_id;
+
+    #[test]
+    fn picks_start_byte_when_free_and_probes_past_taken() {
+        let prefix = *b"cabcdef\0";
+        let free = pick_free_custom_cortical_id(prefix, 7, |_| false).unwrap();
+        assert_eq!(free[7], 7);
+        let probed = pick_free_custom_cortical_id(prefix, 7, |c| c[7] == 7 || c[7] == 8).unwrap();
+        assert_eq!(probed[7], 9);
+        let wrapped = pick_free_custom_cortical_id(prefix, 255, |c| c[7] == 255).unwrap();
+        assert_eq!(wrapped[7], 0);
+    }
+
+    #[test]
+    fn none_when_all_256_taken() {
+        assert!(pick_free_custom_cortical_id(*b"cabcdef\0", 3, |_| true).is_none());
     }
 }

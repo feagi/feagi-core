@@ -326,6 +326,12 @@ where
         dispatch!(self, get_cortical_area_synapse_counts(cortical_idx))
     }
 
+    /// `(incoming, outgoing)` valid synapse counts for every registered cortical area,
+    /// computed in one pass over the synapse storage.
+    pub fn get_all_cortical_area_synapse_counts(&self) -> ahash::AHashMap<u32, (usize, usize)> {
+        dispatch!(self, get_all_cortical_area_synapse_counts())
+    }
+
     /// Genome-expressed synapses with both ends in the given cortical areas; memory-neuron
     /// synapses and synapses leaving the set are excluded.
     pub fn count_genome_synapses_within_areas(&self, cortical_indices: &[u32]) -> usize {

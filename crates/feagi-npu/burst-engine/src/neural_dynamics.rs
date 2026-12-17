@@ -45,7 +45,14 @@ use feagi_npu_neural::{caught_up_charge, excitability_random, update_neurons_lif
 
 // NOTE: Encoding helpers removed - data structure now uses MAX encoding directly
 // threshold_limit: T::MAX = no limit (SIMD-friendly)
-// consecutive_fire_limit: u16::MAX = no limit (SIMD-friendly)
+// consecutive_fire_limit: 0 or u16::MAX = no limit (SIMD-friendly)
+
+/// True when a consecutive-fire limit means "no limit" (0, or the u16::MAX encoding).
+/// Such neurons are never blocked by the consecutive-fire check and their counter stays 0.
+#[inline]
+fn consecutive_limit_is_unlimited(limit: u16) -> bool {
+    limit == 0 || limit == u16::MAX
+}
 
 /// Runtime-gated tracing config for neural dynamics.
 /// Enable with:
@@ -762,19 +769,13 @@ fn process_candidates_with_simd_batching<T: NeuralValue>(
                 continue;
             }
 
-            // Check consecutive_fire_limit (SIMD-friendly: u16::MAX = no limit, direct comparison)
-            // Semantics: 0 disables the limiter (unlimited).
-            // Internally, most paths use u16::MAX as the unlimited encoding; support both.
-            let consecutive_fire_limit_raw = batch_consecutive_fire_limits[i];
-            let consecutive_fire_limit = if consecutive_fire_limit_raw == 0 {
-                u16::MAX
-            } else {
-                consecutive_fire_limit_raw
-            };
+            // Check consecutive_fire_limit. 0 and u16::MAX both mean unlimited: such a
+            // neuron is never blocked here and its counter is never incremented.
+            let consecutive_fire_limit = batch_consecutive_fire_limits[i];
             let consecutive_fire_count = batch_consecutive_fire_counts[i];
-            // SIMD-friendly: uniform comparison (no branching for "no limit" case)
-            // If consecutive_fire_limit == u16::MAX, count will always be < MAX
-            if consecutive_fire_count >= consecutive_fire_limit {
+            if !consecutive_limit_is_unlimited(consecutive_fire_limit)
+                && consecutive_fire_count >= consecutive_fire_limit
+            {
                 fired_mask[i] = false; // Blocked by consecutive_fire_limit
                                        // Match scalar path: blocked firings keep the caught-up charge (no post-input leak).
                 let (level, fraction) = T::split_charge(charge_before_reset);
@@ -826,9 +827,11 @@ fn process_candidates_with_simd_batching<T: NeuralValue>(
                 // Set refractory countdown
                 neuron_array.refractory_countdowns_mut()[*idx] = refractory_period;
 
-                // Increment consecutive fire count
-                let old_count = neuron_array.consecutive_fire_counts()[*idx];
-                neuron_array.consecutive_fire_counts_mut()[*idx] = old_count.saturating_add(1);
+                // Increment consecutive fire count (limited neurons only; unlimited stay at 0)
+                if !consecutive_limit_is_unlimited(batch_consecutive_fire_limits[i]) {
+                    let old_count = neuron_array.consecutive_fire_counts()[*idx];
+                    neuron_array.consecutive_fire_counts_mut()[*idx] = old_count.saturating_add(1);
+                }
 
                 // Get coordinates
                 let coord_idx = *idx * 3;
@@ -1019,19 +1022,11 @@ fn process_single_neuron<T: NeuralValue>(
             );
         }
         // 5. Check consecutive fire limit (matches Python SIMD implementation)
-        // SIMD-friendly encoding: consecutive_fire_limit == u16::MAX means unlimited
-        // Semantics: 0 disables the limiter (unlimited). Support both 0 and u16::MAX as unlimited.
-        let consecutive_fire_limit_raw = neuron_array.consecutive_fire_limits()[idx];
-        let consecutive_fire_limit = if consecutive_fire_limit_raw == 0 {
-            u16::MAX
-        } else {
-            consecutive_fire_limit_raw
-        };
+        // 0 and u16::MAX both mean unlimited: never blocked, counter never incremented.
+        let consecutive_fire_limit = neuron_array.consecutive_fire_limits()[idx];
         let consecutive_fire_count = neuron_array.consecutive_fire_counts()[idx];
-
-        // SIMD-friendly: uniform comparison (no branching for "no limit" case)
-        // If consecutive_fire_limit == u16::MAX, count will always be < MAX
-        let consecutive_fire_constraint = consecutive_fire_count < consecutive_fire_limit;
+        let consecutive_fire_constraint = consecutive_limit_is_unlimited(consecutive_fire_limit)
+            || consecutive_fire_count < consecutive_fire_limit;
 
         if !consecutive_fire_constraint {
             // Neuron exceeded consecutive fire limit - prevent firing
@@ -1085,8 +1080,11 @@ fn process_single_neuron<T: NeuralValue>(
             neuron_array.membrane_fractions_mut()[idx] = 0.0;
 
             // Increment consecutive fire count (saturating to prevent overflow)
-            let old_count = neuron_array.consecutive_fire_counts()[idx];
-            neuron_array.consecutive_fire_counts_mut()[idx] = old_count.saturating_add(1);
+            // Unlimited neurons (0 / u16::MAX) keep their counter at 0.
+            if !consecutive_limit_is_unlimited(neuron_array.consecutive_fire_limits()[idx]) {
+                let old_count = neuron_array.consecutive_fire_counts()[idx];
+                neuron_array.consecutive_fire_counts_mut()[idx] = old_count.saturating_add(1);
+            }
             let new_count = neuron_array.consecutive_fire_counts()[idx];
 
             // Apply refractory period (additive if hit consecutive fire limit)
@@ -1300,6 +1298,90 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result1.neurons_fired, 1);
+    }
+
+    /// Builds `n` identical neurons (threshold 1.0, no refractory) with the given consecutive
+    /// fire limit and pre-set counter, drives all with 2.0 for `bursts` bursts, and returns the
+    /// fired count of each burst plus the final counter of neuron 0.
+    fn drive_consecutive_limit(
+        n: usize,
+        limit: u16,
+        preset: u16,
+        bursts: u64,
+    ) -> (Vec<usize>, u16) {
+        let mut neurons = StdNeuronArray::<f32>::new(n + 16);
+        let mut sparse = empty_assoc_sparse();
+        let mut fcl = FireCandidateList::new();
+        for _ in 0..n {
+            let id = neurons
+                .add_neuron(
+                    1.0,
+                    f32::MAX,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0,
+                    0,
+                    1.0,
+                    limit,
+                    0,
+                    true,
+                    1,
+                    0,
+                    0,
+                    0,
+                )
+                .unwrap();
+            neurons.consecutive_fire_counts[id] = preset;
+            fcl.add_candidate(NeuronId(id as u32), 2.0);
+        }
+        let mut fired = Vec::new();
+        for b in 0..bursts {
+            let r = process_neural_dynamics(
+                &fcl,
+                None,
+                None,
+                None,
+                &mut sparse,
+                None,
+                &mut neurons,
+                b,
+                false,
+            )
+            .unwrap();
+            fired.push(r.neurons_fired);
+        }
+        (fired, neurons.consecutive_fire_counts[0])
+    }
+
+    #[test]
+    fn unlimited_consecutive_limit_never_blocks_scalar_path() {
+        for limit in [0u16, u16::MAX] {
+            for preset in [u16::MAX - 1, u16::MAX] {
+                let (fired, count) = drive_consecutive_limit(1, limit, preset, 4);
+                assert_eq!(fired, vec![1, 1, 1, 1], "limit {limit} preset {preset}");
+                assert_eq!(count, preset, "unlimited counter must not be incremented");
+            }
+        }
+    }
+
+    #[test]
+    fn unlimited_consecutive_limit_never_blocks_batch_path() {
+        // 10_000+ candidates take the batch path.
+        let n = 10_050usize;
+        for limit in [0u16, u16::MAX] {
+            for preset in [u16::MAX - 1, u16::MAX] {
+                let (fired, count) = drive_consecutive_limit(n, limit, preset, 3);
+                assert_eq!(fired, vec![n, n, n], "limit {limit} preset {preset}");
+                assert_eq!(count, preset, "unlimited counter must not be incremented");
+            }
+        }
+    }
+
+    #[test]
+    fn limited_consecutive_limit_two_still_blocks() {
+        let (fired, _) = drive_consecutive_limit(1, 2, 0, 3);
+        assert_eq!(fired, vec![1, 1, 0]);
     }
 
     #[test]

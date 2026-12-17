@@ -228,44 +228,73 @@ impl RuntimeService for RuntimeServiceImpl {
         self.expire_idle_fire_history_subscriptions();
         let windows = self.subscribe_fire_history_sync(areas, bursts)?;
 
-        let runner = self.burst_runner.read();
-        let npu_arc = runner.get_npu();
-        let npu = npu_arc
-            .lock()
-            .map_err(|e| ServiceError::Backend(format!("Failed to lock NPU: {}", e)))?;
-        let current_burst = npu.get_burst_count();
-        let mut out = Vec::with_capacity(windows.len());
-        for (idx, window) in windows {
-            let frames = npu
-                .get_fire_ledger_recent_frames_with_kinds(idx, bursts)
-                .map_err(|e| {
-                    ServiceError::Backend(format!(
-                        "Fire history read failed for area {}: {}",
-                        idx, e
-                    ))
-                })?;
-            // The ledger stores each fired neuron's fire kind (default when absent).
-            let frames = frames
-                .into_iter()
-                .map(|frame| FireHistoryFrame {
-                    burst: frame.timestep,
-                    neurons: frame
-                        .fired
-                        .iter()
-                        .map(|neuron_id| FiredNeuron {
-                            neuron_id,
-                            voxel: npu.get_neuron_coordinates(neuron_id),
-                            fire_kind: frame.kind_of(neuron_id),
-                        })
-                        .collect(),
-                })
-                .collect();
-            out.push(FireHistoryArea {
+        let npu_arc = self.burst_runner.read().get_npu();
+
+        // Short lock 1: copy out only the ledger frames (owned) and the burst counter.
+        let (current_burst, ledger_frames) = {
+            let npu = npu_arc
+                .lock()
+                .map_err(|e| ServiceError::Backend(format!("Failed to lock NPU: {}", e)))?;
+            let current_burst = npu.get_burst_count();
+            let mut ledger_frames = Vec::with_capacity(windows.len());
+            for (idx, window) in windows {
+                let frames = npu
+                    .get_fire_ledger_recent_frames_with_kinds(idx, bursts)
+                    .map_err(|e| {
+                        ServiceError::Backend(format!(
+                            "Fire history read failed for area {}: {}",
+                            idx, e
+                        ))
+                    })?;
+                ledger_frames.push((idx, window, frames));
+            }
+            (current_burst, ledger_frames)
+        };
+
+        // Short lock 2: resolve each distinct fired neuron's coordinates once (a neuron firing
+        // in many bursts is looked up a single time).
+        let mut coordinates: std::collections::HashMap<u32, Option<(u32, u32, u32)>> =
+            std::collections::HashMap::new();
+        for (_, _, frames) in &ledger_frames {
+            for frame in frames {
+                for neuron_id in frame.fired.iter() {
+                    coordinates.entry(neuron_id).or_insert(None);
+                }
+            }
+        }
+        {
+            let npu = npu_arc
+                .lock()
+                .map_err(|e| ServiceError::Backend(format!("Failed to lock NPU: {}", e)))?;
+            for (neuron_id, voxel) in coordinates.iter_mut() {
+                *voxel = npu.get_neuron_coordinates(*neuron_id);
+            }
+        }
+
+        // Build the response with no lock held. The ledger stores each fired neuron's fire kind
+        // (default when absent).
+        let out = ledger_frames
+            .into_iter()
+            .map(|(idx, window, frames)| FireHistoryArea {
                 cortical_idx: idx,
                 window,
-                frames,
-            });
-        }
+                frames: frames
+                    .into_iter()
+                    .map(|frame| FireHistoryFrame {
+                        burst: frame.timestep,
+                        neurons: frame
+                            .fired
+                            .iter()
+                            .map(|neuron_id| FiredNeuron {
+                                neuron_id,
+                                voxel: coordinates.get(&neuron_id).copied().flatten(),
+                                fire_kind: frame.kind_of(neuron_id),
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            })
+            .collect();
         Ok(FireHistory {
             current_burst,
             areas: out,

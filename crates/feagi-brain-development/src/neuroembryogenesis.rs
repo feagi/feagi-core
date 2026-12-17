@@ -1244,6 +1244,11 @@ impl Neuroembryogenesis {
         let mut total_synapses_created = 0;
         let total_areas = genome.cortical_areas.len();
 
+        // The per-rule synapse-index rebuilds in the mapping-application path are deferred for
+        // the whole loop (cost would grow with rules x synapses); the single rebuild below
+        // makes the index current. The guard clears the deferral on every exit path.
+        let bulk_guard = self.connectome_manager.read().begin_bulk_synapse_build();
+
         // Process each source area via ConnectomeManager (each mapping = one SIMD batch)
         // NOTE: Loop is over AREAS, not synapses. Each area applies all mappings in batch calls.
         for (idx, (_src_cortical_id, src_area)) in genome.cortical_areas.iter().enumerate() {
@@ -1303,10 +1308,14 @@ impl Neuroembryogenesis {
             });
         }
 
+        // Deferral ends here; the rebuild below is the one that makes the index current.
+        drop(bulk_guard);
+
         // CRITICAL: Rebuild the NPU synapse index so newly created synapses are visible to
         // queries (e.g. get_outgoing_synapses / synapse counts) and propagation.
         //
-        // Note: We do this once at the end for performance.
+        // The mapping-application path skipped its per-rule rebuilds while the bulk guard was
+        // held, so this single rebuild (synapse index and STDP mapping index) covers them all.
         let npu_arc = {
             let manager = self.connectome_manager.read();
             manager.get_npu().cloned()
@@ -2380,5 +2389,327 @@ mod tests {
         if let Some(params) = params {
             assert_eq!(params.eligibility_decay_bursts, 5);
         }
+    }
+
+    // ----------------------------------------------------------------------------------
+    // Bulk synapse build: deferred index rebuilds during a full load
+    // ----------------------------------------------------------------------------------
+
+    /// Morphology kinds the neutral bulk genome cycles through (all produce synapses).
+    const BULK_KINDS: [&str; 6] = [
+        "projector",
+        "block_to_block",
+        "centered_projector",
+        "transpose_xy",
+        "last_to_first",
+        "first_to_last",
+    ];
+
+    /// Result of one full load of the neutral bulk genome.
+    struct BulkLoad {
+        /// Wall time of the synaptogenesis stage alone.
+        synaptogenesis: std::time::Duration,
+        /// Index rebuilds in the mapping-application path, plus the stage's own final one.
+        index_rebuilds: usize,
+        total_synapses: usize,
+        /// (src area idx, dst area idx) -> outgoing synapse count, from the index queries.
+        per_pair: std::collections::BTreeMap<(u32, u32), usize>,
+        /// Sorted outgoing synapses (target, weight bits, psp bits, type) per neuron.
+        outgoing: std::collections::BTreeMap<u32, Vec<(u32, u32, u32, u8)>>,
+        /// Registered plastic mapping parameters, by (src idx, dst idx).
+        stdp_registered: Vec<(u32, u32)>,
+    }
+
+    /// Neutral multi-area genome: `areas` plain areas (`side` x `side` x `depth` voxels),
+    /// each mapped to the next `fanout` areas with one rule (every fifth pair gets a second
+    /// rule of another kind), plus a memory area with an upstream twin source and a plastic
+    /// associative pair of memory areas. Returns the genome and its rule count.
+    fn bulk_load_genome(
+        areas: usize,
+        fanout: usize,
+        side: u32,
+        depth: u32,
+    ) -> (RuntimeGenome, usize) {
+        use feagi_structures::genomic::cortical_area::{
+            CorticalAreaType, CustomCorticalType, MemoryCorticalType,
+        };
+        let mut genome =
+            create_genome_with_core_morphologies("bulk_load".to_string(), "Bulk Load".to_string());
+        let id_of = |i: usize| {
+            let bytes: [u8; 8] = format!("cn{:06}", i)
+                .into_bytes()
+                .try_into()
+                .expect("8-byte id");
+            CorticalID::try_from_bytes(&bytes).expect("valid id")
+        };
+        let mut rules_total = 0usize;
+        let mut pair_counter = 0usize;
+        for i in 0..areas {
+            let mut area = CorticalArea::new(
+                id_of(i),
+                0,
+                format!("area-{i}"),
+                CorticalAreaDimensions::new(side, side, depth).unwrap(),
+                (i as i32, 0, 0).into(),
+                CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+            )
+            .unwrap();
+            let mut dst_map = serde_json::Map::new();
+            for t in 0..fanout {
+                let j = (i + 1 + t) % areas;
+                if j == i {
+                    continue;
+                }
+                let kind = BULK_KINDS[pair_counter % BULK_KINDS.len()];
+                let rule = |kind: &str| {
+                    serde_json::json!({
+                        "morphology_id": kind,
+                        "morphology_scalar": 1,
+                        "postSynapticCurrent_multiplier": 1,
+                        "synapse_attractivity": 100
+                    })
+                };
+                let mut rules = vec![rule(kind)];
+                // `is_multiple_of` needs Rust 1.87. Workspace MSRV is 1.75.
+                #[allow(clippy::manual_is_multiple_of)]
+                if pair_counter % 5 == 0 {
+                    rules.push(rule(BULK_KINDS[(pair_counter + 1) % BULK_KINDS.len()]));
+                }
+                rules_total += rules.len();
+                dst_map.insert(id_of(j).as_base_64(), serde_json::Value::Array(rules));
+                pair_counter += 1;
+            }
+            area.properties.insert(
+                "cortical_mapping_dst".to_string(),
+                serde_json::Value::Object(dst_map),
+            );
+            genome.cortical_areas.insert(id_of(i), area);
+        }
+
+        // Memory area fed by an upstream area (episodic encode, twin created on load).
+        let memory_area = |bytes: &[u8; 8], name: &str| {
+            let mut area = CorticalArea::new(
+                CorticalID::try_from_bytes(bytes).unwrap(),
+                0,
+                name.to_string(),
+                CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+                (0, 1, 0).into(),
+                CorticalAreaType::Memory(MemoryCorticalType::Memory),
+            )
+            .unwrap();
+            area.properties
+                .insert("is_mem_type".to_string(), serde_json::json!(true));
+            area
+        };
+        let mem = memory_area(b"mbulk001", "memory");
+        let mem_id = mem.cortical_id;
+        genome
+            .cortical_areas
+            .get_mut(&id_of(0))
+            .unwrap()
+            .properties
+            .get_mut("cortical_mapping_dst")
+            .and_then(|v| v.as_object_mut())
+            .unwrap()
+            .insert(
+                mem_id.as_base_64(),
+                serde_json::json!([{ "morphology_id": "episodic_memory" }]),
+            );
+        rules_total += 1;
+        genome.cortical_areas.insert(mem_id, mem);
+
+        // One plastic associative mapping between two memory areas.
+        let mut plastic_src = memory_area(b"mbulk002", "plastic-src");
+        let plastic_dst = memory_area(b"mbulk003", "plastic-dst");
+        let (psrc_id, pdst_id) = (plastic_src.cortical_id, plastic_dst.cortical_id);
+        plastic_src.properties.insert(
+            "cortical_mapping_dst".to_string(),
+            serde_json::json!({ pdst_id.as_base_64(): [{
+                "morphology_id": "associative_memory",
+                "plasticity_flag": true,
+                "plasticity_mode": "rstdp",
+                "modulators": [],
+                "eligibility_decay_bursts": 4,
+                "plasticity_constant": 1,
+                "ltp_multiplier": 1,
+                "ltd_multiplier": 1,
+                "plasticity_window": 4
+            }]}),
+        );
+        rules_total += 1;
+        genome.cortical_areas.insert(psrc_id, plastic_src);
+        genome.cortical_areas.insert(pdst_id, plastic_dst);
+        (genome, rules_total)
+    }
+
+    /// Full load of `genome` into a fresh brain (stages 1-3, then a timed stage 4).
+    /// `defer` false keeps the old behaviour: an index rebuild after every rule.
+    fn bulk_load(genome: &RuntimeGenome, defer: bool, collect_detail: bool) -> BulkLoad {
+        let runtime = feagi_npu_runtime::StdRuntime;
+        let backend = feagi_npu_burst_engine::backend::CPUBackend::new();
+        let neuron_cap: usize = genome
+            .cortical_areas
+            .values()
+            .map(|a| {
+                let d = a.dimensions;
+                (d.width as usize) * (d.height as usize) * (d.depth as usize)
+            })
+            .sum::<usize>()
+            + 1024;
+        let npu =
+            feagi_npu_burst_engine::RustNPU::new(runtime, backend, neuron_cap * 2, 8_000_000, 10)
+                .expect("Failed to create NPU");
+        let npu = std::sync::Arc::new(feagi_npu_burst_engine::TracingMutex::new(
+            feagi_npu_burst_engine::DynamicNPU::F32(npu),
+            "bulk-load-test-npu",
+        ));
+        let manager = Arc::new(RwLock::new(ConnectomeManager::new_for_testing_with_npu(
+            npu.clone(),
+        )));
+        manager
+            .write()
+            .set_bulk_synapse_build_disabled_for_test(!defer);
+        let mut neuro = Neuroembryogenesis::new(manager.clone());
+        neuro.corticogenesis(genome).expect("corticogenesis");
+        neuro.voxelogenesis(genome).expect("voxelogenesis");
+        neuro.neurogenesis(genome).expect("neurogenesis");
+
+        let started = std::time::Instant::now();
+        neuro.synaptogenesis(genome).expect("synaptogenesis");
+        let synaptogenesis = started.elapsed();
+
+        let guard = manager.read();
+        let index_rebuilds = guard.mapping_index_rebuilds_for_test() + 1;
+        let mut per_pair = std::collections::BTreeMap::new();
+        let mut outgoing = std::collections::BTreeMap::new();
+        let mut stdp_registered = Vec::new();
+        let total_synapses = npu.lock().unwrap().get_synapse_count();
+        if collect_detail {
+            let idxs: Vec<u32> = genome
+                .cortical_areas
+                .keys()
+                .filter_map(|id| guard.get_cortical_area(id).map(|a| a.cortical_idx))
+                .collect();
+            for &src_idx in &idxs {
+                let neurons = npu.lock().unwrap().get_neurons_in_cortical_area(src_idx);
+                for neuron in neurons {
+                    let mut list: Vec<(u32, u32, u32, u8)> = guard
+                        .get_outgoing_synapses(neuron as u64)
+                        .into_iter()
+                        .map(|(t, w, p, ty)| (t, w.to_bits(), p.to_bits(), ty))
+                        .collect();
+                    for (target, _, _, _) in &list {
+                        if let Some(dst_idx) = npu.lock().unwrap().get_neuron_cortical_area(*target)
+                        {
+                            *per_pair.entry((src_idx, dst_idx)).or_insert(0usize) += 1;
+                        }
+                    }
+                    list.sort();
+                    if !list.is_empty() {
+                        outgoing.insert(neuron, list);
+                    }
+                }
+                for &dst_idx in &idxs {
+                    if npu
+                        .lock()
+                        .unwrap()
+                        .stdp_mapping_params(src_idx, dst_idx)
+                        .is_some()
+                    {
+                        stdp_registered.push((src_idx, dst_idx));
+                    }
+                }
+            }
+        }
+        BulkLoad {
+            synaptogenesis,
+            index_rebuilds,
+            total_synapses,
+            per_pair,
+            outgoing,
+            stdp_registered,
+        }
+    }
+
+    /// A deferred full load must leave exactly the brain the per-rule rebuilds left: same
+    /// synapse total, same per-pair counts, same outgoing-synapse query results for every
+    /// neuron, same registered plastic mappings; with far fewer index rebuilds.
+    #[test]
+    fn deferred_index_rebuild_load_matches_per_rule_rebuild_load() {
+        let _state_guard = crate::connectome_manager::tests::PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (genome, rules) = bulk_load_genome(12, 3, 4, 2);
+
+        let eager = bulk_load(&genome, false, true);
+        let deferred = bulk_load(&genome, true, true);
+
+        println!(
+            "rules={rules} synapses={} pairs_with_synapses={} plastic={} eager_rebuilds={} deferred_rebuilds={}",
+            eager.total_synapses,
+            eager.per_pair.len(),
+            eager.stdp_registered.len(),
+            eager.index_rebuilds,
+            deferred.index_rebuilds
+        );
+        assert!(eager.total_synapses > 0, "the fixture must create synapses");
+        assert!(
+            !eager.outgoing.is_empty(),
+            "index queries must return synapses"
+        );
+        assert!(
+            !eager.stdp_registered.is_empty(),
+            "the plastic mapping must register"
+        );
+        assert_eq!(deferred.total_synapses, eager.total_synapses);
+        assert_eq!(deferred.per_pair, eager.per_pair);
+        assert_eq!(deferred.outgoing, eager.outgoing);
+        assert_eq!(deferred.stdp_registered, eager.stdp_registered);
+        assert_eq!(deferred.index_rebuilds, 1, "only the end-of-stage rebuild");
+        assert!(
+            eager.index_rebuilds > 10,
+            "the eager load rebuilds per rule (got {})",
+            eager.index_rebuilds
+        );
+    }
+
+    /// Timing, not a check: synaptogenesis wall time of a large synthetic brain with the
+    /// per-rule index rebuilds on (old) and deferred (new). Run explicitly:
+    /// `cargo test -p feagi-brain-development --release bulk_synaptogenesis_timing -- --ignored --nocapture`
+    /// Size comes from BULK_TIMING_AREAS / _FANOUT / _SIDE / _DEPTH (defaults below).
+    #[test]
+    #[ignore]
+    fn bulk_synaptogenesis_timing() {
+        let _state_guard = crate::connectome_manager::tests::PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let env = |name: &str, default: usize| {
+            std::env::var(name)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(default)
+        };
+        let (genome, rules) = bulk_load_genome(
+            env("BULK_TIMING_AREAS", 300),
+            env("BULK_TIMING_FANOUT", 4),
+            env("BULK_TIMING_SIDE", 32) as u32,
+            env("BULK_TIMING_DEPTH", 2) as u32,
+        );
+        println!("areas={} rules={}", genome.cortical_areas.len(), rules);
+        let deferred = bulk_load(&genome, true, false);
+        println!(
+            "DEFERRED ON : synaptogenesis {:.2}s, synapses {}, index rebuilds {}",
+            deferred.synaptogenesis.as_secs_f64(),
+            deferred.total_synapses,
+            deferred.index_rebuilds
+        );
+        let eager = bulk_load(&genome, false, false);
+        println!(
+            "DEFERRED OFF: synaptogenesis {:.2}s, synapses {}, index rebuilds {}",
+            eager.synaptogenesis.as_secs_f64(),
+            eager.total_synapses,
+            eager.index_rebuilds
+        );
+        assert_eq!(deferred.total_synapses, eager.total_synapses);
     }
 }

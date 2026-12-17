@@ -648,8 +648,6 @@ impl GenomeServiceImpl {
 
         // Load into connectome via ConnectomeManager
         // This involves synaptogenesis which can be CPU-intensive, so run it on a blocking thread
-        // CRITICAL: Add timeout to prevent hanging during shutdown
-        // Note: spawn_blocking tasks cannot be cancelled, but timeout ensures we don't wait forever
         // CRITICAL FIX: Don't hold write lock during entire operation - let neuroembryogenesis manage locks
         // This prevents deadlock when neuroembryogenesis tries to acquire its own write locks
         let connectome_clone = self.connectome.clone();
@@ -772,25 +770,15 @@ impl GenomeServiceImpl {
             },
         );
 
-        // Wait with timeout - if timeout expires, abort the blocking task
-        let rebuild: ServiceResult<_> = match tokio::time::timeout(
-            tokio::time::Duration::from_secs(300), // 5 minute timeout
-            blocking_handle,
-        )
-        .await
-        {
-            Ok(Ok(result)) => result,
-            Ok(Err(e)) => Err(ServiceError::Backend(format!(
+        // Wait for the build to finish. No timeout: a spawn_blocking task cannot be cancelled,
+        // so giving up would leave the build running unobserved while the caller reports the
+        // load as failed and frees the way for a second load over the same connectome.
+        let rebuild: ServiceResult<_> = match blocking_handle.await {
+            Ok(result) => result,
+            Err(e) => Err(ServiceError::Backend(format!(
                 "Blocking task panicked: {}",
                 e
             ))),
-            Err(_) => {
-                // Timeout expired - abort the task (though it may continue running)
-                warn!(target: "feagi-services", "Genome loading timed out after 5 minutes - aborting");
-                Err(ServiceError::Backend(
-                    "Genome loading timed out after 5 minutes".to_string(),
-                ))
-            }
         };
 
         // The blocking task starts by discarding the connectome, so a failure from here on

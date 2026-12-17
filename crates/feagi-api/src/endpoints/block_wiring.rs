@@ -16,6 +16,7 @@ The adapter region stores `adapter_for` (the block region id), the caller's `sta
 Removal and rewire act on that record.
 */
 
+use crate::common::genome_transition::{run_genome_transition, GenomeTransitionKind};
 use crate::common::{ApiError, ApiResult, ApiState, Json, State};
 use feagi_evolutionary::{AdapterArea, AdapterPlan, FitPlan, PlanMapping, PlanMorphology};
 use serde::{Deserialize, Serialize};
@@ -367,12 +368,6 @@ async fn remove_adapter(state: &ApiState, existing: &ExistingAdapter) -> Result<
     Err(ApiError::internal(message))
 }
 
-fn transition_lock(state: &ApiState) -> Result<tokio::sync::RwLockWriteGuard<'_, ()>, ApiError> {
-    state.genome_transition_lock.try_write().map_err(|_| {
-        ApiError::conflict("Another genome transition is in progress; wait for it to finish")
-    })
-}
-
 /// Create (or replace) the adapter region for a block already in the brain.
 ///
 /// Body: `{ "block_region_id", "adapter": {"region_name"?, "areas": [...]}, "morphologies": [...],
@@ -384,7 +379,19 @@ pub async fn post_block_wiring(
     State(state): State<ApiState>,
     Json(req): Json<BlockWiringRequest>,
 ) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
-    let _lock = transition_lock(&state)?;
+    run_genome_transition(
+        &state,
+        GenomeTransitionKind::BlockWiring,
+        "post_block_wiring",
+        move |state| async move { block_wiring_body(&state, req).await },
+    )
+    .await
+}
+
+async fn block_wiring_body(
+    state: &ApiState,
+    req: BlockWiringRequest,
+) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
     let connectome = state.connectome_service.as_ref();
     let block = connectome
         .get_brain_region(&req.block_region_id)
@@ -406,7 +413,7 @@ pub async fn post_block_wiring(
     // The adapter being replaced must serve this block; what it holds is free for the new one.
     let old = match &req.replaces_adapter_region_id {
         Some(id) => {
-            let old = read_adapter(&state, id).await?;
+            let old = read_adapter(state, id).await?;
             if old.properties.get(ADAPTER_FOR_KEY).and_then(|v| v.as_str())
                 != Some(req.block_region_id.as_str())
             {
@@ -427,7 +434,7 @@ pub async fn post_block_wiring(
         mappings: req.mappings.clone(),
     };
     let no_guest = HashMap::new();
-    let mut host = read_plan_host(&state, &plan, &no_guest).await?;
+    let mut host = read_plan_host(state, &plan, &no_guest).await?;
     if let Some(old) = &old {
         for area in &old.record.areas {
             host.areas.remove(&area.cortical_id);
@@ -525,13 +532,13 @@ pub async fn post_block_wiring(
     };
 
     if let Some(old) = &old {
-        remove_adapter(&state, old).await?;
+        remove_adapter(state, old).await?;
     }
     let mut created = Created::default();
-    let reports = match create_adapter(&state, &spec, false, &mut created).await {
+    let reports = match create_adapter(state, &spec, false, &mut created).await {
         Ok(reports) => reports,
         Err(mut error) => {
-            let failures = undo(&state, &created).await;
+            let failures = undo(state, &created).await;
             if !failures.is_empty() {
                 error.message.push_str(&format!(
                     " Rollback could not remove: {}.",
@@ -540,7 +547,7 @@ pub async fn post_block_wiring(
             }
             if let Some(old) = &old {
                 let mut restored = Created::default();
-                match create_adapter(&state, &spec_of(old), false, &mut restored).await {
+                match create_adapter(state, &spec_of(old), false, &mut restored).await {
                     Ok(_) => error.message.push_str(" The previous adapter was kept."),
                     Err(e) => error.message.push_str(&format!(
                         " Restoring the previous adapter failed: {}.",
@@ -593,9 +600,21 @@ pub async fn post_block_wiring_removal(
     State(state): State<ApiState>,
     Json(req): Json<BlockWiringRemovalRequest>,
 ) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
-    let _lock = transition_lock(&state)?;
-    let existing = read_adapter(&state, &req.adapter_region_id).await?;
-    remove_adapter(&state, &existing).await?;
+    run_genome_transition(
+        &state,
+        GenomeTransitionKind::BlockWiring,
+        "post_block_wiring_removal",
+        move |state| async move { block_wiring_removal_body(&state, req).await },
+    )
+    .await
+}
+
+async fn block_wiring_removal_body(
+    state: &ApiState,
+    req: BlockWiringRemovalRequest,
+) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
+    let existing = read_adapter(state, &req.adapter_region_id).await?;
+    remove_adapter(state, &existing).await?;
     bump_hashes();
     Ok(Json(HashMap::from([
         (

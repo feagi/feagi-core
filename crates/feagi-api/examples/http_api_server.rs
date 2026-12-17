@@ -253,6 +253,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         amalgamation_state: ApiState::init_amalgamation_state(),
         genome_transition_lock,
         genome_transition_in_progress,
+        genome_transition_holder: ApiState::init_genome_transition_holder(),
         last_failed_mutation: ApiState::init_last_failed_mutation(),
         change_ledger: None,
         #[cfg(feature = "feagi-agent")]

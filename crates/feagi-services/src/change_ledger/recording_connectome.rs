@@ -91,6 +91,12 @@ impl ConnectomeService for RecordingConnectomeService {
         self.inner.get_cortical_id_name_map().await
     }
 
+    async fn get_cortical_mapping_dst_map(
+        &self,
+    ) -> ServiceResult<HashMap<String, serde_json::Value>> {
+        self.inner.get_cortical_mapping_dst_map().await
+    }
+
     async fn get_cortical_idx_to_id_map(&self) -> ServiceResult<HashMap<u32, String>> {
         self.inner.get_cortical_idx_to_id_map().await
     }

@@ -748,6 +748,342 @@ pub struct ConnectomeServiceImpl {
 const CONNECTOME_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl ConnectomeServiceImpl {
+    /// Build one area's `CorticalAreaInfo` from an already locked manager and precomputed
+    /// `(incoming, outgoing)` synapse counts. Shared by `get_cortical_area` (one area) and
+    /// `list_cortical_areas` (all areas, counts from a single scan).
+    fn build_cortical_area_info(
+        manager: &ConnectomeManager,
+        cortical_id: &str,
+        cortical_id_typed: &CorticalID,
+        (incoming_synapse_count, outgoing_synapse_count): (usize, usize),
+    ) -> ServiceResult<CorticalAreaInfo> {
+        let area = manager
+            .get_cortical_area(cortical_id_typed)
+            .ok_or_else(|| ServiceError::NotFound {
+                resource: "CorticalArea".to_string(),
+                id: cortical_id.to_string(),
+            })?;
+
+        let cortical_idx =
+            manager
+                .get_cortical_idx(cortical_id_typed)
+                .ok_or_else(|| ServiceError::NotFound {
+                    resource: "CorticalArea".to_string(),
+                    id: cortical_id.to_string(),
+                })?;
+
+        let neuron_count = manager.get_neuron_count_in_area(cortical_id_typed);
+        let synapse_count = outgoing_synapse_count;
+
+        // Get cortical_group from the area (uses cortical_type_new if available)
+        let cortical_group = area.get_cortical_group();
+
+        // Note: decode_cortical_id removed - IPU/OPU metadata now in CorticalID
+        let memory_props = {
+            use feagi_evolutionary::extract_memory_properties;
+            extract_memory_properties(&area.properties)
+        };
+
+        let cortical_bytes = cortical_id_typed.as_bytes();
+        let is_io_area = cortical_bytes[0] == b'i' || cortical_bytes[0] == b'o';
+        let io_flag = if is_io_area {
+            cortical_id_typed
+                .extract_io_data_flag()
+                .ok()
+                .or(match &area.cortical_type {
+                    CorticalAreaType::BrainInput(flag) | CorticalAreaType::BrainOutput(flag) => {
+                        Some(*flag)
+                    }
+                    _ => None,
+                })
+        } else {
+            None
+        };
+        let cortical_subtype = if is_io_area {
+            String::from_utf8(cortical_bytes[0..4].to_vec()).ok()
+        } else {
+            None
+        };
+        // CorticalSubUnitIndex in flag bits 4-7; CorticalUnitIndex as LE u16 in bytes 6-7.
+        let subunit_id = if is_io_area {
+            Some(*cortical_id_typed.io_cortical_sub_unit_index())
+        } else {
+            None
+        };
+        let cortical_unit_index = if is_io_area {
+            Some(*cortical_id_typed.io_cortical_unit_index())
+        } else {
+            None
+        };
+        let coding_signage = io_flag
+            .as_ref()
+            .map(|flag| flag.signage_label().to_string());
+        let coding_behavior = io_flag
+            .as_ref()
+            .map(|flag| flag.behavior_label().to_string());
+        let coding_type = io_flag
+            .as_ref()
+            .map(|flag| flag.coding_type_label().to_string());
+        let coding_options = if is_io_area {
+            io_coding_options_for_unit(cortical_id_typed)
+        } else {
+            None
+        };
+        if is_io_area {
+            if let Some(opts) = &coding_options {
+                trace!(
+                    target: "feagi-services",
+                    "[IO-CODING] {} options signage={:?} behavior={:?} type={:?} io_flag={:?}",
+                    cortical_id,
+                    opts.signage_options,
+                    opts.behavior_options,
+                    opts.coding_type_options,
+                    io_flag
+                );
+            } else {
+                warn!(
+                    target: "feagi-services",
+                    "[IO-CODING] {} options missing (io_flag={:?})",
+                    cortical_id,
+                    io_flag
+                );
+            }
+        }
+
+        let name = if area.name.is_empty()
+            || area.name == area.cortical_id.to_string()
+            || is_raw_io_unit_placeholder(&area.name, &area.cortical_id)
+        {
+            derive_friendly_cortical_name(&area.cortical_id).unwrap_or_else(|| area.name.clone())
+        } else {
+            area.name.clone()
+        };
+
+        let mut filtered_properties = area.properties.clone();
+        let duplicate_keys: HashSet<&str> = [
+            "coordinates_3d",
+            "cortical_dimensions",
+            "cortical_dimensions_per_device",
+            "cortical_group",
+            "group_id",
+            "sub_group_id",
+            "neurons_per_voxel",
+            "firing_threshold",
+            "firing_threshold_increment_x",
+            "firing_threshold_increment_y",
+            "firing_threshold_increment_z",
+            "firing_threshold_limit",
+            "consecutive_fire_count",
+            "refractory_period",
+            "snooze_period",
+            "leak_coefficient",
+            "leak_variability",
+            "neuron_constant_leak",
+            "mp_charge_accumulation",
+            "mp_driven_psp",
+            "neuron_excitability",
+            "postsynaptic_current",
+            "postsynaptic_current_max",
+            "degeneration",
+            "plasticity_constant",
+            "psp_uniform_distribution",
+            "init_lifespan",
+            "lifespan_growth_rate",
+            "longterm_mem_threshold",
+            "visible",
+        ]
+        .into_iter()
+        .collect();
+        filtered_properties.retain(|key, _| !duplicate_keys.contains(key.as_str()));
+
+        Ok(CorticalAreaInfo {
+            memory_neurons_removed: None,
+            cortical_id: cortical_id.to_string(),
+            cortical_id_s: area.cortical_id.to_string(), // Human-readable ASCII string
+            cortical_idx,
+            name,
+            dimensions: (
+                area.dimensions.width as usize,
+                area.dimensions.height as usize,
+                area.dimensions.depth as usize,
+            ),
+            position: area.position.into(), // Convert GenomeCoordinate3D to (i32, i32, i32)
+            area_type: cortical_group
+                .clone()
+                .unwrap_or_else(|| "CUSTOM".to_string()),
+            cortical_group: cortical_group
+                .clone()
+                .unwrap_or_else(|| "CUSTOM".to_string()),
+            // Determine cortical_type based on properties
+            cortical_type: {
+                if memory_props.is_some() {
+                    "memory".to_string()
+                } else if let Some(group) = &cortical_group {
+                    match group.as_str() {
+                        "IPU" => "sensory".to_string(),
+                        "OPU" => "motor".to_string(),
+                        "CORE" => "core".to_string(),
+                        "MEMORY" => "memory".to_string(),
+                        _ => "custom".to_string(),
+                    }
+                } else {
+                    "custom".to_string()
+                }
+            },
+            neuron_count,
+            synapse_count,
+            incoming_synapse_count,
+            outgoing_synapse_count,
+            // All neural parameters come from the actual CorticalArea struct
+            visible: area.visible(),
+            sub_group: area.sub_group(),
+            neurons_per_voxel: area.neurons_per_voxel(),
+            // Use get_f64_property to avoid f32 precision loss on the API response path.
+            // The f32 trait methods (firing_threshold(), leak_coefficient(), etc.) are kept
+            // for the NPU burst-engine path where f32 performance matters.
+            postsynaptic_current: area.get_f64_property("postsynaptic_current", 1.0),
+            postsynaptic_current_max: area.get_f64_property("postsynaptic_current_max", 0.0),
+            plasticity_constant: area.get_f64_property("plasticity_constant", 0.0),
+            degeneration: area.get_f64_property("degeneration", 0.0),
+            psp_uniform_distribution: area.psp_uniform_distribution(),
+            mp_driven_psp: area.mp_driven_psp(),
+            firing_threshold: area.get_f64_property("firing_threshold", 1.0),
+            firing_threshold_increment: [
+                area.get_f64_property("firing_threshold_increment_x", 0.0),
+                area.get_f64_property("firing_threshold_increment_y", 0.0),
+                area.get_f64_property("firing_threshold_increment_z", 0.0),
+            ],
+            firing_threshold_limit: area.get_f64_property("firing_threshold_limit", 0.0),
+            consecutive_fire_count: area.consecutive_fire_count(),
+            snooze_period: area.snooze_period() as u32,
+            refractory_period: area.refractory_period() as u32,
+            leak_coefficient: area.get_f64_property("leak_coefficient", 0.0),
+            leak_variability: area.get_f64_property("leak_variability", 0.0),
+            constant_leak: area.get_f64_property("neuron_constant_leak", 0.0),
+            mp_charge_accumulation: area.mp_charge_accumulation(),
+            neuron_excitability: area.get_f64_property("neuron_excitability", 1.0),
+            burst_engine_active: area.burst_engine_active(),
+            init_lifespan: memory_props
+                .as_ref()
+                .map(|p| p.init_lifespan)
+                .unwrap_or_else(|| area.init_lifespan()),
+            lifespan_growth_rate: memory_props
+                .as_ref()
+                .map(|p| p.lifespan_growth_rate as f64)
+                .unwrap_or_else(|| area.get_f64_property("lifespan_growth_rate", 0.0)),
+            longterm_mem_threshold: memory_props
+                .as_ref()
+                .map(|p| p.longterm_threshold)
+                .unwrap_or_else(|| area.longterm_mem_threshold()),
+            temporal_depth: memory_props.as_ref().map(|p| p.temporal_depth.max(1)),
+            mp_learning_enabled: memory_props.as_ref().map(|p| p.mp_learning_enabled),
+            mp_change_mode: memory_props
+                .as_ref()
+                .map(|p| p.mp_change_mode.as_str().to_string()),
+            mp_delta_quantization: memory_props.as_ref().map(|p| p.mp_delta_quantization),
+            mp_ratio_quantization: memory_props.as_ref().map(|p| p.mp_ratio_quantization),
+            memory_neuron_cap: memory_props.as_ref().map(|p| p.memory_neuron_cap),
+            ltm_eviction: memory_props
+                .as_ref()
+                .map(|p| p.ltm_eviction.as_str().to_string()),
+            replay_trigger: memory_props
+                .as_ref()
+                .map(|p| p.replay_trigger.as_str().to_string()),
+            capture_max_bursts: memory_props.as_ref().and_then(|p| p.capture_max_bursts),
+            properties: filtered_properties,
+            // IPU/OPU-specific decoded fields (only populated for IPU/OPU areas)
+            cortical_subtype,
+            encoding_type: coding_behavior.clone(),
+            encoding_format: coding_type.clone(),
+            unit_id: cortical_unit_index,
+            subunit_id,
+            group_id: cortical_unit_index,
+            coding_signage,
+            coding_behavior,
+            coding_type,
+            coding_options,
+            parent_region_id: manager.get_parent_region_id_for_area(cortical_id_typed),
+            // Extract dev_count and cortical_dimensions_per_device from properties for IPU/OPU
+            dev_count: area.properties.get("dev_count").and_then(|v| {
+                v.as_u64()
+                    .map(|n| n as usize)
+                    .or_else(|| v.as_f64().map(|n| n as usize))
+                    .or_else(|| v.as_str().and_then(|s| s.parse::<usize>().ok()))
+            }),
+            cortical_dimensions_per_device: {
+                // Try to get from properties first
+                let from_properties = area
+                    .properties
+                    .get("cortical_dimensions_per_device")
+                    .and_then(|v| v.as_array())
+                    .and_then(|arr| {
+                        if arr.len() == 3 {
+                            Some((
+                                arr[0].as_u64()? as usize,
+                                arr[1].as_u64()? as usize,
+                                arr[2].as_u64()? as usize,
+                            ))
+                        } else {
+                            None
+                        }
+                    });
+
+                // If not in properties, compute from dimensions and dev_count for IPU/OPU areas
+                if from_properties.is_none() {
+                    if let Some(dev_count) = area.properties.get("dev_count").and_then(|v| {
+                        v.as_u64()
+                            .map(|n| n as usize)
+                            .or_else(|| v.as_f64().map(|n| n as usize))
+                            .or_else(|| v.as_str().and_then(|s| s.parse::<usize>().ok()))
+                    }) {
+                        let total_width = area.dimensions.width as usize;
+                        let height = area.dimensions.height as usize;
+                        let depth = area.dimensions.depth as usize;
+                        total_width
+                            .checked_div(dev_count)
+                            .map(|w| (w, height, depth))
+                    } else {
+                        from_properties
+                    }
+                } else {
+                    from_properties
+                }
+            },
+            sensory_hold_last_frame: crate::types::sensory_hold_last_frame_for_info(
+                &area.cortical_id,
+                &area.properties,
+            ),
+            visualization_voxel_granularity: {
+                // Default is 1x1x1 if not in properties (user-driven, not stored)
+                // Handle both integer and float JSON values
+                area.properties
+                    .get("visualization_voxel_granularity")
+                    .and_then(|v| v.as_array())
+                    .and_then(|arr| {
+                        if arr.len() == 3 {
+                            let x_opt = arr[0]
+                                .as_u64()
+                                .or_else(|| arr[0].as_f64().map(|f| f as u64));
+                            let y_opt = arr[1]
+                                .as_u64()
+                                .or_else(|| arr[1].as_f64().map(|f| f as u64));
+                            let z_opt = arr[2]
+                                .as_u64()
+                                .or_else(|| arr[2].as_f64().map(|f| f as u64));
+                            if let (Some(x), Some(y), Some(z)) = (x_opt, y_opt, z_opt) {
+                                Some((x as u32, y as u32, z as u32))
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    })
+                    .or(Some((1, 1, 1))) // Default is 1x1x1
+            },
+        })
+    }
+
     /// Read-lock the connectome, waiting up to [`CONNECTOME_READ_WAIT`] for a brief writer.
     /// Times out as `ServiceError::Unavailable` (HTTP 503) instead of failing on first contention.
     fn read_connectome_bounded(
@@ -1809,333 +2145,9 @@ impl ConnectomeService for ConnectomeServiceImpl {
             parse_cortical_id_flexible(cortical_id).map_err(ServiceError::InvalidInput)?;
 
         let manager = self.connectome.read();
-
-        let area = manager
-            .get_cortical_area(&cortical_id_typed)
-            .ok_or_else(|| ServiceError::NotFound {
-                resource: "CorticalArea".to_string(),
-                id: cortical_id.to_string(),
-            })?;
-
-        let cortical_idx = manager
-            .get_cortical_idx(&cortical_id_typed)
-            .ok_or_else(|| ServiceError::NotFound {
-                resource: "CorticalArea".to_string(),
-                id: cortical_id.to_string(),
-            })?;
-
-        let neuron_count = manager.get_neuron_count_in_area(&cortical_id_typed);
-        let outgoing_synapse_count = manager.get_outgoing_synapse_count_in_area(&cortical_id_typed);
-        let incoming_synapse_count = manager.get_incoming_synapse_count_in_area(&cortical_id_typed);
-        let synapse_count = outgoing_synapse_count;
-
-        // Get cortical_group from the area (uses cortical_type_new if available)
-        let cortical_group = area.get_cortical_group();
-
-        // Note: decode_cortical_id removed - IPU/OPU metadata now in CorticalID
-        let memory_props = {
-            use feagi_evolutionary::extract_memory_properties;
-            extract_memory_properties(&area.properties)
-        };
-
-        let cortical_bytes = cortical_id_typed.as_bytes();
-        let is_io_area = cortical_bytes[0] == b'i' || cortical_bytes[0] == b'o';
-        let io_flag = if is_io_area {
-            cortical_id_typed
-                .extract_io_data_flag()
-                .ok()
-                .or(match &area.cortical_type {
-                    CorticalAreaType::BrainInput(flag) | CorticalAreaType::BrainOutput(flag) => {
-                        Some(*flag)
-                    }
-                    _ => None,
-                })
-        } else {
-            None
-        };
-        let cortical_subtype = if is_io_area {
-            String::from_utf8(cortical_bytes[0..4].to_vec()).ok()
-        } else {
-            None
-        };
-        // CorticalSubUnitIndex in flag bits 4-7; CorticalUnitIndex as LE u16 in bytes 6-7.
-        let subunit_id = if is_io_area {
-            Some(*cortical_id_typed.io_cortical_sub_unit_index())
-        } else {
-            None
-        };
-        let cortical_unit_index = if is_io_area {
-            Some(*cortical_id_typed.io_cortical_unit_index())
-        } else {
-            None
-        };
-        let coding_signage = io_flag
-            .as_ref()
-            .map(|flag| flag.signage_label().to_string());
-        let coding_behavior = io_flag
-            .as_ref()
-            .map(|flag| flag.behavior_label().to_string());
-        let coding_type = io_flag
-            .as_ref()
-            .map(|flag| flag.coding_type_label().to_string());
-        let coding_options = if is_io_area {
-            io_coding_options_for_unit(&cortical_id_typed)
-        } else {
-            None
-        };
-        if is_io_area {
-            if let Some(opts) = &coding_options {
-                trace!(
-                    target: "feagi-services",
-                    "[IO-CODING] {} options signage={:?} behavior={:?} type={:?} io_flag={:?}",
-                    cortical_id,
-                    opts.signage_options,
-                    opts.behavior_options,
-                    opts.coding_type_options,
-                    io_flag
-                );
-            } else {
-                warn!(
-                    target: "feagi-services",
-                    "[IO-CODING] {} options missing (io_flag={:?})",
-                    cortical_id,
-                    io_flag
-                );
-            }
-        }
-
-        let name = if area.name.is_empty()
-            || area.name == area.cortical_id.to_string()
-            || is_raw_io_unit_placeholder(&area.name, &area.cortical_id)
-        {
-            derive_friendly_cortical_name(&area.cortical_id).unwrap_or_else(|| area.name.clone())
-        } else {
-            area.name.clone()
-        };
-
-        let mut filtered_properties = area.properties.clone();
-        let duplicate_keys: HashSet<&str> = [
-            "coordinates_3d",
-            "cortical_dimensions",
-            "cortical_dimensions_per_device",
-            "cortical_group",
-            "group_id",
-            "sub_group_id",
-            "neurons_per_voxel",
-            "firing_threshold",
-            "firing_threshold_increment_x",
-            "firing_threshold_increment_y",
-            "firing_threshold_increment_z",
-            "firing_threshold_limit",
-            "consecutive_fire_count",
-            "refractory_period",
-            "snooze_period",
-            "leak_coefficient",
-            "leak_variability",
-            "neuron_constant_leak",
-            "mp_charge_accumulation",
-            "mp_driven_psp",
-            "neuron_excitability",
-            "postsynaptic_current",
-            "postsynaptic_current_max",
-            "degeneration",
-            "plasticity_constant",
-            "psp_uniform_distribution",
-            "init_lifespan",
-            "lifespan_growth_rate",
-            "longterm_mem_threshold",
-            "visible",
-        ]
-        .into_iter()
-        .collect();
-        filtered_properties.retain(|key, _| !duplicate_keys.contains(key.as_str()));
-
-        Ok(CorticalAreaInfo {
-            memory_neurons_removed: None,
-            cortical_id: cortical_id.to_string(),
-            cortical_id_s: area.cortical_id.to_string(), // Human-readable ASCII string
-            cortical_idx,
-            name,
-            dimensions: (
-                area.dimensions.width as usize,
-                area.dimensions.height as usize,
-                area.dimensions.depth as usize,
-            ),
-            position: area.position.into(), // Convert GenomeCoordinate3D to (i32, i32, i32)
-            area_type: cortical_group
-                .clone()
-                .unwrap_or_else(|| "CUSTOM".to_string()),
-            cortical_group: cortical_group
-                .clone()
-                .unwrap_or_else(|| "CUSTOM".to_string()),
-            // Determine cortical_type based on properties
-            cortical_type: {
-                if memory_props.is_some() {
-                    "memory".to_string()
-                } else if let Some(group) = &cortical_group {
-                    match group.as_str() {
-                        "IPU" => "sensory".to_string(),
-                        "OPU" => "motor".to_string(),
-                        "CORE" => "core".to_string(),
-                        "MEMORY" => "memory".to_string(),
-                        _ => "custom".to_string(),
-                    }
-                } else {
-                    "custom".to_string()
-                }
-            },
-            neuron_count,
-            synapse_count,
-            incoming_synapse_count,
-            outgoing_synapse_count,
-            // All neural parameters come from the actual CorticalArea struct
-            visible: area.visible(),
-            sub_group: area.sub_group(),
-            neurons_per_voxel: area.neurons_per_voxel(),
-            // Use get_f64_property to avoid f32 precision loss on the API response path.
-            // The f32 trait methods (firing_threshold(), leak_coefficient(), etc.) are kept
-            // for the NPU burst-engine path where f32 performance matters.
-            postsynaptic_current: area.get_f64_property("postsynaptic_current", 1.0),
-            postsynaptic_current_max: area.get_f64_property("postsynaptic_current_max", 0.0),
-            plasticity_constant: area.get_f64_property("plasticity_constant", 0.0),
-            degeneration: area.get_f64_property("degeneration", 0.0),
-            psp_uniform_distribution: area.psp_uniform_distribution(),
-            mp_driven_psp: area.mp_driven_psp(),
-            firing_threshold: area.get_f64_property("firing_threshold", 1.0),
-            firing_threshold_increment: [
-                area.get_f64_property("firing_threshold_increment_x", 0.0),
-                area.get_f64_property("firing_threshold_increment_y", 0.0),
-                area.get_f64_property("firing_threshold_increment_z", 0.0),
-            ],
-            firing_threshold_limit: area.get_f64_property("firing_threshold_limit", 0.0),
-            consecutive_fire_count: area.consecutive_fire_count(),
-            snooze_period: area.snooze_period() as u32,
-            refractory_period: area.refractory_period() as u32,
-            leak_coefficient: area.get_f64_property("leak_coefficient", 0.0),
-            leak_variability: area.get_f64_property("leak_variability", 0.0),
-            constant_leak: area.get_f64_property("neuron_constant_leak", 0.0),
-            mp_charge_accumulation: area.mp_charge_accumulation(),
-            neuron_excitability: area.get_f64_property("neuron_excitability", 1.0),
-            burst_engine_active: area.burst_engine_active(),
-            init_lifespan: memory_props
-                .as_ref()
-                .map(|p| p.init_lifespan)
-                .unwrap_or_else(|| area.init_lifespan()),
-            lifespan_growth_rate: memory_props
-                .as_ref()
-                .map(|p| p.lifespan_growth_rate as f64)
-                .unwrap_or_else(|| area.get_f64_property("lifespan_growth_rate", 0.0)),
-            longterm_mem_threshold: memory_props
-                .as_ref()
-                .map(|p| p.longterm_threshold)
-                .unwrap_or_else(|| area.longterm_mem_threshold()),
-            temporal_depth: memory_props.as_ref().map(|p| p.temporal_depth.max(1)),
-            mp_learning_enabled: memory_props.as_ref().map(|p| p.mp_learning_enabled),
-            mp_change_mode: memory_props
-                .as_ref()
-                .map(|p| p.mp_change_mode.as_str().to_string()),
-            mp_delta_quantization: memory_props.as_ref().map(|p| p.mp_delta_quantization),
-            mp_ratio_quantization: memory_props.as_ref().map(|p| p.mp_ratio_quantization),
-            memory_neuron_cap: memory_props.as_ref().map(|p| p.memory_neuron_cap),
-            ltm_eviction: memory_props
-                .as_ref()
-                .map(|p| p.ltm_eviction.as_str().to_string()),
-            replay_trigger: memory_props
-                .as_ref()
-                .map(|p| p.replay_trigger.as_str().to_string()),
-            capture_max_bursts: memory_props.as_ref().and_then(|p| p.capture_max_bursts),
-            properties: filtered_properties,
-            // IPU/OPU-specific decoded fields (only populated for IPU/OPU areas)
-            cortical_subtype,
-            encoding_type: coding_behavior.clone(),
-            encoding_format: coding_type.clone(),
-            unit_id: cortical_unit_index,
-            subunit_id,
-            group_id: cortical_unit_index,
-            coding_signage,
-            coding_behavior,
-            coding_type,
-            coding_options,
-            parent_region_id: manager.get_parent_region_id_for_area(&cortical_id_typed),
-            // Extract dev_count and cortical_dimensions_per_device from properties for IPU/OPU
-            dev_count: area.properties.get("dev_count").and_then(|v| {
-                v.as_u64()
-                    .map(|n| n as usize)
-                    .or_else(|| v.as_f64().map(|n| n as usize))
-                    .or_else(|| v.as_str().and_then(|s| s.parse::<usize>().ok()))
-            }),
-            cortical_dimensions_per_device: {
-                // Try to get from properties first
-                let from_properties = area
-                    .properties
-                    .get("cortical_dimensions_per_device")
-                    .and_then(|v| v.as_array())
-                    .and_then(|arr| {
-                        if arr.len() == 3 {
-                            Some((
-                                arr[0].as_u64()? as usize,
-                                arr[1].as_u64()? as usize,
-                                arr[2].as_u64()? as usize,
-                            ))
-                        } else {
-                            None
-                        }
-                    });
-
-                // If not in properties, compute from dimensions and dev_count for IPU/OPU areas
-                if from_properties.is_none() {
-                    if let Some(dev_count) = area.properties.get("dev_count").and_then(|v| {
-                        v.as_u64()
-                            .map(|n| n as usize)
-                            .or_else(|| v.as_f64().map(|n| n as usize))
-                            .or_else(|| v.as_str().and_then(|s| s.parse::<usize>().ok()))
-                    }) {
-                        let total_width = area.dimensions.width as usize;
-                        let height = area.dimensions.height as usize;
-                        let depth = area.dimensions.depth as usize;
-                        total_width
-                            .checked_div(dev_count)
-                            .map(|w| (w, height, depth))
-                    } else {
-                        from_properties
-                    }
-                } else {
-                    from_properties
-                }
-            },
-            sensory_hold_last_frame: crate::types::sensory_hold_last_frame_for_info(
-                &area.cortical_id,
-                &area.properties,
-            ),
-            visualization_voxel_granularity: {
-                // Default is 1x1x1 if not in properties (user-driven, not stored)
-                // Handle both integer and float JSON values
-                area.properties
-                    .get("visualization_voxel_granularity")
-                    .and_then(|v| v.as_array())
-                    .and_then(|arr| {
-                        if arr.len() == 3 {
-                            let x_opt = arr[0]
-                                .as_u64()
-                                .or_else(|| arr[0].as_f64().map(|f| f as u64));
-                            let y_opt = arr[1]
-                                .as_u64()
-                                .or_else(|| arr[1].as_f64().map(|f| f as u64));
-                            let z_opt = arr[2]
-                                .as_u64()
-                                .or_else(|| arr[2].as_f64().map(|f| f as u64));
-                            if let (Some(x), Some(y), Some(z)) = (x_opt, y_opt, z_opt) {
-                                Some((x as u32, y as u32, z as u32))
-                            } else {
-                                None
-                            }
-                        } else {
-                            None
-                        }
-                    })
-                    .or(Some((1, 1, 1))) // Default is 1x1x1
-            },
-        })
+        // One synapse scan for both directions.
+        let synapse_counts = manager.get_synapse_counts_in_area(&cortical_id_typed);
+        Self::build_cortical_area_info(&manager, cortical_id, &cortical_id_typed, synapse_counts)
     }
 
     async fn list_cortical_areas(&self) -> ServiceResult<Vec<CorticalAreaInfo>> {
@@ -2162,23 +2174,46 @@ impl ConnectomeService for ConnectomeServiceImpl {
             }
         }
 
-        let cortical_ids: Vec<String> = {
-            let manager = self.connectome.read();
-            manager
-                .get_cortical_area_ids()
-                .into_iter()
-                .map(|id| id.as_base_64())
-                .collect()
-        };
-
+        // One read lock, one NPU lock and one synapse scan for the whole listing (the
+        // per-area path scanned every synapse twice per area).
+        let manager = self.connectome.read();
+        let synapse_counts = manager.get_all_area_synapse_counts();
         let mut areas = Vec::new();
-        for cortical_id in cortical_ids {
-            if let Ok(area_info) = self.get_cortical_area(&cortical_id).await {
+        for cortical_id_typed in manager.get_cortical_area_ids() {
+            let counts = synapse_counts
+                .get(cortical_id_typed)
+                .copied()
+                .unwrap_or((0, 0));
+            if let Ok(area_info) = Self::build_cortical_area_info(
+                &manager,
+                &cortical_id_typed.as_base_64(),
+                cortical_id_typed,
+                counts,
+            ) {
                 areas.push(area_info);
             }
         }
 
         Ok(areas)
+    }
+
+    async fn get_cortical_mapping_dst_map(
+        &self,
+    ) -> ServiceResult<HashMap<String, serde_json::Value>> {
+        // Reads `cortical_mapping_dst` straight from the areas: no area infos, no counts.
+        let manager = self.read_connectome_bounded()?;
+        let mut map = HashMap::new();
+        for cortical_id in manager.get_cortical_area_ids() {
+            let Some(area) = manager.get_cortical_area(cortical_id) else {
+                continue;
+            };
+            if let Some(dst) = area.properties.get("cortical_mapping_dst") {
+                if dst.as_object().is_some_and(|obj| !obj.is_empty()) {
+                    map.insert(cortical_id.as_base_64(), dst.clone());
+                }
+            }
+        }
+        Ok(map)
     }
 
     async fn get_cortical_area_ids(&self) -> ServiceResult<Vec<String>> {

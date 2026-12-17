@@ -128,7 +128,7 @@ fn neural_dynamics_main(@builtin(global_invocation_id) global_id: vec3<u32>) {
         u16_dynamic_state[u16_dyn_idx + 0u] = refractory_countdown;
         
         // Check if extended refractory just expired → reset consecutive fire count
-        if (refractory_countdown == 0u && consecutive_limit > 0u && consecutive_fires >= consecutive_limit) {
+        if (refractory_countdown == 0u && consecutive_limit > 0u && consecutive_limit < 65535u && consecutive_fires >= consecutive_limit) {
             // Reset happens when countdown expires (Option A logic)
             consecutive_fires = 0u;
             u16_dynamic_state[u16_dyn_idx + 1u] = consecutive_fires;
@@ -160,12 +160,15 @@ fn neural_dynamics_main(@builtin(global_invocation_id) global_id: vec3<u32>) {
     // 5. Reset membrane potential
     membrane_potentials[neuron_id] = 0.0;
     
-    // 6. Update consecutive fire count (saturating add to prevent overflow)
-    consecutive_fires = min(consecutive_fires + 1u, 65535u);
+    // 6. Update consecutive fire count (limited neurons only; saturating add)
+    // limit 0 or 65535 = unlimited: counter is not incremented (stays 0)
+    if (consecutive_limit > 0u && consecutive_limit < 65535u) {
+        consecutive_fires = min(consecutive_fires + 1u, 65535u);
+    }
     u16_dynamic_state[u16_dyn_idx + 1u] = consecutive_fires;
     
     // 7. Apply refractory period (additive if hit consecutive fire limit)
-    if (consecutive_limit > 0u && consecutive_fires >= consecutive_limit) {
+    if (consecutive_limit > 0u && consecutive_limit < 65535u && consecutive_fires >= consecutive_limit) {
         // Hit burst limit → ADDITIVE extended refractory (saturating add to prevent overflow)
         refractory_countdown = min(refractory_period + snooze_period, 65535u);
         // Note: consecutive_fire_count will be reset when countdown expires

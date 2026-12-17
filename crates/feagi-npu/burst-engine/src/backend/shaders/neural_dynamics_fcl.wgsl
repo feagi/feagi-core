@@ -157,11 +157,14 @@ fn neural_dynamics_fcl_main(@builtin(global_invocation_id) global_id: vec3<u32>)
     membrane_potentials[neuron_id] = membrane;
     
     // Update consecutive fire count (saturating add to prevent overflow)
-    consecutive_fires = min(consecutive_fires + 1u, 65535u);
+    // limit 0 or 65535 = unlimited: counter is not incremented (stays 0)
+    if (consecutive_limit > 0u && consecutive_limit < 65535u) {
+        consecutive_fires = min(consecutive_fires + 1u, 65535u);
+    }
     u16_dynamic_state[u16_dyn_idx + 1u] = consecutive_fires;
     
     // Apply refractory period (additive if hit consecutive fire limit)
-    if (consecutive_limit > 0u && consecutive_fires >= consecutive_limit) {
+    if (consecutive_limit > 0u && consecutive_limit < 65535u && consecutive_fires >= consecutive_limit) {
         // Extended refractory: normal + snooze (saturating add to prevent overflow)
         refractory_countdown = min(refractory_period + snooze_period, 65535u);
     } else {

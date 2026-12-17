@@ -5,6 +5,7 @@
 
 // Removed - using crate::common::State instead
 use crate::amalgamation;
+use crate::common::genome_transition::{run_genome_transition, GenomeTransitionKind};
 use crate::common::ApiState;
 use crate::common::{ApiError, ApiResult, Json, Query, State};
 use feagi_evolutionary::{
@@ -13,8 +14,6 @@ use feagi_evolutionary::{
 };
 use feagi_services::types::{GenomeInfo, LoadGenomeParams};
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
-use std::sync::Arc;
 use tracing::info;
 use uuid::Uuid;
 
@@ -234,16 +233,6 @@ async fn queue_amalgamation_from_genome_json_str(
     Ok(amalgamation_id)
 }
 
-struct GenomeTransitionFlagGuard {
-    in_progress: Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl Drop for GenomeTransitionFlagGuard {
-    fn drop(&mut self) {
-        self.in_progress.store(false, Ordering::SeqCst);
-    }
-}
-
 /// Mirrors prioritized genome transition in [feagi_state_manager::GenomeState] for health_check.
 /// - [Self::enter][]: Loading
 /// - [Self::succeed][]: Loaded (call when transition fully finished, including post-load agent IO)
@@ -349,18 +338,22 @@ async fn load_genome_with_priority(
     state: &ApiState,
     params: LoadGenomeParams,
     source: &str,
+    kind: GenomeTransitionKind,
 ) -> ApiResult<GenomeInfo> {
-    let _transition_lock = state.genome_transition_lock.try_write().map_err(|_| {
-        ApiError::conflict(
-            "Another genome transition is already in progress; wait for it to finish",
-        )
-    })?;
-    state
-        .genome_transition_in_progress
-        .store(true, Ordering::SeqCst);
-    let _guard = GenomeTransitionFlagGuard {
-        in_progress: Arc::clone(&state.genome_transition_in_progress),
-    };
+    let source_owned = source.to_string();
+    run_genome_transition(state, kind, source, move |state| async move {
+        load_genome_transition_body(&state, params, &source_owned).await
+    })
+    .await
+}
+
+/// The whole load transition. Runs inside the task that owns the transition lock, so it
+/// continues if the requesting client disconnects.
+async fn load_genome_transition_body(
+    state: &ApiState,
+    params: LoadGenomeParams,
+    source: &str,
+) -> ApiResult<GenomeInfo> {
     let genome_sm_lifecycle = GenomeTransitionStateLifecycle::enter();
 
     tracing::info!(
@@ -539,47 +532,52 @@ pub async fn post_amalgamation_destination(
         p.clone()
     };
 
-    // One genome-changing operation at a time (as genome load and reset).
-    let _transition_lock = state.genome_transition_lock.try_write().map_err(|_| {
-        ApiError::conflict("Another genome transition is in progress; wait for it to finish")
-    })?;
-
     let request = AmalgamationRequest {
         amalgamation_id,
         origin: (origin_x, origin_y, origin_z),
         rewire_mode,
         parent_region_id,
     };
-    let mut created = AmalgamationCreated::default();
-    match apply_amalgamation(&state, &pending, &request, &mut created).await {
-        Ok(response) => Ok(Json(response)),
-        Err(mut error) => {
-            let failures = rollback_amalgamation(&state, &created).await;
-            if !failures.is_empty() {
-                error.message.push_str(&format!(
-                    " Rollback could not remove: {}.",
-                    failures.join("; ")
-                ));
+    // One genome-changing operation at a time (as genome load and reset). The whole body,
+    // rollback included, runs in the task that owns the transition lock.
+    run_genome_transition(
+        &state,
+        GenomeTransitionKind::Amalgamation,
+        "amalgamation_destination",
+        move |state| async move {
+            let mut created = AmalgamationCreated::default();
+            match apply_amalgamation(&state, &pending, &request, &mut created).await {
+                Ok(response) => Ok(Json(response)),
+                Err(mut error) => {
+                    let failures = rollback_amalgamation(&state, &created).await;
+                    if !failures.is_empty() {
+                        error.message.push_str(&format!(
+                            " Rollback could not remove: {}.",
+                            failures.join("; ")
+                        ));
+                    }
+                    // The request cannot be retried as it stands: clear it so the caller queues it again.
+                    {
+                        let mut lock = state.amalgamation_state.write();
+                        let now_ms = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis() as i64)
+                            .unwrap_or(0);
+                        lock.history.push(amalgamation::AmalgamationHistoryEntry {
+                            amalgamation_id: pending.summary.amalgamation_id.clone(),
+                            genome_title: pending.summary.genome_title.clone(),
+                            circuit_size: pending.summary.circuit_size,
+                            status: "cancelled".to_string(),
+                            timestamp_ms: now_ms,
+                        });
+                        lock.pending = None;
+                    }
+                    Err(error)
+                }
             }
-            // The request cannot be retried as it stands: clear it so the caller queues it again.
-            {
-                let mut lock = state.amalgamation_state.write();
-                let now_ms = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_millis() as i64)
-                    .unwrap_or(0);
-                lock.history.push(amalgamation::AmalgamationHistoryEntry {
-                    amalgamation_id: pending.summary.amalgamation_id.clone(),
-                    genome_title: pending.summary.genome_title.clone(),
-                    circuit_size: pending.summary.circuit_size,
-                    status: "cancelled".to_string(),
-                    timestamp_ms: now_ms,
-                });
-                lock.pending = None;
-            }
-            Err(error)
-        }
-    }
+        },
+    )
+    .await
 }
 
 /// Confirmed destination of a pending amalgamation.
@@ -2084,7 +2082,13 @@ async fn load_default_genome(
     };
 
     tracing::info!(target: "feagi-api","Calling prioritized genome transition loader...");
-    let genome_info = load_genome_with_priority(&state, params, "default_genome_endpoint").await?;
+    let genome_info = load_genome_with_priority(
+        &state,
+        params,
+        "default_genome_endpoint",
+        GenomeTransitionKind::Load,
+    )
+    .await?;
 
     tracing::info!(target: "feagi-api","Successfully loaded {} genome: {} cortical areas, {} brain regions",
                genome_name, genome_info.cortical_area_count, genome_info.brain_region_count);
@@ -2252,7 +2256,8 @@ pub async fn post_load(
         json_str: format!("{{\"genome_title\": \"{}\"}}", genome_name),
     };
 
-    let genome_info = load_genome_with_priority(&state, params, "post_load").await?;
+    let genome_info =
+        load_genome_with_priority(&state, params, "post_load", GenomeTransitionKind::Load).await?;
 
     let mut response = HashMap::new();
     response.insert(
@@ -2285,7 +2290,9 @@ pub async fn post_upload(
         .map_err(|e| ApiError::invalid_input(format!("Invalid JSON: {}", e)))?;
 
     let params = LoadGenomeParams { json_str };
-    let genome_info = load_genome_with_priority(&state, params, "post_upload").await?;
+    let genome_info =
+        load_genome_with_priority(&state, params, "post_upload", GenomeTransitionKind::Upload)
+            .await?;
 
     let mut response = HashMap::new();
     response.insert("success".to_string(), serde_json::json!(true));
@@ -2595,21 +2602,26 @@ pub async fn post_clone(
     )
 )]
 pub async fn post_reset(State(state): State<ApiState>) -> ApiResult<Json<HashMap<String, String>>> {
-    let _lock = state.genome_transition_lock.try_write().map_err(|_| {
-        ApiError::conflict("Another genome transition is in progress; wait for it to finish")
-    })?;
+    run_genome_transition(
+        &state,
+        GenomeTransitionKind::Reset,
+        "post_reset",
+        move |state| async move {
+            let genome_service = state.genome_service.as_ref();
+            genome_service.reset_connectome().await.map_err(|e| {
+                tracing::error!(target: "feagi-api", "Genome reset failed: {}", e);
+                ApiError::internal(format!("Genome reset failed: {}", e))
+            })?;
 
-    let genome_service = state.genome_service.as_ref();
-    genome_service.reset_connectome().await.map_err(|e| {
-        tracing::error!(target: "feagi-api", "Genome reset failed: {}", e);
-        ApiError::internal(format!("Genome reset failed: {}", e))
-    })?;
-
-    info!(target: "feagi-api", "Genome reset complete - connectome cleared");
-    Ok(Json(HashMap::from([(
-        "message".to_string(),
-        "Genome reset complete. Connectome cleared. Load a new genome to continue.".to_string(),
-    )])))
+            info!(target: "feagi-api", "Genome reset complete - connectome cleared");
+            Ok(Json(HashMap::from([(
+                "message".to_string(),
+                "Genome reset complete. Connectome cleared. Load a new genome to continue."
+                    .to_string(),
+            )])))
+        },
+    )
+    .await
 }
 
 /// Get genome metadata (alternative endpoint to properties).
@@ -3330,9 +3342,13 @@ pub async fn post_upload_file(
     let json_str =
         genome_json.ok_or_else(|| ApiError::invalid_input("Missing multipart field 'file'"))?;
 
-    let genome_info =
-        load_genome_with_priority(&state, LoadGenomeParams { json_str }, "post_upload_file")
-            .await?;
+    let genome_info = load_genome_with_priority(
+        &state,
+        LoadGenomeParams { json_str },
+        "post_upload_file",
+        GenomeTransitionKind::Upload,
+    )
+    .await?;
 
     let mut response = HashMap::new();
     response.insert("success".to_string(), serde_json::json!(true));

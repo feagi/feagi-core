@@ -6,6 +6,7 @@
 pub mod agent_registration;
 pub mod device_registration_store;
 pub mod error;
+pub mod genome_transition;
 pub mod request;
 pub mod response;
 pub mod types;

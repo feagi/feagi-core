@@ -49,6 +49,7 @@ pub fn create_api_state_from_genome(genome: Arc<RuntimeGenome>) -> ApiState {
         amalgamation_state: ApiState::init_amalgamation_state(),
         genome_transition_lock,
         genome_transition_in_progress,
+        genome_transition_holder: ApiState::init_genome_transition_holder(),
         last_failed_mutation: ApiState::init_last_failed_mutation(),
         #[cfg(feature = "services")]
         change_ledger: None,

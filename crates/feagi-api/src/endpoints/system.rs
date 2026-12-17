@@ -99,6 +99,8 @@ pub struct HealthCheckResponse {
     /// Fatigue information (index, active state, and breakdown of contributing elements)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fatigue: Option<FatigueInfo>,
+    /// The genome transition holding the brain now (`kind`, `source`, `started_at`), or null.
+    pub genome_transition: Option<crate::common::genome_transition::GenomeTransitionHolder>,
 }
 
 // ============================================================================
@@ -422,6 +424,7 @@ pub async fn get_health_check(
         brain_regions_root, // NEW: Root region ID for O(1) lookup
         genome_change_sequence,
         fatigue,
+        genome_transition: state.current_genome_transition(),
     }))
 }
 
