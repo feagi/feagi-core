@@ -101,11 +101,11 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCorti
 
 //endregion
 
-//region Resizing
+//region ReShaping
 
 #[cfg(feature = "allow-reshape-edits")]
 mod reshaping {
-    use burst_basis::connectome_reshaping::{ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStep, ConnectomeReshapeError, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalMappingAdd, ConnectomeReshapeStepHandler, ConnectomeReshapingAllocator};
+    use burst_basis::connectome_reshaping::{ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStep, ConnectomeReshapeError, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ConnectomeReshapeStepHandler, ConnectomeReshapingAllocator, ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd};
     use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
     use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
     use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex};
@@ -127,6 +127,7 @@ mod reshaping {
     use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
     use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
     use connectome_basis::quantization_levels::FeagiIndexQuantization;
+    use connectome_basis::synapse_models::wrapped_indexing::EngineAxonBundleIndex;
     use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
     use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
     use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
@@ -137,6 +138,7 @@ mod reshaping {
 
     impl<FIQ: FeagiIndexQuantization> ConnectomeReshapingAllocator<FIQ, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {}
 
+    //region Add Cortical Area
     /// Add Cortical Area
     impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCorticalAreaAdd<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
         async fn handle_reshape(&mut self, step: ConnectomeReshapeStepCorticalAreaAdd<FIQ>, data: &mut RayonConnectome<FIQ>) -> Result<<ConnectomeReshapeStepCorticalAreaAdd<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
@@ -354,10 +356,15 @@ mod reshaping {
                 .map_err(|_| ConnectomeReshapeError::ExceedsIndexQuantization),
         }
     }
+    //endregion
 
-    impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCorticalMappingAdd<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
-        async fn handle_reshape(&mut self, step: ConnectomeReshapeStepCorticalMappingAdd<FIQ>, data: &mut RayonConnectome<FIQ>) -> Result<<ConnectomeReshapeStepCorticalMappingAdd<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
-            todo!()
+    //region Add Voxel to Voxel Mapping Entry
+    impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
+        async fn handle_reshape(&mut self, step: ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ>, data: &mut RayonConnectome<FIQ>) -> Result<<ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
+            // TODO
+            Ok(ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd {
+                mapping_axon_index: EngineAxonBundleIndex::QUANT_ZERO,
+            })
         }
     }
 }

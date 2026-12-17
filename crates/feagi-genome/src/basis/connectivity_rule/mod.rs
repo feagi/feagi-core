@@ -6,7 +6,6 @@ use crate::data::containers::GenomeObjectMetadata;
 use feagi_basis::feagi_basis_proc_common::{bit_struct_builder, feagi_id};
 use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::::{ConnectivityGenerator, ConnectivityGeneratorEnum, ConnectivityGeneratorInitError};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;

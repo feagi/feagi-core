@@ -14,13 +14,13 @@ use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::voxel_to_voxel_connectivity_rule_generator::all_to_all::ConnectivityGeneratorVoxelAllToAll;
-use crate::synapse_models::voxel_to_voxel::voxel_to_voxel_connectivity_rule_generator::all_to_voxel::ConnectivityGeneratorAllToVoxel;
-use crate::synapse_models::voxel_to_voxel::voxel_to_voxel_connectivity_rule_generator::pattern::ConnectivityGeneratorVoxelPattern;
-use crate::synapse_models::voxel_to_voxel::voxel_to_voxel_connectivity_rule_generator::known_list::ConnectivityGeneratorVoxelKnownList;
-use crate::synapse_models::voxel_to_voxel::voxel_to_voxel_connectivity_rule_generator::single_voxel_map::ConnectivityGeneratorSingleVoxelMap;
-use crate::synapse_models::voxel_to_voxel::voxel_to_voxel_connectivity_rule_generator::vector::ConnectivityGeneratorVoxelVector;
-use crate::synapse_models::voxel_to_voxel::voxel_to_voxel_connectivity_rule_generator::voxel_to_all::ConnectivityGeneratorVoxelToAll;
+use crate::synapse_models::voxel_to_voxel::connectivity_rule_generator::all_to_all::ConnectivityGeneratorVoxelAllToAll;
+use crate::synapse_models::voxel_to_voxel::connectivity_rule_generator::all_to_voxel::ConnectivityGeneratorAllToVoxel;
+use crate::synapse_models::voxel_to_voxel::connectivity_rule_generator::pattern::ConnectivityGeneratorVoxelPattern;
+use crate::synapse_models::voxel_to_voxel::connectivity_rule_generator::known_list::ConnectivityGeneratorVoxelKnownList;
+use crate::synapse_models::voxel_to_voxel::connectivity_rule_generator::single_voxel_map::ConnectivityGeneratorSingleVoxelMap;
+use crate::synapse_models::voxel_to_voxel::connectivity_rule_generator::vector::ConnectivityGeneratorVoxelVector;
+use crate::synapse_models::voxel_to_voxel::connectivity_rule_generator::voxel_to_all::ConnectivityGeneratorVoxelToAll;
 use crate::synapse_models::wrapped_indexing::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
 
 

@@ -1,47 +1,53 @@
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::voxel_to_voxel_connectivity_rule_generator::{checked_pair_count, ConnectivityGeneratorInitError, VoxelToVoxelConnectivityRuleGenerator, VoxelToVoxelConnectivityRuleGeneratorEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping};
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::synapse_models::voxel_to_voxel::connectivity_rule_generator::{checked_pair_count, ConnectivityGeneratorInitError, VoxelToVoxelConnectivityRuleGenerator, VoxelToVoxelConnectivityRuleGeneratorEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use crate::synapse_models::wrapped_indexing::{AxonBundleLocalSynapseCount, SynapseCount};
 
-/// Connectivity Generator (Voxel to Voxel) that connects every neuron of the source area to every
-/// neuron of a single voxel in the destination area. If the voxel does not fit the destination
-/// area, every neuron pair is skipped and nothing is generated
-#[derive(Debug, Clone)]
-pub struct ConnectivityGeneratorAllToVoxel<FIQ: FeagiIndexQuantization> {
+
+/// Connectivity Generator (Voxel to Voxel) that connects every neuron of a single source voxel to
+/// every neuron of a single destination voxel. If either voxel does not fit its area, every
+/// neuron pair is skipped and nothing is generated
+#[derive(Clone, Debug)]
+pub struct ConnectivityGeneratorSingleVoxelMap<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
     destination_layout: NeuronLayoutVoxel<FIQ>,
+    source: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>,
     destination: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>,
     number_pairs: AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>,
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorAllToVoxel<FIQ> {
+impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorSingleVoxelMap<FIQ> {
+
     /// Validates that the number of neuron pairs fits the synapse index quantization
     pub fn new(
         source_layout: NeuronLayoutVoxel<FIQ>,
         destination_layout: NeuronLayoutVoxel<FIQ>,
+        source: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>,
         destination: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>,
     ) -> Result<Self, ConnectivityGeneratorInitError> {
-        // A destination voxel outside the destination area leaves no valid voxel pairs
+        // A voxel outside its area leaves no valid voxel pair
+        let is_valid = source_layout.contains_voxel(&source) && destination_layout.contains_voxel(&destination);
         let number_pairs = checked_pair_count::<FIQ>(&[
-            usize::from(destination_layout.contains_voxel(&destination)),
-            source_layout.get_cortical_layout_context().number_contained_elements().quant_to_usize(),
+            usize::from(is_valid),
+            source_layout.get_cortical_layout_context().as_slice()[3].quant_to_usize(),
             destination_layout.get_cortical_layout_context().as_slice()[3].quant_to_usize(),
         ])?;
 
         Ok(Self {
             source_layout,
             destination_layout,
+            source,
             destination,
             number_pairs,
         })
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> VoxelToVoxelConnectivityRuleGenerator<FIQ> for ConnectivityGeneratorAllToVoxel<FIQ> {
+
+impl<FIQ: FeagiIndexQuantization> VoxelToVoxelConnectivityRuleGenerator<FIQ> for ConnectivityGeneratorSingleVoxelMap<FIQ> {
     fn source_layout(&self) -> &NeuronLayoutVoxel<FIQ> {
         &self.source_layout
     }
@@ -55,29 +61,30 @@ impl<FIQ: FeagiIndexQuantization> VoxelToVoxelConnectivityRuleGenerator<FIQ> for
     }
 
     fn number_skipped_neuron_pairs(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant> {
-        // Either the destination voxel fits, or every pair of a source neuron with a neuron of
-        // that voxel is skipped
-        if self.destination_layout.contains_voxel(&self.destination) {
+        // There is only the one voxel pair. If either voxel does not fit its area, every pair of
+        // a neuron in the source voxel with a neuron in the destination voxel is skipped
+        if self.source_layout.contains_voxel(&self.source)
+            && self.destination_layout.contains_voxel(&self.destination) {
             SynapseCount::QUANT_ZERO
         } else {
-            let source_neurons = self.source_dims().number_contained_elements().quant_to_usize();
+            let source_density = self.source_dims().as_slice()[3].quant_to_usize();
             let destination_density = self.destination_dims().as_slice()[3].quant_to_usize();
-            SynapseCount::quant_from_usize_unchecked(source_neurons.saturating_mul(destination_density))
+            SynapseCount::quant_from_usize_unchecked(source_density.saturating_mul(destination_density))
         }
     }
 
     fn into_enum(self) -> VoxelToVoxelConnectivityRuleGeneratorEnum<FIQ> {
-        VoxelToVoxelConnectivityRuleGeneratorEnum::AllToVoxel(self)
+        VoxelToVoxelConnectivityRuleGeneratorEnum::SingleVoxelMap(self)
     }
 
     fn iter(&self) -> impl ExactSizeIterator<Item=VoxelToVoxelGeneratedSynapseMapping<FIQ>> {
-        let destination_layout = &self.destination_layout;
+        let (source_layout, destination_layout) = (&self.source_layout, &self.destination_layout);
         let destination_density = self.destination_dims().as_slice()[3].quant_to_usize();
-        let destination_voxel = self.destination;
+        let (source_voxel, destination_voxel) = (self.source, self.destination);
 
         numbered_synapses((0..self.number_pairs.quant_to_usize()).map(move |pair_index| {
             (
-                CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(pair_index / destination_density),
+                source_layout.voxel_neuron_to_index(&source_voxel, pair_index / destination_density),
                 destination_layout.voxel_neuron_to_index(&destination_voxel, pair_index % destination_density),
             )
         }))

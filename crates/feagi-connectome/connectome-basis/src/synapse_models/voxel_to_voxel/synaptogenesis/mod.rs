@@ -3,7 +3,7 @@ use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
 #[cfg(feature = "alloc")]
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::storage::VoxelToVoxelSynaptogenesisStorage;
-use crate::synapse_models::voxel_to_voxel::voxel_to_voxel_connectivity_rule_generator::{VoxelToVoxelConnectivityRuleGeneratorEnum, VoxelToVoxelGeneratedSynapseMapping};
+use crate::synapse_models::voxel_to_voxel::connectivity_rule_generator::{VoxelToVoxelConnectivityRuleGeneratorEnum, VoxelToVoxelGeneratedSynapseMapping};
 use crate::synapse_models::voxel_to_voxel::VoxelToVoxelSynapseModelDefinition;
 use crate::synapse_models::wrapped_indexing::AxonBundleLocalSynapseCount;
 

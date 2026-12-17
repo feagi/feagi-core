@@ -2,8 +2,6 @@ use std::fmt::Debug;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::implementations::{SMEnum, SynapseModelEnumConversionError};
-use crate::synapse_models::payload_tag::SMPayloadTag;
 
 pub mod implementations;
 pub mod voxel_to_voxel;
@@ -25,17 +23,6 @@ pub trait SynapseModelDefinition: Clone + core::fmt::Debug + Sized {
 
     /// The Quant of this model represented as the Quant Kind Enum wrapper
     const QUANT_KIND: Self::QuantKind;
-
-    /// The `SM*QuantEnum` enum of this synapse model, holding the data of payload tag `P` for any
-    /// of the model's quantizations
-    type QuantEnum<P: SMPayloadTag>: Into<SMEnum<P>> + TryFrom<SMEnum<P>>;
-
-    /// Wraps data of this synapse model and quantization into the model's quant enum
-    fn wrap<P: SMPayloadTag>(data: P::Of<Self>) -> Self::QuantEnum<P>;
-
-    /// Unwraps data of this synapse model and quantization from the model's quant enum, failing if
-    /// the enum holds a different quantization
-    fn try_unwrap<P: SMPayloadTag>(quant_enum: Self::QuantEnum<P>) -> Result<P::Of<Self>, SynapseModelEnumConversionError<Self::QuantKind>>;
 }
 
 

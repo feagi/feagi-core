@@ -8,8 +8,8 @@ use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisSto
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::implementations::voxel_to_voxel::voxel_multiplier::quantizations::quant_float_32::SMVoxelMultiplierQuantFloat32;
-use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesisStorageOrGenerator;
+use connectome_basis::synapse_models::implementations::voxel_to_voxel::SMVoxelToVoxelEnum;
+use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
 use connectome_basis::synapse_models::wrapped_indexing::EngineAxonBundleIndex;
 use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
 
@@ -106,7 +106,7 @@ pub trait ConnectomeReshapeStepHandler<FIQ: FeagiIndexQuantization, Reshape: Con
 
 create_step_and_result_enums! {
     CorticalAreaAdd: ConnectomeReshapeStepCorticalAreaAdd<FIQ> => ConnectomeReshapeResultantCorticalAreaAdd<FIQ>,
-    CorticalMappingAdd: ConnectomeReshapeStepCorticalMappingAdd<FIQ> => ConnectomeReshapeResultantCorticalMappingAdd<FIQ>,
+    VoxelToVoxelMappingEntryAdd: ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ> => ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd<FIQ>,
 }
 
 //region Steps
@@ -131,16 +131,16 @@ pub struct ConnectomeReshapeResultantCorticalAreaAdd<FIQ: FeagiIndexQuantization
 
 // TODO RESIZE Cortical Area (grow?)
 
-//region Add Cortical Mapping
+//region Add voxel-to-voxel Cortical Mapping Entry
 
-pub struct ConnectomeReshapeStepCorticalMappingAdd<FIQ: FeagiIndexQuantization> {
+pub struct ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ: FeagiIndexQuantization> {
     pub source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-    pub properties: VoxelToVoxelSynaptogenesisStorageOrGenerator<FIQ, SMVoxelMultiplierQuantFloat32> // TODO temp fixed
+    pub properties: SMVoxelToVoxelEnum<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
 }
 
 #[derive(Debug)]
-pub struct ConnectomeReshapeResultantCorticalMappingAdd<FIQ: FeagiIndexQuantization> {
+pub struct ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd<FIQ: FeagiIndexQuantization> {
     // TODO
     pub mapping_axon_index: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>
 }
