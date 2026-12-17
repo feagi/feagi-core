@@ -1,4 +1,4 @@
-use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleContainer, ConnectivityRuleContainerEnum, ConnectivityRuleContainerVoxelToVoxelEnum, ConnectivityRuleFlags, ConnectivityRuleIdentifier, ConnectivityRuleIdentifierVoxelToVoxelEnum, ConnectivityRuleLegacyType, ConnectivityRuleParameters, InnateConnectivityRuleParameters};
+use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleContainer, ConnectivityRuleContainerEnum, ConnectivityRuleContainerVoxelToVoxelEnum, ConnectivityRuleFlags, ConnectivityRuleIdentifier, ConnectivityRuleIdentifier, ConnectivityRuleLegacyType, ConnectivityRuleParameters, InnateConnectivityRuleParameters};
 use crate::data::containers::GenomeObjectMetadata;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -18,10 +18,10 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleParameters<FIQ> for Connectivi
     const INITIAL_FLAGS: ConnectivityRuleFlags = ConnectivityRuleFlags::new(0);
     type MappingInputLayout = NeuronLayoutVoxel<FIQ>;
     type MappingOutputLayout = NeuronLayoutVoxel<FIQ>;
-    type Generator = ConnectivityGeneratorVoxelAllToAll<FIQ>;
+    type Mapper = ConnectivityGeneratorVoxelAllToAll<FIQ>;
     type SavedMetadata = ();
 
-    fn spawn_generator(&self, input_layout: &Self::MappingInputLayout, output_layout: &Self::MappingOutputLayout) -> Result<Self::Generator, ConnectivityGeneratorInitError> {
+    fn spawn_mapper(&self, input_layout: &Self::MappingInputLayout, output_layout: &Self::MappingOutputLayout) -> Result<Self::Mapper, ConnectivityGeneratorInitError> {
         ConnectivityGeneratorVoxelAllToAll::new(input_layout.clone(), output_layout.clone())
     }
 
@@ -38,7 +38,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleParameters<FIQ> for Connectivi
 
 impl<FIQ: FeagiIndexQuantization> InnateConnectivityRuleParameters<FIQ> for ConnectivityRuleAllToAll {
     const IDENTIFIER: ConnectivityRuleIdentifier = ConnectivityRuleIdentifier::VoxelToVoxel(
-        ConnectivityRuleIdentifierVoxelToVoxelEnum::AllToAll
+        ConnectivityRuleIdentifier::AllToAll
     );
 }
 

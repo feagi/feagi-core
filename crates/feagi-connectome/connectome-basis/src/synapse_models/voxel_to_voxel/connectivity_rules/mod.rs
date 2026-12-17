@@ -23,20 +23,20 @@ use crate::synapse_models::voxel_to_voxel::connectivity_rules::vector::Connectiv
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::ConnectivityRuleVoxelToAll;
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
 
-/// Connectivity generator that connects a voxel layout area to a voxel layout area.
+/// Connectivity Mapper that connects a voxel layout area to a voxel layout area.
 /// Validation must be done by the constructor, the generator functions must never fail
-pub trait ConnectivityRule<FIQ: FeagiIndexQuantization>:
-Sized + Clone + Debug + Send
+pub trait ConnectivityRuleMapper<FIQ: FeagiIndexQuantization>:
+Sized + Clone + Debug + Send + Into<ConnectivityRuleMapperEnum<FIQ>>
 {    
     /// What is needed to init this generator
-    type InitParameters: ConnectivityRuleInitParameters<FIQ>;
+    type InitParameters: ConnectivityRuleMapperInitParameters<FIQ>;
     
     /// Verify the parameters, source, and destination layouts are sensible, and if so, spawn this generator
     fn init_generator(
         source_layout: NeuronLayoutVoxel<FIQ>,
         destination_layout: NeuronLayoutVoxel<FIQ>,
         parameters: Self::InitParameters
-    ) -> Result<Self, ConnectivityGeneratorInitError>;
+    ) -> Result<Self, ConnectivityRuleMapperInitError>;
     
     /// The layout of the source area, which owns its dimensions and index ordering
     fn source_layout(&self) -> &NeuronLayoutVoxel<FIQ>;
@@ -51,7 +51,7 @@ Sized + Clone + Debug + Send
     /// given layouts, and so generate no neuron pairs
     fn number_skipped_synapses(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant>;
     
-    fn into_enum(self) -> ConnectivityRuleEnum<FIQ>;
+    fn into_enum(self) -> ConnectivityRuleMapperEnum<FIQ>;
     
     /// Every synapse to generate, in order. The synapse index of each is its position in the
     /// iteration
@@ -75,20 +75,20 @@ Sized + Clone + Debug + Send
 }
 
 /// The parameters needed to init a ConnectivityRuleGenerator implementation
-pub trait ConnectivityRuleInitParameters<FIQ: FeagiIndexQuantization> {
+pub trait ConnectivityRuleMapperInitParameters<FIQ: FeagiIndexQuantization> {
     /// This is true only if the parameters is a unit '()', which means there are no parameters.
     /// Otherwise this is false
     const IS_INNATE: bool = false;
 }
 
 /// Innate case
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleInitParameters<FIQ> for () {
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperInitParameters<FIQ> for () {
     const IS_INNATE: bool = true;
 }
 
 
 #[derive(Clone, Debug)]
-pub enum ConnectivityRuleEnum<FIQ: FeagiIndexQuantization> {
+pub enum ConnectivityRuleMapperEnum<FIQ: FeagiIndexQuantization> {
     KnownList(ConnectivityRuleKnownList<FIQ>),
     AllToAll(ConnectivityRuleAllToAll<FIQ>),
     AllToVoxel(ConnectivityRuleAllToVoxel<FIQ>),
@@ -98,52 +98,52 @@ pub enum ConnectivityRuleEnum<FIQ: FeagiIndexQuantization> {
     Vector(ConnectivityRuleVector<FIQ>)
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleEnum<FIQ> {
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
     pub fn source_layout(&self) -> &NeuronLayoutVoxel<FIQ>  {
         match &self {
-            ConnectivityRuleEnum::KnownList(a) => {a.source_layout()}
-            ConnectivityRuleEnum::AllToAll(a) => {a.source_layout()}
-            ConnectivityRuleEnum::AllToVoxel(a) => {a.source_layout()}
-            ConnectivityRuleEnum::Pattern(a) => {a.source_layout()}
-            ConnectivityRuleEnum::SingleVoxelMap(a) => {a.source_layout()}
-            ConnectivityRuleEnum::VoxelToAll(a) => {a.source_layout()}
-            ConnectivityRuleEnum::Vector(a) => {a.source_layout()}
+            ConnectivityRuleMapperEnum::KnownList(a) => {a.source_layout()}
+            ConnectivityRuleMapperEnum::AllToAll(a) => {a.source_layout()}
+            ConnectivityRuleMapperEnum::AllToVoxel(a) => {a.source_layout()}
+            ConnectivityRuleMapperEnum::Pattern(a) => {a.source_layout()}
+            ConnectivityRuleMapperEnum::SingleVoxelMap(a) => {a.source_layout()}
+            ConnectivityRuleMapperEnum::VoxelToAll(a) => {a.source_layout()}
+            ConnectivityRuleMapperEnum::Vector(a) => {a.source_layout()}
         }
     }
 
     pub fn destination_layout(&self) -> &NeuronLayoutVoxel<FIQ> {
         match &self {
-            ConnectivityRuleEnum::KnownList(a) => {a.destination_layout()}
-            ConnectivityRuleEnum::AllToAll(a) => {a.destination_layout()}
-            ConnectivityRuleEnum::AllToVoxel(a) => {a.destination_layout()}
-            ConnectivityRuleEnum::Pattern(a) => {a.destination_layout()}
-            ConnectivityRuleEnum::SingleVoxelMap(a) => {a.destination_layout()}
-            ConnectivityRuleEnum::VoxelToAll(a) => {a.destination_layout()}
-            ConnectivityRuleEnum::Vector(a) => {a.destination_layout()}
+            ConnectivityRuleMapperEnum::KnownList(a) => {a.destination_layout()}
+            ConnectivityRuleMapperEnum::AllToAll(a) => {a.destination_layout()}
+            ConnectivityRuleMapperEnum::AllToVoxel(a) => {a.destination_layout()}
+            ConnectivityRuleMapperEnum::Pattern(a) => {a.destination_layout()}
+            ConnectivityRuleMapperEnum::SingleVoxelMap(a) => {a.destination_layout()}
+            ConnectivityRuleMapperEnum::VoxelToAll(a) => {a.destination_layout()}
+            ConnectivityRuleMapperEnum::Vector(a) => {a.destination_layout()}
         }
     }
 
     pub fn number_of_neuron_pairs(&self) -> AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant> {
         match &self {
-            ConnectivityRuleEnum::KnownList(a) => {a.number_of_neuron_pairs()}
-            ConnectivityRuleEnum::AllToAll(a) => {a.number_of_neuron_pairs()}
-            ConnectivityRuleEnum::AllToVoxel(a) => {a.number_of_neuron_pairs()}
-            ConnectivityRuleEnum::Pattern(a) => {a.number_of_neuron_pairs()}
-            ConnectivityRuleEnum::SingleVoxelMap(a) => {a.number_of_neuron_pairs()}
-            ConnectivityRuleEnum::VoxelToAll(a) => {a.number_of_neuron_pairs()}
-            ConnectivityRuleEnum::Vector(a) => {a.number_of_neuron_pairs()}
+            ConnectivityRuleMapperEnum::KnownList(a) => {a.number_of_neuron_pairs()}
+            ConnectivityRuleMapperEnum::AllToAll(a) => {a.number_of_neuron_pairs()}
+            ConnectivityRuleMapperEnum::AllToVoxel(a) => {a.number_of_neuron_pairs()}
+            ConnectivityRuleMapperEnum::Pattern(a) => {a.number_of_neuron_pairs()}
+            ConnectivityRuleMapperEnum::SingleVoxelMap(a) => {a.number_of_neuron_pairs()}
+            ConnectivityRuleMapperEnum::VoxelToAll(a) => {a.number_of_neuron_pairs()}
+            ConnectivityRuleMapperEnum::Vector(a) => {a.number_of_neuron_pairs()}
         }
     }
 
     pub fn number_skipped_neuron_pairs(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant> {
         match &self {
-            ConnectivityRuleEnum::KnownList(a) => {a.number_skipped_synapses()}
-            ConnectivityRuleEnum::AllToAll(a) => {a.number_skipped_synapses()}
-            ConnectivityRuleEnum::AllToVoxel(a) => {a.number_skipped_synapses()}
-            ConnectivityRuleEnum::Pattern(a) => {a.number_skipped_synapses()}
-            ConnectivityRuleEnum::SingleVoxelMap(a) => {a.number_skipped_synapses()}
-            ConnectivityRuleEnum::VoxelToAll(a) => {a.number_skipped_synapses()}
-            ConnectivityRuleEnum::Vector(a) => {a.number_skipped_synapses()}
+            ConnectivityRuleMapperEnum::KnownList(a) => {a.number_skipped_synapses()}
+            ConnectivityRuleMapperEnum::AllToAll(a) => {a.number_skipped_synapses()}
+            ConnectivityRuleMapperEnum::AllToVoxel(a) => {a.number_skipped_synapses()}
+            ConnectivityRuleMapperEnum::Pattern(a) => {a.number_skipped_synapses()}
+            ConnectivityRuleMapperEnum::SingleVoxelMap(a) => {a.number_skipped_synapses()}
+            ConnectivityRuleMapperEnum::VoxelToAll(a) => {a.number_skipped_synapses()}
+            ConnectivityRuleMapperEnum::Vector(a) => {a.number_skipped_synapses()}
         }
     }
     
@@ -157,13 +157,13 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleEnum<FIQ> {
 
     pub fn is_innate(&self) -> bool {
         match &self {
-            ConnectivityRuleEnum::KnownList(r) => {r.is_innate()}
-            ConnectivityRuleEnum::AllToAll(r) => {r.is_innate()}
-            ConnectivityRuleEnum::AllToVoxel(r) => {r.is_innate()}
-            ConnectivityRuleEnum::Pattern(r) => {r.is_innate()}
-            ConnectivityRuleEnum::SingleVoxelMap(r) => {r.is_innate()}
-            ConnectivityRuleEnum::VoxelToAll(r) => {r.is_innate()}
-            ConnectivityRuleEnum::Vector(r) => {r.is_innate()}
+            ConnectivityRuleMapperEnum::KnownList(r) => {r.is_innate()}
+            ConnectivityRuleMapperEnum::AllToAll(r) => {r.is_innate()}
+            ConnectivityRuleMapperEnum::AllToVoxel(r) => {r.is_innate()}
+            ConnectivityRuleMapperEnum::Pattern(r) => {r.is_innate()}
+            ConnectivityRuleMapperEnum::SingleVoxelMap(r) => {r.is_innate()}
+            ConnectivityRuleMapperEnum::VoxelToAll(r) => {r.is_innate()}
+            ConnectivityRuleMapperEnum::Vector(r) => {r.is_innate()}
         }
     }
 }
@@ -183,7 +183,7 @@ pub struct VoxelToVoxelGeneratedSynapseMapping<FIQ: FeagiIndexQuantization> {
 
 /// Why a connectivity generator could not be constructed for the given layouts
 #[derive(Debug, thiserror::Error, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ConnectivityGeneratorInitError {
+pub enum ConnectivityRuleMapperInitError {
     #[error("Number of synapses to generate exceeds the synapse index quantization")]
     TooManySynapses,
     // TODO add more
@@ -214,12 +214,12 @@ fn numbered_synapses<FIQ: FeagiIndexQuantization>(
 /// if the result does not fit the synapse index quantization
 fn checked_pair_count<FIQ: FeagiIndexQuantization>(
     factors: &[usize],
-) -> Result<AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>, ConnectivityGeneratorInitError> {
+) -> Result<AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>, ConnectivityRuleMapperInitError> {
     let total_pairs = factors.iter()
         .try_fold(1usize, |total, factor| total.checked_mul(*factor))
-        .ok_or(ConnectivityGeneratorInitError::TooManySynapses)?;
+        .ok_or(ConnectivityRuleMapperInitError::TooManySynapses)?;
     AxonBundleLocalSynapseCount::quant_try_from_usize(total_pairs)
-        .map_err(|_| ConnectivityGeneratorInitError::TooManySynapses)
+        .map_err(|_| ConnectivityRuleMapperInitError::TooManySynapses)
 }
 
 //endregion

@@ -29,14 +29,14 @@ for ConnectivityRuleAllToVoxel<FIQ> {
     const INITIAL_FLAGS: ConnectivityRuleFlags = ConnectivityRuleFlags::new(0);
     type MappingInputLayout = NeuronLayoutVoxel<FIQ>;
     type MappingOutputLayout = NeuronLayoutVoxel<FIQ>;
-    type Generator = ConnectivityGeneratorAllToVoxel<FIQ>;
+    type Mapper = ConnectivityGeneratorAllToVoxel<FIQ>;
     type SavedMetadata = GenomeObjectMetadata;
 
-    fn spawn_generator(
+    fn spawn_mapper(
         &self,
         input_layout: &Self::MappingInputLayout,
         output_layout: &Self::MappingOutputLayout,
-    ) -> Result<Self::Generator, ConnectivityGeneratorInitError> {
+    ) -> Result<Self::Mapper, ConnectivityGeneratorInitError> {
         ConnectivityGeneratorAllToVoxel::new(input_layout.clone(), output_layout.clone(), self.destination)
     }
 

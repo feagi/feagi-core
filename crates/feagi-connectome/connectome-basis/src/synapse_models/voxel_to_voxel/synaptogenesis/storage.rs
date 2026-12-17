@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::{VoxelToVoxelSynaptogenesis, VoxelToVoxelSynaptogenesisStorageOrGenerator, VoxelToVoxelSynaptogenesisValidationError};
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::synapse_functions::{VoxelToVoxelSynapseScratchGeneration, VoxelToVoxelSynapseVarianceGeneration};
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleEnum, VoxelToVoxelGeneratedSynapseMapping};
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapperEnum, VoxelToVoxelGeneratedSynapseMapping};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::synapse_models::voxel_to_voxel::{SynapseV2VModelDefinition, SynapseV2VModelParameter};
 use crate::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseCount;
@@ -10,7 +10,7 @@ use crate::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseCount;
 /// The minimum needed to rebuild a voxel mapping entry directly as it was.
 pub struct VoxelToVoxelSynaptogenesisStorage<FIQ: FeagiIndexQuantization, SM: SynapseV2VModelDefinition> {
     synapse_internal_data: VoxelToVoxelSynapseInternalStorage<SM>,
-    connectivity_rule_generator: ConnectivityRuleEnum<FIQ>,
+    connectivity_rule_generator: ConnectivityRuleMapperEnum<FIQ>,
     axon_bundle_properties: SM::AxonBundleDataProperties,
     axon_bundle_internal: SM::AxonBundleDataInternal,
     axon_bundle_scratch: SM::AxonBundleDataScratch,
@@ -22,7 +22,7 @@ pub struct VoxelToVoxelSynaptogenesisStorage<FIQ: FeagiIndexQuantization, SM: Sy
 impl<FIQ: FeagiIndexQuantization, SM: SynapseV2VModelDefinition> VoxelToVoxelSynaptogenesisStorage<FIQ, SM> {
     pub fn new(
         synapse_internal_data: VoxelToVoxelSynapseInternalStorage<SM>,
-        connectivity_rule_generator: ConnectivityRuleEnum<FIQ>,
+        connectivity_rule_generator: ConnectivityRuleMapperEnum<FIQ>,
         axon_bundle_properties: SM::AxonBundleDataProperties,
         axon_bundle_internal: SM::AxonBundleDataInternal,
         axon_bundle_scratch: SM::AxonBundleDataScratch,
@@ -47,7 +47,7 @@ VoxelToVoxelSynaptogenesisStorage<FIQ, SM>
         self.connectivity_rule_generator.number_of_neuron_pairs()
     }
 
-    fn connectivity_rule(&self) -> &ConnectivityRuleEnum<FIQ> {
+    fn connectivity_rule(&self) -> &ConnectivityRuleMapperEnum<FIQ> {
         &self.connectivity_rule_generator
     }
 

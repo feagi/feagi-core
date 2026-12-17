@@ -4,7 +4,7 @@ pub mod payload_tag;
 pub mod implementations;
 
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleEnum;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
 use crate::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::synapse_functions::{
     VoxelToVoxelSynapseInternalGeneration, VoxelToVoxelSynapseScratchGeneration, VoxelToVoxelSynapseVarianceGeneration,
@@ -84,7 +84,7 @@ pub trait SynapseV2VModelDefinition: Clone + core::fmt::Debug + Sized + Copy + P
 
     /// Spawn default synaptogenesis for this voxel to voxel synapse model
     fn default_voxel_to_voxel_synaptogenesis<FIQ: FeagiIndexQuantization>(
-        connectivity_generator: ConnectivityRuleEnum<FIQ>,
+        connectivity_generator: ConnectivityRuleMapperEnum<FIQ>,
     ) -> VoxelToVoxelSynaptogenesisGenerator<FIQ, Self>; // TODO move to enum?
 }
 

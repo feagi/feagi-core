@@ -1,7 +1,7 @@
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{checked_pair_count, ConnectivityGeneratorInitError, ConnectivityRule, ConnectivityRuleEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleInitParameters};
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::{checked_pair_count, ConnectivityRuleMapperInitError, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleMapperInitParameters};
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
@@ -22,7 +22,7 @@ pub struct ConnectivityRuleKnownListParameters<FIQ: FeagiIndexQuantization>(
     pub Vec<(CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>, CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>)>
 );
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleInitParameters<FIQ> for ConnectivityRuleKnownListParameters<FIQ> {}
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperInitParameters<FIQ> for ConnectivityRuleKnownListParameters<FIQ> {}
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleKnownList<FIQ> {
     /// Drops the pairs with a neuron outside its layout (counting them as skipped), and validates
@@ -31,7 +31,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleKnownList<FIQ> {
         source_layout: NeuronLayoutVoxel<FIQ>,
         destination_layout: NeuronLayoutVoxel<FIQ>,
         mut known: Vec<(CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>, CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>)>,
-    ) -> Result<Self, ConnectivityGeneratorInitError> {
+    ) -> Result<Self, ConnectivityRuleMapperInitError> {
         let source_neurons = source_layout.get_number_neurons_to_allocate_for().quant_to_usize();
         let destination_neurons = destination_layout.get_number_neurons_to_allocate_for().quant_to_usize();
 
@@ -52,10 +52,16 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleKnownList<FIQ> {
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ> for ConnectivityRuleKnownList<FIQ> {
+impl<FIQ: FeagiIndexQuantization> From<ConnectivityRuleKnownList<FIQ>> for ConnectivityRuleMapperEnum<FIQ> {
+    fn from(value: ConnectivityRuleKnownList<FIQ>) -> Self {
+        ConnectivityRuleMapperEnum::KnownList(value)
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRuleKnownList<FIQ> {
     type InitParameters = ConnectivityRuleKnownListParameters<FIQ>;
 
-    fn init_generator(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>, parameters: Self::InitParameters) -> Result<Self, ConnectivityGeneratorInitError> {
+    fn init_generator(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>, parameters: Self::InitParameters) -> Result<Self, ConnectivityRuleMapperInitError> {
         Self::new(
             source_layout,
             destination_layout,
@@ -79,8 +85,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ> for ConnectivityRuleKnow
         self.number_skipped
     }
 
-    fn into_enum(self) -> ConnectivityRuleEnum<FIQ> {
-        ConnectivityRuleEnum::KnownList(self)
+    fn into_enum(self) -> ConnectivityRuleMapperEnum<FIQ> {
+        ConnectivityRuleMapperEnum::KnownList(self)
     }
 
     fn iter(&self) -> impl ExactSizeIterator<Item=VoxelToVoxelGeneratedSynapseMapping<FIQ>> {

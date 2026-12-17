@@ -10,7 +10,7 @@ use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
 #[cfg(feature = "alloc")]
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::storage::VoxelToVoxelSynaptogenesisStorage;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleEnum, VoxelToVoxelGeneratedSynapseMapping};
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapperEnum, VoxelToVoxelGeneratedSynapseMapping};
 use crate::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use crate::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseCount;
 
@@ -23,7 +23,7 @@ where
     fn get_number_synapses_to_allocate(&self) -> AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>;
     /// The rule that decides which neuron pairs get a synapse. Iterating it gives every synapse to
     /// spawn, in synapse index order
-    fn connectivity_rule(&self) -> &ConnectivityRuleEnum<FIQ>;
+    fn connectivity_rule(&self) -> &ConnectivityRuleMapperEnum<FIQ>;
     fn axon_bundle_properties(&self) -> &SM::AxonBundleDataProperties;
     fn axon_bundle_internal(&self) -> &SM::AxonBundleDataInternal;
     fn axon_bundle_scratch(&self) -> &SM::AxonBundleDataScratch;
@@ -74,7 +74,7 @@ where
         }
     }
 
-    fn connectivity_rule(&self) -> &ConnectivityRuleEnum<FIQ> {
+    fn connectivity_rule(&self) -> &ConnectivityRuleMapperEnum<FIQ> {
         match self {
             Self::Generator(generator) => generator.connectivity_rule(),
             Self::Storage(storage) => storage.connectivity_rule(),

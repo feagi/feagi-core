@@ -1,5 +1,5 @@
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleEnum;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
 use crate::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierDefinition, SMV2VMultiplierQuantDefinition, SMV2VMultiplierQuantEnum, V2VMultiplier};
 use crate::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
@@ -47,7 +47,7 @@ match quant_enum {
 */
 
     fn default_voxel_to_voxel_synaptogenesis<FIQ: FeagiIndexQuantization>(
-        connectivity_generator: ConnectivityRuleEnum<FIQ>)
+        connectivity_generator: ConnectivityRuleMapperEnum<FIQ>)
         -> VoxelToVoxelSynaptogenesisGenerator<FIQ, Self> {
         VoxelToVoxelSynaptogenesisGenerator::new(
             connectivity_generator,

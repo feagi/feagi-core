@@ -33,14 +33,14 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleParameters<FIQ>
     const INITIAL_FLAGS: ConnectivityRuleFlags = ConnectivityRuleFlags::new(0);
     type MappingInputLayout = NeuronLayoutVoxel<FIQ>;
     type MappingOutputLayout = NeuronLayoutVoxel<FIQ>;
-    type Generator = ConnectivityGeneratorSingleVoxel<FIQ>;
+    type Mapper = ConnectivityGeneratorSingleVoxel<FIQ>;
     type SavedMetadata = GenomeObjectMetadata;
 
-    fn spawn_generator(
+    fn spawn_mapper(
         &self,
         input_layout: &Self::MappingInputLayout,
         output_layout: &Self::MappingOutputLayout,
-    ) -> Result<Self::Generator, ConnectivityGeneratorInitError> {
+    ) -> Result<Self::Mapper, ConnectivityGeneratorInitError> {
         ConnectivityGeneratorSingleVoxel::new(input_layout.clone(), output_layout.clone(), self.source, self.destination)
     }
 

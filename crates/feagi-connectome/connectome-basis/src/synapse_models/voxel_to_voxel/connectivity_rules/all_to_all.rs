@@ -2,7 +2,7 @@ use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
-    checked_pair_count, numbered_synapses, ConnectivityGeneratorInitError, ConnectivityRule, ConnectivityRuleEnum,
+    checked_pair_count, numbered_synapses, ConnectivityRuleMapperInitError, ConnectivityRuleMapper, ConnectivityRuleMapperEnum,
     VoxelToVoxelGeneratedSynapseMapping,
 };
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
@@ -20,7 +20,7 @@ pub struct ConnectivityRuleAllToAll<FIQ: FeagiIndexQuantization> {
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleAllToAll<FIQ> {
 
-    fn new(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>) -> Result<Self, ConnectivityGeneratorInitError> {
+    fn new(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>) -> Result<Self, ConnectivityRuleMapperInitError> {
         let number_pairs = checked_pair_count::<FIQ>(&[
             source_layout.get_cortical_layout_context().number_contained_elements().quant_to_usize(),
             destination_layout
@@ -37,14 +37,20 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleAllToAll<FIQ> {
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ> for ConnectivityRuleAllToAll<FIQ> {
+impl<FIQ: FeagiIndexQuantization> From<ConnectivityRuleAllToAll<FIQ>> for ConnectivityRuleMapperEnum<FIQ> {
+    fn from(value: ConnectivityRuleAllToAll<FIQ>) -> Self {
+        ConnectivityRuleMapperEnum::AllToAll(value)
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRuleAllToAll<FIQ> {
     type InitParameters = ();
 
     fn init_generator(
         source_layout: NeuronLayoutVoxel<FIQ>,
         destination_layout: NeuronLayoutVoxel<FIQ>,
         _parameters: Self::InitParameters,
-    ) -> Result<Self, ConnectivityGeneratorInitError> {
+    ) -> Result<Self, ConnectivityRuleMapperInitError> {
         Self::new(
             source_layout,
             destination_layout,
@@ -68,8 +74,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ> for ConnectivityRuleAllT
         SynapseCount::QUANT_ZERO
     }
 
-    fn into_enum(self) -> ConnectivityRuleEnum<FIQ> {
-        ConnectivityRuleEnum::AllToAll(self)
+    fn into_enum(self) -> ConnectivityRuleMapperEnum<FIQ> {
+        ConnectivityRuleMapperEnum::AllToAll(self)
     }
 
     fn iter(&self) -> impl ExactSizeIterator<Item = VoxelToVoxelGeneratedSynapseMapping<FIQ>> {
