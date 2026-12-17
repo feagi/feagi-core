@@ -171,6 +171,33 @@ fn morphology_definition<FIQ: FeagiIndexQuantization>(rule: &ConnectivityRuleCon
                         source: "genome".to_string(),
                     }
                 }
+                ConnectivityRuleContainerVoxelToVoxelEnum::Vector(r) => {
+                    MorphologyDefinition {
+                        name: r.get_metadata().name.clone(),
+                        morphology_type: "vector".to_string(),
+                        class: "core".to_string(),
+                        parameters: MorphologyDefinitionParameters::Functions(),
+                        source: "genome".to_string(),
+                    }
+                }
+                ConnectivityRuleContainerVoxelToVoxelEnum::Pattern(r) => {
+                    MorphologyDefinition {
+                        name: r.get_metadata().name.clone(),
+                        morphology_type: "pattern".to_string(),
+                        class: "core".to_string(),
+                        parameters: MorphologyDefinitionParameters::Functions(),
+                        source: "genome".to_string(),
+                    }
+                }
+                ConnectivityRuleContainerVoxelToVoxelEnum::KnownList(r) => {
+                    MorphologyDefinition {
+                        name: r.get_metadata().name.clone(),
+                        morphology_type: "functions".to_string(),
+                        class: "core".to_string(),
+                        parameters: MorphologyDefinitionParameters::Functions(),
+                        source: "genome".to_string(),
+                    }
+                }
             }
         }
     }

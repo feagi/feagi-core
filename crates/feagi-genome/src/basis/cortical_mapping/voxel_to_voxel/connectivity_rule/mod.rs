@@ -2,6 +2,9 @@ pub mod single_voxel;
 pub mod all_to_voxel;
 pub mod voxel_to_all;
 pub mod all_to_all;
+pub mod vector;
+pub mod pattern;
+pub mod known_list;
 
 
 
@@ -18,6 +21,9 @@ use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapperInitError, ConnectivityRuleMapper, ConnectivityRuleMapperEnum};
 use single_voxel::ConnectivityRuleSingleVoxel;
 use voxel_to_all::ConnectivityRuleVoxelToAll;
+use vector::ConnectivityRuleVector;
+use pattern::ConnectivityRulePattern;
+use known_list::ConnectivityRuleKnownList;
 
 //region Identifier
 
@@ -29,6 +35,9 @@ pub enum ConnectivityRuleIdentifier {
     AllToVoxel(UserDefinedConnectivityRuleID),
     SingleVoxel(UserDefinedConnectivityRuleID),
     VoxelToAll(UserDefinedConnectivityRuleID),
+    Vector(UserDefinedConnectivityRuleID),
+    Pattern(UserDefinedConnectivityRuleID),
+    KnownList(UserDefinedConnectivityRuleID),
 }
 
 feagi_id! {
@@ -227,6 +236,9 @@ pub enum ConnectivityRuleVoxelToVoxelEnum<FIQ: FeagiIndexQuantization> {
     AllToVoxel(ConnectivityRuleAllToVoxel<FIQ>),
     SingleVoxel(ConnectivityRuleSingleVoxel<FIQ>),
     VoxelToAll(ConnectivityRuleVoxelToAll<FIQ>),
+    Vector(ConnectivityRuleVector<FIQ>),
+    Pattern(ConnectivityRulePattern<FIQ>),
+    KnownList(ConnectivityRuleKnownList<FIQ>),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -236,6 +248,9 @@ pub enum ConnectivityRuleContainerVoxelToVoxelEnum<FIQ: FeagiIndexQuantization> 
     AllToVoxel(ConnectivityRuleContainer<FIQ, ConnectivityRuleAllToVoxel<FIQ>>),
     SingleVoxel(ConnectivityRuleContainer<FIQ, ConnectivityRuleSingleVoxel<FIQ>>),
     VoxelToAll(ConnectivityRuleContainer<FIQ, ConnectivityRuleVoxelToAll<FIQ>>),
+    Vector(ConnectivityRuleContainer<FIQ, ConnectivityRuleVector<FIQ>>),
+    Pattern(ConnectivityRuleContainer<FIQ, ConnectivityRulePattern<FIQ>>),
+    KnownList(ConnectivityRuleContainer<FIQ, ConnectivityRuleKnownList<FIQ>>),
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleContainerVoxelToVoxelEnum<FIQ> {
@@ -246,6 +261,9 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleContainerVoxelToVoxelEnum<FIQ>
             ConnectivityRuleContainerVoxelToVoxelEnum::AllToVoxel(r) => r.get_metadata(),
             ConnectivityRuleContainerVoxelToVoxelEnum::SingleVoxel(r) => r.get_metadata(),
             ConnectivityRuleContainerVoxelToVoxelEnum::VoxelToAll(r) => r.get_metadata(),
+            ConnectivityRuleContainerVoxelToVoxelEnum::Vector(r) => r.get_metadata(),
+            ConnectivityRuleContainerVoxelToVoxelEnum::Pattern(r) => r.get_metadata(),
+            ConnectivityRuleContainerVoxelToVoxelEnum::KnownList(r) => r.get_metadata(),
         }
     }
 
@@ -255,6 +273,9 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleContainerVoxelToVoxelEnum<FIQ>
             ConnectivityRuleContainerVoxelToVoxelEnum::AllToVoxel(r) => ConnectivityRuleVoxelToVoxelEnum::AllToVoxel(r.get_connectivity_rule_parameters().clone()),
             ConnectivityRuleContainerVoxelToVoxelEnum::SingleVoxel(r) => ConnectivityRuleVoxelToVoxelEnum::SingleVoxel(r.get_connectivity_rule_parameters().clone()),
             ConnectivityRuleContainerVoxelToVoxelEnum::VoxelToAll(r) => ConnectivityRuleVoxelToVoxelEnum::VoxelToAll(r.get_connectivity_rule_parameters().clone()),
+            ConnectivityRuleContainerVoxelToVoxelEnum::Vector(r) => ConnectivityRuleVoxelToVoxelEnum::Vector(r.get_connectivity_rule_parameters().clone()),
+            ConnectivityRuleContainerVoxelToVoxelEnum::Pattern(r) => ConnectivityRuleVoxelToVoxelEnum::Pattern(r.get_connectivity_rule_parameters().clone()),
+            ConnectivityRuleContainerVoxelToVoxelEnum::KnownList(r) => ConnectivityRuleVoxelToVoxelEnum::KnownList(r.get_connectivity_rule_parameters().clone()),
         }
     }
 

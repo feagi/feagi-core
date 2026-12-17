@@ -1,9 +1,9 @@
-use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleContainer, ConnectivityRuleContainerEnum, ConnectivityRuleContainerVoxelToVoxelEnum, ConnectivityRuleFlags, ConnectivityRuleIdentifier, ConnectivityRuleIdentifier, ConnectivityRuleLegacyType, ConnectivityRuleParameters, InnateConnectivityRuleParameters};
+use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleContainer, ConnectivityRuleContainerEnum, ConnectivityRuleContainerVoxelToVoxelEnum, ConnectivityRuleFlags, ConnectivityRuleIdentifier, ConnectivityRuleLegacyType, ConnectivityRuleParameters, InnateConnectivityRuleParameters};
 use crate::data::containers::GenomeObjectMetadata;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::::voxel_to_voxel::all_to_all::ConnectivityGeneratorVoxelAllToAll;
-use connectome_basis::::ConnectivityGeneratorInitError;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperInitError};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleAllToAll as ConnectivityRuleAllToAllMapper;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
@@ -16,13 +16,15 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleParameters<FIQ> for Connectivi
     const IS_INNATE: bool = true;
     const LEGACY_TYPE: ConnectivityRuleLegacyType = ConnectivityRuleLegacyType::Pattern;
     const INITIAL_FLAGS: ConnectivityRuleFlags = ConnectivityRuleFlags::new(0);
-    type MappingInputLayout = NeuronLayoutVoxel<FIQ>;
-    type MappingOutputLayout = NeuronLayoutVoxel<FIQ>;
-    type Mapper = ConnectivityGeneratorVoxelAllToAll<FIQ>;
+    type Mapper = ConnectivityRuleAllToAllMapper<FIQ>;
     type SavedMetadata = ();
 
-    fn spawn_mapper(&self, input_layout: &Self::MappingInputLayout, output_layout: &Self::MappingOutputLayout) -> Result<Self::Mapper, ConnectivityGeneratorInitError> {
-        ConnectivityGeneratorVoxelAllToAll::new(input_layout.clone(), output_layout.clone())
+    fn spawn_mapper(
+        &self,
+        input_layout: &NeuronLayoutVoxel<FIQ>,
+        output_layout: &NeuronLayoutVoxel<FIQ>,
+    ) -> Result<Self::Mapper, ConnectivityRuleMapperInitError> {
+        ConnectivityRuleAllToAllMapper::init_generator(input_layout.clone(), output_layout.clone(), ())
     }
 
     fn wrap_into_container_enum(container: ConnectivityRuleContainer<FIQ, Self>) -> ConnectivityRuleContainerEnum<FIQ> {
@@ -37,9 +39,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleParameters<FIQ> for Connectivi
 }
 
 impl<FIQ: FeagiIndexQuantization> InnateConnectivityRuleParameters<FIQ> for ConnectivityRuleAllToAll {
-    const IDENTIFIER: ConnectivityRuleIdentifier = ConnectivityRuleIdentifier::VoxelToVoxel(
-        ConnectivityRuleIdentifier::AllToAll
-    );
+    const IDENTIFIER: ConnectivityRuleIdentifier = ConnectivityRuleIdentifier::AllToAll;
 }
 
 static INNATE_METADATA: LazyLock<GenomeObjectMetadata> = LazyLock::new(|| GenomeObjectMetadata {
