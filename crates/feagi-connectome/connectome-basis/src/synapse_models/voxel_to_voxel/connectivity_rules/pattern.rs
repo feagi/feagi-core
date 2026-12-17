@@ -4,7 +4,7 @@ use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::{checked_pair_count, ConnectivityGeneratorInitError, ConnectivityRule, ConnectivityRuleEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleInitParameters};
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use crate::synapse_models::wrapped_indexing::{AxonBundleLocalSynapseCount, SynapseCount};
+use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
 
 // TODO placeholder: a real pattern is not implemented yet, this only connects a single neuron pair
 

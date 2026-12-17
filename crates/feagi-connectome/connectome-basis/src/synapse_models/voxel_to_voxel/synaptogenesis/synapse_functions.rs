@@ -3,8 +3,7 @@ use serde::Serialize;
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::VoxelToVoxelGeneratedSynapseMapping;
-use crate::synapse_models::voxel_to_voxel::VoxelToVoxelSynapseModelDefinition;
-
+use crate::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 
 //region Synapse Internal Generation
 
@@ -12,7 +11,7 @@ pub trait VoxelToVoxelSynapseInternalGeneration<FIQ, SM>:
 Clone + core::fmt::Debug + Send + Sync + Default + Serialize + DeserializeOwned + Sized
 where
     FIQ: FeagiIndexQuantization,
-    SM: VoxelToVoxelSynapseModelDefinition,
+    SM: SynapseV2VModelDefinition,
 {
     /// This function only runs if this is true, otherwise Internal is assumed to be
     /// empty units and skipped
@@ -29,7 +28,7 @@ where
 impl<FIQ, SM> VoxelToVoxelSynapseInternalGeneration<FIQ, SM> for ()
 where
     FIQ: FeagiIndexQuantization,
-    SM: VoxelToVoxelSynapseModelDefinition<SynapseDataInternal = ()>,
+    SM: SynapseV2VModelDefinition<SynapseDataInternal = ()>,
 {
     const HAS_INTERNAL: bool = false;
 
@@ -49,7 +48,7 @@ pub trait VoxelToVoxelSynapseScratchGeneration<FIQ, SM>:
 Clone + core::fmt::Debug + Send + Sync + Default + Serialize + DeserializeOwned + Sized
 where
     FIQ: FeagiIndexQuantization,
-    SM: VoxelToVoxelSynapseModelDefinition,
+    SM: SynapseV2VModelDefinition,
 {
     /// This function only runs if this is true, otherwise Scratch is assumed to be
     /// empty units and skipped
@@ -66,7 +65,7 @@ where
 impl<FIQ, SM> VoxelToVoxelSynapseScratchGeneration<FIQ, SM> for ()
 where
     FIQ: FeagiIndexQuantization,
-    SM: VoxelToVoxelSynapseModelDefinition<SynapseDataScratch = ()>,
+    SM: SynapseV2VModelDefinition<SynapseDataScratch = ()>,
 {
     const HAS_SCRATCH: bool = false;
 
@@ -86,7 +85,7 @@ pub trait VoxelToVoxelSynapseVarianceGeneration<FIQ, SM>:
 Clone + core::fmt::Debug + Send + Sync + Default + Serialize + DeserializeOwned + Sized
 where
     FIQ: FeagiIndexQuantization,
-    SM: VoxelToVoxelSynapseModelDefinition,
+    SM: SynapseV2VModelDefinition,
 {
     /// This function only runs if this is true, otherwise Variance is assumed to be
     /// empty units and skipped
@@ -104,7 +103,7 @@ where
 impl<FIQ, SM> VoxelToVoxelSynapseVarianceGeneration<FIQ, SM> for ()
 where
     FIQ: FeagiIndexQuantization,
-    SM: VoxelToVoxelSynapseModelDefinition<SynapseDataVariance = (),AxonBundleDataVariance=()>,
+    SM: SynapseV2VModelDefinition<SynapseDataVariance = (),AxonBundleDataVariance=()>,
 {
     const HAS_VARIANCE: bool = false;
 

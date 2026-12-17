@@ -1,7 +1,7 @@
 pub mod voxel_multiplier;
 
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::voxel_to_voxel::VoxelToVoxelSynapseModelDefinition;
+use connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use connectome_basis::synapse_models::wrapped_indexing::AxonBundleLocalSynapseIndex;
 use connectome_basis::synapse_models::SynapseBurstEngineDynamics;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
@@ -19,7 +19,7 @@ pub struct CPUParallelSynapseDynamics<FIQ: FeagiIndexQuantization, Kind>(core::m
 pub trait SynapseCPUParallelDynamics<FIQ, SM>: SynapseBurstEngineDynamics<FIQ, SM>
 where
     FIQ: FeagiIndexQuantization,
-    SM: VoxelToVoxelSynapseModelDefinition,
+    SM: SynapseV2VModelDefinition,
 {
     /// Called per axon bundle, before any of its synapses are processed
     fn process_model_axon_bundle_dynamics(

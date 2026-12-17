@@ -1,12 +1,8 @@
-pub mod voxel_multiplier;
-pub mod synaptogenesis_generator_voxel_to_voxel;
+// TODO implement clone, debug
 
-use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::implementations::SMKind;
-use crate::synapse_models::implementations::voxel_to_voxel::voxel_multiplier::quantizations::SMVoxelMultiplierQuantEnum;
-use crate::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelPayloadTag;
-#[cfg(feature = "alloc")]
-use crate::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageTag};
+// TODO Quant Conversions only
+
+/*
 
 /// Data of voxel to voxel payload tag `P` for any voxel to voxel synapse model, with a nested enum
 /// specifying the quantization
@@ -67,3 +63,6 @@ impl<FIQ: FeagiIndexQuantization> From<SMVoxelToVoxelEnum<SMVoxelToVoxelSynaptog
         }
     }
 }
+
+
+ */

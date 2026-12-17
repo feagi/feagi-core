@@ -5,7 +5,7 @@ use crate::synapse_models::voxel_to_voxel::connectivity_rules::{checked_pair_cou
 use core::ops::Range;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex};
-use crate::synapse_models::wrapped_indexing::{AxonBundleLocalSynapseCount, SynapseCount};
+use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
 
 /// Connectivity Generator that connects source voxels to a destination voxels by a delta
 #[derive(Debug, Clone)]

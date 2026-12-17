@@ -1,21 +1,21 @@
 use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::implementations::voxel_to_voxel::voxel_multiplier::quantizations::SMVoxelMultiplierQuantKind;
-use connectome_basis::synapse_models::implementations::voxel_to_voxel::voxel_multiplier::{SMVoxelMultiplierDataAxonBundleProperties, SMVoxelMultiplierTrait};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantDefinition;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierDefinition};
 use connectome_basis::synapse_models::wrapped_indexing::AxonBundleLocalSynapseIndex;
 use connectome_basis::synapse_models::SynapseBurstEngineDynamics;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait};
 use feagi_basis::BurstIndex;
 
-impl<FIQ: FeagiIndexQuantization, SM: SMVoxelMultiplierTrait> SynapseBurstEngineDynamics<FIQ, SM>
-for CPUParallelSynapseDynamics<FIQ, SMVoxelMultiplierQuantKind> {}
+impl<FIQ: FeagiIndexQuantization, SM: SMV2VMultiplierDefinition> SynapseBurstEngineDynamics<FIQ, SM>
+for CPUParallelSynapseDynamics<FIQ, SMV2VMultiplierQuantDefinition> {}
 
-impl<FIQ: FeagiIndexQuantization, SM: SMVoxelMultiplierTrait> SynapseCPUParallelDynamics<FIQ, SM>
-for CPUParallelSynapseDynamics<FIQ, SMVoxelMultiplierQuantKind> {
+impl<FIQ: FeagiIndexQuantization, SM: SMV2VMultiplierDefinition> SynapseCPUParallelDynamics<FIQ, SM>
+for CPUParallelSynapseDynamics<FIQ, SMV2VMultiplierQuantDefinition> {
     fn process_model_axon_bundle_dynamics(
         _burst_index: &BurstIndex,
-        _axon_bundle_properties: &SMVoxelMultiplierDataAxonBundleProperties<SM>,
+        _axon_bundle_properties: &SMV2VMultiplierDataAxonBundleProperties<SM>,
         _axon_bundle_internal: &mut (),
         _axon_bundle_scratch: &mut (),
     ) {
@@ -30,7 +30,7 @@ for CPUParallelSynapseDynamics<FIQ, SMVoxelMultiplierQuantKind> {
         destination_potential: &mut CorticalAreaNeuronPotential<DestinationQuant>,
         _burst_index: &BurstIndex,
         _synapse_index: &AxonBundleLocalSynapseIndex<FIQ::SynapseIndexCountQuant>,
-        axon_bundle_properties: &SMVoxelMultiplierDataAxonBundleProperties<SM>,
+        axon_bundle_properties: &SMV2VMultiplierDataAxonBundleProperties<SM>,
         _axon_bundle_internal: &(),
         _axon_bundle_scratch: &(),
         _synapse_internal: &mut (),

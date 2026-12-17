@@ -1,6 +1,8 @@
-use crate::synapse_models::implementations::voxel_to_voxel::voxel_multiplier::quantizations::{SMVoxelMultiplierQuantEnum, SMVoxelMultiplierQuantKind};
-use crate::synapse_models::payload_tag::SMPayloadTag;
 pub mod voxel_to_voxel;
+
+
+
+/*
 
 /// Describes the synapse model, with a nested enum then describing the quantization
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, ::serde::Serialize, ::serde::Deserialize)]
@@ -63,3 +65,6 @@ pub enum SynapseModelEnumConversionError<K: core::fmt::Debug> {
     #[error("Unable to unwrap given enum to synapse model! The enum holds a different synapse model")]
     IncompatibleModel,
 }
+
+
+ */

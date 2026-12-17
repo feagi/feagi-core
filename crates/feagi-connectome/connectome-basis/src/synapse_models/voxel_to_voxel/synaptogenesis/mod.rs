@@ -1,11 +1,3 @@
-use crate::quantization_levels::FeagiIndexQuantization;
-#[cfg(feature = "alloc")]
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
-#[cfg(feature = "alloc")]
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::storage::VoxelToVoxelSynaptogenesisStorage;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleEnum, VoxelToVoxelGeneratedSynapseMapping};
-use crate::synapse_models::voxel_to_voxel::VoxelToVoxelSynapseModelDefinition;
-use crate::synapse_models::wrapped_indexing::AxonBundleLocalSynapseCount;
 
 pub mod generator;
 // Stored synapse data is heap allocated
@@ -13,10 +5,20 @@ pub mod generator;
 pub mod storage;
 pub mod synapse_functions;
 
+use crate::quantization_levels::FeagiIndexQuantization;
+#[cfg(feature = "alloc")]
+use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
+#[cfg(feature = "alloc")]
+use crate::synapse_models::voxel_to_voxel::synaptogenesis::storage::VoxelToVoxelSynaptogenesisStorage;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleEnum, VoxelToVoxelGeneratedSynapseMapping};
+use crate::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
+use crate::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseCount;
+
+/// System to generate synapses for Voxel to Voxel mappings
 pub trait VoxelToVoxelSynaptogenesis<FIQ, SM>
 where
     FIQ: FeagiIndexQuantization,
-    SM: VoxelToVoxelSynapseModelDefinition,
+    SM: SynapseV2VModelDefinition,
 {
     fn get_number_synapses_to_allocate(&self) -> AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>;
     /// The rule that decides which neuron pairs get a synapse. Iterating it gives every synapse to
@@ -53,7 +55,7 @@ where
 pub enum VoxelToVoxelSynaptogenesisStorageOrGenerator<FIQ, SM>
 where
     FIQ: FeagiIndexQuantization,
-    SM: VoxelToVoxelSynapseModelDefinition,
+    SM: SynapseV2VModelDefinition,
 {
     Generator(VoxelToVoxelSynaptogenesisGenerator<FIQ, SM>),
     Storage(VoxelToVoxelSynaptogenesisStorage<FIQ, SM>)
@@ -63,7 +65,7 @@ where
 impl<FIQ, SM> VoxelToVoxelSynaptogenesis<FIQ, SM> for VoxelToVoxelSynaptogenesisStorageOrGenerator<FIQ, SM>
 where
     FIQ: FeagiIndexQuantization,
-    SM: VoxelToVoxelSynapseModelDefinition,
+    SM: SynapseV2VModelDefinition,
 {
     fn get_number_synapses_to_allocate(&self) -> AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant> {
         match self {

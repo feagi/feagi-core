@@ -21,7 +21,7 @@ use crate::synapse_models::voxel_to_voxel::connectivity_rules::known_list::Conne
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::ConnectivityRuleSingleVoxelMap;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::vector::ConnectivityRuleVector;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::ConnectivityRuleVoxelToAll;
-use crate::synapse_models::wrapped_indexing::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
+use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
 
 /// Connectivity generator that connects a voxel layout area to a voxel layout area.
 /// Validation must be done by the constructor, the generator functions must never fail

@@ -5,7 +5,7 @@ use crate::synapse_models::voxel_to_voxel::connectivity_rules::{checked_pair_cou
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
-use crate::synapse_models::wrapped_indexing::{AxonBundleLocalSynapseCount, SynapseCount};
+use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
 
 /// Connectivity Generator (Voxel to Voxel) that connects every neuron of a single voxel in the
 /// source area to every neuron of the destination area. If the voxel does not fit the source

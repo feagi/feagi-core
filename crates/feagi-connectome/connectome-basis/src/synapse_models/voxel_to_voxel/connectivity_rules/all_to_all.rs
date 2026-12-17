@@ -5,7 +5,7 @@ use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
     checked_pair_count, numbered_synapses, ConnectivityGeneratorInitError, ConnectivityRule, ConnectivityRuleEnum,
     VoxelToVoxelGeneratedSynapseMapping,
 };
-use crate::synapse_models::wrapped_indexing::{AxonBundleLocalSynapseCount, SynapseCount};
+use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
@@ -19,7 +19,7 @@ pub struct ConnectivityRuleAllToAll<FIQ: FeagiIndexQuantization> {
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleAllToAll<FIQ> {
-    
+
     fn new(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>) -> Result<Self, ConnectivityGeneratorInitError> {
         let number_pairs = checked_pair_count::<FIQ>(&[
             source_layout.get_cortical_layout_context().number_contained_elements().quant_to_usize(),

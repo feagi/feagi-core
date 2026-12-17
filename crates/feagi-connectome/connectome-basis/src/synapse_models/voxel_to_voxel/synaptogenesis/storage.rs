@@ -1,15 +1,14 @@
 use serde::{Deserialize, Serialize};
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::SynapseModelParameters;
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::{VoxelToVoxelSynaptogenesis, VoxelToVoxelSynaptogenesisStorageOrGenerator, VoxelToVoxelSynaptogenesisValidationError};
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::synapse_functions::{VoxelToVoxelSynapseScratchGeneration, VoxelToVoxelSynapseVarianceGeneration};
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleEnum, VoxelToVoxelGeneratedSynapseMapping};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use crate::synapse_models::voxel_to_voxel::VoxelToVoxelSynapseModelDefinition;
-use crate::synapse_models::wrapped_indexing::AxonBundleLocalSynapseCount;
+use crate::synapse_models::voxel_to_voxel::{SynapseV2VModelDefinition, SynapseV2VModelParameter};
+use crate::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseCount;
 
 /// The minimum needed to rebuild a voxel mapping entry directly as it was.
-pub struct VoxelToVoxelSynaptogenesisStorage<FIQ: FeagiIndexQuantization, SM: VoxelToVoxelSynapseModelDefinition> {
+pub struct VoxelToVoxelSynaptogenesisStorage<FIQ: FeagiIndexQuantization, SM: SynapseV2VModelDefinition> {
     synapse_internal_data: VoxelToVoxelSynapseInternalStorage<SM>,
     connectivity_rule_generator: ConnectivityRuleEnum<FIQ>,
     axon_bundle_properties: SM::AxonBundleDataProperties,
@@ -20,7 +19,7 @@ pub struct VoxelToVoxelSynaptogenesisStorage<FIQ: FeagiIndexQuantization, SM: Vo
 
 // NOTE: `check_against_rule` ensures the internal data matches what the rule produces
 
-impl<FIQ: FeagiIndexQuantization, SM: VoxelToVoxelSynapseModelDefinition> VoxelToVoxelSynaptogenesisStorage<FIQ, SM> {
+impl<FIQ: FeagiIndexQuantization, SM: SynapseV2VModelDefinition> VoxelToVoxelSynaptogenesisStorage<FIQ, SM> {
     pub fn new(
         synapse_internal_data: VoxelToVoxelSynapseInternalStorage<SM>,
         connectivity_rule_generator: ConnectivityRuleEnum<FIQ>,
@@ -40,7 +39,7 @@ impl<FIQ: FeagiIndexQuantization, SM: VoxelToVoxelSynapseModelDefinition> VoxelT
     }
 }
 
-impl<FIQ: FeagiIndexQuantization, SM: VoxelToVoxelSynapseModelDefinition>
+impl<FIQ: FeagiIndexQuantization, SM: SynapseV2VModelDefinition>
 VoxelToVoxelSynaptogenesis<FIQ, SM> for
 VoxelToVoxelSynaptogenesisStorage<FIQ, SM>
 {
@@ -70,7 +69,7 @@ VoxelToVoxelSynaptogenesisStorage<FIQ, SM>
 
     fn has_synapse_internal_data() -> bool {
         // The internal data is stored rather than generated, so it exists unless the model has none
-        !<SM::SynapseDataInternal as SynapseModelParameters<SM>>::CAN_SKIP
+        !<SM::SynapseDataInternal as SynapseV2VModelParameter<SM>>::CAN_SKIP
     }
 
     fn has_synapse_scratch_data() -> bool {
@@ -114,20 +113,16 @@ VoxelToVoxelSynaptogenesisStorage<FIQ, SM>
     }
 }
 
-/// The internal data of every synapse of an axon bundle, in synapse index order
-// NOTE: Derives would bound `SM` itself, but only its `SynapseDataInternal` needs the traits
+
+/// The internal data of every synapse of an axon bundle, in synapse index order. Used 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(bound = "")]
-pub struct VoxelToVoxelSynapseInternalStorage<SM: VoxelToVoxelSynapseModelDefinition>(pub Vec<SM::SynapseDataInternal>);
+pub struct VoxelToVoxelSynapseInternalStorage<SM: SynapseV2VModelDefinition>(pub Vec<SM::SynapseDataInternal>);
 
-impl<SM: VoxelToVoxelSynapseModelDefinition> PartialEq for VoxelToVoxelSynapseInternalStorage<SM> {
+impl<SM: SynapseV2VModelDefinition> PartialEq for VoxelToVoxelSynapseInternalStorage<SM> {
     fn eq(&self, other: &Self) -> bool {
         self.0 == other.0
     }
-}
-
-impl<SM: VoxelToVoxelSynapseModelDefinition> SynapseModelParameters<SM> for VoxelToVoxelSynapseInternalStorage<SM> {
-
 }
 
 

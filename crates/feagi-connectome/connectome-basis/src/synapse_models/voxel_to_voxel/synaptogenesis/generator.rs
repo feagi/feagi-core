@@ -6,14 +6,14 @@ use crate::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptoge
 #[cfg(feature = "alloc")]
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesisStorageOrGenerator;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleEnum, VoxelToVoxelGeneratedSynapseMapping};
-use crate::synapse_models::voxel_to_voxel::VoxelToVoxelSynapseModelDefinition;
-use crate::synapse_models::wrapped_indexing::AxonBundleLocalSynapseCount;
+use crate::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
+use crate::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseCount;
 
 //region Spawner
 pub struct VoxelToVoxelSynaptogenesisGenerator<FIQ, SM>
 where
     FIQ: FeagiIndexQuantization,
-    SM: VoxelToVoxelSynapseModelDefinition,
+    SM: SynapseV2VModelDefinition,
 {
     connectivity_rule_generator: ConnectivityRuleEnum<FIQ>,
     axon_bundle_properties: SM::AxonBundleDataProperties,
@@ -26,7 +26,7 @@ where
 impl<FIQ, SM> VoxelToVoxelSynaptogenesisGenerator<FIQ, SM>
 where
     FIQ: FeagiIndexQuantization,
-    SM: VoxelToVoxelSynapseModelDefinition,
+    SM: SynapseV2VModelDefinition,
 {
     pub fn new(
         connectivity_rule_generator: ConnectivityRuleEnum<FIQ>,
@@ -49,7 +49,7 @@ where
 impl<FIQ, SM> VoxelToVoxelSynaptogenesis<FIQ, SM> for VoxelToVoxelSynaptogenesisGenerator<FIQ, SM>
 where
     FIQ: FeagiIndexQuantization,
-    SM: VoxelToVoxelSynapseModelDefinition,
+    SM: SynapseV2VModelDefinition,
 {
     fn get_number_synapses_to_allocate(&self) -> AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant> {
         self.connectivity_rule_generator.number_of_neuron_pairs()
