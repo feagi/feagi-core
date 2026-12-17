@@ -3,10 +3,14 @@
 
 pub mod float_32;
 
+#[cfg(feature = "alloc")]
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::quant_float_32::SMV2VMultiplierFloat32Definition;
-use crate::synapse_models::voxel_to_voxel::payload_tag::{SMV2VPayloadTag, SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageTag};
+use crate::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
+#[cfg(feature = "alloc")]
+use crate::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageTag};
+#[cfg(feature = "alloc")]
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesisStorageOrGenerator;
+use crate::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use crate::synapse_models::voxel_to_voxel::{SynapseV2VModelDefinition, SynapseV2VModelParameter};
 use feagi_basis::create_wrapped_quantized_decimal;
 use crate::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
@@ -41,11 +45,11 @@ pub enum SMV2VMultiplierQuantDefinition {
     serialize = "P::Of<SMV2VMultiplierFloat32Definition>: ::serde::Serialize",
     deserialize = "P::Of<SMV2VMultiplierFloat32Definition>: ::serde::Deserialize<'de>"
 ))]
-pub enum SMV2VMultiplierQuantEnum<P: SMV2VPayloadTag> {
+pub enum SMV2VMultiplierQuantEnum<P: SMV2VDataTag> {
     Float32(P::Of<SMV2VMultiplierFloat32Definition>),
 }
 
-impl<P: SMV2VPayloadTag> SMV2VMultiplierQuantEnum<P> {
+impl<P: SMV2VDataTag> SMV2VMultiplierQuantEnum<P> {
     /// The quantization of the data held
     pub const fn quant_kind(&self) -> SMV2VMultiplierQuantDefinition {
         match self {
@@ -54,7 +58,7 @@ impl<P: SMV2VPayloadTag> SMV2VMultiplierQuantEnum<P> {
     }
 }
 
-impl<P: SMV2VPayloadTag> Clone for SMV2VMultiplierQuantEnum<P>
+impl<P: SMV2VDataTag> Clone for SMV2VMultiplierQuantEnum<P>
 where
     P::Of<SMV2VMultiplierFloat32Definition>: Clone,
 {
@@ -65,7 +69,7 @@ where
     }
 }
 
-impl<P: SMV2VPayloadTag> core::fmt::Debug for SMV2VMultiplierQuantEnum<P>
+impl<P: SMV2VDataTag> core::fmt::Debug for SMV2VMultiplierQuantEnum<P>
 where
     P::Of<SMV2VMultiplierFloat32Definition>: core::fmt::Debug,
 {
@@ -91,6 +95,12 @@ impl<FIQ: FeagiIndexQuantization> From<SMV2VMultiplierQuantEnum<SMVoxelToVoxelSy
         match value {
             SMV2VMultiplierQuantEnum::Float32(s) => Self::Float32(VoxelToVoxelSynaptogenesisStorageOrGenerator::Storage(s)),
         }
+    }
+}
+
+impl<P: SMV2VDataTag> From<SMV2VMultiplierQuantEnum<P>> for SMV2VData<P> {
+    fn from(value: SMV2VMultiplierQuantEnum<P>) -> Self {
+        SMV2VData::Multiplier(value)
     }
 }
 
@@ -169,7 +179,7 @@ pub struct SMV2VMultiplierDataAxonBundleProperties<SM: SMV2VMultiplierDefinition
     pub multiplier: V2VMultiplier<SM::Multiplier>,
 }
 
-impl<SMD: SynapseV2VModelDefinition> SynapseV2VModelParameter<SMD> for SMV2VMultiplierDataAxonBundleProperties<SMD> {}
+impl<SMD: SMV2VMultiplierDefinition> SynapseV2VModelParameter<SMD> for SMV2VMultiplierDataAxonBundleProperties<SMD> {}
 
 impl<SM: SMV2VMultiplierDefinition> SMV2VMultiplierDataAxonBundleProperties<SM> {
     #[doc = r" Converts to the quantization of `To`. Returns an error if a decimal becomes"]

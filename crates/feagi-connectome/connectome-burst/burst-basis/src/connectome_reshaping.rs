@@ -8,9 +8,9 @@ use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisSto
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::implementations::voxel_to_voxel::SMVoxelToVoxelEnum;
+use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
-use connectome_basis::synapse_models::wrapped_indexing::EngineAxonBundleIndex;
 use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
 
 macro_rules! create_step_and_result_enums {
@@ -136,12 +136,11 @@ pub struct ConnectomeReshapeResultantCorticalAreaAdd<FIQ: FeagiIndexQuantization
 pub struct ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ: FeagiIndexQuantization> {
     pub source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-    pub properties: SMVoxelToVoxelEnum<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
+    pub synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
 }
 
 #[derive(Debug)]
 pub struct ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd<FIQ: FeagiIndexQuantization> {
-    // TODO
     pub mapping_axon_index: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>
 }
 

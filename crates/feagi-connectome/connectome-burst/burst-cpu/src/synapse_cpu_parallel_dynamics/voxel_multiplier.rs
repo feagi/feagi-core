@@ -1,15 +1,17 @@
 use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use connectome_basis::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseIndex;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantDefinition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierDefinition};
-use connectome_basis::synapse_models::wrapped_indexing::AxonBundleLocalSynapseIndex;
-use connectome_basis::synapse_models::SynapseBurstEngineDynamics;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait};
 use feagi_basis::BurstIndex;
 
+/*
 impl<FIQ: FeagiIndexQuantization, SM: SMV2VMultiplierDefinition> SynapseBurstEngineDynamics<FIQ, SM>
 for CPUParallelSynapseDynamics<FIQ, SMV2VMultiplierQuantDefinition> {}
+
+ */
 
 impl<FIQ: FeagiIndexQuantization, SM: SMV2VMultiplierDefinition> SynapseCPUParallelDynamics<FIQ, SM>
 for CPUParallelSynapseDynamics<FIQ, SMV2VMultiplierQuantDefinition> {

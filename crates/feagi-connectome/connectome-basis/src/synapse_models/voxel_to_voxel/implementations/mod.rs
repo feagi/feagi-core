@@ -1,5 +1,5 @@
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::payload_tag::SMV2VPayloadTag;
+use crate::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
 use crate::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use voxel_multiplier::{SMV2VMultiplierQuantDefinition, SMV2VMultiplierQuantEnum};
 
@@ -17,7 +17,7 @@ pub enum SMV2VDefinition {
     serialize = "SMV2VMultiplierQuantEnum<P>: ::serde::Serialize",
     deserialize = "SMV2VMultiplierQuantEnum<P>: ::serde::Deserialize<'de>"
 ))]
-pub enum SMV2VEnum<P: SMV2VPayloadTag> {
+pub enum SMV2VData<P: SMV2VDataTag> {
     Multiplier(SMV2VMultiplierQuantEnum<P>)
 }
 

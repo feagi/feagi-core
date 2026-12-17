@@ -5,13 +5,13 @@ pub mod implementations;
 
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleEnum;
-use crate::synapse_models::voxel_to_voxel::payload_tag::SMV2VPayloadTag;
+use crate::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::synapse_functions::{
     VoxelToVoxelSynapseInternalGeneration, VoxelToVoxelSynapseScratchGeneration, VoxelToVoxelSynapseVarianceGeneration,
 };
 use serde::de::DeserializeOwned;
 use synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
-use implementations::SMV2VEnum;
+use implementations::SMV2VData;
 
 
 /// Synapse Model Definition type for all synapse models that map voxel cortical areas to
@@ -72,11 +72,11 @@ pub trait SynapseV2VModelDefinition: Clone + core::fmt::Debug + Sized + Copy + P
     
     /// The type of the enum that holds the different quants of a given data type corresponding
     /// to this model
-    type DataQuantEnum<P: SMV2VPayloadTag>: Into<SMV2VEnum<P>>;// + TryFrom<SMV2VEnum<P>>;
+    type DataQuantEnum<P: SMV2VDataTag>: Into<SMV2VData<P>>;// + TryFrom<SMV2VEnum<P>>;
     
 
     /// Wraps data of this synapse model and quantization into the model's quant enum
-    fn wrap_data<P: SMV2VPayloadTag>(data: P::Of<Self>) -> Self::DataQuantEnum<P>;
+    fn wrap_data<P: SMV2VDataTag>(data: P::Of<Self>) -> Self::DataQuantEnum<P>;
 
     ///// Unwraps data of this synapse model and quantization from the model's quant enum, failing if
     ///// the enum holds a different quantization

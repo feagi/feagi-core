@@ -36,6 +36,7 @@ impl CorticalUnitInitParametersEnum {
     pub fn spawn_subunit_generators<FIQ: FeagiIndexQuantization>(self) -> Vec<CorticalTypedSpawningRequest<FIQ>> {
         match self {
             CorticalUnitInitParametersEnum::SimpleVision(c) => c.spawn_subunit_generators(),
+            CorticalUnitInitParametersEnum::SegmentedVision(c) => {c.spawn_subunit_generators()}
         }
     }
 }

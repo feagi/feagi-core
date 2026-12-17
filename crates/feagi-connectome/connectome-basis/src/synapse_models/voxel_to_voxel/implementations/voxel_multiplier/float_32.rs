@@ -1,7 +1,7 @@
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleEnum;
 use crate::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierDefinition, SMV2VMultiplierQuantDefinition, SMV2VMultiplierQuantEnum, V2VMultiplier};
-use crate::synapse_models::voxel_to_voxel::payload_tag::SMV2VPayloadTag;
+use crate::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
 use crate::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 
@@ -31,9 +31,9 @@ impl SynapseV2VModelDefinition for SMV2VMultiplierFloat32Definition {
 
     const AS_DEFINITION_QUANT_ENUM: Self::DefinitionQuantEnum = SMV2VMultiplierQuantDefinition::Float32(Self);
 
-    type DataQuantEnum<P: SMV2VPayloadTag> = SMV2VMultiplierQuantEnum<P>;
+    type DataQuantEnum<P: SMV2VDataTag> = SMV2VMultiplierQuantEnum<P>;
 
-    fn wrap_data<P: SMV2VPayloadTag>(data: P::Of<Self>) -> SMV2VMultiplierQuantEnum<P> {
+    fn wrap_data<P: SMV2VDataTag>(data: P::Of<Self>) -> SMV2VMultiplierQuantEnum<P> {
         SMV2VMultiplierQuantEnum::Float32(data)
     }
 
