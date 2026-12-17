@@ -5,7 +5,7 @@
 
 use core::time::Duration;
 use feagi_basis::parallelism::block_on_thread;
-use feagi_genome::basis::cortical_unit::simple_camera::{CameraChannelCount, CorticalUnitSimpleCameraParameters};
+use feagi_genome::basis::cortical_unit::simple_vision::{VisionColorEncoding, CorticalUnitSimpleVisionParameters};
 use feagi_genome::basis::cortical_unit::{CorticalUnitInitParametersEnum, CorticalUnitSpawnRequest};
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use feagi_pns::agent::FeagiAgentBuilder;
@@ -33,7 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let camera = CorticalUnitSpawnRequest::new(
             1,
-            CorticalUnitInitParametersEnum::SimpleCamera(CorticalUnitSimpleCameraParameters::new(64, 64, CameraChannelCount::RGB)),
+            CorticalUnitInitParametersEnum::SimpleVision(CorticalUnitSimpleVisionParameters::new(64, 64, VisionColorEncoding::RGB)),
         );
         let response = agent.register(brain, vec![camera], Duration::from_secs(5)).await?;
         println!("Registered. Sensory keys: {:?}", response.sensory_publish.iter().map(|s| &s.key).collect::<Vec<_>>());

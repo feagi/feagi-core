@@ -8,7 +8,7 @@ use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 /// Genome level property that defines how a cortical area lays out its neurons
-pub trait CorticalArrangement<FIQ: FeagiIndexQuantization>:
+pub trait CorticalNeuronArrangement<FIQ: FeagiIndexQuantization>:
 Sized + Debug + Clone + Serialize + DeserializeOwned + PartialEq + Send
 {
     /// What type of neuron layout for the neuron model gets generated as a result
@@ -21,7 +21,7 @@ Sized + Debug + Clone + Serialize + DeserializeOwned + PartialEq + Send
 
 /// A subset of `CorticalArrangement` where neurons are arranged in some 3D voxel pattern
 pub trait DimensionalCorticalArrangement<FIQ: FeagiIndexQuantization>:
-CorticalArrangement<FIQ, ToNeuronLayout=NeuronLayoutVoxel<FIQ>>
+CorticalNeuronArrangement<FIQ, ToNeuronLayout=NeuronLayoutVoxel<FIQ>>
 {
     /// What are the dimensions of the cortical area being represented
     fn get_cortical_dimensions(&self) -> &DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant>;

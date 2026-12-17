@@ -1,14 +1,14 @@
-pub mod simple_camera;
+pub mod simple_vision;
+pub mod segmented_vision;
 
 use crate::basis::cortical_area::CorticalTypedSpawningRequest;
-use crate::basis::cortical_unit::simple_camera::CorticalUnitSimpleCameraParameters;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
+use crate::basis::cortical_unit::simple_vision::CorticalUnitSimpleVisionParameters;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::fmt::Debug;
+use core::fmt::Debug;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::basis::cortical_unit::segmented_vision::CorticalUnitSegmentedVisionParameters;
 // TODO move to types
 
 pub type CorticalUnitChannelCount = u8;
@@ -27,14 +27,15 @@ pub trait CorticalUnitInitParameters: Clone + Debug + Serialize + DeserializeOwn
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub enum CorticalUnitInitParametersEnum {
-    SimpleCamera(CorticalUnitSimpleCameraParameters),
+    SimpleVision(CorticalUnitSimpleVisionParameters),
+    SegmentedVision(CorticalUnitSegmentedVisionParameters)
 }
 
 impl CorticalUnitInitParametersEnum {
     #[cfg(feature = "alloc")]
     pub fn spawn_subunit_generators<FIQ: FeagiIndexQuantization>(self) -> Vec<CorticalTypedSpawningRequest<FIQ>> {
         match self {
-            CorticalUnitInitParametersEnum::SimpleCamera(c) => c.spawn_subunit_generators(),
+            CorticalUnitInitParametersEnum::SimpleVision(c) => c.spawn_subunit_generators(),
         }
     }
 }

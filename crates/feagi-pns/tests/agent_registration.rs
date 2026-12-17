@@ -13,7 +13,7 @@ use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier
 use feagi_genome::basis::cortical_area::motor::binary_emitter::CSTMotorBinaryEmitter;
 use feagi_genome::basis::cortical_area::sensor::image::CSTSensorImage;
 use feagi_genome::basis::cortical_area::CorticalSubType;
-use feagi_genome::basis::cortical_unit::simple_camera::{CameraChannelCount, CorticalUnitSimpleCameraParameters};
+use feagi_genome::basis::cortical_unit::simple_vision::{VisionColorEncoding, CorticalUnitSimpleVisionParameters};
 use feagi_genome::basis::cortical_unit::{CorticalUnitInitParametersEnum, CorticalUnitSpawnRequest};
 use feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
 use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
@@ -43,7 +43,7 @@ fn brain_flags() -> FeagiNodeFlags {
 fn camera() -> CorticalUnitSpawnRequest {
     CorticalUnitSpawnRequest::new(
         1,
-        CorticalUnitInitParametersEnum::SimpleCamera(CorticalUnitSimpleCameraParameters::new(64, 64, CameraChannelCount::RGB)),
+        CorticalUnitInitParametersEnum::SimpleVision(CorticalUnitSimpleVisionParameters::new(64, 64, VisionColorEncoding::RGB)),
     )
 }
 

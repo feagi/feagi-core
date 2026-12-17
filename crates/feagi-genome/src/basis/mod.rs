@@ -10,4 +10,4 @@ pub mod connectivity_rule;
 pub mod cortical_mapping;
 pub mod cortical_area;
 pub mod cortical_unit;
-pub mod cortical_arrangement;
+pub mod cortical_neuron_arrangement;
