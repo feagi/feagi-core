@@ -2,7 +2,7 @@ use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
 use crate::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierDefinition, SMV2VMultiplierQuantDefinition, SMV2VMultiplierQuantEnum, V2VMultiplier};
 use crate::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
+use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::{VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters};
 use crate::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 
 #[derive(Clone, Copy, PartialEq, Debug, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
@@ -51,8 +51,14 @@ match quant_enum {
         -> VoxelToVoxelSynaptogenesisGenerator<FIQ, Self> {
         VoxelToVoxelSynaptogenesisGenerator::new(
             connectivity_generator,
-            SMV2VMultiplierDataAxonBundleProperties { multiplier: V2VMultiplier::QUANT_ONE },
-            (), (), ()
+            VoxelToVoxelSynaptogenesisGeneratorParameters {
+                axon_bundle_properties: SMV2VMultiplierDataAxonBundleProperties {
+                    multiplier: V2VMultiplier::QUANT_ONE,
+                },
+                axon_bundle_internal: (),
+                axon_bundle_scratch: (),
+                axon_bundle_variance: (),
+            }
         )
     }
 }

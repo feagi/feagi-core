@@ -7,34 +7,30 @@ use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::synapse_models::voxel_to_voxel::{SynapseV2VModelDefinition, SynapseV2VModelParameter};
 use crate::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseCount;
 
+pub struct VoxelToVoxelSynaptogenesisStorageParameters<SM: SynapseV2VModelDefinition> {
+    pub synapse_internal_data: VoxelToVoxelSynapseInternalStorage<SM>,
+    pub axon_bundle_properties: SM::AxonBundleDataProperties,
+    pub axon_bundle_internal: SM::AxonBundleDataInternal,
+    pub axon_bundle_scratch: SM::AxonBundleDataScratch,
+    pub axon_bundle_variance: SM::AxonBundleDataVariance,
+}
+
 /// The minimum needed to rebuild a voxel mapping entry directly as it was.
 pub struct VoxelToVoxelSynaptogenesisStorage<FIQ: FeagiIndexQuantization, SM: SynapseV2VModelDefinition> {
-    synapse_internal_data: VoxelToVoxelSynapseInternalStorage<SM>,
     connectivity_rule_generator: ConnectivityRuleMapperEnum<FIQ>,
-    axon_bundle_properties: SM::AxonBundleDataProperties,
-    axon_bundle_internal: SM::AxonBundleDataInternal,
-    axon_bundle_scratch: SM::AxonBundleDataScratch,
-    axon_bundle_variance: SM::AxonBundleDataVariance,
+    parameters: VoxelToVoxelSynaptogenesisStorageParameters<SM>
 }
 
 // NOTE: `check_against_rule` ensures the internal data matches what the rule produces
 
 impl<FIQ: FeagiIndexQuantization, SM: SynapseV2VModelDefinition> VoxelToVoxelSynaptogenesisStorage<FIQ, SM> {
     pub fn new(
-        synapse_internal_data: VoxelToVoxelSynapseInternalStorage<SM>,
         connectivity_rule_generator: ConnectivityRuleMapperEnum<FIQ>,
-        axon_bundle_properties: SM::AxonBundleDataProperties,
-        axon_bundle_internal: SM::AxonBundleDataInternal,
-        axon_bundle_scratch: SM::AxonBundleDataScratch,
-        axon_bundle_variance: SM::AxonBundleDataVariance,
+        parameters: VoxelToVoxelSynaptogenesisStorageParameters<SM>
     ) -> Self {
         Self {
-            synapse_internal_data,
             connectivity_rule_generator,
-            axon_bundle_properties,
-            axon_bundle_internal,
-            axon_bundle_scratch,
-            axon_bundle_variance,
+            parameters
         }
     }
 }
@@ -52,19 +48,19 @@ VoxelToVoxelSynaptogenesisStorage<FIQ, SM>
     }
 
     fn axon_bundle_properties(&self) -> &SM::AxonBundleDataProperties {
-        &self.axon_bundle_properties
+        &self.parameters.axon_bundle_properties
     }
 
     fn axon_bundle_internal(&self) -> &SM::AxonBundleDataInternal {
-        &self.axon_bundle_internal
+        &self.parameters.axon_bundle_internal
     }
 
     fn axon_bundle_scratch(&self) -> &SM::AxonBundleDataScratch {
-        &self.axon_bundle_scratch
+        &self.parameters.axon_bundle_scratch
     }
 
     fn axon_bundle_variance(&self) -> &SM::AxonBundleDataVariance {
-        &self.axon_bundle_variance
+        &self.parameters.axon_bundle_variance
     }
 
     fn has_synapse_internal_data() -> bool {
@@ -82,7 +78,7 @@ VoxelToVoxelSynaptogenesisStorage<FIQ, SM>
 
     fn check_against_rule(&self) -> Result<(), VoxelToVoxelSynaptogenesisValidationError> {
         let expected = self.connectivity_rule_generator.number_of_neuron_pairs().quant_to_usize();
-        let actual = self.synapse_internal_data.0.len();
+        let actual = self.parameters.synapse_internal_data.0.len();
         if expected != actual {
             return Err(VoxelToVoxelSynaptogenesisValidationError::StorageSizeMismatch { expected, actual });
         }
@@ -96,16 +92,16 @@ VoxelToVoxelSynaptogenesisStorage<FIQ, SM>
         let source_layout = self.connectivity_rule_generator.source_layout();
         let destination_layout = self.connectivity_rule_generator.destination_layout();
         // Panics if out of range, which `check_against_rule` prevents
-        let internal = self.synapse_internal_data.0[synapse_mapping.synapse_index.quant_to_usize()].clone();
+        let internal = self.parameters.synapse_internal_data.0[synapse_mapping.synapse_index.quant_to_usize()].clone();
         let scratch = <SM::SynapseScratchGeneration<FIQ> as VoxelToVoxelSynapseScratchGeneration<FIQ, SM>>
             ::generate_synapse_scratch(synapse_mapping, source_layout, destination_layout);
         let variance = <SM::SynapseVarianceGeneration<FIQ> as VoxelToVoxelSynapseVarianceGeneration<FIQ, SM>>
-            ::generate_synapse_variance(synapse_mapping, source_layout, destination_layout, &self.axon_bundle_variance);
+            ::generate_synapse_variance(synapse_mapping, source_layout, destination_layout, &self.parameters.axon_bundle_variance);
         (internal, scratch, variance)
     }
 
     fn into_axon_bundle_data(self) -> (SM::AxonBundleDataProperties, SM::AxonBundleDataInternal, SM::AxonBundleDataScratch, SM::AxonBundleDataVariance) {
-        (self.axon_bundle_properties, self.axon_bundle_internal, self.axon_bundle_scratch, self.axon_bundle_variance)
+        (self.parameters.axon_bundle_properties, self.parameters.axon_bundle_internal, self.parameters.axon_bundle_scratch, self.parameters.axon_bundle_variance)
     }
 
     fn into_storage_or_generator_enum(self) -> VoxelToVoxelSynaptogenesisStorageOrGenerator<FIQ, SM> {

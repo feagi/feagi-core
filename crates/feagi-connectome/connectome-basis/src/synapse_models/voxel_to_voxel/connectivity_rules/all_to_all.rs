@@ -12,13 +12,13 @@ use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 /// Connectivity Generator (Voxel to Voxel) that connects every neuron of the source area to every
 /// neuron in the destination area. Yes this is expensive. No User Parameters
 #[derive(Debug, Clone)]
-pub struct ConnectivityRuleAllToAll<FIQ: FeagiIndexQuantization> {
+pub struct ConnectivityRuleMapperAllToAll<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
     destination_layout: NeuronLayoutVoxel<FIQ>,
     number_pairs: AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>,
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleAllToAll<FIQ> {
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperAllToAll<FIQ> {
 
     fn new(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>) -> Result<Self, ConnectivityRuleMapperInitError> {
         let number_pairs = checked_pair_count::<FIQ>(&[
@@ -37,13 +37,13 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleAllToAll<FIQ> {
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> From<ConnectivityRuleAllToAll<FIQ>> for ConnectivityRuleMapperEnum<FIQ> {
-    fn from(value: ConnectivityRuleAllToAll<FIQ>) -> Self {
+impl<FIQ: FeagiIndexQuantization> From<ConnectivityRuleMapperAllToAll<FIQ>> for ConnectivityRuleMapperEnum<FIQ> {
+    fn from(value: ConnectivityRuleMapperAllToAll<FIQ>) -> Self {
         ConnectivityRuleMapperEnum::AllToAll(value)
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRuleAllToAll<FIQ> {
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRuleMapperAllToAll<FIQ> {
     type InitParameters = ();
 
     fn init_generator(

@@ -1,7 +1,8 @@
+use serde::{Deserialize, Serialize};
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{checked_pair_count, ConnectivityRuleMapperInitError, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleMapperInitParameters};
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::{checked_pair_count, ConnectivityRuleMapperInitError, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleMapperInitParameters, ConnectivityRuleMapperUserDefined};
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
@@ -18,6 +19,7 @@ pub struct ConnectivityRuleVoxelToAll<FIQ: FeagiIndexQuantization> {
     number_pairs: AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectivityRuleVoxelToAllParameters<FIQ: FeagiIndexQuantization>(
     pub CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>
 );
@@ -105,3 +107,5 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
         }))
     }
 }
+
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined for ConnectivityRuleVoxelToAll<FIQ> {}

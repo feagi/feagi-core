@@ -1,8 +1,9 @@
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{checked_pair_count, ConnectivityRuleMapperInitError, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleMapperInitParameters};
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::{checked_pair_count, ConnectivityRuleMapperInitError, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleMapperInitParameters, ConnectivityRuleMapperUserDefined};
 use core::ops::Range;
+use serde::{Deserialize, Serialize};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex};
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
@@ -17,6 +18,8 @@ pub struct ConnectivityRuleVector<FIQ: FeagiIndexQuantization> {
     offsets: Vec<ConnectivityRuleVectorElement<FIQ>>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(bound = "")]
 pub struct ConnectivityRuleVectorParameters<FIQ: FeagiIndexQuantization>(
     pub Vec<ConnectivityRuleVectorElement<FIQ>>
 );
@@ -162,6 +165,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
     }
 }
 
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined for ConnectivityRuleVector<FIQ> {}
+
 //region Internal
 
 /// One axis of an offset: (is positive, distance)
@@ -218,7 +223,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleVectorElement<FIQ> {
 
 
 /// Defines the offset in directions required. bool defines positive (true if positive, false if negative)
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(bound = "")]
 pub struct ConnectivityRuleVectorElement<FIQ: FeagiIndexQuantization> {
     pub x: (bool, CorticalAreaVoxelLinearIndex<FIQ::NeuronIndexCountQuant>), // yes this is dumb, but I dont care to deal with signed quantization conversion rn
     pub y: (bool, CorticalAreaVoxelLinearIndex<FIQ::NeuronIndexCountQuant>),

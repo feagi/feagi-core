@@ -9,12 +9,14 @@ pub mod known_list;
 // NOTE: Assume this module always has alloc enabled
 
 use core::fmt::Debug;
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, DimensionalCorticalAreaDimensions};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleAllToAll;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::ConnectivityRuleAllToVoxel;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::pattern::ConnectivityRulePattern;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::known_list::ConnectivityRuleKnownList;
@@ -75,7 +77,9 @@ Sized + Clone + Debug + Send + Into<ConnectivityRuleMapperEnum<FIQ>>
 }
 
 /// The parameters needed to init a ConnectivityRuleGenerator implementation
-pub trait ConnectivityRuleMapperInitParameters<FIQ: FeagiIndexQuantization> {
+pub trait ConnectivityRuleMapperInitParameters<FIQ: FeagiIndexQuantization>:
+Sized + Clone + Debug + Send + Serialize + DeserializeOwned
+{
     /// This is true only if the parameters is a unit '()', which means there are no parameters.
     /// Otherwise this is false
     const IS_INNATE: bool = false;
@@ -86,11 +90,13 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperInitParameters<FIQ> for 
     const IS_INNATE: bool = true;
 }
 
+/// Marker Trait just to easily label which connectivity rules have user parameters
+pub trait ConnectivityRuleMapperUserDefined {}
 
 #[derive(Clone, Debug)]
 pub enum ConnectivityRuleMapperEnum<FIQ: FeagiIndexQuantization> {
     KnownList(ConnectivityRuleKnownList<FIQ>),
-    AllToAll(ConnectivityRuleAllToAll<FIQ>),
+    AllToAll(ConnectivityRuleMapperAllToAll<FIQ>),
     AllToVoxel(ConnectivityRuleAllToVoxel<FIQ>),
     Pattern(ConnectivityRulePattern<FIQ>),
     SingleVoxelMap(ConnectivityRuleSingleVoxelMap<FIQ>),

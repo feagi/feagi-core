@@ -1,4 +1,7 @@
 use core::marker::PhantomData;
+use std::fmt::Debug;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
 #[cfg(feature = "alloc")]
@@ -15,15 +18,25 @@ pub trait SMV2VDataTag {
     type Of<SM: SynapseV2VModelDefinition>;
 }
 
+//region Synaptogenesis Tags
+
+/// A SMV2VDataTag that is specific to synaptogenesis
+pub trait SynaptogenesisTag<FIQ: FeagiIndexQuantization>: SMV2VDataTag + Clone + Debug
++ Serialize + DeserializeOwned{}
+
 /// Tag selecting the synaptogenesis generator of a voxel to voxel mapping entry
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>(PhantomData<FIQ>);
 
 impl<FIQ: FeagiIndexQuantization> SMV2VDataTag for SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ> {
     type Of<SM: SynapseV2VModelDefinition> = VoxelToVoxelSynaptogenesisGenerator<FIQ, SM>;
 }
 
+impl<FIQ: FeagiIndexQuantization> SynaptogenesisTag<FIQ> for SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>{}
+
 /// Tag selecting the stored synapse data of a voxel to voxel mapping entry
 #[cfg(feature = "alloc")]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SMVoxelToVoxelSynaptogenesisStorageTag<FIQ>(PhantomData<FIQ>);
 
 #[cfg(feature = "alloc")]
@@ -31,12 +44,21 @@ impl<FIQ: FeagiIndexQuantization> SMV2VDataTag for SMVoxelToVoxelSynaptogenesisS
     type Of<SM: SynapseV2VModelDefinition> = VoxelToVoxelSynaptogenesisStorage<FIQ, SM>;
 }
 
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> SynaptogenesisTag<FIQ> for SMVoxelToVoxelSynaptogenesisStorageTag<FIQ>{}
+
 /// Tag selecting the stored synapse data or the synaptogenesis generator of a voxel to voxel
 /// mapping entry
 #[cfg(feature = "alloc")]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>(PhantomData<FIQ>);
 
 #[cfg(feature = "alloc")]
 impl<FIQ: FeagiIndexQuantization> SMV2VDataTag for SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ> {
     type Of<SM: SynapseV2VModelDefinition> = VoxelToVoxelSynaptogenesisStorageOrGenerator<FIQ, SM>;
 }
+
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> SynaptogenesisTag<FIQ> for SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>{}
+
+//endregion

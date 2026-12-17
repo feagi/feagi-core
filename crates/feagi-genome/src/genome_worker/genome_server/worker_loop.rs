@@ -4,6 +4,7 @@ use crate::data::genomes::storage::GenomeStorageLite;
 use crate::genome_worker::genome_server::requests::category_structs::GenomeManagerResponders;
 use crate::genome_worker::genome_server::response_processing::burst_engine::burst_engine_response;
 use crate::genome_worker::genome_server::response_processing::cortical_area::cortical_area_response;
+use crate::genome_worker::genome_server::response_processing::cortical_mapping::cortical_mapping_response;
 use crate::genome_worker::genome_server::response_processing::morphology::morphology_response;
 use crate::genome_worker::genome_server::response_processing::region::region_response;
 use core::ops::ControlFlow;
@@ -63,7 +64,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         busy |= burst_engine_response(&burst_engine, &mut designer_genome).await;
         busy |= answer_not_implemented(&connectome).await;
         busy |= cortical_area_response(&cortical_area, &mut designer_genome).await;
-        busy |= answer_not_implemented(&cortical_mapping).await;
+        busy |= cortical_mapping_response(&cortical_mapping, &mut designer_genome).await;
         busy |= answer_not_implemented(&genome).await;
         busy |= morphology_response(&morphology, &mut designer_genome).await;
         busy |= region_response(&region, &mut designer_genome).await;
