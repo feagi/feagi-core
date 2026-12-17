@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
-use crate::basis::connectivity_rule::{ConnectivityRuleContainerEnum, ConnectivityRuleIdentifier};
+use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleContainerEnum, ConnectivityRuleIdentifier};
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
 use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM, CorticalTypedSpawningRequest};
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
@@ -91,7 +91,7 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
     }
 
     fn init_and_enforce_connectivity_rules(rules: &mut HashMap<ConnectivityRuleIdentifier, (ConnectivityRuleContainerEnum<FIQ>, ())>) {
-        crate::basis::connectivity_rule::add_innate_connectivity_rules(
+        crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::add_innate_connectivity_rules(
             |(rule, container)| {
                 if !rules.contains_key(&rule) {
                     rules.insert(rule, (container, ()));

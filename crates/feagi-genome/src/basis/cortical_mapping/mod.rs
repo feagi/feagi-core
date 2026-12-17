@@ -1,4 +1,9 @@
+//! Cortical Mappings describe how neurons of one cortical area connect to another. They are
+//! quite diverse in implementation, so 
+
 pub mod voxel_to_voxel;
+
+
 
 use std::fmt::Debug;
 use serde::de::DeserializeOwned;
@@ -8,7 +13,15 @@ use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutTag;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_area::CorticalSubType;
+
+
+
+
+
+/*
+
 //region Identifiers
+
 
 feagi_id! {
     /// Defines a specific mapping entry within the mapping between 2 cortical areas
@@ -58,5 +71,4 @@ pub trait CorticalMapping<FIQ: FeagiIndexQuantization>: Clone + Debug
 
 
 
-
-
+ */

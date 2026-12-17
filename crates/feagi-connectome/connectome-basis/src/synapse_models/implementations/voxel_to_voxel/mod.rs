@@ -1,4 +1,5 @@
 pub mod voxel_multiplier;
+pub mod synaptogenesis_generator_voxel_to_voxel;
 
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::implementations::SMKind;

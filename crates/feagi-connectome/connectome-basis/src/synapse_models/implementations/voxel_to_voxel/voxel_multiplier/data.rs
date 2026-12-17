@@ -6,7 +6,7 @@ pub mod wrapped {
 
     create_wrapped_quantized_decimal!(
         /// For scaling what passes through a synapse
-        pub Multiplier
+        pub V2VMultiplier
     );
 }
 
@@ -15,7 +15,7 @@ pub mod wrapped {
 #[derive(Clone, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
 pub struct SMVoxelMultiplierDataAxonBundleProperties<SM: SMVoxelMultiplierTrait> {
     #[doc = " What everything passing through the axon bundle is multiplied by"]
-    pub multiplier: wrapped::Multiplier<SM::Multiplier>,
+    pub multiplier: wrapped::V2VMultiplier<SM::Multiplier>,
 }
 
 impl<SM: SMVoxelMultiplierTrait> SynapseModelParameters<SM> for SMVoxelMultiplierDataAxonBundleProperties<SM> {

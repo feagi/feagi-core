@@ -1,5 +1,4 @@
-use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleContainerVoxelToVoxelEnum, ConnectivityRuleIdentifierVoxelToVoxelEnum};
-use crate::basis::connectivity_rule::{ConnectivityRuleContainer, ConnectivityRuleContainerEnum, ConnectivityRuleFlags, ConnectivityRuleIdentifier, ConnectivityRuleLegacyType, ConnectivityRuleParameters, InnateConnectivityRuleParameters};
+use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleContainer, ConnectivityRuleContainerEnum, ConnectivityRuleContainerVoxelToVoxelEnum, ConnectivityRuleFlags, ConnectivityRuleIdentifier, ConnectivityRuleIdentifierVoxelToVoxelEnum, ConnectivityRuleLegacyType, ConnectivityRuleParameters, InnateConnectivityRuleParameters};
 use crate::data::containers::GenomeObjectMetadata;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;

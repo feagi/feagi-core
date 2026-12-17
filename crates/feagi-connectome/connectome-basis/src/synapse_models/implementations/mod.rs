@@ -1,6 +1,5 @@
 use crate::synapse_models::implementations::voxel_to_voxel::voxel_multiplier::quantizations::{SMVoxelMultiplierQuantEnum, SMVoxelMultiplierQuantKind};
 use crate::synapse_models::payload_tag::SMPayloadTag;
-pub mod synaptogenesis_generator_voxel_to_voxel;
 pub mod voxel_to_voxel;
 
 /// Describes the synapse model, with a nested enum then describing the quantization
@@ -49,8 +48,6 @@ where
         }
     }
 }
-
-// NOTE: No `FlatSynapseModelQuantEnum` yet, as `FlatNeuronModelQuantEnum` is still a stub
 
 /// when going from some enums to others. `K` is the kind enum of the enum being unwrapped, such
 /// as the `QuantKind` of a synapse model

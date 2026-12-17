@@ -1,7 +1,9 @@
-pub mod voxel_to_voxel;
+pub mod single_voxel;
+pub mod all_to_voxel;
+pub mod voxel_to_all;
+pub mod all_to_all;
 
-use crate::basis::connectivity_rule::voxel_to_voxel::all_to_all::ConnectivityRuleAllToAll;
-use crate::basis::connectivity_rule::voxel_to_voxel::{ConnectivityRuleContainerVoxelToVoxelEnum, ConnectivityRuleIdentifierVoxelToVoxelEnum};
+use all_to_all::ConnectivityRuleAllToAll;
 use crate::data::containers::GenomeObjectMetadata;
 use feagi_basis::feagi_basis_proc_common::{bit_struct_builder, feagi_id};
 use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
@@ -10,7 +12,11 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
 use std::hash::Hash;
-
+use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use all_to_voxel::ConnectivityRuleAllToVoxel;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rule_generator::VoxelToVoxelConnectivityRuleGenerator;
+use single_voxel::ConnectivityRuleSingleVoxel;
+use voxel_to_all::ConnectivityRuleVoxelToAll;
 
 //region Identifier
 
@@ -23,18 +29,13 @@ feagi_id! {
     base64 = Base64UserDefinedConnectivityRuleID,
 }
 
-/// Specifies some form of connectivity rule, either an innate one or a user defined one
-#[derive(Clone, Debug, Hash, PartialEq, Eq, Copy, Serialize, Deserialize)]
-pub enum ConnectivityRuleIdentifier
-{
-    VoxelToVoxel(ConnectivityRuleIdentifierVoxelToVoxelEnum)
-}
+
 
 //endregion
 
 //region Connectivity Rule Parameters Typing
 
-/// A defines how neurons map to each other between cortical areas within a mapping entry. Also contains
+/// A defines how neurons map to each other between dimensional cortical areas within a mapping entry. Also contains
 /// the actual parameters to do so (if user defined)
 pub trait ConnectivityRuleParameters<FIQ: FeagiIndexQuantization>:
 Clone + Debug + Serialize + DeserializeOwned + Sized {
@@ -46,9 +47,7 @@ Clone + Debug + Serialize + DeserializeOwned + Sized {
 
     const INITIAL_FLAGS: ConnectivityRuleFlags;
 
-    type MappingInputLayout: NeuronLayoutParameters<FIQ>;
-    type MappingOutputLayout: NeuronLayoutParameters<FIQ>;
-    type Generator: ConnectivityGenerator<FIQ,MappingInputLayout=Self::MappingInputLayout, MappingOutputLayout=Self::MappingOutputLayout>;
+    type Generator: VoxelToVoxelConnectivityRuleGenerator<FIQ>;
 
     /// The (if) metadata that is saved. Is GenomeMetadata for UserDefined, and () for Innate
     type SavedMetadata: Clone + Debug + Serialize + DeserializeOwned;
@@ -202,4 +201,54 @@ pub(crate) fn add_innate_connectivity_rules<FIQ, F>(mut adder: F) where
 {
     adder(ConnectivityRuleAllToAll::init_id_and_container());
     // TODO add other innate connectivity rules as they get made here
+}
+
+/// Specifies some form of connectivity rule, either an innate one or a user defined one
+#[derive(Clone, Debug, Hash, PartialEq, Eq, Copy, Serialize, Deserialize)]
+#[serde(bound = "")]
+pub enum ConnectivityRuleIdentifierVoxelToVoxelEnum {
+    AllToAll,
+    AllToVoxel(UserDefinedConnectivityRuleID),
+    SingleVoxel(UserDefinedConnectivityRuleID),
+    VoxelToAll(UserDefinedConnectivityRuleID),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound = "")]
+pub enum ConnectivityRuleVoxelToVoxelEnum<FIQ: FeagiIndexQuantization> {
+    AllToAll,
+    AllToVoxel(ConnectivityRuleAllToVoxel<FIQ>),
+    SingleVoxel(ConnectivityRuleSingleVoxel<FIQ>),
+    VoxelToAll(ConnectivityRuleVoxelToAll<FIQ>),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound = "")]
+pub enum ConnectivityRuleContainerVoxelToVoxelEnum<FIQ: FeagiIndexQuantization> {
+    AllToAll(ConnectivityRuleContainer<FIQ, ConnectivityRuleAllToAll>),
+    AllToVoxel(ConnectivityRuleContainer<FIQ, ConnectivityRuleAllToVoxel<FIQ>>),
+    SingleVoxel(ConnectivityRuleContainer<FIQ, ConnectivityRuleSingleVoxel<FIQ>>),
+    VoxelToAll(ConnectivityRuleContainer<FIQ, ConnectivityRuleVoxelToAll<FIQ>>),
+}
+
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleContainerVoxelToVoxelEnum<FIQ> {
+
+    pub fn get_metadata(&self) -> &GenomeObjectMetadata {
+        match &self {
+            ConnectivityRuleContainerVoxelToVoxelEnum::AllToAll(r) => r.get_metadata(),
+            ConnectivityRuleContainerVoxelToVoxelEnum::AllToVoxel(r) => r.get_metadata(),
+            ConnectivityRuleContainerVoxelToVoxelEnum::SingleVoxel(r) => r.get_metadata(),
+            ConnectivityRuleContainerVoxelToVoxelEnum::VoxelToAll(r) => r.get_metadata(),
+        }
+    }
+
+    pub fn copy_out_parameters(&self) -> ConnectivityRuleVoxelToVoxelEnum<FIQ> {
+        match &self {
+            ConnectivityRuleContainerVoxelToVoxelEnum::AllToAll(r) => ConnectivityRuleVoxelToVoxelEnum::AllToAll,
+            ConnectivityRuleContainerVoxelToVoxelEnum::AllToVoxel(r) => ConnectivityRuleVoxelToVoxelEnum::AllToVoxel(r.get_connectivity_rule_parameters().clone()),
+            ConnectivityRuleContainerVoxelToVoxelEnum::SingleVoxel(r) => ConnectivityRuleVoxelToVoxelEnum::SingleVoxel(r.get_connectivity_rule_parameters().clone()),
+            ConnectivityRuleContainerVoxelToVoxelEnum::VoxelToAll(r) => ConnectivityRuleVoxelToVoxelEnum::VoxelToAll(r.get_connectivity_rule_parameters().clone()),
+        }
+    }
+
 }

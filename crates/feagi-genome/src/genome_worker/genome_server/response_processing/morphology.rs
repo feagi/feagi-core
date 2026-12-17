@@ -3,8 +3,8 @@ use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiC
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use std::collections::HashMap;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::basis::connectivity_rule::ConnectivityRuleContainerEnum;
-use crate::basis::connectivity_rule::voxel_to_voxel::ConnectivityRuleContainerVoxelToVoxelEnum;
+use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleContainerEnum;
+use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleContainerVoxelToVoxelEnum;
 use crate::data::genomes::designer::GenomeDesigner;
 use crate::data::genomes::Genome;
 

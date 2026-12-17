@@ -13,7 +13,7 @@ use quant_float_32::SMVoxelMultiplierQuantFloat32;
 pub mod quant_float_32 {
     use super::{SMVoxelMultiplierQuantEnum, SMVoxelMultiplierQuantKind};
     use crate::quantization_levels::FeagiIndexQuantization;
-    use crate::synapse_models::implementations::voxel_to_voxel::voxel_multiplier::wrapped::Multiplier;
+    use crate::synapse_models::implementations::voxel_to_voxel::voxel_multiplier::wrapped::V2VMultiplier;
     use crate::synapse_models::implementations::voxel_to_voxel::voxel_multiplier::{SMVoxelMultiplierDataAxonBundleProperties, SMVoxelMultiplierTrait};
     use crate::synapse_models::implementations::SynapseModelEnumConversionError;
     use crate::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelPayloadTag;
@@ -63,7 +63,7 @@ pub mod quant_float_32 {
             -> VoxelToVoxelSynaptogenesisGenerator<FIQ, Self> {
             VoxelToVoxelSynaptogenesisGenerator::new(
                 connectivity_generator,
-                SMVoxelMultiplierDataAxonBundleProperties { multiplier: Multiplier::QUANT_ONE },
+                SMVoxelMultiplierDataAxonBundleProperties { multiplier: V2VMultiplier::QUANT_ONE },
                 (), (), ()
             )
         }

@@ -4,9 +4,6 @@
 #[cfg(feature = "std")]
 pub mod brain_region;
 
-#[cfg(feature = "std")]
-pub mod connectivity_rule;
-
 pub mod cortical_mapping;
 pub mod cortical_area;
 pub mod cortical_unit;
