@@ -2,7 +2,7 @@ use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::synapse_functions::{
     VoxelToVoxelSynapseInternalGeneration, VoxelToVoxelSynapseScratchGeneration, VoxelToVoxelSynapseVarianceGeneration,
 };
-use crate::synapse_models::voxel_to_voxel::connectivity_rule_generator::VoxelToVoxelConnectivityRuleGeneratorEnum;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleEnum;
 use crate::synapse_models::{SynapseModelDefinition, SynapseModelParameters};
 use crate::synapse_models::implementations::SynapseModelEnumConversionError;
 use crate::synapse_models::implementations::voxel_to_voxel::SMVoxelToVoxelEnum;
@@ -10,7 +10,7 @@ use crate::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelPayloadTag
 use synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
 
 pub mod synaptogenesis;
-pub mod connectivity_rule_generator;
+pub mod connectivity_rules;
 pub mod payload_tag;
 
 /// Synapse Model Definition type for all synapse models that map voxel cortical areas to
@@ -59,6 +59,6 @@ pub trait VoxelToVoxelSynapseModelDefinition: SynapseModelDefinition {
 
     /// Spawn default synaptogenesis for this voxel to voxel synapse model
     fn default_voxel_to_voxel_synaptogenesis<FIQ: FeagiIndexQuantization>(
-        connectivity_generator: VoxelToVoxelConnectivityRuleGeneratorEnum<FIQ>,
+        connectivity_generator: ConnectivityRuleEnum<FIQ>,
     ) -> VoxelToVoxelSynaptogenesisGenerator<FIQ, Self>; // TODO move to enum?
 }

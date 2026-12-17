@@ -1,7 +1,7 @@
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rule_generator::{checked_pair_count, ConnectivityGeneratorInitError, VoxelToVoxelConnectivityRuleGenerator, VoxelToVoxelConnectivityRuleGeneratorEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping};
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::{checked_pair_count, ConnectivityGeneratorInitError, ConnectivityRule, ConnectivityRuleEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleInitParameters};
 use core::ops::Range;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex};
@@ -9,21 +9,27 @@ use crate::synapse_models::wrapped_indexing::{AxonBundleLocalSynapseCount, Synap
 
 /// Connectivity Generator that connects source voxels to a destination voxels by a delta
 #[derive(Debug, Clone)]
-pub struct ConnectivityGeneratorVoxelVector<FIQ: FeagiIndexQuantization> {
+pub struct ConnectivityRuleVector<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
     destination_layout: NeuronLayoutVoxel<FIQ>,
     number_pairs: AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>,
     number_skipped: SynapseCount<FIQ::SynapseIndexCountQuant>,
-    offsets: Vec<ConnectivityGeneratorVoxelVectorElement<FIQ>>,
+    offsets: Vec<ConnectivityRuleVectorElement<FIQ>>,
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelVector<FIQ> {
+pub struct ConnectivityRuleVectorParameters<FIQ: FeagiIndexQuantization>(
+    pub Vec<ConnectivityRuleVectorElement<FIQ>>
+);
+
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleInitParameters<FIQ> for ConnectivityRuleVectorParameters<FIQ> {}
+
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleVector<FIQ> {
     /// Counts the voxel pairs each offset keeps within both layouts (the rest are skipped), and
     /// validates that the resulting number of neuron pairs fits the synapse index quantization
-    pub fn new(
+    fn new(
         source_layout: NeuronLayoutVoxel<FIQ>,
         destination_layout: NeuronLayoutVoxel<FIQ>,
-        offsets: Vec<ConnectivityGeneratorVoxelVectorElement<FIQ>>, // TODO disallow empty vecs
+        offsets: Vec<ConnectivityRuleVectorElement<FIQ>>, // TODO disallow empty vecs
     ) -> Result<Self, ConnectivityGeneratorInitError> {
         let [source_x, source_y, source_z, source_density] =
             source_layout.get_cortical_layout_context().as_slice().map(|axis| axis.quant_to_usize());
@@ -66,10 +72,17 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelVector<FIQ> {
     }
 }
 
+impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ> for ConnectivityRuleVector<FIQ> {
+    type InitParameters = ConnectivityRuleVectorParameters<FIQ>;
 
+    fn init_generator(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>, parameters: Self::InitParameters) -> Result<Self, ConnectivityGeneratorInitError> {
+        Self::new(
+            source_layout,
+            destination_layout,
+            parameters.0
+        )
+    }
 
-
-impl<FIQ: FeagiIndexQuantization> VoxelToVoxelConnectivityRuleGenerator<FIQ> for ConnectivityGeneratorVoxelVector<FIQ> {
     fn source_layout(&self) -> &NeuronLayoutVoxel<FIQ> {
         &self.source_layout
     }
@@ -82,12 +95,12 @@ impl<FIQ: FeagiIndexQuantization> VoxelToVoxelConnectivityRuleGenerator<FIQ> for
         self.number_pairs
     }
 
-    fn number_skipped_neuron_pairs(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant> {
+    fn number_skipped_synapses(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant> {
         self.number_skipped
     }
 
-    fn into_enum(self) -> VoxelToVoxelConnectivityRuleGeneratorEnum<FIQ> {
-        VoxelToVoxelConnectivityRuleGeneratorEnum::Vector(self)
+    fn into_enum(self) -> ConnectivityRuleEnum<FIQ> {
+        ConnectivityRuleEnum::Vector(self)
     }
 
     fn iter(&self) -> impl ExactSizeIterator<Item=VoxelToVoxelGeneratedSynapseMapping<FIQ>> {
@@ -174,7 +187,7 @@ fn voxel_coordinates<FIQ: FeagiIndexQuantization>(
     CorticalAreaVoxelCoordinates::new_from_usizes_unchecked([x, y, z])
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelVectorElement<FIQ> {
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleVectorElement<FIQ> {
     /// The XYZ offsets as plain (is positive, distance) values
     fn axis_offsets(&self) -> [AxisOffset; 3] {
         [
@@ -200,7 +213,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelVectorElement<FIQ> {
 
 /// Defines the offset in directions required. bool defines positive (true if positive, false if negative)
 #[derive(Debug, Clone)]
-pub struct ConnectivityGeneratorVoxelVectorElement<FIQ: FeagiIndexQuantization> {
+pub struct ConnectivityRuleVectorElement<FIQ: FeagiIndexQuantization> {
     pub x: (bool, CorticalAreaVoxelLinearIndex<FIQ::NeuronIndexCountQuant>), // yes this is dumb, but I dont care to deal with signed quantization conversion rn
     pub y: (bool, CorticalAreaVoxelLinearIndex<FIQ::NeuronIndexCountQuant>),
     pub z: (bool, CorticalAreaVoxelLinearIndex<FIQ::NeuronIndexCountQuant>),

@@ -6,15 +6,13 @@ pub mod all_to_all;
 use all_to_all::ConnectivityRuleAllToAll;
 use crate::data::containers::GenomeObjectMetadata;
 use feagi_basis::feagi_basis_proc_common::{bit_struct_builder, feagi_id};
-use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
 use std::hash::Hash;
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use all_to_voxel::ConnectivityRuleAllToVoxel;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rule_generator::VoxelToVoxelConnectivityRuleGenerator;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRule;
 use single_voxel::ConnectivityRuleSingleVoxel;
 use voxel_to_all::ConnectivityRuleVoxelToAll;
 
@@ -28,7 +26,6 @@ feagi_id! {
     random,
     base64 = Base64UserDefinedConnectivityRuleID,
 }
-
 
 
 //endregion
@@ -47,7 +44,7 @@ Clone + Debug + Serialize + DeserializeOwned + Sized {
 
     const INITIAL_FLAGS: ConnectivityRuleFlags;
 
-    type Generator: VoxelToVoxelConnectivityRuleGenerator<FIQ>;
+    type Generator: ConnectivityRule<FIQ>;
 
     /// The (if) metadata that is saved. Is GenomeMetadata for UserDefined, and () for Innate
     type SavedMetadata: Clone + Debug + Serialize + DeserializeOwned;

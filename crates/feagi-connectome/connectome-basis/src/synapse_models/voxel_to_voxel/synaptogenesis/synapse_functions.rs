@@ -2,7 +2,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rule_generator::VoxelToVoxelGeneratedSynapseMapping;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::VoxelToVoxelGeneratedSynapseMapping;
 use crate::synapse_models::voxel_to_voxel::VoxelToVoxelSynapseModelDefinition;
 
 

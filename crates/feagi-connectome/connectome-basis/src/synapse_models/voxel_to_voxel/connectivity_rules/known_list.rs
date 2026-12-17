@@ -1,7 +1,7 @@
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rule_generator::{checked_pair_count, ConnectivityGeneratorInitError, VoxelToVoxelConnectivityRuleGenerator, VoxelToVoxelConnectivityRuleGeneratorEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping};
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::{checked_pair_count, ConnectivityGeneratorInitError, ConnectivityRule, ConnectivityRuleEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleInitParameters};
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::synapse_models::wrapped_indexing::{AxonBundleLocalSynapseCount, SynapseCount};
@@ -9,7 +9,7 @@ use crate::synapse_models::wrapped_indexing::{AxonBundleLocalSynapseCount, Synap
 /// Connectivity Generator (Voxel to Voxel) that connects an explicitly given list of neuron pairs,
 /// in the given order. Pairs with a neuron outside its area are skipped and generate nothing
 #[derive(Debug, Clone)]
-pub struct ConnectivityGeneratorVoxelKnownList<FIQ: FeagiIndexQuantization> {
+pub struct ConnectivityRuleKnownList<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
     destination_layout: NeuronLayoutVoxel<FIQ>,
     /// Only the pairs that fit both layouts, so iterating never needs to check
@@ -18,10 +18,16 @@ pub struct ConnectivityGeneratorVoxelKnownList<FIQ: FeagiIndexQuantization> {
     number_skipped: SynapseCount<FIQ::SynapseIndexCountQuant>,
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelKnownList<FIQ> {
+pub struct ConnectivityRuleKnownListParameters<FIQ: FeagiIndexQuantization>(
+    pub Vec<(CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>, CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>)>
+);
+
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleInitParameters<FIQ> for ConnectivityRuleKnownListParameters<FIQ> {}
+
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleKnownList<FIQ> {
     /// Drops the pairs with a neuron outside its layout (counting them as skipped), and validates
     /// that the number of remaining neuron pairs fits the synapse index quantization
-    pub fn new(
+    fn new(
         source_layout: NeuronLayoutVoxel<FIQ>,
         destination_layout: NeuronLayoutVoxel<FIQ>,
         mut known: Vec<(CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>, CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>)>,
@@ -46,7 +52,17 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorVoxelKnownList<FIQ> {
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> VoxelToVoxelConnectivityRuleGenerator<FIQ> for ConnectivityGeneratorVoxelKnownList<FIQ> {
+impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ> for ConnectivityRuleKnownList<FIQ> {
+    type InitParameters = ConnectivityRuleKnownListParameters<FIQ>;
+
+    fn init_generator(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>, parameters: Self::InitParameters) -> Result<Self, ConnectivityGeneratorInitError> {
+        Self::new(
+            source_layout,
+            destination_layout,
+            parameters.0
+        )
+    }
+
     fn source_layout(&self) -> &NeuronLayoutVoxel<FIQ> {
         &self.source_layout
     }
@@ -59,12 +75,12 @@ impl<FIQ: FeagiIndexQuantization> VoxelToVoxelConnectivityRuleGenerator<FIQ> for
         self.number_pairs
     }
 
-    fn number_skipped_neuron_pairs(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant> {
+    fn number_skipped_synapses(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant> {
         self.number_skipped
     }
 
-    fn into_enum(self) -> VoxelToVoxelConnectivityRuleGeneratorEnum<FIQ> {
-        VoxelToVoxelConnectivityRuleGeneratorEnum::KnownList(self)
+    fn into_enum(self) -> ConnectivityRuleEnum<FIQ> {
+        ConnectivityRuleEnum::KnownList(self)
     }
 
     fn iter(&self) -> impl ExactSizeIterator<Item=VoxelToVoxelGeneratedSynapseMapping<FIQ>> {

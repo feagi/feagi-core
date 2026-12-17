@@ -1,7 +1,7 @@
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rule_generator::{checked_pair_count, ConnectivityGeneratorInitError, VoxelToVoxelConnectivityRuleGenerator, VoxelToVoxelConnectivityRuleGeneratorEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping};
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::{checked_pair_count, ConnectivityGeneratorInitError, ConnectivityRule, ConnectivityRuleEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleInitParameters};
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
@@ -11,16 +11,23 @@ use crate::synapse_models::wrapped_indexing::{AxonBundleLocalSynapseCount, Synap
 /// neuron of a single voxel in the destination area. If the voxel does not fit the destination
 /// area, every neuron pair is skipped and nothing is generated
 #[derive(Debug, Clone)]
-pub struct ConnectivityGeneratorAllToVoxel<FIQ: FeagiIndexQuantization> {
+pub struct ConnectivityRuleAllToVoxel<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
     destination_layout: NeuronLayoutVoxel<FIQ>,
     destination: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>,
     number_pairs: AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>,
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorAllToVoxel<FIQ> {
+
+pub struct ConnectivityRuleAllToVoxelParameters<FIQ: FeagiIndexQuantization>(
+    pub CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>
+);
+
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleInitParameters<FIQ> for ConnectivityRuleAllToVoxelParameters<FIQ> {}
+
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleAllToVoxel<FIQ> {
     /// Validates that the number of neuron pairs fits the synapse index quantization
-    pub fn new(
+    fn new(
         source_layout: NeuronLayoutVoxel<FIQ>,
         destination_layout: NeuronLayoutVoxel<FIQ>,
         destination: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>,
@@ -41,7 +48,17 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityGeneratorAllToVoxel<FIQ> {
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> VoxelToVoxelConnectivityRuleGenerator<FIQ> for ConnectivityGeneratorAllToVoxel<FIQ> {
+impl<FIQ: FeagiIndexQuantization> ConnectivityRule<FIQ> for ConnectivityRuleAllToVoxel<FIQ> {
+    type InitParameters = ConnectivityRuleAllToVoxelParameters<FIQ>;
+
+    fn init_generator(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>, parameters: Self::InitParameters) -> Result<Self, ConnectivityGeneratorInitError> {
+        Self::new(
+            source_layout,
+            destination_layout,
+            parameters.0
+        )
+    }
+
     fn source_layout(&self) -> &NeuronLayoutVoxel<FIQ> {
         &self.source_layout
     }
@@ -54,7 +71,7 @@ impl<FIQ: FeagiIndexQuantization> VoxelToVoxelConnectivityRuleGenerator<FIQ> for
         self.number_pairs
     }
 
-    fn number_skipped_neuron_pairs(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant> {
+    fn number_skipped_synapses(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant> {
         // Either the destination voxel fits, or every pair of a source neuron with a neuron of
         // that voxel is skipped
         if self.destination_layout.contains_voxel(&self.destination) {
@@ -66,8 +83,8 @@ impl<FIQ: FeagiIndexQuantization> VoxelToVoxelConnectivityRuleGenerator<FIQ> for
         }
     }
 
-    fn into_enum(self) -> VoxelToVoxelConnectivityRuleGeneratorEnum<FIQ> {
-        VoxelToVoxelConnectivityRuleGeneratorEnum::AllToVoxel(self)
+    fn into_enum(self) -> ConnectivityRuleEnum<FIQ> {
+        ConnectivityRuleEnum::AllToVoxel(self)
     }
 
     fn iter(&self) -> impl ExactSizeIterator<Item=VoxelToVoxelGeneratedSynapseMapping<FIQ>> {

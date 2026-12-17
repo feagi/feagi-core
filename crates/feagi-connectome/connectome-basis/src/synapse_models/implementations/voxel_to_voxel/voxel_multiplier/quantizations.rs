@@ -18,7 +18,7 @@ pub mod quant_float_32 {
     use crate::synapse_models::implementations::SynapseModelEnumConversionError;
     use crate::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelPayloadTag;
     use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
-    use crate::synapse_models::voxel_to_voxel::connectivity_rule_generator::VoxelToVoxelConnectivityRuleGeneratorEnum;
+    use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleEnum;
     use crate::synapse_models::voxel_to_voxel::VoxelToVoxelSynapseModelDefinition;
     use crate::synapse_models::SynapseModelDefinition;
 
@@ -59,7 +59,7 @@ pub mod quant_float_32 {
         }
 
         fn default_voxel_to_voxel_synaptogenesis<FIQ: FeagiIndexQuantization>(
-            connectivity_generator: VoxelToVoxelConnectivityRuleGeneratorEnum<FIQ>)
+            connectivity_generator: ConnectivityRuleEnum<FIQ>)
             -> VoxelToVoxelSynaptogenesisGenerator<FIQ, Self> {
             VoxelToVoxelSynaptogenesisGenerator::new(
                 connectivity_generator,
