@@ -840,7 +840,12 @@ impl GenomeServiceImpl {
             let genome_opt = self.current_genome.read();
             genome_opt
                 .as_ref()
-                .map(|g| (g.metadata.genome_id.clone(), g.metadata.genome_title.clone()))
+                .map(|g| {
+                    (
+                        g.metadata.genome_id.clone(),
+                        g.metadata.genome_title.clone(),
+                    )
+                })
                 .unwrap_or_default()
         };
 

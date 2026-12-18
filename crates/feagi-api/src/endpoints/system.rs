@@ -207,8 +207,8 @@ pub async fn get_health_check(
     // Configuration values (should eventually come from config service)
     let influxdb_availability = false; // TODO: Get from monitoring service
     let latest_changes_saved_externally = false; // TODO: Get from state manager
-    // Connectome has areas. Not the same as `genome_loaded` (`/v1/genome/properties`): a
-    // stored genome that can be saved. The two can differ.
+                                                 // Connectome has areas. Not the same as `genome_loaded` (`/v1/genome/properties`): a
+                                                 // stored genome that can be saved. The two can differ.
     let genome_availability = health.cortical_area_count > 0;
     // Real genome validity comes from the chain report, written by the
     // loader into core state. Falls back to `None` until a genome has

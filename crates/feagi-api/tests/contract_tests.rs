@@ -793,7 +793,10 @@ async fn test_genome_name_properties_and_save_with_no_genome_stored() {
     .await;
     assert_eq!(body["genome_loaded"], true, "{body}");
     assert_eq!(body["genome_id"], "test-genome", "{body}");
-    assert!(body["simulation_timestep"].as_f64().unwrap() > 0.0, "{body}");
+    assert!(
+        body["simulation_timestep"].as_f64().unwrap() > 0.0,
+        "{body}"
+    );
 }
 
 #[cfg(feature = "feagi-agent")]

@@ -599,7 +599,7 @@ pub struct GenomeInfo {
     /// Simulation timestep in seconds from physiology. Meaningful only when
     /// `genome_loaded` is true; with no stored genome it is a placeholder default.
     pub simulation_timestep: f64,
-    pub genome_num: Option<i32>, // Genome version/generation number
+    pub genome_num: Option<i32>,       // Genome version/generation number
     pub genome_timestamp: Option<i64>, // Unix timestamp when genome was loaded/created
     /// True when a `RuntimeGenome` is stored, so the genome can be saved.
     ///
