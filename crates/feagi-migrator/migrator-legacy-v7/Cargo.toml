@@ -1,0 +1,19 @@
+[package]
+name = "migrator-legacy-v7"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+
+std = [
+    "alloc",
+]
+
+alloc = [
+]
+
+[dependencies]
+feagi-basis = {path = "../../feagi-basis"}
+feagi-connectome = {path = "../../feagi-connectome"}
+feagi-genome = {path = "../../feagi-genome"}
+# TODO PNS?

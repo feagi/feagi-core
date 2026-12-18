@@ -9,20 +9,23 @@ repository.workspace = true
 homepage.workspace = true
 documentation.workspace = true
 
+## Migrates from (Legacy) Feagi V7 genome to Refactor V8 Genome
+
 [features]
 
 std = [
     "alloc",
-    "migrator-legacy-v5/std"
+    "migrator-legacy-v7/std"
 ]
 
 alloc = [
-    "migrator-legacy-v5/alloc"
+    "migrator-legacy-v7/alloc"
 ]
 
 [dependencies]
 # Sub Crates
-migrator-legacy-v5 = {path = "migrator-legacy-v5"}
+migrator-legacy-v7 = {path = "migrator-legacy-v7" }
+
 
 [lints]
 workspace = true

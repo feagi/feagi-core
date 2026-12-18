@@ -1,14 +1,11 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+
+
+// TODO I suggest having code here that takes in a file / source of a genome version,
+// deduce what version it is in and ergo where in the chain to start migrating (though for now
+// we only have 1 migrator step) then go through the chain, with the last step returning the
+// genome struct
+
+
+

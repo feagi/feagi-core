@@ -125,7 +125,7 @@ members = [
     "crates/feagi-interop",
 
     "crates/feagi-migrator",
-    "crates/feagi-migrator/migrator-legacy-v5",
+    "crates/feagi-migrator/migrator-legacy-v7",
 
     "crates/feagi-pns",
 
