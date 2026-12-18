@@ -9,7 +9,7 @@ use crate::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
 #[cfg(feature = "alloc")]
 use crate::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageTag};
 #[cfg(feature = "alloc")]
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesisStorageOrGenerator;
+use crate::synapse_models::voxel_to_voxel::synaptogenesis::{VoxelToVoxelSynaptogenesis, VoxelToVoxelSynaptogenesisStorageOrGenerator};
 use crate::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use crate::synapse_models::voxel_to_voxel::{SynapseV2VModelDefinition, SynapseV2VModelParameter};
 use feagi_basis::create_wrapped_quantized_decimal;
@@ -104,6 +104,13 @@ impl<FIQ: FeagiIndexQuantization> SMV2VMultiplierQuantEnum<SMVoxelToVoxelSynapto
     pub fn into_generator(self) -> SMV2VMultiplierQuantEnum<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>> {
         match self {
             Self::Float32(v) => SMV2VMultiplierQuantEnum::Float32(v.into_generator()),
+        }
+    }
+
+    /// Copies this as a generator. Any stored per synapse data is left out
+    pub fn copy_as_generator(&self) -> SMV2VMultiplierQuantEnum<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>> {
+        match self {
+            Self::Float32(v) => SMV2VMultiplierQuantEnum::Float32(v.copy_as_generator()),
         }
     }
 }

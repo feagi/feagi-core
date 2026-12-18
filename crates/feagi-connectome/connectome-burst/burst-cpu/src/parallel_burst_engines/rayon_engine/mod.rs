@@ -1,6 +1,8 @@
 
 mod connectome;
 mod allocator;
+#[cfg(feature = "allow-reshape-edits")]
+mod mapping_allocator;
 
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditHandler, ConnectomeEditStep};
@@ -46,7 +48,9 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport> BurstEng
         // TODO cortical dynamics
         self.rayon_data.burst_phase_2_neuron_dynamics(&self.burst_index);
 
-        // TODO migrate synapse dynamics
+        // TODO axon bundle dynamics
+        self.rayon_data.burst_phase_5_synapse_dynamics(&self.burst_index);
+        self.rayon_data.burst_phase_6_synapse_consolidation();
 
         // Increment burst at the end after we send everything, because rollovers take a while to manage
         let rolled_over = self.burst_index.increment_with_rollover();

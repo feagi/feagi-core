@@ -23,7 +23,7 @@ type Requester = FeagiCategoryRequester<CorticalAreaRequestCategory, FeagiReques
 /// Gives what the connectome was asked to do after the genome was loaded
 fn asked_by(requests: impl FnOnce(&mut Requester, CorticalIdentifierBase64, CorticalIdentifierBase64)) -> Vec<ConnectomeAsked> {
     let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(30.0).unwrap()).export_as_storage_genome_lite();
-    let number_asked_on_load = genome.get_cortical_areas().len() + 2; // The burst rate and resuming
+    let number_asked_on_load = genome.get_cortical_areas().len() + 1 + 2; // Its mapping entry, the burst rate, and resuming
 
     let (connectome_requester, connectome) = stand_in_connectome();
     let builder = GenomeManagerWorkerBuilder::with_genome(GenomeStorageLiteOrFull::Lite(genome));

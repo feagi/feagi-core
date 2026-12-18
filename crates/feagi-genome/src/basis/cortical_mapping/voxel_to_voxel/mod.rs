@@ -53,6 +53,10 @@ pub mod container {
             &mut self.mappings
         }
 
+        pub(crate) fn into_mappings(self) -> HashMap<MappingEntryID, CorticalMappingEntryContainer<FIQ, SYN>> {
+            self.mappings
+        }
+
         pub fn contains(&self, mapping: &MappingEntryID) -> bool {
             self.mappings.contains_key(mapping)
         }
@@ -135,6 +139,10 @@ pub mod container {
 
         pub fn synapse_model_parameters(&self) -> &SMV2VData<SYN> {
             &self.synapse_model_parameters
+        }
+
+        pub(crate) fn into_synapse_model_parameters(self) -> SMV2VData<SYN> {
+            self.synapse_model_parameters
         }
     }
 

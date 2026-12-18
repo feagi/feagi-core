@@ -162,6 +162,10 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     InvalidCorticalAreaIndex(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("A computation exceeding possible quantized indexing limits was attempted!")]
     ExceedsIndexQuantization,
+    #[error("The stored synapse data does not match its connectivity rule. Nothing was changed")]
+    InvalidSynaptogenesis,
+    #[error("The mapping needs more synapses or axon bundles than can be indexed. Nothing was changed")]
+    TooManySynapses,
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeError<FIQ> {

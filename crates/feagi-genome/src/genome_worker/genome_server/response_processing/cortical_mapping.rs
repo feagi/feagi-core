@@ -116,7 +116,7 @@ fn mapping_rules<FIQ: FeagiIndexQuantization>(
     let Some(destination) = find_cortical_id(graph, destination) else {
         return Some(Vec::new());
     };
-    let Some(mapping) = graph.get_mappings_voxel_to_voxel().get(&CorticalMappingVoxelToVoxelIdentifier { source, destination }) else {
+    let Some((mapping, _)) = graph.get_mappings_voxel_to_voxel().get(&CorticalMappingVoxelToVoxelIdentifier { source, destination }) else {
         return Some(Vec::new());
     };
 

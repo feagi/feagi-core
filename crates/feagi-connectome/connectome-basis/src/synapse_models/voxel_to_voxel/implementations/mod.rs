@@ -53,6 +53,24 @@ impl<FIQ: FeagiIndexQuantization> SMV2VData<SMVoxelToVoxelSynaptogenesisStorageO
             Self::Multiplier(v) => SMV2VData::Multiplier(v.into_generator()),
         }
     }
+
+    /// Copies this as a generator. Any stored per synapse data is left out
+    pub fn copy_as_generator(&self) -> SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>> {
+        match self {
+            Self::Multiplier(v) => SMV2VData::Multiplier(v.copy_as_generator()),
+        }
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> From<SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>>
+    for SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>
+{
+    fn from(value: SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>) -> Self {
+        match value {
+            SMV2VData::Multiplier(v) => Self::Multiplier(v.into()),
+        }
+    }
 }
 
 /// This marker trait is used to implement per synapse model dynamics per burst engine

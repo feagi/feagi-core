@@ -50,11 +50,14 @@ fn worker_starts_with_a_genome_holding_mappings() {
     assert_eq!(region_titles_of_worker_with(GenomeStorageLiteOrFull::Full(full)), [ROOT_NAME]);
 }
 
-/// The connectome must be resumed only after the last area, as each one pauses it
+/// Mappings need their areas to exist already, and the connectome must only be resumed at the end as
+/// each edit pauses it
 #[test]
-fn every_cortical_area_is_added_to_the_connectome_on_load() {
+fn every_area_then_mapping_entry_is_added_to_the_connectome_on_load() {
     let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(30.0).unwrap()).export_as_storage_genome_lite();
     let number_areas = genome.get_cortical_areas().len();
+    let number_entries: usize = genome.get_mappings_voxel_to_voxel().values().map(|mapping| mapping.get_mappings().len()).sum();
+    assert!(number_entries > 0);
 
     let (connectome_requester, connectome) = stand_in_connectome();
     let builder = GenomeManagerWorkerBuilder::with_genome(GenomeStorageLiteOrFull::Lite(genome));
@@ -65,6 +68,7 @@ fn every_cortical_area_is_added_to_the_connectome_on_load() {
 
     let edits: Vec<_> = connectome.join().unwrap().into_iter().filter(|asked| !matches!(asked, ConnectomeAsked::BurstRate(_))).collect();
     let mut expected = vec![ConnectomeAsked::AddCorticalArea; number_areas];
+    expected.extend(vec![ConnectomeAsked::AddMappingEntry; number_entries]);
     expected.push(ConnectomeAsked::Resume);
     assert_eq!(edits, expected);
 }

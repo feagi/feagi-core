@@ -15,8 +15,12 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations:
 use connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum;
 use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
+use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, EngineSynapseIndex};
+use core::ops::Range;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
 
 pub struct RayonConnectomeAllocator<FIQ: FeagiIndexQuantization> {
     phase_2_unit_free_slots: Vec<(
@@ -24,7 +28,7 @@ pub struct RayonConnectomeAllocator<FIQ: FeagiIndexQuantization> {
         EngineNeuronIndex<FIQ::NeuronIndexCountQuant>,
     )>,
 
-    cortical_areas: Vec<Option<CorticalAreaDetails<FIQ>>>,
+    pub(super) cortical_areas: Vec<Option<CorticalAreaDetails<FIQ>>>,
     engine_cortical_area_indexes_free: Vec<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>,
 
     /// Free neuron level ranges (start, end) per neuron model / quant
@@ -37,6 +41,11 @@ pub struct RayonConnectomeAllocator<FIQ: FeagiIndexQuantization> {
     )>,
     /// Free cortical level slots per neuron model / quant
     cortical_model_free_slots: Vec<(NMKind, Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>)>,
+
+    /// Indexed by engine axon bundle index
+    pub(super) axon_bundles: Vec<Option<AxonBundleDetails<FIQ>>>,
+    /// Free neuron input slots per membrane potential quantization, in order and never touching
+    pub(super) input_slots_free: Vec<(DecimalQuantizationLevel, Vec<Range<usize>>)>,
 }
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
@@ -61,6 +70,8 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectomeAllocator<FIQ> {
             engine_cortical_area_indexes_free: vec![],
             neuron_model_free_slots: vec![],
             cortical_model_free_slots: vec![],
+            axon_bundles: vec![],
+            input_slots_free: vec![],
         }
     }
 }
@@ -82,7 +93,7 @@ struct NeuronModelCorticalQuantFreeSlots<FIQ: FeagiIndexQuantization> {
     pub feagi_legacy_32_bit: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
 }
 
-struct CorticalAreaDetails<FIQ: FeagiIndexQuantization> {
+pub(super) struct CorticalAreaDetails<FIQ: FeagiIndexQuantization> {
     pub cortical_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub neuron_model: NMKind,
     pub neuron_model_cortical_level_data_index: Option<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
@@ -94,7 +105,22 @@ struct CorticalAreaDetails<FIQ: FeagiIndexQuantization> {
         NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>,
         NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>,
     ),
+    /// Every axon bundle with this area as its destination, in the order they were added
+    pub incoming_axon_bundles: Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>,
+    /// Every axon bundle with this area as its source, in the order they were added
+    pub outgoing_axon_bundles: Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>,
+    /// The input slots of all neurons of this area, within those of its membrane potential
+    /// quantization. One for every synapse of the incoming axon bundles
+    pub occupied_input_slots: Range<usize>,
     // TODO add other info like ranges of where data is stored
+}
+
+/// What is needed to find which neurons the synapses of an axon bundle connect. The mapper gives these
+/// again whenever needed, instead of storing any counts
+pub(super) struct AxonBundleDetails<FIQ: FeagiIndexQuantization> {
+    pub mapper: ConnectivityRuleMapperEnum<FIQ>,
+    /// The synapses are stored one after another from here, in the order of the mapper
+    pub engine_synapse_start: EngineSynapseIndex<FIQ::SynapseIndexCountQuant>,
 }
 
 //endregion
@@ -216,11 +242,10 @@ mod reshaping {
     use crate::parallel_burst_engines::rayon_engine::connectome::{
         RayonConnectome, RayonDataCorticalModelElement, RayonDataNeuronModelElement, RayonNeuronModel, RayonTableCorticalElement,
     };
-    use crate::shared_structs::{CorticalAreaUbiquitousFlags, PerNeuronUbiquitousFlags};
+    use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlots, PerNeuronUbiquitousFlags};
     use burst_basis::connectome_reshaping::{
-        ConnectomeReshapeError, ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd,
-        ConnectomeReshapeStep, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepHandler, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
-        ConnectomeReshapingAllocator,
+        ConnectomeReshapeError, ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStep, ConnectomeReshapeStepCorticalAreaAdd,
+        ConnectomeReshapeStepHandler, ConnectomeReshapingAllocator,
     };
     use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
     use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
@@ -245,7 +270,6 @@ mod reshaping {
     use connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum;
     use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
     use connectome_basis::quantization_levels::FeagiIndexQuantization;
-    use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
     use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
     use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
     use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
@@ -309,7 +333,13 @@ mod reshaping {
                 engine_slot,
                 core::iter::repeat_n(neuron_flags, model.neuron_count),
             )?;
-            if flags_start != engine_neuron_start {
+            // No mapping can enter a new area yet
+            let inputs_start = write_or_extend(
+                &mut data.phase_6_consolidator_dynamics.neuron_inputs,
+                engine_slot,
+                core::iter::repeat_n(NeuronInputSlots::NONE, model.neuron_count),
+            )?;
+            if flags_start != engine_neuron_start || inputs_start != engine_neuron_start {
                 return Err(ConnectomeReshapeError::UnknownFailure);
             }
 
@@ -330,6 +360,9 @@ mod reshaping {
                     model.neuron_start,
                     NeuronModelNeuronQuantIndex::quant_from_usize_unchecked(model.neuron_start.quant_to_usize() + model.neuron_count),
                 ),
+                incoming_axon_bundles: vec![],
+                outgoing_axon_bundles: vec![],
+                occupied_input_slots: 0..0,
             };
 
             match reused_cortical_index {
@@ -403,7 +436,12 @@ mod reshaping {
                 let local_index = CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron);
                 let (internal, scratch) = method.spawn_neuron_data_at(&layout, &local_index);
                 let variance = NM::generate_neuron_variance::<FIQ>(&local_index, &layout, &cortical_variance);
-                RayonDataNeuronModelElement { internal, scratch, variance }
+                RayonDataNeuronModelElement {
+                    internal,
+                    scratch,
+                    variance,
+                    inversed_outgoing_connection_count: InverseOutgoingConnectionCount::QUANT_ONE,
+                }
             });
             let neuron_start = write_or_extend(collections.neurons, neuron_slot, neuron_elements)?;
             let potential_start = write_or_extend(
@@ -500,22 +538,7 @@ mod reshaping {
     }
     //endregion
 
-    //region Add Voxel to Voxel Mapping Entry
-    impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ>, RayonConnectome<FIQ>>
-        for RayonConnectomeAllocator<FIQ>
-    {
-        async fn handle_reshape(
-            &mut self,
-            step: ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ>,
-            data: &mut RayonConnectome<FIQ>,
-        ) -> Result<<ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>>
-        {
-            // TODO
-            Ok(ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd {
-                mapping_axon_index: EngineAxonBundleIndex::QUANT_ZERO,
-            })
-        }
-    }
+    // Adding mappings is in `mapping_allocator`
 }
 
 //endregion

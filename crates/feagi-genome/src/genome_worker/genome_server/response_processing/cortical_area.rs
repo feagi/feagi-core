@@ -109,7 +109,7 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 CorticalAreaRequests::ReadCorticalMapDetailed(_) => {
 
                     let mut mappings: HashMap<CorticalIdentifierBase64, HashMap<CorticalIdentifierBase64, Vec<MappingRule>>> = HashMap::new();
-                    for (id, mapping) in graph.get_mappings_voxel_to_voxel() {
+                    for (id, (mapping, _)) in graph.get_mappings_voxel_to_voxel() {
                         // Inserting a mapping checks its connectivity rules exist, so none should be skipped
                         let Some(rules) = rules_of_mapping(graph, mapping) else { continue };
                         mappings.entry(id.source.to_base_64()).or_default().insert(id.destination.to_base_64(), rules);

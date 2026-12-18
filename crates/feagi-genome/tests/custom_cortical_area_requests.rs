@@ -23,7 +23,7 @@ fn asked_by(requests: impl FnOnce(&mut Requesters, String, String)) -> Vec<Conne
     let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(30.0).unwrap()).export_as_storage_genome_lite();
     let root = genome.get_root_brain_region_id().to_uuid_string();
     let inner = genome.get_inner_brain_regions().keys().next().unwrap().to_uuid_string();
-    let number_asked_on_load = genome.get_cortical_areas().len() + 2; // The burst rate and resuming
+    let number_asked_on_load = genome.get_cortical_areas().len() + 1 + 2; // Its mapping entry, the burst rate, and resuming
 
     let (connectome_requester, connectome) = stand_in_connectome();
     let builder = GenomeManagerWorkerBuilder::with_genome(GenomeStorageLiteOrFull::Lite(genome));

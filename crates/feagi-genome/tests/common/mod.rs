@@ -20,7 +20,10 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptog
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesisStorageOrGenerator;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantCorticalAreaProperties};
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepEnum};
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
+    ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd, ConnectomeReshapeStepEnum,
+};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
 use feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
 use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
@@ -42,6 +45,7 @@ pub const MULTIPLIER: f32 = 2.5;
 pub enum ConnectomeAsked {
     BurstRate(TargetFrequency),
     AddCorticalArea,
+    AddMappingEntry,
     EditCorticalProperties,
     Resume,
 }
@@ -54,6 +58,7 @@ pub fn stand_in_connectome() -> (ConnectomeRequester<FIQ, SingleEngineIndexing>,
     let connectome = std::thread::spawn(move || {
         let mut asked = Vec::new();
         let mut number_areas = 0;
+        let mut number_mapping_entries = 0;
         while block_on_thread(responder.async_process_next(async |request| match request {
             NeuralProcessingUnitRequest::BurstRate(rate) => {
                 asked.push(ConnectomeAsked::BurstRate(rate));
@@ -70,6 +75,18 @@ pub fn stand_in_connectome() -> (ConnectomeRequester<FIQ, SingleEngineIndexing>,
                     visualization_start_index: Default::default(),
                 };
                 number_areas += 1;
+                NeuralProcessingUnitResultant::ConnectomeEdit(engine, Ok(added.into()))
+            }
+            NeuralProcessingUnitRequest::ConnectomeEdit(
+                engine,
+                ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::VoxelToVoxelMappingEntryAdd(add)),
+            ) => {
+                assert!(add.source_index.quant_to_usize() < number_areas && add.destination_index.quant_to_usize() < number_areas);
+                asked.push(ConnectomeAsked::AddMappingEntry);
+                let added = ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd {
+                    mapping_axon_index: EngineAxonBundleIndex::quant_from_usize_unchecked(number_mapping_entries),
+                };
+                number_mapping_entries += 1;
                 NeuralProcessingUnitResultant::ConnectomeEdit(engine, Ok(added.into()))
             }
             NeuralProcessingUnitRequest::ConnectomeEdit(engine, ConnectomeEditEnum::CorticalAreaProperties(edit)) => {
