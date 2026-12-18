@@ -10,7 +10,7 @@ pub trait BrainRegionHierarchyContext: Clone {
     const IS_ROOT: bool;
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct BrainRegionHierarchyContextRoot {
     pub root_id: BrainRegionID,
 }
@@ -19,7 +19,7 @@ impl BrainRegionHierarchyContext for BrainRegionHierarchyContextRoot {
     const IS_ROOT: bool = true;
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct BrainRegionHierarchyContextInner {
     pub parent_region: BrainRegionID,
     pub positioning: GenomeObjectPositioning,
@@ -46,7 +46,7 @@ pub trait BrainRegionContainerUniversalMut: BrainRegionContainerUniversal {
 
 //region Container
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct BrainRegionContainer<HierarchyContext: BrainRegionHierarchyContext> {
     pub(crate) ancestor_id: BrainRegionAncestryID,
     pub(crate) metadata: GenomeObjectMetadata,

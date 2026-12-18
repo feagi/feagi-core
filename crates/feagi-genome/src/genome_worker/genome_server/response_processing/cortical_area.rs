@@ -62,7 +62,7 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
 
                     let mut cortical_area_name_list: Vec<String> = Vec::with_capacity(graph.cortical_areas.len());
                     for area in graph.cortical_areas.values() {
-                        cortical_area_name_list.push(area.base_data.metadata.name.clone());
+                        cortical_area_name_list.push(area.0.metadata.name.clone());
                     }
                     CorticalAreaResponses::ReadCorticalAreaNameList(Ok(ReadCorticalAreaNameListFeagiRequestMessageResponse {
                         cortical_area_name_list,
@@ -72,7 +72,7 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
 
                     let mut mapping: HashMap<CorticalIdentifierBase64, String> = HashMap::new();
                     for (cortical_id, area) in &graph.cortical_areas {
-                        mapping.insert(cortical_id.to_base_64(), area.base_data.metadata.name.clone());
+                        mapping.insert(cortical_id.to_base_64(), area.0.metadata.name.clone());
                     }
 
                     CorticalAreaResponses::ReadCorticalIdNameMapping(Ok(ReadCorticalIdNameMappingFeagiRequestMessageResponse {
@@ -107,7 +107,7 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
 
                     let mut locations: HashMap<CorticalIdentifierBase64, (i32, i32)> = HashMap::new();
                     for (id, area) in &graph.cortical_areas {
-                        locations.insert(id.to_base_64(), from_coord_2d_to_bv_coord(&area.base_data.positioning.position_2d));
+                        locations.insert(id.to_base_64(), from_coord_2d_to_bv_coord(&area.0.positioning.position_2d));
                     };
 
                     CorticalAreaResponses::ReadCorticalLocations2d(Ok(ReadCorticalLocations2dFeagiRequestMessageResponse {
@@ -121,7 +121,7 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     for (id, area) in &graph.cortical_areas {
 
 
-                        let (dimensions, density) = match area.base_data.neurogenesis.get_layout_cortical_context() {
+                        let (dimensions, density) = match area.0.neurogenesis.get_layout_cortical_context() {
                             CorticalLayoutContextEnum::Linear(_) => {
                                 (CorticalXyzU32::new(1,1,1), 1)
                             }
@@ -133,8 +133,8 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
 
 
 
-                        let (x, y, z) = from_coord_3d_to_bv_coord(&area.base_data.positioning.position_3d);
-                        let (x_2d, y_2d) = from_coord_2d_to_bv_coord(&area.base_data.positioning.position_2d);
+                        let (x, y, z) = from_coord_3d_to_bv_coord(&area.0.positioning.position_3d);
+                        let (x_2d, y_2d) = from_coord_2d_to_bv_coord(&area.0.positioning.position_2d);
                         let (cortical_group, cortical_type) = cortical_group_and_type(id);
 
                         let geometry = CorticalAreaGeometry {
@@ -144,7 +144,7 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                             temporal_depth: None,
                             visualization_voxel_granularity: [1, 1, 1],
                             cortical_id: id.to_base_64(),
-                            cortical_name: area.base_data.metadata.name.clone(),
+                            cortical_name: area.0.metadata.name.clone(),
                             cortical_group: cortical_group.to_string(),
                             cortical_type: cortical_type.to_string(),
                             cortical_sub_group: String::new(),
@@ -164,7 +164,7 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                             leak_coefficient: 0.0,
                             refractory_period: 0,
                             snooze_period: 0,
-                            parent_region_id: area.base_data.parent_region.to_uuid_string(),
+                            parent_region_id: area.0.parent_region.to_uuid_string(),
                         };
                         areas.insert(id.to_base_64(), geometry);
                     }
@@ -198,8 +198,8 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     // message has no error to report, an unknown name just gets no locations
                     let mut locations: HashMap<CorticalIdentifierBase64, (i32, i32)> = HashMap::new();
                     for (id, area) in &graph.cortical_areas {
-                        if area.base_data.metadata.name == m.cortical_name {
-                            locations.insert(id.to_base_64(), from_coord_2d_to_bv_coord(&area.base_data.positioning.position_2d));
+                        if area.0.metadata.name == m.cortical_name {
+                            locations.insert(id.to_base_64(), from_coord_2d_to_bv_coord(&area.0.positioning.position_2d));
                         }
                     }
 

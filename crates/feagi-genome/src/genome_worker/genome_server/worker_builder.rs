@@ -9,7 +9,8 @@ use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_imp
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::data::containers::GenomeObjectMetadata;
-use crate::data::genomes::storage::{GenomeStorage, GenomeStorageLite, GenomeStorageLiteOrFull};
+use crate::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
+use crate::data::genomes::storage::GenomeStorageLiteOrFull;
 
 /// How many commands can be in queue on this worker at one time
 const COMMAND_QUEUE_LENGTH: usize = 2;
@@ -47,13 +48,14 @@ impl<FIQ: FeagiIndexQuantization> Default for GenomeManagerWorkerBuilder<FIQ> {
         GenomeManagerWorkerBuilder {
             queue_lengths: Default::default(),
             initial_genome: GenomeStorageLiteOrFull::Lite(
-                GenomeStorageLite::new_void_genome_now(
+                GenomeBuilder::init_void(
                     GenomeObjectMetadata {
                         name: "Root Region".to_string(),
                         description: "This is a generated Root Region".to_string(),
                     },
-                    TargetFrequency::new_from_frequency(30.0).unwrap()
-                )
+                    TargetFrequency::new_from_frequency(30.0).unwrap(),
+                    BrainRegionIDBuilder::default()
+                ).export_as_storage_genome_lite()
             )
         }
     }

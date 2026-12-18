@@ -39,6 +39,13 @@ pub enum CorticalIdentifier {
 
 impl CorticalIDType for CorticalIdentifier {}
 
+/// Writes the base64 text
+impl core::fmt::Display for CorticalIdentifier {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::Display::fmt(&self.to_base_64(), f)
+    }
+}
+
 impl CorticalIdentifier {
     
     /// Tries to create the Cortical Identifier given the Cortical Type and the internal data

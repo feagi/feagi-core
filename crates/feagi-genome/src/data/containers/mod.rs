@@ -63,19 +63,3 @@ impl GenomeObjectMetadata {
 
 
 //endregion
-
-//region Containers
-
-// TODO ditch this
-
-/// Pairs a container of base universal data with context (additional specific data) for a specific use
-pub struct ContainerWithContext<BaseData, ContextData> {
-    pub base_data: BaseData,
-    pub context_data: ContextData
-}
-
-impl<BaseData, ContextData> ContainerWithContext<BaseData, ContextData> {
-    pub fn new(base_data: BaseData, context_data: ContextData) -> Self { Self{base_data, context_data} }
-}
-
-//endregion

@@ -205,6 +205,8 @@ impl FeagiIDSpec {
             quote!()
         };
 
+        let display = expand_display(&name, uuid.is_some(), base64.as_ref());
+
         let uuid_items = uuid.map(|version| expand_uuid(&name, &byte_count, version));
 
         let base64_items = base64.map(|base64_name| expand_base64(&vis, &name, &byte_count, &base64_name));
@@ -246,10 +248,37 @@ impl FeagiIDSpec {
                 }
             }
 
+            #display
             #const_constructor
             #random_constructor
             #uuid_items
             #base64_items
+        }
+    }
+}
+
+/// The text of an ID is its UUID if it holds one, else its base64 if it has one, else lowercase hex
+fn expand_display(name: &Ident, is_uuid: bool, base64_name: Option<&Ident>) -> proc_macro2::TokenStream {
+    let body = match (is_uuid, base64_name) {
+        (true, _) => quote! {
+            ::core::fmt::Display::fmt(&::feagi_basis::__private::uuid::Uuid::from_bytes(self.0).hyphenated(), f)
+        },
+        (false, Some(base64_name)) => quote! {
+            ::core::fmt::Display::fmt(&<#base64_name as ::core::convert::From<&#name>>::from(self), f)
+        },
+        (false, None) => quote! {
+            for byte in self.0.iter() {
+                ::core::write!(f, "{:02x}", byte)?;
+            }
+            ::core::result::Result::Ok(())
+        },
+    };
+
+    quote! {
+        impl ::core::fmt::Display for #name {
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                #body
+            }
         }
     }
 }

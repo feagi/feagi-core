@@ -11,7 +11,7 @@ use crate::data::genomes::storage::GenomeStorage;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::HashMap;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag};
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMNeurogenesisTagType;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleMappingContainerEnum, ConnectivityRuleMapperUserDefined};
@@ -23,7 +23,7 @@ use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{Connecti
 
 /// This struct builds genomes. Useful for defining standard launch genomes in code
 /// or as an endpoint for a genome migration tool. Start here
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct GenomeBuilder<FIQ: FeagiIndexQuantization> {
     initial_burst_frequency: TargetFrequency,
     root_region: BrainRegionContainer<BrainRegionHierarchyContextRoot>,
@@ -48,12 +48,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
             root_region,
             inner_regions: HashMap::new(),
             cortical_areas: HashMap::new(),
+            connectivity_rules: HashMap::new(),
         }
     }
 
     // TODO inits with other starting points (essential genome)
-    
-    
+
+
     pub fn get_root_region_id(&self) -> &BrainRegionID {
         self.root_region.get_root_id()
     }
@@ -124,7 +125,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
                 return Err(GenomeBuilderError::CollidingConnectivityRuleName(metadata.name))
             }
         }
-        
+
         let id = match specific_id {
             None => {
                 CRM::custom_id_to_enum(UserDefinedConnectivityRuleID::new_random())
@@ -133,18 +134,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
                 CRM::custom_id_to_enum(id)
             }
         };
-        
+        self.verify_connectivity_id_not_already_used(&id)?;
+
         let container = CRM::parameters_into_container_enum(metadata, parameters);
-        
+
         self.connectivity_rules.insert(id.clone(), container);
         Ok(id)
     }
     
     // TODO maybe allow a non typed version by taking a container directly? We would need to validate its not built-in and that the types match
-    
+
     pub fn export_as_storage_genome_lite(self) -> GenomeStorage<FIQ, GenesisDensityGeneratorOnly> {
-        
-        let mut cortical_areas: HashMap<CorticalIdentifier, CorticalAreaContainer<FIQ, GenesisDensityGeneratorOnly>> = HashMap::new();
+
+        let mut cortical_areas: HashMap<CorticalIdentifier, CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>> = HashMap::new();
         for (cortical_id, area) in self.cortical_areas {
             let container = CorticalAreaContainer::new(
                 area.metadata,
@@ -152,10 +154,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
                 area.parent_region,
                 area.neurogenesis.copy_neurogenesis_as_generator() // enforce converting the neurogenesis into a lite type
             );
-            
+
             cortical_areas.insert(cortical_id, container);
         }
-        
+
         GenomeStorage {
             target_frequency: self.initial_burst_frequency,
             root_brain_region: self.root_region,
@@ -209,8 +211,8 @@ pub enum GenomeBuilderError {
     NonexistentParentBrainRegionID(BrainRegionID),
     #[error("Cannot add brain region with ID {0} as a region with this ID already exists!")]
     CollidingBrainRegionID(BrainRegionID),
-    #[error(from)]
-    FailedToParseCorticalIDArguments(CorticalIdentifierParseError),
+    #[error("Failed to create a cortical ID from the given arguments! {0}")]
+    FailedToParseCorticalIDArguments(#[from] CorticalIdentifierParseError),
     #[error("Cortical area of ID {0} already exists and cannot be added again!")]
     CollidingCorticalID(CorticalIdentifier),
     #[error("Connectivity Rule ID {0} already exists and cannot be added again!")]

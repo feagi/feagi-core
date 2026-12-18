@@ -233,3 +233,27 @@ fn uuid_string_roundtrip() {
 }
 
 //endregion
+
+//region Display
+
+#[test]
+fn display_is_hex_without_uuid_or_base64() {
+    assert_eq!(PlainId::from_id_bytes([0x0A, 0xFF]).to_string(), "0aff");
+}
+
+#[test]
+fn display_is_base64_without_uuid() {
+    let id = RenamedId::from_id_bytes([1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(id.to_string(), "AQIDBAUGBwg=");
+    assert_eq!(id.to_string(), RenamedIdText::from(id).to_string());
+}
+
+#[test]
+fn display_is_the_uuid_even_with_base64() {
+    let with_base64 = RandomUuidId::new_from_random_bytes([0; 16]);
+    assert_eq!(with_base64.to_string(), "00000000-0000-4000-8000-000000000000");
+    let without_base64 = SortedUuidId::new_now();
+    assert_eq!(without_base64.to_string(), without_base64.to_uuid_string());
+}
+
+//endregion

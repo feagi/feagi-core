@@ -36,7 +36,8 @@ pub fn bit_struct_builder(input: proc_macro::TokenStream) -> proc_macro::TokenSt
 }
 
 /// Defines a fixed-byte FeagiID tuple struct `Name([u8; N])`, implementing `FeagiID` and serde
-/// (as the byte array, checked on deserialize). Options, in any order:
+/// (as the byte array, checked on deserialize). `Display` writes the hyphenated UUID if the ID
+/// holds one, else its base64 if it has one, else lowercase hex. Options, in any order:
 ///
 /// - `try_from = (ErrorType, check_fn)`: `check_fn: fn([u8; N]) -> Result<Name, ErrorType>`
 ///   becomes `try_from_id_bytes`. Without it every byte array is valid, the error is

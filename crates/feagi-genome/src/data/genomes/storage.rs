@@ -1,20 +1,13 @@
-use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
+use crate::basis::brain_region::{BrainRegionID};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
 use crate::data::containers::cortical_area::CorticalAreaContainer;
-use crate::data::containers::{ContainerWithContext, GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use sealed::{GenesisDensityGeneratorOnly, GenesisDensityStorageOrGenerator};
 use std::collections::HashMap;
-use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
-use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
-use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM, CorticalTypedSpawningRequest};
+use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
-use crate::basis::cortical_area::foundation::power::CSTFoundationPower;
-use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleMappingContainerEnum, ConnectivityRuleIdentifier};
 // TODO naming disagreements with team, settle this asap!
 
@@ -63,17 +56,16 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
             positioning,
             parent_region
         );
-        let container_with_context = ContainerWithContext::new(container, ());
 
-        self.inner_brain_regions.insert(id.clone(), container_with_context);
+        self.inner_brain_regions.insert(id.clone(), container);
         id
     }
 
-    fn init_and_enforce_connectivity_rules(rules: &mut HashMap<ConnectivityRuleIdentifier, (ConnectivityRuleMappingContainerEnum<FIQ>, ())>) {
+    fn init_and_enforce_connectivity_rules(rules: &mut HashMap<ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<FIQ>>) {
         crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::add_innate_connectivity_rules(
             |(rule, container)| {
                 if !rules.contains_key(&rule) {
-                    rules.insert(rule, (container, ()));
+                    rules.insert(rule, container);
                 } // Right now the only other field are flags TODO we may want to enforce certain flags
             }
         )
@@ -112,14 +104,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorage<FIQ, GenesisDensityGeneratorOnly
         let cortical_id = request.roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD).unwrap();
         let neurogenesis = request.copy_neurogenesis_as_generator();
 
-        let container = ContainerWithContext::new(
-            CorticalAreaContainer::new(
-                metadata,
-                pos,
-                parent_region,
-                neurogenesis
-            ),
-            ()
+        let container = CorticalAreaContainer::new(
+            metadata,
+            pos,
+            parent_region,
+            neurogenesis
         );
         self.cortical_areas.insert(
             cortical_id.clone(), container
@@ -193,19 +182,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorage<FIQ, GenesisDensityGeneratorOnly
 }
 
 impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage<FIQ, Density> {
-    pub fn get_root_brain_region(&self) -> &ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextRoot>, ()> {
+    pub fn get_root_brain_region(&self) -> &BrainRegionContainer<BrainRegionHierarchyContextRoot> {
         &self.root_brain_region
     }
 
-    pub fn get_inner_brain_regions(&self) -> &HashMap<BrainRegionID, ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextInner>, ()>> {
+    pub fn get_inner_brain_regions(&self) -> &HashMap<BrainRegionID, BrainRegionContainer<BrainRegionHierarchyContextInner>> {
         &self.inner_brain_regions
     }
 
-    pub fn get_cortical_areas(&self) -> &HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, Density::NeurogenesisTag<FIQ>>, ()>> {
+    pub fn get_cortical_areas(&self) -> &HashMap<CorticalIdentifier, CorticalAreaContainer<FIQ, Density::NeurogenesisTag<FIQ>>> {
         &self.cortical_areas
     }
 
-    pub fn get_connectivity_rules(&self) -> &HashMap<ConnectivityRuleIdentifier, (ConnectivityRuleMappingContainerEnum<FIQ>, ())> {
+    pub fn get_connectivity_rules(&self) -> &HashMap<ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<FIQ>> {
         &self.connectivity_rules
     }
 
@@ -213,13 +202,13 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
 
     /// Returns the ID of the root brain region
     pub fn get_root_brain_region_id(&self) -> &BrainRegionID {
-        &self.root_brain_region.base_data.hierarchy.root_id
+        &self.root_brain_region.hierarchy.root_id
     }
 
     /// Returns None if the brain region is not found at all. Returns true if the id is of the
     /// root, otherwise returns false
     pub fn is_root_region_id(&self, region_id: &BrainRegionID) -> Option<bool> {
-        if self.root_brain_region.base_data.get_root_id() == region_id {
+        if self.root_brain_region.get_root_id() == region_id {
             Some(true)
         } else if self.inner_brain_regions.contains_key(region_id) {
             Some(false)
@@ -232,14 +221,14 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
     pub fn get_inner_brain_region(
         &self,
         region_id: &BrainRegionID,
-    ) -> Option<&ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextInner>, ()>> {
+    ) -> Option<&BrainRegionContainer<BrainRegionHierarchyContextInner>> {
         self.inner_brain_regions.get(region_id)
     }
 
     // TODO redudant by is_root_region_id
     /// Returns true if the given brain region ID is contained by the genome (root or inner)
     pub fn contains_brain_region_id(&self, region_id: &BrainRegionID) -> bool {
-        if self.root_brain_region.base_data.get_root_id() == region_id {
+        if self.root_brain_region.get_root_id() == region_id {
             true
         } else {
             self.inner_brain_regions.contains_key(region_id)
@@ -255,7 +244,7 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
     pub fn get_cortical_area(
         &self,
         cortical_identifier: &CorticalIdentifier,
-    ) -> Option<&ContainerWithContext<CorticalAreaContainer<FIQ, Density::NeurogenesisTag<FIQ>>, ()>> {
+    ) -> Option<&CorticalAreaContainer<FIQ, Density::NeurogenesisTag<FIQ>>> {
         self.cortical_areas.get(cortical_identifier)
     }
 

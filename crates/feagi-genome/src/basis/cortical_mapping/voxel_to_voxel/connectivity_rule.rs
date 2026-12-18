@@ -40,6 +40,21 @@ feagi_id! {
     base64 = Base64UserDefinedConnectivityRuleID,
 }
 
+/// Writes the kind of rule, followed by the ID if it is user defined
+impl std::fmt::Display for ConnectivityRuleIdentifier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ConnectivityRuleIdentifier::AllToAll => f.write_str("AllToAll"),
+            ConnectivityRuleIdentifier::AllToVoxel(id) => write!(f, "AllToVoxel({id})"),
+            ConnectivityRuleIdentifier::SingleVoxel(id) => write!(f, "SingleVoxel({id})"),
+            ConnectivityRuleIdentifier::VoxelToAll(id) => write!(f, "VoxelToAll({id})"),
+            ConnectivityRuleIdentifier::Vector(id) => write!(f, "Vector({id})"),
+            ConnectivityRuleIdentifier::Pattern(id) => write!(f, "Pattern({id})"),
+            ConnectivityRuleIdentifier::KnownList(id) => write!(f, "KnownList({id})"),
+        }
+    }
+}
+
 impl ConnectivityRuleIdentifier {
     /// If true, the connectivity rule is built in
     pub fn is_built_in_connectivity_rule(&self) -> bool {
@@ -238,30 +253,54 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined<FIQ> for Con
     fn custom_id_to_enum(id: UserDefinedConnectivityRuleID) -> ConnectivityRuleIdentifier {
         ConnectivityRuleIdentifier::AllToVoxel(id)
     }
+
+    fn parameters_into_container_enum(metadata: GenomeObjectMetadata, parameters: Self::InitParameters) -> ConnectivityRuleMappingContainerEnum<FIQ> {
+        ConnectivityRuleMappingContainerEnum::AllToVoxel(Self::parameters_into_container(metadata, parameters))
+    }
 }
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined<FIQ> for ConnectivityRuleMapperPattern<FIQ> {
     fn custom_id_to_enum(id: UserDefinedConnectivityRuleID) -> ConnectivityRuleIdentifier {
         ConnectivityRuleIdentifier::Pattern(id)
+    }
+
+    fn parameters_into_container_enum(metadata: GenomeObjectMetadata, parameters: Self::InitParameters) -> ConnectivityRuleMappingContainerEnum<FIQ> {
+        ConnectivityRuleMappingContainerEnum::Pattern(Self::parameters_into_container(metadata, parameters))
     }
 }
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined<FIQ> for ConnectivityRuleMapperKnownList<FIQ> {
     fn custom_id_to_enum(id: UserDefinedConnectivityRuleID) -> ConnectivityRuleIdentifier {
         ConnectivityRuleIdentifier::KnownList(id)
     }
+
+    fn parameters_into_container_enum(metadata: GenomeObjectMetadata, parameters: Self::InitParameters) -> ConnectivityRuleMappingContainerEnum<FIQ> {
+        ConnectivityRuleMappingContainerEnum::KnownList(Self::parameters_into_container(metadata, parameters))
+    }
 }
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined<FIQ> for ConnectivityRuleMapperSingleVoxelMap<FIQ> {
     fn custom_id_to_enum(id: UserDefinedConnectivityRuleID) -> ConnectivityRuleIdentifier {
         ConnectivityRuleIdentifier::SingleVoxel(id)
+    }
+
+    fn parameters_into_container_enum(metadata: GenomeObjectMetadata, parameters: Self::InitParameters) -> ConnectivityRuleMappingContainerEnum<FIQ> {
+        ConnectivityRuleMappingContainerEnum::SingleVoxelMap(Self::parameters_into_container(metadata, parameters))
     }
 }
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined<FIQ> for ConnectivityRuleMapperVoxelToAll<FIQ> {
     fn custom_id_to_enum(id: UserDefinedConnectivityRuleID) -> ConnectivityRuleIdentifier {
         ConnectivityRuleIdentifier::VoxelToAll(id)
     }
+
+    fn parameters_into_container_enum(metadata: GenomeObjectMetadata, parameters: Self::InitParameters) -> ConnectivityRuleMappingContainerEnum<FIQ> {
+        ConnectivityRuleMappingContainerEnum::VoxelToAll(Self::parameters_into_container(metadata, parameters))
+    }
 }
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined<FIQ> for ConnectivityRuleMapperVector<FIQ> {
     fn custom_id_to_enum(id: UserDefinedConnectivityRuleID) -> ConnectivityRuleIdentifier {
         ConnectivityRuleIdentifier::Vector(id)
+    }
+
+    fn parameters_into_container_enum(metadata: GenomeObjectMetadata, parameters: Self::InitParameters) -> ConnectivityRuleMappingContainerEnum<FIQ> {
+        ConnectivityRuleMappingContainerEnum::Vector(Self::parameters_into_container(metadata, parameters))
     }
 }
 
@@ -270,7 +309,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined<FIQ> for Con
 pub struct ConnectivityRuleMappingUserContainer<FIQ, CRM>
 where
     FIQ: FeagiIndexQuantization,
-    CRM: ConnectivityRuleMapper<FIQ> + ConnectivityRuleMapperUserDefined,
+    CRM: ConnectivityRuleMapper<FIQ> + ConnectivityRuleMapperUserDefined<FIQ>,
 {
     metadata: GenomeObjectMetadata,
     parameters: CRM::InitParameters,
@@ -281,7 +320,7 @@ where
 impl<FIQ, CRM> ConnectivityRuleMappingUserContainer<FIQ, CRM>
 where
     FIQ: FeagiIndexQuantization,
-    CRM: ConnectivityRuleMapper<FIQ> + ConnectivityRuleMapperUserDefined,
+    CRM: ConnectivityRuleMapper<FIQ> + ConnectivityRuleMapperUserDefined<FIQ>,
 {
     pub fn new(parameters: CRM::InitParameters, metadata: GenomeObjectMetadata) -> Self {
         Self {
@@ -316,7 +355,7 @@ where
 impl<FIQ, CRM> ConnectivityRuleContainer<FIQ> for ConnectivityRuleMappingUserContainer<FIQ, CRM>
 where
     FIQ: FeagiIndexQuantization,
-    CRM: ConnectivityRuleMapper<FIQ> + ConnectivityRuleMapperUserDefined,
+    CRM: ConnectivityRuleMapper<FIQ> + ConnectivityRuleMapperUserDefined<FIQ>,
 {
     type Mapper = CRM;
 
