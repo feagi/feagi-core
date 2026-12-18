@@ -3,6 +3,7 @@ use core::marker::PhantomData;
 use crate::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
 #[cfg(feature = "alloc")]
 use crate::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
+use crate::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
 #[cfg(feature = "alloc")]
 use crate::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
@@ -123,11 +124,11 @@ impl<FIQ: FeagiIndexQuantization> NMNeurogenesisTagType<FIQ> for NMNeurogenesisS
     }
 }
 
-/// Tag for selecting cortical level properties of a cortical area of a neuron model
+/// Tag for selecting the cortical level properties of a cortical area that can be edited in place
 pub struct NMCorticalPropertiesTag;
 
 impl NMPayloadTag for NMCorticalPropertiesTag {
-    type Of<NM: NeuronModel> = NM::CorticalDataProperties;
+    type Of<NM: NeuronModel> = NeuronModelEditableCorticalProperties<NM>;
 }
 
 /// The cortical level context of the layout of any neurogenesis method, as an enum

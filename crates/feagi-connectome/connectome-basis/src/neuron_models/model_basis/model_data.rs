@@ -21,6 +21,14 @@ where
     pub is_psp_using_neuron_potential: bool
 }
 
+/// All the cortical level data of a cortical area that genome developers can edit while it exists,
+/// without changing its neuron layout
+#[derive(Debug, Clone, PartialEq)]
+pub struct NeuronModelEditableCorticalProperties<NM: NeuronModel> {
+    pub universal_properties: NeuronModelUniversalCorticalProperties<NM>,
+    pub cortical_properties: NM::CorticalDataProperties,
+    pub cortical_variance: NM::CorticalDataVariance,
+}
 
 /// The cortical level data that should be exposed to genome developers. Not mutable during
 /// cortical processing

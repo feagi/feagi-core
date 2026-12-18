@@ -1,5 +1,6 @@
 #[cfg(feature = "alloc")]
 use crate::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
+use crate::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
 use crate::neuron_models::model_basis::NeuronModel;
 use crate::quantization_levels::FeagiIndexQuantization;
@@ -13,6 +14,9 @@ where
     NM: NeuronModel
 {
     // new() gets defined by the impl itself
+
+    /// Replaces everything that can be edited at the cortical level
+    fn set_editable_cortical_properties(&mut self, properties: NeuronModelEditableCorticalProperties<NM>);
 
     /// Any other fields needed to create this from a storage generator
     #[cfg(feature = "alloc")]

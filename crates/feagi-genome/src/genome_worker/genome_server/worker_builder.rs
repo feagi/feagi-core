@@ -8,6 +8,8 @@ use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBu
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
+use feagi_connectome::connectome_burst::worker_commands::ConnectomeRequester;
 use crate::data::genomes::genome_builder::GenomeBuilder;
 use crate::data::genomes::storage::GenomeStorageLiteOrFull;
 
@@ -54,7 +56,9 @@ impl<FIQ: FeagiIndexQuantization> Default for GenomeManagerWorkerBuilder<FIQ> {
 // This is STD thread only for the time being
 impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for GenomeManagerWorkerBuilder<FIQ> {
     type ChannelBackend = FeagiRequestResponseChannelsAllocBackend;
-    type BuildInputs = GenomeManagerResponders<FeagiRequestResponseChannelsAllocBackend>;
+    /// The responders from `spawn_related_channel_pairs`, and the requester of the connectome
+    /// channel, which the NPU worker's builder spawns
+    type BuildInputs = (GenomeManagerResponders<FeagiRequestResponseChannelsAllocBackend>, ConnectomeRequester<FIQ, SingleEngineIndexing>);
     type BuildOutputs = ();
     /// This defines the channels of the various categories of request this worker goes through
     type RequiredChannelPairs = (
@@ -66,10 +70,10 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
 
     fn build_worker(self, spawner: &FeagiStdThreadSpawner, inputs: Self::BuildInputs) -> Result<(FeagiWorker<FeagiStdThreadSpawner, Self::ChannelBackend, (), ()>, Self::BuildOutputs), WorkerStartError<Self::WorkerStartError>> {
         
-        let responders = inputs;
+        let (responders, connectome) = inputs;
         let initial_genome = self.initial_genome;
         let (cmd_requester, cmd_responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(COMMAND_QUEUE_LENGTH);
-        let handle = spawner.spawn_worker(move || run_genome_manager::<FIQ>(cmd_responder, responders, initial_genome)).unwrap(); // TODO actual error handling
+        let handle = spawner.spawn_worker(move || run_genome_manager::<FIQ>(cmd_responder, responders, initial_genome, connectome)).unwrap(); // TODO actual error handling
         Ok((FeagiWorker::new(cmd_requester, handle), ()))
     }
 

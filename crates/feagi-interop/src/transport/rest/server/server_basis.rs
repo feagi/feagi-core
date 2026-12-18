@@ -111,7 +111,8 @@ pub mod routing {
     pub const MAX_PATH_SEGMENTS: usize = 16;
     /// Longest a decoded path segment may be. Paths with longer segments are answered with 404
     pub const MAX_PATH_SEGMENT_LEN: usize = 128;
-    /// Space for unescaping strings while parsing a json body
+    /// Space for unescaping strings while parsing a json body without an allocator
+    #[cfg(not(feature = "alloc"))]
     const JSON_UNESCAPE_BUFFER_LEN: usize = 256;
 
     /// The REST method of a message
@@ -329,6 +330,10 @@ pub mod routing {
         fn decode_payload<Payload: serde::de::DeserializeOwned>(self) -> Option<Payload> {
             match self {
                 RestPayload::Query(query) => picoserve::url_encoded::deserialize_form(query).ok().or_else(deserialize_nothing),
+                #[cfg(feature = "alloc")]
+                RestPayload::Json(body) => serde_json::from_slice(body).ok(),
+                // Can't parse flattened payloads, or any other whose fields aren't known ahead
+                #[cfg(not(feature = "alloc"))]
                 RestPayload::Json(body) => serde_json_core::from_slice_escaped(body, &mut [0; JSON_UNESCAPE_BUFFER_LEN]).ok().map(|(payload, _)| payload),
                 RestPayload::Empty => deserialize_nothing(),
             }

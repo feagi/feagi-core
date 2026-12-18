@@ -146,8 +146,8 @@ pub struct ConnectomeEditResultantNothing;
 
 //region Edit Area properties In Place
 
-/// Edits the cortical level neuron properties of a cortical area. The Neuron Model type / quant
-/// must NOT change, or it may result in an error if checked or corruption if not
+/// Edits the cortical level neuron properties of a cortical area, replacing all of them. The Neuron
+/// Model type / quant must NOT change, or it may result in an error if checked or corruption if not
 pub struct ConnectomeEditCorticalAreaProperties<FIQ: FeagiIndexQuantization> {
     pub engine_cortical_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub new_properties: NMEnum<NMCorticalPropertiesTag> // NOTE: Despite this being an enum, ensure the type remains the same!
@@ -200,6 +200,8 @@ pub enum ConnectomeEditError<FIQ: FeagiIndexQuantization> {
     GeneralEngineFailure(&'static str, bool), // second bool indicates if corrupt
     #[error("Cortical area index {0} is invalid and cannot be read for this operation")]
     InvalidCorticalAreaIndex(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Cortical area index {0} is not of the neuron model / quantization of the edit")]
+    MismatchedNeuronModel(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
 
     #[cfg(feature = "allow-reshape-edits")]
     #[error("Error Reshaping")]
@@ -217,6 +219,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditError<FIQ> {
         match &self {
             ConnectomeEditError::GeneralEngineFailure(_, c) => *c,
             ConnectomeEditError::InvalidCorticalAreaIndex(_) => false,
+            ConnectomeEditError::MismatchedNeuronModel(_) => false,
 
             #[cfg(feature = "allow-reshape-edits")]
             ConnectomeEditError::ConnectomeReshapingError(error) => error.is_corrupted(),

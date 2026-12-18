@@ -14,6 +14,8 @@ use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest
 use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
 use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
+use feagi_connectome::connectome_burst::worker_commands::ConnectomeRequester;
 
 /// How long the genome manager sleeps when no command or request is waiting. Bounds how late a
 /// request is answered while idle
@@ -31,14 +33,16 @@ impl FeagiWorkerCommandProcessor for GenomeManagerCommandHandler {
 }
 
 /// The actual genome manager loop. Listens for various requests on the state of the genome, or
-/// for edits, and then acts upon them. Starts from `initial_genome`
+/// for edits, and then acts upon them. Starts from `initial_genome`, and
+/// gives it `connectome` to make requests of the connectome with
 pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
     responder: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
     genome_request_responders: GenomeManagerResponders<FeagiRequestResponseChannelsAllocBackend>,
     initial_genome: GenomeStorageLiteOrFull<FIQ>,
+    connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
 )
 {
-    let mut designer_genome = GenomeDesigner::new_from_lite_or_full(initial_genome).await;
+    let mut designer_genome = GenomeDesigner::new_from_lite_or_full(initial_genome, connectome).await;
 
     let mut commands = FeagiWorkerCommandRouter::new(GenomeManagerCommandHandler, responder);
     let GenomeManagerResponders { burst_engine, connectome, cortical_area, cortical_mapping, genome, morphology, region } = genome_request_responders;

@@ -1,13 +1,21 @@
-use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
+use crate::parallel_burst_engines::rayon_engine::connectome::{RayonConnectome, RayonNeuronModel};
 use burst_basis::connectome_editing::{
     ConnectomeAllocator, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing,
-    ConnectomeEditResultantNothing, ConnectomeEditStep,
+    ConnectomeEditResultantCorticalAreaProperties, ConnectomeEditResultantNothing, ConnectomeEditStep,
 };
+use connectome_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutParameters};
+use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{
     EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex,
 };
-use connectome_basis::neuron_models::neuron_models::NMKind;
+use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum;
+use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
+use connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::NMFeagiAdvancedQuantEnum;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum;
+use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
 pub struct RayonConnectomeAllocator<FIQ: FeagiIndexQuantization> {
@@ -115,11 +123,85 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCorti
         edit: ConnectomeEditCorticalAreaProperties<FIQ>,
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<<ConnectomeEditCorticalAreaProperties<FIQ> as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
-        if let Some(cortical_areas) = self.get_cortical_details_mut(&edit.engine_cortical_index) {
-            todo!()
-        } else {
-            Err(ConnectomeEditError::InvalidCorticalAreaIndex(edit.engine_cortical_index))
+        let Some(details) = self.get_cortical_details_mut(&edit.engine_cortical_index) else {
+            return Err(ConnectomeEditError::InvalidCorticalAreaIndex(edit.engine_cortical_index));
+        };
+        if details.neuron_model != edit.new_properties.kind() {
+            return Err(ConnectomeEditError::MismatchedNeuronModel(edit.engine_cortical_index));
         }
+
+        match edit.new_properties {
+            NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::BFloat16(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
+            NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float16(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
+            NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float32(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
+            NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float64(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
+            NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::BFloat16(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
+            NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float16(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
+            NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
+            NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float64(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
+            NMEnum::FeagiAdvanced(NMFeagiAdvancedQuantEnum::Standard32Bit(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
+            NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
+            NMEnum::FeagiSimple(NMFeagiSimpleQuantEnum::Standard32Bit(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
+            // This model can't be added, so no area can be of it
+            NMEnum::MemoryFireHashing(_) => return Err(ConnectomeEditError::MismatchedNeuronModel(edit.engine_cortical_index)),
+        }?;
+        Ok(ConnectomeEditResultantCorticalAreaProperties {
+            engine_cortical_index: edit.engine_cortical_index,
+        })
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
+    /// Overwrites the cortical level properties of an area, along with everything derived from them.
+    /// The area must be of neuron model `NM`
+    fn set_cortical_properties<NM: RayonNeuronModel>(
+        &mut self,
+        index: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        new: NeuronModelEditableCorticalProperties<NM>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<(), ConnectomeEditError<FIQ>> {
+        let missing = || ConnectomeEditError::GeneralEngineFailure("Data of an existing cortical area is missing!", true);
+        let details = self.get_cortical_details_mut(index).ok_or_else(missing)?;
+        let cortical_data_index = details.neuron_model_cortical_level_data_index.ok_or_else(missing)?;
+        let (engine_start, engine_end) = details.occupied_phase_2_engine_neuron_slots;
+        let (model_start, model_end) = details.occupied_model_neuron_slots;
+
+        let table = data.table_cortical.cortical_lookups.get_mut(*index).ok_or_else(missing)?;
+        let layout = <NeuronLayoutOf<FIQ, NM> as NeuronLayoutParameters<FIQ>>::ref_from_enum(&table.neuron_layout_enum)
+            .ok_or_else(missing)?
+            .clone();
+
+        // The psp flags are mirrored per neuron. The other flags are left as they were
+        let universal = &new.universal_properties;
+        table.cortical_flags.set_property_is_psp_uniform(universal.is_psp_uniform);
+        table.cortical_flags.set_property_is_psp_using_neuron_potential(universal.is_psp_using_neuron_potential);
+        let mut neuron_flags = data
+            .phase_2_neuron_dynamics
+            .neuron_flags
+            .subslice_mut(engine_start..engine_end)
+            .map_err(|_| missing())?;
+        for flags in neuron_flags.iter_mut() {
+            flags.set_property_is_psp_uniform(universal.is_psp_uniform);
+            flags.set_property_is_psp_using_neuron_potential(universal.is_psp_using_neuron_potential);
+        }
+
+        let collections = NM::collections_mut(data);
+        let element = collections.cortical.get_mut(cortical_data_index).ok_or_else(missing)?;
+
+        // Touches every neuron, so only done if needed
+        if element.variance != new.cortical_variance {
+            let mut neurons = collections.neurons.subslice_mut(model_start..model_end).map_err(|_| missing())?;
+            for (neuron, neuron_data) in neurons.iter_mut().enumerate() {
+                let local_index = CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron);
+                neuron_data.variance = NM::generate_neuron_variance::<FIQ>(&local_index, &layout, &new.cortical_variance);
+            }
+        }
+
+        element.scratch = NM::generate_cortical_scratch::<FIQ>(&layout, &new.cortical_properties, &element.internal);
+        element.cortical_level_psp = new.universal_properties.cortical_level_psp;
+        element.properties = new.cortical_properties;
+        element.variance = new.cortical_variance;
+        Ok(())
     }
 }
 

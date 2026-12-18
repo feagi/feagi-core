@@ -14,11 +14,9 @@ use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_imp
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::FeagiWorkerSpawnError;
 use feagi_basis::target_frequency::{TargetFrequency, TargetFrequencyError};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
-use feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
 use feagi_connectome::connectome_burst::burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
 use feagi_connectome::connectome_burst::npu_workers::std_single_engine::{NeuronProcessorSingleEngineWorkerBuilder, NeuronProcessorSingleEngineWorkerBuilderError};
-use feagi_connectome::connectome_burst::worker_commands::{NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_genome::genome_worker::genome_server::requests::category_structs::{GenomeManagerConfigurables, GenomeManagerRequesters};
 use feagi_genome::genome_worker::genome_server::worker_builder::{GenomeManagerWorkerBuilder, GenomeManagerWorkerBuilderError};
@@ -42,7 +40,7 @@ type Visualization = BurstEngineVisualizationFull<FIQ, AllocVisualizationTransmi
 type BurstEngine = CPURayonBurstEngine<FIQ, Visualization>;
 
 /// The neural processor worker, running the burst engine
-type NeuralProcessorWorker = FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, NeuralProcessingUnitRequest<FIQ, SingleEngineIndexing>, NeuralProcessingUnitResultant<FIQ, SingleEngineIndexing>>;
+type NeuralProcessorWorker = FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, (), ()>;
 
 /// The request categories the REST server serves: the genome manager's, and system, which the
 /// brain server worker answers itself
@@ -62,8 +60,8 @@ const SYSTEM_REQUEST_QUEUE_LENGTH: usize = 4;
 /// late a system request is answered while idle
 const IDLE_POLL_INTERVAL: core::time::Duration = core::time::Duration::from_millis(1);
 
-/// How often the neural processor bursts at launch, matching the `simulation_timestep` reported by
-/// the health check
+/// How often the neural processor bursts until the genome manager loads its genome, which sets the
+/// genome's own rate
 const INITIAL_BURST_FREQUENCY_HZ: f64 = 20.0;
 
 /// How often the neural processor sends visualization at launch
@@ -82,8 +80,8 @@ pub struct DesignerBrainServerWorkerBuilder {
     pub initial_genome: GenomeStorageLiteOrFull<FIQ>,
 }
 
-/// The brain server worker. Stopping it stops the zenoh worker, the REST server, the neural
-/// processor, and the genome manager
+/// The brain server worker. Stopping it stops the zenoh worker, the REST server, the genome
+/// manager, and the neural processor
 pub type DesignerBrainServerWorker = FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, (), ()>;
 
 impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuilder {
@@ -95,15 +93,8 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
     type WorkerStartError = DesignerBrainServerLaunchError;
 
     fn build_worker(self, spawner: &FeagiStdThreadSpawner, _inputs: Self::BuildInputs) -> Result<(DesignerBrainServerWorker, Self::BuildOutputs), WorkerStartError<Self::WorkerStartError>> {
-        // The genome manager makes the request channels of its categories, and keeps the responders
-        let genome_manager_builder = GenomeManagerWorkerBuilder::with_genome(self.initial_genome);
-        let (genome_manager_requesters, genome_manager_responders) = genome_manager_builder.spawn_related_channel_pairs();
-        let (genome_manager, ()) = genome_manager_builder
-            .build_worker(spawner, genome_manager_responders)
-            .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
-
-        // Not connected to the genome manager yet, so its engine has no cortical areas. Its
-        // visualization receiver is held until it is wired to zenoh
+        // The genome manager gets the requester of its connectome channel, but doesn't submit edits
+        // yet, so its engine has no cortical areas. Its visualization receiver is held until it is wired to zenoh
         let neural_processor_builder = NeuronProcessorSingleEngineWorkerBuilder::<FIQ, Visualization, BurstEngine> {
             initial_target_frequency: TargetFrequency::new_from_frequency(INITIAL_BURST_FREQUENCY_HZ)
                 .map_err(|error| WorkerStartError::WorkerError(error.into()))?,
@@ -111,9 +102,16 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
                 .map_err(|error| WorkerStartError::WorkerError(error.into()))?,
             engine_init_parameters: CPURayonBurstEngineInitParameters,
         };
-        let (visualization_transmitter, visualization_receiver) = neural_processor_builder.spawn_related_channel_pairs();
+        let ((visualization_transmitter, visualization_receiver), (connectome_requester, connectome_responder)) = neural_processor_builder.spawn_related_channel_pairs();
         let (neural_processor, ()) = neural_processor_builder
-            .build_worker(spawner, visualization_transmitter)
+            .build_worker(spawner, (visualization_transmitter, connectome_responder))
+            .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
+
+        // The genome manager makes the request channels of its categories, and keeps the responders
+        let genome_manager_builder = GenomeManagerWorkerBuilder::with_genome(self.initial_genome);
+        let (genome_manager_requesters, genome_manager_responders) = genome_manager_builder.spawn_related_channel_pairs();
+        let (genome_manager, ()) = genome_manager_builder
+            .build_worker(spawner, (genome_manager_responders, connectome_requester))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
         // System requests are answered by the brain server worker itself, which keeps the responder
@@ -187,7 +185,7 @@ impl FeagiWorkerCommandProcessor for DesignerBrainServerCommandHandler {
 
     /// Zenoh is stopped first, so other nodes see the brain server leave before it stops serving.
     /// Then the REST server, so no new requests reach the genome manager while it stops. The
-    /// neural processor is stopped before the genome manager, which will be editing it
+    /// genome manager is stopped before the neural processor, so none of its requests are cut off
     async fn on_stop(&mut self) {
         // A worker that already exited can't be stopped, but is stopped all the same
         let _ = self.zenoh.stop().await;
@@ -195,8 +193,8 @@ impl FeagiWorkerCommandProcessor for DesignerBrainServerCommandHandler {
         // responder fails any the REST server is waiting on, so it is free to stop
         self.system = None;
         let _ = self.rest_server.stop().await;
-        let _ = self.neural_processor.stop().await;
         let _ = self.genome_manager.stop().await;
+        let _ = self.neural_processor.stop().await;
     }
 
     async fn on_custom(&mut self, _request: ()) {}
@@ -291,8 +289,8 @@ async fn server_runtime(
     drop(visualization_receiver);
     let _ = zenoh.join();
     let _ = rest_server.join();
-    let _ = neural_processor.join();
     let _ = genome_manager.join();
+    let _ = neural_processor.join();
 }
 
 //endregion

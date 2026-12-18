@@ -91,6 +91,10 @@ define_request_message_category! {
             response: {
                 message: String, "Confirmation message",
             },
+            error: {
+                InvalidTimestep: "The timestep must be greater than zero and at most 24 hours",
+                ConnectomeNotResponding: "The connectome did not confirm the change, so nothing was changed",
+            },
         },
         "Control": {
             path: "control",
@@ -149,6 +153,10 @@ define_request_message_category! {
                 target_frequency_hz: f64, "Target burst frequency in Hz",
                 is_running: bool, "Whether the engine is running",
                 is_paused: bool, "Whether the engine is paused",
+            },
+            error: {
+                InvalidFrequency: "The frequency must be greater than zero, with at most 24 hours between bursts",
+                ConnectomeNotResponding: "The connectome did not confirm the change, so nothing was changed",
             },
         },
     },

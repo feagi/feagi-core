@@ -50,7 +50,7 @@ fn check_open_api_document() {
     let paths = document["paths"].as_object().unwrap();
     let mut path_keys: Vec<&str> = paths.keys().map(String::as_str).collect();
     path_keys.sort();
-    assert_eq!(path_keys, ["/shops/{shop_name}/orders", "/shops/{shop_name}/orders/{order_id}", "/shops/{shop_name}/status"]);
+    assert_eq!(path_keys, ["/shops/{shop_name}/orders", "/shops/{shop_name}/orders/{order_id}", "/shops/{shop_name}/status", "/shops/{shop_name}/stock"]);
 
     // Read and Delete share the order's path
     let order = &paths["/shops/{shop_name}/orders/{order_id}"];
@@ -95,6 +95,9 @@ fn rest_server_sends_requests_through_category_channels() {
 
     // Other messages take theirs from a json body
     assert_eq!(http("POST", "/shops/downtown/orders", Some(r#"{"drink":1,"size":3}"#)), (200, r#"{"order_id":44}"#.into()));
+
+    // Flattened payloads, whose fields aren't known ahead
+    assert_eq!(http("PUT", "/shops/downtown/stock", Some(r#"{"espresso":12}"#)), (200, r#"{"espresso":12}"#.into()));
 
     // Messages of different methods share a path
     assert_eq!(http("DELETE", "/shops/downtown/orders/7", None), (200, "null".into()));

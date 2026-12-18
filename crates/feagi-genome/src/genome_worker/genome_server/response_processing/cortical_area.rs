@@ -1,13 +1,27 @@
-use crate::data::genomes::designer::GenomeDesigner;
+use crate::basis::brain_region::BrainRegionID;
+use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
+use crate::data::genomes::designer::{CreateCorticalAreaError, GenomeDesigner, SetCorticalPropertiesError};
+use crate::data::containers::cortical_area::CorticalAreaContainer;
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::HashMap;
+use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
+use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
+use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
-use super::cortical_mapping::rules_of_mapping;
-use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D};
+use super::cortical_mapping::{find_cortical_id, rules_of_mapping};
+use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
 
 pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<CorticalAreaRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
@@ -123,14 +137,8 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     for (id, area) in &graph.cortical_areas {
 
 
-                        let (dimensions, density) = match area.0.neurogenesis.get_layout_cortical_context() {
-                            CorticalLayoutContextEnum::Linear(_) => {
-                                (CorticalXyzU32::new(1,1,1), 1)
-                            }
-                            CorticalLayoutContextEnum::Voxel(dim) => {
-                                CorticalXyzU32::from_dimensions_to_xyzd::<FIQ>(dim)
-                            }
-                        };
+                        let Some(info) = cortical_area_info(graph, id) else { continue };
+                        let (dimensions, density) = dimensions_and_density(&area.0);
                         let dimensions_arr = dimensions.as_arr();
 
 
@@ -158,14 +166,14 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                             visible: true,
                             dimensions,
                             position: CorticalXyzI32 { x, y, z },
-                            neuron_post_synaptic_potential: 0.0,
-                            neuron_fire_threshold: 0.0,
-                            neuron_firing_threshold_limit: 0.0,
+                            neuron_post_synaptic_potential: info.neuron_post_synaptic_potential,
+                            neuron_fire_threshold: info.neuron_fire_threshold,
+                            neuron_firing_threshold_limit: info.neuron_firing_threshold_limit,
                             plasticity_constant: 0.0,
-                            degeneration: 0.0,
-                            leak_coefficient: 0.0,
-                            refractory_period: 0,
-                            snooze_period: 0,
+                            degeneration: info.neuron_degeneracy_coefficient,
+                            leak_coefficient: info.neuron_leak_coefficient,
+                            refractory_period: info.neuron_refractory_period,
+                            snooze_period: info.neuron_snooze_period,
                             parent_region_id: area.0.parent_region.to_uuid_string(),
                         };
                         areas.insert(id.to_base_64(), geometry);
@@ -210,16 +218,28 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     }))
                 }
                 CorticalAreaRequests::CreateCorticalAreaProperties(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
+                    CorticalAreaResponses::CreateCorticalAreaProperties(
+                        find_cortical_id(graph, &m.cortical_id)
+                            .and_then(|id| cortical_area_info(graph, &id))
+                            .map(|properties| CreateCorticalAreaPropertiesFeagiRequestMessageResponse { properties })
+                            .ok_or(CreateCorticalAreaPropertiesFeagiRequestMessageError::CorticalAreaNotFound),
+                    )
                 }
                 CorticalAreaRequests::CreateMultiCorticalAreaProperties(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
+                    // Unknown IDs are skipped
+                    let areas = m
+                        .selection
+                        .cortical_id_list
+                        .iter()
+                        .filter_map(|id| Some((id.clone(), cortical_area_info(graph, &find_cortical_id(graph, id)?)?)))
+                        .collect();
+                    CorticalAreaResponses::CreateMultiCorticalAreaProperties(Ok(CreateMultiCorticalAreaPropertiesFeagiRequestMessageResponse { areas }))
                 }
                 CorticalAreaRequests::CreateCorticalArea(m) => {
                     CorticalAreaRequestCategory::not_implemented_response(&request)
                 }
                 CorticalAreaRequests::CreateCustomCorticalArea(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
+                    CorticalAreaResponses::CreateCustomCorticalArea(create_custom_cortical_area(graph, m).await)
                 }
                 CorticalAreaRequests::CreateClone(m) => {
                     CorticalAreaRequestCategory::not_implemented_response(&request)
@@ -231,13 +251,14 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     CorticalAreaRequestCategory::not_implemented_response(&request)
                 }
                 CorticalAreaRequests::EditCorticalArea(m) => {
-
-
-
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
+                    CorticalAreaResponses::EditCorticalArea(
+                        edit_cortical_area(graph, &m.edit).await.map(|result| EditCorticalAreaFeagiRequestMessageResponse { result }),
+                    )
                 }
                 CorticalAreaRequests::EditMultiCorticalArea(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
+                    CorticalAreaResponses::EditMultiCorticalArea(
+                        edit_multiple_cortical_areas(graph, &m.edit).await.map(|result| EditMultiCorticalAreaFeagiRequestMessageResponse { result }),
+                    )
                 }
                 CorticalAreaRequests::EditReset(m) => {
                     CorticalAreaRequestCategory::not_implemented_response(&request)
@@ -263,6 +284,331 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
             }
         }
     ).await.is_ok()
+}
+
+/// Creates an Interconnect area of the Feagi Legacy (32 bit) neuron model
+// TODO other types. `sub_group_id` can ask for a memory area, but every area is created as above
+async fn create_custom_cortical_area<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    request: &CreateCustomCorticalAreaFeagiRequestMessage,
+) -> Result<CreateCustomCorticalAreaFeagiRequestMessageResponse, CreateCustomCorticalAreaFeagiRequestMessageError> {
+    use CreateCustomCorticalAreaFeagiRequestMessageError as Error;
+
+    // Text that isn't even a region ID can't be the ID of any region
+    let parent_region = BrainRegionID::try_from_uuid_str(&request.brain_region_id).map_err(|_| Error::RegionNotFound)?;
+    let dimensions = voxel_dimensions::<FIQ>(request.cortical_dimensions).ok_or(Error::InvalidInput)?;
+
+    let mut generator = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::spawn_neurogenesis_generator::<
+        FIQ,
+        <CSTProcessingInterconnect as CorticalSubType>::NeuronLayoutDefault<FIQ>,
+    >();
+    generator.neuron_layout = NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(dimensions);
+    let neurogenesis = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::wrap_for_subtype::<NMNeurogenesisGeneratorTag<FIQ>>(generator);
+    let spawning_request = CSTProcessingInterconnect::new_spawning_request::<FIQ, NMNeurogenesisGeneratorTag<FIQ>>(neurogenesis, ());
+
+    let positioning = GenomeObjectPositioning {
+        position_2d: position_2d_if_defined(request.coordinates_2d).unwrap_or(GenomeObjectCoordinate2D::new_zero()),
+        position_3d: GenomeObjectCoordinate3D::new_from_array(request.coordinates_3d.map(i64::from)),
+    };
+    let cortical_id = graph
+        .create_cortical_area(GenomeObjectMetadata::new(request.cortical_name.clone(), String::new()), positioning, parent_region, spawning_request)
+        .await
+        .map_err(|error| match error {
+            CreateCorticalAreaError::RegionNotFound(_) => Error::RegionNotFound,
+            CreateCorticalAreaError::RegionNotAllowed(_) => Error::RegionNotAllowed,
+            CreateCorticalAreaError::InvalidCorticalID(_) | CreateCorticalAreaError::CollidingCorticalID(_) | CreateCorticalAreaError::Connectome(_) => Error::CreationFailed,
+        })?;
+
+    Ok(CreateCustomCorticalAreaFeagiRequestMessageResponse {
+        message: format!("Created cortical area {}", request.cortical_name),
+        cortical_id: cortical_id.to_base_64(),
+        cortical_name: request.cortical_name.clone(),
+    })
+}
+
+/// The 2D position, if both axes were given
+fn position_2d_if_defined(coordinates: Option<[Option<i32>; 2]>) -> Option<GenomeObjectCoordinate2D> {
+    let [Some(x), Some(y)] = coordinates? else { return None };
+    Some(GenomeObjectCoordinate2D::new_from_array([i64::from(x), i64::from(y)]))
+}
+
+/// The neural parameters of an area once `changes` are applied. None if it has no neural changes
+fn edited_neural_properties<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    cortical_id: &CorticalIdentifier,
+    changes: &CorticalAreaChanges,
+) -> Result<Option<NeuronModelEditableCorticalProperties<NMFeagiLegacyQuantStandard32Bit>>, EditCorticalAreaFeagiRequestMessageError> {
+    if !has_neural_changes(changes) {
+        return Ok(None);
+    }
+    let mut properties = legacy_properties(graph, cortical_id).ok_or(EditCorticalAreaFeagiRequestMessageError::UnsupportedNeuronModel)?;
+    apply_neural_changes(&mut properties, changes).ok_or(EditCorticalAreaFeagiRequestMessageError::InvalidInput)?;
+    Ok(Some(properties))
+}
+
+/// Applies everything given. The neural parameters go first as only they can fail, so an error
+/// changes nothing
+async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    cortical_id: &CorticalIdentifier,
+    changes: &CorticalAreaChanges,
+) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
+    use EditCorticalAreaFeagiRequestMessageError as Error;
+
+    if let Some(properties) = edited_neural_properties(graph, cortical_id, changes)? {
+        graph
+            .set_editable_cortical_properties(cortical_id, NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)))
+            .await
+            .map_err(|error| match error {
+                SetCorticalPropertiesError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
+                SetCorticalPropertiesError::MismatchedNeuronModel(_) => Error::UnsupportedNeuronModel,
+                SetCorticalPropertiesError::Connectome(_) => Error::ConnectomeEditFailed,
+            })?;
+    }
+
+    // Only the genome knows of these
+    let (area, _) = graph.cortical_areas.get_mut(cortical_id).ok_or(Error::CorticalAreaNotFound)?;
+    if let Some(name) = &changes.cortical_name {
+        area.metadata.name = name.clone();
+    }
+    if let Some(coordinates) = changes.coordinates_3d {
+        area.positioning.position_3d = GenomeObjectCoordinate3D::new_from_array(coordinates.map(i64::from));
+    }
+    if let Some(position) = position_2d_if_defined(changes.coordinates_2d) {
+        area.positioning.position_2d = position;
+    }
+    Ok(())
+}
+
+async fn edit_cortical_area<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    edit: &CorticalAreaEdit,
+) -> Result<CorticalAreaEdited, EditCorticalAreaFeagiRequestMessageError> {
+    let cortical_id = find_cortical_id(graph, &edit.cortical_id).ok_or(EditCorticalAreaFeagiRequestMessageError::CorticalAreaNotFound)?;
+    change_cortical_area(graph, &cortical_id, &edit.changes).await?;
+    Ok(CorticalAreaEdited {
+        message: format!("Updated cortical area {}", edit.cortical_id),
+        cortical_id: edit.cortical_id.clone(),
+        previous_cortical_id: edit.cortical_id.to_string(),
+    })
+}
+
+/// Checks every edit first, so only the connectome failing one can leave just some areas edited
+async fn edit_multiple_cortical_areas<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    edit: &MultiCorticalAreaEdit,
+) -> Result<MultiCorticalAreaEdited, EditCorticalAreaFeagiRequestMessageError> {
+    use EditCorticalAreaFeagiRequestMessageError as Error;
+
+    let mut edits: Vec<(CorticalIdentifier, CorticalAreaChanges)> = Vec::with_capacity(edit.cortical_id_list.len());
+    for id in &edit.cortical_id_list {
+        let cortical_id = find_cortical_id(graph, id).ok_or(Error::CorticalAreaNotFound)?;
+        edits.push((cortical_id, edit.shared_changes.clone()));
+        // After the shared changes, so that these override them
+        if let Some(changes) = edit.per_area_changes.get(id.as_str()) {
+            edits.push((cortical_id, serde_json::from_value(changes.clone()).map_err(|_| Error::InvalidInput)?));
+        }
+    }
+    for (cortical_id, changes) in &edits {
+        edited_neural_properties(graph, cortical_id, changes)?;
+    }
+
+    // TODO send these to the connectome together. Currently each waits for its own reply, and resumes
+    //  the connectome after
+    for (cortical_id, changes) in &edits {
+        change_cortical_area(graph, cortical_id, changes).await?;
+    }
+
+    Ok(MultiCorticalAreaEdited {
+        message: format!("Updated {} cortical areas", edit.cortical_id_list.len()),
+        cortical_ids: edit.cortical_id_list.iter().map(|id| id.as_str()).collect::<Vec<_>>().join(","),
+    })
+}
+
+/// If anything given is a property of the neuron model, so also has to be changed in the connectome
+fn has_neural_changes(changes: &CorticalAreaChanges) -> bool {
+    changes.neuron_fire_threshold.is_some()
+        || changes.neuron_fire_threshold_increment.is_some()
+        || changes.neuron_firing_threshold_limit.is_some()
+        || changes.neuron_refractory_period.is_some()
+        || changes.neuron_leak_coefficient.is_some()
+        || changes.neuron_leak_variability.is_some()
+        || changes.neuron_consecutive_fire_count.is_some()
+        || changes.neuron_snooze_period.is_some()
+        || changes.neuron_mp_charge_accumulation.is_some()
+        || changes.neuron_excitability.is_some()
+        || changes.neuron_post_synaptic_potential.is_some()
+        || changes.neuron_post_synaptic_potential_max.is_some()
+        || changes.neuron_degeneracy_coefficient.is_some()
+        || changes.neuron_psp_uniform_distribution.is_some()
+        || changes.neuron_mp_driven_psp.is_some()
+}
+
+/// Writes the neural parameters given over `properties`. None if a value is too large for 32 bits
+fn apply_neural_changes(
+    properties: &mut NeuronModelEditableCorticalProperties<NMFeagiLegacyQuantStandard32Bit>,
+    changes: &CorticalAreaChanges,
+) -> Option<()> {
+    /// Overwrites `target` if a value was given
+    fn set(target: &mut CorticalAreaNeuronPotential<f32>, value: Option<f64>) -> Option<()> {
+        if let Some(value) = value {
+            let value = value as f32;
+            *target = value.is_finite().then(|| CorticalAreaNeuronPotential::new(value))?;
+        }
+        Some(())
+    }
+
+    let NeuronModelEditableCorticalProperties { universal_properties: universal, cortical_properties: model, cortical_variance: variance } = properties;
+
+    set(&mut universal.cortical_level_psp, changes.neuron_post_synaptic_potential)?;
+    if let Some(is_uniform) = changes.neuron_psp_uniform_distribution {
+        universal.is_psp_uniform = is_uniform;
+    }
+    if let Some(is_driven) = changes.neuron_mp_driven_psp {
+        universal.is_psp_using_neuron_potential = is_driven;
+    }
+
+    set(&mut model.firing_threshold, changes.neuron_fire_threshold)?;
+    set(&mut model.firing_threshold_limit, changes.neuron_firing_threshold_limit)?;
+    set(&mut model.leak_coefficient, changes.neuron_leak_coefficient)?;
+    set(&mut model.leak_variability, changes.neuron_leak_variability)?;
+    set(&mut model.excitability, changes.neuron_excitability)?;
+    set(&mut model.postsynaptic_current_max, changes.neuron_post_synaptic_potential_max)?;
+    set(&mut model.degeneration, changes.neuron_degeneracy_coefficient)?;
+    if let Some(period) = changes.neuron_refractory_period {
+        model.refractory_period = Period::new(period as f32);
+    }
+    if let Some(period) = changes.neuron_snooze_period {
+        model.snooze_period = Period::new(period as f32);
+    }
+    if let Some(count) = changes.neuron_consecutive_fire_count {
+        model.consecutive_fire_count_max = count;
+    }
+    if let Some(is_accumulating) = changes.neuron_mp_charge_accumulation {
+        model.is_accumulating_charge = is_accumulating;
+    }
+
+    if let Some([x, y, z]) = changes.neuron_fire_threshold_increment {
+        set(&mut variance.firing_threshold_increment_x, Some(x))?;
+        set(&mut variance.firing_threshold_increment_y, Some(y))?;
+        set(&mut variance.firing_threshold_increment_z, Some(z))?;
+    }
+    Some(())
+}
+
+/// The neural parameters of an area. None if it isn't of the Feagi Legacy (32 bit) neuron model
+// TODO other neuron models
+fn legacy_properties<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    cortical_id: &CorticalIdentifier,
+) -> Option<NeuronModelEditableCorticalProperties<NMFeagiLegacyQuantStandard32Bit>> {
+    match graph.get_editable_cortical_properties(cortical_id)? {
+        NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)) => Some(properties),
+        _ => None,
+    }
+}
+
+/// The dimensions of an area (1x1x1 if it has none), and its neurons per voxel
+fn dimensions_and_density<FIQ: FeagiIndexQuantization>(area: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>) -> (CorticalXyzU32, u32) {
+    match area.neurogenesis.get_layout_cortical_context() {
+        CorticalLayoutContextEnum::Linear(_) => (CorticalXyzU32::new(1, 1, 1), 1),
+        CorticalLayoutContextEnum::Voxel(dimensions) => CorticalXyzU32::from_dimensions_to_xyzd::<FIQ>(dimensions),
+    }
+}
+
+/// Everything known of a cortical area. Neural parameters are 0 if its neuron model isn't supported
+/// here yet
+fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, cortical_id: &CorticalIdentifier) -> Option<CorticalAreaInfo> {
+    let (area, context) = graph.get_cortical_area(cortical_id)?;
+    let (dimensions, neurons_per_voxel) = dimensions_and_density(area);
+    let dimensions = dimensions.as_arr();
+    let (x, y, z) = from_coord_3d_to_bv_coord(&area.positioning.position_3d);
+    let (x_2d, y_2d) = from_coord_2d_to_bv_coord(&area.positioning.position_2d);
+    let (cortical_group, cortical_type) = cortical_group_and_type(cortical_id);
+    let properties = legacy_properties(graph, cortical_id);
+    let universal = properties.as_ref().map(|p| &p.universal_properties);
+    let model = properties.as_ref().map(|p| &p.cortical_properties);
+    let variance = properties.as_ref().map(|p| &p.cortical_variance);
+    let potential = |value: Option<CorticalAreaNeuronPotential<f32>>| value.map_or(0.0, |value| value.quant_to_f64());
+
+    Some(CorticalAreaInfo {
+        cortical_id: cortical_id.to_base_64(),
+        cortical_id_s: cortical_id.to_string(),
+        cortical_idx: context.cortical_area_index.quant_to_u32_unchecked(),
+        cortical_name: area.metadata.name.clone(),
+        cortical_dimensions: dimensions,
+        coordinates_3d: [x, y, z],
+        coordinates_2d: [x_2d, y_2d],
+        area_type: match cortical_id {
+            CorticalIdentifier::Foundation(_) => "Core",
+            CorticalIdentifier::Processing(_) => "Custom",
+            CorticalIdentifier::Sensor(_) => "Sensory",
+            CorticalIdentifier::Motor(_) => "Motor",
+        }
+        .to_string(),
+        cortical_group: cortical_group.to_string(),
+        cortical_type: cortical_type.to_string(),
+        neuron_count: dimensions.map(u64::from).iter().product::<u64>() * u64::from(neurons_per_voxel),
+        synapse_count: 0, // TODO the connectome has no synapses yet
+        incoming_synapse_count: 0,
+        outgoing_synapse_count: 0,
+        visible: true, // TODO visibility isn't stored yet
+        cortical_sub_group: None,
+        neurons_per_voxel,
+        neuron_post_synaptic_potential: potential(universal.map(|p| p.cortical_level_psp)),
+        neuron_post_synaptic_potential_max: potential(model.map(|p| p.postsynaptic_current_max)),
+        neuron_plasticity_constant: 0.0, // Not a property of cortical areas anymore
+        neuron_degeneracy_coefficient: potential(model.map(|p| p.degeneration)),
+        neuron_psp_uniform_distribution: universal.is_some_and(|p| p.is_psp_uniform),
+        neuron_mp_driven_psp: universal.is_some_and(|p| p.is_psp_using_neuron_potential),
+        neuron_fire_threshold: potential(model.map(|p| p.firing_threshold)),
+        neuron_fire_threshold_increment: [
+            potential(variance.map(|p| p.firing_threshold_increment_x)),
+            potential(variance.map(|p| p.firing_threshold_increment_y)),
+            potential(variance.map(|p| p.firing_threshold_increment_z)),
+        ],
+        neuron_firing_threshold_limit: potential(model.map(|p| p.firing_threshold_limit)),
+        neuron_consecutive_fire_count: model.map_or(0, |p| p.consecutive_fire_count_max),
+        neuron_snooze_period: model.map_or(0, |p| p.snooze_period.quant_to_f64() as u32),
+        neuron_refractory_period: model.map_or(0, |p| p.refractory_period.quant_to_f64() as u32),
+        neuron_leak_coefficient: potential(model.map(|p| p.leak_coefficient)),
+        neuron_leak_variability: potential(model.map(|p| p.leak_variability)),
+        neuron_mp_charge_accumulation: model.is_some_and(|p| p.is_accumulating_charge),
+        neuron_excitability: potential(model.map(|p| p.excitability)),
+        neuron_burst_engine_active: true,
+        // Memory areas only
+        neuron_init_lifespan: 0,
+        neuron_lifespan_growth_rate: 0.0,
+        neuron_longterm_mem_threshold: 0,
+        temporal_depth: None,
+        mp_learning_enabled: None,
+        properties: HashMap::new(),
+        // Inputs / outputs only, TODO
+        cortical_subtype: None,
+        encoding_type: None,
+        encoding_format: None,
+        unit_id: None,
+        subunit_id: None,
+        group_id: None,
+        coding_signage: None,
+        coding_behavior: None,
+        coding_type: None,
+        coding_options: None,
+        parent_region_id: Some(area.parent_region.to_uuid_string()),
+        dev_count: None,
+        cortical_dimensions_per_device: None,
+        visualization_voxel_granularity: None,
+    })
+}
+
+/// The dimensions of an area with a single neuron per voxel. None if any are zero, or if there would
+/// be more neurons than can be indexed
+fn voxel_dimensions<FIQ: FeagiIndexQuantization>([x, y, z]: [u32; 3]) -> Option<DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant>> {
+    let number_neurons = u128::from(x) * u128::from(y) * u128::from(z);
+    if number_neurons == 0 || number_neurons > FIQ::NeuronIndexCountQuant::QUANT_MAX_USIZE as u128 {
+        return None;
+    }
+    Some(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([x as usize, y as usize, z as usize, 1]))
 }
 
 fn cortical_group_and_type(cortical_id: &CorticalIdentifier) -> (&'static str, &'static str) {

@@ -4,7 +4,7 @@
 
 use crate::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisByGenerator;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use crate::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
+use crate::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
 use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
 use crate::neuron_layout::{CorticalLayoutContextOf, NeuronLayoutOf};
 use crate::neuron_models::model_basis::NeuronModel;
@@ -68,6 +68,12 @@ impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeurogenesisMethod<FIQ, NM> f
 use crate::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
 
 impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeurogenesisByGenerator<FIQ, NM> for NeurogenesisGeneratorUniformDefault<FIQ, NM> {
+    fn set_editable_cortical_properties(&mut self, properties: NeuronModelEditableCorticalProperties<NM>) {
+        self.universal_properties = properties.universal_properties;
+        self.cortical_properties = properties.cortical_properties;
+        self.cortical_variance = properties.cortical_variance;
+    }
+
     /// The internal data every neuron starts with
     #[cfg(feature = "alloc")]
     type OtherDataNeededForFromStorage = NM::NeuronDataInternal;

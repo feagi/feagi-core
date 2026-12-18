@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{builder_with_stored_mapping, stored_synaptogenesis, FIQ, MULTIPLIER};
+use common::{builder_with_stored_mapping, stand_in_connectome, stored_synaptogenesis, FIQ, MULTIPLIER};
 use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
@@ -20,7 +20,8 @@ use feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWor
 fn responses_of(genome: GenomeStorageLiteOrFull<FIQ>, requests: Vec<CorticalMappingRequests>) -> Vec<CorticalMappingResponses> {
     let builder = GenomeManagerWorkerBuilder::with_genome(genome);
     let (requesters, responders) = builder.spawn_related_channel_pairs();
-    let (mut worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, responders).unwrap();
+    let (connectome_requester, _connectome) = stand_in_connectome();
+    let (mut worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, (responders, connectome_requester)).unwrap();
 
     let mut requester: FeagiCategoryRequester<CorticalMappingRequestCategory, FeagiRequestResponseChannelsAllocBackend> = requesters.cortical_mapping;
     let responses = requests.into_iter().map(|request| block_on_thread(requester.make_request(request)).unwrap()).collect();
@@ -131,7 +132,8 @@ fn detailed_cortical_map_holds_every_rule_of_each_pair() {
 
     let builder = GenomeManagerWorkerBuilder::with_genome(GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite()));
     let (mut requesters, responders) = builder.spawn_related_channel_pairs();
-    let (mut worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, responders).unwrap();
+    let (connectome_requester, _connectome) = stand_in_connectome();
+    let (mut worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, (responders, connectome_requester)).unwrap();
     let response = block_on_thread(requesters.cortical_area.make_request(
         CorticalAreaRequests::ReadCorticalMapDetailed(ReadCorticalMapDetailedFeagiRequestMessage {})
     )).unwrap();

@@ -5,7 +5,7 @@ pub mod by_generator;
 pub mod scratch_variance_defaults;
 pub mod validation;
 
-use crate::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
+use crate::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
 #[cfg(feature = "alloc")]
 use crate::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
 #[cfg(feature = "alloc")]
@@ -34,6 +34,15 @@ where
     fn get_model_cortical_internal(&self) -> &NM::CorticalDataInternal;
 
     fn get_model_cortical_variance(&self) -> &NM::CorticalDataVariance;
+
+    /// Copies everything that can be edited at the cortical level
+    fn copy_editable_cortical_properties(&self) -> NeuronModelEditableCorticalProperties<NM> {
+        NeuronModelEditableCorticalProperties {
+            universal_properties: self.get_universal_cortical_properties().clone(),
+            cortical_properties: self.get_model_cortical_properties().clone(),
+            cortical_variance: self.get_model_cortical_variance().clone(),
+        }
+    }
 
     fn into_model_cortical_data(self) -> (NM::CorticalDataProperties, NM::CorticalDataInternal);
 
