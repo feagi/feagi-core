@@ -3,7 +3,7 @@ use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_genera
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
 use crate::basis::cortical_area::foundation::power::CSTFoundationPower;
-use crate::basis::cortical_area::{CSTNeurogenesisTag, CorticalAllowedRegions, CorticalSubType, CorticalTypedEnum, CorticalTypedSpawningRequest};
+use crate::basis::cortical_area::{CSTNeurogenesisTag, CorticalAllowedRegions, CorticalSubType, CorticalSubTypeLayoutDefault, CorticalTypedEnum, CorticalTypedSpawningRequest};
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
     add_innate_connectivity_rules, ConnectivityRuleMapperUserDefined, ConnectivityRuleMappingContainerEnum,
 };
@@ -21,8 +21,16 @@ use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag:
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::HashMap;
+use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::{ConnectivityRuleMapperSingleVoxelMap, ConnectivityRuleSingleVoxelMapParameters};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
+use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
 use crate::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
 
@@ -67,7 +75,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
     }
 
     /// Inits With the root brain region (named "The Essential Genome"), an essentials brain region,
-    /// and core power cortical area
+    /// core power cortical area, and 2 example interconnect areas with a single voxel of the first
+    /// mapped to the second
     pub fn init_essentials_genome(initial_burst_frequency: TargetFrequency) -> Self {
         let mut builder = Self::init_void(
             GenomeObjectMetadata {
@@ -80,7 +89,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
 
         let root_region_id = builder.get_root_region_id().clone();
 
-        builder
+        let essential_region_id = builder
             .add_brain_region(
                 GenomeObjectMetadata {
                     name: "Essentials Brain Region".to_string(),
@@ -96,7 +105,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
             .unwrap();
 
         // Power is only allowed in the root region
-        builder
+        _ = builder
             .add_cortical_area_with_spawning_request(
                 GenomeObjectMetadata {
                     name: "Power".to_string(),
@@ -107,6 +116,69 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
                 CSTFoundationPower::new_default_spawning_request_for::<FIQ, NMExclusivePowerQuantFloat32>(()),
             )
             .unwrap();
+
+
+        // Cortical area A
+        let area_a = builder
+            .add_cortical_area_with_spawning_request(
+                GenomeObjectMetadata {
+                    name: "Marco".to_string(),
+                    description: "Knack".to_string(),
+                },
+                GenomeObjectPositioning {
+                    position_2d: SignedIntegerSpatial::new_from_array_const([0, 0]),
+                    position_3d: SignedIntegerSpatial::new_from_array_const([-10, 0, 30]),
+                },
+                essential_region_id.clone(),
+                CSTProcessingInterconnect::new_default_spawning_request_for::<FIQ, NMFeagiLegacyQuantStandard32Bit>(())
+            ).unwrap();
+
+        // Cortical Area B
+        let area_b = builder
+            .add_cortical_area_with_spawning_request(
+                GenomeObjectMetadata {
+                    name: "Polo".to_string(),
+                    description: "2".to_string(),
+                },
+                GenomeObjectPositioning {
+                    position_2d: SignedIntegerSpatial::new_from_array_const([0, 0]),
+                    position_3d: SignedIntegerSpatial::new_from_array_const([-10, 0, 30]),
+                },
+                essential_region_id.clone(),
+                CSTProcessingInterconnect::new_default_spawning_request_for::<FIQ, NMFeagiLegacyQuantStandard32Bit>(())
+            ).unwrap();
+
+        // Connectivity Rule
+        let connectivity_rule = builder
+            .add_connectivity_rule_with_typed_parameters::<ConnectivityRuleMapperSingleVoxelMap<FIQ>>(
+                GenomeObjectMetadata {
+                    name: "Example Connectivity Rule".to_string(),
+                    description: "o_o".to_string()
+                },
+                ConnectivityRuleSingleVoxelMapParameters {
+                    source: CorticalAreaVoxelCoordinates::new_from_usizes_unchecked([0,0,0]),
+                    destination: CorticalAreaVoxelCoordinates::new_from_usizes_unchecked([0,0,0]),
+                },
+                None
+            ).unwrap();
+
+        // TODO make this better (we should be pulling the layouts from the areas in the functions)
+
+        // Mapping A -> B. Both areas were spawned with the default layout of their subtype
+        let layout = || <CSTProcessingInterconnect as CorticalSubType>::NeuronLayoutDefault::<FIQ>::default_neuron_layout();
+        let mapper = builder.connectivity_rules[&connectivity_rule]
+            .spawn_mapper(layout(), layout())
+            .unwrap();
+        let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
+
+        _ = builder
+            .add_cortical_mapping_entry_voxel_to_voxel(
+                area_a,
+                area_b,
+                connectivity_rule,
+                SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(),
+                None
+            ).unwrap();
 
         builder
     }
@@ -255,7 +327,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
     
     
     /// Adds a connectivity rule for voxel -> voxel mapping entries. If no identifier is given, a random one is generated. Disallows existing names
-    pub fn add_mapping_entry_with_typed_parameters<CRM>(
+    pub fn add_connectivity_rule_with_typed_parameters<CRM>(
         &mut self,
         metadata: GenomeObjectMetadata,
         parameters: CRM::InitParameters,

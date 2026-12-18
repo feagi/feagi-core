@@ -9,6 +9,10 @@ use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag:
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::wrapped::Period;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::NMFeagiSimpleDataNeuronInternal;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use feagi_genome::basis::brain_region::BrainRegionID;
 use feagi_genome::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
 use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
@@ -121,15 +125,30 @@ fn cortical_areas_must_be_in_an_allowed_region() {
 }
 
 #[test]
-fn essentials_genome_holds_only_power() {
+fn essentials_genome_holds_power_and_a_mapped_pair_of_areas() {
     let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(30.0).unwrap())
         .export_as_storage_genome_lite();
 
     // The power ID is always the same, so any rolled one is the one in the genome
     let [power, ..] = requests();
     let power_id = power.roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD).unwrap();
-    assert_eq!(genome.get_cortical_areas().len(), 1);
+    assert_eq!(genome.get_cortical_areas().len(), 3);
     assert!(genome.contains_cortical_area_id(&power_id));
+
+    let mappings = genome.get_mappings_voxel_to_voxel();
+    assert_eq!(mappings.len(), 1);
+    let (mapping_id, mapping) = mappings.iter().next().unwrap();
+    assert_ne!(mapping_id.source, mapping_id.destination);
+    assert!(CSTProcessingInterconnect::owns_cortical_identifier(&mapping_id.source));
+    assert!(CSTProcessingInterconnect::owns_cortical_identifier(&mapping_id.destination));
+    assert!(genome.contains_cortical_area_id(&mapping_id.source));
+    assert!(genome.contains_cortical_area_id(&mapping_id.destination));
+
+    let entry = mapping.get_mappings().values().next().unwrap();
+    assert!(genome.get_connectivity_rules().contains_key(&entry.connectivity_rule_id()));
+    let SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) = entry.synapse_model_parameters();
+    // A single voxel map generates a single synapse
+    assert_eq!(generator.get_number_synapses_to_allocate().quant_to_usize(), 1);
 }
 
 #[test]
