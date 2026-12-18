@@ -1,8 +1,0 @@
-feagi-agent = { version = "^0.0.70", features = ["agent-client", "agent-client-asynchelper-tokio", "agent-transport-zmq"] }
-feagi-io = { version = "^0.0.70", features = ["zmq-transport", "feagi-client"] }
-feagi-sensorimotor = { version = "^0.0.70" }
-feagi-structures = { version = "^0.0.70" }
-feagi-serialization = { version = "^0.0.70" }
-feagi-trainer = { version = "^0.0.70", features = ["remote-runtime"] }
-feagi-evolutionary = { version = "^0.0.70", features = ["connectome-artifact", "connectome-compression"] }
-feagi-npu-neural = { version = "^0.0.70" }

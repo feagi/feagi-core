@@ -40,7 +40,7 @@ allow-reshape-edits = [
 # Child Crates
 connectome-basis = { path = "connectome-basis", default-features = false }
 connectome-burst = { path = "connectome-burst", default-features = false }
-connectome-proc = { path = "connectome-proc" }
+
 
 [dev-dependencies]
 feagi-basis = { path = "../feagi-basis", features = ["std"] }

@@ -432,17 +432,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "connectome-proc"
-version = "0.1.1"
-dependencies = [
- "feagi-macro-components",
- "heck",
- "proc-macro2",
- "quote",
- "syn 3.0.6",
-]
-
-[[package]]
 name = "const-oid"
 version = "0.9.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -916,7 +905,6 @@ version = "0.1.1"
 dependencies = [
  "connectome-basis",
  "connectome-burst",
- "connectome-proc",
  "feagi-basis",
 ]
 

@@ -114,7 +114,6 @@ members = [
     "crates/feagi-basis/feagi-basis-proc-common",
 
     "crates/feagi-connectome",
-    "crates/feagi-connectome/connectome-proc",
     "crates/feagi-connectome/connectome-basis",
     "crates/feagi-connectome/connectome-burst",
     "crates/feagi-connectome/connectome-burst/burst-basis",
