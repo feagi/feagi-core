@@ -217,6 +217,88 @@ pub(crate) struct CorticalAreaResetItem {
     pub neurons_reset: u64,
 }
 
+/// What to change of a cortical area. Only what is given changes. Any other key, which includes the
+/// dimensions and neurons per voxel as those can't be changed yet, is ignored
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct CorticalAreaChanges {
+    pub cortical_name: Option<String>,
+    /// Position [x, y, z]
+    pub coordinates_3d: Option<[i32; 3]>,
+    /// Position [x, y] in the circuit builder. Ignored if either is null. The Brain Visualizer calls
+    /// it `coordinate_2d` when moving areas there
+    #[serde(alias = "coordinate_2d")]
+    pub coordinates_2d: Option<[Option<i32>; 2]>,
+    pub neuron_fire_threshold: Option<f64>,
+    /// Added to the threshold per voxel along [x, y, z]
+    pub neuron_fire_threshold_increment: Option<[f64; 3]>,
+    /// 0 for no limit
+    pub neuron_firing_threshold_limit: Option<f64>,
+    /// In bursts
+    pub neuron_refractory_period: Option<u32>,
+    /// 0 to 1
+    pub neuron_leak_coefficient: Option<f64>,
+    /// 0 to 1
+    pub neuron_leak_variability: Option<f64>,
+    /// 0 for no limit
+    pub neuron_consecutive_fire_count: Option<u32>,
+    /// In bursts
+    pub neuron_snooze_period: Option<u32>,
+    pub neuron_mp_charge_accumulation: Option<bool>,
+    /// 0 to 1
+    pub neuron_excitability: Option<f64>,
+    pub neuron_post_synaptic_potential: Option<f64>,
+    pub neuron_post_synaptic_potential_max: Option<f64>,
+    pub neuron_degeneracy_coefficient: Option<f64>,
+    pub neuron_psp_uniform_distribution: Option<bool>,
+    pub neuron_mp_driven_psp: Option<bool>,
+}
+
+/// An edit of a cortical area, as the flat body the Brain Visualizer sends
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct CorticalAreaEdit {
+    pub cortical_id: CorticalIdentifierBase64,
+    #[serde(flatten)]
+    pub changes: CorticalAreaChanges,
+}
+
+/// The outcome of a `CorticalAreaEdit`
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct CorticalAreaEdited {
+    pub message: String,
+    /// ID after the update
+    pub cortical_id: CorticalIdentifierBase64,
+    /// ID before the update
+    pub previous_cortical_id: String,
+}
+
+/// An edit of several cortical areas, as the flat body the Brain Visualizer sends
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct MultiCorticalAreaEdit {
+    pub cortical_id_list: Vec<CorticalIdentifierBase64>,
+    /// Applied to every listed area
+    #[serde(flatten)]
+    pub shared_changes: CorticalAreaChanges,
+    /// Every other key. Those that are the ID of a listed area hold its own `CorticalAreaChanges`,
+    /// which override the shared ones. The rest are ignored. Must be the last field, as it takes
+    /// whatever keys are left
+    #[serde(flatten)]
+    pub per_area_changes: HashMap<String, serde_json::Value>,
+}
+
+/// The outcome of a `MultiCorticalAreaEdit`
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct MultiCorticalAreaEdited {
+    pub message: String,
+    /// Comma-separated IDs of the updated areas
+    pub cortical_ids: String,
+}
+
+/// A selection of cortical areas
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct CorticalAreaIdList {
+    pub cortical_id_list: Vec<CorticalIdentifierBase64>,
+}
+
 define_request_message_category! {
     category_name: "CorticalArea",
     base_path: "v1/cortical_area",
@@ -415,8 +497,9 @@ define_request_message_category! {
             path: "multi/cortical_area_properties",
             description: "Get the full properties of several cortical areas (unknown IDs are skipped)",
             alloc_only: true,
+            flatten: true,
             payload: {
-                cortical_id_list: Vec<CorticalIdentifierBase64>, "Base64 cortical area IDs",
+                selection: CorticalAreaIdList, "`cortical_id_list`, the base64 cortical area IDs",
             },
             response: {
                 areas: HashMap<CorticalIdentifierBase64, CorticalAreaInfo>, "Cortical area ID to its properties",
@@ -537,31 +620,12 @@ define_request_message_category! {
             path: "cortical_area",
             description: "Update properties of a cortical area (name, position, neural parameters). Only what is given changes, and either all of it does or none. Dimensions and neurons per voxel can't be changed yet, and are ignored",
             alloc_only: true,
+            flatten: true,
             payload: {
-                cortical_id: CorticalIdentifierBase64, "Base64 ID of the area to update",
-                cortical_name: Option<String>,
-                coordinates_3d: Option<[i32; 3]>, "Position [x, y, z]",
-                coordinates_2d: Option<[Option<i32>; 2]>, "Position [x, y] in the circuit builder. Ignored if either is null",
-                neuron_fire_threshold: Option<f64>,
-                neuron_fire_threshold_increment: Option<[f64; 3]>, "Added to the threshold per voxel along [x, y, z]",
-                neuron_firing_threshold_limit: Option<f64>, "0 for no limit",
-                neuron_refractory_period: Option<u32>, "In bursts",
-                neuron_leak_coefficient: Option<f64>, "0 to 1",
-                neuron_leak_variability: Option<f64>, "0 to 1",
-                neuron_consecutive_fire_count: Option<u32>, "0 for no limit",
-                neuron_snooze_period: Option<u32>, "In bursts",
-                neuron_mp_charge_accumulation: Option<bool>,
-                neuron_excitability: Option<f64>, "0 to 1",
-                neuron_post_synaptic_potential: Option<f64>,
-                neuron_post_synaptic_potential_max: Option<f64>,
-                neuron_degeneracy_coefficient: Option<f64>,
-                neuron_psp_uniform_distribution: Option<bool>,
-                neuron_mp_driven_psp: Option<bool>,
+                edit: CorticalAreaEdit, "`cortical_id`, and whichever properties to change",
             },
             response: {
-                message: String,
-                cortical_id: CorticalIdentifierBase64, "ID after the update",
-                previous_cortical_id: String, "ID before the update",
+                result: CorticalAreaEdited,
             },
             error: {
                 CorticalAreaNotFound: "The cortical area does not exist",
@@ -572,17 +636,16 @@ define_request_message_category! {
         },
         "MultiCorticalArea": {
             path: "multi/cortical_area",
-            description: "Update several cortical areas at once: shared changes apply to all, per-area changes override them",
+            description: "Update several cortical areas at once: shared changes apply to all, per-area changes override them. Areas are updated one by one, so if the connectome fails one, those before it stay updated. Any other error changes nothing",
             alloc_only: true,
+            flatten: true,
             payload: {
-                cortical_id_list: Vec<CorticalIdentifierBase64>, "IDs of the areas to update (non-empty)",
-                shared_changes: HashMap<String, serde_json::Value>, "Changes applied to every listed area",
-                per_area_changes: Option<HashMap<String, HashMap<String, serde_json::Value>>>, "Area ID to changes overriding the shared ones",
+                edit: MultiCorticalAreaEdit, "`cortical_id_list`, the changes to all of them, and under the ID of any of them the changes to only it",
             },
             response: {
-                message: String,
-                cortical_ids: String, "Comma-separated IDs of the updated areas",
+                result: MultiCorticalAreaEdited,
             },
+            error: EditCorticalAreaFeagiRequestMessageError,
         },
         "Reset": {
             path: "reset",
@@ -666,7 +729,7 @@ define_request_message_category! {
 // - cortical_map_detailed values and voxel neuron snapshots stay serde_json::Value (shape not fixed in old code).
 // - geometry coordinates_2d came from free-form properties (default [0, 0]); typed as [i32; 2] by guess.
 // - PUT cortical_area took a flat body of arbitrary property keys; now a flat body of the supported keys, any other is ignored.
-// - PUT multi/cortical_area mixed shared keys and per-ID objects in one flat body; split into shared_changes / per_area_changes.
+// - PUT multi/cortical_area mixes shared keys and per-ID objects in one flat body, see MultiCorticalAreaEdit.
 // - DELETE multi/cortical_area took a bare ID array; wrapped as cortical_ids.
 // - POST cortical_area: `cortical_id` is actually the IPU/OPU type key, not an area ID.
 // - GET ipu/list: alias of GET ipu.

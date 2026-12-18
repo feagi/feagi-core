@@ -1,6 +1,8 @@
 //! A coffee shop category of messages, and a responder answering them, shared by the REST server
 //! tests
 
+use std::collections::HashMap;
+
 use feagi_basis::feagi_basis_proc_common::{define_request_category_group, define_request_message_category};
 use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiCategoryResponder;
 use feagi_basis::parallelism::block_on_thread;
@@ -46,6 +48,20 @@ define_request_message_category! {
             },
             response: {
                 order_id: u32,
+            },
+        },
+    },
+    edit: {
+        "Stock": {
+            path: "stock",
+            description: "Set how much is in stock, by drink",
+            alloc_only: true,
+            flatten: true,
+            payload: {
+                stock: HashMap<String, u32>,
+            },
+            response: {
+                stock: HashMap<String, u32>,
             },
         },
     },
@@ -95,6 +111,7 @@ fn answer_coffee_shop_requests(responder: FeagiCategoryResponder<CoffeeShopReque
                     CoffeeShopRequests::CreateOrder(message) => CoffeeShopResponses::CreateOrder(Ok(CreateOrderFeagiRequestMessageResponse {
                         order_id: 40 + message.drink + u32::from(message.size),
                     })),
+                    CoffeeShopRequests::EditStock(message) => CoffeeShopResponses::EditStock(Ok(EditStockFeagiRequestMessageResponse { stock: message.stock })),
                     CoffeeShopRequests::DeleteOrder(_) => CoffeeShopResponses::DeleteOrder(Ok(())),
                     CoffeeShopRequests::Nothing => CoffeeShopResponses::Nothing,
                 })

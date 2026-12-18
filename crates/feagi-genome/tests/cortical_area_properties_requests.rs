@@ -18,7 +18,8 @@ use serde_json::{json, Value};
 
 type Requester = FeagiCategoryRequester<CorticalAreaRequestCategory, FeagiRequestResponseChannelsAllocBackend>;
 
-/// Loads the essentials genome, then runs `requests` with the IDs of Marco (Feagi Legacy) and Power.
+/// Loads the essentials genome, then runs `requests` with the IDs of Marco and Power.
+/// Marco and Polo are Feagi Legacy areas, Power is not.
 /// Gives what the connectome was asked to do after the genome was loaded
 fn asked_by(requests: impl FnOnce(&mut Requester, CorticalIdentifierBase64, CorticalIdentifierBase64)) -> Vec<ConnectomeAsked> {
     let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(30.0).unwrap()).export_as_storage_genome_lite();
@@ -50,32 +51,27 @@ fn read(requester: &mut Requester, cortical_id: &CorticalIdentifierBase64) -> Va
     serde_json::to_value(&response).unwrap()["properties"].clone()
 }
 
-/// Edits whatever is in `changes`, by the keys BV sends
-fn edit(
-    requester: &mut Requester,
-    cortical_id: &CorticalIdentifierBase64,
-    changes: Value,
-) -> Result<EditCorticalAreaFeagiRequestMessageResponse, EditCorticalAreaFeagiRequestMessageError> {
-    macro_rules! message {
-        ($($field:ident),* $(,)?) => {{
-            for key in changes.as_object().unwrap().keys() {
-                assert!([$(stringify!($field)),*].contains(&key.as_str()), "{key} can't be edited");
-            }
-            EditCorticalAreaFeagiRequestMessage {
-                cortical_id: cortical_id.clone(),
-                // Missing keys are null, so None
-                $($field: serde_json::from_value(changes[stringify!($field)].clone()).unwrap(),)*
-            }
-        }};
-    }
-    let request = CorticalAreaRequests::EditCorticalArea(message!(
-        cortical_name, coordinates_3d, coordinates_2d, neuron_fire_threshold, neuron_fire_threshold_increment, neuron_firing_threshold_limit,
-        neuron_refractory_period, neuron_leak_coefficient, neuron_leak_variability, neuron_consecutive_fire_count, neuron_snooze_period,
-        neuron_mp_charge_accumulation, neuron_excitability, neuron_post_synaptic_potential, neuron_post_synaptic_potential_max,
-        neuron_degeneracy_coefficient, neuron_psp_uniform_distribution, neuron_mp_driven_psp,
-    ));
+/// Edits with the changes in `body`, by the keys BV sends. The ID is given separately as that of
+/// power can't be parsed from text yet
+fn edit(requester: &mut Requester, cortical_id: &CorticalIdentifierBase64, body: Value) -> Result<CorticalAreaEdited, EditCorticalAreaFeagiRequestMessageError> {
+    let edit = CorticalAreaEdit { cortical_id: cortical_id.clone(), changes: serde_json::from_value(body).unwrap() };
+    let request = CorticalAreaRequests::EditCorticalArea(EditCorticalAreaFeagiRequestMessage { edit });
     let CorticalAreaResponses::EditCorticalArea(result) = block_on_thread(requester.make_request(request)).unwrap() else { panic!("wrong response") };
-    result
+    result.map(|response| response.result)
+}
+
+/// [`edit`], of several areas
+fn edit_multiple(
+    requester: &mut Requester,
+    cortical_ids: &[&CorticalIdentifierBase64],
+    mut body: Value,
+) -> Result<MultiCorticalAreaEdited, EditCorticalAreaFeagiRequestMessageError> {
+    body["cortical_id_list"] = json!([]);
+    let mut edit: MultiCorticalAreaEdit = serde_json::from_value(body).unwrap();
+    edit.cortical_id_list = cortical_ids.iter().map(|id| (*id).clone()).collect();
+    let request = CorticalAreaRequests::EditMultiCorticalArea(EditMultiCorticalAreaFeagiRequestMessage { edit });
+    let CorticalAreaResponses::EditMultiCorticalArea(result) = block_on_thread(requester.make_request(request)).unwrap() else { panic!("wrong response") };
+    result.map(|response| response.result)
 }
 
 /// `before` with every one of `changes` applied
@@ -153,6 +149,95 @@ fn failed_edits_change_nothing() {
         let unsupported = json!({"cortical_name": "Renamed", "neuron_fire_threshold": 2.0});
         assert!(matches!(edit(requester, &power, unsupported), Err(Error::UnsupportedNeuronModel)));
         assert_eq!(read(requester, &power), before);
+    });
+    assert!(asked.is_empty());
+}
+
+#[test]
+fn dimensions_and_density_are_not_edited() {
+    let asked = asked_by(|requester, marco, _| {
+        let before = read(requester, &marco);
+        edit(requester, &marco, json!({"cortical_dimensions": [1, 2, 3], "cortical_neuron_per_vox_count": 9, "neurons_per_voxel": 9})).unwrap();
+        assert_eq!(read(requester, &marco), before);
+    });
+    assert!(asked.is_empty());
+}
+
+/// The valid ID of no area
+fn absent_id() -> CorticalIdentifierBase64 {
+    serde_json::from_value(json!("AQDxQrOFg-I=")).unwrap()
+}
+
+/// The ID of an area by its name
+fn id_of(requester: &mut Requester, name: &str) -> CorticalIdentifierBase64 {
+    let request = CorticalAreaRequests::ReadCorticalIdNameMapping(ReadCorticalIdNameMappingFeagiRequestMessage {});
+    let CorticalAreaResponses::ReadCorticalIdNameMapping(Ok(names)) = block_on_thread(requester.make_request(request)).unwrap() else {
+        panic!("names could not be read")
+    };
+    names.mapping.into_iter().find(|(_, n)| n == name).unwrap().0
+}
+
+#[test]
+fn several_areas_are_read_by_their_ids() {
+    asked_by(|requester, marco, power| {
+        let selection = CorticalAreaIdList { cortical_id_list: vec![marco.clone(), absent_id(), power.clone()] };
+        let request = CorticalAreaRequests::CreateMultiCorticalAreaProperties(CreateMultiCorticalAreaPropertiesFeagiRequestMessage { selection });
+        let CorticalAreaResponses::CreateMultiCorticalAreaProperties(Ok(response)) = block_on_thread(requester.make_request(request)).unwrap() else {
+            panic!("properties could not be read")
+        };
+        // BV goes over the top level keys, expecting each to be an ID
+        let expected = json!({marco.as_str(): read(requester, &marco), power.as_str(): read(requester, &power)});
+        assert_eq!(serde_json::to_value(&response).unwrap(), expected);
+    });
+}
+
+#[test]
+fn several_areas_are_edited_one_by_one() {
+    let asked = asked_by(|requester, marco, _| {
+        let polo = id_of(requester, "Polo");
+        let (marco_before, polo_before) = (read(requester, &marco), read(requester, &polo));
+        let edited = edit_multiple(requester, &[&marco, &polo], json!({
+            "neuron_fire_threshold": 2.5,
+            "coordinates_3d": [1, 2, 3],
+            "some_unknown_key": [1, 1, 1],
+            polo.as_str(): {"coordinates_3d": [4, 5, 6]},
+        })).unwrap();
+        assert_eq!(edited.cortical_ids, format!("{marco},{polo}"));
+        assert_eq!(read(requester, &marco), with(marco_before, &json!({"neuron_fire_threshold": 2.5, "coordinates_3d": [1, 2, 3]})));
+        assert_eq!(read(requester, &polo), with(polo_before, &json!({"neuron_fire_threshold": 2.5, "coordinates_3d": [4, 5, 6]})));
+    });
+    use ConnectomeAsked::{EditCorticalProperties, Resume};
+    assert_eq!(asked, [EditCorticalProperties, Resume, EditCorticalProperties, Resume]);
+}
+
+/// How BV moves areas in the circuit builder, which calls the position `coordinate_2d`
+#[test]
+fn several_areas_are_moved_in_the_circuit_builder() {
+    let asked = asked_by(|requester, marco, power| {
+        let (marco_before, power_before) = (read(requester, &marco), read(requester, &power));
+        edit_multiple(requester, &[&marco, &power], json!({
+            marco.as_str(): {"coordinate_2d": [10, -20]},
+            power.as_str(): {"coordinate_2d": [30, 40]},
+        })).unwrap();
+        assert_eq!(read(requester, &marco), with(marco_before, &json!({"coordinates_2d": [10, -20]})));
+        assert_eq!(read(requester, &power), with(power_before, &json!({"coordinates_2d": [30, 40]})));
+    });
+    assert!(asked.is_empty());
+}
+
+/// Including the areas before the one that can't be edited
+#[test]
+fn invalid_edits_of_several_areas_change_nothing() {
+    let asked = asked_by(|requester, marco, power| {
+        type Error = EditCorticalAreaFeagiRequestMessageError;
+        let before = read(requester, &marco);
+        let body = json!({"neuron_fire_threshold": 2.5});
+        assert!(matches!(edit_multiple(requester, &[&marco, &power], body), Err(Error::UnsupportedNeuronModel)));
+        let body = json!({"cortical_name": "Renamed"});
+        assert!(matches!(edit_multiple(requester, &[&marco, &absent_id()], body), Err(Error::CorticalAreaNotFound)));
+        let body = json!({"cortical_name": "Renamed", marco.as_str(): {"coordinate_2d": "here"}});
+        assert!(matches!(edit_multiple(requester, &[&marco], body), Err(Error::InvalidInput)));
+        assert_eq!(read(requester, &marco), before);
     });
     assert!(asked.is_empty());
 }
