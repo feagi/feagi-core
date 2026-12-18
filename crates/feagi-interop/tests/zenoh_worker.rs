@@ -3,6 +3,7 @@
 #![cfg(all(feature = "std", feature = "transport_ws"))]
 
 use std::net::SocketAddr;
+use std::time::{Duration, Instant};
 
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelTransmitter;
@@ -54,6 +55,21 @@ fn liveliness_keys(session: &zenoh::Session) -> Vec<String> {
     keys
 }
 
+/// Queries the liveliness keys until they satisfy `condition`. A token reaches the other sessions
+/// shortly after the worker that declared or withdrew it returns, so a single query can be too early
+fn wait_for_liveliness_keys(session: &zenoh::Session, condition: impl Fn(&[String]) -> bool) {
+    const TIMEOUT: Duration = Duration::from_secs(10);
+    let start = Instant::now();
+    loop {
+        let keys = liveliness_keys(session);
+        if condition(&keys) {
+            return;
+        }
+        assert!(start.elapsed() < TIMEOUT, "keys seen after {TIMEOUT:?}: {keys:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[test]
 fn nothing_enabled_is_rejected() {
     let error = ZenohConfigurationBuilder::new().build().expect_err("nothing enabled");
@@ -73,9 +89,10 @@ fn server_announces_itself_and_clients_can_reach_it() {
     // A plain client sees the server's token, with the flags it was built with
     let observer = plain_client(address);
     let server_path = FeagiNodeLivelinessPathConfigurables::new(server_id);
-    let keys = liveliness_keys(&observer);
-    let server_flags: Vec<_> = keys.iter().filter_map(|key| FeagiNodeLivelinessPath::parse_key(&server_path, key)).collect();
-    assert_eq!(server_flags, vec![flags(FeagiRole::FeagiBrainDesignerMode)], "keys seen: {keys:?}");
+    wait_for_liveliness_keys(&observer, |keys| {
+        let server_flags: Vec<_> = keys.iter().filter_map(|key| FeagiNodeLivelinessPath::parse_key(&server_path, key)).collect();
+        server_flags == vec![flags(FeagiRole::FeagiBrainDesignerMode)]
+    });
 
     // A client worker connects through the server, and its token is seen too
     let mut client_configuration = ZenohConfigurationBuilder::new();
@@ -83,19 +100,15 @@ fn server_announces_itself_and_clients_can_reach_it() {
     let client_builder = ZenohWorkerBuilder::new(client_configuration.build().unwrap(), flags(FeagiRole::FeagiViewerEditor));
     let client_path = FeagiNodeLivelinessPathConfigurables::new(client_builder.feagi_node_id());
     let (mut client, ()) = client_builder.build_worker(&FeagiStdThreadSpawner, None).expect("client worker starts");
-    let keys = liveliness_keys(&observer);
-    assert!(
-        keys.iter().any(|key| FeagiNodeLivelinessPath::parse_key(&client_path, key).is_some()),
-        "keys seen: {keys:?}"
-    );
+    wait_for_liveliness_keys(&observer, |keys| {
+        keys.iter().any(|key| FeagiNodeLivelinessPath::parse_key(&client_path, key).is_some())
+    });
 
     // Stopping the client withdraws its token
     block_on_thread(client.stop()).expect("client worker stops");
-    let keys = liveliness_keys(&observer);
-    assert!(
-        !keys.iter().any(|key| FeagiNodeLivelinessPath::parse_key(&client_path, key).is_some()),
-        "keys seen: {keys:?}"
-    );
+    wait_for_liveliness_keys(&observer, |keys| {
+        !keys.iter().any(|key| FeagiNodeLivelinessPath::parse_key(&client_path, key).is_some())
+    });
 
     drop(observer);
     block_on_thread(server.stop()).expect("server worker stops");
