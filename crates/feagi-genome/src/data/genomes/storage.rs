@@ -39,41 +39,6 @@ pub struct GenomeStorage<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDe
     pub(super) connectivity_rules: HashMap<ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<FIQ>>
 }
 
-impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage<FIQ, Density> {
-
-    /*
-    // TODO move to factory
-    fn add_brain_region_to_building_genome(&mut self, parent_region: BrainRegionID, metadata: GenomeObjectMetadata, positioning: GenomeObjectPositioning, ancestor_id: Option<BrainRegionAncestryID>) -> BrainRegionID {
-
-        // TODO some filtering
-
-        let id = BrainRegionID::new_now();
-        let ancestor_id =  ancestor_id.unwrap_or(id.clone().into());
-
-        let container = BrainRegionContainer::new_inner(
-            ancestor_id,
-            metadata,
-            positioning,
-            parent_region
-        );
-
-        self.inner_brain_regions.insert(id.clone(), container);
-        id
-    }
-
-    fn init_and_enforce_connectivity_rules(rules: &mut HashMap<ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<FIQ>>) {
-        crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::add_innate_connectivity_rules(
-            |(rule, container)| {
-                if !rules.contains_key(&rule) {
-                    rules.insert(rule, container);
-                } // Right now the only other field are flags TODO we may want to enforce certain flags
-            }
-        )
-    }
-
-     */
-}
-
 impl<FIQ: FeagiIndexQuantization> GenomeStorage<FIQ, GenesisDensityGeneratorOnly> {
 
     /*
@@ -255,7 +220,6 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
 
     //endregion
 }
-
 
 
 // TODO this seems redudant?

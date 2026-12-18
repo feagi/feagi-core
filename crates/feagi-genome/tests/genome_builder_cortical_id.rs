@@ -1,0 +1,128 @@
+#![cfg(feature = "std")]
+
+use feagi_basis::target_frequency::TargetFrequency;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
+use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
+use feagi_genome::basis::brain_region::BrainRegionID;
+use feagi_genome::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
+use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
+use feagi_genome::basis::cortical_area::motor::binary_emitter::CSTMotorBinaryEmitter;
+use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use feagi_genome::basis::cortical_area::sensor::image::CSTSensorImage;
+use feagi_genome::basis::cortical_area::{CorticalSubType, CorticalTypedSpawningRequest};
+use feagi_genome::data::containers::GenomeObjectMetadata;
+use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder, GenomeBuilderError};
+
+type FIQ = FeagiIndexQuantizationStandard;
+
+/// A spawning request of every cortical subtype
+fn requests() -> [CorticalTypedSpawningRequest<FIQ>; 4] {
+    [
+        CSTFoundationPower::new_default_spawning_request_for::<FIQ, NMExclusivePowerQuantFloat32>(()),
+        CSTProcessingInterconnect::new_default_spawning_request_for::<FIQ, NMFeagiSimpleQuantStandard32Bit>(()),
+        CSTSensorImage::new_default_spawning_request_for::<FIQ, NMFeagiSimpleQuantStandard32Bit>(()),
+        CSTMotorBinaryEmitter::new_default_spawning_request_for::<FIQ, NMFeagiSimpleQuantStandard32Bit>(()),
+    ]
+}
+
+/// The index in [`requests`] of power, the only subtype restricted to the root region. The others
+/// are restricted to inner regions
+const POWER_INDEX: usize = 0;
+
+/// A builder with its root region, and one inner region
+fn builder_with_regions() -> (GenomeBuilder<FIQ>, BrainRegionID, BrainRegionID) {
+    let mut builder = GenomeBuilder::<FIQ>::init_void(
+        GenomeObjectMetadata::new("Root".to_string(), String::new()),
+        TargetFrequency::new_from_frequency(30.0).unwrap(),
+        BrainRegionIDBuilder::default(),
+    );
+    let root_id = builder.get_root_region_id().clone();
+    let inner_id = builder.add_brain_region(
+        GenomeObjectMetadata::new("Inner".to_string(), String::new()),
+        Default::default(),
+        root_id,
+        BrainRegionIDBuilder::default(),
+    ).unwrap();
+    (builder, root_id, inner_id)
+}
+
+#[test]
+fn specific_cortical_id_must_match_the_neurogenesis_type() {
+    for id_index in 0..requests().len() {
+        for (neurogenesis_index, request) in requests().into_iter().enumerate() {
+            let cortical_id = requests()[id_index].roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD).unwrap();
+            let (mut builder, root_id, inner_id) = builder_with_regions();
+            let region_id = if neurogenesis_index == POWER_INDEX { root_id } else { inner_id };
+
+            let result = builder.add_cortical_area_with_neurogenesis_and_specific_id(
+                GenomeObjectMetadata::new("Area".to_string(), String::new()),
+                Default::default(),
+                region_id,
+                cortical_id,
+                request.export_internal_neurogenesis(),
+            );
+
+            if id_index == neurogenesis_index {
+                assert_eq!(result.unwrap(), cortical_id);
+            } else {
+                assert!(
+                    matches!(result, Err(GenomeBuilderError::MismatchedCorticalIDType(id)) if id == cortical_id),
+                    "ID of type {id_index} was not rejected for neurogenesis of type {neurogenesis_index}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn cortical_areas_must_be_in_an_allowed_region() {
+    for index in 0..requests().len() {
+        for in_root in [true, false] {
+            let (mut builder, root_id, inner_id) = builder_with_regions();
+            let region_id = if in_root { root_id } else { inner_id };
+            let [by_request, by_neurogenesis] = [0, 1].map(|_| requests().into_iter().nth(index).unwrap());
+            let cortical_id = by_neurogenesis.roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD).unwrap();
+
+            let request_result = builder.add_cortical_area_with_spawning_request(
+                GenomeObjectMetadata::new("Area".to_string(), String::new()),
+                Default::default(),
+                region_id,
+                by_request,
+            );
+            // Another builder, as the power ID is always the same and would collide
+            let (mut builder, root_id, inner_id) = builder_with_regions();
+            let region_id = if in_root { root_id } else { inner_id };
+            let specific_id_result = builder.add_cortical_area_with_neurogenesis_and_specific_id(
+                GenomeObjectMetadata::new("Area".to_string(), String::new()),
+                Default::default(),
+                region_id,
+                cortical_id,
+                by_neurogenesis.export_internal_neurogenesis(),
+            );
+
+            for result in [request_result, specific_id_result] {
+                if in_root == (index == POWER_INDEX) {
+                    result.unwrap();
+                } else {
+                    assert!(
+                        matches!(result, Err(GenomeBuilderError::DisallowedRegionForCorticalArea(..))),
+                        "Type {index} was not rejected with in_root = {in_root}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn essentials_genome_holds_only_power() {
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(30.0).unwrap())
+        .export_as_storage_genome_lite();
+
+    // The power ID is always the same, so any rolled one is the one in the genome
+    let [power, ..] = requests();
+    let power_id = power.roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD).unwrap();
+    assert_eq!(genome.get_cortical_areas().len(), 1);
+    assert!(genome.contains_cortical_area_id(&power_id));
+}

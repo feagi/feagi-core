@@ -180,6 +180,10 @@ pub mod image {
             FauxCorticalIdentifier::Sensor(CorticalIdentifierSensor::Image(inner))
         }
 
+        fn owns_cortical_identifier(id: &CorticalIdentifier) -> bool {
+            matches!(id, CorticalIdentifier::Sensor(CorticalIdentifierSensor::Image(_)))
+        }
+
         fn map_nm_payload<P: NMPayloadTag, Q: NMPayloadTag, M: CSTNMMap<Self, P, Q>>(
             data: CSTSensorImageNMEnum<P>,
             mapper: M,

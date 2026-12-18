@@ -187,6 +187,10 @@ pub mod power {
             FauxCorticalIdentifier::Foundation(CorticalIdentifierFoundation::Power(inner))
         }
 
+        fn owns_cortical_identifier(id: &CorticalIdentifier) -> bool {
+            matches!(id, CorticalIdentifier::Foundation(CorticalIdentifierFoundation::Power(_)))
+        }
+
         fn map_nm_payload<P: NMPayloadTag, Q: NMPayloadTag, M: CSTNMMap<Self, P, Q>>(
             data: CSTFoundationPowerNMEnum<P>,
             mapper: M,

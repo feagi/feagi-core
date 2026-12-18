@@ -35,10 +35,10 @@ fn text_of_an_invalid_identifier_is_rejected() {
         CorticalIdentifierBase64::from_str("X19fcG93ZXI="),
         Err(FeagiIDBase64Error::Id(CorticalIdentifierParseError::InvalidCorticalType(95)))
     ));
-    // [2, 0, 0, 0, 0, 0, 0, 0], as there is no cortical type 2
+    // [4, 0, 0, 0, 0, 0, 0, 0], as there is no cortical type 4
     assert!(matches!(
-        CorticalIdentifierBase64::from_str("AgAAAAAAAAA="),
-        Err(FeagiIDBase64Error::Id(CorticalIdentifierParseError::InvalidCorticalType(2)))
+        CorticalIdentifierBase64::from_str("BAAAAAAAAAA="),
+        Err(FeagiIDBase64Error::Id(CorticalIdentifierParseError::InvalidCorticalType(4)))
     ));
     // [1, 5, 0, 0, 0, 0, 0, 0], as Processing has no subtype 5
     assert!(matches!(

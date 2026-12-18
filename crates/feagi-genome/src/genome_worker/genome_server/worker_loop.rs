@@ -1,6 +1,6 @@
 use crate::data::containers::GenomeObjectMetadata;
 use crate::data::genomes::designer::GenomeDesigner;
-use crate::data::genomes::storage::GenomeStorageLite;
+use crate::data::genomes::genome_builder::GenomeBuilder;
 use crate::genome_worker::genome_server::requests::category_structs::GenomeManagerResponders;
 use crate::genome_worker::genome_server::response_processing::burst_engine::burst_engine_response;
 use crate::genome_worker::genome_server::response_processing::cortical_area::cortical_area_response;
@@ -45,9 +45,9 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
 
     let default_speed = TargetFrequency::new_from_frequency(30.0).unwrap();
 
-    let storage = GenomeStorageLite::new_essentials_genome_now(
+    let storage = GenomeBuilder::init_essentials_genome(
         default_speed
-    );
+    ).export_as_storage_genome_lite();
 
     let mut designer_genome: GenomeDesigner<FIQ> = GenomeDesigner::new_from_storage(storage).await;
 

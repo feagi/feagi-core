@@ -87,9 +87,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         &self.state
     }
 
-    
-    
-    
+    //region Dynamic Edits
+
     // TODO add checks
     pub(crate) fn insert_inner_brain_region(&mut self, this_id: BrainRegionID, new_region: BrainRegionContainer<BrainRegionHierarchyContextInner>) {
 
@@ -132,6 +131,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         panic!("Tried to insert area with invalid parent")
 
     }
+
+    //endregion
 }
 
 

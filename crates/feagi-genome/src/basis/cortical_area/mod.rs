@@ -98,6 +98,9 @@ pub trait CorticalSubType: Sized + Copy + Into<NMKind> {
 
     fn wrap_faux_cortical_identifier_inner(inner: CorticalIdentifierInner<Self::InnerCorticalIDEncoder>) -> FauxCorticalIdentifier;
 
+    /// If the given cortical identifier is one of this cortical subtype
+    fn owns_cortical_identifier(id: &CorticalIdentifier) -> bool;
+
     //region Default impls
 
     /// Copies any neurogenesis source of this subtype (a generator, a storage, or either) as a
@@ -441,6 +444,11 @@ pub enum CorticalTypedEnum<S: CSTPayloadTag> {
 //region Cortical Type Enum Internal impls
 
 impl<S: CSTPayloadTag> CorticalTypedEnum<S> {
+    /// Which kinds of brain region the subtype held is allowed in
+    pub fn get_allowed_regions(&self) -> CorticalAllowedRegions {
+        self.read(CSTReadAllowedRegions)
+    }
+
     /// Runs `read` against the data held, whichever subtype it is of
     pub fn read<V: CSTRead<S>>(&self, readee: V) -> V::Out {
         match self {
@@ -479,6 +487,17 @@ impl<S: CSTPayloadTag> CorticalTypedEnum<S> {
             Self::Sensor(inner) => CorticalTypedEnum::Sensor(inner.map_ref::<T, M>(mapper)),
             Self::Motor(inner) => CorticalTypedEnum::Motor(inner.map_ref::<T, M>(mapper)),
         }
+    }
+}
+
+/// Reads where the subtype held is allowed, whatever data is held for it
+struct CSTReadAllowedRegions;
+
+impl<S: CSTPayloadTag> CSTRead<S> for CSTReadAllowedRegions {
+    type Out = CorticalAllowedRegions;
+
+    fn visit<CST: CorticalSubType>(self, _data: &S::Of<CST>) -> CorticalAllowedRegions {
+        CST::ALLOWED_REGIONS
     }
 }
 
@@ -695,6 +714,11 @@ impl<P: NMPayloadTag> CorticalTypedEnum<CSTNeurogenesisTag<P>> {
         self.read(CSTReadLayoutCorticalContext(PhantomData))
     }
 
+    /// If the given cortical identifier is of the same cortical type and subtype as this neurogenesis
+    pub fn matches_cortical_identifier(&self, id: &CorticalIdentifier) -> bool {
+        self.read(CSTReadOwnsCorticalIdentifier(id))
+    }
+
     // TODO Get / Set Properties
 }
 
@@ -742,6 +766,17 @@ impl<P: NMPayloadTag> CSTConsume<CSTNeurogenesisTag<P>> for CSTConsumeIntoNMEnum
 
     fn consume<CST: CorticalSubType>(self, data: CST::SubTypeNMEnum<P>) -> NMEnum<P> {
         data.into()
+    }
+}
+
+/// Checks if a cortical identifier is of the subtype of the neurogenesis held
+struct CSTReadOwnsCorticalIdentifier<'a>(&'a CorticalIdentifier);
+
+impl<P: NMPayloadTag> CSTRead<CSTNeurogenesisTag<P>> for CSTReadOwnsCorticalIdentifier<'_> {
+    type Out = bool;
+
+    fn visit<CST: CorticalSubType>(self, _data: &CST::SubTypeNMEnum<P>) -> bool {
+        CST::owns_cortical_identifier(self.0)
     }
 }
 

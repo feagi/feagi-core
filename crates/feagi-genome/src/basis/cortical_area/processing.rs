@@ -180,6 +180,10 @@ pub mod interconnect {
             FauxCorticalIdentifier::Processing(CorticalIdentifierProcessing::Interconnect(inner))
         }
 
+        fn owns_cortical_identifier(id: &CorticalIdentifier) -> bool {
+            matches!(id, CorticalIdentifier::Processing(CorticalIdentifierProcessing::Interconnect(_)))
+        }
+
         fn map_nm_payload<P: NMPayloadTag, Q: NMPayloadTag, M: CSTNMMap<Self, P, Q>>(
             data: CSTProcessingInterconnectNMEnum<P>,
             mapper: M,
