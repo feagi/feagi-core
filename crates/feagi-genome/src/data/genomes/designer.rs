@@ -27,7 +27,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     
     pub async fn new_from_storage<Density: GenesisDensity>(storage: GenomeStorage<FIQ, Density>, ) -> Self {
 
-        // NOTE: Assuming Genome Storage is valid
+        // NOTE: Assuming Genome Storage is valid, as it is to be validated on all build methods
 
         let mut designer = Self {
             state: DesignerGenomeState::WaitingOnNPU,
