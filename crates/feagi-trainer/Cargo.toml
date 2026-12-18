@@ -25,7 +25,7 @@ remote-runtime = ["dep:feagi-agent", "dep:feagi-io", "dep:feagi-serialization"]
 
 [dependencies]
 serde = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror = { workspace = true }
 
 # Statistical distributions (Student's t quantile for confidence intervals on multi-seed
@@ -47,7 +47,7 @@ flate2 = "1"
 
 # Remote/ZMQ runtime path (optional; behind `remote-runtime`). The open crate stays a pure
 # ZMQ/`feagi-agent` client — no Composer/REST coupling (ADR-006).
-feagi-agent = { workspace = true, default-features = false, features = [
+feagi-agent = { workspace = true, features = [
     "platform-std",
     "agent-client",
     "agent-transport-zmq",

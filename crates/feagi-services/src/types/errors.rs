@@ -44,6 +44,10 @@ pub enum ServiceError {
     #[error("Backend error: {0}")]
     Backend(String),
 
+    /// Resource is busy (for example a lock held too long); retry shortly (503 in HTTP)
+    #[error("Unavailable: {0}")]
+    Unavailable(String),
+
     /// State inconsistency
     #[error("State error: {0}")]
     StateError(String),
@@ -55,6 +59,12 @@ pub enum ServiceError {
     /// Not yet implemented
     #[error("Not implemented: {0}")]
     NotImplemented(String),
+
+    /// An operation failed after it began replacing the live brain, and the previous brain was
+    /// restored. Carries the original error; callers report that error and treat the live brain
+    /// (and its genome state) as unchanged.
+    #[error("{0} (the previous brain was restored)")]
+    RolledBack(Box<ServiceError>),
 }
 
 /// Result type for service operations

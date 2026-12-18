@@ -109,7 +109,7 @@ pub fn create_power_area() -> CorticalArea {
     props.insert("2d_coordinate".to_string(), Value::from(vec![-10, -10]));
     props.insert("firing_threshold".to_string(), Value::from(0.1));
     props.insert("postsynaptic_current".to_string(), Value::from(500.0));
-    props.insert("neuron_excitability".to_string(), Value::from(100.0));
+    props.insert("neuron_excitability".to_string(), Value::from(1.0));
     props.insert("degeneration".to_string(), Value::from(0.0));
     props.insert("psp_uniform_distribution".to_string(), Value::from(true));
     area.properties = props;
@@ -253,6 +253,7 @@ pub fn create_minimal_genome(genome_id: String, genome_title: String) -> Runtime
         cortical_areas: HashMap::new(),
         brain_regions: HashMap::new(),
         classifiers: HashMap::new(),
+        io_plates: HashMap::new(),
         morphologies: MorphologyRegistry::new(),
         modulators: crate::modulators::ModulatorRegistry::new(),
         physiology: PhysiologyConfig::default(),
@@ -414,6 +415,7 @@ pub fn ensure_core_components(genome: &mut RuntimeGenome) -> (usize, usize) {
         "episodic_scan",
         "memory_replay",
         "associative_memory",
+        "sequential_memory",
         "rotator_z",
         "all_to_0-0-0",
         "0-0-0_to_all",
@@ -570,6 +572,16 @@ pub fn add_core_morphologies(registry: &mut MorphologyRegistry) {
     // associative_memory (bi-directional STDP) - Function-based morphology
     registry.add_morphology(
         "associative_memory".to_string(),
+        Morphology {
+            morphology_type: MorphologyType::Functions,
+            parameters: MorphologyParameters::Functions {},
+            class: "core".to_string(),
+        },
+    );
+
+    // sequential_memory (episode-link loop of one memory area) - Function-based morphology
+    registry.add_morphology(
+        "sequential_memory".to_string(),
         Morphology {
             morphology_type: MorphologyType::Functions,
             parameters: MorphologyParameters::Functions {},
@@ -949,6 +961,7 @@ mod tests {
         assert!(registry.contains("episodic_memory"));
         assert!(registry.contains("episodic_scan"));
         assert!(registry.contains("associative_memory"));
+        assert!(registry.contains("sequential_memory"));
     }
 
     #[test]
@@ -997,6 +1010,17 @@ mod tests {
         let power_id = crate::genome::parser::string_to_cortical_id("_power").expect("Valid ID");
         assert!(genome.cortical_areas.contains_key(&power_id));
         assert_power_has_zero_degeneration_and_psp_uniform(&genome);
+    }
+
+    #[test]
+    fn essential_genome_passes_validation_with_no_errors() {
+        let genome = load_essential_genome().expect("Failed to load essential genome");
+        let result = crate::validator::validate_genome(&genome);
+        assert!(
+            result.errors.is_empty(),
+            "essential genome must validate cleanly: {:?}",
+            result.errors
+        );
     }
 
     #[test]

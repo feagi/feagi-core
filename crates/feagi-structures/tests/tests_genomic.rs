@@ -1685,6 +1685,23 @@ mod test_sensory_cortical_unit {
         assert_eq!(unit.channel_dimensions_default, [1, 1, 20]);
     }
 
+    #[test]
+    fn test_force_unit_id_name_and_data_type() {
+        let unit = SensoryCorticalUnit::Force;
+        assert_eq!(unit.get_cortical_id_unit_reference(), *b"frc");
+        assert_eq!(unit.get_friendly_name(), "Force Sensor");
+        assert_eq!(unit.get_accepted_wrapped_io_data_type(), "SignedPercentage");
+        assert!(unit.get_default_sensory_hold_last_frame());
+        let cortical_id = unit.get_default_cortical_id_for_group(CorticalUnitIndex::from(0u16));
+        assert_eq!(
+            SensoryCorticalUnit::try_from_cortical_id(&cortical_id),
+            Some(SensoryCorticalUnit::Force)
+        );
+        let topology = unit.get_unit_default_topology();
+        let area = topology.get(&0.into()).expect("Missing Force topology");
+        assert_eq!(area.channel_dimensions_default, [1, 1, 20]);
+    }
+
     mod test_basic_properties {
         use super::*;
 
@@ -1732,6 +1749,57 @@ mod test_sensory_cortical_unit {
                 .get(&0.into())
                 .expect("Missing topology entry for Vision area 0");
             assert_eq!(unit.channel_dimensions_default, [128, 128, 3]);
+        }
+
+        #[test]
+        fn test_visual_io_units_default_consecutive_fire_count_to_unlimited() {
+            for unit in [
+                SensoryCorticalUnit::Vision,
+                SensoryCorticalUnit::SegmentedVision,
+                SensoryCorticalUnit::DepthMap,
+                SensoryCorticalUnit::ObjectSegmentationInput,
+            ] {
+                assert_eq!(
+                    unit.get_default_consecutive_fire_count(),
+                    Some(0),
+                    "{unit:?}"
+                );
+            }
+            for unit in [
+                MotorCorticalUnit::SimpleVisionOutput,
+                MotorCorticalUnit::ObjectSegmentation,
+                MotorCorticalUnit::PoseEstimation,
+            ] {
+                assert_eq!(
+                    unit.get_default_consecutive_fire_count(),
+                    Some(0),
+                    "{unit:?}"
+                );
+            }
+            assert_eq!(
+                SensoryCorticalUnit::Infrared.get_default_consecutive_fire_count(),
+                None
+            );
+            assert_eq!(
+                MotorCorticalUnit::RotaryMotor.get_default_consecutive_fire_count(),
+                None
+            );
+        }
+
+        #[test]
+        fn test_every_io_unit_creation_default_is_mp_driven_psp_on() {
+            for unit in SensoryCorticalUnit::list_all() {
+                assert!(
+                    unit.get_default_mp_driven_psp(),
+                    "input unit {unit:?} should default MP-driven PSP on"
+                );
+            }
+            for unit in MotorCorticalUnit::list_all() {
+                assert!(
+                    unit.get_default_mp_driven_psp(),
+                    "output unit {unit:?} should default MP-driven PSP on"
+                );
+            }
         }
 
         #[test]
@@ -2402,6 +2470,233 @@ mod test_sensory_cortical_unit {
                 MotorCorticalUnit::SpatialPointer.get_snake_case_name(),
                 "spatial_pointer"
             );
+        }
+    }
+
+    /// Tests for the `Muscle` motor unit: one absolute-only percentage area.
+    mod test_muscle_unit {
+        use super::*;
+
+        #[test]
+        fn test_muscle_id_and_template() {
+            let id = MotorCorticalUnit::get_cortical_ids_array_for_muscle_with_parameters(
+                FrameChangeHandling::Absolute,
+                PercentageNeuronPositioning::Linear,
+                CorticalUnitIndex::from(0u16),
+            )[0];
+            let bytes = id.as_bytes();
+            assert_eq!(bytes[0], b'o', "Muscle must be an OPU");
+            assert_eq!(&bytes[1..4], b"mus");
+            let from_b64 = CorticalID::try_from_base_64(&id.as_base_64()).unwrap();
+            assert_eq!(from_b64, id);
+            assert_eq!(MotorCorticalUnit::Muscle.get_number_cortical_areas(), 1);
+            assert_eq!(
+                MotorCorticalUnit::Muscle.get_friendly_name(),
+                "Muscle Activation"
+            );
+            assert_eq!(MotorCorticalUnit::Muscle.get_snake_case_name(), "muscle");
+            assert_eq!(
+                MotorCorticalUnit::try_from_legacy_subtype("mus"),
+                Some(
+                    MotorCorticalUnit::Muscle
+                        .get_default_cortical_id_for_group(CorticalUnitIndex::from(0u16))
+                )
+            );
+            let topology = MotorCorticalUnit::Muscle.get_unit_default_topology();
+            assert_eq!(topology.len(), 1);
+            let area = topology.get(&0.into()).expect("Missing Muscle topology");
+            assert_eq!(area.channel_dimensions_default, [1, 1, 20]);
+            assert_eq!(area.channel_dimensions_max, [1, 1, 1024]);
+        }
+    }
+
+    /// Tests for the `MidiOutput` motor unit: Notes and Expression areas.
+    mod test_midi_output_unit {
+        use super::*;
+
+        fn ids() -> [CorticalID; 2] {
+            MotorCorticalUnit::get_cortical_ids_array_for_midi_output_with_parameters(
+                FrameChangeHandling::Absolute,
+                PercentageNeuronPositioning::Linear,
+                CorticalUnitIndex::from(0u16),
+            )
+        }
+
+        #[test]
+        fn test_midi_output_subtype_code_round_trips() {
+            for (i, id) in ids().iter().enumerate() {
+                let bytes = id.as_bytes();
+                assert_eq!(bytes[0], b'o', "MidiOutput must be an OPU");
+                assert_eq!(&bytes[1..4], b"mid", "MidiOutput subtype must be 'mid'");
+                assert_eq!(*id.io_cortical_sub_unit_index(), i as u8);
+                let from_b64 = CorticalID::try_from_base_64(&id.as_base_64()).unwrap();
+                assert_eq!(&from_b64, id);
+                let from_bytes = CorticalID::try_from_bytes(bytes).unwrap();
+                assert_eq!(&from_bytes, id);
+            }
+            assert_ne!(ids()[0], ids()[1]);
+            assert_eq!(
+                MotorCorticalUnit::MidiOutput.get_cortical_id_unit_reference(),
+                *b"mid"
+            );
+            assert_eq!(
+                MotorCorticalUnit::try_from_legacy_subtype("mid"),
+                Some(
+                    MotorCorticalUnit::MidiOutput
+                        .get_default_cortical_id_for_group(CorticalUnitIndex::from(0u16))
+                )
+            );
+        }
+
+        #[test]
+        fn test_midi_output_declares_two_named_areas() {
+            assert_eq!(MotorCorticalUnit::MidiOutput.get_number_cortical_areas(), 2);
+            assert_eq!(
+                MotorCorticalUnit::MidiOutput.get_sub_unit_display_names(),
+                Some(&["Notes", "Expression"][..])
+            );
+            assert_eq!(
+                MotorCorticalUnit::MidiOutput.get_friendly_name(),
+                "MIDI Output"
+            );
+            assert_eq!(
+                MotorCorticalUnit::MidiOutput.get_snake_case_name(),
+                "midi_output"
+            );
+        }
+
+        #[test]
+        fn test_midi_output_default_and_maximum_dims() {
+            let topology = MotorCorticalUnit::MidiOutput.get_unit_default_topology();
+            assert_eq!(topology.len(), 2);
+            let notes = topology.get(&0.into()).expect("Missing Notes topology");
+            assert_eq!(notes.channel_dimensions_default, [128, 1, 1]);
+            assert_eq!(notes.channel_dimensions_max, [128, 1, 1]);
+            let expression = topology
+                .get(&1.into())
+                .expect("Missing Expression topology");
+            assert_eq!(expression.channel_dimensions_default, [5, 1, 10]);
+            assert_eq!(expression.channel_dimensions_max, [5, 1, 1024]);
+        }
+    }
+
+    /// Tests for the `MidiInput` sensor unit: Notes and Expression areas, the
+    /// sensor-side mirror of `MidiOutput`.
+    mod test_midi_input_unit {
+        use super::*;
+
+        fn ids() -> [CorticalID; 2] {
+            SensoryCorticalUnit::get_cortical_ids_array_for_midi_input_with_parameters(
+                FrameChangeHandling::Absolute,
+                PercentageNeuronPositioning::Linear,
+                CorticalUnitIndex::from(0u16),
+            )
+        }
+
+        #[test]
+        fn test_midi_input_is_an_ipu_with_mid_subtype() {
+            for (i, id) in ids().iter().enumerate() {
+                let bytes = id.as_bytes();
+                assert_eq!(bytes[0], b'i', "MidiInput must be an IPU");
+                assert_eq!(&bytes[1..4], b"mid", "MidiInput subtype must be 'mid'");
+                assert_eq!(*id.io_cortical_sub_unit_index(), i as u8);
+                let from_b64 = CorticalID::try_from_base_64(&id.as_base_64()).unwrap();
+                assert_eq!(&from_b64, id);
+                assert_eq!(
+                    SensoryCorticalUnit::try_from_cortical_id(id),
+                    Some(SensoryCorticalUnit::MidiInput)
+                );
+            }
+            assert_ne!(ids()[0], ids()[1]);
+        }
+
+        #[test]
+        fn test_midi_input_declares_two_areas_and_names() {
+            assert_eq!(
+                SensoryCorticalUnit::MidiInput.get_number_cortical_areas(),
+                2
+            );
+            assert_eq!(
+                SensoryCorticalUnit::MidiInput.get_friendly_name(),
+                "MIDI Input"
+            );
+            assert_eq!(
+                SensoryCorticalUnit::MidiInput.get_snake_case_name(),
+                "midi_input"
+            );
+        }
+
+        #[test]
+        fn test_midi_input_area_titles_match_midi_output_format() {
+            let input = SensoryCorticalUnit::MidiInput;
+            assert_eq!(
+                input.get_sub_unit_display_names(),
+                Some(&["Notes", "Expression"][..])
+            );
+            assert_eq!(
+                input.get_sub_unit_display_names(),
+                MotorCorticalUnit::MidiOutput.get_sub_unit_display_names()
+            );
+            assert_eq!(
+                input.build_sub_unit_area_name(None, 0, 2).as_deref(),
+                Some("MIDI Input (Notes) Unit 2")
+            );
+            assert_eq!(
+                input.build_sub_unit_area_name(None, 1, 2).as_deref(),
+                Some("MIDI Input (Expression) Unit 2")
+            );
+            assert_eq!(
+                input.build_sub_unit_area_name(Some("L"), 1, 0).as_deref(),
+                Some("L (Expression)")
+            );
+            assert_eq!(input.build_sub_unit_area_name(None, 2, 0), None);
+            assert_eq!(
+                MotorCorticalUnit::MidiOutput
+                    .build_sub_unit_area_name(None, 0, 2)
+                    .as_deref(),
+                Some("MIDI Output (Notes) Unit 2")
+            );
+        }
+
+        #[test]
+        fn test_other_sensor_units_keep_their_titles() {
+            for unit in [
+                SensoryCorticalUnit::Vision,
+                SensoryCorticalUnit::AudioInput,
+                SensoryCorticalUnit::SegmentedVision,
+            ] {
+                assert_eq!(unit.get_sub_unit_display_names(), None);
+                assert_eq!(unit.build_sub_unit_area_name(None, 0, 0), None);
+                assert_eq!(unit.build_sub_unit_area_name(Some("L"), 1, 0), None);
+            }
+        }
+
+        #[test]
+        fn test_midi_input_default_and_maximum_dims_match_midi_output() {
+            let input = SensoryCorticalUnit::MidiInput.get_unit_default_topology();
+            let output = MotorCorticalUnit::MidiOutput.get_unit_default_topology();
+            for sub in [0u8, 1u8] {
+                let i = input.get(&sub.into()).expect("Missing input topology");
+                let o = output.get(&sub.into()).expect("Missing output topology");
+                assert_eq!(i.channel_dimensions_default, o.channel_dimensions_default);
+                assert_eq!(i.channel_dimensions_min, o.channel_dimensions_min);
+                assert_eq!(i.channel_dimensions_max, o.channel_dimensions_max);
+            }
+        }
+
+        #[test]
+        fn test_midi_input_fires_below_the_quietest_velocity_and_does_not_accumulate() {
+            // Quietest velocity (1 of 127) is a potential of about 2 on the 0..=255 scale.
+            let quietest = 255.0_f64 / 127.0;
+            let threshold = SensoryCorticalUnit::MidiInput
+                .get_default_firing_threshold()
+                .expect("MidiInput declares a firing threshold");
+            assert!(threshold <= 1.0 && threshold < quietest);
+            assert_eq!(
+                SensoryCorticalUnit::MidiInput.get_default_mp_charge_accumulation(),
+                Some(false)
+            );
+            assert!(!SensoryCorticalUnit::MidiInput.get_default_sensory_hold_last_frame());
         }
     }
 

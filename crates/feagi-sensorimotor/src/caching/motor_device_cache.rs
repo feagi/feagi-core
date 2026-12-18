@@ -258,6 +258,15 @@ macro_rules! motor_unit_functions {
                             percentage_neuron_positioning,
                         )?
                     }
+                    (Some(&id0), None) if MotorCorticalUnit::$motor_unit == MotorCorticalUnit::Muscle => {
+                        // Zero excitation unless driven: silent channels read 0.0 every frame.
+                        PercentageNeuronVoxelXYZPDecoder::new_box_zero_when_silent(
+                            id0,
+                            z_neuron_resolution,
+                            number_channels,
+                            percentage_neuron_positioning,
+                        )?
+                    }
                     (Some(&id0), None) => {
                         // Single-area percentage type (e.g., CountOutput)
                         PercentageNeuronVoxelXYZPDecoder::new_box(
@@ -675,16 +684,56 @@ macro_rules! motor_unit_functions {
 
         motor_unit_functions!(@generate_similar_functions $motor_unit, AudioSpectrumFrame);
     };
+
+    // Arm for MidiFrame: two areas (Notes, Expression) decoded by one decoder.
+    (@generate_functions
+        $motor_unit:ident,
+        MidiFrame
+    ) => {
+        ::paste::paste! {
+            pub fn [<$motor_unit:snake _register>](
+                &mut self,
+                unit: CorticalUnitIndex,
+                number_channels: CorticalChannelCount,
+                frame_change_handling: FrameChangeHandling,
+                midi_properties: MidiProperties,
+                percentage_neuron_positioning: PercentageNeuronPositioning
+                ) -> Result<(), FeagiDataError>
+            {
+                let cortical_ids = MotorCorticalUnit::[<get_cortical_ids_array_for_ $motor_unit:snake _with_parameters>](frame_change_handling, percentage_neuron_positioning, unit);
+                let decoder: Box<dyn NeuronVoxelXYZPDecoder + Sync + Send> = MidiOutputNeuronVoxelXYZPDecoder::new_box(
+                    cortical_ids[0],
+                    cortical_ids[1],
+                    midi_properties,
+                    percentage_neuron_positioning,
+                    number_channels)?;
+
+                let io_props: serde_json::Map<String, serde_json::Value> = json!({
+                    "frame_change_handling": frame_change_handling,
+                    "percentage_neuron_positioning": percentage_neuron_positioning
+                }).as_object().unwrap().clone();
+
+                let initial_val: WrappedIOData = WrappedIOType::MidiFrame(Some(midi_properties)).create_blank_data_of_type()?;
+                self.register(MotorCorticalUnit::$motor_unit, unit, decoder, io_props, number_channels, initial_val)?;
+                Ok(())
+            }
+        }
+
+        motor_unit_functions!(@generate_similar_functions $motor_unit, MidiFrame);
+    };
 }
 
 /// A single decoded motor value, flattened to one scalar per axis/channel.
 ///
 /// Multi-dimensional decode outputs (e.g. `SpatialPointer` 3D) are flattened into
 /// one entry per axis so downstream consumers can address every value with a
-/// `(group, channel)` pair regardless of dimensionality.
+/// `(unit, group, channel)` triple regardless of dimensionality.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecodedMotorValue {
-    /// Cortical unit index (a.k.a. device group).
+    /// Motor unit type that produced this value. A group index is only unique
+    /// within one unit type, so `(unit, group, channel)` identifies the value.
+    pub unit: MotorCorticalUnit,
+    /// Cortical unit index (a.k.a. device group), unique per `unit` type.
     pub group: u32,
     /// Flattened channel index. For scalar units this is the source channel; for
     /// N-dimensional units it is `source_channel * N + axis`.
@@ -746,6 +795,9 @@ pub struct MotorDeviceCache {
     previous_burst: Instant,
     #[allow(dead_code)]
     is_active: bool,
+    /// Local unit index -> unit index FEAGI assigned. Applied when decoders are baked; kept
+    /// across [`Self::reset`] because it belongs to the session, not to the devices.
+    unit_index_overrides: HashMap<(MotorCorticalUnit, CorticalUnitIndex), CorticalUnitIndex>,
 }
 
 impl std::fmt::Debug for MotorDeviceCache {
@@ -770,7 +822,39 @@ impl MotorDeviceCache {
             byte_data: FeagiByteContainer::new_empty(),
             previous_burst: Instant::now(),
             is_active: false,
+            unit_index_overrides: HashMap::new(),
         }
+    }
+
+    /// Replaces the assigned unit indexes and bakes every registered decoder again with them
+    /// (`local index -> assigned index`; units without an entry use their local index). Devices
+    /// registered or imported later are baked with the overrides too. Call before data flows.
+    pub fn set_unit_index_overrides(
+        &mut self,
+        overrides: HashMap<(MotorCorticalUnit, CorticalUnitIndex), CorticalUnitIndex>,
+    ) -> Result<(), FeagiDataError> {
+        self.unit_index_overrides = overrides;
+        for ((motor_unit, local_index), cache) in self.motor_cortical_unit_caches.iter_mut() {
+            let baked = self
+                .unit_index_overrides
+                .get(&(*motor_unit, *local_index))
+                .copied()
+                .unwrap_or(*local_index);
+            cache.rebake_decoder_for_unit_index(motor_unit, baked)?;
+        }
+        Ok(())
+    }
+
+    /// The unit index the decoder of `(motor_unit, local_index)` is baked with.
+    pub fn baked_unit_index(
+        &self,
+        motor_unit: MotorCorticalUnit,
+        local_index: CorticalUnitIndex,
+    ) -> CorticalUnitIndex {
+        self.unit_index_overrides
+            .get(&(motor_unit, local_index))
+            .copied()
+            .unwrap_or(local_index)
     }
 
     /// Ingest already-decoded motor neuron data and run callbacks.
@@ -811,6 +895,30 @@ impl MotorDeviceCache {
     }
 
     motor_cortical_units!(motor_unit_functions);
+
+    /// Friendly name (label) of a registered motor unit, if one was set.
+    pub fn get_unit_friendly_name(
+        &self,
+        motor_cortical_unit: MotorCorticalUnit,
+        unit_index: CorticalUnitIndex,
+    ) -> Result<&Option<String>, FeagiDataError> {
+        let motor_stream_caches =
+            self.try_get_motor_channel_stream_caches(motor_cortical_unit, unit_index)?;
+        Ok(motor_stream_caches.get_friendly_name())
+    }
+
+    /// Sets the friendly name (label) of a registered motor unit, any type. It is exported
+    /// as the unit's `friendly_name` in the registration JSON; `None` clears it.
+    pub fn set_unit_friendly_name(
+        &mut self,
+        motor_cortical_unit: MotorCorticalUnit,
+        unit_index: CorticalUnitIndex,
+        friendly_name: Option<String>,
+    ) -> Result<(), FeagiDataError> {
+        let motor_stream_caches =
+            self.try_get_motor_channel_stream_caches_mut(motor_cortical_unit, unit_index)?;
+        motor_stream_caches.set_friendly_name(friendly_name)
+    }
 
     /// Registers a positional-servo group that emits target-and-speed pairs.
     ///
@@ -932,8 +1040,14 @@ impl MotorDeviceCache {
                     unit_definition,
                     encoder_definition,
                 )?;
+                let mut new_unit = new_unit;
+                let local_index = unit_definition.cortical_unit_index;
+                let baked = self.baked_unit_index(*motor_unit, local_index);
+                if baked != local_index {
+                    new_unit.rebake_decoder_for_unit_index(motor_unit, baked)?;
+                }
                 self.motor_cortical_unit_caches
-                    .insert((*motor_unit, unit_definition.cortical_unit_index), new_unit);
+                    .insert((*motor_unit, local_index), new_unit);
             }
         }
         Ok(())
@@ -958,7 +1072,7 @@ impl MotorDeviceCache {
     }
 
     /// Reads every registered motor unit's latest post-processed decode output as a
-    /// flat snapshot of scalar `(group, channel, mode, value)` tuples.
+    /// flat snapshot of scalar `(unit, group, channel, mode, value)` entries.
     ///
     /// This is the generic, type-erased accessor used to build motor command maps for
     /// downstream clients without needing per-unit typed reads. Multi-axis units are
@@ -976,9 +1090,33 @@ impl MotorDeviceCache {
         self.read_decoded_motor_snapshot_filtered(true)
     }
 
+    /// True when `channel` of the registered unit `(motor_unit, group)` received data on the
+    /// most recent decode tick (false when that tick carried nothing for it).
+    ///
+    /// Lets a caller tell "this tick fired" from "cached value from an earlier tick".
+    /// Errors when the unit is not registered or the channel is out of range.
+    pub fn motor_channel_updated_last_decode(
+        &self,
+        motor_unit: MotorCorticalUnit,
+        group: CorticalUnitIndex,
+        channel: u32,
+    ) -> Result<bool, FeagiDataError> {
+        let unit_cache = self.try_get_motor_channel_stream_caches(motor_unit, group)?;
+        if (channel as usize) >= unit_cache.channel_count_usize() {
+            return Err(FeagiDataError::BadParameters(format!(
+                "Channel {} is out of range for {} of cortical unit index {} ({} channels)!",
+                channel,
+                motor_unit,
+                group,
+                unit_cache.channel_count_usize()
+            )));
+        }
+        Ok(unit_cache.channel_updated_last_decode(channel as usize))
+    }
+
     fn read_decoded_motor_snapshot_filtered(&self, updated_only: bool) -> Vec<DecodedMotorValue> {
         let mut snapshot: Vec<DecodedMotorValue> = Vec::new();
-        for ((_motor_unit, cortical_unit_index), unit_cache) in
+        for ((motor_unit, cortical_unit_index), unit_cache) in
             self.motor_cortical_unit_caches.iter()
         {
             let group = cortical_unit_index.get() as u32;
@@ -1004,6 +1142,7 @@ impl MotorDeviceCache {
                         channel as u32 * axis_count + axis as u32
                     };
                     snapshot.push(DecodedMotorValue {
+                        unit: *motor_unit,
                         group,
                         channel: flattened_channel,
                         mode,
@@ -1071,15 +1210,18 @@ impl MotorDeviceCache {
             )));
         }
 
-        self.motor_cortical_unit_caches.insert(
-            (motor_type, unit_index),
-            MotorCorticalUnitCache::new(
-                neuron_decoder,
-                io_configuration_flags,
-                number_channels,
-                initial_cached_value,
-            )?,
-        );
+        let mut new_unit = MotorCorticalUnitCache::new(
+            neuron_decoder,
+            io_configuration_flags,
+            number_channels,
+            initial_cached_value,
+        )?;
+        let baked = self.baked_unit_index(motor_type, unit_index);
+        if baked != unit_index {
+            new_unit.rebake_decoder_for_unit_index(&motor_type, baked)?;
+        }
+        self.motor_cortical_unit_caches
+            .insert((motor_type, unit_index), new_unit);
 
         Ok(())
     }
@@ -1291,5 +1433,144 @@ impl Default for MotorDeviceCache {
 impl Display for MotorDeviceCache {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         Ok(writeln!(f, "Motor Device Cache:")?)
+    }
+}
+
+#[cfg(test)]
+mod midi_output_cache_tests {
+    use super::*;
+    use feagi_structures::neuron_voxels::xyzp::NeuronVoxelXYZPArrays;
+
+    /// Several instruments are several units: a frame that fires only unit 1's
+    /// Notes column reaches unit 1 and leaves unit 0 silent.
+    #[test]
+    fn midi_output_units_decode_independently() {
+        let handling = FrameChangeHandling::Absolute;
+        let positioning = PercentageNeuronPositioning::Linear;
+        let properties = MidiProperties::new(128, 10).unwrap();
+        let channels = CorticalChannelCount::new(1).unwrap();
+        let unit0 = CorticalUnitIndex::from(0u16);
+        let unit1 = CorticalUnitIndex::from(1u16);
+
+        let mut cache = MotorDeviceCache::new();
+        for unit in [unit0, unit1] {
+            cache
+                .midi_output_register(unit, channels, handling, properties, positioning)
+                .unwrap();
+        }
+
+        let unit1_notes_id =
+            MotorCorticalUnit::get_cortical_ids_array_for_midi_output_with_parameters(
+                handling,
+                positioning,
+                unit1,
+            )[0];
+        let mut arrays = NeuronVoxelXYZPArrays::new();
+        arrays.push_raw(5, 0, 0, 192.0);
+        let mut neurons = CorticalMappedXYZPNeuronVoxels::new();
+        neurons.insert(unit1_notes_id, arrays);
+        cache
+            .ingest_neuron_data_and_run_callbacks(neurons, Instant::now())
+            .unwrap();
+
+        let channel = CorticalChannelIndex::from(0u32);
+        let frame0 = cache
+            .midi_output_read_postprocessed_cache_value(unit0, channel)
+            .unwrap();
+        let frame1 = cache
+            .midi_output_read_postprocessed_cache_value(unit1, channel)
+            .unwrap();
+        assert_eq!(frame1.notes.strength(5), 192.0 / 255.0);
+        assert_eq!(frame1.notes.sounding_count(), 1);
+        assert!(frame0.notes.strengths().iter().all(|s| *s == 0.0));
+        assert_eq!(frame0.expression.driven_count(), 0);
+    }
+
+    /// A unit label set on the cache is exported as the unit's `friendly_name`.
+    #[test]
+    fn midi_output_unit_label_round_trips_into_registration_json() {
+        let handling = FrameChangeHandling::Absolute;
+        let positioning = PercentageNeuronPositioning::Linear;
+        let properties = MidiProperties::new(128, 10).unwrap();
+        let channels = CorticalChannelCount::new(1).unwrap();
+        let unit0 = CorticalUnitIndex::from(0u16);
+
+        let mut cache = MotorDeviceCache::new();
+        cache
+            .midi_output_register(unit0, channels, handling, properties, positioning)
+            .unwrap();
+        assert_eq!(
+            cache
+                .get_unit_friendly_name(MotorCorticalUnit::MidiOutput, unit0)
+                .unwrap(),
+            &None
+        );
+        cache
+            .set_unit_friendly_name(
+                MotorCorticalUnit::MidiOutput,
+                unit0,
+                Some("Lead (1)".to_string()),
+            )
+            .unwrap();
+        assert!(cache
+            .set_unit_friendly_name(
+                MotorCorticalUnit::MidiOutput,
+                CorticalUnitIndex::from(9u16),
+                None
+            )
+            .is_err());
+
+        let mut definition = JSONInputOutputDefinition::new();
+        cache.export_to_output_definition(&mut definition).unwrap();
+        let exported = definition.get_output_units_and_decoder_properties();
+        let units = exported.get(&MotorCorticalUnit::MidiOutput).unwrap();
+        assert_eq!(units[0].0.friendly_name.as_deref(), Some("Lead (1)"));
+    }
+}
+
+#[cfg(test)]
+mod channel_updated_last_decode_tests {
+    use super::*;
+    use feagi_structures::neuron_voxels::xyzp::NeuronVoxelXYZPArrays;
+
+    /// A decode carrying a firing voxel marks the channel updated; the next decode
+    /// without it clears the flag.
+    #[test]
+    fn misc_channel_flag_follows_the_last_decode() {
+        let handling = FrameChangeHandling::Absolute;
+        let dims = MiscDataDimensions::new(4, 1, 1).unwrap();
+        let channels = CorticalChannelCount::new(1).unwrap();
+        let unit = CorticalUnitIndex::from(0u16);
+        let mut cache = MotorDeviceCache::new();
+        cache
+            .misc_data_register(unit, channels, handling, dims)
+            .unwrap();
+
+        let id =
+            MotorCorticalUnit::get_cortical_ids_array_for_misc_data_with_parameters(handling, unit)
+                [0];
+        let mut arrays = NeuronVoxelXYZPArrays::new();
+        arrays.push_raw(2, 0, 0, 1.0);
+        let mut fired = CorticalMappedXYZPNeuronVoxels::new();
+        fired.insert(id, arrays);
+        cache
+            .ingest_neuron_data_and_run_callbacks(fired, Instant::now())
+            .unwrap();
+        assert!(cache
+            .motor_channel_updated_last_decode(MotorCorticalUnit::MiscData, unit, 0)
+            .unwrap());
+
+        cache
+            .ingest_neuron_data_and_run_callbacks(
+                CorticalMappedXYZPNeuronVoxels::new(),
+                Instant::now(),
+            )
+            .unwrap();
+        assert!(!cache
+            .motor_channel_updated_last_decode(MotorCorticalUnit::MiscData, unit, 0)
+            .unwrap());
+        assert!(cache
+            .motor_channel_updated_last_decode(MotorCorticalUnit::MiscData, unit, 5)
+            .is_err());
     }
 }

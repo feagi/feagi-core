@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::common::{RunId, ScorecardId};
+use super::prediction_record::ClassReadout;
 
 /// Wire/format version of the `RunEvent` contract.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -29,8 +30,59 @@ pub struct ClassBreakdown {
     pub label: String,
     /// Samples of this class whose prediction matched the target.
     pub correct: u64,
-    /// Samples of this class in the scored set.
+    /// Samples of this class in the scored set, including no-answer samples.
     pub total: u64,
+    /// Samples of this class whose class output never fired (or had no frame). They count as
+    /// wrong and are included in `total`.
+    #[serde(default)]
+    pub no_answer: u64,
+    /// Samples of this class whose readout shared the top score between two or more classes.
+    /// They count as wrong and are included in `total`.
+    #[serde(default)]
+    pub tied: u64,
+}
+
+/// A confusion matrix in its published, sparse form. Axis index `i` is `class_ids[i]` and
+/// `labels[i]`; rows are the true class, columns the answered class.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ConfusionSummary {
+    /// Class ids of the axes, ascending.
+    pub class_ids: Vec<u32>,
+    /// Operator-facing label of each axis, aligned to `class_ids`.
+    pub labels: Vec<String>,
+    /// Nonzero cells as `[true_index, answered_index, count]`.
+    pub cells: Vec<[u64; 3]>,
+    /// Per true class: samples that got no answer (nothing fired, or no frame).
+    pub no_answer: Vec<u64>,
+    /// Per true class: samples whose top score was shared by two or more classes.
+    pub tied: Vec<u64>,
+}
+
+/// Stand time of one finished balance attempt, attached to a progress event.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AttemptStand {
+    /// Longest continuous upright run, in seconds.
+    pub balanced_s: f64,
+    /// Support level of the attempt, from 0 to 1.
+    pub support_level: f64,
+    /// `success`, `death`, `interrupted`, `truncated`, `fell`, or `lost_stance`.
+    pub outcome: String,
+    /// Seed the controller used to home the attempt.
+    pub seed: u64,
+    /// True for an unassisted probe attempt between training attempts.
+    #[serde(default)]
+    pub probe: bool,
+    /// Training attempts completed when a probe ran. Absent for a non-probe attempt.
+    #[serde(default)]
+    pub train_attempts_before: Option<u32>,
+    /// Adaptive-assist numbers of the attempt (adaptive attempts only), so results can show
+    /// them while the phase is still running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adaptive: Option<crate::balance_feet::AdaptiveAttemptStats>,
+    /// Walk numbers of the attempt (walking sessions only), so results can show them while the
+    /// phase is still running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub walk: Option<crate::balance_feet::WalkAttemptStats>,
 }
 
 /// Whether a [`RunEventKind::MetricUpdate`] reports interim or final metrics.
@@ -47,6 +99,7 @@ pub enum MetricScope {
 /// TypeScript/desktop side (e.g. `{ "type": "progress", "samples_done": 3, ... }`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)] // Progress is a flat public JSON payload
 pub enum RunEventKind {
     /// The run record exists but has not started.
     Created,
@@ -83,12 +136,15 @@ pub enum RunEventKind {
         /// Operator-facing name of the pair just submitted (image file path tail).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         preview_name: Option<String>,
-        /// Class chosen from the decoder OPU for this sample.
+        /// What the decoder OPU answered for this sample. Absent when the sample was not scored.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        predicted_class: Option<u32>,
+        readout: Option<ClassReadout>,
         /// Per-class confidence read from that OPU. Empty when the sample was not scored.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         class_scores: Vec<f64>,
+        /// Stand time of the attempt that just finished. Absent for sample-wise runs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stand: Option<AttemptStand>,
     },
     /// A metric snapshot — interim ([`MetricScope::Partial`]) or final
     /// ([`MetricScope::Aggregate`]). Values are deterministically ordered.
@@ -100,6 +156,9 @@ pub enum RunEventKind {
         /// Per-class correct counts. Empty for metric packs that are not classification.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         class_breakdown: Vec<ClassBreakdown>,
+        /// Sparse confusion matrix. Absent for metric packs that are not classification.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confusion: Option<ConfusionSummary>,
     },
     /// A `Scorecard` has been produced and persisted by the host.
     ScorecardReady {
@@ -115,9 +174,14 @@ pub enum RunEventKind {
         /// Samples (or holds) planned for the split.
         samples_total: u64,
     },
-    /// The run terminated with an error (includes cooperative cancellation).
+    /// The run terminated with an error.
     Failed {
         /// Human-readable failure description.
+        message: String,
+    },
+    /// The host stopped the run through cooperative cancellation.
+    Cancelled {
+        /// Human-readable cancellation reason.
         message: String,
     },
     /// A non-fatal condition; the run continues (e.g. no detection readout from FEAGI).
@@ -183,8 +247,9 @@ mod tests {
                 image_png_base64: None,
                 mask_png_base64: None,
                 preview_name: None,
-                predicted_class: Some(1),
+                readout: Some(ClassReadout::Class(1)),
                 class_scores: vec![0.2, 0.8],
+                stand: None,
             },
         );
         let json = serde_json::to_string(&event).expect("serialize");
@@ -207,6 +272,7 @@ mod tests {
                 image_png_base64,
                 mask_png_base64,
                 preview_name,
+                stand,
                 ..
             } => {
                 assert_eq!(tick_index, None);
@@ -215,6 +281,7 @@ mod tests {
                 assert_eq!(image_png_base64, None);
                 assert_eq!(mask_png_base64, None);
                 assert_eq!(preview_name, None);
+                assert_eq!(stand, None);
             }
             other => panic!("expected progress, got {other:?}"),
         }
@@ -230,6 +297,7 @@ mod tests {
                 scope: MetricScope::Aggregate,
                 metrics,
                 class_breakdown: Vec::new(),
+                confusion: None,
             },
         );
         let failed = RunEvent::new(
@@ -238,7 +306,13 @@ mod tests {
                 message: "cancelled".to_string(),
             },
         );
-        for event in [update, failed] {
+        let cancelled = RunEvent::new(
+            run_id(),
+            RunEventKind::Cancelled {
+                message: "stopped".to_string(),
+            },
+        );
+        for event in [update, failed, cancelled] {
             let json = serde_json::to_string(&event).expect("serialize");
             let restored: RunEvent = serde_json::from_str(&json).expect("deserialize");
             assert_eq!(event, restored);

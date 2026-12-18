@@ -21,68 +21,9 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use tracing::warn;
 
-/// Complete genome_2_to_1 property mapping
-const PROPERTY_MAPPINGS: &[(&str, &str)] = &[
-    ("_n_cnt-i", "per_voxel_neuron_cnt"),
-    ("gd_vis-b", "visualization"),
-    ("__name-t", "cortical_name"),
-    ("rcordx-i", "relative_coordinate"),
-    ("rcordy-i", "relative_coordinate"),
-    ("rcordz-i", "relative_coordinate"),
-    ("2dcorx-i", "2d_coordinate"),
-    ("2dcory-i", "2d_coordinate"),
-    ("___bbx-i", "block_boundaries"),
-    ("___bby-i", "block_boundaries"),
-    ("___bbz-i", "block_boundaries"),
-    ("__rand-b", "location_generation_type"),
-    ("synatt-f", "synapse_attractivity"),
-    ("pstcr_-f", "postsynaptic_current"),
-    ("pstcrm-f", "postsynaptic_current_max"),
-    ("fire_t-f", "firing_threshold"),
-    ("ftincx-f", "firing_threshold_increment_x"),
-    ("ftincy-f", "firing_threshold_increment_y"),
-    ("ftincz-f", "firing_threshold_increment_z"),
-    ("fthlim-f", "firing_threshold_limit"),
-    ("refrac-i", "refractory_period"),
-    ("leak_c-f", "leak_coefficient"),
-    ("leak_v-f", "leak_variability"),
-    ("c_fr_c-i", "consecutive_fire_cnt_max"),
-    ("snooze-f", "snooze_length"),
-    ("_group-t", "group_id"),
-    ("subgrp-t", "sub_group_id"),
-    // Also map _group to cortical_group for classification (needed by neuroembryogenesis)
-    ("_group-t", "cortical_group"),
-    ("dstmap-d", "cortical_mapping_dst"),
-    ("hmlk-d", "rate_modulated_leak"),
-    ("de_gen-f", "degeneration"),
-    ("pspuni-b", "psp_uniform_distribution"),
-    ("mp_acc-b", "mp_charge_accumulation"),
-    ("mp_psp-b", "mp_driven_psp"),
-    ("memory-b", "is_mem_type"),
-    ("mem__t-i", "longterm_mem_threshold"),
-    ("mem_gr-i", "lifespan_growth_rate"),
-    ("mem_ls-i", "init_lifespan"),
-    ("tmpdpt-i", "temporal_depth"),
-    ("mplrn-b", "mp_learning_enabled"),
-    ("mpchg-t", "mp_change_mode"),
-    ("mpdlq-f", "mp_delta_quantization"),
-    ("mprtq-f", "mp_ratio_quantization"),
-    ("mnwin-i", "min_window_activity"),
-    ("scnsk-f", "scan_skip_density"),
-    ("excite-f", "neuron_excitability"),
-    ("devcnt-i", "dev_count"),
-    ("twinrf-t", "memory_twin_of"),
-    ("brsten-b", "burst_engine_active"),
-    ("spktrn-b", "spike_train"),
-    ("modls-d", "modulators"),
-];
-
 /// Build property mapping lookup table
 fn build_property_map() -> HashMap<String, String> {
-    PROPERTY_MAPPINGS
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect()
+    crate::area_property_table::load_suffix_map()
 }
 
 /// Template for hierarchical genome area
@@ -106,7 +47,6 @@ fn create_area_template() -> serde_json::Map<String, Value> {
     template.insert("leak_coefficient".to_string(), json!(0.0));
     template.insert("neuron_excitability".to_string(), json!(1.0));
     template.insert("postsynaptic_current".to_string(), json!(1.0));
-    template.insert("psp_uniform_distribution".to_string(), json!(false));
 
     template
 }
@@ -198,8 +138,15 @@ pub fn convert_flat_to_hierarchical_full(flat_genome: &Value) -> EvoResult<Value
         hierarchical.insert("signatures".to_string(), signatures.clone());
     }
 
-    // Copy metadata
-    for field in &["genome_id", "genome_title", "version", "timestamp"] {
+    // Copy metadata. `genome_schema_version` must survive so the chain starts at the
+    // stamped version instead of re-running migrators on an already-migrated genome.
+    for field in &[
+        "genome_id",
+        "genome_title",
+        "version",
+        "genome_schema_version",
+        "timestamp",
+    ] {
         if let Some(value) = flat_genome.get(field) {
             hierarchical.insert(field.to_string(), value.clone());
         }
@@ -220,6 +167,9 @@ pub fn convert_flat_to_hierarchical_full(flat_genome: &Value) -> EvoResult<Value
         hierarchical.insert("classifiers".to_string(), classifiers.clone());
     } else {
         hierarchical.insert("classifiers".to_string(), json!({}));
+    }
+    if let Some(plates) = flat_genome.get("io_plates") {
+        hierarchical.insert("io_plates".to_string(), plates.clone());
     }
     if let Some(history) = flat_genome.get("change_history") {
         hierarchical.insert("change_history".to_string(), history.clone());
@@ -261,7 +211,8 @@ fn area_has_flat_suffix(
         .any(|key| key.starts_with(&prefix) && key.ends_with(suffix))
 }
 
-/// Power defaults: no synapse degeneration, full PSP on every outgoing synapse.
+/// Power defaults: no synapse degeneration. (An absent `pspuni-b` leaves the property absent, and
+/// the area type's default applies: see `default_psp_uniform_distribution`.)
 fn apply_power_area_defaults(
     cortical_id: &str,
     flat_blueprint: &serde_json::Map<String, Value>,
@@ -272,9 +223,6 @@ fn apply_power_area_defaults(
     }
     if !area_has_flat_suffix(flat_blueprint, cortical_id, "de_gen-f") {
         area_data.insert("degeneration".to_string(), json!(0.0));
-    }
-    if !area_has_flat_suffix(flat_blueprint, cortical_id, "pspuni-b") {
-        area_data.insert("psp_uniform_distribution".to_string(), json!(true));
     }
 }
 
@@ -499,6 +447,87 @@ fn process_coordinate_property(
     Ok(())
 }
 
+/// Bring one object-form dstmap rule to the canonical shape, or say why it cannot be.
+///
+/// Rules reach the genome from several writers. Some use the short name `psc_multiplier` for
+/// `postSynapticCurrent_multiplier`, and some omit `plasticity_flag`. The burst engine reads
+/// the long name and defaults a missing multiplier to 1, so such a rule works live; a loader
+/// that required the long name dropped it on the next save or load. This one repairs the
+/// aliases and defaults (multiplier 1, plasticity off, the values the runtime already uses)
+/// and rejects only what cannot be repaired: no `morphology_id`, a conflicting pair of
+/// multiplier keys, or a non-boolean `plasticity_flag`. Plasticity parameters are checked
+/// separately by `require_plasticity_params`, because a mapping update may inherit them.
+///
+/// Returns `true` when the rule was changed.
+pub fn normalize_dstmap_rule_object(
+    rule: &mut serde_json::Map<String, Value>,
+) -> Result<bool, String> {
+    let mut changed = false;
+    let morphology_ok = rule
+        .get("morphology_id")
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| !s.is_empty());
+    if !morphology_ok {
+        return Err("morphology_id must be a non-empty string".to_string());
+    }
+
+    if let Some(short) = rule.remove("psc_multiplier") {
+        changed = true;
+        match rule.get("postSynapticCurrent_multiplier") {
+            Some(long) if long != &short => {
+                return Err(format!(
+                    "psc_multiplier ({}) and postSynapticCurrent_multiplier ({}) disagree",
+                    short, long
+                ));
+            }
+            Some(_) => {}
+            None => {
+                rule.insert("postSynapticCurrent_multiplier".to_string(), short);
+            }
+        }
+    }
+    if !rule.contains_key("postSynapticCurrent_multiplier") {
+        rule.insert("postSynapticCurrent_multiplier".to_string(), json!(1.0));
+        changed = true;
+    }
+    match rule.get("plasticity_flag") {
+        Some(v) if v.is_boolean() => {}
+        Some(v) => return Err(format!("plasticity_flag must be a boolean, got {}", v)),
+        None => {
+            rule.insert("plasticity_flag".to_string(), json!(false));
+            changed = true;
+        }
+    }
+
+    if changed {
+        warn!(
+            target: "feagi-evo",
+            "dstmap rule {:?} normalized (psc_multiplier alias or missing defaults filled)",
+            rule.get("morphology_id")
+        );
+    }
+    Ok(changed)
+}
+
+/// A plastic rule (plasticity_flag true) needs the full plasticity parameter set.
+pub fn require_plasticity_params(rule: &serde_json::Map<String, Value>) -> Result<(), String> {
+    if rule.get("plasticity_flag").and_then(|v| v.as_bool()) == Some(true) {
+        let missing: Vec<&str> = [
+            "plasticity_constant",
+            "ltp_multiplier",
+            "ltd_multiplier",
+            "plasticity_window",
+        ]
+        .into_iter()
+        .filter(|k| !rule.contains_key(*k))
+        .collect();
+        if !missing.is_empty() {
+            return Err(format!("plastic rule is missing keys {:?}", missing));
+        }
+    }
+    Ok(())
+}
+
 /// Process destination mapping (dstmap) - COMPLETE implementation
 fn process_dstmap(
     dstmap_value: &Value,
@@ -512,10 +541,12 @@ fn process_dstmap(
     let mut hierarchical_dstmap = serde_json::Map::new();
 
     for (destination_area, rules) in dstmap_obj {
-        let rules_array = match rules.as_array() {
-            Some(arr) => arr,
-            None => continue,
-        };
+        let rules_array = rules.as_array().ok_or_else(|| {
+            EvoError::InvalidGenome(format!(
+                "dstmap rules for destination {} must be an array, got {}",
+                destination_area, rules
+            ))
+        })?;
 
         let mut converted_rules = Vec::new();
 
@@ -524,61 +555,35 @@ fn process_dstmap(
             // - Array format (legacy flat): ["projector", 1, 1.0, false, ...]
             // - Object format (already hierarchical-like): {"morphology_id": "...", ...}
             if let Some(rule_obj) = rule.as_object() {
-                // Minimal validation to avoid silently accepting garbage.
-                if !rule_obj.contains_key("morphology_id")
-                    || !rule_obj.contains_key("postSynapticCurrent_multiplier")
-                    || !rule_obj.contains_key("plasticity_flag")
-                {
-                    warn!(
-                        target: "feagi-evo",
-                        "Invalid dstmap rule object for destination {}: missing required keys",
-                        destination_area
-                    );
-                    continue;
-                }
-
-                // Strict plasticity validation (no backward compatibility):
-                // If plasticity_flag=true, the full plasticity parameter set must be present.
-                if rule_obj.get("plasticity_flag").and_then(|v| v.as_bool()) == Some(true) {
-                    let required = [
-                        "plasticity_constant",
-                        "ltp_multiplier",
-                        "ltd_multiplier",
-                        "plasticity_window",
-                    ];
-                    let missing: Vec<&str> = required
-                        .iter()
-                        .copied()
-                        .filter(|k| !rule_obj.contains_key(*k))
-                        .collect();
-                    if !missing.is_empty() {
-                        warn!(
-                            target: "feagi-evo",
-                            "Invalid plastic dstmap rule object for destination {}: missing keys {:?}",
-                            destination_area,
-                            missing
-                        );
-                        continue;
-                    }
-                }
-
-                converted_rules.push(Value::Object(rule_obj.clone()));
+                // Never drop a rule: repair the known aliases and defaults, or fail the
+                // conversion with the destination named. A dropped rule disappears from the
+                // brain on the next save or load without any other sign.
+                let mut rule_obj = rule_obj.clone();
+                normalize_dstmap_rule_object(&mut rule_obj)
+                    .and_then(|_| require_plasticity_params(&rule_obj))
+                    .map_err(|reason| {
+                        EvoError::InvalidGenome(format!(
+                            "dstmap rule for destination {}: {}",
+                            destination_area, reason
+                        ))
+                    })?;
+                converted_rules.push(Value::Object(rule_obj));
                 continue;
             }
 
-            let rule_array = match rule.as_array() {
-                Some(arr) => arr,
-                None => continue,
-            };
+            let rule_array = rule.as_array().ok_or_else(|| {
+                EvoError::InvalidGenome(format!(
+                    "dstmap rule for destination {} must be an object or an array, got {}",
+                    destination_area, rule
+                ))
+            })?;
 
             // Validate minimum required elements
             if rule_array.len() < 4 {
-                warn!(
-                    target: "feagi-evo",
-                    "Invalid mapping recipe format (need at least 4 elements): {:?}",
-                    rule_array
-                );
-                continue;
+                return Err(EvoError::InvalidGenome(format!(
+                    "dstmap rule for destination {} needs at least 4 elements, got {:?}",
+                    destination_area, rule_array
+                )));
             }
 
             // Parse rule (flat array format):
@@ -647,24 +652,71 @@ fn process_dstmap(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use feagi_structures::genomic::cortical_area::PSP_UNIFORM_DISTRIBUTION_KEY;
     use std::collections::HashSet;
 
     #[test]
     fn test_property_map_completeness() {
         let map = build_property_map();
-        let unique_flat_keys: HashSet<&str> = PROPERTY_MAPPINGS
+        let unique_flat_keys: HashSet<&str> = crate::area_property_table::AREA_PROPERTIES
             .iter()
-            .map(|(flat_key, _)| *flat_key)
+            .flat_map(|spec| {
+                std::iter::once(spec.suffix).chain(spec.legacy_suffixes.iter().copied())
+            })
+            .chain(
+                crate::area_property_table::LOAD_ONLY_SUFFIXES
+                    .iter()
+                    .map(|(suffix, _)| *suffix),
+            )
             .collect();
         assert_eq!(
             map.len(),
             unique_flat_keys.len(),
-            "lookup table size must match unique flat keys (duplicate flat keys keep last hierarchical target)"
+            "lookup table size must match unique flat suffixes"
         );
         assert!(map.contains_key("__name-t"));
         assert!(map.contains_key("dstmap-d"));
         assert!(map.contains_key("fire_t-f"));
         assert!(map.contains_key("twinrf-t"));
+    }
+
+    #[test]
+    fn dstmap_rule_with_short_psc_key_is_kept_not_dropped() {
+        // A rule written with `psc_multiplier` and no `plasticity_flag` used to be dropped here.
+        let dstmap_flat = json!({
+            "dest_area": [
+                {"morphology_id": "m_a", "morphology_scalar": 1, "psc_multiplier": 0.5},
+                {"morphology_id": "m_b", "morphology_scalar": [1, 1, 1],
+                 "postSynapticCurrent_multiplier": 2, "plasticity_flag": false}
+            ]
+        });
+        let mut area_data = serde_json::Map::new();
+        process_dstmap(&dstmap_flat, &mut area_data).unwrap();
+        let rules = area_data["cortical_mapping_dst"]["dest_area"]
+            .as_array()
+            .unwrap();
+        assert_eq!(rules.len(), 2, "no rule may be dropped");
+        assert_eq!(rules[0]["postSynapticCurrent_multiplier"], 0.5);
+        assert!(rules[0].get("psc_multiplier").is_none());
+        assert_eq!(rules[0]["plasticity_flag"], false);
+        assert_eq!(rules[1]["postSynapticCurrent_multiplier"], 2);
+    }
+
+    #[test]
+    fn dstmap_rule_that_cannot_be_repaired_fails_loudly() {
+        for bad in [
+            json!({"morphology_scalar": 1}),
+            json!({"morphology_id": "m", "psc_multiplier": 1,
+                   "postSynapticCurrent_multiplier": 2}),
+            json!({"morphology_id": "m", "plasticity_flag": true}),
+            json!(7),
+        ] {
+            let dstmap_flat = json!({"dest_area": [bad.clone()]});
+            let mut area_data = serde_json::Map::new();
+            let err = process_dstmap(&dstmap_flat, &mut area_data)
+                .expect_err(&format!("rule {bad} must be rejected, not skipped"));
+            assert!(err.to_string().contains("dest_area"), "{err}");
+        }
     }
 
     #[test]
@@ -809,6 +861,64 @@ mod tests {
             .unwrap();
 
         assert_eq!(area.get("degeneration").unwrap(), &json!(0.0));
-        assert_eq!(area.get("psp_uniform_distribution").unwrap(), &json!(true));
+        // An absent `pspuni-b` leaves the property absent; the type default (true for Power)
+        // applies at runtime.
+        assert!(area.get(PSP_UNIFORM_DISTRIBUTION_KEY).is_none());
+        assert!(
+            feagi_structures::genomic::cortical_area::default_psp_uniform_distribution(
+                &feagi_structures::genomic::cortical_area::CorticalAreaType::Core(
+                    CoreCorticalType::Power
+                )
+            )
+        );
+    }
+
+    #[test]
+    fn test_explicit_pspuni_values_load_for_power_and_custom_areas() {
+        for (id, value) in [
+            ("_power", false),
+            ("_power", true),
+            ("cpspexp1", false),
+            ("cpspexp1", true),
+        ] {
+            let flat = json!({
+                "version": "2.0",
+                "blueprint": {
+                    format!("_____10c-{id}-cx-__name-t"): "n",
+                    format!("_____10c-{id}-cx-___bbx-i"): 1,
+                    format!("_____10c-{id}-cx-___bby-i"): 1,
+                    format!("_____10c-{id}-cx-___bbz-i"): 1,
+                    format!("_____10c-{id}-cx-pspuni-b"): value
+                },
+                "neuron_morphologies": {},
+                "physiology": {}
+            });
+            let hierarchical = convert_flat_to_hierarchical_full(&flat).unwrap();
+            let area = hierarchical["blueprint"][id].as_object().unwrap();
+            assert_eq!(
+                area.get(PSP_UNIFORM_DISTRIBUTION_KEY).unwrap(),
+                &json!(value),
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_genome_schema_version_is_carried_to_hierarchical() {
+        let flat = json!({
+            "version": "2.0",
+            "genome_schema_version": 7,
+            "blueprint": {
+                "_____10c-_power-cx-__name-t": "Brain_Power",
+                "_____10c-_power-cx-___bbx-i": 1,
+                "_____10c-_power-cx-___bby-i": 1,
+                "_____10c-_power-cx-___bbz-i": 1
+            },
+            "neuron_morphologies": {},
+            "physiology": {}
+        });
+
+        let hierarchical = convert_flat_to_hierarchical_full(&flat).unwrap();
+        assert_eq!(hierarchical.get("genome_schema_version"), Some(&json!(7)));
     }
 }

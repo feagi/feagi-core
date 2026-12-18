@@ -95,6 +95,7 @@ use crate::{
         crate::endpoints::agent::get_capabilities,
         crate::endpoints::agent::get_all_agent_capabilities,
         crate::endpoints::agent::get_device_registration_store,
+        crate::endpoints::agent::get_registration_diff,
         crate::endpoints::agent::get_agent_info,
         crate::endpoints::agent::post_configure,
 
@@ -142,6 +143,7 @@ use crate::{
         crate::endpoints::cortical_area::get_cortical_area_geometry,
         crate::endpoints::cortical_area::get_cortical_visibility,
         crate::endpoints::cortical_area::post_cortical_name_location,
+        crate::endpoints::cortical_area::get_cortical_area_parameter_schema,
         crate::endpoints::cortical_area::post_cortical_area_properties,
         crate::endpoints::cortical_area::post_multi_cortical_area_properties,
         crate::endpoints::cortical_area::post_cortical_area,
@@ -149,11 +151,13 @@ use crate::{
         crate::endpoints::cortical_area::delete_cortical_area,
         crate::endpoints::cortical_area::post_custom_cortical_area,
         crate::endpoints::cortical_area::post_clone,
+        crate::endpoints::cortical_area::post_move_groups,
         crate::endpoints::cortical_area::put_multi_cortical_area,
         crate::endpoints::cortical_area::delete_multi_cortical_area,
         crate::endpoints::cortical_area::put_coord_2d,
         crate::endpoints::cortical_area::put_suppress_cortical_visibility,
         crate::endpoints::cortical_area::put_reset,
+        crate::endpoints::cortical_area::put_reset_weights,
         crate::endpoints::cortical_area::get_visualization,
         crate::endpoints::cortical_area::post_batch_operations,
         crate::endpoints::cortical_area::get_ipu_list,
@@ -235,6 +239,9 @@ use crate::{
         crate::endpoints::genome::get_genome_number,
         crate::endpoints::genome::post_amalgamation_by_filename,
         crate::endpoints::genome::post_amalgamation_by_payload,
+        crate::endpoints::genome::post_amalgamation_by_payload_with_fit,
+        crate::endpoints::block_wiring::post_block_wiring,
+        crate::endpoints::block_wiring::post_block_wiring_removal,
         crate::endpoints::genome::post_amalgamation_by_upload,
         crate::endpoints::genome::post_append_file,
         crate::endpoints::genome::post_upload_file,
@@ -249,10 +256,16 @@ use crate::{
         crate::endpoints::cortical_mapping::get_mapping,
         crate::endpoints::cortical_mapping::get_mapping_list,
         crate::endpoints::cortical_mapping::get_twin_diagnostic,
+        crate::endpoints::cortical_mapping::get_rule_schema,
         crate::endpoints::cortical_mapping::delete_mapping,
+        crate::endpoints::cortical_mapping::put_plasticity_frozen,
+        crate::endpoints::cortical_mapping::get_plasticity_frozen,
+        crate::endpoints::cortical_area::put_learning_frozen,
+        crate::endpoints::connectome::get_learning_frozen,
         crate::endpoints::cortical_mapping::post_batch_update,
         crate::endpoints::cortical_mapping::post_mapping,
         crate::endpoints::cortical_mapping::put_mapping,
+        crate::endpoints::cortical_mapping::put_reset_weights,
 
         // Region endpoints (12 total)
         crate::endpoints::region::get_regions_members,
@@ -283,6 +296,11 @@ use crate::{
         crate::endpoints::connectome::get_properties_mappings,
         crate::endpoints::connectome::get_snapshot,
         crate::endpoints::connectome::get_stats,
+        crate::endpoints::connectome::get_io_plates,
+        crate::endpoints::connectome::post_io_plates_unlock,
+        crate::endpoints::connectome::put_io_plates_move,
+        crate::endpoints::connectome::get_io_plate_scope,
+        crate::endpoints::connectome::put_io_plate_scope,
         crate::endpoints::connectome::post_batch_neuron_operations,
         crate::endpoints::connectome::post_batch_synapse_operations,
         crate::endpoints::connectome::get_neuron_count,
@@ -303,6 +321,7 @@ use crate::{
         crate::endpoints::connectome::get_cortical_areas_list_transforming,
         crate::endpoints::connectome::get_cortical_area_list_types,
         crate::endpoints::connectome::get_cortical_area_neurons,
+        crate::endpoints::connectome::get_cortical_area_neuron_state,
         crate::endpoints::connectome::get_area_synapses,
         crate::endpoints::connectome::get_area_synapses_incoming,
         crate::endpoints::connectome::get_cortical_info,
@@ -311,6 +330,7 @@ use crate::{
         crate::endpoints::connectome::get_neuron_properties_query,
         crate::endpoints::connectome::get_neuron_properties_at_query,
         crate::endpoints::connectome::get_memory_neuron,
+        crate::endpoints::connectome::delete_memory_neurons,
         crate::endpoints::connectome::get_area_neurons_query,
         crate::endpoints::connectome::get_fire_queue_area,
         crate::endpoints::connectome::get_plasticity_info,
@@ -323,6 +343,7 @@ use crate::{
         crate::endpoints::burst_engine::get_fcl_neuron,
         crate::endpoints::burst_engine::get_fire_queue,
         crate::endpoints::burst_engine::get_fire_queue_detailed,
+        crate::endpoints::burst_engine::get_fire_queue_counts,
         crate::endpoints::burst_engine::get_fire_queue_neuron,
         crate::endpoints::burst_engine::post_fcl_reset,
         crate::endpoints::burst_engine::get_fcl_status,
@@ -341,6 +362,7 @@ use crate::{
         crate::endpoints::burst_engine::post_stop,
         crate::endpoints::burst_engine::post_hold,
         crate::endpoints::burst_engine::post_resume,
+        crate::endpoints::burst_engine::post_step,
         crate::endpoints::burst_engine::get_config,
         crate::endpoints::burst_engine::put_config,
         crate::endpoints::burst_engine::get_fire_ledger_area_window_size,
@@ -388,6 +410,12 @@ use crate::{
         crate::endpoints::simulation::get_status,
         crate::endpoints::simulation::get_stats,
         crate::endpoints::simulation::post_config,
+        crate::endpoints::simulation::post_stimulus_schedule,
+        crate::endpoints::simulation::delete_stimulus_schedule,
+        crate::endpoints::simulation::delete_stimulus_schedules_by_label,
+        crate::endpoints::simulation::post_stimulus_schedule_renew,
+        crate::endpoints::simulation::post_stimulus_schedule_renew_by_label,
+        crate::endpoints::simulation::get_stimulus_schedules,
 
         // Training endpoints
         crate::endpoints::training::post_shock,
@@ -429,6 +457,19 @@ use crate::{
         schemas(
             // Common
             ApiError,
+            crate::endpoints::connectome::IoPlatesResponse,
+            crate::endpoints::connectome::IoPlateEntry,
+            crate::endpoints::connectome::UnassignedIoAreas,
+            crate::endpoints::connectome::IoPlateUnlockRequest,
+            crate::endpoints::connectome::IoPlateUnlockResponse,
+            crate::endpoints::connectome::IoPlateMoveRequest,
+            crate::endpoints::connectome::IoPlateMoveResponse,
+            crate::endpoints::connectome::IoPlateScopeRequest,
+            crate::endpoints::connectome::IoPlateScopeResponse,
+            crate::endpoints::connectome::IoPlateScopeSetResponse,
+
+            // Burst engine
+            crate::endpoints::burst_engine::StepRequest,
 
             // Health
             HealthCheckResponseV1,
@@ -452,6 +493,7 @@ use crate::{
             crate::endpoints::input::SensorSnapshotResponse,
             crate::endpoints::input::SensorTapArea,
             crate::endpoints::input::SensorTapSample,
+            crate::endpoints::input::SensorSourceFrameStats,
 
             // Physiology
             crate::v1::PhysiologyResponse,
@@ -480,6 +522,18 @@ use crate::{
             crate::v1::SimulationStatusResponse,
             crate::v1::SimulationStatsResponse,
             crate::v1::SimulationSuccessResponse,
+            crate::v1::StimulusScheduleEntryRequest,
+            crate::v1::StimulusScheduleRequest,
+            crate::v1::StimulusScheduleRepeat,
+            crate::v1::StimulusScheduleResponse,
+            crate::v1::StimulusScheduleInfo,
+            crate::v1::StimulusScheduleListResponse,
+            crate::v1::StimulusScheduleLabelQuery,
+            crate::v1::StimulusScheduleCancelByLabelResponse,
+            crate::v1::StimulusScheduleRenewRequest,
+            crate::v1::StimulusScheduleRenewByLabelRequest,
+            crate::v1::StimulusScheduleRenewResult,
+            crate::v1::StimulusScheduleRenewResponse,
 
             // Training
             crate::v1::ShockConfigRequest,
@@ -540,6 +594,10 @@ use crate::{
             crate::v1::DeviceRegistrationExportResponse,
             crate::v1::DeviceRegistrationImportRequest,
             crate::v1::DeviceRegistrationImportResponse,
+            crate::v1::RegistrationAreaDiff,
+            crate::v1::RegistrationDiffAgent,
+            crate::v1::RegistrationDiffResponse,
+            crate::v1::RegistrationDiffQuery,
 
             // System
             crate::endpoints::system::HealthCheckResponse,
@@ -554,15 +612,27 @@ use crate::{
             crate::endpoints::cortical_area::CorticalAreaResetRequest,
             crate::endpoints::cortical_area::CorticalAreaResetResponse,
             crate::endpoints::cortical_area::CorticalAreaResetItem,
+            crate::endpoints::cortical_area::CorticalAreaResetWeightsItem,
+            crate::endpoints::cortical_area::CorticalAreaResetWeightsResponse,
+            crate::endpoints::cortical_mapping::MappingResetWeightsRequest,
+            crate::endpoints::cortical_mapping::MappingResetWeightsResponse,
             crate::endpoints::cortical_area::CorticalTypeMetadata,
             crate::endpoints::cortical_area::VoxelNeuronsQuery,
+            crate::endpoints::cortical_area::CorticalAreaParameterSchemaQuery,
+            crate::endpoints::cortical_area::CorticalAreaParameterSchemaResponse,
             crate::endpoints::cortical_area::VoxelNeuronsBody,
             crate::endpoints::cortical_area::VoxelNeuronsResponse,
+            crate::endpoints::connectome::NeuronStateQuery,
+            crate::endpoints::connectome::NeuronStateResponse,
             crate::endpoints::cortical_area::MemoryCorticalAreaQuery,
             crate::endpoints::cortical_area::MemoryCorticalAreaParamsResponse,
+            crate::endpoints::cortical_area::MemoryPoolResponse,
             crate::endpoints::cortical_area::MemoryCorticalAreaResponse,
             crate::endpoints::cortical_area::UpdateClassifierRequest,
             crate::endpoints::connectome::MemoryNeuronQuery,
+            crate::endpoints::connectome::MemoryNeuronDeleteRequest,
+            crate::endpoints::connectome::MemoryNeuronDeleteResponse,
+            crate::endpoints::cortical_area::MemoryNeuronListItem,
             crate::endpoints::connectome::MemoryNeuronDetailResponse,
 
             // Morphology
@@ -575,10 +645,16 @@ use crate::{
             CorticalAreaListResponse,
             CreateCorticalAreaRequest,
             UpdateCorticalAreaRequest,
+            crate::v1::cortical_area_dtos::MoveGroupsRequest,
+            crate::v1::cortical_area_dtos::MoveGroupEntry,
+            crate::v1::cortical_area_dtos::MoveGroupsResponse,
+            crate::v1::cortical_area_dtos::MovedGroupArea,
             Coordinates3D,
             Dimensions3D,
 
             // Brain Regions
+            crate::v1::brain_region_dtos::RegionPortEncodingEntry,
+            crate::v1::brain_region_dtos::RegionPortEncodingAuthorEntry,
             BrainRegionSummary,
             BrainRegionDetail,
             BrainRegionListResponse,
@@ -714,6 +790,43 @@ mod tests {
         assert!(components
             .schemas
             .contains_key("MemoryNeuronDetailResponse"));
+    }
+
+    #[test]
+    fn test_openapi_stimulus_schedule_lists_every_entry_potential() {
+        let json = serde_json::to_value(ApiDoc::openapi()).expect("serialize openapi");
+        let props = &json["components"]["schemas"]["StimulusScheduleResponse"]["properties"];
+        assert!(props["applied_potential"].is_object());
+        assert_eq!(props["applied_potentials"]["type"], "array");
+        let description = json["paths"]["/v1/simulation/stimulus_schedule"]["post"]["description"]
+            .as_str()
+            .unwrap_or("");
+        assert!(
+            description.contains("applied_potentials"),
+            "POST stimulus_schedule must document the per-entry echo. Got: {description}"
+        );
+    }
+
+    #[test]
+    fn test_openapi_documents_region_port_encoding() {
+        let openapi = ApiDoc::openapi();
+        let json = serde_json::to_value(&openapi).expect("serialize openapi");
+
+        let schemas = &json["components"]["schemas"];
+        assert!(schemas.get("RegionPortEncodingEntry").is_some());
+        assert!(schemas.get("RegionPortEncodingAuthorEntry").is_some());
+
+        let put = &json["paths"]["/v1/region/region"]["put"];
+        assert!(
+            put["requestBody"]["content"]["application/json"]["example"]["port_encoding"]
+                .is_object(),
+            "PUT /v1/region/region must document the port_encoding request. Got: {put}"
+        );
+        let description = put["description"].as_str().unwrap_or_default();
+        assert!(description.contains("port_encoding"));
+        for status in ["400", "404", "409"] {
+            assert!(put["responses"].get(status).is_some(), "missing {status}");
+        }
     }
 
     #[test]

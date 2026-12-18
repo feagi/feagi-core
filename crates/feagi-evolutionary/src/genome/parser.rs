@@ -42,12 +42,16 @@ Licensed under the Apache License, Version 2.0
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use tracing::warn;
 
 use crate::genome::migration::membership::fold_genome_region_membership;
 use crate::types::{EvoError, EvoResult};
-use feagi_structures::genomic::brain_regions::RegionID;
+#[cfg(test)]
+use feagi_structures::genomic::brain_regions::{region_port_encoding, PortEncodingSource};
+use feagi_structures::genomic::brain_regions::{
+    set_region_port_encoding, PortEncoding, RegionID, PORT_ENCODING_KEY,
+};
 use feagi_structures::genomic::classifiers::Classifier;
 use feagi_structures::genomic::cortical_area::CorticalID;
 use feagi_structures::genomic::cortical_area::{
@@ -72,6 +76,9 @@ pub struct ParsedGenome {
 
     /// First-class classifier assemblies (parallel to brain_regions)
     pub classifiers: Vec<Classifier>,
+
+    /// IO plates by plate_id (top-level `io_plates` key; absent means none)
+    pub io_plates: HashMap<String, feagi_structures::genomic::io_plates::IoPlate>,
 
     /// Raw neuron morphologies (for later processing)
     pub neuron_morphologies: HashMap<String, Value>,
@@ -104,6 +111,8 @@ pub struct RawGenome {
     pub brain_regions: HashMap<String, RawBrainRegion>,
     #[serde(default)]
     pub classifiers: HashMap<String, RawClassifier>,
+    #[serde(default)]
+    pub io_plates: HashMap<String, feagi_structures::genomic::io_plates::IoPlate>,
     #[serde(default)]
     pub neuron_morphologies: HashMap<String, Value>,
     #[serde(default)]
@@ -142,6 +151,7 @@ pub struct RawCorticalArea {
     pub firing_threshold_increment_z: Option<f32>,
     pub leak_coefficient: Option<f32>,
     pub leak_variability: Option<f32>,
+    pub neuron_constant_leak: Option<f32>,
     pub neuron_excitability: Option<f32>,
     pub postsynaptic_current: Option<f32>,
     pub postsynaptic_current_max: Option<f32>,
@@ -166,6 +176,10 @@ pub struct RawCorticalArea {
     pub mp_ratio_quantization: Option<f32>,
     pub min_window_activity: Option<u32>,
     pub scan_skip_density: Option<f32>,
+    pub memory_neuron_cap: Option<u32>,
+    pub ltm_eviction: Option<String>,
+    pub replay_trigger: Option<String>,
+    pub capture_max_bursts: Option<u32>,
     pub consecutive_fire_cnt_max: Option<u32>,
     pub snooze_length: Option<u32>,
 
@@ -194,6 +208,8 @@ pub struct RawBrainRegion {
     /// Declared interface lists (persisted from RuntimeGenome / PUT region).
     pub designated_inputs: Option<Vec<String>>,
     pub designated_outputs: Option<Vec<String>>,
+    /// What each designated port carries: `{ "<area id>": { kind, signed, frame, positioning, source } }`.
+    pub port_encoding: Option<Value>,
     pub signature: Option<String>,
     /// v3 `serde_json::to_value(BrainRegion)` nests `inputs` / `designated_*` under `properties`.
     pub properties: Option<HashMap<String, Value>>,
@@ -215,13 +231,13 @@ pub struct RawClassifier {
     pub class_memory_id: Option<String>,
     pub error_area_id: Option<String>,
     #[serde(default)]
+    pub correct_area_id: String,
+    #[serde(default)]
     pub reward_training: bool,
     #[serde(default)]
     pub answer_feedback_area_id: Option<String>,
     #[serde(default)]
-    pub pain_area_id: Option<String>,
-    #[serde(default)]
-    pub pleasure_area_id: Option<String>,
+    pub reward_modulator_ids: Vec<String>,
     #[serde(default)]
     pub answer_latency_bursts: u32,
     #[serde(default)]
@@ -398,6 +414,38 @@ impl GenomeParser {
         }
     }
 
+    /// Validate the region's `port_encoding` property and rewrite its keys as base64 cortical ids.
+    ///
+    /// The map may arrive at the top level of the region or nested under `properties`. A key that
+    /// is not a cortical id, an unknown field, a value outside the datasheet vocabulary, or an
+    /// entry without a valid `source` fails the load.
+    fn normalize_port_encoding(region: &mut BrainRegion, region_id_str: &str) -> EvoResult<()> {
+        let Some(value) = region.get_property(PORT_ENCODING_KEY) else {
+            return Ok(());
+        };
+        let raw = value.as_object().ok_or_else(|| {
+            EvoError::InvalidRegion(format!(
+                "Brain region '{region_id_str}': port_encoding must be a JSON object keyed by area id"
+            ))
+        })?;
+        let mut entries: BTreeMap<String, PortEncoding> = BTreeMap::new();
+        for (key, entry) in raw {
+            let area_id = string_to_cortical_id(key)?.as_base_64();
+            let parsed = PortEncoding::from_stored_value(entry).map_err(|e| {
+                EvoError::InvalidRegion(format!(
+                    "Brain region '{region_id_str}': port_encoding entry '{key}': {e}"
+                ))
+            })?;
+            if entries.insert(area_id, parsed).is_some() {
+                return Err(EvoError::InvalidRegion(format!(
+                    "Brain region '{region_id_str}': port_encoding lists area '{key}' twice"
+                )));
+            }
+        }
+        set_region_port_encoding(region, &entries);
+        Ok(())
+    }
+
     /// Parse a genome JSON string into a ParsedGenome
     ///
     /// # Arguments
@@ -449,6 +497,7 @@ impl GenomeParser {
             cortical_areas,
             brain_regions,
             classifiers,
+            io_plates: raw.io_plates,
             neuron_morphologies: raw.neuron_morphologies,
             modulators: raw.modulators,
             physiology: raw.physiology,
@@ -547,7 +596,7 @@ impl GenomeParser {
             // Neural properties
             if let Some(v) = raw_area.synapse_attractivity {
                 area.properties
-                    .insert("synapse_attractivity".to_string(), serde_json::json!(v));
+                    .insert("synapse_attractivity".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.refractory_period {
                 area.properties
@@ -555,53 +604,51 @@ impl GenomeParser {
             }
             if let Some(v) = raw_area.firing_threshold {
                 area.properties
-                    .insert("firing_threshold".to_string(), serde_json::json!(v));
+                    .insert("firing_threshold".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.firing_threshold_limit {
                 area.properties
-                    .insert("firing_threshold_limit".to_string(), serde_json::json!(v));
+                    .insert("firing_threshold_limit".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.firing_threshold_increment_x {
-                area.properties.insert(
-                    "firing_threshold_increment_x".to_string(),
-                    serde_json::json!(v),
-                );
+                area.properties
+                    .insert("firing_threshold_increment_x".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.firing_threshold_increment_y {
-                area.properties.insert(
-                    "firing_threshold_increment_y".to_string(),
-                    serde_json::json!(v),
-                );
+                area.properties
+                    .insert("firing_threshold_increment_y".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.firing_threshold_increment_z {
-                area.properties.insert(
-                    "firing_threshold_increment_z".to_string(),
-                    serde_json::json!(v),
-                );
+                area.properties
+                    .insert("firing_threshold_increment_z".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.leak_coefficient {
                 area.properties
-                    .insert("leak_coefficient".to_string(), serde_json::json!(v));
+                    .insert("leak_coefficient".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.leak_variability {
                 area.properties
-                    .insert("leak_variability".to_string(), serde_json::json!(v));
+                    .insert("leak_variability".to_string(), f32_json(v));
+            }
+            if let Some(v) = raw_area.neuron_constant_leak {
+                area.properties
+                    .insert("neuron_constant_leak".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.neuron_excitability {
                 area.properties
-                    .insert("neuron_excitability".to_string(), serde_json::json!(v));
+                    .insert("neuron_excitability".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.postsynaptic_current {
                 area.properties
-                    .insert("postsynaptic_current".to_string(), serde_json::json!(v));
+                    .insert("postsynaptic_current".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.postsynaptic_current_max {
                 area.properties
-                    .insert("postsynaptic_current_max".to_string(), serde_json::json!(v));
+                    .insert("postsynaptic_current_max".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.degeneration {
                 area.properties
-                    .insert("degeneration".to_string(), serde_json::json!(v));
+                    .insert("degeneration".to_string(), f32_json(v));
             }
 
             // Boolean properties
@@ -652,7 +699,7 @@ impl GenomeParser {
             }
             if let Some(v) = raw_area.lifespan_growth_rate {
                 area.properties
-                    .insert("lifespan_growth_rate".to_string(), serde_json::json!(v));
+                    .insert("lifespan_growth_rate".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.init_lifespan {
                 area.properties
@@ -672,11 +719,11 @@ impl GenomeParser {
             }
             if let Some(v) = raw_area.mp_delta_quantization {
                 area.properties
-                    .insert("mp_delta_quantization".to_string(), serde_json::json!(v));
+                    .insert("mp_delta_quantization".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.mp_ratio_quantization {
                 area.properties
-                    .insert("mp_ratio_quantization".to_string(), serde_json::json!(v));
+                    .insert("mp_ratio_quantization".to_string(), f32_json(v));
             }
             if let Some(v) = raw_area.min_window_activity {
                 area.properties
@@ -684,7 +731,23 @@ impl GenomeParser {
             }
             if let Some(v) = raw_area.scan_skip_density {
                 area.properties
-                    .insert("scan_skip_density".to_string(), serde_json::json!(v));
+                    .insert("scan_skip_density".to_string(), f32_json(v));
+            }
+            if let Some(v) = raw_area.memory_neuron_cap {
+                area.properties
+                    .insert("memory_neuron_cap".to_string(), serde_json::json!(v));
+            }
+            if let Some(v) = &raw_area.ltm_eviction {
+                area.properties
+                    .insert("ltm_eviction".to_string(), serde_json::json!(v));
+            }
+            if let Some(v) = &raw_area.replay_trigger {
+                area.properties
+                    .insert("replay_trigger".to_string(), serde_json::json!(v));
+            }
+            if let Some(v) = raw_area.capture_max_bursts {
+                area.properties
+                    .insert("capture_max_bursts".to_string(), serde_json::json!(v));
             }
             if let Some(v) = raw_area.consecutive_fire_cnt_max {
                 area.properties
@@ -881,6 +944,10 @@ impl GenomeParser {
                     "designated_outputs",
                 ],
             );
+            if let Some(port_encoding) = &raw_region.port_encoding {
+                region.add_property(PORT_ENCODING_KEY.to_string(), port_encoding.clone());
+            }
+            Self::normalize_port_encoding(&mut region, region_id_str)?;
 
             // Store parent_id for hierarchy construction
             let parent_id = raw_region.parent_region_id.clone();
@@ -973,8 +1040,8 @@ impl GenomeParser {
                 error_area_id,
                 reward_training: raw.reward_training,
                 answer_feedback_area_id: raw.answer_feedback_area_id.clone(),
-                pain_area_id: raw.pain_area_id.clone(),
-                pleasure_area_id: raw.pleasure_area_id.clone(),
+                correct_area_id: raw.correct_area_id.clone(),
+                reward_modulator_ids: raw.reward_modulator_ids.clone(),
                 answer_latency_bursts: raw.answer_latency_bursts,
                 learn_area_id: raw.learn_area_id.clone(),
                 confidence_area_id: raw.confidence_area_id.clone(),
@@ -983,6 +1050,20 @@ impl GenomeParser {
         }
         Ok(classifiers)
     }
+}
+
+/// JSON number for an `f32` property: the shortest decimal that round-trips the `f32`.
+///
+/// `json!(f32)` widens to `f64` and writes digits such as `0.10000000149011612` for `0.1`, so a
+/// loaded genome would save different text (and different signatures) than the one it loaded.
+fn f32_json(value: f32) -> serde_json::Value {
+    value
+        .to_string()
+        .parse::<f64>()
+        .ok()
+        .and_then(serde_json::Number::from_f64)
+        .map(serde_json::Value::Number)
+        .unwrap_or(serde_json::Value::Null)
 }
 
 #[cfg(test)]
@@ -1527,5 +1608,79 @@ mod tests {
         }"#;
         let error = GenomeParser::parse(json).expect_err("error_area_id is required");
         assert!(error.to_string().contains("error_area_id"), "{error}");
+    }
+
+    fn port_encoding_genome(region_body: &str) -> String {
+        format!(
+            r#"{{
+            "version": "3.0",
+            "blueprint": {{
+                "_power": {{
+                    "cortical_name": "Core",
+                    "block_boundaries": [10, 10, 10],
+                    "relative_coordinate": [0, 0, 0],
+                    "cortical_type": "CORE"
+                }}
+            }},
+            "brain_regions": {{
+                "550e8400-e29b-41d4-a716-446655440000": {{
+                    "name": "Sub",
+                    "cortical_areas": ["_power"],
+                    {region_body}
+                }}
+            }}
+        }}"#
+        )
+    }
+
+    const POWER_B64: &str = "X19fcG93ZXI=";
+    const WIRING_ENTRY: &str = r#"{"kind": "Percentage", "signed": false, "frame": "Absolute", "positioning": "Linear", "source": "wiring"}"#;
+
+    #[test]
+    fn parse_keeps_top_level_port_encoding_and_normalizes_keys_to_base64() {
+        let json = port_encoding_genome(&format!(
+            r#""designated_inputs": ["_power"], "port_encoding": {{"_power": {WIRING_ENTRY}}}"#
+        ));
+        let parsed = GenomeParser::parse(&json).unwrap();
+        let (region, _) = &parsed.brain_regions[0];
+        let entries = region_port_encoding(region).unwrap();
+        assert_eq!(entries.len(), 1);
+        let entry = &entries[POWER_B64];
+        assert_eq!(entry.kind.as_deref(), Some("Percentage"));
+        assert_eq!(entry.signed, Some(false));
+        assert_eq!(entry.source, PortEncodingSource::Wiring);
+    }
+
+    #[test]
+    fn parse_keeps_port_encoding_nested_under_properties() {
+        let json = port_encoding_genome(&format!(
+            r#""properties": {{"designated_inputs": ["_power"], "port_encoding": {{"{POWER_B64}": {WIRING_ENTRY}}}}}"#
+        ));
+        let parsed = GenomeParser::parse(&json).unwrap();
+        let (region, _) = &parsed.brain_regions[0];
+        assert_eq!(region_port_encoding(region).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn parse_rejects_port_encoding_outside_the_vocabulary() {
+        for entry in [
+            r#"{"kind": "Wobbly", "source": "wiring"}"#,
+            r#"{"frame": "Sideways", "source": "author"}"#,
+            r#"{"positioning": "Diagonal", "source": "author"}"#,
+            r#"{"signed": "yes", "source": "author"}"#,
+            r#"{"kind": "Boolean", "source": "robot"}"#,
+            r#"{"kind": "Boolean"}"#,
+        ] {
+            let json = port_encoding_genome(&format!(
+                r#""designated_inputs": ["_power"], "port_encoding": {{"_power": {entry}}}"#
+            ));
+            assert!(GenomeParser::parse(&json).is_err(), "{entry}");
+        }
+    }
+
+    #[test]
+    fn parse_rejects_a_port_encoding_that_is_not_an_object() {
+        let json = port_encoding_genome(r#""port_encoding": []"#);
+        assert!(GenomeParser::parse(&json).is_err());
     }
 }

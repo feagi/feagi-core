@@ -147,10 +147,28 @@ pub fn load_genome_value_with_report(
         e
     })?;
 
-    let runtime_genome = to_runtime_genome(parsed, &migrated_json_str).map_err(|e| {
+    let mut runtime_genome = to_runtime_genome(parsed, &migrated_json_str).map_err(|e| {
         tracing::error!(target: "feagi-evo", "to_runtime_genome failed: {}", e);
         e
     })?;
+
+    // Signatures cover the flat form that is persisted and shared, whatever form was loaded.
+    match crate::converter_hierarchical_to_flat::convert_hierarchical_to_flat(&runtime_genome) {
+        Ok(flat) => {
+            if let Some(map) = flat.as_object() {
+                runtime_genome.signatures =
+                    crate::genome::signatures::generate_signatures_for_flat(map)?;
+            }
+        }
+        Err(e) => tracing::warn!(
+            target: "feagi-evo",
+            "Genome signatures not recomputed over the flat form: {e}"
+        ),
+    }
+
+    // A `randomizer` rule without a seed gets one here, once; the seed is then rule data that
+    // the next save writes back.
+    crate::randomizer_seed::ensure_randomizer_seeds_in_genome(&mut runtime_genome);
 
     Ok((runtime_genome, report))
 }
@@ -345,10 +363,10 @@ mod tests {
 
         let (_genome, report) = load_genome_with_report(json).unwrap();
         assert_eq!(report.from_version.as_u32(), 2);
-        assert_eq!(report.to_version.as_u32(), 6);
+        assert_eq!(report.to_version.as_u32(), 7);
         assert_eq!(
             report.migrators_applied,
-            vec!["v2_to_v3", "v3_to_v4", "v4_to_v5", "v5_to_v6"]
+            vec!["v2_to_v3", "v3_to_v4", "v4_to_v5", "v5_to_v6", "v6_to_v7"]
         );
         // V4Validator is a placeholder today; clean report expected.
         assert!(report.is_blocking_clean());
@@ -393,7 +411,7 @@ mod tests {
 
         let (genome, report) = load_genome_with_report(json).unwrap();
         assert!(report.is_blocking_clean());
-        assert_eq!(report.to_version.as_u32(), 6);
+        assert_eq!(report.to_version.as_u32(), 7);
         let (migrated, _) = migrate_genome_json_to_current(json).unwrap();
         assert!(migrated["brain_regions"]["root"].get("areas").is_none());
         let membership = migrated["brain_regions"]["root"]["cortical_areas"]
@@ -462,14 +480,76 @@ mod tests {
         let (genome, report) = load_genome_with_report(json).unwrap();
         assert!(report.is_blocking_clean());
         assert_eq!(report.from_version.as_u32(), 6);
-        assert_eq!(report.to_version.as_u32(), 6);
-        assert!(report.migrators_applied.is_empty());
-        assert!(report.normalizers_applied.contains(&"v6_normalizer"));
+        assert_eq!(report.to_version.as_u32(), 7);
+        assert_eq!(report.migrators_applied, vec!["v6_to_v7"]);
         let (migrated, _) = migrate_genome_json_to_current(json).unwrap();
         assert!(migrated["brain_regions"]["root"].get("areas").is_none());
         let region = genome.brain_regions.values().next().unwrap();
         assert!(region.contains_area(&string_to_cortical_id("_death").unwrap()));
         assert!(region.contains_area(&string_to_cortical_id("_power").unwrap()));
+    }
+
+    #[test]
+    fn load_flat_genome_stamped_current_runs_no_migrators() {
+        // A flat genome stamped v7 must keep its stamp through the flat ->
+        // hierarchical conversion, so no migrator re-runs on it.
+        let json = r#"{
+            "genome_schema_version": 7,
+            "genome_id": "t-flat-current",
+            "genome_title": "t",
+            "version": "2.0",
+            "blueprint": {
+                "_____10c-_power-cx-__name-t": "Power",
+                "_____10c-_power-cx-___bbx-i": 1,
+                "_____10c-_power-cx-___bby-i": 1,
+                "_____10c-_power-cx-___bbz-i": 1
+            },
+            "neuron_morphologies": {},
+            "physiology": { "simulation_timestep": 0.025, "max_age": 1 },
+            "timestamp": 0.0
+        }"#;
+
+        let (_genome, report) = load_genome_with_report(json).unwrap();
+        assert_eq!(report.from_version.as_u32(), 7);
+        assert!(report.migrators_applied.is_empty());
+    }
+
+    #[test]
+    fn unknown_modulator_type_loads_as_a_typed_unknown_feature_error() {
+        use feagi_structures::genomic::FeatureKind;
+
+        let json = r#"{
+            "genome_schema_version": 7,
+            "genome_id": "t-unknown-feature",
+            "genome_title": "t",
+            "version": "2.0",
+            "blueprint": {
+                "_____10c-_power-cx-__name-t": "Power",
+                "_____10c-_power-cx-___bbx-i": 1,
+                "_____10c-_power-cx-___bby-i": 1,
+                "_____10c-_power-cx-___bbz-i": 1
+            },
+            "modulators": {
+                "m1": {
+                    "type": "neuro.from_a_newer_build",
+                    "magnitude_percent": 10.0,
+                    "effect_duration_bursts": 1,
+                    "rest_bursts": 0,
+                    "driver_cortical_id": "_____10c-_power-cx-__name-t"
+                }
+            },
+            "neuron_morphologies": {},
+            "physiology": { "simulation_timestep": 0.025, "max_age": 1 },
+            "timestamp": 0.0
+        }"#;
+        match load_genome_with_report(json) {
+            Err(crate::types::EvoError::UnknownFeature { context, feature }) => {
+                assert_eq!(context, "modulator 'm1'");
+                assert_eq!(feature.kind, FeatureKind::ModulatorType);
+                assert_eq!(feature.value, "neuro.from_a_newer_build");
+            }
+            other => panic!("expected UnknownFeature, got {:?}", other.map(|_| ())),
+        }
     }
 
     #[test]
@@ -497,5 +577,58 @@ mod tests {
             result.is_ok(),
             "load_genome_with_report must not turn validator output into Err"
         );
+    }
+
+    /// Save then reload keeps `port_encoding` (both `wiring` and `author` entries).
+    #[test]
+    fn save_then_load_round_trips_port_encoding() {
+        use crate::genome::runtime_saver::save_genome_to_json;
+        use feagi_structures::genomic::brain_regions::{region_port_encoding, PortEncodingSource};
+
+        let power = string_to_cortical_id("_power").unwrap().as_base_64();
+        let death = string_to_cortical_id("_death").unwrap().as_base_64();
+        let json = serde_json::json!({
+            "genome_id": "t-port",
+            "genome_title": "t",
+            "genome_description": "t",
+            "version": "2.0",
+            "blueprint": {
+                "_power": {"cortical_name": "Power", "block_boundaries": [1, 1, 1],
+                    "relative_coordinate": [0, 0, 0], "cortical_type": "CORE"},
+                "_death": {"cortical_name": "Death", "block_boundaries": [1, 1, 1],
+                    "relative_coordinate": [0, 0, 0], "cortical_type": "CORE"}
+            },
+            "brain_regions": {
+                "root": {
+                    "title": "Root",
+                    "cortical_areas": ["_power", "_death"],
+                    "designated_inputs": ["_power"],
+                    "designated_outputs": ["_death"],
+                    "port_encoding": {
+                        "_power": {"kind": "Percentage", "signed": false, "frame": "Absolute",
+                            "positioning": "Linear", "source": "wiring"},
+                        "_death": {"kind": null, "signed": null, "frame": "Incremental",
+                            "positioning": null, "source": "author"}
+                    }
+                }
+            },
+            "neuron_morphologies": {},
+            "physiology": { "simulation_timestep": 0.025, "max_age": 1 },
+            "stats": { "innate_cortical_area_count": 2, "innate_neuron_count": 0, "innate_synapse_count": 0 },
+            "signatures": { "genome": "0", "blueprint": "0", "physiology": "0" },
+            "timestamp": 0.0
+        })
+        .to_string();
+        let first = load_genome_from_json(&json).unwrap();
+        let saved = save_genome_to_json(&first).unwrap();
+        let second = load_genome_from_json(&saved).unwrap();
+        let region = second.brain_regions.values().next().unwrap();
+        let entries = region_port_encoding(region).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[&power].kind.as_deref(), Some("Percentage"));
+        assert_eq!(entries[&power].source, PortEncodingSource::Wiring);
+        assert_eq!(entries[&death].kind, None);
+        assert_eq!(entries[&death].frame.as_deref(), Some("Incremental"));
+        assert_eq!(entries[&death].source, PortEncodingSource::Author);
     }
 }

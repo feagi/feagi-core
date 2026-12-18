@@ -16,9 +16,34 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::contracts::{RunEvent, RunEventKind, RunStatus, RunSummary};
 use crate::error::TrainerError;
+
+/// Where a run honours pause and skip: a skip or pause takes effect at the next boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlBoundary {
+    /// Closed-loop engines: the attempt in progress finishes first.
+    Attempt,
+    /// Dataset engines: the sample (or hold) in progress finishes first.
+    Sample,
+}
+
+/// Which run controls an engine's loop honours, and at what boundary. Each engine exports one
+/// `CONTROL`; hosts read it instead of keeping their own per-task switches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EngineControl {
+    /// The loop parks while [`CancelToken::pause`] is set.
+    pub pause: bool,
+    /// The loop ends the split early on [`CancelToken::skip`] and scores what was seen.
+    pub skip: bool,
+    /// The loop aborts on [`CancelToken::cancel`].
+    pub cancel: bool,
+    /// Where pause and skip take effect.
+    pub boundary: ControlBoundary,
+}
 
 /// Shared flags the host uses to stop or pause a run.
 #[derive(Debug)]
@@ -117,6 +142,30 @@ impl CancelToken {
         }
     }
 
+    /// Waits up to `duration`, waking at once when the run is cancelled. Returns whether the
+    /// run is cancelled. Pause, resume and skip do not end the wait.
+    pub fn wait_cancelled(&self, duration: Duration) -> bool {
+        let deadline = Instant::now() + duration;
+        let mut guard = self
+            .0
+            .park
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        while !self.is_cancelled() {
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            guard = self
+                .0
+                .cv
+                .wait_timeout(guard, deadline - now)
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .0;
+        }
+        self.is_cancelled()
+    }
+
     /// Parks while paused, then fails if cancellation was requested.
     ///
     /// # Errors
@@ -178,7 +227,7 @@ pub trait RunControl {
     ///
     /// # Errors
     /// Propagates the rollout error (including [`TrainerError::Cancelled`] on cooperative stop); a
-    /// `Failed` event is emitted before the error is returned.
+    /// `Cancelled` event (other errors: `Failed`) is emitted before the error is returned.
     fn execute(&mut self, events: &mut dyn RunEventSink) -> Result<RunSummary, TrainerError>;
 }
 
@@ -256,6 +305,16 @@ where
                     self.status = RunStatus::Completed;
                 }
                 Ok(summary)
+            }
+            Err(TrainerError::Cancelled(message)) => {
+                events.emit(RunEvent::new(
+                    self.run_id.clone(),
+                    RunEventKind::Cancelled {
+                        message: message.clone(),
+                    },
+                ));
+                self.status = RunStatus::Cancelled;
+                Err(TrainerError::Cancelled(message))
             }
             Err(error) => {
                 events.emit(RunEvent::new(
@@ -349,6 +408,34 @@ mod tests {
         });
         token.resume();
         assert!(handle.join().expect("waiter"));
+    }
+
+    #[test]
+    fn wait_cancelled_runs_the_full_interval_when_not_cancelled() {
+        let token = CancelToken::new();
+        let started = Instant::now();
+        assert!(!token.wait_cancelled(Duration::from_millis(20)));
+        assert!(started.elapsed() >= Duration::from_millis(20));
+        // Pause and resume do not end the wait early or flip the answer.
+        token.pause();
+        assert!(!token.wait_cancelled(Duration::from_millis(1)));
+    }
+
+    #[test]
+    fn wait_cancelled_wakes_at_once_on_cancel() {
+        let token = CancelToken::new();
+        let waiter = token.clone();
+        let handle = std::thread::spawn(move || {
+            let started = Instant::now();
+            let cancelled = waiter.wait_cancelled(Duration::from_secs(60));
+            (cancelled, started.elapsed())
+        });
+        // A cancel that lands before or during the wait both end it.
+        token.cancel();
+        let (cancelled, waited) = handle.join().expect("waiter");
+        assert!(cancelled);
+        assert!(waited < Duration::from_secs(30), "waited {waited:?}");
+        assert!(token.wait_cancelled(Duration::from_secs(60)));
     }
 
     #[test]
@@ -487,6 +574,39 @@ mod tests {
 
         let error = control.execute(&mut sink).unwrap_err();
         assert!(matches!(error, TrainerError::Cancelled(_)));
-        assert_eq!(control.status(), RunStatus::Failed);
+        assert_eq!(control.status(), RunStatus::Cancelled);
+        assert!(matches!(
+            event_kinds(&sink).as_slice(),
+            [RunEventKind::Running, RunEventKind::Cancelled { .. }]
+        ));
+    }
+}
+
+#[cfg(test)]
+mod engine_control_tests {
+    use super::*;
+
+    const ALL_CONTROLS: EngineControl = EngineControl {
+        pause: true,
+        skip: true,
+        cancel: true,
+        boundary: ControlBoundary::Sample,
+    };
+
+    #[test]
+    fn dataset_engines_honour_every_control_at_the_sample() {
+        assert_eq!(crate::executor::CONTROL, ALL_CONTROLS);
+        assert_eq!(crate::executor_stream::CONTROL, ALL_CONTROLS);
+    }
+
+    #[test]
+    fn closed_loop_engines_honour_every_control_at_the_attempt() {
+        let attempt = EngineControl {
+            boundary: ControlBoundary::Attempt,
+            ..ALL_CONTROLS
+        };
+        assert_eq!(crate::balance_feet::CONTROL, attempt);
+        assert_eq!(crate::pole_balance::CONTROL, attempt);
+        assert_eq!(crate::reach_hold::CONTROL, attempt);
     }
 }

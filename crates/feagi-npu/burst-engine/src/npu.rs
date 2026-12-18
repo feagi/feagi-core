@@ -33,7 +33,8 @@
 use crate::chain_latency_trace::{emit_area_cortical_fire_detail, emit_chain_latency_trace};
 use crate::fire_ledger::FireLedger;
 use crate::fire_structures::{
-    FireQueue, FiringNeuron, FIRE_KIND_EPISODIC_MEMORY, FIRE_KIND_STDP_ELIGIBLE,
+    FireQueue, FiringNeuron, FIRE_KIND_ASSOCIATIVE_RECALL, FIRE_KIND_CHAIN_RECALL,
+    FIRE_KIND_EPISODIC_MEMORY, FIRE_KIND_STDP_ELIGIBLE,
 };
 use crate::fq_sampler::{FQSampler, SamplingMode};
 use crate::modulator_engine::ModulatorEngine;
@@ -45,7 +46,9 @@ use crate::sparse_memory_lif::{
 use crate::synaptic_propagation::SynapticPropagationEngine;
 use ahash::AHashMap;
 use ahash::AHashSet;
-use feagi_npu_neural::synapse::SYNAPSE_EDGE_ASSOCIATIVE_MEMORY;
+use feagi_npu_neural::synapse::{
+    compute_synaptic_contribution, SYNAPSE_EDGE_ASSOCIATIVE_MEMORY, SYNAPSE_EDGE_SEQUENTIAL_MEMORY,
+};
 use feagi_npu_neural::types::*;
 use feagi_structures::genomic::cortical_area::CorticalID;
 use roaring::RoaringBitmap;
@@ -141,7 +144,7 @@ fn should_emit_throttled_warning(last_emitted_ms: &AtomicU64, interval_ms: u64) 
 ///   and `R(t)=1`, which preserves legacy STDP numerics.
 /// - `RStdp`: reward-modulated STDP. Eligibility traces persist across bursts (decaying with
 ///   `eligibility_decay_bursts`), and weight commits are gated by
-///   `R(t) = density(reward_source_area) - density(punishment_source_area)`.
+///   `R(t)` = the summed signal of the `synaptic.reward` modulators the mapping subscribes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PlasticityMode {
     #[default]
@@ -150,19 +153,53 @@ pub enum PlasticityMode {
     RStdp,
 }
 
+/// How a plastic mapping treats one-sided firing (only one end of a synapse fired in the
+/// plasticity window) when updating the eligibility trace `e_ij`.
+///
+/// - `Decrement` (default): one-sided firing lowers the trace by 1 (the historical behavior).
+/// - `Ignore`: one-sided firing leaves the trace unchanged; only co-firing (+1) and decay act.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OneSidedFiring {
+    #[default]
+    Decrement,
+    Ignore,
+}
+
+impl OneSidedFiring {
+    /// Parses the rule value `"decrement"` or `"ignore"` (case-insensitive).
+    pub fn parse(value: &str) -> Option<Self> {
+        if value.eq_ignore_ascii_case("decrement") {
+            Some(Self::Decrement)
+        } else if value.eq_ignore_ascii_case("ignore") {
+            Some(Self::Ignore)
+        } else {
+            None
+        }
+    }
+
+    /// The rule value this variant is stored as.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Decrement => "decrement",
+            Self::Ignore => "ignore",
+        }
+    }
+}
+
 /// STDP / R-STDP parameters for a plastic cortical mapping A→B.
 ///
 /// Note: New synapse weight from LTP uses `delta_plus_u8()` cast to `f32`; PSP is float-valued.
 ///
-/// For R-STDP, the burst engine maintains a per-synapse eligibility trace `e_ij` updated by
-/// the same LTP/LTD windowed-correlation rule, then commits weight as
-/// `w_ij += plasticity_eta * R(t) * e_ij` at end-of-burst (timing option (a)). `plasticity_eta`
-/// defaults to `1.0` and is a separate f32 from the integer LTP/LTD `delta_plus` / `delta_minus`
-/// (see `delta_plus_u8`); this gives sub-unit scaling of weight updates without changing trace
-/// accumulation, which is useful when the multipliers are stored as `i8`.
-/// The wireheading lint enforces that `reward_source_area` and `punishment_source_area`
-/// have `plasticity_mode = Off` on all incoming mappings, so the policy cannot drive the
-/// reward source itself.
+/// For R-STDP, the burst engine maintains a per-synapse eligibility trace `e_ij`, a unitless
+/// event count (+1 per co-firing burst, -1 per one-sided-firing burst, decayed each burst), then
+/// commits weight as `w_ij += plasticity_eta * R(t) * e_ij * step` at end-of-burst (timing
+/// option (a)). `step` is `delta_plus` (LTP) for reward on a co-firing trace and `delta_minus`
+/// (LTD) for punishment on a co-firing trace and for reward on a one-sided trace; punishment on
+/// a one-sided trace is skipped. `plasticity_eta` defaults to `1.0` and is a separate f32 from
+/// the integer LTP/LTD `delta_plus` / `delta_minus` (see `delta_plus_u8`); this gives sub-unit
+/// scaling of weight updates, which is useful when the multipliers are stored as `i8`.
+/// The wireheading lint enforces that the driver areas of a mapping's reward modulators
+/// receive no plastic input, so the policy cannot drive its own reward.
 #[derive(Debug, Clone, Copy)]
 pub struct StdpMappingParams {
     pub plasticity_window: usize,
@@ -179,19 +216,15 @@ pub struct StdpMappingParams {
     pub associative_memory_mapping: bool,
     pub synapse_psp: f32,
     pub synapse_type: SynapseType,
+    /// Synaptic delay in bursts (>= 1) stamped on synapses this mapping creates through
+    /// associative synaptogenesis. Mirrors the rule's `synaptic_delay_bursts`.
+    pub synapse_delay_bursts: u8,
     /// Plasticity mode (Off / Stdp / RStdp). See `PlasticityMode`.
     pub plasticity_mode: PlasticityMode,
     /// Eligibility-trace decay constant in bursts. `0` means "no persistence" (STDP-equivalent
     /// full reset each burst). For R-STDP, typical values are 5-50 bursts depending on the
     /// task's reward latency. Ignored when `plasticity_mode == Off`.
     pub eligibility_decay_bursts: u32,
-    /// Source cortical area whose firing density contributes positively to `R(t)`. `None`
-    /// means no positive reward channel. For R-STDP this is typically a fixed-wiring
-    /// "pleasure detector" sub-circuit.
-    pub reward_source_area: Option<u32>,
-    /// Source cortical area whose firing density contributes negatively to `R(t)` (punishment).
-    /// `None` means no negative reward channel.
-    pub punishment_source_area: Option<u32>,
     /// Upper bound applied to `w_ij` after a positive (potentiating) commit in the unified
     /// plasticity update path. Prevents runaway weight growth under sustained reward when the
     /// integer-valued `delta_plus` and persistent eligibility traces would otherwise compound
@@ -207,17 +240,18 @@ pub struct StdpMappingParams {
     /// `0.0` as before, so LTD / punishment can always drive a synapse all the way to zero.
     pub max_weight: f32,
     /// Scales the end-of-burst weight commit in the unified plasticity path:
-    /// `w_ij += plasticity_eta * R(t) * e_ij` (Stdp: R=1.0; RStdp: R=reward-pain density).
+    /// `w_ij += plasticity_eta * R(t) * e_ij * step` (Stdp: R=1.0; RStdp: R=summed reward
+    /// modulators; `e_ij` is an event count and `step` is the LTP or LTD magnitude).
     /// `1.0` preserves the historical magnitude; use `(0, 1]` to slow runaway R-STDP when
     /// integer `ltp`/`ltd` cannot be fractional, complementary to `max_weight`.
     /// Rejected in the BDU at parse time if not finite, `<= 0`, or non-finite/NaN. Omitted
     /// from JSON is treated as `1.0`.
     pub plasticity_eta: f32,
-    /// Classifier reward training commits pain and pleasure per scanning instance.
-    /// The generic end-of-burst R-STDP update does not also move these synapses.
-    pub instance_reward: bool,
     /// Synaptic modulator group stamped onto this mapping's synapses. `0` means none.
     pub modulation_group: u16,
+    /// Effect of one-sided firing on the eligibility trace. See `OneSidedFiring`. Associative
+    /// memory mappings never decrement regardless of this setting.
+    pub one_sided_firing: OneSidedFiring,
 }
 
 impl Default for StdpMappingParams {
@@ -231,14 +265,13 @@ impl Default for StdpMappingParams {
             associative_memory_mapping: false,
             synapse_psp: 0.0,
             synapse_type: SynapseType::Excitatory,
+            synapse_delay_bursts: 1,
             plasticity_mode: PlasticityMode::Off,
             eligibility_decay_bursts: 0,
-            reward_source_area: None,
-            punishment_source_area: None,
             max_weight: f32::INFINITY,
             plasticity_eta: 1.0,
-            instance_reward: false,
             modulation_group: 0,
+            one_sided_firing: OneSidedFiring::Decrement,
         }
     }
 }
@@ -358,6 +391,13 @@ pub struct RustNPU<
     // STDP configuration/index (RwLock: burst reads, rare writes on genome/mapping updates)
     pub(crate) stdp_mappings: std::sync::RwLock<AHashMap<CorticalMappingKey, StdpMappingParams>>,
     pub(crate) stdp_mapping_index: std::sync::RwLock<AHashMap<CorticalMappingKey, Vec<usize>>>,
+    /// Brain-instance learning-freeze switches (runtime state, saved with the connectome, not
+    /// the genome). A frozen mapping skips the whole plasticity pass: no trace update, no
+    /// weight commit, no associative synthesis. A frozen memory area takes no part in
+    /// learning: mappings into and out of it are skipped and its neurons keep their snapshot.
+    pub(crate) learning_frozen_mappings:
+        std::sync::RwLock<std::collections::HashSet<CorticalMappingKey>>,
+    pub(crate) learning_frozen_areas: std::sync::RwLock<std::collections::HashSet<u32>>,
 
     // Compute backend (Mutex: exclusive access during burst processing)
     // No longer Box<dyn> - monomorphized for better performance
@@ -385,6 +425,11 @@ pub struct RustNPU<
     /// pass (plasticity: typically `is_active`). When `None`, legacy behavior: any co-firing pair in
     /// the memory global id range qualifies without calling plasticity.
     memory_neuron_assoc_predicate: std::sync::RwLock<Option<MemoryNeuronPredicate>>,
+    /// Memory-neuron ids whose associative synapse committed reward-gated LTP since the last
+    /// drain. The plasticity service drains it each burst and promotes them to long-term
+    /// memory (see `apply_stdp_updates_for_burst`). A set, so it stays bounded by the number
+    /// of distinct memory neurons even when nothing drains it.
+    reward_consolidated_memory_neurons: std::sync::Mutex<AHashSet<u32>>,
     /// Long-term memory predicate (wired by plasticity from memory neuron state). Reciprocal
     /// associative edges are not synthesized in STDP; register a second mapping for B→A if needed.
     memory_neuron_longterm_predicate: std::sync::RwLock<Option<MemoryNeuronPredicate>>,
@@ -392,11 +437,9 @@ pub struct RustNPU<
     rate_modulated_leak: std::sync::Mutex<RateModulatedLeakRegistry>,
     /// @cursor:critical-path — idle when no modulator bindings and no spike trains are registered.
     modulator_engine: std::sync::Mutex<ModulatorEngine>,
-
-    /// Conditional gate configurations: maps (src_cortical_idx, dst_cortical_idx) to
-    /// the gate cortical area index. Used to check the fire queue each burst and compute
-    /// which gates are closed before propagation.
-    gate_configs: std::sync::RwLock<AHashMap<CorticalMappingKey, u32>>,
+    /// `memory.capture` recording state and `sequential_memory` loop parameters (see
+    /// `memory_capture.rs`). Idle for a brain with no capture subscription and no loop.
+    memory_capture: std::sync::Mutex<crate::memory_capture::MemoryCaptureState>,
 
     /// Classifier class pairs checked against this burst's fire queue.
     classifier_error_watches: std::sync::RwLock<Vec<ClassifierErrorWatch>>,
@@ -409,11 +452,18 @@ pub struct ClassifierErrorPair {
     pub output_area_idx: u32,
 }
 
-/// Error area plus the class pairs that can raise it.
+/// Error and correct areas plus the class pairs that raise them.
+///
+/// Each class output is compared with its class input from `answer_delay_bursts` earlier,
+/// the time the classifier takes to answer.
 #[derive(Debug, Clone)]
 pub struct ClassifierErrorWatch {
     pub error_area_idx: u32,
+    pub correct_area_idx: Option<u32>,
+    pub answer_delay_bursts: u32,
     pub pairs: Vec<ClassifierErrorPair>,
+    /// Recent class-input firing per pair, newest last. Filled by the burst loop.
+    pub input_history: std::collections::VecDeque<Vec<Vec<(u32, u32, u32)>>>,
 }
 
 const POWER_NEURON_UNSET: u32 = u32::MAX;
@@ -457,6 +507,9 @@ pub(crate) struct FireStructures {
     /// Real storage-backed neuron IDs that must appear in the fire queue this burst (manual force).
     /// Merged after Phase 2 so LIF/refractory/excitability do not apply.
     pub(crate) pending_authoritative_fq: Vec<(NeuronId, f32)>,
+    /// Chain replay state of `sequential_memory` loops: lockout, chain head, visited set, ranked
+    /// successors. Transient or derived; idle for a brain with no loop and no recording.
+    pub(crate) replay_chains: crate::memory_chain::ReplayChains,
 }
 
 /// Replay frame captured from upstream activity for memory replay.
@@ -581,11 +634,14 @@ impl<
                     crate::synaptic_arrival_schedule::SynapticArrivalSchedule::default(),
                 pending_replay_injections: Vec::new(),
                 pending_authoritative_fq: Vec::with_capacity(256),
+                replay_chains: Default::default(),
             }),
             area_id_to_name: std::sync::RwLock::new(AHashMap::new()),
             propagation_engine: std::sync::RwLock::new(SynapticPropagationEngine::new()),
             stdp_mappings: std::sync::RwLock::new(AHashMap::new()),
             stdp_mapping_index: std::sync::RwLock::new(AHashMap::new()),
+            learning_frozen_mappings: std::sync::RwLock::new(std::collections::HashSet::new()),
+            learning_frozen_areas: std::sync::RwLock::new(std::collections::HashSet::new()),
             backend: std::sync::Mutex::new(backend),
             memory_replay_frames: std::sync::RwLock::new(AHashMap::new()),
             memory_replay_twin_map: std::sync::RwLock::new(AHashMap::new()),
@@ -594,10 +650,11 @@ impl<
             fatigue_active: std::sync::atomic::AtomicBool::new(false),
             power_neuron_id: std::sync::atomic::AtomicU32::new(POWER_NEURON_UNSET),
             memory_neuron_assoc_predicate: std::sync::RwLock::new(None),
+            reward_consolidated_memory_neurons: std::sync::Mutex::new(AHashSet::new()),
             memory_neuron_longterm_predicate: std::sync::RwLock::new(None),
             rate_modulated_leak: std::sync::Mutex::new(RateModulatedLeakRegistry::default()),
             modulator_engine: std::sync::Mutex::new(ModulatorEngine::default()),
-            gate_configs: std::sync::RwLock::new(AHashMap::new()),
+            memory_capture: std::sync::Mutex::new(Default::default()),
             classifier_error_watches: std::sync::RwLock::new(Vec::new()),
         })
     }
@@ -793,6 +850,7 @@ impl<
                     crate::synaptic_arrival_schedule::SynapticArrivalSchedule::default(),
                 pending_replay_injections: Vec::new(),
                 pending_authoritative_fq: Vec::with_capacity(256),
+                replay_chains: Default::default(),
             };
         }
 
@@ -800,6 +858,8 @@ impl<
         *self.propagation_engine.write().unwrap() = SynapticPropagationEngine::new();
         self.stdp_mappings.write().unwrap().clear();
         self.stdp_mapping_index.write().unwrap().clear();
+        self.learning_frozen_mappings.write().unwrap().clear();
+        self.learning_frozen_areas.write().unwrap().clear();
         self.memory_replay_frames.write().unwrap().clear();
         self.memory_replay_twin_map.write().unwrap().clear();
         self.burst_count
@@ -810,6 +870,18 @@ impl<
             .store(POWER_NEURON_UNSET, std::sync::atomic::Ordering::SeqCst);
         *self.memory_neuron_assoc_predicate.write().unwrap() = None;
         *self.memory_neuron_longterm_predicate.write().unwrap() = None;
+        // Registry holds neuron storage indices, which this reset invalidates.
+        self.rate_modulated_leak.lock().unwrap().clear();
+        // Cached modulator baselines describe the old neurons: drop them without restoring.
+        self.modulator_engine
+            .lock()
+            .expect("modulator engine lock")
+            .clear_baselines();
+        // Loops, caps and sessions belong to the previous genome; the new one registers its own.
+        self.memory_capture
+            .lock()
+            .expect("memory capture lock")
+            .clear_all();
 
         Ok(())
     }
@@ -838,6 +910,7 @@ impl<
         threshold: T,          // Quantized threshold
         threshold_limit: T,    // Quantized threshold limit (MAX = no limit, SIMD-friendly encoding)
         leak_coefficient: f32, // Kept as f32 for precision
+        constant_leak: f32,    // Charge removed per burst, independent of V (0 disables)
         resting_potential: T,  // Quantized resting potential
         neuron_type: i32,
         refractory_period: u16,
@@ -858,6 +931,7 @@ impl<
                 threshold,
                 threshold_limit,
                 leak_coefficient,
+                constant_leak,
                 resting_potential,
                 neuron_type,
                 refractory_period,
@@ -950,6 +1024,7 @@ impl<
         thresholds: Vec<T>,          // Quantized thresholds
         threshold_limits: Vec<T>, // Quantized threshold limits (MAX = no limit, SIMD-friendly encoding)
         leak_coefficients: Vec<f32>, // Kept as f32 for precision
+        constant_leaks: Vec<f32>, // Charge removed per burst, independent of V (0 disables)
         resting_potentials: Vec<T>, // Quantized resting potentials
         neuron_types: Vec<i32>,
         refractory_periods: Vec<u16>,
@@ -972,6 +1047,7 @@ impl<
             &thresholds,
             &threshold_limits,
             &leak_coefficients,
+            &constant_leaks,
             &resting_potentials,
             &neuron_types,
             &refractory_periods,
@@ -1083,7 +1159,8 @@ impl<
     /// * `threshold_increment_y` - Threshold increment per Y position
     /// * `threshold_increment_z` - Threshold increment per Z position
     /// * `default_threshold_limit` - Default firing threshold limit (maximum MP to fire, MAX = no limit, SIMD-friendly encoding)
-    /// * `default_leak_coefficient` - Default leak rate
+    /// * `default_leak_coefficient` - Default leak `g` (fraction of V lost per burst): `V_t = V_{t-1} * (1 - g) + I_t`, applied lazily as `V * (1 - g)^(t - t_last)` at the next input
+    /// * `default_constant_leak` - Default constant leak `c` (charge removed per burst, independent of V, never below 0; 0 disables)
     /// * `default_resting_potential` - Default resting potential
     /// * `default_neuron_type` - Default neuron type
     /// * `default_refractory_period` - Default refractory period
@@ -1109,6 +1186,7 @@ impl<
         threshold_increment_z: f32,
         default_threshold_limit: f32,
         default_leak_coefficient: f32,
+        default_constant_leak: f32,
         default_resting_potential: f32,
         default_neuron_type: i32,
         default_refractory_period: u16,
@@ -1130,6 +1208,7 @@ impl<
             threshold_increment_z,
             default_threshold_limit,
             default_leak_coefficient,
+            default_constant_leak,
             default_resting_potential,
             default_neuron_type,
             default_refractory_period,
@@ -1159,6 +1238,7 @@ impl<
         threshold_increment_z: f32,
         default_threshold_limit: f32,
         default_leak_coefficient: f32,
+        default_constant_leak: f32,
         default_resting_potential: f32,
         default_neuron_type: i32,
         default_refractory_period: u16,
@@ -1181,6 +1261,7 @@ impl<
             threshold_increment_z,
             default_threshold_limit,
             default_leak_coefficient,
+            default_constant_leak,
             default_resting_potential,
             default_neuron_type,
             default_refractory_period,
@@ -1211,6 +1292,7 @@ impl<
         threshold_increment_z: f32,
         default_threshold_limit: f32,
         default_leak_coefficient: f32,
+        default_constant_leak: f32,
         default_resting_potential: f32,
         default_neuron_type: i32,
         default_refractory_period: u16,
@@ -1294,6 +1376,7 @@ impl<
 
         // ✅ SIMD-OPTIMIZED: Fill uniform values with bulk operations (LLVM auto-vectorizes!)
         let leak_coefficients = vec![default_leak_coefficient; total_neurons];
+        let constant_leaks = vec![default_constant_leak; total_neurons];
         let resting_potentials = vec![T::from_f32(default_resting_potential); total_neurons];
         let neuron_types = vec![default_neuron_type; total_neurons];
         let refractory_periods = vec![default_refractory_period; total_neurons];
@@ -1337,6 +1420,7 @@ impl<
             thresholds,
             threshold_limits,
             leak_coefficients,
+            constant_leaks,
             resting_potentials,
             neuron_types,
             refractory_periods,
@@ -1615,6 +1699,79 @@ impl<
             .remove_pending_for_neuron_targets(&ids);
     }
 
+    /// Remove the runtime footprint of individual memory neurons that were deleted or evicted.
+    ///
+    /// Per-neuron counterpart of the area-wide reset: synapses into and out of each id, its
+    /// propagation mapping, replay frames, pending arrivals, staged injections and fire
+    /// history. `removals` holds `(cortical_idx, memory_neuron_id)`. Cost is proportional to
+    /// the removed neurons' own synapses; no pass over all synapses and no index rebuild
+    /// (stale index entries are skipped through the synapse valid mask).
+    ///
+    /// Returns the number of synapses invalidated.
+    pub fn remove_memory_neuron_runtime_state(&mut self, removals: &[(u32, u32)]) -> usize {
+        if removals.is_empty() {
+            return 0;
+        }
+        let ids: Vec<u32> = removals.iter().map(|&(_, id)| id).collect();
+        let id_set: AHashSet<u32> = ids.iter().copied().collect();
+        let mut by_area: AHashMap<u32, Vec<u32>> = AHashMap::new();
+        for &(cortical_idx, neuron_id) in removals {
+            by_area.entry(cortical_idx).or_default().push(neuron_id);
+        }
+
+        let removed = {
+            let mut synapse_storage = self.synapse_storage.write().unwrap();
+            synapse_storage
+                .remove_synapses_touching_memory_neurons(&ids)
+                .unwrap_or(0)
+        };
+        {
+            let mut engine = self.propagation_engine.write().unwrap();
+            for &neuron_id in &ids {
+                engine.synapse_index.remove(&NeuronId(neuron_id));
+                engine.neuron_to_area.remove(&NeuronId(neuron_id));
+            }
+        }
+        self.clear_memory_replay_frames(&ids);
+
+        let mut fire_structures = self.fire_structures.lock().unwrap();
+        fire_structures
+            .synaptic_arrival_schedule
+            .remove_pending_for_neuron_targets(&id_set);
+        for (cortical_idx, area_ids) in &by_area {
+            fire_structures
+                .fire_ledger
+                .forget_neuron_ids(*cortical_idx, area_ids);
+            fire_structures
+                .episodic_memory_fire_ledger
+                .forget_neuron_ids(*cortical_idx, area_ids);
+        }
+        fire_structures
+            .pending_memory_injections
+            .retain(|(neuron_id, _, _, _)| !id_set.contains(&neuron_id.0));
+        fire_structures
+            .last_fcl_snapshot
+            .retain(|(neuron_id, _)| !id_set.contains(&neuron_id.0));
+        for &neuron_id in &ids {
+            fire_structures
+                .fire_candidate_list
+                .remove_candidate(NeuronId(neuron_id));
+            fire_structures
+                .sparse_memory_associative_lif
+                .remove(&neuron_id);
+            fire_structures
+                .memory_associative_fcl_input
+                .remove(&neuron_id);
+            fire_structures
+                .memory_candidate_cortical_idx
+                .remove(&neuron_id);
+            fire_structures
+                .memory_candidate_fire_kind
+                .remove(&neuron_id);
+        }
+        removed
+    }
+
     fn cortical_id_for_index(&self, cortical_idx: u32) -> Option<CorticalID> {
         let area_name = self.get_cortical_area_name(cortical_idx)?;
         CorticalID::try_from_base_64(&area_name).ok()
@@ -1629,19 +1786,14 @@ impl<
     /// Until rebuilt, propagation engine will skip deleted synapses via valid_mask check,
     /// but this wastes CPU cycles iterating stale index entries.
     ///
-    /// Note: This searches for the synapse index first, which is O(n).
-    /// For better performance, use remove_synapses_between() for batch operations.
+    /// The lookup uses the per-source synapse index (O(out-degree)) and skips invalidated
+    /// synapses.
     pub fn remove_synapse(&mut self, source: NeuronId, target: NeuronId) -> bool {
-        let synapse_storage = self.synapse_storage.read().unwrap();
-        // Find synapse index by searching for matching source and target
-        let idx = synapse_storage
-            .source_neurons()
-            .iter()
-            .zip(synapse_storage.target_neurons().iter())
-            .enumerate()
-            .find(|(_, (&s, &t))| s == source.0 && t == target.0)
-            .map(|(idx, _)| idx);
-        drop(synapse_storage);
+        let idx = self
+            .synapse_storage
+            .read()
+            .unwrap()
+            .find_synapse(source.0, target.0);
 
         if let Some(idx) = idx {
             self.synapse_storage
@@ -1671,6 +1823,21 @@ impl<
                     source_ids.len()
                 )
             })
+    }
+
+    /// Number of valid synapses from neurons of `source_area` to neurons of `target_area`.
+    pub fn count_synapses_between_areas(&self, source_area: u32, target_area: u32) -> usize {
+        let neurons = self.neuron_storage.read().unwrap();
+        let synapses = self.synapse_storage.read().unwrap();
+        let areas = neurons.cortical_areas();
+        let area_of = |neuron: u32| areas.get(neuron as usize).copied();
+        (0..synapses.count())
+            .filter(|&idx| {
+                synapses.valid_mask()[idx]
+                    && area_of(synapses.source_neurons()[idx]) == Some(source_area)
+                    && area_of(synapses.target_neurons()[idx]) == Some(target_area)
+            })
+            .count()
     }
 
     /// Batch remove synapses between source and target neuron sets
@@ -1766,23 +1933,18 @@ impl<
 
     /// Update synapse weight
     ///
-    /// Note: This searches for the synapse index first, which is O(n).
+    /// The lookup uses the per-source synapse index (O(out-degree)).
     pub fn update_synapse_weight(
         &mut self,
         source: NeuronId,
         target: NeuronId,
         new_weight: SynapticWeight,
     ) -> bool {
-        let synapse_storage = self.synapse_storage.read().unwrap();
-        // Find synapse index by searching for matching source and target
-        let idx = synapse_storage
-            .source_neurons()
-            .iter()
-            .zip(synapse_storage.target_neurons().iter())
-            .enumerate()
-            .find(|(_, (&s, &t))| s == source.0 && t == target.0)
-            .map(|(idx, _)| idx);
-        drop(synapse_storage);
+        let idx = self
+            .synapse_storage
+            .read()
+            .unwrap()
+            .find_synapse(source.0, target.0);
 
         if let Some(idx) = idx {
             self.synapse_storage
@@ -1806,6 +1968,28 @@ impl<
         }
         synapse_storage.eligibility_traces_mut()[synapse_idx] = trace;
         true
+    }
+
+    /// Set R-STDP eligibility traces for the contiguous synapse indices `start..start + traces.len()`.
+    ///
+    /// Returns `false` (and writes nothing) when the range exceeds the stored synapse count.
+    pub fn set_synapse_eligibility_traces_from(&mut self, start: usize, traces: &[f32]) -> bool {
+        let mut synapse_storage = self.synapse_storage.write().unwrap();
+        let end = start.saturating_add(traces.len());
+        if end > synapse_storage.count() {
+            return false;
+        }
+        synapse_storage.eligibility_traces_mut()[start..end].copy_from_slice(traces);
+        true
+    }
+
+    /// Read the R-STDP eligibility trace of a synapse index (`None` when out of range).
+    pub fn get_synapse_eligibility_trace(&self, synapse_idx: usize) -> Option<f32> {
+        let synapse_storage = self.synapse_storage.read().unwrap();
+        if synapse_idx >= synapse_storage.count() {
+            return None;
+        }
+        Some(synapse_storage.eligibility_traces()[synapse_idx])
     }
 
     /// Rebuild indexes after modifications (call after bulk modifications)
@@ -2233,12 +2417,23 @@ impl<
             .map(|target| (target.twin_area_idx, target.potential))
     }
 
+    /// Answer delay (bursts) of each registered classifier error watch, in registration order.
+    pub fn classifier_error_watch_answer_delays(&self) -> Vec<u32> {
+        self.classifier_error_watches
+            .read()
+            .unwrap()
+            .iter()
+            .map(|watch| watch.answer_delay_bursts)
+            .collect()
+    }
+
     /// Replace the classifier error watches checked after each burst.
     pub fn set_classifier_error_watches(&self, watches: Vec<ClassifierErrorWatch>) {
         *self.classifier_error_watches.write().unwrap() = watches;
     }
 
-    /// Same-burst class mismatch or multi-neuron class output fires the error area next burst.
+    /// Class output that mismatches its delayed class input, or has more than one firing
+    /// neuron, fires the error area next burst. A fully answered burst fires the correct area.
     ///
     /// `process_burst` already holds `fire_structures`. Queue the injection on that
     /// guard. Locking the mutex again deadlocks the burst loop.
@@ -2248,9 +2443,11 @@ impl<
         burst_count: u64,
         fire_structures: &mut FireStructures,
     ) {
-        use feagi_structures::genomic::classifiers::{classifier_reports_error, ClassPairFiring};
+        use feagi_structures::genomic::classifiers::{
+            classifier_reports_correct, classifier_reports_error, ClassPairFiring,
+        };
 
-        let watches = self.classifier_error_watches.read().unwrap();
+        let mut watches = self.classifier_error_watches.write().unwrap();
         if watches.is_empty() {
             return;
         }
@@ -2266,23 +2463,41 @@ impl<
                 })
                 .unwrap_or_default()
         };
-        let error_areas: Vec<u32> = watches
-            .iter()
-            .filter(|watch| {
-                let pairs: Vec<ClassPairFiring> = watch
-                    .pairs
-                    .iter()
-                    .map(|pair| ClassPairFiring {
-                        input_coords: coords_for(pair.input_area_idx),
-                        output_coords: coords_for(pair.output_area_idx),
-                    })
-                    .collect();
-                classifier_reports_error(&pairs)
-            })
-            .map(|watch| watch.error_area_idx)
-            .collect();
+        let mut fired_areas: Vec<u32> = Vec::new();
+        for watch in watches.iter_mut() {
+            let inputs: Vec<Vec<(u32, u32, u32)>> = watch
+                .pairs
+                .iter()
+                .map(|pair| coords_for(pair.input_area_idx))
+                .collect();
+            watch.input_history.push_back(inputs);
+            let keep = watch.answer_delay_bursts as usize + 1;
+            while watch.input_history.len() > keep {
+                watch.input_history.pop_front();
+            }
+            if watch.input_history.len() < keep {
+                continue;
+            }
+            let delayed = &watch.input_history[0];
+            let pairs: Vec<ClassPairFiring> = watch
+                .pairs
+                .iter()
+                .enumerate()
+                .map(|(index, pair)| ClassPairFiring {
+                    input_coords: delayed.get(index).cloned().unwrap_or_default(),
+                    output_coords: coords_for(pair.output_area_idx),
+                })
+                .collect();
+            if classifier_reports_error(&pairs) {
+                fired_areas.push(watch.error_area_idx);
+            } else if let Some(correct_area_idx) = watch.correct_area_idx {
+                if classifier_reports_correct(&pairs) {
+                    fired_areas.push(correct_area_idx);
+                }
+            }
+        }
         drop(watches);
-        for error_area_idx in error_areas {
+        for error_area_idx in fired_areas {
             fire_structures
                 .pending_replay_injections
                 .push(ReplayInjection {
@@ -2379,6 +2594,374 @@ impl<
             .is_some()
     }
 
+    /// Strongest successor of `head` through its live flagged links that has not played yet:
+    /// the first of the ranked order, ties (and unranked links) by neuron id. Returns the
+    /// target and the link's delay in bursts.
+    fn best_chain_successor(
+        order: &AHashMap<u32, Vec<u32>>,
+        synapse_storage: &impl SynapseStorage,
+        propagation_engine: &SynapticPropagationEngine,
+        head: u32,
+        visited: &AHashSet<u32>,
+    ) -> Option<(u32, u32)> {
+        let indices = propagation_engine.synapse_index.get(&NeuronId(head))?;
+        let mut best: Option<(usize, u32, u32)> = None;
+        for &i in indices {
+            if i >= synapse_storage.count()
+                || !synapse_storage.valid_mask()[i]
+                || synapse_storage.edge_flags()[i] & SYNAPSE_EDGE_SEQUENTIAL_MEMORY == 0
+            {
+                continue;
+            }
+            let target = synapse_storage.target_neurons()[i];
+            if visited.contains(&target) {
+                continue;
+            }
+            let rank = crate::memory_chain::rank_in(order, head, target);
+            let delay = synapse_storage.delay_bursts()[i].max(1) as u32;
+            let better = match best {
+                None => true,
+                Some((best_rank, best_target, _)) => (rank, target) < (best_rank, best_target),
+            };
+            if better {
+                best = Some((rank, target, delay));
+            }
+        }
+        best.map(|(_, target, delay)| (target, delay))
+    }
+
+    /// Delay in bursts of the live flagged link `source -> target`, if there is one.
+    fn chain_link_delay(
+        synapse_storage: &impl SynapseStorage,
+        propagation_engine: &SynapticPropagationEngine,
+        source: u32,
+        target: u32,
+    ) -> Option<u32> {
+        let indices = propagation_engine.synapse_index.get(&NeuronId(source))?;
+        indices.iter().find_map(|&i| {
+            (i < synapse_storage.count()
+                && synapse_storage.valid_mask()[i]
+                && synapse_storage.edge_flags()[i] & SYNAPSE_EDGE_SEQUENTIAL_MEMORY != 0
+                && synapse_storage.target_neurons()[i] == target)
+                .then(|| synapse_storage.delay_bursts()[i].max(1) as u32)
+        })
+    }
+
+    /// Chain replay for one burst, for the areas that have a `sequential_memory` loop or record.
+    ///
+    /// - A chain is started only by a recall fire of a state that has a successor.
+    /// - While a chain runs in an area, every other replay of that area is blocked (lockout),
+    ///   window echoes included; the chain's own steps are not.
+    /// - While an area records, no new replay of any kind starts in it. A chain that is already
+    ///   running keeps stepping and its queued frames play on.
+    /// - Several starts in one burst: the lowest neuron id wins, the rest are blocked.
+    ///
+    /// Blocked fires are left in `replay_chains.suppressed` for the frame scheduler.
+    fn memory_chain_pass(
+        &self,
+        fire_queue: &mut FireQueue,
+        burst_count: u64,
+        fire_structures: &mut FireStructures,
+        propagation_engine: &mut SynapticPropagationEngine,
+    ) {
+        if !fire_structures.replay_chains.engaged {
+            return;
+        }
+        let chains = &mut fire_structures.replay_chains;
+        chains.suppressed.clear();
+        chains.stepping.clear();
+        // A chain ends at its cap, or when its awaited arrival never came.
+        chains.chains.retain(|_, run| {
+            burst_count <= run.deadline
+                && burst_count.saturating_sub(run.start_burst) <= run.cap_bursts
+        });
+        let synapse_storage = self.synapse_storage.read().unwrap();
+        let mut steps: AHashMap<u32, u32> = AHashMap::new();
+
+        for (area_idx, neurons) in fire_queue.neurons_by_area.iter_mut() {
+            let area_idx = *area_idx;
+            if neurons.is_empty() || !chains.area_engaged(area_idx) {
+                continue;
+            }
+            // Fires of a chain that is gone (or not awaited) replay nothing.
+            let awaited = chains.chains.get(&area_idx).and_then(|run| run.next);
+            let arrived = awaited.filter(|next| neurons.iter().any(|n| n.neuron_id.0 == *next));
+            // Episode neurons whose whole chain completed this burst (Q1).
+            let mut completed: Vec<u32> = Vec::new();
+
+            if let Some(id) = arrived {
+                let mut ended = false;
+                if let Some(run) = chains.chains.get_mut(&area_idx) {
+                    run.visited.insert(id);
+                    run.head = id;
+                    if run.episode.is_none() {
+                        crate::memory_chain::advance_candidates(
+                            &chains.episodes,
+                            id,
+                            &mut run.candidates,
+                            &mut completed,
+                        );
+                        crate::memory_chain::open_candidates(
+                            &chains.first_index,
+                            &chains.episodes,
+                            id,
+                            &mut run.candidates,
+                            &mut completed,
+                        );
+                    }
+                    // An episode chain follows its member list exactly (no visited set, no
+                    // ranking); a state chain takes its strongest unplayed successor.
+                    let listed_next = run
+                        .episode
+                        .as_ref()
+                        .map(|list| list.get(run.pos + 1).copied());
+                    let next = match listed_next {
+                        Some(listed) => {
+                            run.pos += 1;
+                            listed.and_then(|target| {
+                                Self::chain_link_delay(
+                                    &*synapse_storage,
+                                    propagation_engine,
+                                    id,
+                                    target,
+                                )
+                                .map(|delay| (target, delay))
+                            })
+                        }
+                        None => Self::best_chain_successor(
+                            &chains.order,
+                            &*synapse_storage,
+                            propagation_engine,
+                            id,
+                            &run.visited,
+                        ),
+                    };
+                    match next {
+                        Some((target, delay)) => {
+                            run.next = Some(target);
+                            run.deadline = burst_count + u64::from(delay);
+                            steps.insert(id, target);
+                            chains.stepping.push((area_idx, id));
+                        }
+                        None => ended = true,
+                    }
+                }
+                if ended {
+                    chains.chains.remove(&area_idx);
+                }
+                for n in neurons.iter() {
+                    if n.neuron_id.0 != id {
+                        chains.suppressed.insert(n.neuron_id.0);
+                        chains.note_lockout(area_idx, 1);
+                    }
+                }
+                Self::fire_completed_episodes(chains, neurons, area_idx, &completed);
+                continue;
+            }
+
+            if chains.chains.contains_key(&area_idx) {
+                for n in neurons.iter() {
+                    chains.suppressed.insert(n.neuron_id.0);
+                    chains.note_lockout(area_idx, 1);
+                }
+                continue;
+            }
+
+            // No chain runs. A chain-recall fire that is not awaited replays nothing.
+            for n in neurons.iter() {
+                if n.fire_kind == FIRE_KIND_CHAIN_RECALL {
+                    chains.suppressed.insert(n.neuron_id.0);
+                }
+            }
+
+            if chains.recording.contains(&area_idx) {
+                for n in neurons.iter() {
+                    if n.fire_kind != FIRE_KIND_CHAIN_RECALL {
+                        chains.suppressed.insert(n.neuron_id.0);
+                        // An episode neuron fires at a piece end and replays nothing: it is not
+                        // a blocked replay.
+                        if !chains.episodes.contains_key(&n.neuron_id.0) {
+                            chains.note_recording_block(area_idx, 1);
+                        }
+                    }
+                }
+                continue;
+            }
+
+            if !chains.loop_areas.contains(&area_idx) {
+                continue;
+            }
+            let mut cues: Vec<u32> = neurons
+                .iter()
+                .filter(|n| {
+                    // Associative recall stays stdp_eligible until some area subscribes to
+                    // memory.forget. Both kinds are cues, so a tagged recall still starts a chain.
+                    (n.fire_kind == FIRE_KIND_STDP_ELIGIBLE
+                        || n.fire_kind == FIRE_KIND_ASSOCIATIVE_RECALL)
+                        && n.neuron_id.0 >= MEMORY_NEURON_ID_START
+                })
+                .map(|n| n.neuron_id.0)
+                .collect();
+            cues.sort_unstable();
+            let loop_params = self
+                .memory_capture
+                .lock()
+                .ok()
+                .and_then(|capture| capture.loop_params(area_idx));
+            // Q1 fires only through an open loop gate (one-state episodes included).
+            let gate_open = loop_params.is_some_and(|params| {
+                compute_synaptic_contribution(params.weight, params.psp, params.synapse_type)
+                    * propagation_engine.transmission_scale_of_group(params.modulation_group)
+                    > 0.0
+            });
+            let mut started = None;
+            for &cue in &cues {
+                if let Some(members) = chains.episodes.get(&cue) {
+                    // Recall of an episode neuron: the chain begins at its first member and
+                    // follows the list. There is no link from the episode neuron, so the first
+                    // arrival is scheduled directly, through the loop's gate and gain.
+                    let Some(params) = loop_params else {
+                        continue;
+                    };
+                    let psp = compute_synaptic_contribution(
+                        params.weight,
+                        params.psp,
+                        params.synapse_type,
+                    ) * propagation_engine
+                        .transmission_scale_of_group(params.modulation_group);
+                    if members.is_empty() || psp <= 0.0 {
+                        continue;
+                    }
+                    started = Some((
+                        cue,
+                        members[0],
+                        u32::from(params.delay_bursts.max(1)),
+                        AHashSet::new(),
+                        Some((members.clone(), psp)),
+                    ));
+                    break;
+                }
+                let mut visited = AHashSet::new();
+                visited.insert(cue);
+                if let Some((target, delay)) = Self::best_chain_successor(
+                    &chains.order,
+                    &*synapse_storage,
+                    propagation_engine,
+                    cue,
+                    &visited,
+                ) {
+                    started = Some((cue, target, delay, visited, None));
+                    break;
+                }
+            }
+            let Some((cue, target, delay, visited, episode)) = started else {
+                // No chain starts. A cued state that is a one-state episode still completes it.
+                if gate_open {
+                    for &cue in &cues {
+                        if chains.first_index.contains_key(&cue) {
+                            let mut none = Vec::new();
+                            crate::memory_chain::open_candidates(
+                                &chains.first_index,
+                                &chains.episodes,
+                                cue,
+                                &mut none,
+                                &mut completed,
+                            );
+                            break;
+                        }
+                    }
+                    Self::fire_completed_episodes(chains, neurons, area_idx, &completed);
+                }
+                continue;
+            };
+            let mut candidates: Vec<(u32, usize)> = Vec::new();
+            if episode.is_none() && gate_open {
+                crate::memory_chain::open_candidates(
+                    &chains.first_index,
+                    &chains.episodes,
+                    cue,
+                    &mut candidates,
+                    &mut completed,
+                );
+            }
+            let cap_bursts = self
+                .memory_capture
+                .lock()
+                .map(|capture| capture.replay_cap_bursts(area_idx))
+                .unwrap_or(u64::MAX / 4);
+            chains.chains.insert(
+                area_idx,
+                crate::memory_chain::ChainRun {
+                    start_burst: burst_count,
+                    cap_bursts,
+                    head: cue,
+                    next: Some(target),
+                    deadline: burst_count + u64::from(delay),
+                    visited,
+                    episode: episode.as_ref().map(|(list, _)| list.clone()),
+                    pos: 0,
+                    candidates,
+                },
+            );
+            if let Some((_, psp)) = episode {
+                // The episode neuron's own replay fire is a chain-recall fire: it strengthens
+                // what it is linked to and creates nothing. Its first member arrives after the
+                // loop's delay.
+                for n in neurons.iter_mut() {
+                    if n.neuron_id.0 == cue {
+                        n.fire_kind = FIRE_KIND_CHAIN_RECALL;
+                    }
+                }
+                *fire_structures
+                    .synaptic_arrival_schedule
+                    .memory_chain_by_arrival_burst
+                    .entry(burst_count + u64::from(delay))
+                    .or_default()
+                    .entry(target)
+                    .or_insert(0.0) += psp;
+            } else {
+                steps.insert(cue, target);
+                chains.stepping.push((area_idx, cue));
+            }
+            for n in neurons.iter() {
+                if n.neuron_id.0 != cue {
+                    chains.suppressed.insert(n.neuron_id.0);
+                    chains.note_lockout(area_idx, 1);
+                }
+            }
+            Self::fire_completed_episodes(chains, neurons, area_idx, &completed);
+        }
+        if !steps.is_empty() {
+            propagation_engine.set_chain_steps(steps);
+        }
+    }
+
+    /// Q1: fire the episode neurons whose whole chain completed this burst, with the chain-recall
+    /// kind. The fire is inert: it never starts a chain (the pass has already handled this
+    /// area) and replays nothing.
+    fn fire_completed_episodes(
+        chains: &mut crate::memory_chain::ReplayChains,
+        neurons: &mut Vec<FiringNeuron>,
+        area_idx: u32,
+        completed: &[u32],
+    ) {
+        for &e in completed {
+            if neurons.iter().any(|n| n.neuron_id.0 == e) {
+                continue;
+            }
+            neurons.push(FiringNeuron {
+                neuron_id: NeuronId(e),
+                membrane_potential: 1.0,
+                cortical_idx: area_idx,
+                x: 0,
+                y: 0,
+                z: 0,
+                fire_kind: FIRE_KIND_CHAIN_RECALL,
+            });
+            chains.suppressed.insert(e);
+        }
+    }
+
     fn schedule_memory_replay_from_fire_queue(
         &self,
         fire_queue: &FireQueue,
@@ -2397,11 +2980,32 @@ impl<
         if twin_map.is_empty() {
             return;
         }
+        // Fires the chain pass blocked this burst (running chain, recording area, same-burst
+        // loser). Empty, and never allocated, for a brain with no loop and no recording.
+        let suppressed = if fire_structures.replay_chains.engaged {
+            std::mem::take(&mut fire_structures.replay_chains.suppressed)
+        } else {
+            AHashSet::new()
+        };
 
         let mut scheduled = 0usize;
         for (cortical_idx, neurons) in &fire_queue.neurons_by_area {
+            // `replay_trigger = "recall_only"`: episodic pattern-match / encoding injections
+            // (FIRE_KIND_EPISODIC_MEMORY) do not replay. Associative recall (stdp_eligible, or
+            // associative_recall when memory.forget is subscribed) and the legacy force-fire
+            // both replay.
+            let recall_only = fire_structures
+                .memory_associative_lif_params
+                .get(cortical_idx)
+                .is_some_and(|p| p.replay_recall_only);
             for neuron in neurons {
+                if recall_only && neuron.fire_kind == FIRE_KIND_EPISODIC_MEMORY {
+                    continue;
+                }
                 let neuron_id = neuron.neuron_id.0;
+                if !suppressed.is_empty() && suppressed.contains(&neuron_id) {
+                    continue;
+                }
                 let frames = match replay_frames.get(&neuron_id) {
                     Some(frames) => frames,
                     None => continue,
@@ -2561,6 +3165,24 @@ impl<
             &mut pending_memory,
             &mut fire_structures.pending_memory_injections,
         );
+        // A chain replay runs in an area: a recall cue for that area is held back and dropped,
+        // not queued. Live encoding (episodic fires) is never held back.
+        if !fire_structures.replay_chains.chains.is_empty() && !pending_memory.is_empty() {
+            let mut held_back: Vec<u32> = Vec::new();
+            {
+                let chains = &fire_structures.replay_chains.chains;
+                pending_memory.retain(|(_, area_idx, _, kind)| {
+                    let keep = *kind == FIRE_KIND_EPISODIC_MEMORY || !chains.contains_key(area_idx);
+                    if !keep {
+                        held_back.push(*area_idx);
+                    }
+                    keep
+                });
+            }
+            for area_idx in held_back {
+                fire_structures.replay_chains.note_lockout(area_idx, 1);
+            }
+        }
         if !pending_memory.is_empty() {
             tracing::debug!(
                 "[NPU] Drained {} pending memory injections for burst {}",
@@ -2624,6 +3246,23 @@ impl<
                 memory_candidate_count,
                 burst_count
             );
+        }
+        // Chain-replay arrivals (flagged episode links, summed apart from associative PSP): the
+        // target becomes a candidate that fires with the chain-recall kind, unless the same
+        // burst already stages it with a kind of its own (live encoding keeps its kind).
+        if let Some(arrivals) = fire_structures
+            .synaptic_arrival_schedule
+            .take_chain(burst_count)
+        {
+            for (id, psp) in arrivals {
+                fire_structures
+                    .memory_candidate_fire_kind
+                    .entry(id)
+                    .or_insert(FIRE_KIND_CHAIN_RECALL);
+                fire_structures
+                    .fire_candidate_list
+                    .add_candidate(NeuronId(id), psp);
+            }
         }
         // Resolve memory neuron candidates sourced via synaptic propagation.
         // Memory neurons can be targets of associative synapses; ensure they have cortical metadata.
@@ -2718,6 +3357,16 @@ impl<
                 memory_associative_lif_params,
                 ..
             } = &mut *fire_structures;
+            let tag_associative_recall = match self.modulator_engine.lock() {
+                Ok(engine) => engine.any_memory_forget_subscription(),
+                Err(err) => {
+                    tracing::error!(
+                        target: "feagi-npu",
+                        "memory.forget subscription gate unreadable ({err}); associative recall stays stdp_eligible"
+                    );
+                    false
+                }
+            };
             process_neural_dynamics(
                 fire_candidate_list,
                 Some(memory_candidate_cortical_idx),
@@ -2727,6 +3376,7 @@ impl<
                 Some(memory_associative_lif_params),
                 &mut *neuron_storage,
                 burst_count,
+                tag_associative_recall,
             )?
         };
         let pending_auth = std::mem::take(&mut fire_structures.pending_authoritative_fq);
@@ -2779,6 +3429,15 @@ impl<
         emit_chain_latency_trace(burst_count, &dynamics_result.fire_queue);
         emit_area_cortical_fire_detail(burst_count, &dynamics_result.fire_queue);
 
+        // Chain replay: lockout, recording block, chain start and steps (returns at once when no
+        // area has a loop or records).
+        self.memory_chain_pass(
+            &mut dynamics_result.fire_queue,
+            burst_count,
+            &mut fire_structures,
+            &mut propagation_engine,
+        );
+
         // Schedule replay injections based on memory neuron firing in this burst.
         self.schedule_memory_replay_from_fire_queue(
             &dynamics_result.fire_queue,
@@ -2809,36 +3468,6 @@ impl<
                 }
             }
 
-            // Compute conditional gate states before propagation. For each gated mapping,
-            // check if the gate area has any firing neurons in the current burst's fire queue.
-            // If not, mark the mapping as closed so propagation skips those synapses.
-            if propagation_engine.has_gate_mappings() {
-                let gate_configs = self.gate_configs.read().unwrap();
-                let mut closed = ahash::AHashSet::new();
-                for (&(src_idx, dst_idx), &gate_idx) in gate_configs.iter() {
-                    let gate_active = dynamics_result
-                        .fire_queue
-                        .neurons_by_area
-                        .get(&gate_idx)
-                        .map(|neurons| !neurons.is_empty())
-                        .unwrap_or(false);
-                    if !gate_active {
-                        if let (Some(src_name), Some(dst_name)) = (
-                            self.get_cortical_area_name(src_idx),
-                            self.get_cortical_area_name(dst_idx),
-                        ) {
-                            if let (Ok(src_id), Ok(dst_id)) = (
-                                CorticalID::try_from_base_64(&src_name),
-                                CorticalID::try_from_base_64(&dst_name),
-                            ) {
-                                closed.insert((src_id, dst_id));
-                            }
-                        }
-                    }
-                }
-                propagation_engine.set_closed_gates(closed);
-            }
-
             let delayed =
                 propagation_engine.propagate_delayed(&fired_ids, &*synapse_storage, &neuron_mps)?;
             fire_structures
@@ -2848,6 +3477,20 @@ impl<
                     &delayed.fcl_by_delay,
                     &delayed.memory_associative_by_delay,
                 );
+            if !fire_structures.replay_chains.stepping.is_empty() {
+                fire_structures
+                    .synaptic_arrival_schedule
+                    .schedule_chain(burst_count, &delayed.chain_by_delay);
+                // A head whose step produced nothing (gate closed, gain 0) ends the chain.
+                let driven: AHashSet<u32> = delayed.chain_driven.iter().copied().collect();
+                let stepping = std::mem::take(&mut fire_structures.replay_chains.stepping);
+                for (area_idx, head) in stepping {
+                    if !driven.contains(&head) {
+                        fire_structures.replay_chains.chains.remove(&area_idx);
+                    }
+                }
+                propagation_engine.set_chain_steps(AHashMap::new());
+            }
             let psp_degradation_updates = self.apply_psp_degeneration_from_fired_neurons(
                 &fired_ids,
                 &propagation_engine,
@@ -2870,6 +3513,27 @@ impl<
         // Phase 3: Archival (ZERO-COPY archive to Fire Ledger)
         let phase3_start = std::time::Instant::now();
         let stdp_fire_queue = dynamics_result.fire_queue.clone_for_stdp_fire_ledger();
+        // ensure_forget_recall_ledger: each forget-subscribed area has a window of at least
+        // one frame before this burst is archived, so the plasticity pass can read it.
+        let forget_areas = match self.modulator_engine.lock() {
+            Ok(engine) => engine.memory_forget_subscribed_areas(),
+            Err(err) => {
+                tracing::error!(
+                    target: "feagi-npu",
+                    "ensure_forget_recall_ledger skipped: modulator engine lock failed ({err})"
+                );
+                Vec::new()
+            }
+        };
+        for err in crate::fire_ledger::ensure_forget_recall_ledger(
+            &mut fire_structures.fire_ledger,
+            &forget_areas,
+        ) {
+            tracing::error!(
+                target: "feagi-npu",
+                "ensure_forget_recall_ledger: {err}"
+            );
+        }
         fire_structures
             .fire_ledger
             .archive_burst(burst_count, &stdp_fire_queue)
@@ -2887,7 +3551,11 @@ impl<
 
         // Phase 3.5: Synaptic Plasticity (STDP-like) updates
         // Uses FireLedger window ending at this burst and applies weight updates to affect burst t+1.
-        self.apply_stdp_updates_for_burst(burst_count, &fire_structures.fire_ledger)?;
+        self.apply_stdp_updates_for_burst(
+            burst_count,
+            &fire_structures.fire_ledger,
+            &fire_structures.episodic_memory_fire_ledger,
+        )?;
 
         {
             // Phase 3.6: opt-in homeostatic leak (cold path; no-op if registry is empty)
@@ -2897,7 +3565,7 @@ impl<
                     if let (Ok(modulators), Ok(mut ns)) =
                         (self.modulator_engine.lock(), self.neuron_storage.write())
                     {
-                        modulators.restore_homeostatic_leak_baselines(&mut *ns);
+                        modulators.restore_homeostatic_leak_baselines(&mut *ns, burst_count);
                     }
                 }
             }
@@ -2910,6 +3578,30 @@ impl<
                         &fire_structures.fire_ledger,
                         ns.leak_coefficients_mut(),
                     );
+                    // Per-neuron leak changes: decay each idle neuron with the leak it had
+                    // (lazy leak stays exact), then the new leak applies from the next burst.
+                    rml.drain_leak_changes(|idx, old_leak| {
+                        let constant_leak = crate::neural_dynamics::total_constant_leak(&*ns, idx);
+                        crate::neural_dynamics::catch_up_before_leak_change(
+                            &mut *ns,
+                            idx,
+                            old_leak,
+                            constant_leak,
+                            burst_count,
+                        );
+                    });
+                    // Leak-current areas: every h change catches the neuron up with the old
+                    // (g, c + h) before the new h applies from the next burst.
+                    rml.drain_leak_current_changes(|idx, new_h| {
+                        if idx < ns.count() {
+                            crate::neural_dynamics::set_homeostatic_leak_current_with_catch_up(
+                                &mut *ns,
+                                idx,
+                                new_h,
+                                burst_count,
+                            );
+                        }
+                    });
                 }
             }
             if let (Ok(mut modulators), Ok(mut ns)) =
@@ -2931,6 +3623,10 @@ impl<
                 }
             }
         }
+
+        // Phase 3.7: `memory.capture` recording state for this burst (cold: returns at once when no
+        // area subscribes to a capture modulator and none is recording).
+        self.tick_memory_capture(burst_count, &mut fire_structures.replay_chains);
 
         let phase3_duration = phase3_start.elapsed();
 
@@ -3113,11 +3809,12 @@ impl<
                     .add_neuron(
                         T::from_f32(1.0), // threshold
                         T::max_value(), // threshold_limit (MAX = no limit, SIMD-friendly encoding)
-                        0.1,            // leak_coefficient
+                        0.1,
+                        0.0,
                         T::from_f32(0.0), // resting_potential
-                        0,              // neuron_type
-                        5,              // refractory_period
-                        1.0,            // excitability
+                        0,                // neuron_type
+                        5,                // refractory_period
+                        1.0,              // excitability
                         u16::MAX, // consecutive_fire_limit (MAX = unlimited, SIMD-friendly encoding)
                         0,        // snooze_period
                         true,     // mp_charge_accumulation
@@ -3151,6 +3848,55 @@ impl<
                 drop(neuron_storage);
             }
         }
+    }
+
+    /// Rename cortical areas without touching neurons, synapses or any learned state.
+    ///
+    /// `renames` are simultaneous `(old id, new id)` pairs (a swap is allowed). Re-keys the
+    /// index-to-name map that sensory injection resolves ids through, the neuron-to-area map
+    /// and the per-area PSP flag maps. Fails before changing anything when a new id is already
+    /// registered to an area that is not itself renamed. Areas not registered in the name map
+    /// are skipped there (injection could not reach them either). The inverse rename (swap each
+    /// pair) restores the previous state.
+    pub fn rename_cortical_areas(
+        &mut self,
+        renames: &[(CorticalID, CorticalID)],
+    ) -> std::result::Result<(), String> {
+        let remap: AHashMap<CorticalID, CorticalID> = renames.iter().copied().collect();
+        if remap.len() != renames.len() {
+            return Err("rename lists the same source area twice".to_string());
+        }
+        let b64_remap: AHashMap<String, String> = renames
+            .iter()
+            .map(|(old, new)| (old.as_base_64(), new.as_base_64()))
+            .collect();
+        {
+            let names = self.area_id_to_name.read().unwrap();
+            for name in names.values() {
+                if b64_remap.contains_key(name) {
+                    continue;
+                }
+                if b64_remap.values().any(|new_name| new_name == name) {
+                    return Err(format!(
+                        "cortical id {} is already registered to another area",
+                        name
+                    ));
+                }
+            }
+        }
+        {
+            let mut names = self.area_id_to_name.write().unwrap();
+            for name in names.values_mut() {
+                if let Some(new_name) = b64_remap.get(name.as_str()) {
+                    *name = new_name.clone();
+                }
+            }
+        }
+        self.propagation_engine
+            .write()
+            .unwrap()
+            .rename_cortical_areas(&remap);
+        Ok(())
     }
 
     /// Get the cortical area name for a given area_id
@@ -3204,10 +3950,13 @@ impl<
                 .get(idx)
                 .map(|&v| v.to_f32()),
             "leak_coefficient" => neuron_storage.leak_coefficients().get(idx).copied(),
-            "membrane_potential" => neuron_storage
-                .membrane_potentials()
-                .get(idx)
-                .map(|&v| v.to_f32() + neuron_storage.membrane_fractions()[idx]),
+            "membrane_potential" => (idx < neuron_storage.count()).then(|| {
+                crate::neural_dynamics::caught_up_membrane_charge(
+                    &*neuron_storage,
+                    idx,
+                    self.get_burst_count(),
+                )
+            }),
             "resting_potential" => neuron_storage
                 .resting_potentials()
                 .get(idx)
@@ -3690,11 +4439,16 @@ impl<
             count: neuron_storage.count(),
             capacity: neuron_storage.count(),
             // Convert T to f32 for serialization
-            membrane_potentials: neuron_storage
-                .membrane_potentials()
-                .iter()
-                .enumerate()
-                .map(|(i, &v)| v.to_f32() + neuron_storage.membrane_fractions()[i])
+            // Caught up to the current burst: the snapshot stores V as of `burst_count`, and
+            // `apply_connectome_snapshot` sets every neuron's last-update burst to that value.
+            membrane_potentials: (0..neuron_storage.count())
+                .map(|i| {
+                    crate::neural_dynamics::caught_up_membrane_charge(
+                        &*neuron_storage,
+                        i,
+                        self.get_burst_count(),
+                    )
+                })
                 .collect(),
             thresholds: neuron_storage
                 .thresholds()
@@ -3724,6 +4478,7 @@ impl<
             consecutive_fire_limits: neuron_storage.consecutive_fire_limits().to_vec(),
             snooze_periods: neuron_storage.snooze_periods().to_vec(),
             mp_charge_accumulation: neuron_storage.mp_charge_accumulation().to_vec(),
+            constant_leaks: neuron_storage.constant_leaks().to_vec(),
         };
         drop(neuron_storage); // Release lock
 
@@ -3769,6 +4524,8 @@ impl<
             persist_mode: feagi_npu_neural::types::connectome::ConnectomePersistMode::Full,
             genome_json: None,
             memory_area_ids: Vec::new(),
+            learning_frozen_memory_areas: Vec::new(),
+            learning_frozen_mappings: Vec::new(),
             plastic_mappings: Vec::new(),
             brain_region_ids: Vec::new(),
             long_term_memory_neurons: Vec::new(),
@@ -3850,6 +4607,7 @@ impl<
                 thresholds,
                 threshold_limits,
                 pad_f32(&snapshot.neurons.leak_coefficients, 0.0),
+                pad_f32(&snapshot.neurons.constant_leaks, 0.0),
                 resting,
                 snapshot.neurons.neuron_types.clone(),
                 snapshot.neurons.refractory_periods.clone(),
@@ -3870,6 +4628,8 @@ impl<
                         T::split_charge(snapshot.neurons.membrane_potentials[i]);
                     storage.membrane_potentials_mut()[i] = membrane_level;
                     storage.membrane_fractions_mut()[i] = membrane_fraction;
+                    // Exported V is already caught up to `snapshot.burst_count`.
+                    storage.last_update_bursts_mut()[i] = snapshot.burst_count;
                     let (threshold_level, threshold_fraction) =
                         T::split_charge(snapshot.neurons.thresholds[i]);
                     storage.thresholds_mut()[i] = threshold_level;
@@ -4102,6 +4862,8 @@ impl<
             propagation_engine: std::sync::RwLock::new(SynapticPropagationEngine::new()),
             stdp_mappings: std::sync::RwLock::new(AHashMap::new()),
             stdp_mapping_index: std::sync::RwLock::new(AHashMap::new()),
+            learning_frozen_mappings: std::sync::RwLock::new(std::collections::HashSet::new()),
+            learning_frozen_areas: std::sync::RwLock::new(std::collections::HashSet::new()),
             backend: std::sync::Mutex::new(backend),
             memory_replay_frames: std::sync::RwLock::new(AHashMap::new()),
             memory_replay_twin_map: std::sync::RwLock::new(AHashMap::new()),
@@ -4211,8 +4973,13 @@ impl<
             return false;
         }
 
-        self.neuron_storage.write().unwrap().leak_coefficients_mut()[idx] =
-            leak_coefficient.clamp(0.0, 1.0);
+        let burst = self.get_burst_count();
+        crate::neural_dynamics::set_leak_with_catch_up(
+            &mut *self.neuron_storage.write().unwrap(),
+            idx,
+            leak_coefficient.clamp(0.0, 1.0),
+            burst,
+        );
         true
     }
 
@@ -4244,6 +5011,9 @@ impl<
         cortical_area: u32,
         excitability: f32,
     ) -> usize {
+        self.patch_memory_lif_params(cortical_area, |p| {
+            p.excitability = excitability.clamp(0.0, 1.0)
+        });
         let clamped_excitability = excitability.clamp(0.0, 1.0);
         let mut updated_count = 0;
 
@@ -4259,6 +5029,13 @@ impl<
                 updated_count += 1;
             }
         }
+        // Modulator path locks the engine before storage: release storage first.
+        drop(neuron_storage_write);
+        // The edit is the new baseline for any subscribed modulator.
+        self.rebase_modulated_area_param(
+            cortical_area,
+            feagi_structures::genomic::ModulatorKind::FiringProbability,
+        );
 
         updated_count
     }
@@ -4269,6 +5046,7 @@ impl<
         cortical_area: u32,
         refractory_period: u16,
     ) -> usize {
+        self.patch_memory_lif_params(cortical_area, |p| p.refractory_period = refractory_period);
         info!("[RUST-UPDATE] update_cortical_area_refractory_period: cortical_area={}, refractory_period={}",
                  cortical_area, refractory_period);
 
@@ -4320,6 +5098,7 @@ impl<
 
     /// Update threshold for all neurons in a cortical area (bulk parameter change)
     pub fn update_cortical_area_threshold(&mut self, cortical_area: u32, threshold: f32) -> usize {
+        self.patch_memory_lif_params(cortical_area, |p| p.threshold = threshold);
         let mut updated_count = 0;
 
         // CRITICAL: Acquire write lock ONCE, not per-neuron (huge performance gain)
@@ -4336,6 +5115,13 @@ impl<
                 updated_count += 1;
             }
         }
+        // Modulator path locks the engine before storage: release storage first.
+        drop(neuron_storage_write);
+        // The edit is the new baseline for any subscribed modulator.
+        self.rebase_modulated_area_param(
+            cortical_area,
+            feagi_structures::genomic::ModulatorKind::FiringThreshold,
+        );
 
         updated_count
     }
@@ -4352,6 +5138,9 @@ impl<
         cortical_area: u32,
         limit: f32,
     ) -> usize {
+        self.patch_memory_lif_params(cortical_area, |p| {
+            p.threshold_limit = if limit == 0.0 { f32::MAX } else { limit };
+        });
         let mut updated_count = 0;
         let mut neuron_storage_write = self.neuron_storage.write().unwrap();
 
@@ -4439,6 +5228,8 @@ impl<
     /// Update leak coefficient for all neurons in a cortical area (bulk parameter change)
     pub fn update_cortical_area_leak(&mut self, cortical_area: u32, leak: f32) -> usize {
         let mut updated_count = 0;
+        let leak = leak.clamp(0.0, 1.0);
+        let burst = self.get_burst_count();
 
         // CRITICAL: Acquire write lock ONCE, not per-neuron (huge performance gain)
         let mut neuron_storage_write = self.neuron_storage.write().unwrap();
@@ -4448,11 +5239,66 @@ impl<
             if neuron_storage_write.valid_mask()[idx]
                 && neuron_storage_write.cortical_areas()[idx] == cortical_area
             {
-                neuron_storage_write.leak_coefficients_mut()[idx] = leak;
+                crate::neural_dynamics::set_leak_with_catch_up(
+                    &mut *neuron_storage_write,
+                    idx,
+                    leak,
+                    burst,
+                );
                 updated_count += 1;
             }
         }
+        // Burst path locks the registry before storage: release storage first.
+        drop(neuron_storage_write);
 
+        // An explicit leak edit is the homeostat's new starting point, not something to overwrite.
+        if updated_count > 0 {
+            if let Ok(mut g) = self.rate_modulated_leak.lock() {
+                g.reseed_leak(cortical_area, leak);
+            }
+        }
+        // The edit is the new baseline for any subscribed modulator.
+        self.rebase_modulated_area_param(
+            cortical_area,
+            feagi_structures::genomic::ModulatorKind::Leak,
+        );
+
+        updated_count
+    }
+
+    /// Update the constant leak for all neurons in a cortical area (bulk parameter change).
+    ///
+    /// A negative or non-finite value changes nothing and returns 0.
+    pub fn update_cortical_area_constant_leak(
+        &mut self,
+        cortical_area: u32,
+        constant_leak: f32,
+    ) -> usize {
+        if !constant_leak.is_finite() || constant_leak < 0.0 {
+            return 0;
+        }
+        let mut updated_count = 0;
+        let burst = self.get_burst_count();
+        let mut neuron_storage_write = self.neuron_storage.write().unwrap();
+        for idx in 0..neuron_storage_write.count() {
+            if neuron_storage_write.valid_mask()[idx]
+                && neuron_storage_write.cortical_areas()[idx] == cortical_area
+            {
+                crate::neural_dynamics::set_constant_leak_with_catch_up(
+                    &mut *neuron_storage_write,
+                    idx,
+                    constant_leak,
+                    burst,
+                );
+                updated_count += 1;
+            }
+        }
+        drop(neuron_storage_write);
+        // The edit is the new baseline for any subscribed modulator.
+        self.rebase_modulated_area_param(
+            cortical_area,
+            feagi_structures::genomic::ModulatorKind::ConstantLeak,
+        );
         updated_count
     }
 
@@ -4462,6 +5308,26 @@ impl<
             .lock()
             .expect("modulator engine lock")
             .set_bindings(bindings);
+        self.refresh_transmission_factors();
+    }
+
+    /// Push the engine's current transmission factors into propagation, so a newly
+    /// bound or allocated gate group is closed before the first burst commits a signal.
+    fn refresh_transmission_factors(&self) {
+        let (factors, active) = {
+            let modulators = self.modulator_engine.lock().expect("modulator engine lock");
+            (
+                modulators.transmission_factors(),
+                modulators.transmission_active(),
+            )
+        };
+        if let Ok(mut propagation) = self.propagation_engine.write() {
+            if active {
+                propagation.set_transmission_factors(factors);
+            } else {
+                propagation.clear_transmission_factors();
+            }
+        }
     }
 
     /// Area cortical index to neuromodulator instance ids.
@@ -4478,6 +5344,555 @@ impl<
             .lock()
             .expect("modulator engine lock")
             .area_subscriptions(cortical_idx)
+    }
+
+    /// Whether a subscribed `memory.formation` modulator blocks new memory neurons in this
+    /// area right now. Read once per area per burst by the plasticity service.
+    pub fn memory_formation_suppressed(&self, cortical_idx: u32) -> bool {
+        self.modulator_engine
+            .lock()
+            .map(|m| m.memory_formation_suppressed(cortical_idx))
+            .unwrap_or(false)
+    }
+
+    /// Whether a subscribed `memory.freeze` modulator is active for this area right now.
+    /// Read once per area per burst by the plasticity service.
+    pub fn memory_freeze_active(&self, cortical_idx: u32) -> bool {
+        self.modulator_engine
+            .lock()
+            .map(|m| m.memory_freeze_active(cortical_idx))
+            .unwrap_or(false)
+    }
+
+    /// Committed `memory.forget` signal for this area, if it subscribes.
+    pub fn memory_forget_commit(
+        &self,
+        cortical_idx: u32,
+    ) -> Option<crate::modulator_engine::MemoryForgetCommit> {
+        self.modulator_engine
+            .lock()
+            .ok()
+            .and_then(|m| m.memory_forget_commit(cortical_idx))
+    }
+
+    /// Neuron ids in `cortical_idx` whose fire on `timestep` is a chain recall or an
+    /// associative recall. `AreaNotTracked` means [`crate::fire_ledger::ensure_forget_recall_ledger`]
+    /// did not run before the archive the plasticity pass is reading.
+    pub fn forget_recall_ids(
+        &self,
+        cortical_idx: u32,
+        timestep: u64,
+    ) -> std::result::Result<Vec<u32>, crate::fire_ledger::ForgetRecallRead> {
+        use crate::fire_ledger::{FireLedgerError, ForgetRecallRead};
+        let structures = self
+            .fire_structures
+            .lock()
+            .map_err(|err| ForgetRecallRead::Unavailable(format!("fire structures lock: {err}")))?;
+        let frames = structures
+            .fire_ledger
+            .get_recent_frames_with_kinds(cortical_idx, 1)
+            .map_err(|err| match err {
+                FireLedgerError::AreaNotTracked { cortical_idx } => {
+                    ForgetRecallRead::AreaNotTracked { cortical_idx }
+                }
+                other => ForgetRecallRead::Unavailable(other.to_string()),
+            })?;
+        let Some(frame) = frames.iter().find(|frame| frame.timestep == timestep) else {
+            return Err(ForgetRecallRead::Unavailable(format!(
+                "fire ledger has no frame for burst {timestep} in area {cortical_idx}"
+            )));
+        };
+        let mut ids = Vec::new();
+        for (kind, bitmap) in &frame.kinds {
+            if *kind == FIRE_KIND_CHAIN_RECALL || *kind == FIRE_KIND_ASSOCIATIVE_RECALL {
+                ids.extend(bitmap.iter());
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        Ok(ids)
+    }
+
+    /// Advance the recording state of every capture-subscribed memory area to `burst`.
+    fn tick_memory_capture(&self, burst: u64, chains: &mut crate::memory_chain::ReplayChains) {
+        let states: Vec<(u32, bool)> = match self.modulator_engine.lock() {
+            Ok(modulators) => modulators.memory_capture_states().collect(),
+            Err(_) => return,
+        };
+        let Ok(mut capture) = self.memory_capture.lock() else {
+            return;
+        };
+        if states.is_empty() && !capture.recording_areas().next().is_some() {
+            return;
+        }
+        capture.tick(burst, &states);
+        chains.sync_recording(capture.recording_areas());
+    }
+
+    /// Set (or clear) an area's `capture_max_bursts`: the burst count of one recording piece.
+    pub fn set_memory_capture_max_bursts(&self, area_idx: u32, max_bursts: Option<u32>) {
+        if let Ok(mut capture) = self.memory_capture.lock() {
+            capture.set_max_bursts(area_idx, max_bursts);
+        }
+    }
+
+    /// Register the `sequential_memory` loop of a memory area: the parameters every episode
+    /// link of the area is inserted with.
+    pub fn register_sequential_loop(
+        &self,
+        area_idx: u32,
+        params: crate::memory_capture::SequentialLoopParams,
+    ) {
+        if let Ok(mut capture) = self.memory_capture.lock() {
+            capture.set_loop(area_idx, params);
+        }
+        // Memory-neuron sources of this brain may now carry flagged links: the propagation
+        // filter switches on (it stays off, and free, for a brain with no loop).
+        self.propagation_engine
+            .write()
+            .unwrap()
+            .sequential_links_possible = true;
+        let mut fire_structures = self.fire_structures.lock().unwrap();
+        fire_structures.replay_chains.loop_areas.insert(area_idx);
+        fire_structures.replay_chains.refresh_engaged();
+    }
+
+    /// Forget an area's loop registration. Returns whether one existed. Links are not touched;
+    /// see [`Self::remove_sequential_links`].
+    pub fn unregister_sequential_loop(&self, area_idx: u32) -> bool {
+        let had = self
+            .memory_capture
+            .lock()
+            .map(|mut capture| capture.clear_loop(area_idx))
+            .unwrap_or(false);
+        let mut fire_structures = self.fire_structures.lock().unwrap();
+        fire_structures.replay_chains.forget_area(area_idx);
+        had
+    }
+
+    /// Stamp the ranked successors of the listed source states (best first). The plasticity
+    /// service ranks them (it owns the neuron columns); the NPU only reads the order. A source
+    /// with an empty list loses its entry.
+    pub fn set_successor_order(&self, ranked: Vec<(u32, Vec<u32>)>) {
+        self.fire_structures
+            .lock()
+            .unwrap()
+            .replay_chains
+            .stamp_order(ranked);
+    }
+
+    /// Add, replace or forget episode neurons: each upsert is an episode neuron id with its
+    /// ordered member ids. A recall of an episode neuron starts a chain at its first member (see
+    /// [`Self::memory_chain_pass`]). Derived data, stamped by the plasticity service.
+    pub fn set_episode_members(&self, upserts: Vec<(u32, Vec<u32>)>, removed: &[u32]) {
+        self.fire_structures
+            .lock()
+            .unwrap()
+            .replay_chains
+            .stamp_episodes(upserts, removed);
+    }
+
+    /// Episode neurons the NPU knows, `(episode id, members)`, sorted by id (tests and tooling).
+    pub fn episode_members_known(&self) -> Vec<(u32, Vec<u32>)> {
+        let fire_structures = self.fire_structures.lock().unwrap();
+        let mut out: Vec<(u32, Vec<u32>)> = fire_structures
+            .replay_chains
+            .episodes
+            .iter()
+            .map(|(id, members)| (*id, members.clone()))
+            .collect();
+        out.sort_unstable_by_key(|(id, _)| *id);
+        out
+    }
+
+    /// Every live episode link `(source, target)` whose source belongs to `area_idx` (cold
+    /// path: scans the synapse array). The service uses it to rebuild its ranking after a load.
+    pub fn sequential_edges(&self, area_idx: u32) -> Vec<(u32, u32)> {
+        let Some(cortical) = self.cortical_id_for_index(area_idx) else {
+            return Vec::new();
+        };
+        let engine = self.propagation_engine.read().unwrap();
+        let storage = self.synapse_storage.read().unwrap();
+        (0..storage.count())
+            .filter(|&i| {
+                storage.valid_mask()[i]
+                    && storage.edge_flags()[i] & SYNAPSE_EDGE_SEQUENTIAL_MEMORY != 0
+                    && engine
+                        .neuron_to_area
+                        .get(&NeuronId(storage.source_neurons()[i]))
+                        == Some(&cortical)
+            })
+            .map(|i| (storage.source_neurons()[i], storage.target_neurons()[i]))
+            .collect()
+    }
+
+    /// Whether a chain replay is running in the area right now.
+    pub fn chain_replay_active(&self, area_idx: u32) -> bool {
+        self.fire_structures
+            .lock()
+            .unwrap()
+            .replay_chains
+            .chains
+            .contains_key(&area_idx)
+    }
+
+    /// Replays blocked so far, `(by a running chain, by recording)`. A tonic capture driver
+    /// keeps the second one rising: the twin stays silent while the area records.
+    pub fn memory_replay_blocked_counts(&self) -> (u64, u64) {
+        let fire_structures = self.fire_structures.lock().unwrap();
+        (
+            fire_structures.replay_chains.blocked_by_lockout,
+            fire_structures.replay_chains.blocked_by_recording,
+        )
+    }
+
+    /// Replays of one memory area blocked so far, `(by a running chain, by recording)`.
+    pub fn memory_replay_blocked_counts_for_area(&self, area_idx: u32) -> (u64, u64) {
+        let fire_structures = self.fire_structures.lock().unwrap();
+        fire_structures
+            .replay_chains
+            .blocked_by_area
+            .get(&area_idx)
+            .copied()
+            .unwrap_or((0, 0))
+    }
+
+    /// The registered `sequential_memory` loop of a memory area, if it has one.
+    pub fn sequential_loop_params(
+        &self,
+        area_idx: u32,
+    ) -> Option<crate::memory_capture::SequentialLoopParams> {
+        self.memory_capture
+            .lock()
+            .ok()
+            .and_then(|capture| capture.loop_params(area_idx))
+    }
+
+    /// Whether the area is inside a recording session right now (the NPU's own view, as of the
+    /// last committed burst).
+    pub fn memory_capture_recording(&self, area_idx: u32) -> bool {
+        self.memory_capture
+            .lock()
+            .map(|capture| capture.is_recording(area_idx))
+            .unwrap_or(false)
+    }
+
+    /// Everything the plasticity service needs for one pass: the recording boundary events since
+    /// the last call, the loop parameters and the magnitude of each recording area. Returns at
+    /// once, with nothing, for a brain with no capture subscription and no loop.
+    pub fn take_capture_work(&self) -> crate::memory_capture::CaptureWork {
+        let mut work = crate::memory_capture::CaptureWork::default();
+        let recording: Vec<u32> = {
+            let Ok(mut capture) = self.memory_capture.lock() else {
+                return work;
+            };
+            if capture.is_idle() {
+                return work;
+            }
+            work.events = capture.drain_events();
+            work.stale_areas = capture.drain_stale();
+            work.loops = capture.loops().clone();
+            capture.recording_areas().collect()
+        };
+        if !recording.is_empty() {
+            if let Ok(modulators) = self.modulator_engine.lock() {
+                for area in recording {
+                    work.magnitudes
+                        .insert(area, modulators.memory_capture_magnitude(area));
+                }
+            }
+        }
+        work
+    }
+
+    /// Insert episode links `(source, target)` for a memory area, in order, with the loop's
+    /// PSP, type and delay, the loop's modulation group and the sequential edge flag.
+    ///
+    /// Incremental: the synapse is appended to storage and its index entry is pushed onto the
+    /// propagation index, with no rebuild. A link that already exists (same pair, flag set) is
+    /// left as it is. Returns how many links were added; 0 when the area has no loop.
+    pub fn add_sequential_links(&self, area_idx: u32, pairs: &[(u32, u32)]) -> usize {
+        self.add_sequential_links_inserted(area_idx, pairs).len()
+    }
+
+    /// Like [`Self::add_sequential_links`], returning the pairs that were actually inserted
+    /// (a duplicate or a failed insert is not in the result).
+    pub fn add_sequential_links_inserted(
+        &self,
+        area_idx: u32,
+        pairs: &[(u32, u32)],
+    ) -> Vec<(u32, u32)> {
+        if pairs.is_empty() {
+            return Vec::new();
+        }
+        let Some(params) = self.sequential_loop_params(area_idx) else {
+            return Vec::new();
+        };
+        let mut inserted: Vec<(u32, u32)> = Vec::new();
+        {
+            let mut storage = self.synapse_storage.write().unwrap();
+            let mut engine = self.propagation_engine.write().unwrap();
+            for &(source, target) in pairs {
+                let exists = engine
+                    .synapse_index
+                    .get(&NeuronId(source))
+                    .map(|indices| {
+                        indices.iter().any(|&i| {
+                            i < storage.count()
+                                && storage.valid_mask()[i]
+                                && storage.target_neurons()[i] == target
+                                && storage.edge_flags()[i] & SYNAPSE_EDGE_SEQUENTIAL_MEMORY != 0
+                        })
+                    })
+                    .unwrap_or(false);
+                if exists {
+                    continue;
+                }
+                let Ok(idx) = storage.add_synapse(
+                    source,
+                    target,
+                    params.weight,
+                    params.psp,
+                    params.synapse_type as u8,
+                    SYNAPSE_EDGE_SEQUENTIAL_MEMORY,
+                    params.delay_bursts.max(1),
+                ) else {
+                    continue;
+                };
+                if params.modulation_group != 0 {
+                    storage.set_modulation_group(idx, params.modulation_group);
+                }
+                engine
+                    .synapse_index
+                    .entry(NeuronId(source))
+                    .or_default()
+                    .push(idx);
+                inserted.push((source, target));
+            }
+        }
+        if !inserted.is_empty() {
+            self.note_synapses_created_for_area(area_idx, inserted.len());
+        }
+        inserted
+    }
+
+    /// Move the health-facing synapse counters for `count` synapses created inside one area.
+    fn note_synapses_created_for_area(&self, area_idx: u32, count: usize) {
+        let state = feagi_state_manager::StateManager::instance();
+        if let Some(manager) = state.try_read() {
+            manager.note_synaptic_plasticity_change();
+            if let Some(id) = self.cortical_id_for_index(area_idx) {
+                manager.add_cortical_area_outgoing_synapses(&id.as_base_64(), count);
+                manager.add_cortical_area_incoming_synapses(&id.as_base_64(), count);
+            }
+            manager
+                .get_core_state()
+                .add_synapse_count(u32::try_from(count).unwrap_or(u32::MAX));
+        };
+    }
+
+    /// Cortical id to loop parameters for every area with a loop (cold path helper).
+    fn sequential_loops_by_cortical_id(
+        &self,
+    ) -> AHashMap<CorticalID, (u32, crate::memory_capture::SequentialLoopParams)> {
+        let loops: Vec<(u32, crate::memory_capture::SequentialLoopParams)> = self
+            .memory_capture
+            .lock()
+            .map(|capture| capture.loops().iter().map(|(k, v)| (*k, *v)).collect())
+            .unwrap_or_default();
+        loops
+            .into_iter()
+            .filter_map(|(idx, params)| Some((self.cortical_id_for_index(idx)?, (idx, params))))
+            .collect()
+    }
+
+    /// Re-stamp the loop's modulation group and PSP onto every episode link of every area that
+    /// has a loop. Used after a mapping edit and after a connectome load (lite rows carry the
+    /// edge flag but no modulation group). Returns how many links were stamped.
+    pub fn restamp_sequential_links(&self) -> usize {
+        let by_cortical = self.sequential_loops_by_cortical_id();
+        if by_cortical.is_empty() {
+            return 0;
+        }
+        let engine = self.propagation_engine.read().unwrap();
+        let mut storage = self.synapse_storage.write().unwrap();
+        let mut stamped = 0usize;
+        for i in 0..storage.count() {
+            if !storage.valid_mask()[i]
+                || storage.edge_flags()[i] & SYNAPSE_EDGE_SEQUENTIAL_MEMORY == 0
+            {
+                continue;
+            }
+            let source = NeuronId(storage.source_neurons()[i]);
+            let Some((_, params)) = engine
+                .neuron_to_area
+                .get(&source)
+                .and_then(|cortical| by_cortical.get(cortical))
+            else {
+                continue;
+            };
+            storage.postsynaptic_potentials_mut()[i] = params.psp;
+            if params.modulation_group != 0 {
+                storage.set_modulation_group(i, params.modulation_group);
+            }
+            stamped += 1;
+        }
+        drop(storage);
+        drop(engine);
+        // The links may have come from a load or an edit: the service rebuilds its ranking.
+        if let Ok(mut capture) = self.memory_capture.lock() {
+            for (idx, _) in by_cortical.values() {
+                capture.mark_stale(*idx);
+            }
+        }
+        stamped
+    }
+
+    /// Remove every episode link whose source neuron belongs to `area_idx` (its loop mapping was
+    /// deleted). Returns how many were removed.
+    pub fn remove_sequential_links(&self, area_idx: u32) -> usize {
+        let Some(cortical) = self.cortical_id_for_index(area_idx) else {
+            return 0;
+        };
+        let engine = self.propagation_engine.read().unwrap();
+        let mut storage = self.synapse_storage.write().unwrap();
+        let doomed: Vec<usize> = (0..storage.count())
+            .filter(|&i| {
+                storage.valid_mask()[i]
+                    && storage.edge_flags()[i] & SYNAPSE_EDGE_SEQUENTIAL_MEMORY != 0
+                    && engine
+                        .neuron_to_area
+                        .get(&NeuronId(storage.source_neurons()[i]))
+                        == Some(&cortical)
+            })
+            .collect();
+        let mut removed = 0usize;
+        for i in doomed {
+            if storage.remove_synapse(i).is_ok() {
+                removed += 1;
+            }
+        }
+        removed
+    }
+
+    /// Like [`Self::remove_synapses_between`], but a synapse whose edge flags intersect
+    /// `spare_flags` is kept. A mapping edit uses it to spare the episode links.
+    ///
+    /// NOTE: like the unflagged call, this does NOT rebuild the synapse index.
+    pub fn remove_synapses_between_sparing(
+        &mut self,
+        sources: Vec<NeuronId>,
+        targets: Vec<NeuronId>,
+        spare_flags: u8,
+    ) -> usize {
+        if sources.is_empty() || targets.is_empty() {
+            return 0;
+        }
+        let source_set: AHashSet<u32> = sources.into_iter().map(|n| n.0).collect();
+        let target_set: AHashSet<u32> = targets.into_iter().map(|n| n.0).collect();
+        let mut synapse_storage = self.synapse_storage.write().unwrap();
+        let mut to_remove = Vec::new();
+        for idx in 0..synapse_storage.count() {
+            if !synapse_storage.valid_mask()[idx]
+                || synapse_storage.edge_flags()[idx] & spare_flags != 0
+            {
+                continue;
+            }
+            if source_set.contains(&synapse_storage.source_neurons()[idx])
+                && target_set.contains(&synapse_storage.target_neurons()[idx])
+            {
+                to_remove.push(idx);
+            }
+        }
+        let mut total_removed = 0usize;
+        for idx in to_remove {
+            if synapse_storage.remove_synapse(idx).is_ok() {
+                total_removed += 1;
+            }
+        }
+        total_removed
+    }
+
+    /// Whether a subscribed `memory.capture` modulator is active for this area right now.
+    /// Query only: nothing consumes it yet.
+    pub fn memory_capture_active(&self, cortical_idx: u32) -> bool {
+        self.modulator_engine
+            .lock()
+            .map(|m| m.memory_capture_active(cortical_idx))
+            .unwrap_or(false)
+    }
+
+    /// Whether a memory area is held as a full snapshot right now: the brain's learning-freeze
+    /// switch for the area, or an active `memory.freeze` modulator. One answer for both.
+    pub fn memory_area_learning_frozen(&self, cortical_idx: u32) -> bool {
+        self.learning_frozen_areas
+            .read()
+            .unwrap()
+            .contains(&cortical_idx)
+            || self.memory_freeze_active(cortical_idx)
+    }
+
+    /// Set or clear the learning-freeze switch of one area (modulator state is separate).
+    pub fn set_area_learning_frozen(&self, cortical_idx: u32, frozen: bool) {
+        let mut set = self.learning_frozen_areas.write().unwrap();
+        if frozen {
+            set.insert(cortical_idx);
+        } else {
+            set.remove(&cortical_idx);
+        }
+    }
+
+    /// Areas whose learning-freeze switch is on (sorted), without the modulator state.
+    pub fn learning_frozen_area_switches(&self) -> Vec<u32> {
+        let mut v: Vec<u32> = self
+            .learning_frozen_areas
+            .read()
+            .unwrap()
+            .iter()
+            .copied()
+            .collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// Mappings whose learning-freeze switch is on (sorted).
+    pub fn learning_frozen_mapping_switches(&self) -> Vec<(u32, u32)> {
+        let mut v: Vec<(u32, u32)> = self
+            .learning_frozen_mappings
+            .read()
+            .unwrap()
+            .iter()
+            .copied()
+            .collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// Replace both switch sets (snapshot restore). Does not require registered mappings.
+    pub fn restore_learning_frozen(&self, areas: Vec<u32>, mappings: Vec<(u32, u32)>) {
+        *self.learning_frozen_areas.write().unwrap() = areas.into_iter().collect();
+        *self.learning_frozen_mappings.write().unwrap() = mappings.into_iter().collect();
+    }
+
+    /// Drop every switch that names this area (area delete).
+    pub fn clear_learning_frozen_for_area(&self, cortical_idx: u32) {
+        self.learning_frozen_areas
+            .write()
+            .unwrap()
+            .remove(&cortical_idx);
+        self.learning_frozen_mappings
+            .write()
+            .unwrap()
+            .retain(|(src, dst)| *src != cortical_idx && *dst != cortical_idx);
+    }
+
+    /// Drop the freeze switch of one mapping A->B (mapping delete), so a mapping created later
+    /// for the same pair starts unfrozen.
+    pub fn clear_learning_frozen_for_mapping(&self, src_cortical_idx: u32, dst_cortical_idx: u32) {
+        self.learning_frozen_mappings
+            .write()
+            .unwrap()
+            .remove(&(src_cortical_idx, dst_cortical_idx));
     }
 
     /// Cortical indices whose neurons run the spike-train state machine.
@@ -4498,10 +5913,45 @@ impl<
 
     /// Allocate or reuse a synaptic modulation group for these instance ids.
     pub fn allocate_modulation_group(&self, instance_ids: &[String]) -> u16 {
+        let group = self
+            .modulator_engine
+            .lock()
+            .expect("modulator engine lock")
+            .allocate_group(instance_ids);
+        self.refresh_transmission_factors();
+        group
+    }
+
+    /// Follow a genome modulator rename in the modulation group table and area subscriptions.
+    pub fn rename_modulator_instance(&self, old_id: &str, new_id: &str) {
         self.modulator_engine
             .lock()
             .expect("modulator engine lock")
-            .allocate_group(instance_ids)
+            .rename_instance(old_id, new_id);
+    }
+
+    /// Follow a genome modulator delete in the modulation group table and area subscriptions.
+    pub fn remove_modulator_instance(&self, id: &str) {
+        self.modulator_engine
+            .lock()
+            .expect("modulator engine lock")
+            .remove_instance(id);
+    }
+
+    /// Instance ids a modulation group currently resolves to.
+    pub fn modulation_group_instance_ids(&self, group: u16) -> Vec<String> {
+        self.modulator_engine
+            .lock()
+            .expect("modulator engine lock")
+            .group_instance_ids(group)
+    }
+
+    /// Whether any of these instance ids is a `synaptic.reward` modulator (allocates nothing).
+    pub fn modulator_ids_include_reward(&self, instance_ids: &[String]) -> bool {
+        self.modulator_engine
+            .lock()
+            .expect("modulator engine lock")
+            .ids_include_reward(instance_ids)
     }
 
     /// Authored full-strength reward of a driver area, if that driver is a Reward instance.
@@ -4521,7 +5971,7 @@ impl<
         if let (Ok(mut engine), Ok(mut storage)) =
             (self.modulator_engine.lock(), self.neuron_storage.write())
         {
-            engine.rebase_area_param(&mut *storage, cortical_idx, kind);
+            engine.rebase_area_param(&mut *storage, cortical_idx, kind, self.get_burst_count());
         }
     }
 
@@ -4530,11 +5980,15 @@ impl<
         if let (Ok(mut engine), Ok(mut storage)) =
             (self.modulator_engine.lock(), self.neuron_storage.write())
         {
-            engine.release_unused_baselines(&mut *storage);
+            engine.release_unused_baselines(&mut *storage, self.get_burst_count());
         }
     }
 
     /// (Re)register or clear rate-modulated leak for a cortical area. See `neural/docs/rate_modulated_leak.md`.
+    ///
+    /// When the new config disables the homeostat (or is invalid) the area is de-registered.
+    /// If it was previously registered this resets every neuron's leak to `base_leak` so that
+    /// per-neuron adjustments from the homeostat do not persist after it is disabled.
     pub fn sync_rate_modulated_leak_from_cortical_property(
         &mut self,
         cortical_idx: u32,
@@ -4542,15 +5996,237 @@ impl<
         base_leak: f32,
         neuron_global_indices: Vec<usize>,
     ) {
+        let prev_target = self
+            .rate_modulated_leak
+            .lock()
+            .ok()
+            .and_then(|g| g.leak_target(cortical_idx));
+
+        let registered = match self.rate_modulated_leak.lock() {
+            Ok(mut g) => {
+                g.sync_cortical(cortical_idx, value, base_leak, neuron_global_indices);
+                g.contains(cortical_idx)
+            }
+            Err(_) => false,
+        };
+
+        // If the area was registered before and is now de-registered, reset per-neuron leaks
+        // to the area's base leak so the homeostat's last adjustments do not persist.
+        let now_target = self
+            .rate_modulated_leak
+            .lock()
+            .ok()
+            .and_then(|g| g.leak_target(cortical_idx));
+        use crate::rate_modulated_leak::LeakTarget;
+        // Leaving coefficient mode (disabled, or switched to leak current): put g back to base.
+        if prev_target == Some(LeakTarget::Coefficient)
+            && now_target != Some(LeakTarget::Coefficient)
+        {
+            self.update_cortical_area_leak(cortical_idx, base_leak);
+        }
+        // Leaving current mode: the leak current goes back to 0.
+        if prev_target == Some(LeakTarget::Current) && now_target != Some(LeakTarget::Current) {
+            self.zero_area_homeostatic_leak_currents(cortical_idx);
+        }
+        // The homeostat reads firing from the main fire ledger, so the area must be tracked.
+        // Registry lock is released first: the burst path locks fire_structures, then the registry.
+        if registered {
+            if let Ok(mut fs) = self.fire_structures.lock() {
+                // Never shrink an existing window; only track when absent.
+                if fs.fire_ledger.get_tracked_window(cortical_idx).is_err() {
+                    if let Err(e) = fs.fire_ledger.track_area(cortical_idx, 1) {
+                        tracing::warn!(
+                            "rate_modulated_leak: failed to track cortical_idx {} in fire ledger: {}",
+                            cortical_idx,
+                            e
+                        );
+                    }
+                }
+            }
+        }
+        // Keep the modulator engine's homeostatic set in step with the registry so leak
+        // modulators see a refreshed baseline. Locked alone, after the locks above ended.
+        if let Ok(mut m) = self.modulator_engine.lock() {
+            // Current mode never writes g, so it is not a homeostatic leak area.
+            if registered && now_target == Some(LeakTarget::Coefficient) {
+                m.add_homeostatic_leak_area(cortical_idx);
+            } else {
+                m.remove_homeostatic_leak_area(cortical_idx);
+            }
+        }
+    }
+
+    /// Whether a cortical area is registered with the rate-modulated leak homeostat.
+    pub fn has_rate_modulated_leak(&self, cortical_idx: u32) -> bool {
+        self.rate_modulated_leak
+            .lock()
+            .map(|g| g.contains(cortical_idx))
+            .unwrap_or(false)
+    }
+
+    /// Bulk read of per-neuron runtime state for one cortical area (dense neurons only).
+    ///
+    /// `leak_coefficient` is the value the LIF step uses: the homeostat writes its leak into
+    /// neuron storage, so storage is the single source. `rate_ema`, `rate_target` and
+    /// `homeostat_regulated` are `None` per neuron when the area is not registered with the homeostat.
+    pub fn read_neuron_state_columns(
+        &self,
+        cortical_idx: u32,
+        fields: &[crate::neuron_state::NeuronStateField],
+    ) -> crate::neuron_state::NeuronStateColumns {
+        use crate::neuron_state::{NeuronStateColumns, NeuronStateField as F};
+        // Lock order matches the burst loop: homeostat registry first, then storage.
+        let homeostat: Option<
+            ahash::AHashMap<usize, crate::rate_modulated_leak::NeuronHomeostatState>,
+        > = if fields
+            .iter()
+            .any(|f| matches!(f, F::RateEma | F::RateTarget | F::HomeostatRegulated))
+        {
+            self.rate_modulated_leak
+                .lock()
+                .ok()
+                .and_then(|g| g.neuron_state_by_neuron(cortical_idx))
+        } else {
+            None
+        };
+        let ns = self.neuron_storage.read().unwrap();
+        let burst = self.get_burst_count();
+        let ids = ns.get_neurons_in_cortical_area(cortical_idx);
+        let mut out = NeuronStateColumns::default();
+        let mut keep: Vec<usize> = Vec::with_capacity(ids.len());
+        for &idx in &ids {
+            if let Some((x, y, z)) = ns.get_coordinates(idx) {
+                out.x.push(x);
+                out.y.push(y);
+                out.z.push(z);
+                keep.push(idx);
+            }
+        }
+        for &field in fields {
+            let col: Vec<Option<f32>> = keep
+                .iter()
+                .map(|&i| match field {
+                    F::MembranePotential => Some(
+                        crate::neural_dynamics::caught_up_membrane_charge(&*ns, i, burst),
+                    ),
+                    F::Threshold => Some(ns.thresholds()[i].to_f32() + ns.threshold_fractions()[i]),
+                    F::ThresholdLimit => Some(ns.threshold_limits()[i].to_f32()),
+                    F::LeakCoefficient => Some(ns.leak_coefficients()[i]),
+                    F::RestingPotential => Some(ns.resting_potentials()[i].to_f32()),
+                    F::NeuronType => Some(ns.neuron_types()[i] as f32),
+                    F::RefractoryPeriod => Some(ns.refractory_periods()[i] as f32),
+                    F::RefractoryCountdown => Some(ns.refractory_countdowns()[i] as f32),
+                    F::Excitability => Some(ns.excitabilities()[i]),
+                    F::ConsecutiveFireCount => Some(ns.consecutive_fire_counts()[i] as f32),
+                    F::ConsecutiveFireLimit => Some(ns.consecutive_fire_limits()[i] as f32),
+                    F::SnoozePeriod => Some(ns.snooze_periods()[i] as f32),
+                    F::MpChargeAccumulation => Some(if ns.mp_charge_accumulation()[i] {
+                        1.0
+                    } else {
+                        0.0
+                    }),
+                    F::HomeostaticLeakCurrent => Some(ns.homeostatic_leak_currents()[i]),
+                    F::RateEma => homeostat
+                        .as_ref()
+                        .and_then(|m| m.get(&i).map(|h| h.rate_ema)),
+                    F::RateTarget => homeostat
+                        .as_ref()
+                        .and_then(|m| m.get(&i).map(|h| h.rate_target)),
+                    F::HomeostatRegulated => homeostat.as_ref().and_then(|m| {
+                        m.get(&i).map(|h| {
+                            if !h.regulated {
+                                0.0
+                            } else if h.one_sided {
+                                0.5
+                            } else {
+                                1.0
+                            }
+                        })
+                    }),
+                })
+                .collect();
+            out.fields.push((field, col));
+        }
+        out
+    }
+
+    /// Whether the modulator engine treats a cortical area as a homeostatic leak area.
+    pub fn is_homeostatic_leak_area(&self, cortical_idx: u32) -> bool {
+        self.modulator_engine
+            .lock()
+            .map(|m| m.is_homeostatic_leak_area(cortical_idx))
+            .unwrap_or(false)
+    }
+
+    /// Set the homeostatic leak current `h` of every neuron of an area back to 0 (catching up
+    /// each neuron with the old `c + h` first).
+    pub(crate) fn zero_area_homeostatic_leak_currents(&self, cortical_idx: u32) {
+        let burst = self.get_burst_count();
+        if let Ok(mut ns) = self.neuron_storage.write() {
+            for idx in 0..ns.count() {
+                if ns.cortical_areas()[idx] == cortical_idx
+                    && ns.homeostatic_leak_currents()[idx] != 0.0
+                {
+                    crate::neural_dynamics::set_homeostatic_leak_current_with_catch_up(
+                        &mut *ns, idx, 0.0, burst,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Clear the whole rate-modulated leak registry (e.g. before re-registering after an import).
+    /// Leak currents `h` already in storage go back to 0.
+    pub fn clear_rate_modulated_leak(&mut self) {
         if let Ok(mut g) = self.rate_modulated_leak.lock() {
-            g.sync_cortical(cortical_idx, value, base_leak, neuron_global_indices);
+            g.clear();
+        }
+        let burst = self.get_burst_count();
+        if let Ok(mut ns) = self.neuron_storage.write() {
+            for idx in 0..ns.count() {
+                if ns.homeostatic_leak_currents()[idx] != 0.0 {
+                    crate::neural_dynamics::set_homeostatic_leak_current_with_catch_up(
+                        &mut *ns, idx, 0.0, burst,
+                    );
+                }
+            }
         }
     }
 
     /// Remove a cortical area from the rate-modulated leak homeostat.
+    ///
+    /// Before de-registering the area this resets every neuron's leak in storage to the area's
+    /// `base_leak` (its `leak_coefficient` at last sync/reseed), so per-neuron adjustments
+    /// written by the homeostat do not persist after the homeostat is disabled.
+    /// Note: `gain: 0` keeps the area registered and must be used when the caller wants to hold
+    /// the current per-neuron leaks in place rather than resetting them.
     pub fn remove_rate_modulated_leak(&mut self, cortical_idx: u32) {
+        // Read the stored base_leak before dropping the registry entry.
+        let (target, base) = match self.rate_modulated_leak.lock() {
+            Ok(g) => (g.leak_target(cortical_idx), g.base_leak(cortical_idx)),
+            Err(_) => (None, None),
+        };
+        if target == Some(crate::rate_modulated_leak::LeakTarget::Current) {
+            // Current mode never wrote g: only h goes back to 0.
+            self.zero_area_homeostatic_leak_currents(cortical_idx);
+        }
+        let base = if target == Some(crate::rate_modulated_leak::LeakTarget::Current) {
+            None
+        } else {
+            base
+        };
+        if let Some(leak) = base {
+            // Reset all per-neuron leaks to the area's base leak.
+            // update_cortical_area_leak also calls reseed_leak (no-op for the entry we are
+            // about to remove), and must be called before the remove so reseed_leak finds
+            // the entry and can update base_leak (harmless, since we remove immediately after).
+            self.update_cortical_area_leak(cortical_idx, leak);
+        }
         if let Ok(mut g) = self.rate_modulated_leak.lock() {
             g.remove(cortical_idx);
+        }
+        if let Ok(mut m) = self.modulator_engine.lock() {
+            m.remove_homeostatic_leak_area(cortical_idx);
         }
     }
 
@@ -4560,6 +6236,9 @@ impl<
         cortical_area: u32,
         limit: u16,
     ) -> usize {
+        self.patch_memory_lif_params(cortical_area, |p| {
+            p.consecutive_fire_limit = if limit == 0 { u16::MAX } else { limit };
+        });
         let mut updated_count = 0;
         // Semantics: 0 disables the limiter (unlimited). Internally we use MAX encoding.
         let encoded_limit = if limit == 0 { u16::MAX } else { limit };
@@ -4586,6 +6265,7 @@ impl<
         cortical_area: u32,
         snooze_period: u16,
     ) -> usize {
+        self.patch_memory_lif_params(cortical_area, |p| p.snooze_period = snooze_period);
         let mut updated_count = 0;
 
         // CRITICAL: Acquire write lock ONCE, not per-neuron (huge performance gain)
@@ -4698,8 +6378,12 @@ impl<
             if idx < self.neuron_storage.read().unwrap().count()
                 && self.neuron_storage.read().unwrap().valid_mask()[idx]
             {
-                self.neuron_storage.write().unwrap().leak_coefficients_mut()[idx] =
-                    value.clamp(0.0, 1.0);
+                crate::neural_dynamics::set_leak_with_catch_up(
+                    &mut *self.neuron_storage.write().unwrap(),
+                    idx,
+                    value.clamp(0.0, 1.0),
+                    self.get_burst_count(),
+                );
                 updated_count += 1;
             }
         }
@@ -4775,6 +6459,8 @@ impl<
                 let mut storage = self.neuron_storage.write().unwrap();
                 storage.membrane_potentials_mut()[idx] = level;
                 storage.membrane_fractions_mut()[idx] = fraction;
+                // The written value is V as of now; restart its leak clock.
+                storage.last_update_bursts_mut()[idx] = self.get_burst_count();
                 updated_count += 1;
             }
         }
@@ -4896,6 +6582,58 @@ impl<
             }
         }
         reset_count
+    }
+
+    /// Reset learned synapse weights for one cortical mapping `src -> dst`.
+    ///
+    /// Every valid synapse whose source neuron belongs to `src_cortical_idx` and whose target
+    /// neuron belongs to `dst_cortical_idx` gets `weight` written back and its R-STDP
+    /// eligibility trace cleared. Membrane state, genome and synapse topology are untouched
+    /// (no synapse is added or removed, so the synapse index stays valid).
+    ///
+    /// Locking: takes the neuron storage read lock, then the synapse storage write lock, so it
+    /// is safe to call while the burst thread is between bursts (the caller holds the NPU mutex).
+    ///
+    /// Returns the number of synapses reset.
+    pub fn reset_mapping_synapse_weights(
+        &mut self,
+        src_cortical_idx: u32,
+        dst_cortical_idx: u32,
+        weight: f32,
+    ) -> usize {
+        let ns = self.neuron_storage.read().unwrap();
+        let mut ss = self.synapse_storage.write().unwrap();
+        let propagation_engine = self.propagation_engine.read().unwrap();
+        let neuron_count = ns.count();
+        // Dense neurons carry their area in neuron storage; dynamic memory neurons (ids
+        // outside dense storage) are resolved through the propagation engine's
+        // neuron-to-area map so learned associative synapses are reset too.
+        let area_of = |neuron: usize| -> Option<u32> {
+            if neuron < neuron_count {
+                return ns.valid_mask()[neuron].then(|| ns.cortical_areas()[neuron]);
+            }
+            if neuron >= MEMORY_NEURON_ID_START as usize {
+                return propagation_engine
+                    .neuron_to_area
+                    .get(&NeuronId(neuron as u32))
+                    .and_then(|id| self.get_cortical_area_id(id.as_base_64().as_str()));
+            }
+            None
+        };
+        let mut reset = 0usize;
+        for i in 0..ss.count() {
+            if !ss.valid_mask()[i] {
+                continue;
+            }
+            let s = ss.source_neurons()[i] as usize;
+            let t = ss.target_neurons()[i] as usize;
+            if area_of(s) == Some(src_cortical_idx) && area_of(t) == Some(dst_cortical_idx) {
+                ss.weights_mut()[i] = weight;
+                ss.eligibility_traces_mut()[i] = 0.0;
+                reset += 1;
+            }
+        }
+        reset
     }
 
     /// Clear live neural state for one cortical area: strip FCL candidates, zero membrane
@@ -5457,6 +7195,160 @@ impl<
         n
     }
 
+    /// Count valid synapses entering and leaving one cortical area.
+    ///
+    /// Returns `(incoming, outgoing)`. This reads the synapse storage directly, so it
+    /// is correct for synapses created by any path (connectome snapshot import,
+    /// synaptogenesis, plasticity), unlike counters that only track explicit
+    /// create/remove calls. One pass over the synapse arrays, no per-neuron allocation;
+    /// a synapse internal to the area counts once in each total.
+    ///
+    /// Dynamic memory neurons (ids at or above `MEMORY_NEURON_ID_START`) live outside
+    /// dense neuron storage, so their area is resolved through the propagation engine's
+    /// `neuron_to_area` map. Without this, the per-area sums fall short of the global
+    /// synapse count whenever a memory area has learned synapses.
+    pub fn get_cortical_area_synapse_counts(&self, cortical_idx: u32) -> (usize, usize) {
+        let memory_ids: ahash::AHashSet<u32> = self
+            .dynamic_memory_neuron_ids_in_area(cortical_idx)
+            .into_iter()
+            .collect();
+        let neurons = self.neuron_storage.read().unwrap();
+        let synapses = self.synapse_storage.read().unwrap();
+        let neuron_areas = neurons.cortical_areas();
+        let valid = synapses.valid_mask();
+        let sources = synapses.source_neurons();
+        let targets = synapses.target_neurons();
+        let in_area = |neuron: u32| {
+            neuron_areas.get(neuron as usize) == Some(&cortical_idx)
+                || (neuron >= MEMORY_NEURON_ID_START && memory_ids.contains(&neuron))
+        };
+        let mut incoming = 0usize;
+        let mut outgoing = 0usize;
+        for i in 0..synapses.count() {
+            if !valid[i] {
+                continue;
+            }
+            if in_area(targets[i]) {
+                incoming += 1;
+            }
+            if in_area(sources[i]) {
+                outgoing += 1;
+            }
+        }
+        (incoming, outgoing)
+    }
+
+    /// `(incoming, outgoing)` valid synapse counts for every registered cortical area, in
+    /// ONE pass over the synapse arrays.
+    ///
+    /// Same semantics as [`Self::get_cortical_area_synapse_counts`] (valid synapses only;
+    /// dynamic memory neurons count for the area their `neuron_to_area` mapping names), but
+    /// the cost is one scan for the whole brain instead of one scan per area. Every
+    /// registered area has an entry, zero when it has no synapses.
+    pub fn get_all_cortical_area_synapse_counts(&self) -> ahash::AHashMap<u32, (usize, usize)> {
+        let area_names: Vec<(u32, String)> = self
+            .area_id_to_name
+            .read()
+            .unwrap()
+            .iter()
+            .map(|(idx, name)| (*idx, name.clone()))
+            .collect();
+        let mut counts: ahash::AHashMap<u32, (usize, usize)> = area_names
+            .iter()
+            .map(|(idx, _)| (*idx, (0usize, 0usize)))
+            .collect();
+        if area_names.is_empty() {
+            return counts;
+        }
+        // Dense lookup table indexed by cortical index (None = unregistered index).
+        let max_idx = area_names.iter().map(|(idx, _)| *idx).max().unwrap_or(0) as usize;
+        let mut slot_of_idx: Vec<Option<usize>> = vec![None; max_idx + 1];
+        let mut slots: Vec<(u32, usize, usize)> = Vec::with_capacity(area_names.len());
+        for (idx, _) in &area_names {
+            slot_of_idx[*idx as usize] = Some(slots.len());
+            slots.push((*idx, 0, 0));
+        }
+        // Memory neuron id -> slot, resolved the same way as dynamic_memory_neuron_ids_in_area.
+        let mut idx_of_cortical_id: ahash::AHashMap<CorticalID, u32> = ahash::AHashMap::new();
+        for (idx, name) in &area_names {
+            if let Ok(id) = CorticalID::try_from_base_64(name) {
+                idx_of_cortical_id.insert(id, *idx);
+            }
+        }
+        let memory_slot: ahash::AHashMap<u32, usize> = {
+            let engine = self.propagation_engine.read().unwrap();
+            engine
+                .neuron_to_area
+                .iter()
+                .filter(|(neuron_id, _)| neuron_id.0 >= MEMORY_NEURON_ID_START)
+                .filter_map(|(neuron_id, mapped)| {
+                    let idx = idx_of_cortical_id.get(mapped)?;
+                    Some((neuron_id.0, slot_of_idx[*idx as usize]?))
+                })
+                .collect()
+        };
+
+        let neurons = self.neuron_storage.read().unwrap();
+        let synapses = self.synapse_storage.read().unwrap();
+        let neuron_areas = neurons.cortical_areas();
+        let valid = synapses.valid_mask();
+        let sources = synapses.source_neurons();
+        let targets = synapses.target_neurons();
+        let slot_of = |neuron: u32| -> Option<usize> {
+            if neuron >= MEMORY_NEURON_ID_START {
+                return memory_slot.get(&neuron).copied();
+            }
+            let idx = *neuron_areas.get(neuron as usize)? as usize;
+            slot_of_idx.get(idx).copied().flatten()
+        };
+        for i in 0..synapses.count() {
+            if !valid[i] {
+                continue;
+            }
+            if let Some(slot) = slot_of(targets[i]) {
+                slots[slot].1 += 1;
+            }
+            if let Some(slot) = slot_of(sources[i]) {
+                slots[slot].2 += 1;
+            }
+        }
+        for (idx, incoming, outgoing) in slots {
+            counts.insert(idx, (incoming, outgoing));
+        }
+        counts
+    }
+
+    /// Count valid synapses that a genome expresses inside a set of cortical areas.
+    ///
+    /// A synapse counts when its source and its target are both regular neurons living in
+    /// one of `cortical_indices` (the set may be a subset of the brain, as for a region
+    /// export). Synapses with a source or target outside the set are not counted, and
+    /// neither is any synapse touching a memory neuron (id at or above
+    /// `MEMORY_NEURON_ID_START`): those are learned, not genome-expressed. One pass over
+    /// the synapse arrays; each synapse is tested once, so none is counted twice.
+    pub fn count_genome_synapses_within_areas(&self, cortical_indices: &[u32]) -> usize {
+        let wanted: AHashSet<u32> = cortical_indices.iter().copied().collect();
+        let neurons = self.neuron_storage.read().unwrap();
+        let synapses = self.synapse_storage.read().unwrap();
+        let neuron_areas = neurons.cortical_areas();
+        let valid = synapses.valid_mask();
+        let sources = synapses.source_neurons();
+        let targets = synapses.target_neurons();
+        let in_set = |neuron: u32| {
+            neuron < MEMORY_NEURON_ID_START
+                && neuron_areas
+                    .get(neuron as usize)
+                    .is_some_and(|area| wanted.contains(area))
+        };
+        let mut total = 0usize;
+        for i in 0..synapses.count() {
+            if valid[i] && in_set(sources[i]) && in_set(targets[i]) {
+                total += 1;
+            }
+        }
+        total
+    }
+
     /// Get all outgoing synapses from a source neuron
     /// Returns Vec of (target_neuron_id, weight, psp, synapse_type)
     pub fn get_outgoing_synapses(&self, source_neuron_id: u32) -> Vec<(u32, f32, f32, u8)> {
@@ -5516,6 +7408,94 @@ impl<
         synapses
     }
 
+    /// Like [`Self::get_outgoing_synapses`] (same order, same filter) plus the packed edge flags
+    /// and modulation group. Returns `(target, weight, psp, synapse_type, edge_flags, modulation_group)`.
+    /// Read-only; `modulation_group` is 0 when no groups are allocated.
+    pub fn get_outgoing_synapses_detailed(
+        &self,
+        source_neuron_id: u32,
+    ) -> Vec<(u32, f32, f32, u8, u8, u16)> {
+        let prop_engine = self.propagation_engine.read().unwrap();
+        let Some(indices) = prop_engine.synapse_index.get(&NeuronId(source_neuron_id)) else {
+            return Vec::new();
+        };
+        let st = self.synapse_storage.read().unwrap();
+        let mut out = Vec::new();
+        for &i in indices {
+            if i < st.count() && st.valid_mask()[i] {
+                out.push((
+                    st.target_neurons()[i],
+                    st.weights()[i],
+                    st.postsynaptic_potentials()[i],
+                    st.types()[i],
+                    st.edge_flags().get(i).copied().unwrap_or(0),
+                    st.modulation_groups().get(i).copied().unwrap_or(0),
+                ));
+            }
+        }
+        out
+    }
+
+    /// Like [`Self::get_incoming_synapses`] plus edge flags and modulation group.
+    /// Returns `(source, weight, psp, synapse_type, edge_flags, modulation_group)`.
+    pub fn get_incoming_synapses_detailed(
+        &self,
+        target_neuron_id: u32,
+    ) -> Vec<(u32, f32, f32, u8, u8, u16)> {
+        let st = self.synapse_storage.read().unwrap();
+        let mut out = Vec::new();
+        for i in 0..st.count() {
+            if st.valid_mask()[i] && st.target_neurons()[i] == target_neuron_id {
+                out.push((
+                    st.source_neurons()[i],
+                    st.weights()[i],
+                    st.postsynaptic_potentials()[i],
+                    st.types()[i],
+                    st.edge_flags().get(i).copied().unwrap_or(0),
+                    st.modulation_groups().get(i).copied().unwrap_or(0),
+                ));
+            }
+        }
+        out
+    }
+
+    /// Batch form of [`Self::get_incoming_synapses_detailed`]: walks the synapse store once
+    /// and returns the incoming synapses of every id in `target_neuron_ids`, keyed by target.
+    /// Per-target order matches the per-neuron call (store order). Targets with no incoming
+    /// synapses are present with an empty Vec. Cost is O(total_synapses + results), not
+    /// O(targets x total_synapses).
+    pub fn get_incoming_synapses_detailed_batch(
+        &self,
+        target_neuron_ids: &[u32],
+    ) -> IncomingSynapsesByTarget {
+        let mut out: IncomingSynapsesByTarget = target_neuron_ids
+            .iter()
+            .map(|&id| (id, Vec::new()))
+            .collect();
+        if out.is_empty() {
+            return out;
+        }
+        let st = self.synapse_storage.read().unwrap();
+        let valid = st.valid_mask();
+        let targets = st.target_neurons();
+        for i in 0..st.count() {
+            if !valid[i] {
+                continue;
+            }
+            if let Some(bucket) = out.get_mut(&targets[i]) {
+                bucket.push((
+                    st.source_neurons()[i],
+                    st.weights()[i],
+                    st.postsynaptic_potentials()[i],
+                    st.types()[i],
+                    st.edge_flags().get(i).copied().unwrap_or(0),
+                    st.modulation_groups().get(i).copied().unwrap_or(0),
+                ));
+            }
+        }
+        out
+    }
+
     /// Rebuild the synapse index in the propagation engine
     ///
     /// CRITICAL: This MUST be called after adding/removing synapses to update the
@@ -5570,58 +7550,44 @@ impl<
             ));
         }
 
-        // Wireheading lint. Reward/punishment source areas must never receive plastic input,
-        // otherwise the brain can learn to inject its own reward by stimulating the detector.
+        // Wireheading lint. Driver areas of reward modulators must never receive plastic input,
+        // otherwise the brain can learn to inject its own reward by stimulating the driver.
         // Two checks are needed because mapping registration order is not guaranteed:
-        //   1. The new mapping itself terminates on a protected area declared by an existing
-        //      plastic mapping.
-        //   2. The new mapping declares a protected area that is already the destination of an
-        //      existing plastic mapping.
+        //   1. The new mapping itself terminates on a reward driver of an existing plastic mapping.
+        //   2. The new mapping's reward drivers already receive an existing plastic mapping.
         if params.is_plastic() {
             let mappings = self.stdp_mappings.read().unwrap();
-            let new_protected: [Option<u32>; 2] =
-                [params.reward_source_area, params.punishment_source_area];
-
+            let modulators = self.modulator_engine.lock().unwrap();
+            let new_protected = modulators.reward_driver_areas(params.modulation_group);
             for (existing_key, existing_params) in mappings.iter() {
                 if !existing_params.is_plastic() {
                     continue;
                 }
-                let existing_protected: [Option<u32>; 2] = [
-                    existing_params.reward_source_area,
-                    existing_params.punishment_source_area,
-                ];
-
-                // Check 1: new mapping terminates on a protected area of an existing mapping.
-                for protected in existing_protected.iter().flatten().copied() {
-                    if protected == dst_cortical_idx {
-                        return Err(FeagiError::RuntimeError(format!(
-                            "Wireheading violation: plastic mapping {} -> {} would write into \
-                             reward/punishment source area {} (protected by mapping {} -> {}). \
-                             Reward/punishment areas must be driven by hard-wired (plasticity_mode=Off) \
-                             input only.",
-                            src_cortical_idx,
-                            dst_cortical_idx,
-                            protected,
-                            existing_key.0,
-                            existing_key.1
-                        )));
-                    }
+                let existing_protected =
+                    modulators.reward_driver_areas(existing_params.modulation_group);
+                if existing_protected.contains(&dst_cortical_idx) {
+                    return Err(FeagiError::RuntimeError(format!(
+                        "Wireheading violation: plastic mapping {} -> {} would write into the \
+                         reward driver area {} of mapping {} -> {}. Reward drivers must be \
+                         driven by non-plastic input only.",
+                        src_cortical_idx,
+                        dst_cortical_idx,
+                        dst_cortical_idx,
+                        existing_key.0,
+                        existing_key.1
+                    )));
                 }
-
-                // Check 2: new mapping declares a protected area that already receives plastic input.
-                for protected in new_protected.iter().flatten().copied() {
-                    if protected == existing_key.1 {
-                        return Err(FeagiError::RuntimeError(format!(
-                            "Wireheading violation: declared reward/punishment source area {} on \
-                             mapping {} -> {} already receives plastic input via mapping {} -> {}. \
-                             Detector areas must have plasticity_mode=Off on all incoming mappings.",
-                            protected,
-                            src_cortical_idx,
-                            dst_cortical_idx,
-                            existing_key.0,
-                            existing_key.1
-                        )));
-                    }
+                if new_protected.contains(&existing_key.1) {
+                    return Err(FeagiError::RuntimeError(format!(
+                        "Wireheading violation: reward driver area {} of mapping {} -> {} \
+                         already receives plastic input via mapping {} -> {}. Reward drivers \
+                         must be driven by non-plastic input only.",
+                        existing_key.1,
+                        src_cortical_idx,
+                        dst_cortical_idx,
+                        existing_key.0,
+                        existing_key.1
+                    )));
                 }
             }
         }
@@ -5632,6 +7598,16 @@ impl<
         Ok(())
     }
 
+    /// Registered STDP / R-STDP parameters for a cortical mapping A→B, if any.
+    pub fn stdp_mapping_params(
+        &self,
+        src_cortical_idx: u32,
+        dst_cortical_idx: u32,
+    ) -> Option<StdpMappingParams> {
+        let key: CorticalMappingKey = (src_cortical_idx, dst_cortical_idx);
+        self.stdp_mappings.read().unwrap().get(&key).cloned()
+    }
+
     /// Unregister STDP parameters for a cortical mapping A→B.
     pub fn unregister_stdp_mapping(
         &mut self,
@@ -5639,112 +7615,46 @@ impl<
         dst_cortical_idx: u32,
     ) -> bool {
         let key: CorticalMappingKey = (src_cortical_idx, dst_cortical_idx);
-        self.stdp_mappings.write().unwrap().remove(&key).is_some()
-    }
-
-    /// Register a conditional gate on a cortical mapping A→B.
-    ///
-    /// When registered, all synapses from `src_cortical_idx` to `dst_cortical_idx` will
-    /// produce zero contribution during propagation if `gate_cortical_idx` has no neuron
-    /// firing in the same burst (transistor-OFF semantics). When the gate area fires,
-    /// propagation proceeds normally (transistor-ON).
-    ///
-    /// The gate area's CorticalID is resolved from its index and stored on the
-    /// propagation engine for use during the parallel propagation pass.
-    pub fn register_gate_mapping(
-        &mut self,
-        src_cortical_idx: u32,
-        dst_cortical_idx: u32,
-        gate_cortical_idx: u32,
-    ) -> Result<()> {
-        let src_name = self
-            .get_cortical_area_name(src_cortical_idx)
-            .ok_or_else(|| {
-                FeagiError::RuntimeError(format!(
-                    "Gate registration: unknown source cortical area idx {}",
-                    src_cortical_idx
-                ))
-            })?;
-        let dst_name = self
-            .get_cortical_area_name(dst_cortical_idx)
-            .ok_or_else(|| {
-                FeagiError::RuntimeError(format!(
-                    "Gate registration: unknown destination cortical area idx {}",
-                    dst_cortical_idx
-                ))
-            })?;
-        let gate_name = self
-            .get_cortical_area_name(gate_cortical_idx)
-            .ok_or_else(|| {
-                FeagiError::RuntimeError(format!(
-                    "Gate registration: unknown gate cortical area idx {}",
-                    gate_cortical_idx
-                ))
-            })?;
-
-        let src_id = CorticalID::try_from_base_64(&src_name).map_err(|e| {
-            FeagiError::RuntimeError(format!("Gate registration: invalid src CorticalID: {}", e))
-        })?;
-        let dst_id = CorticalID::try_from_base_64(&dst_name).map_err(|e| {
-            FeagiError::RuntimeError(format!("Gate registration: invalid dst CorticalID: {}", e))
-        })?;
-        let gate_id = CorticalID::try_from_base_64(&gate_name).map_err(|e| {
-            FeagiError::RuntimeError(format!("Gate registration: invalid gate CorticalID: {}", e))
-        })?;
-
-        self.gate_configs
-            .write()
-            .unwrap()
-            .insert((src_cortical_idx, dst_cortical_idx), gate_cortical_idx);
-
-        self.propagation_engine
-            .write()
-            .unwrap()
-            .register_gate_mapping(src_id, dst_id, gate_id);
-
-        tracing::debug!(
-            target: "feagi-npu",
-            "Registered conditional gate: mapping {} -> {} gated by area {} (idx={})",
-            src_name,
-            dst_name,
-            gate_name,
-            gate_cortical_idx
-        );
-
-        Ok(())
-    }
-
-    /// Remove the conditional gate from a cortical mapping A→B.
-    pub fn unregister_gate_mapping(
-        &mut self,
-        src_cortical_idx: u32,
-        dst_cortical_idx: u32,
-    ) -> bool {
-        let removed = self
-            .gate_configs
-            .write()
-            .unwrap()
-            .remove(&(src_cortical_idx, dst_cortical_idx))
-            .is_some();
-
+        let removed = self.stdp_mappings.write().unwrap().remove(&key).is_some();
         if removed {
-            if let (Some(src_name), Some(dst_name)) = (
-                self.get_cortical_area_name(src_cortical_idx),
-                self.get_cortical_area_name(dst_cortical_idx),
-            ) {
-                if let (Ok(src_id), Ok(dst_id)) = (
-                    CorticalID::try_from_base_64(&src_name),
-                    CorticalID::try_from_base_64(&dst_name),
-                ) {
-                    self.propagation_engine
-                        .write()
-                        .unwrap()
-                        .unregister_gate_mapping(src_id, dst_id);
-                }
-            }
+            self.rebuild_stdp_mapping_index();
         }
-
         removed
+    }
+
+    /// Freeze or unfreeze plasticity on a registered mapping A→B without touching its rule.
+    ///
+    /// The switch is stored for the pair even when it is not registered (a plastic rule with
+    /// `plasticity_mode: off`), so it applies once the mode is switched on. Returns whether
+    /// a plastic mapping is registered for the pair.
+    pub fn set_stdp_mapping_frozen(
+        &mut self,
+        src_cortical_idx: u32,
+        dst_cortical_idx: u32,
+        frozen: bool,
+    ) -> bool {
+        let key: CorticalMappingKey = (src_cortical_idx, dst_cortical_idx);
+        let registered = self.stdp_mappings.read().unwrap().contains_key(&key);
+        let mut set = self.learning_frozen_mappings.write().unwrap();
+        if frozen {
+            set.insert(key);
+        } else {
+            set.remove(&key);
+        }
+        registered
+    }
+
+    /// `Some(frozen)` for a registered plastic mapping A→B, `None` when none is registered.
+    pub fn is_stdp_mapping_frozen(
+        &self,
+        src_cortical_idx: u32,
+        dst_cortical_idx: u32,
+    ) -> Option<bool> {
+        let key: CorticalMappingKey = (src_cortical_idx, dst_cortical_idx);
+        if !self.stdp_mappings.read().unwrap().contains_key(&key) {
+            return None;
+        }
+        Some(self.learning_frozen_mappings.read().unwrap().contains(&key))
     }
 
     fn rebuild_stdp_mapping_index(&self) {
@@ -5823,12 +7733,84 @@ impl<
         false
     }
 
+    /// Record memory-neuron endpoints of a synapse that just committed reward-gated LTP.
+    /// Ids below `MEMORY_NEURON_ID_START` (dense placeholder neurons) are ignored.
+    /// Mark one memory neuron the way a positive reward-gated LTP commit does.
+    pub fn mark_reward_consolidated_memory_neuron(&self, neuron_id: u32) {
+        self.note_reward_consolidated(neuron_id, neuron_id);
+    }
+
+    fn note_reward_consolidated(&self, src_neuron: u32, dst_neuron: u32) {
+        let mut set = self.reward_consolidated_memory_neurons.lock().unwrap();
+        for id in [src_neuron, dst_neuron] {
+            if id >= MEMORY_NEURON_ID_START {
+                set.insert(id);
+            }
+        }
+    }
+
+    /// Take the memory-neuron ids marked for reward consolidation since the last call.
+    ///
+    /// Rule: when a positive reward commits LTP on an associative synapse of a reward-gated
+    /// mapping (a new synapse is synthesized, or an existing weight rises), both memory-neuron
+    /// endpoints are marked. The plasticity service promotes them to long-term memory so the
+    /// learned association survives short-term expiry. Negative or zero reward and plain
+    /// (non-reward-gated) STDP never mark anything.
+    pub fn drain_reward_consolidated_memory_neurons(&self) -> Vec<u32> {
+        let mut set = self.reward_consolidated_memory_neurons.lock().unwrap();
+        set.drain().collect()
+    }
+
     fn apply_stdp_updates_for_burst(
         &self,
         burst_timestep: u64,
         fire_ledger: &crate::fire_ledger::FireLedger,
+        episodic_fire_ledger: &crate::fire_ledger::FireLedger,
     ) -> Result<()> {
-        let mappings = self.stdp_mappings.read().unwrap().clone();
+        // Frozen mappings keep their registration (and ledger tracking) but are invisible
+        // to this pass, so their weights, traces and synapse set stay exactly as they are.
+        //
+        // A `synaptic.learning_rate` factor at or below 0 is a full stop, the same as frozen:
+        // traces, commits and synthesis all pause (traces are neither cleared nor decayed).
+        // The decision is made once per mapping per burst, here, and both the trace/commit
+        // loop and the synthesis loop below only see the mappings that remain.
+        let learning_factors: AHashMap<u16, f32> = {
+            let modulators = self.modulator_engine.lock().map_err(|_| {
+                FeagiError::RuntimeError("modulator engine lock poisoned".to_string())
+            })?;
+            self.stdp_mappings
+                .read()
+                .unwrap()
+                .values()
+                .map(|params| {
+                    (
+                        params.modulation_group,
+                        modulators.learning_factor(params.modulation_group),
+                    )
+                })
+                .collect()
+        };
+        let frozen_mappings = self.learning_frozen_mappings.read().unwrap().clone();
+        let frozen_areas = self.learning_frozen_areas.read().unwrap().clone();
+        let area_frozen = |idx: u32| frozen_areas.contains(&idx) || self.memory_freeze_active(idx);
+        let mappings: AHashMap<CorticalMappingKey, StdpMappingParams> = self
+            .stdp_mappings
+            .read()
+            .unwrap()
+            .iter()
+            .filter(|(key, params)| {
+                let learning_blocked = frozen_mappings.contains(*key)
+                    || area_frozen(key.0)
+                    || area_frozen(key.1)
+                    || learning_factors
+                        .get(&params.modulation_group)
+                        .copied()
+                        .unwrap_or(1.0)
+                        <= 0.0;
+                !learning_blocked
+            })
+            .map(|(key, params)| (*key, *params))
+            .collect();
         if mappings.is_empty() {
             return Ok(());
         }
@@ -5877,9 +7859,38 @@ impl<
         struct StdpActivityWindow {
             src_any: RoaringBitmap,
             dst_any: RoaringBitmap,
-            src_all: RoaringBitmap,
-            dst_all: RoaringBitmap,
+            /// Synthesis candidates: `*_any` / `*_all` with memory neurons kept only when they
+            /// fired by episodic encode in the window (not by associative recall).
+            src_any_encoded: RoaringBitmap,
+            dst_any_encoded: RoaringBitmap,
+            src_all_encoded: RoaringBitmap,
+            dst_all_encoded: RoaringBitmap,
         }
+
+        // Memory neurons that fired by episodic encode (pattern injection) anywhere in the
+        // window, or `None` when the episodic ledger cannot answer for this area and depth
+        // (callers then fall back to all fires).
+        let episodic_memory_any = |area: u32, depth: usize| -> Option<RoaringBitmap> {
+            let window = episodic_fire_ledger
+                .get_dense_window_bitmaps(area, burst_timestep, depth)
+                .ok()?;
+            let mut any = RoaringBitmap::new();
+            for (_t, bm) in window {
+                any |= &bm;
+            }
+            Some(any)
+        };
+        // Keep non-memory ids; keep memory ids only when they fired by encode.
+        let encoded_only =
+            |ids: &RoaringBitmap, encoded: &Option<RoaringBitmap>| -> RoaringBitmap {
+                match encoded {
+                    Some(enc) => RoaringBitmap::from_iter(
+                        ids.iter()
+                            .filter(|&id| id < MEMORY_NEURON_ID_START || enc.contains(id)),
+                    ),
+                    None => ids.clone(),
+                }
+            };
 
         // Precompute which mappings carry associative-memory behavior.
         // This decouples "memory-neuron IDs are eligible for STDP windows" from
@@ -5969,13 +7980,22 @@ impl<
                 )
             };
 
+            let src_encoded = episodic_memory_any(*src_area, depth);
+            let dst_encoded = episodic_memory_any(*dst_area, depth);
+            let src_any_encoded = encoded_only(&src_any, &src_encoded);
+            let dst_any_encoded = encoded_only(&dst_any, &dst_encoded);
+            let src_all_encoded = encoded_only(&src_all, &src_encoded);
+            let dst_all_encoded = encoded_only(&dst_all, &dst_encoded);
+
             activity_sets.insert(
                 *key,
                 StdpActivityWindow {
                     src_any,
                     dst_any,
-                    src_all,
-                    dst_all,
+                    src_any_encoded,
+                    dst_any_encoded,
+                    src_all_encoded,
+                    dst_all_encoded,
                 },
             );
         }
@@ -5994,9 +8014,13 @@ impl<
         //
         // Step ordering per synapse (option (a) end-of-burst timing):
         //   1. e_ij <- e_ij * decay
-        //   2. if co-fire across the plasticity window:                e_ij += delta_plus
-        //      else if uncorrelated firing across the window:          e_ij -= delta_minus
-        //   3. w_ij += R(t) * e_ij        (clamp at 0 on negative deltas)
+        //   2. if co-fire across the plasticity window:                e_ij += 1
+        //      else if uncorrelated firing across the window:          e_ij -= 1
+        //        (skipped when the mapping's `one_sided_firing` is `Ignore`)
+        //      (e_ij is a unitless event count; LTP/LTD magnitudes apply at commit)
+        //   3. w_ij += eta * R(t) * e_ij * step, step chosen by sign (clamp at 0 on negative
+        //      deltas): R>0,e>0 -> delta_plus; R>0,e<0 -> delta_minus; R<0,e>0 -> delta_minus;
+        //      R<0,e<0 -> skipped.
         let modulators = self
             .modulator_engine
             .lock()
@@ -6034,7 +8058,7 @@ impl<
             let neuron_storage = self.neuron_storage.read().unwrap();
             let mut synapse_storage = self.synapse_storage.write().unwrap();
             for (key, params) in &mappings {
-                if matches!(params.plasticity_mode, PlasticityMode::Off) || params.instance_reward {
+                if matches!(params.plasticity_mode, PlasticityMode::Off) {
                     continue;
                 }
                 let Some(activity) = activity_sets.get(key) else {
@@ -6057,6 +8081,10 @@ impl<
                 for &syn_idx in syn_indices {
                     if syn_idx >= synapse_storage.count() || !synapse_storage.valid_mask()[syn_idx]
                     {
+                        continue;
+                    }
+                    // Episode links are ordered and flagged: the unordered pass never changes them.
+                    if synapse_storage.edge_flags()[syn_idx] & SYNAPSE_EDGE_SEQUENTIAL_MEMORY != 0 {
                         continue;
                     }
 
@@ -6107,28 +8135,47 @@ impl<
                     // their configured plasticity window.
                     // Associative-memory edges can be seeded with a dense placeholder neuron id
                     // while runtime activity comes from dynamic memory neuron ids in the same
-                    // cortical area. For these edges, treat "any activity in src/dst area" as
-                    // endpoint activity so learned associations are not blocked by id mismatch.
+                    // cortical area. For a placeholder endpoint (id below
+                    // `MEMORY_NEURON_ID_START`) treat "any activity in the area" as endpoint
+                    // activity so seeded edges are not blocked by id mismatch. Learned synapses
+                    // between concrete memory neurons carry the same edge flag, but their
+                    // endpoints are exact ids: each counts as present only if that id fired in
+                    // the window, otherwise unrelated learned links would share credit or
+                    // punishment whenever any neuron in either area fires.
                     let associative_edge = (synapse_storage.edge_flags()[syn_idx]
                         & SYNAPSE_EDGE_ASSOCIATIVE_MEMORY)
                         != 0;
                     let src_any_present = activity.src_any.contains(src_neuron)
-                        || (associative_edge && !activity.src_any.is_empty());
+                        || (associative_edge
+                            && src_neuron < MEMORY_NEURON_ID_START
+                            && !activity.src_any.is_empty());
                     let dst_any_present = activity.dst_any.contains(dst_neuron)
-                        || (associative_edge && !activity.dst_any.is_empty());
+                        || (associative_edge
+                            && dst_neuron < MEMORY_NEURON_ID_START
+                            && !activity.dst_any.is_empty());
                     let co_fired_within_window = src_any_present && dst_any_present;
                     if co_fired_within_window {
-                        e_ij += delta_plus;
+                        e_ij += 1.0;
                     } else if !params.associative_memory_mapping
+                        && params.one_sided_firing == OneSidedFiring::Decrement
                         && (src_any_present || dst_any_present)
                         && delta_minus > 0.0
                     {
-                        e_ij -= delta_minus;
+                        e_ij -= 1.0;
                     }
 
                     synapse_storage.eligibility_traces_mut()[syn_idx] = e_ij;
 
                     // Step 3: R(t)-modulated weight commit.
+                    //
+                    // `e_ij` counts events (+1 co-firing, -1 one-sided firing); the step
+                    // magnitude is picked by sign:
+                    //   R > 0, e > 0: delta_plus (LTP)
+                    //   R > 0, e < 0: delta_minus (LTD, one-sided firing)
+                    //   R < 0, e > 0: delta_minus (LTD, punished co-firing)
+                    //   R < 0, e < 0: skipped (punishment must never potentiate)
+                    // A step of 0 means no change, so LTP 0 disables reward only and
+                    // LTD 0 disables punishment and one-sided depression.
                     //
                     // Positive deltas are clamped to `params.max_weight` (default
                     // `f32::INFINITY`) to prevent runaway potentiation when the integer-valued
@@ -6140,7 +8187,19 @@ impl<
                         && e_ij != 0.0
                         && (!params.associative_memory_mapping || co_fired_within_window)
                     {
-                        let delta_w = params.plasticity_eta * reward * e_ij;
+                        let step = if reward > 0.0 && e_ij > 0.0 {
+                            Some(delta_plus)
+                        } else if reward > 0.0 || e_ij > 0.0 {
+                            // R > 0 with e < 0, or R < 0 with e > 0.
+                            Some(delta_minus)
+                        } else {
+                            // R < 0 with e < 0: skip.
+                            None
+                        };
+                        let delta_w = match step {
+                            Some(step) => params.plasticity_eta * reward * e_ij * step,
+                            None => 0.0,
+                        };
                         let old = synapse_storage.weights()[syn_idx];
                         let new_w = if delta_w >= 0.0 {
                             (old + delta_w).min(params.max_weight)
@@ -6150,6 +8209,11 @@ impl<
                         if new_w != old {
                             synapse_storage.weights_mut()[syn_idx] = new_w;
                             synaptic_plasticity_committed = true;
+                        }
+                        // Reward consolidates the memories it trains (see
+                        // `drain_reward_consolidated_memory_neurons`).
+                        if delta_w > 0.0 && reward_gated_mappings.contains(key) {
+                            self.note_reward_consolidated(src_neuron, dst_neuron);
                         }
                     }
                 }
@@ -6162,10 +8226,8 @@ impl<
         // forward synapse synthesis between concrete memory neuron ids; only the reverse
         // direction should require an explicit reverse mapping.
         let mut created_synapses = false;
-        for (key @ (_src_area, dst_area), params) in &mappings {
-            if params.instance_reward {
-                continue;
-            }
+        let mut created_by_mapping: Vec<(u32, u32, usize)> = Vec::new();
+        for (key @ (src_area, dst_area), params) in &mappings {
             let allow_synapse_synthesis = params.bidirectional_stdp
                 || params.associative_memory_mapping
                 || associative_mapping_flags.get(key).copied().unwrap_or(false);
@@ -6185,10 +8247,12 @@ impl<
             }
 
             let delta_plus = params.delta_plus_u8();
+            // New links are taught by encoding, not by recall: a memory neuron that only
+            // fired through an associative synapse is not a synthesis candidate.
             let (source_candidates, destination_candidates) = if params.associative_memory_mapping {
-                (&activity.src_any, &activity.dst_any)
+                (&activity.src_any_encoded, &activity.dst_any_encoded)
             } else {
-                (&activity.src_all, &activity.dst_all)
+                (&activity.src_all_encoded, &activity.dst_all_encoded)
             };
             if delta_plus == 0 || source_candidates.is_empty() || destination_candidates.is_empty()
             {
@@ -6216,6 +8280,9 @@ impl<
                         for &syn_idx in indices {
                             if syn_idx >= synapse_storage.count()
                                 || !synapse_storage.valid_mask()[syn_idx]
+                                || synapse_storage.edge_flags()[syn_idx]
+                                    & SYNAPSE_EDGE_SEQUENTIAL_MEMORY
+                                    != 0
                             {
                                 continue;
                             }
@@ -6283,7 +8350,7 @@ impl<
                 let type_vals: Vec<u8> = new_types.iter().map(|t| *t as u8).collect();
                 let n_new = source_ids.len();
                 let stdp_edge_flags: Vec<u8> = vec![SYNAPSE_EDGE_ASSOCIATIVE_MEMORY; n_new];
-                let delay_bursts: Vec<u8> = vec![1u8; n_new];
+                let delay_bursts: Vec<u8> = vec![params.synapse_delay_bursts.max(1); n_new];
 
                 self.synapse_storage
                     .write()
@@ -6300,8 +8367,15 @@ impl<
                     .map_err(|e| {
                         FeagiError::RuntimeError(format!("Failed to add synapses batch: {:?}", e))
                     })?;
+                if reward_gated_mappings.contains(key) {
+                    // reward > 0 here (checked above): consolidate both endpoints.
+                    for (src_id, dst_id) in source_ids.iter().zip(target_ids.iter()) {
+                        self.note_reward_consolidated(*src_id, *dst_id);
+                    }
+                }
                 created_synapses = true;
                 synaptic_plasticity_committed = true;
+                created_by_mapping.push((*src_area, *dst_area, n_new));
             }
         }
 
@@ -6318,6 +8392,21 @@ impl<
             let state = feagi_state_manager::StateManager::instance();
             if let Some(manager) = state.try_read() {
                 manager.note_synaptic_plasticity_change();
+                // Area property counts only move when morphology builds synapses.
+                // Learned associative edges are created here, so the same counters
+                // have to move or a memory area keeps reporting 0.
+                for (src_idx, dst_idx, count) in created_by_mapping {
+                    let created_u32 = u32::try_from(count).map_err(|_| {
+                        FeagiError::RuntimeError(format!("created synapse count overflow: {count}"))
+                    })?;
+                    if let Some(src_id) = self.cortical_id_for_index(src_idx) {
+                        manager.add_cortical_area_outgoing_synapses(&src_id.as_base_64(), count);
+                    }
+                    if let Some(dst_id) = self.cortical_id_for_index(dst_idx) {
+                        manager.add_cortical_area_incoming_synapses(&dst_id.as_base_64(), count);
+                    }
+                    manager.get_core_state().add_synapse_count(created_u32);
+                }
             };
         }
 
@@ -6345,8 +8434,11 @@ impl<
                 .unwrap()
                 .consecutive_fire_limits()[idx],
             self.neuron_storage.read().unwrap().snooze_periods()[idx], // Extended refractory period (additive)
-            self.neuron_storage.read().unwrap().membrane_potentials()[idx].to_f32()
-                + self.neuron_storage.read().unwrap().membrane_fractions()[idx],
+            crate::neural_dynamics::caught_up_membrane_charge(
+                &*self.neuron_storage.read().unwrap(),
+                idx,
+                self.get_burst_count(),
+            ),
             self.neuron_storage.read().unwrap().thresholds()[idx].to_f32()
                 + self.neuron_storage.read().unwrap().threshold_fractions()[idx],
             self.neuron_storage.read().unwrap().refractory_countdowns()[idx],
@@ -6659,6 +8751,44 @@ impl<
         Ok(())
     }
 
+    /// Most recent FireLedger frames of a tracked area (oldest first, at most `max_depth`).
+    pub fn get_fire_ledger_recent_frames(
+        &self,
+        cortical_idx: u32,
+        max_depth: usize,
+    ) -> Result<Vec<(u64, RoaringBitmap)>> {
+        self.fire_structures
+            .lock()
+            .unwrap()
+            .fire_ledger
+            .get_recent_frames(cortical_idx, max_depth)
+            .map_err(|e| FeagiError::RuntimeError(format!("FireLedger query failed: {e}")))
+    }
+
+    /// Most recent FireLedger frames of a tracked area with each fired id's stored fire kind
+    /// (oldest first, at most `max_depth`). Read-only.
+    pub fn get_fire_ledger_recent_frames_with_kinds(
+        &self,
+        cortical_idx: u32,
+        max_depth: usize,
+    ) -> Result<Vec<crate::fire_ledger::LedgerFrame>> {
+        self.fire_structures
+            .lock()
+            .unwrap()
+            .fire_ledger
+            .get_recent_frames_with_kinds(cortical_idx, max_depth)
+            .map_err(|e| FeagiError::RuntimeError(format!("FireLedger query failed: {e}")))
+    }
+
+    /// Stop tracking a cortical area in the FireLedger. Returns whether it was tracked.
+    pub fn untrack_fire_ledger_area(&mut self, cortical_idx: u32) -> bool {
+        self.fire_structures
+            .lock()
+            .unwrap()
+            .fire_ledger
+            .untrack_area(cortical_idx)
+    }
+
     /// Get all tracked FireLedger window sizes (tracked areas only).
     pub fn get_all_fire_ledger_configs(&self) -> Vec<(u32, usize)> {
         self.fire_structures
@@ -6713,6 +8843,24 @@ impl<
         Ok(())
     }
 
+    /// Most recent frames (oldest first) of the episodic memory FireLedger for a tracked area:
+    /// the memory neurons that fired with [`crate::fire_structures::FIRE_KIND_EPISODIC_MEMORY`].
+    /// Errors when the area is not tracked there. Read-only.
+    pub fn get_episodic_memory_fire_ledger_recent_frames(
+        &self,
+        cortical_idx: u32,
+        max_depth: usize,
+    ) -> Result<Vec<(u64, RoaringBitmap)>> {
+        self.fire_structures
+            .lock()
+            .unwrap()
+            .episodic_memory_fire_ledger
+            .get_recent_frames(cortical_idx, max_depth)
+            .map_err(|e| {
+                FeagiError::RuntimeError(format!("Episodic memory FireLedger query failed: {e}"))
+            })
+    }
+
     pub fn get_episodic_memory_fire_ledger_window_size(&self, cortical_idx: u32) -> Result<usize> {
         self.fire_structures
             .lock()
@@ -6762,6 +8910,39 @@ impl<
             .unwrap()
             .memory_associative_lif_params
             .insert(cortical_idx, params);
+    }
+
+    /// Associative sparse LIF params currently registered for a memory area, if any.
+    pub fn get_memory_associative_lif_params(
+        &self,
+        cortical_idx: u32,
+    ) -> Option<MemoryAssociativeLifParams> {
+        self.fire_structures
+            .lock()
+            .unwrap()
+            .memory_associative_lif_params
+            .get(&cortical_idx)
+            .cloned()
+    }
+
+    /// Patch one field of an already-registered memory area's associative LIF params.
+    ///
+    /// No-op for areas without an entry (non-memory areas), so the regular per-area
+    /// `update_cortical_area_*` setters keep memory areas in sync without a separate path.
+    pub(crate) fn patch_memory_lif_params(
+        &self,
+        cortical_idx: u32,
+        patch: impl FnOnce(&mut MemoryAssociativeLifParams),
+    ) {
+        if let Some(p) = self
+            .fire_structures
+            .lock()
+            .unwrap()
+            .memory_associative_lif_params
+            .get_mut(&cortical_idx)
+        {
+            patch(p);
+        }
     }
 }
 
@@ -6946,6 +9127,11 @@ impl<
     }
 }
 
+/// Incoming synapses grouped by target neuron:
+/// `target -> [(source, weight, psp, synapse_type, edge_flags, modulation_group)]`.
+pub type IncomingSynapsesByTarget =
+    std::collections::HashMap<u32, Vec<(u32, f32, f32, u8, u8, u16)>>;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6956,6 +9142,131 @@ mod tests {
     // ═══════════════════════════════════════════════════════════
 
     #[test]
+    fn incoming_synapses_detailed_batch_matches_per_neuron() {
+        let mut npu =
+            <RustNPU<feagi_npu_runtime::StdRuntime, f32, crate::backend::CPUBackend>>::new_cpu_only(
+                64, 64, 4,
+            );
+        let area = 3u32;
+        npu.register_cortical_area(area, CoreCorticalType::Death.to_cortical_id().as_base_64());
+        let mut ids = Vec::new();
+        for i in 0..4u32 {
+            ids.push(
+                npu.add_neuron(
+                    1.0, 0.0, 0.25, 0.0, 0.0, 0, 0, 1.0, 1, 0, true, area, i, 0, 0,
+                )
+                .unwrap(),
+            );
+        }
+        // Mixed edges: several targets, one target with none, varied weights.
+        let edges = [
+            (0usize, 1usize, 10u8),
+            (2, 1, 20),
+            (3, 1, 30),
+            (1, 2, 40),
+            (0, 2, 50),
+            (2, 0, 60),
+        ];
+        for (s, t, w) in edges {
+            npu.add_synapse(
+                ids[s],
+                ids[t],
+                SynapticWeight(w as f32),
+                SynapticPsp(w as f32),
+                SynapseType::Excitatory,
+                0,
+                1,
+            )
+            .unwrap();
+        }
+        let targets: Vec<u32> = ids.iter().map(|n| n.0).collect();
+        let batch = npu.get_incoming_synapses_detailed_batch(&targets);
+        assert_eq!(batch.len(), targets.len());
+        for &t in &targets {
+            assert_eq!(batch[&t], npu.get_incoming_synapses_detailed(t));
+        }
+        assert_eq!(batch[&ids[1].0].len(), 3);
+        assert!(batch[&ids[3].0].is_empty());
+        assert!(npu.get_incoming_synapses_detailed_batch(&[]).is_empty());
+    }
+
+    #[test]
+    fn sync_rate_modulated_leak_tracks_homeostatic_leak_area() {
+        let mut npu =
+            <RustNPU<feagi_npu_runtime::StdRuntime, f32, crate::backend::CPUBackend>>::new_cpu_only(
+                64, 64, 4,
+            );
+        let idx = 5u32;
+        npu.sync_rate_modulated_leak_from_cortical_property(
+            idx,
+            &serde_json::json!({ "enabled": true }),
+            0.1,
+            vec![0, 1],
+        );
+        assert!(npu.has_rate_modulated_leak(idx));
+        assert!(npu.is_homeostatic_leak_area(idx));
+
+        npu.sync_rate_modulated_leak_from_cortical_property(
+            idx,
+            &serde_json::json!({ "enabled": false }),
+            0.1,
+            vec![0, 1],
+        );
+        assert!(!npu.has_rate_modulated_leak(idx));
+        assert!(!npu.is_homeostatic_leak_area(idx));
+    }
+
+    #[test]
+    fn neuron_state_columns_report_storage_and_rate_ema_only_when_registered() {
+        use crate::neuron_state::NeuronStateField as F;
+        let mut npu =
+            <RustNPU<feagi_npu_runtime::StdRuntime, f32, crate::backend::CPUBackend>>::new_cpu_only(
+                64, 64, 4,
+            );
+        let area = 7u32;
+        npu.register_cortical_area(area, CoreCorticalType::Death.to_cortical_id().as_base_64());
+        let a = npu
+            .add_neuron(
+                1.0, 0.0, 0.25, 0.0, 0.0, 0, 0, 1.0, 1, 0, true, area, 0, 0, 0,
+            )
+            .unwrap();
+        let _b = npu
+            .add_neuron(
+                1.0, 0.0, 0.25, 0.0, 0.0, 0, 0, 1.0, 1, 0, true, area, 1, 0, 0,
+            )
+            .unwrap();
+        let fields = [
+            F::LeakCoefficient,
+            F::Threshold,
+            F::RateEma,
+            F::RateTarget,
+            F::HomeostatRegulated,
+        ];
+
+        let cols = npu.read_neuron_state_columns(area, &fields);
+        assert_eq!(cols.count(), 2);
+        assert_eq!(cols.fields.len(), 5);
+        assert!(cols.fields[0].1.iter().all(|v| *v == Some(0.25)));
+        assert!(cols.fields[1].1.iter().all(|v| *v == Some(1.0)));
+        assert!(cols.fields[2].1.iter().all(|v| v.is_none()));
+        assert!(cols.fields[3].1.iter().all(|v| v.is_none()));
+        assert!(cols.fields[4].1.iter().all(|v| v.is_none()));
+
+        npu.sync_rate_modulated_leak_from_cortical_property(
+            area,
+            &serde_json::json!({ "enabled": true, "target_firing_per_burst": 0.1 }),
+            0.25,
+            vec![a.0 as usize, (a.0 + 1) as usize],
+        );
+        let cols = npu.read_neuron_state_columns(area, &fields);
+        assert!(cols.fields[2].1.iter().all(|v| *v == Some(0.0)));
+        assert!(cols.fields[3].1.iter().all(|v| *v == Some(0.1)));
+        assert!(cols.fields[4].1.iter().all(|v| *v == Some(1.0)));
+        // An unrelated area reads empty.
+        assert_eq!(npu.read_neuron_state_columns(99, &fields).count(), 0);
+    }
+
+    #[test]
     fn classifier_error_schedules_without_relocking_fire_structures() {
         let npu =
             <RustNPU<feagi_npu_runtime::StdRuntime, f32, crate::backend::CPUBackend>>::new_cpu_only(
@@ -6963,10 +9274,13 @@ mod tests {
             );
         npu.set_classifier_error_watches(vec![ClassifierErrorWatch {
             error_area_idx: 9,
+            correct_area_idx: None,
+            answer_delay_bursts: 0,
             pairs: vec![ClassifierErrorPair {
                 input_area_idx: 2,
                 output_area_idx: 3,
             }],
+            input_history: Default::default(),
         }]);
         let mut fire_queue = FireQueue::new();
         fire_queue.add_neuron(FiringNeuron {
@@ -6985,6 +9299,98 @@ mod tests {
         assert_eq!(injection.target_burst, 11);
         assert_eq!(injection.twin_area_idx, 9);
         assert_eq!(injection.coords, vec![(0, 0, 0)]);
+    }
+
+    #[test]
+    fn classifier_answer_is_graded_against_the_delayed_input() {
+        let npu =
+            <RustNPU<feagi_npu_runtime::StdRuntime, f32, crate::backend::CPUBackend>>::new_cpu_only(
+                64, 64, 4,
+            );
+        npu.set_classifier_error_watches(vec![ClassifierErrorWatch {
+            error_area_idx: 9,
+            correct_area_idx: Some(8),
+            answer_delay_bursts: 2,
+            pairs: vec![ClassifierErrorPair {
+                input_area_idx: 2,
+                output_area_idx: 3,
+            }],
+            input_history: Default::default(),
+        }]);
+        let firing = |area: u32, x: u32| FiringNeuron {
+            neuron_id: NeuronId(area * 10 + x),
+            membrane_potential: 1.0,
+            cortical_idx: area,
+            x,
+            y: 0,
+            z: 0,
+            fire_kind: FIRE_KIND_STDP_ELIGIBLE,
+        };
+        let mut fired = Vec::new();
+        for burst in 0..3u64 {
+            let mut fire_queue = FireQueue::new();
+            if burst == 0 {
+                fire_queue.add_neuron(firing(2, 1));
+            }
+            if burst == 2 {
+                fire_queue.add_neuron(firing(3, 1));
+            }
+            let mut fire_structures = npu.fire_structures.lock().unwrap();
+            npu.schedule_classifier_error_outputs(&fire_queue, burst, &mut fire_structures);
+            fired.extend(
+                fire_structures
+                    .pending_replay_injections
+                    .drain(..)
+                    .map(|injection| (injection.target_burst, injection.twin_area_idx)),
+            );
+        }
+        assert_eq!(
+            fired,
+            vec![(3, 8)],
+            "only the answer two bursts later is graded, as correct"
+        );
+    }
+
+    #[test]
+    fn classifier_without_correct_area_reports_only_errors() {
+        let npu =
+            <RustNPU<feagi_npu_runtime::StdRuntime, f32, crate::backend::CPUBackend>>::new_cpu_only(
+                64, 64, 4,
+            );
+        npu.set_classifier_error_watches(vec![ClassifierErrorWatch {
+            error_area_idx: 9,
+            correct_area_idx: None,
+            answer_delay_bursts: 0,
+            pairs: vec![ClassifierErrorPair {
+                input_area_idx: 2,
+                output_area_idx: 3,
+            }],
+            input_history: Default::default(),
+        }]);
+        let neuron = |area: u32, x: u32| FiringNeuron {
+            neuron_id: NeuronId(area * 10 + x),
+            membrane_potential: 1.0,
+            cortical_idx: area,
+            x,
+            y: 0,
+            z: 0,
+            fire_kind: FIRE_KIND_STDP_ELIGIBLE,
+        };
+        let mut answered = FireQueue::new();
+        answered.add_neuron(neuron(2, 1));
+        answered.add_neuron(neuron(3, 1));
+        let mut wrong = FireQueue::new();
+        wrong.add_neuron(neuron(2, 1));
+        wrong.add_neuron(neuron(3, 0));
+        let mut fire_structures = npu.fire_structures.lock().unwrap();
+        npu.schedule_classifier_error_outputs(&answered, 1, &mut fire_structures);
+        assert!(fire_structures.pending_replay_injections.is_empty());
+        npu.schedule_classifier_error_outputs(&wrong, 2, &mut fire_structures);
+        assert_eq!(fire_structures.pending_replay_injections.len(), 1);
+        assert_eq!(
+            fire_structures.pending_replay_injections[0].twin_area_idx,
+            9
+        );
     }
 
     #[test]
@@ -7033,6 +9439,7 @@ mod tests {
                 f32::MAX,
                 0.1,
                 0.0,
+                0.0,
                 0,
                 1,
                 1.0,
@@ -7050,6 +9457,7 @@ mod tests {
                 1.0,
                 f32::MAX,
                 0.1,
+                0.0,
                 0.0,
                 0,
                 1,
@@ -7122,6 +9530,7 @@ mod tests {
                 f32::MAX,
                 0.1,
                 0.0,
+                0.0,
                 0,
                 5,
                 1.0,
@@ -7139,6 +9548,7 @@ mod tests {
                 1.0,
                 f32::MAX,
                 0.1,
+                0.0,
                 0.0,
                 0,
                 5,
@@ -7173,6 +9583,7 @@ mod tests {
                     f32::MAX,
                     0.1,
                     0.0,
+                    0.0,
                     0,
                     5,
                     1.0,
@@ -7205,6 +9616,7 @@ mod tests {
                 1.0,
                 f32::MAX,
                 0.1,
+                0.0,
                 0.0,
                 0,
                 5,
@@ -7257,6 +9669,7 @@ mod tests {
                 100.0,
                 f32::MAX,
                 0.5,
+                0.0,
                 0.0,
                 0,
                 0,
@@ -7312,6 +9725,7 @@ mod tests {
                 f32::MAX,
                 0.0,
                 0.0,
+                0.0,
                 0,
                 0,
                 1.0,
@@ -7327,17 +9741,19 @@ mod tests {
 
         // High leak
         let _n2 = npu
-            .add_neuron(1.0, 0.0, 0.9, 0.0, 0, 0, 1.0, 0, 0, true, 10, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.9, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 10, 1, 0, 0)
             .unwrap();
 
         // Long refractory period
         let _n3 = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 100, 1.0, 0, 0, true, 10, 2, 0, 0)
+            .add_neuron(
+                1.0, 0.0, 0.1, 0.0, 0.0, 0, 100, 1.0, 0, 0, true, 10, 2, 0, 0,
+            )
             .unwrap();
 
         // Low excitability
         let _n4 = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 0.1, 0, 0, true, 10, 3, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 0.1, 0, 0, true, 10, 3, 0, 0)
             .unwrap();
 
         assert_eq!(npu.get_neuron_count(), 4);
@@ -7355,13 +9771,13 @@ mod tests {
         npu.register_cortical_area(12, CoreCorticalType::Death.to_cortical_id().as_base_64());
 
         let _power = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 10, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 10, 0, 0, 0)
             .unwrap();
         let _area2 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 11, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 11, 0, 0, 0)
             .unwrap();
         let _area3 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 12, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 12, 0, 0, 0)
             .unwrap();
 
         assert_eq!(npu.get_neuron_count(), 3);
@@ -7376,10 +9792,145 @@ mod tests {
         npu.register_cortical_area(10, CoreCorticalType::Death.to_cortical_id().as_base_64());
 
         let _n1 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 10, 5, 10, 15)
+            .add_neuron(
+                1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 10, 5, 10, 15,
+            )
             .unwrap();
 
         assert_eq!(npu.get_neuron_count(), 1);
+    }
+
+    /// Lazy leak: a reader between inputs reports V decayed to the current burst and leaves
+    /// storage (value and last-update burst) untouched.
+    #[test]
+    fn test_membrane_reader_catches_up_leak_without_mutating_state() {
+        let mut npu =
+            <RustNPU<feagi_npu_runtime::StdRuntime, f32, crate::backend::CPUBackend>>::new_cpu_only(
+                100, 1000, 10,
+            );
+        npu.register_cortical_area(10, CoreCorticalType::Death.to_cortical_id().as_base_64());
+        let nid = npu
+            .add_neuron(
+                1000.0,
+                f32::MAX,
+                0.1,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                u16::MAX,
+                0,
+                true,
+                10,
+                0,
+                0,
+                0,
+            )
+            .unwrap();
+        let idx = nid.0 as usize;
+
+        npu.inject_sensory_with_potentials(&[(nid, 5.0)]);
+        npu.process_burst().unwrap(); // burst 1 receives the input
+        let input_burst = npu.get_burst_count();
+        for _ in 0..3 {
+            npu.process_burst().unwrap(); // idle bursts: neuron is not touched
+        }
+        let now = npu.get_burst_count();
+        assert_eq!(now, input_burst + 3);
+
+        let (raw_before, last_before) = {
+            let ns = npu.neuron_storage.read().unwrap();
+            (ns.membrane_potentials()[idx], ns.last_update_bursts()[idx])
+        };
+        assert_eq!(
+            last_before, input_burst,
+            "idle bursts must not touch the neuron"
+        );
+
+        let read = npu
+            .get_neuron_property_by_index(idx, "membrane_potential")
+            .unwrap();
+        let expected = 5.0_f32 * 0.9_f32.powi(3);
+        assert!(
+            (read - expected).abs() < 1e-5,
+            "read {read} expected {expected}"
+        );
+        let state_mp = npu.get_neuron_state(nid).unwrap().3;
+        assert!(
+            (state_mp - expected).abs() < 1e-5,
+            "get_neuron_state {state_mp}"
+        );
+
+        let ns = npu.neuron_storage.read().unwrap();
+        assert_eq!(
+            ns.membrane_potentials()[idx],
+            raw_before,
+            "reader mutated V"
+        );
+        assert_eq!(
+            ns.last_update_bursts()[idx],
+            last_before,
+            "reader mutated t_last"
+        );
+        eprintln!(
+            "reader: stored V={} (t_last={}), V read at burst {}={:.6}",
+            raw_before, last_before, now, read
+        );
+    }
+
+    /// Save/load: export stores V caught up to the saved burst; import sets t_last to that burst.
+    #[cfg(feature = "connectome-io")]
+    #[test]
+    fn test_connectome_roundtrip_keeps_caught_up_membrane() {
+        type TestNpu = RustNPU<feagi_npu_runtime::StdRuntime, f32, crate::backend::CPUBackend>;
+        let mut npu = TestNpu::new_cpu_only(100, 1000, 10);
+        npu.register_cortical_area(10, CoreCorticalType::Death.to_cortical_id().as_base_64());
+        let nid = npu
+            .add_neuron(
+                1000.0,
+                f32::MAX,
+                0.1,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                u16::MAX,
+                0,
+                true,
+                10,
+                0,
+                0,
+                0,
+            )
+            .unwrap();
+        npu.inject_sensory_with_potentials(&[(nid, 5.0)]);
+        for _ in 0..4 {
+            npu.process_burst().unwrap();
+        }
+        let saved_burst = npu.get_burst_count();
+        let expected = 5.0_f32 * 0.9_f32.powi(3);
+
+        let snapshot = npu.export_connectome();
+        assert_eq!(snapshot.burst_count, saved_burst);
+        assert!((snapshot.neurons.membrane_potentials[0] - expected).abs() < 1e-5);
+
+        let mut restored = TestNpu::new_cpu_only(100, 1000, 10);
+        restored.apply_connectome_snapshot(&snapshot).unwrap();
+        let idx = nid.0 as usize;
+        assert_eq!(restored.get_burst_count(), saved_burst);
+        {
+            let ns = restored.neuron_storage.read().unwrap();
+            assert_eq!(ns.last_update_bursts()[idx], saved_burst);
+        }
+        let read = restored
+            .get_neuron_property_by_index(idx, "membrane_potential")
+            .unwrap();
+        assert!(
+            (read - expected).abs() < 1e-5,
+            "restored V {read} expected {expected}"
+        );
     }
 
     /// Option B: Phase 1 sparse MP clear (mp_charge_accumulation=false) must not wipe membrane while
@@ -7396,6 +9947,7 @@ mod tests {
             .add_neuron(
                 100.0,
                 f32::MAX,
+                0.0,
                 0.0,
                 0.0,
                 0,
@@ -7456,10 +10008,10 @@ mod tests {
         npu.register_cortical_area(1, CoreCorticalType::Power.to_cortical_id().as_base_64());
 
         let n1 = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
         let n2 = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
             .unwrap();
 
         npu.add_synapse(
@@ -7485,13 +10037,13 @@ mod tests {
         npu.register_cortical_area(1, CoreCorticalType::Power.to_cortical_id().as_base_64());
 
         let n1 = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
         let n2 = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
             .unwrap();
         let n3 = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 2, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 2, 0, 0)
             .unwrap();
 
         npu.add_synapse(
@@ -7537,10 +10089,10 @@ mod tests {
         npu.register_cortical_area(1, CoreCorticalType::Power.to_cortical_id().as_base_64());
 
         let n1 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
         let n2 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
             .unwrap();
 
         npu.add_synapse(
@@ -7566,10 +10118,10 @@ mod tests {
         npu.register_cortical_area(1, CoreCorticalType::Power.to_cortical_id().as_base_64());
 
         let n1 = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
         let n2 = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
             .unwrap();
 
         npu.add_synapse(
@@ -7597,10 +10149,10 @@ mod tests {
         npu.register_cortical_area(1, CoreCorticalType::Power.to_cortical_id().as_base_64());
 
         let n1 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
         let n2 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
             .unwrap();
 
         assert!(!npu.remove_synapse(n1, n2));
@@ -7615,13 +10167,13 @@ mod tests {
         npu.register_cortical_area(1, CoreCorticalType::Power.to_cortical_id().as_base_64());
 
         let source = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
         let deleted = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
             .unwrap();
         let target = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 2, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 2, 0, 0)
             .unwrap();
 
         for (from, to) in [(source, deleted), (deleted, target), (source, target)] {
@@ -7654,16 +10206,16 @@ mod tests {
         npu.register_cortical_area(1, CoreCorticalType::Power.to_cortical_id().as_base_64());
 
         let keep_a = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
         let drop_a = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
             .unwrap();
         let drop_b = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 2, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 2, 0, 0)
             .unwrap();
         let keep_b = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 3, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 3, 0, 0)
             .unwrap();
 
         for (from, to) in [
@@ -7705,23 +10257,23 @@ mod tests {
         npu.register_cortical_area(1, CoreCorticalType::Power.to_cortical_id().as_base_64());
 
         let src_a = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
         let src_b = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
         let src_keep = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
 
         let dst_a = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
             .unwrap();
         let dst_b = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
             .unwrap();
         let dst_keep = npu
-            .add_neuron(1.0, 0.0, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.1, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 1, 0, 0)
             .unwrap();
 
         // 4 candidate synapses should be removed (2x2 cross-product).
@@ -7819,6 +10371,7 @@ mod tests {
                 f32::MAX,
                 0.0,
                 0.0,
+                0.0,
                 0,
                 5,
                 1.0,
@@ -7838,6 +10391,7 @@ mod tests {
             npu.add_neuron(
                 1.0,
                 f32::MAX,
+                0.0,
                 0.0,
                 0.0,
                 0,
@@ -7898,6 +10452,7 @@ mod tests {
                 1.0,      // threshold
                 f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
                 0.0,      // leak_coefficient (no leak)
+                0.0,      // constant leak
                 0.0,      // resting_potential
                 0,        // neuron_type
                 0,        // refractory_period (fire every burst)
@@ -7918,6 +10473,7 @@ mod tests {
                 1.1,      // threshold (HIGHER than PSP)
                 f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
                 0.0,      // leak_coefficient (no leak)
+                0.0,      // constant leak
                 0.0,      // resting_potential
                 0,        // neuron_type
                 0,        // refractory_period
@@ -8037,10 +10593,42 @@ mod tests {
         npu.register_cortical_area(11, CoreCorticalType::Death.to_cortical_id().as_base_64());
 
         let n_area5 = npu
-            .add_neuron(10.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 10, 0, 0, 0)
+            .add_neuron(
+                10.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                10,
+                0,
+                0,
+                0,
+            )
             .unwrap();
         let n_area6 = npu
-            .add_neuron(10.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 11, 0, 0, 0)
+            .add_neuron(
+                10.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                11,
+                0,
+                0,
+                0,
+            )
             .unwrap();
 
         npu.inject_sensory_with_potentials(&[(n_area5, 5.0)]);
@@ -8083,6 +10671,91 @@ mod tests {
     }
 
     #[test]
+    fn test_reset_mapping_synapse_weights_only_touches_named_mapping() {
+        let mut npu =
+            <RustNPU<feagi_npu_runtime::StdRuntime, f32, crate::backend::CPUBackend>>::new_cpu_only(
+                100, 1000, 10,
+            );
+        npu.register_cortical_area(5, CoreCorticalType::Death.to_cortical_id().as_base_64());
+        npu.register_cortical_area(6, CoreCorticalType::Power.to_cortical_id().as_base_64());
+        npu.register_cortical_area(7, CoreCorticalType::Power.to_cortical_id().as_base_64());
+        let mk = |npu: &mut RustNPU<_, f32, _>, area: u32| {
+            npu.add_neuron(
+                10.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                area,
+                0,
+                0,
+                0,
+            )
+            .unwrap()
+        };
+        let srcs = [mk(&mut npu, 5), mk(&mut npu, 5)];
+        let others = [mk(&mut npu, 7), mk(&mut npu, 7)];
+        let dsts = [mk(&mut npu, 6), mk(&mut npu, 6)];
+        let initial = 25.0f32;
+        // Mapping 5 -> 6: 4 synapses; mapping 7 -> 6: 4 synapses (same dst area).
+        for s in srcs.iter().chain(others.iter()) {
+            for d in dsts.iter() {
+                npu.add_synapse(
+                    *s,
+                    *d,
+                    SynapticWeight(initial),
+                    SynapticPsp(1.0),
+                    SynapseType::Excitatory,
+                    0,
+                    1,
+                )
+                .unwrap();
+            }
+        }
+        let n = npu.synapse_count();
+        assert_eq!(n, 8);
+        // Learn: change every weight and leave eligibility traces behind.
+        for i in 0..n {
+            npu.synapse_storage.write().unwrap().weights_mut()[i] = 3.0 + i as f32;
+            assert!(npu.set_synapse_eligibility_trace(i, 0.75));
+        }
+
+        // (1) Reset 5 -> 6 only.
+        let reset = npu.reset_mapping_synapse_weights(5, 6, initial);
+        assert_eq!(reset, 4);
+        {
+            let ss = npu.synapse_storage.read().unwrap();
+            for i in 0..n {
+                let from_src = srcs.iter().any(|s| s.0 == ss.source_neurons()[i]);
+                if from_src {
+                    assert_eq!(ss.weights()[i], initial);
+                    assert_eq!(ss.eligibility_traces()[i], 0.0);
+                } else {
+                    assert_eq!(ss.weights()[i], 3.0 + i as f32, "other mapping untouched");
+                    assert_eq!(ss.eligibility_traces()[i], 0.75);
+                }
+            }
+        }
+        // (2) The second mapping into the same destination is reset by its own call.
+        assert_eq!(npu.reset_mapping_synapse_weights(7, 6, initial), 4);
+        {
+            let ss = npu.synapse_storage.read().unwrap();
+            for i in 0..n {
+                assert_eq!(ss.weights()[i], initial);
+                assert_eq!(ss.eligibility_traces()[i], 0.0);
+            }
+        }
+        // Unrelated pair resets nothing.
+        assert_eq!(npu.reset_mapping_synapse_weights(6, 5, initial), 0);
+    }
+
+    #[test]
     fn test_reset_cortical_area_runtime_state_clears_mp_and_fcl() {
         let mut npu =
             <RustNPU<feagi_npu_runtime::StdRuntime, f32, crate::backend::CPUBackend>>::new_cpu_only(
@@ -8090,7 +10763,23 @@ mod tests {
             );
         npu.register_cortical_area(5, CoreCorticalType::Death.to_cortical_id().as_base_64());
         let n_id = npu
-            .add_neuron(10.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 5, 0, 0, 0)
+            .add_neuron(
+                10.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                5,
+                0,
+                0,
+                0,
+            )
             .unwrap();
         npu.inject_sensory_with_potentials(&[(n_id, 5.0)]);
         npu.process_burst().unwrap();
@@ -8207,6 +10896,355 @@ mod tests {
     }
 
     #[test]
+    fn per_area_synapse_counts_include_memory_neuron_synapses() {
+        use feagi_npu_neural::types::NeuronId;
+        use feagi_npu_neural::{SynapseType, SynapticPsp, SynapticWeight};
+        use feagi_structures::genomic::cortical_area::CorticalID;
+
+        let mut npu =
+            <RustNPU<feagi_npu_runtime::StdRuntime, f32, crate::backend::CPUBackend>>::new_cpu_only(
+                100, 1000, 8,
+            );
+        let dense_area = CorticalID::try_from_bytes(b"mdns0001").unwrap();
+        let memory_area = CorticalID::try_from_bytes(b"mmem0001").unwrap();
+        npu.register_cortical_area(10, dense_area.as_base_64());
+        npu.register_cortical_area(20, memory_area.as_base_64());
+        let dense_a = npu
+            .add_neuron(
+                1.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                10,
+                0,
+                0,
+                0,
+            )
+            .unwrap();
+        let dense_b = npu
+            .add_neuron(
+                1.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                10,
+                1,
+                0,
+                0,
+            )
+            .unwrap();
+        let mem_a = 50_000_000u32;
+        let mem_b = 50_000_001u32;
+        npu.register_dynamic_neuron_mapping(mem_a, memory_area);
+        npu.register_dynamic_neuron_mapping(mem_b, memory_area);
+
+        // dense->dense, dense->memory, memory->dense, memory->memory
+        for (src, dst) in [
+            (dense_a.0, dense_b.0),
+            (dense_a.0, mem_a),
+            (mem_a, dense_b.0),
+            (mem_a, mem_b),
+        ] {
+            npu.add_synapse(
+                NeuronId(src),
+                NeuronId(dst),
+                SynapticWeight(1.0),
+                SynapticPsp(1.0),
+                SynapseType::Excitatory,
+                SYNAPSE_EDGE_ASSOCIATIVE_MEMORY,
+                1,
+            )
+            .unwrap();
+        }
+
+        let total = npu.get_synapse_count();
+        assert_eq!(total, 4);
+        assert_eq!(npu.get_cortical_area_synapse_counts(10), (2, 2));
+        assert_eq!(npu.get_cortical_area_synapse_counts(20), (2, 2));
+        // Every synapse has exactly one source area and one target area, so the per-area
+        // sums must equal the global count.
+        let (inc, out): (usize, usize) = [10u32, 20]
+            .iter()
+            .map(|&idx| npu.get_cortical_area_synapse_counts(idx))
+            .fold((0, 0), |a, c| (a.0 + c.0, a.1 + c.1));
+        assert_eq!(inc, total);
+        assert_eq!(out, total);
+    }
+
+    #[test]
+    fn all_area_synapse_counts_match_per_area_counts() {
+        use feagi_npu_neural::types::NeuronId;
+        use feagi_npu_neural::{SynapseType, SynapticPsp, SynapticWeight};
+        use feagi_structures::genomic::cortical_area::CorticalID;
+
+        let mut npu =
+            <RustNPU<feagi_npu_runtime::StdRuntime, f32, crate::backend::CPUBackend>>::new_cpu_only(
+                100, 1000, 8,
+            );
+        let area_a = CorticalID::try_from_bytes(b"mdns0001").unwrap();
+        let area_b = CorticalID::try_from_bytes(b"mdns0002").unwrap();
+        let area_m = CorticalID::try_from_bytes(b"mmem0001").unwrap();
+        let area_empty = CorticalID::try_from_bytes(b"mdns0003").unwrap();
+        npu.register_cortical_area(10, area_a.as_base_64());
+        npu.register_cortical_area(11, area_b.as_base_64());
+        npu.register_cortical_area(20, area_m.as_base_64());
+        npu.register_cortical_area(30, area_empty.as_base_64());
+        let add = |npu: &mut RustNPU<_, f32, _>, area: u32, x: u32| {
+            npu.add_neuron(
+                1.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                area,
+                x,
+                0,
+                0,
+            )
+            .unwrap()
+        };
+        let a0 = add(&mut npu, 10, 0);
+        let a1 = add(&mut npu, 10, 1);
+        let b0 = add(&mut npu, 11, 0);
+        let b1 = add(&mut npu, 11, 1);
+        let mem = 50_000_000u32;
+        npu.register_dynamic_neuron_mapping(mem, area_m);
+        // Memory neuron whose mapping is never registered: counts for no area.
+        let orphan_mem = 50_000_005u32;
+
+        let edges = [
+            (a0.0, a1.0), // inside A
+            (a0.0, b0.0), // A -> B
+            (a1.0, b0.0), // A -> B
+            (b0.0, a0.0), // B -> A
+            (b1.0, b1.0), // self loop in B
+            (a0.0, mem),  // A -> memory
+            (mem, b1.0),  // memory -> B
+            (mem, mem),   // inside memory
+            (orphan_mem, a0.0),
+            (b0.0, b1.0), // removed below: invalid
+        ];
+        for (src, dst) in edges {
+            npu.add_synapse(
+                NeuronId(src),
+                NeuronId(dst),
+                SynapticWeight(1.0),
+                SynapticPsp(1.0),
+                SynapseType::Excitatory,
+                SYNAPSE_EDGE_ASSOCIATIVE_MEMORY,
+                1,
+            )
+            .unwrap();
+        }
+        assert!(npu.remove_synapse(b0, b1));
+
+        let all = npu.get_all_cortical_area_synapse_counts();
+        assert_eq!(all.len(), 4);
+        for idx in [10u32, 11, 20, 30] {
+            assert_eq!(
+                all[&idx],
+                npu.get_cortical_area_synapse_counts(idx),
+                "area {idx}"
+            );
+        }
+        assert_eq!(all[&10], (3, 4));
+        assert_eq!(all[&11], (4, 2));
+        assert_eq!(all[&20], (2, 2));
+        assert_eq!(all[&30], (0, 0));
+    }
+
+    #[test]
+    fn genome_synapse_count_excludes_cross_boundary_and_memory_synapses() {
+        use feagi_npu_neural::types::NeuronId;
+        use feagi_npu_neural::{SynapseType, SynapticPsp, SynapticWeight};
+        use feagi_structures::genomic::cortical_area::CorticalID;
+
+        let mut npu =
+            <RustNPU<feagi_npu_runtime::StdRuntime, f32, crate::backend::CPUBackend>>::new_cpu_only(
+                100, 1000, 8,
+            );
+        let area_a = CorticalID::try_from_bytes(b"cnta0001").unwrap();
+        let area_b = CorticalID::try_from_bytes(b"cntb0001").unwrap();
+        let area_c = CorticalID::try_from_bytes(b"cntc0001").unwrap();
+        let area_m = CorticalID::try_from_bytes(b"mmem0001").unwrap();
+        npu.register_cortical_area(10, area_a.as_base_64());
+        npu.register_cortical_area(20, area_b.as_base_64());
+        npu.register_cortical_area(30, area_c.as_base_64());
+        npu.register_cortical_area(40, area_m.as_base_64());
+        let mut add = |area: u32, x: u32| {
+            npu.add_neuron(
+                1.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                area,
+                x,
+                0,
+                0,
+            )
+            .unwrap()
+            .0
+        };
+        let (a0, a1) = (add(10, 0), add(10, 1));
+        let (b0, b1) = (add(20, 0), add(20, 1));
+        let c0 = add(30, 0);
+        let mem_a = 50_000_000u32;
+        let mem_b = 50_000_001u32;
+        npu.register_dynamic_neuron_mapping(mem_a, area_m);
+        npu.register_dynamic_neuron_mapping(mem_b, area_m);
+
+        // Expressed inside {A, B}: a0->a1 (internal to A), a0->b0, a1->b1, b0->b1 (internal to B).
+        // Crossing out of {A, B}: b0->c0, c0->a0. Touching memory: a0->mem_a, mem_a->b0, mem_a->mem_b.
+        for (src, dst) in [
+            (a0, a1),
+            (a0, b0),
+            (a1, b1),
+            (b0, b1),
+            (b0, c0),
+            (c0, a0),
+            (a0, mem_a),
+            (mem_a, b0),
+            (mem_a, mem_b),
+        ] {
+            npu.add_synapse(
+                NeuronId(src),
+                NeuronId(dst),
+                SynapticWeight(1.0),
+                SynapticPsp(1.0),
+                SynapseType::Excitatory,
+                SYNAPSE_EDGE_ASSOCIATIVE_MEMORY,
+                1,
+            )
+            .unwrap();
+        }
+        assert_eq!(npu.get_synapse_count(), 9);
+        assert_eq!(npu.count_genome_synapses_within_areas(&[10, 20]), 4);
+        // Whole brain (memory area listed too): the two cross synapses now count, memory still not.
+        assert_eq!(npu.count_genome_synapses_within_areas(&[10, 20, 30, 40]), 6);
+        assert_eq!(npu.count_genome_synapses_within_areas(&[10]), 1);
+        assert_eq!(npu.count_genome_synapses_within_areas(&[]), 0);
+        // A duplicated index in the set does not double count.
+        assert_eq!(npu.count_genome_synapses_within_areas(&[10, 10, 20]), 4);
+    }
+
+    #[test]
+    fn rename_cortical_areas_rekeys_name_map_neuron_map_and_flags() {
+        use feagi_structures::genomic::cortical_area::CorticalID;
+
+        let mut npu =
+            <RustNPU<feagi_npu_runtime::StdRuntime, f32, crate::backend::CPUBackend>>::new_cpu_only(
+                100, 1000, 8,
+            );
+        let a = CorticalID::try_from_bytes(b"cren0001").unwrap();
+        let b = CorticalID::try_from_bytes(b"cren0002").unwrap();
+        let free = CorticalID::try_from_bytes(b"cren0003").unwrap();
+        npu.register_cortical_area(20, a.as_base_64());
+        npu.register_cortical_area(21, b.as_base_64());
+        npu.register_dynamic_neuron_mapping(50_000_000, a);
+        npu.register_dynamic_neuron_mapping(50_000_001, b);
+        npu.set_postsynaptic_current_flag(a, 0.25);
+        npu.set_mp_driven_psp_flag(b, true);
+
+        // A new id taken by an area that is not renamed is refused and changes nothing.
+        assert!(npu.rename_cortical_areas(&[(a, b)]).is_err());
+        assert_eq!(npu.get_cortical_area_name(20), Some(a.as_base_64()));
+
+        // Swap: both entries follow their area.
+        npu.rename_cortical_areas(&[(a, b), (b, a)]).unwrap();
+        assert_eq!(npu.get_cortical_area_name(20), Some(b.as_base_64()));
+        assert_eq!(npu.get_cortical_area_name(21), Some(a.as_base_64()));
+        assert_eq!(npu.get_cortical_area_id(&b.as_base_64()), Some(20));
+        {
+            let engine = npu.propagation_engine.read().unwrap();
+            assert_eq!(engine.neuron_to_area[&NeuronId(50_000_000)], b);
+            assert_eq!(engine.neuron_to_area[&NeuronId(50_000_001)], a);
+            assert_eq!(engine.area_postsynaptic_current.get(&b), Some(&0.25));
+            assert_eq!(engine.area_mp_driven_psp.get(&a), Some(&true));
+            assert!(!engine.area_postsynaptic_current.contains_key(&a));
+        }
+
+        // Move to a free id, then back with the inverse.
+        npu.rename_cortical_areas(&[(b, free)]).unwrap();
+        assert_eq!(npu.get_cortical_area_id(&free.as_base_64()), Some(20));
+        assert_eq!(npu.get_cortical_area_id(&b.as_base_64()), None);
+        npu.rename_cortical_areas(&[(free, b)]).unwrap();
+        assert_eq!(npu.get_cortical_area_id(&b.as_base_64()), Some(20));
+    }
+
+    #[test]
+    fn remove_memory_neuron_runtime_state_is_per_neuron() {
+        use feagi_npu_neural::types::NeuronId;
+        use feagi_npu_neural::{SynapseType, SynapticPsp, SynapticWeight};
+        use feagi_structures::genomic::cortical_area::CorticalID;
+
+        let mut npu =
+            <RustNPU<feagi_npu_runtime::StdRuntime, f32, crate::backend::CPUBackend>>::new_cpu_only(
+                100, 1000, 8,
+            );
+        let area = CorticalID::try_from_bytes(b"mmem0001").unwrap();
+        npu.register_cortical_area(20, area.as_base_64());
+        let evicted = 50_000_000u32;
+        let kept = 50_000_001u32;
+        npu.register_dynamic_neuron_mapping(evicted, area);
+        npu.register_dynamic_neuron_mapping(kept, area);
+        for (src, dst) in [(1u32, evicted), (evicted, 2), (1, kept), (kept, 2)] {
+            npu.add_synapse(
+                NeuronId(src),
+                NeuronId(dst),
+                SynapticWeight(1.0),
+                SynapticPsp(1.0),
+                SynapseType::Excitatory,
+                SYNAPSE_EDGE_ASSOCIATIVE_MEMORY,
+                1,
+            )
+            .unwrap();
+        }
+        npu.register_memory_replay_frames(evicted, Vec::new());
+        npu.register_memory_replay_frames(kept, Vec::new());
+
+        let removed = npu.remove_memory_neuron_runtime_state(&[(20, evicted)]);
+        assert_eq!(
+            removed, 2,
+            "incoming and outgoing synapses of the evicted id"
+        );
+        assert_eq!(npu.dynamic_memory_neuron_ids_in_area(20), vec![kept]);
+        assert!(npu.get_memory_replay_frames(evicted).is_none());
+        assert!(npu.get_memory_replay_frames(kept).is_some());
+        let synapses = npu.synapse_storage.read().unwrap();
+        let valid = (0..synapses.count())
+            .filter(|&i| synapses.valid_mask()[i])
+            .count();
+        assert_eq!(valid, 2, "the other memory neuron's synapses survive");
+    }
+
+    #[test]
     fn test_reset_cortical_area_runtime_state_clears_delayed_synaptic_schedule() {
         let mut npu =
             <RustNPU<feagi_npu_runtime::StdRuntime, f32, crate::backend::CPUBackend>>::new_cpu_only(
@@ -8214,7 +11252,23 @@ mod tests {
             );
         npu.register_cortical_area(5, CoreCorticalType::Death.to_cortical_id().as_base_64());
         let n_id = npu
-            .add_neuron(10.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 5, 0, 0, 0)
+            .add_neuron(
+                10.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                5,
+                0,
+                0,
+                0,
+            )
             .unwrap();
         {
             let mut fs = npu.fire_structures.lock().unwrap();
@@ -8253,10 +11307,42 @@ mod tests {
         npu.register_cortical_area(6, dst_id.as_base_64());
 
         let source = npu
-            .add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 5, 0, 0, 0)
+            .add_neuron(
+                1.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                5,
+                0,
+                0,
+                0,
+            )
             .unwrap();
         let target = npu
-            .add_neuron(0.8, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 6, 0, 0, 0)
+            .add_neuron(
+                0.8,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                6,
+                0,
+                0,
+                0,
+            )
             .unwrap();
 
         npu.add_synapse(
@@ -8321,6 +11407,7 @@ mod tests {
                 1.0,      // threshold
                 f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
                 0.0,      // leak_coefficient
+                0.0,      // constant leak
                 0.0,      // resting_potential
                 0,        // neuron_type
                 0,        // refractory_period
@@ -8342,6 +11429,7 @@ mod tests {
                 100.0,    // threshold
                 f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
                 0.0,      // leak_coefficient
+                0.0,      // constant leak
                 0.0,      // resting_potential
                 0,        // neuron_type
                 0,        // refractory_period
@@ -8411,10 +11499,42 @@ mod tests {
         npu.register_cortical_area(11, dst_id.as_base_64());
 
         let source = npu
-            .add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 10, 0, 0, 0)
+            .add_neuron(
+                1.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                10,
+                0,
+                0,
+                0,
+            )
             .unwrap();
         let target = npu
-            .add_neuron(0.8, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 11, 0, 0, 0)
+            .add_neuron(
+                0.8,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                11,
+                0,
+                0,
+                0,
+            )
             .unwrap();
 
         npu.add_synapse(
@@ -8467,6 +11587,7 @@ mod tests {
             f32::MAX,
             0.0,
             0.0,
+            0.0,
             0,
             5,
             1.0,
@@ -8513,6 +11634,7 @@ mod tests {
                 f32::MAX,
                 0.0,
                 0.0,
+                0.0,
                 0,
                 5,
                 1.0,
@@ -8556,7 +11678,7 @@ mod tests {
         npu.register_cortical_area(2, CoreCorticalType::Death.to_cortical_id().as_base_64());
 
         let neuron = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, 0, 0, 0)
             .unwrap();
 
         npu.inject_sensory_with_potentials(&[(neuron, 0.5)]);
@@ -8575,13 +11697,13 @@ mod tests {
         npu.register_cortical_area(2, CoreCorticalType::Death.to_cortical_id().as_base_64());
 
         let n1 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, 0, 0, 0)
             .unwrap();
         let n2 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, 1, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, 1, 0, 0)
             .unwrap();
         let n3 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, 2, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, 2, 0, 0)
             .unwrap();
 
         npu.inject_sensory_with_potentials(&[(n1, 0.5), (n2, 0.3), (n3, 0.8)]);
@@ -8599,7 +11721,7 @@ mod tests {
         npu.register_cortical_area(2, CoreCorticalType::Death.to_cortical_id().as_base_64());
 
         let neuron = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, 0, 0, 0)
             .unwrap();
 
         npu.inject_sensory_with_potentials(&[(neuron, 0.3)]);
@@ -8624,7 +11746,7 @@ mod tests {
         npu.configure_fire_ledger_window(1, 10).unwrap();
 
         let _neuron = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
 
         // Process burst
@@ -8664,6 +11786,7 @@ mod tests {
         npu.add_neuron(
             1.0,
             f32::MAX,
+            0.0,
             0.0,
             0.0,
             0,
@@ -8733,6 +11856,7 @@ mod tests {
         npu.add_neuron(
             1.0,
             f32::MAX,
+            0.0,
             0.0,
             0.0,
             0,
@@ -8812,6 +11936,8 @@ mod tests {
             persist_mode: feagi_npu_neural::types::connectome::ConnectomePersistMode::Full,
             genome_json: None,
             memory_area_ids: Vec::new(),
+            learning_frozen_memory_areas: Vec::new(),
+            learning_frozen_mappings: Vec::new(),
             plastic_mappings: Vec::new(),
             brain_region_ids: Vec::new(),
             long_term_memory_neurons: Vec::new(),
@@ -8847,10 +11973,42 @@ mod tests {
         npu.register_cortical_area(1, area_name);
 
         let src = npu
-            .add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, false, 1, 0, 0, 0)
+            .add_neuron(
+                1.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                false,
+                1,
+                0,
+                0,
+                0,
+            )
             .unwrap();
         let dst = npu
-            .add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, false, 1, 1, 0, 0)
+            .add_neuron(
+                1.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                false,
+                1,
+                1,
+                0,
+                0,
+            )
             .unwrap();
         npu.add_synapse(
             src,
@@ -8938,7 +12096,7 @@ mod tests {
         npu.register_cortical_area(1, CoreCorticalType::Power.to_cortical_id().as_base_64());
 
         let n1 = npu
-            .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
+            .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, 0, 0, 0)
             .unwrap();
         let nonexistent = NeuronId(999);
 
@@ -8986,7 +12144,7 @@ mod tests {
         let mut neurons = Vec::new();
         for i in 0..100 {
             let neuron = npu
-                .add_neuron(1.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, i, 0, 0)
+                .add_neuron(1.0, 0.0, 0.0, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 2, i, 0, 0)
                 .unwrap();
             neurons.push((neuron, 0.5));
         }
@@ -9011,6 +12169,7 @@ mod tests {
             .add_neuron(
                 1.0,
                 10.0,
+                0.0,
                 0.0,
                 0.0,
                 0,

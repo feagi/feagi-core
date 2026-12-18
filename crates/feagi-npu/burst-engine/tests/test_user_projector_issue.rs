@@ -28,6 +28,7 @@ fn test_projector_psp_division_issue() {
             10.0,     // threshold (high so it only fires from direct injection)
             f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
             0.0,      // leak
+            0.0,      // constant leak
             0.0,      // resting_potential
             0,        // neuron_type
             0,        // refractory_period
@@ -50,6 +51,7 @@ fn test_projector_psp_division_issue() {
                 10.0,     // threshold = 10
                 f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
                 0.0,      // leak
+                0.0,      // constant leak
                 0.0,      // resting_potential
                 0,        // neuron_type
                 0,        // refractory_period

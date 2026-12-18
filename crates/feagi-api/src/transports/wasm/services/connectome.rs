@@ -165,6 +165,7 @@ impl WasmConnectomeService {
         };
 
         CorticalAreaInfo {
+            memory_neurons_removed: None,
             cortical_id: cortical_id.to_string(),
             cortical_id_s: cortical_id.to_string(), // TODO: Decode base64 if needed
             cortical_idx: area.cortical_idx,
@@ -207,9 +208,13 @@ impl WasmConnectomeService {
                 .unwrap_or(0.0),
             psp_uniform_distribution: area
                 .properties
-                .get("psp_uniform_distribution")
+                .get(feagi_structures::genomic::cortical_area::PSP_UNIFORM_DISTRIBUTION_KEY)
                 .and_then(|v| v.as_bool())
-                .unwrap_or(false),
+                .unwrap_or_else(|| {
+                    feagi_structures::genomic::cortical_area::default_psp_uniform_distribution(
+                        &area.cortical_type,
+                    )
+                }),
             mp_driven_psp,
             firing_threshold,
             firing_threshold_increment,
@@ -242,6 +247,11 @@ impl WasmConnectomeService {
                 .get("leak_variability")
                 .and_then(|v| v.as_f64())
                 .unwrap_or(0.0),
+            constant_leak: area
+                .properties
+                .get("neuron_constant_leak")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0),
             mp_charge_accumulation,
             neuron_excitability,
             burst_engine_active: true, // Always active in WASM
@@ -264,6 +274,10 @@ impl WasmConnectomeService {
             dev_count: None,
             cortical_dimensions_per_device: None,
             visualization_voxel_granularity: None,
+            sensory_hold_last_frame: feagi_services::types::sensory_hold_last_frame_for_info(
+                &area.cortical_id,
+                &area.properties,
+            ),
         }
     }
 }
@@ -383,6 +397,23 @@ impl ConnectomeService for WasmConnectomeService {
         ))
     }
 
+    async fn change_region_membership(
+        &self,
+        _areas: Vec<String>,
+        _regions: Vec<String>,
+        _to_region: &str,
+    ) -> ServiceResult<MembershipReport> {
+        Err(ServiceError::NotImplemented(
+            "WASM mode is read-only".to_string(),
+        ))
+    }
+
+    async fn delete_brain_region_raise_members(&self, _region_id: &str) -> ServiceResult<()> {
+        Err(ServiceError::NotImplemented(
+            "WASM mode is read-only".to_string(),
+        ))
+    }
+
     async fn update_brain_region(
         &self,
         _region_id: &str,
@@ -470,12 +501,12 @@ impl ConnectomeService for WasmConnectomeService {
         ))
     }
 
-    async fn update_cortical_mapping(
+    async fn update_cortical_mapping_with_mode(
         &self,
         _src_area_id: String,
         _dst_area_id: String,
         _mapping_data: Vec<serde_json::Value>,
-    ) -> ServiceResult<usize> {
+    ) -> ServiceResult<MappingUpdateOutcome> {
         Err(ServiceError::NotImplemented(
             "WASM mode is read-only".to_string(),
         ))
@@ -484,6 +515,83 @@ impl ConnectomeService for WasmConnectomeService {
     async fn upsert_classifier(
         &self,
         _classifier: feagi_structures::genomic::classifiers::Classifier,
+    ) -> ServiceResult<()> {
+        Err(ServiceError::NotImplemented(
+            "WASM mode is read-only".to_string(),
+        ))
+    }
+
+    async fn assign_io_areas(
+        &self,
+        _owner_agent_uuid: &str,
+        _label: &str,
+        _area_ids: Vec<String>,
+    ) -> ServiceResult<String> {
+        Err(ServiceError::NotImplemented(
+            "WASM mode is read-only".to_string(),
+        ))
+    }
+
+    async fn unlock_io_plate(&self, _plate_id: &str) -> ServiceResult<IoPlateUnlockResult> {
+        Err(ServiceError::NotImplemented(
+            "WASM mode is read-only".to_string(),
+        ))
+    }
+
+    async fn set_io_plate_index_map(
+        &self,
+        _owner_agent_uuid: &str,
+        _entries: std::collections::BTreeMap<String, u16>,
+    ) -> ServiceResult<()> {
+        Err(ServiceError::NotImplemented(
+            "WASM mode is read-only".to_string(),
+        ))
+    }
+
+    async fn move_io_plate(&self, _plate_id: &str, _anchor: [i32; 3]) -> ServiceResult<()> {
+        Err(ServiceError::NotImplemented(
+            "WASM mode is read-only".to_string(),
+        ))
+    }
+
+    async fn set_io_plate_label(&self, _plate_id: &str, _label: &str) -> ServiceResult<()> {
+        Err(ServiceError::NotImplemented(
+            "WASM mode is read-only".to_string(),
+        ))
+    }
+
+    async fn set_io_plate_reservation_scope(
+        &self,
+        _scope: Option<String>,
+    ) -> ServiceResult<Vec<String>> {
+        Err(ServiceError::NotImplemented(
+            "WASM mode is read-only".to_string(),
+        ))
+    }
+
+    async fn get_io_plate_reservation_scope(&self) -> ServiceResult<Option<String>> {
+        Ok(None)
+    }
+
+    async fn list_io_plates(&self) -> ServiceResult<Vec<IoPlateInfo>> {
+        Ok(Vec::new())
+    }
+
+    async fn get_io_plate_for_owner(
+        &self,
+        _owner_agent_uuid: &str,
+    ) -> ServiceResult<Option<IoPlateInfo>> {
+        Ok(None)
+    }
+
+    async fn get_io_plate_for_area(&self, _area_id: &str) -> ServiceResult<Option<IoPlateInfo>> {
+        Ok(None)
+    }
+
+    async fn import_region_port_encoding(
+        &self,
+        _region_id: &str,
+        _entries: serde_json::Map<String, serde_json::Value>,
     ) -> ServiceResult<()> {
         Err(ServiceError::NotImplemented(
             "WASM mode is read-only".to_string(),
@@ -523,6 +631,25 @@ impl ConnectomeService for WasmConnectomeService {
             })
     }
 
+    async fn reset_mapping_weights(
+        &self,
+        _src_area_id: &str,
+        _dst_area_id: &str,
+    ) -> ServiceResult<MappingWeightsResetInfo> {
+        Err(ServiceError::NotImplemented(
+            "WASM mode is read-only".to_string(),
+        ))
+    }
+
+    async fn reset_area_incoming_weights(
+        &self,
+        _dst_area_id: &str,
+    ) -> ServiceResult<AreaIncomingWeightsResetInfo> {
+        Err(ServiceError::NotImplemented(
+            "WASM mode is read-only".to_string(),
+        ))
+    }
+
     async fn delete_classifier(&self, _classifier_id: &str) -> ServiceResult<()> {
         Err(ServiceError::NotImplemented(
             "WASM mode is read-only".to_string(),
@@ -543,7 +670,7 @@ impl ConnectomeService for WasmConnectomeService {
     async fn import_connectome(
         &self,
         _snapshot: feagi_npu_neural::types::connectome::ConnectomeSnapshot,
-    ) -> ServiceResult<()> {
+    ) -> ServiceResult<feagi_services::types::ConnectomeImportOutcome> {
         Err(ServiceError::NotImplemented(
             "WASM connectome import is not supported".to_string(),
         ))

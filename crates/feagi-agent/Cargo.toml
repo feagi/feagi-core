@@ -10,6 +10,9 @@ description = "Client library for building FEAGI agents in Rust"
 readme = "README.md"
 
 [features]
+# Same feature set feagi-io enabled by default before this crate opted out of it.
+# Wasm consumers use default-features = false.
+default = ["agent-server", "agent-client", "agent-transport-zmq", "agent-transport-websocket-std", "agent-transport-shm"]
 
 # Platform targets
 platform-std = ["feagi-io/platform-std"]
@@ -35,12 +38,13 @@ agent-js-bridge-wasm = ["feagi-io/js-bridge-wasm"]
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
+uuid = { workspace = true }
 
 # FEAGI internal crates (core)
-feagi-io = { version = "0.0.47", path = "../feagi-io" }
-feagi-serialization = { version = "0.0.47", path = "../feagi-serialization" }
-feagi-structures = { version = "0.0.47", path = "../feagi-structures" }
-feagi-sensorimotor = { version = "0.0.47", path = "../feagi-sensorimotor" }
+feagi-io = { version = "0.0.72", path = "../feagi-io", default-features = false }
+feagi-serialization = { version = "0.0.72", path = "../feagi-serialization" }
+feagi-structures = { version = "0.0.72", path = "../feagi-structures" }
+feagi-sensorimotor = { version = "0.0.72", path = "../feagi-sensorimotor" }
 base64 = "0.22.1"
 
 # Conditional Dependencies

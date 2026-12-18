@@ -36,6 +36,22 @@ macro_rules! motor_cortical_units {
                     }
                 },
 
+                #[doc = "Muscle excitation 0–100%. A frame without a spike on a channel is zero excitation; the body relaxes with its own activation dynamics."]
+                Muscle => {
+                    friendly_name: "Muscle Activation",
+                    accepted_wrapped_io_data_type: Percentage,
+                    cortical_id_unit_reference: *b"mus",
+                    number_cortical_areas: 1,
+                    cortical_type_parameters: {
+                        frame_change_handling: FrameChangeHandling,
+                        percentage_neuron_positioning: PercentageNeuronPositioning
+                    },
+                    allowed_frame_change_handling: [Absolute],
+                    cortical_area_properties: {
+                        0 => (IOCorticalAreaConfigurationFlag::Percentage(frame_change_handling, percentage_neuron_positioning), relative_position: [-80, 0, -10], channel_dimensions_default: [1, 1, 20], channel_dimensions_min: [1, 1, 1], channel_dimensions_max: [1, 1, 1024])
+                    }
+                },
+
                 #[doc = "Gaze control, where the first 2 numbers are the XY center, and the last number is the relative size"]
                 Gaze => {
                     friendly_name: "Gaze Control",
@@ -205,6 +221,25 @@ macro_rules! motor_cortical_units {
                     cortical_area_properties: {
                         // 513x16x1 default: linear 1024-sample window with 16 phase steps.
                         0 => (IOCorticalAreaConfigurationFlag::Misc(frame_change_handling), relative_position: [-240, -60, -20], channel_dimensions_default: [513, 16, 1], channel_dimensions_min: [1, 1, 1], channel_dimensions_max: [4097, 256, 1])
+                    }
+                },
+
+                #[doc = "MIDI output for one instrument, two areas. One unit is one instrument; several instruments are several units of this type (unit index 0, 1, 2, ...). Area 0 \"Notes\": X is one column per note (low to high), Y and Z are 1; a voxel that fires this frame is a sounding note and its strength is its membrane potential at fire on the 0..=255 scale divided by 255 (potentials above 255 saturate). Area 1 \"Expression\": X is one column per control (0 pitch bend up, 1 pitch bend down, 2 modulation, 3 sustain, 4 volume), Y is 1, Z is the level as an unsigned percentage. An ordinary connection delivers its strength as the target's potential; a default forced stimulation (potential 100) reads as 100/255. A silent column means not sounding (Notes) or not driven (Expression). Both areas are sized from the registered MIDI output properties."]
+                MidiOutput => {
+                    friendly_name: "MIDI Output",
+                    accepted_wrapped_io_data_type: MidiFrame,
+                    cortical_id_unit_reference: *b"mid",
+                    number_cortical_areas: 2,
+                    cortical_type_parameters: {
+                        frame_change_handling: FrameChangeHandling,
+                        percentage_neuron_positioning: PercentageNeuronPositioning
+                    },
+                    allowed_frame_change_handling: [Absolute],
+                    cortical_area_properties: {
+                        // Notes: 128 notes x 1 x 1.
+                        0 => (IOCorticalAreaConfigurationFlag::Misc(frame_change_handling), relative_position: [-380, -60, -20], channel_dimensions_default: [128, 1, 1], channel_dimensions_min: [1, 1, 1], channel_dimensions_max: [128, 1, 1]),
+                        // Expression: 5 controls x 1 x 10 level steps.
+                        1 => (IOCorticalAreaConfigurationFlag::Percentage(FrameChangeHandling::Absolute, percentage_neuron_positioning), relative_position: [-395, -60, -20], channel_dimensions_default: [5, 1, 10], channel_dimensions_min: [5, 1, 1], channel_dimensions_max: [5, 1, 1024])
                     }
                 },
 

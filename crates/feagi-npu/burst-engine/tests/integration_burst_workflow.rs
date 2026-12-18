@@ -48,20 +48,68 @@ fn create_simple_network() -> RustNPU<StdRuntime, f32, CPUBackend> {
 
     // Input layer (cortical_area=10) - 5 neurons
     for i in 0..5 {
-        npu.add_neuron(1.0, f32::MAX, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 10, i, 0, 0)
-            .unwrap();
+        npu.add_neuron(
+            1.0,
+            f32::MAX,
+            0.1,
+            0.0,
+            0.0,
+            0,
+            5,
+            1.0,
+            0,
+            0,
+            true,
+            10,
+            i,
+            0,
+            0,
+        )
+        .unwrap();
     }
 
     // Hidden layer (cortical_area=11) - 5 neurons
     for i in 0..5 {
-        npu.add_neuron(1.0, f32::MAX, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 11, i, 0, 0)
-            .unwrap();
+        npu.add_neuron(
+            1.0,
+            f32::MAX,
+            0.1,
+            0.0,
+            0.0,
+            0,
+            5,
+            1.0,
+            0,
+            0,
+            true,
+            11,
+            i,
+            0,
+            0,
+        )
+        .unwrap();
     }
 
     // Output layer (cortical_area=12) - 3 neurons
     for i in 0..3 {
-        npu.add_neuron(1.0, f32::MAX, 0.1, 0.0, 0, 5, 1.0, 0, 0, true, 12, i, 0, 0)
-            .unwrap();
+        npu.add_neuron(
+            1.0,
+            f32::MAX,
+            0.1,
+            0.0,
+            0.0,
+            0,
+            5,
+            1.0,
+            0,
+            0,
+            true,
+            12,
+            i,
+            0,
+            0,
+        )
+        .unwrap();
     }
 
     // Connect input to hidden
@@ -205,16 +253,80 @@ fn test_multi_burst_chain_propagation() {
 
     // Create a chain: N1 -> N2 -> N3 -> N4
     let n1 = npu
-        .add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 3, 0, 0, 0)
+        .add_neuron(
+            1.0,
+            f32::MAX,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            5,
+            1.0,
+            0,
+            0,
+            true,
+            3,
+            0,
+            0,
+            0,
+        )
         .unwrap();
     let n2 = npu
-        .add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 3, 1, 0, 0)
+        .add_neuron(
+            1.0,
+            f32::MAX,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            5,
+            1.0,
+            0,
+            0,
+            true,
+            3,
+            1,
+            0,
+            0,
+        )
         .unwrap();
     let n3 = npu
-        .add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 3, 2, 0, 0)
+        .add_neuron(
+            1.0,
+            f32::MAX,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            5,
+            1.0,
+            0,
+            0,
+            true,
+            3,
+            2,
+            0,
+            0,
+        )
         .unwrap();
     let n4 = npu
-        .add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 3, 3, 0, 0)
+        .add_neuron(
+            1.0,
+            f32::MAX,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            5,
+            1.0,
+            0,
+            0,
+            true,
+            3,
+            3,
+            0,
+            0,
+        )
         .unwrap();
 
     // Strong connections
@@ -276,7 +388,23 @@ fn test_refractory_period_across_bursts() {
 
     // Neuron with 3-burst refractory period
     let neuron = npu
-        .add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 3, 1.0, 0, 0, true, 3, 0, 0, 0)
+        .add_neuron(
+            1.0,
+            f32::MAX,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            3,
+            1.0,
+            0,
+            0,
+            true,
+            3,
+            0,
+            0,
+            0,
+        )
         .unwrap();
 
     // Burst 1: Fire neuron
@@ -302,17 +430,65 @@ fn test_mixed_excitatory_inhibitory_network() {
 
     // Excitatory neuron
     let excitatory = npu
-        .add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 3, 0, 0, 0)
+        .add_neuron(
+            1.0,
+            f32::MAX,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            5,
+            1.0,
+            0,
+            0,
+            true,
+            3,
+            0,
+            0,
+            0,
+        )
         .unwrap();
 
     // Inhibitory neuron
     let inhibitory = npu
-        .add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 3, 1, 0, 0)
+        .add_neuron(
+            1.0,
+            f32::MAX,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            5,
+            1.0,
+            0,
+            0,
+            true,
+            3,
+            1,
+            0,
+            0,
+        )
         .unwrap();
 
     // Target neuron
     let target = npu
-        .add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 3, 2, 0, 0)
+        .add_neuron(
+            1.0,
+            f32::MAX,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            5,
+            1.0,
+            0,
+            0,
+            true,
+            3,
+            2,
+            0,
+            0,
+        )
         .unwrap();
 
     // Both connect to target
@@ -391,8 +567,24 @@ fn test_dynamic_network_modification() {
 
     // Start with 5 neurons
     for i in 0..5 {
-        npu.add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, i, 0, 0)
-            .unwrap();
+        npu.add_neuron(
+            1.0,
+            f32::MAX,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            5,
+            1.0,
+            0,
+            0,
+            true,
+            1,
+            i,
+            0,
+            0,
+        )
+        .unwrap();
     }
 
     // Process 3 bursts
@@ -402,8 +594,24 @@ fn test_dynamic_network_modification() {
 
     // Add more neurons mid-processing
     for i in 5..10 {
-        npu.add_neuron(1.0, f32::MAX, 0.0, 0.0, 0, 5, 1.0, 0, 0, true, 1, i, 0, 0)
-            .unwrap();
+        npu.add_neuron(
+            1.0,
+            f32::MAX,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            5,
+            1.0,
+            0,
+            0,
+            true,
+            1,
+            i,
+            0,
+            0,
+        )
+        .unwrap();
     }
 
     // Continue processing
@@ -443,7 +651,23 @@ fn test_zero_leak_neuron_persistence() {
 
     // Neuron with zero leak (potential persists)
     let neuron = npu
-        .add_neuron(10.0, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 3, 0, 0, 0)
+        .add_neuron(
+            10.0,
+            f32::MAX,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            0,
+            1.0,
+            0,
+            0,
+            true,
+            3,
+            0,
+            0,
+            0,
+        )
         .unwrap();
 
     // Accumulate potential over multiple bursts

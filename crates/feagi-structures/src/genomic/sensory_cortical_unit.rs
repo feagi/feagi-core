@@ -12,6 +12,24 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
 
+/// Title of one area of a multi-area unit whose areas have distinct roles. Shared by sensor and
+/// motor units so both use one format.
+///
+/// With a unit label the title is `"<label> (<area display name>)"`; without one it is
+/// `"<type display name> (<area display name>) Unit <unit_index>"`. The label is used as given
+/// (not trimmed, escaped or length-limited here).
+pub(crate) fn format_sub_unit_area_name(
+    type_name: &str,
+    area_name: &str,
+    unit_label: Option<&str>,
+    unit_index: u16,
+) -> String {
+    match unit_label {
+        Some(label) => format!("{label} ({area_name})"),
+        None => format!("{type_name} ({area_name}) Unit {unit_index}"),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)] // TODO move me!
 pub struct UnitTopology {
     pub relative_position: [i32; 3],
@@ -30,6 +48,15 @@ macro_rules! default_firing_threshold_impl {
 }
 
 macro_rules! default_mp_charge_accumulation_impl {
+    () => {
+        None
+    };
+    ($value:expr) => {
+        Some($value)
+    };
+}
+
+macro_rules! default_sensory_hold_last_frame_impl {
     () => {
         None
     };
@@ -60,6 +87,7 @@ macro_rules! define_sensory_cortical_units_enum {
                     $(default_firing_threshold: $default_firing_threshold:expr,)?
                     $(default_firing_threshold_increment: [$default_firing_threshold_increment_x:expr, $default_firing_threshold_increment_y:expr, $default_firing_threshold_increment_z:expr],)?
                     $(default_mp_charge_accumulation: $default_mp_charge_accumulation:expr,)?
+                    $(default_sensory_hold_last_frame: $default_sensory_hold_last_frame:expr,)?
                     cortical_type_parameters: {
                         $($param_name:ident: $param_type:ty),* $(,)?
                     },
@@ -203,6 +231,19 @@ macro_rules! define_sensory_cortical_units_enum {
                 }
             }
 
+            /// Returns the template-defined sensor-cadence hold default for this unit.
+            /// `None` means the wrapped-IO-type rule of
+            /// [`SensoryCorticalUnit::get_default_sensory_hold_last_frame`] applies.
+            pub const fn get_template_sensory_hold_last_frame(&self) -> Option<bool> {
+                match self {
+                    $(
+                        SensoryCorticalUnit::$variant_name => {
+                            default_sensory_hold_last_frame_impl!($($default_sensory_hold_last_frame)?)
+                        }
+                    )*
+                }
+            }
+
             /// Returns the accepted wrapped IO data type name for this sensory unit type.
             pub const fn get_accepted_wrapped_io_data_type(&self) -> &'static str { // TODO delete me!
                 match self {
@@ -283,7 +324,109 @@ macro_rules! define_sensory_cortical_units_enum {
 // Generate the SensoryCorticalUnit enum and all helper methods from the template
 sensor_cortical_units!(define_sensory_cortical_units_enum);
 
+/// Cortical area property key for the per-IPU sensor-cadence hold option.
+///
+/// When `true`, the burst engine re-injects the previous burst's frame for this input
+/// area on a burst where no new frame arrived (exactly one extra burst). Areas without
+/// the property use [`SensoryCorticalUnit::get_default_sensory_hold_last_frame`].
+pub const SENSORY_HOLD_LAST_FRAME_PROPERTY: &str = "sensory_hold_last_frame";
+
+/// Effective `sensory_hold_last_frame` for a cortical area: the explicit property when
+/// present and boolean, otherwise the template default of its sensory unit. Non-input
+/// areas and unknown input units resolve to `false`.
+pub fn resolve_sensory_hold_last_frame(
+    cortical_id: &CorticalID,
+    properties: &HashMap<String, Value>,
+) -> bool {
+    if let Some(value) = properties
+        .get(SENSORY_HOLD_LAST_FRAME_PROPERTY)
+        .and_then(Value::as_bool)
+    {
+        return value;
+    }
+    SensoryCorticalUnit::try_from_cortical_id(cortical_id)
+        .map(|unit| unit.get_default_sensory_hold_last_frame())
+        .unwrap_or(false)
+}
+
 impl SensoryCorticalUnit {
+    /// Consecutive-fire limit written only when a visual input area is first created.
+    /// `None` means this unit has no override. `Some(0)` means unlimited.
+    /// A value already stored on an area, including a non-zero one, is left alone.
+    pub const fn get_default_consecutive_fire_count(&self) -> Option<u32> {
+        match self {
+            SensoryCorticalUnit::Vision
+            | SensoryCorticalUnit::SegmentedVision
+            | SensoryCorticalUnit::DepthMap
+            | SensoryCorticalUnit::ObjectSegmentationInput => Some(0),
+            _ => None,
+        }
+    }
+
+    /// Value written only when an input area is first created.
+    /// A later edit, including turning it off, is stored on the area and reloaded
+    /// from the genome. Re-registration of an existing area must not call this.
+    pub const fn get_default_mp_driven_psp(&self) -> bool {
+        true
+    }
+
+    /// Display names of the areas of a unit whose areas have distinct roles, in
+    /// sub-unit order. `None` for units that do not name their areas.
+    pub const fn get_sub_unit_display_names(&self) -> Option<&'static [&'static str]> {
+        match self {
+            SensoryCorticalUnit::MidiInput => Some(&["Notes", "Expression"]),
+            _ => None,
+        }
+    }
+
+    /// Title for one area of a unit whose areas have distinct roles; same format as
+    /// [`crate::genomic::MotorCorticalUnit::build_sub_unit_area_name`]. `None` for units
+    /// without area display names, whose naming is unchanged.
+    pub fn build_sub_unit_area_name(
+        &self,
+        unit_label: Option<&str>,
+        sub_unit_index: usize,
+        unit_index: u16,
+    ) -> Option<String> {
+        let area_name = self.get_sub_unit_display_names()?.get(sub_unit_index)?;
+        Some(format_sub_unit_area_name(
+            self.get_friendly_name(),
+            area_name,
+            unit_label,
+            unit_index,
+        ))
+    }
+
+    /// Template default for the `sensory_hold_last_frame` cortical area property:
+    /// `true` for scalar sensor units (IMU, encoder, proximity, battery, analog, ...) and for the
+    /// miscellaneous scalar-array input (`MiscData`); `false` for frame-based (vision, audio),
+    /// boolean/digital and event-like inputs (text tokens share the `MiscData` wire type but
+    /// must not repeat). A unit's own template value wins; otherwise it is derived from the
+    /// unit's accepted wrapped IO data type.
+    pub fn get_default_sensory_hold_last_frame(&self) -> bool {
+        if let Some(declared) = self.get_template_sensory_hold_last_frame() {
+            return declared;
+        }
+        matches!(
+            self.get_accepted_wrapped_io_data_type(),
+            "Percentage" | "Percentage_3D" | "SignedPercentage" | "SignedPercentage_4D" | "RawIMU"
+        )
+    }
+
+    /// Resolve the sensory unit of an input (`i...`) cortical ID from its 3-byte unit reference.
+    /// Returns `None` for non-input IDs and unknown unit references.
+    pub fn try_from_cortical_id(cortical_id: &CorticalID) -> Option<SensoryCorticalUnit> {
+        let bytes = cortical_id.as_bytes();
+        if bytes[0] != b'i' {
+            return None;
+        }
+        let unit_ref = [bytes[1], bytes[2], bytes[3]];
+        Self::list_all()
+            .iter()
+            .copied()
+            .find(|unit| unit.get_cortical_id_unit_reference() == unit_ref)
+    }
+
     /// Check if a legacy 3-char subtype matches a supported IPU type and return its default CorticalID.
     /// Used by genome migrator to avoid converting unsupported legacy IPU areas to MiscData.
     pub fn try_from_legacy_subtype(subtype: &str) -> Option<CorticalID> {
@@ -322,6 +465,9 @@ impl SensoryCorticalUnit {
             }
             SensoryCorticalUnit::Servo => {
                 Self::get_cortical_ids_array_for_servo_with_parameters(fh, pos, group_index)[0]
+            }
+            SensoryCorticalUnit::Force => {
+                Self::get_cortical_ids_array_for_force_with_parameters(fh, pos, group_index)[0]
             }
             SensoryCorticalUnit::AnalogGPIO => {
                 Self::get_cortical_ids_array_for_analog_g_p_i_o_with_parameters(
@@ -379,6 +525,69 @@ impl SensoryCorticalUnit {
             SensoryCorticalUnit::AudioInput => {
                 Self::get_cortical_ids_array_for_audio_input_with_parameters(fh, group_index)[0]
             }
+            SensoryCorticalUnit::MidiInput => {
+                Self::get_cortical_ids_array_for_midi_input_with_parameters(fh, pos, group_index)[0]
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod sensory_hold_default_tests {
+    use super::*;
+
+    #[test]
+    fn scalar_units_hold_by_default_frame_units_do_not() {
+        for unit in [
+            SensoryCorticalUnit::RawIMU,
+            SensoryCorticalUnit::SmartIMU,
+            SensoryCorticalUnit::Servo,
+            SensoryCorticalUnit::Force,
+            SensoryCorticalUnit::Proximity,
+            SensoryCorticalUnit::Battery,
+            SensoryCorticalUnit::AnalogGPIO,
+            SensoryCorticalUnit::CartesianPosition,
+            SensoryCorticalUnit::MiscData,
+        ] {
+            assert!(unit.get_default_sensory_hold_last_frame(), "{unit:?}");
+        }
+        for unit in [
+            SensoryCorticalUnit::Vision,
+            SensoryCorticalUnit::SegmentedVision,
+            SensoryCorticalUnit::AudioInput,
+            SensoryCorticalUnit::MidiInput,
+            SensoryCorticalUnit::DigitalGPIO,
+            SensoryCorticalUnit::TextEnglishInput,
+            SensoryCorticalUnit::DepthMap,
+        ] {
+            assert!(!unit.get_default_sensory_hold_last_frame(), "{unit:?}");
+        }
+    }
+
+    #[test]
+    fn resolve_uses_property_then_template_default() {
+        let imu = SensoryCorticalUnit::RawIMU
+            .get_default_cortical_id_for_group(CorticalUnitIndex::from(0u16));
+        let vision = SensoryCorticalUnit::Vision
+            .get_default_cortical_id_for_group(CorticalUnitIndex::from(0u16));
+        assert_eq!(
+            SensoryCorticalUnit::try_from_cortical_id(&imu),
+            Some(SensoryCorticalUnit::RawIMU)
+        );
+        let empty = HashMap::new();
+        assert!(resolve_sensory_hold_last_frame(&imu, &empty));
+        assert!(!resolve_sensory_hold_last_frame(&vision, &empty));
+        let off = HashMap::from([(
+            SENSORY_HOLD_LAST_FRAME_PROPERTY.to_string(),
+            Value::Bool(false),
+        )]);
+        assert!(!resolve_sensory_hold_last_frame(&imu, &off));
+        let on = HashMap::from([(
+            SENSORY_HOLD_LAST_FRAME_PROPERTY.to_string(),
+            Value::Bool(true),
+        )]);
+        assert!(resolve_sensory_hold_last_frame(&vision, &on));
+        let custom = CorticalID::try_from_bytes(b"cHOLD001").unwrap();
+        assert!(!resolve_sensory_hold_last_frame(&custom, &empty));
     }
 }

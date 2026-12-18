@@ -10,4 +10,4 @@ pub mod feedbacks;
 pub mod single_voxel_decode;
 pub mod wrapped_io_data;
 
-pub use connector_cache::ConnectorCache;
+pub use connector_cache::{ConnectorCache, IoIndexOverride};

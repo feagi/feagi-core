@@ -22,6 +22,21 @@ use std::collections::HashSet;
 #[cfg(feature = "std")]
 use std::prelude::rust_2021::*; // Import Vec, String, etc. from std prelude
 
+/// Serialize a map with its keys in ascending order.
+///
+/// The bytes are the same map layout bincode already wrote (length, then entries), so existing
+/// readers decode them unchanged. Hash-map iteration order is per-instance random; sorting keeps
+/// two exports of the same snapshot byte-identical.
+#[cfg(feature = "std")]
+fn serialize_map_sorted<K, V, S>(map: &AHashMap<K, V>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    K: Serialize + Ord,
+    V: Serialize,
+    S: serde::Serializer,
+{
+    serializer.collect_map(std::collections::BTreeMap::from_iter(map.iter()))
+}
+
 /// Memory-neuron global IDs occupy this range (same partition as plasticity).
 #[cfg(feature = "std")]
 pub const MEMORY_NEURON_ID_START: u32 = 50_000_000;
@@ -68,6 +83,41 @@ pub struct SerializableLongTermMemoryNeuron {
     /// tag `ltm_class_channel_weights_v1`.
     #[serde(skip)]
     pub class_channel_weights: Vec<(u32, f32)>,
+    /// Id-independent change record of a change-encoded (`mp_differential` / `mp_ratio`)
+    /// memory neuron, used to rebuild its pattern hash on lite import.
+    ///
+    /// Schema v1 bincode is positional and immutable, so this field is omitted from that
+    /// layout. Connectome I/O stores records in metadata tag `ltm_change_records_v1`.
+    #[serde(skip)]
+    pub change_record: Option<SerializableChangeRecord>,
+    /// Ordered member states of an episode neuron (`memory.capture`); empty for a state.
+    ///
+    /// Schema v1 bincode is positional and immutable, so this field is omitted from that
+    /// layout. Connectome I/O stores non-empty lists in metadata tag `ltm_episode_members_v1`.
+    #[serde(skip)]
+    pub episode_members: Vec<u32>,
+}
+
+/// One bucketed MP change at a voxel of an upstream area: `(x, y, z, ordinal, bucket)`.
+///
+/// `ordinal` is the neuron's rank among the neurons sharing that voxel in its area, in
+/// ascending neuron id order, the same convention lite synapse references use.
+#[cfg(feature = "std")]
+pub type SerializableChangeEntry = (u32, u32, u32, u32, i64);
+
+/// Id-independent record of the MP changes that formed a change-encoded memory neuron.
+///
+/// Neuron ids are not stable across a lite rebuild, so the record names upstream neurons by
+/// voxel position instead. It is not a replay frame: change-encoded memories never replay.
+#[cfg(feature = "std")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SerializableChangeRecord {
+    /// Base64 cortical ids of the upstream areas, in the order they were hashed (ascending
+    /// cortical index at creation).
+    pub upstream_cortical_ids: Vec<String>,
+    /// `steps[step][upstream position]` lists the changes of one upstream area in one step,
+    /// oldest step first. Empty steps are kept: step position is part of the identity.
+    pub steps: Vec<Vec<Vec<SerializableChangeEntry>>>,
 }
 
 /// Learned episodic replay frame for one long-term memory neuron.
@@ -166,25 +216,43 @@ pub struct SerializableNeuronArray {
     /// Valid mask (bool)
     pub valid_mask: Vec<bool>,
 
-    /// Firing threshold limits (f32). Omitted in older snapshots.
+    /// Firing threshold limits (f32).
+    ///
+    /// Schema v1 bincode is positional, so `serde(default)` does not make this field optional: a body that lacks it fails to decode.
     #[serde(default)]
     pub threshold_limits: Vec<f32>,
 
-    /// Consecutive fire counts (u16). Omitted in older snapshots.
+    /// Consecutive fire counts (u16).
+    ///
+    /// Schema v1 bincode is positional, so `serde(default)` does not make this field optional: a body that lacks it fails to decode.
     #[serde(default)]
     pub consecutive_fire_counts: Vec<u16>,
 
-    /// Consecutive fire limits (u16). Omitted in older snapshots.
+    /// Consecutive fire limits (u16).
+    ///
+    /// Schema v1 bincode is positional, so `serde(default)` does not make this field optional: a body that lacks it fails to decode.
     #[serde(default)]
     pub consecutive_fire_limits: Vec<u16>,
 
-    /// Snooze periods (u16). Omitted in older snapshots.
+    /// Snooze periods (u16).
+    ///
+    /// Schema v1 bincode is positional, so `serde(default)` does not make this field optional: a body that lacks it fails to decode.
     #[serde(default)]
     pub snooze_periods: Vec<u16>,
 
-    /// Membrane-potential charge accumulation flags. Omitted in older snapshots.
+    /// Membrane-potential charge accumulation flags.
+    ///
+    /// Schema v1 bincode is positional, so `serde(default)` does not make this field optional: a body that lacks it fails to decode.
     #[serde(default)]
     pub mp_charge_accumulation: Vec<bool>,
+
+    /// Constant leak per burst (f32).
+    ///
+    /// Schema v1 bincode is positional and immutable. This field is omitted from that
+    /// layout. Connectome I/O stores the non-zero leaks as sparse records in metadata tag
+    /// `neuron_constant_leaks_v1`; an empty vector means every leak is zero.
+    #[serde(skip)]
+    pub constant_leaks: Vec<f32>,
 }
 
 #[cfg(feature = "std")]
@@ -210,6 +278,7 @@ impl SerializableNeuronArray {
             consecutive_fire_limits: std::vec::from_elem(0, capacity),
             snooze_periods: std::vec::from_elem(0, capacity),
             mp_charge_accumulation: std::vec::from_elem(false, capacity),
+            constant_leaks: std::vec::from_elem(0.0, capacity),
         }
     }
 }
@@ -250,6 +319,7 @@ pub struct SerializableSynapseArray {
 
     /// Source neuron index (for fast lookup)
     /// Maps source_neuron_id -> Vec<synapse_index>
+    #[serde(serialize_with = "serialize_map_sorted")]
     pub source_index: AHashMap<u32, Vec<usize>>,
 
     /// Packed synapse edge flags. Omitted in older snapshots.
@@ -326,6 +396,7 @@ pub struct ConnectomeMetadata {
     pub source: String,
 
     /// Custom tags for organization
+    #[serde(serialize_with = "serialize_map_sorted")]
     pub tags: AHashMap<String, String>,
 }
 
@@ -381,6 +452,7 @@ pub struct ConnectomeSnapshotV1 {
     pub synapses: SerializableSynapseArray,
 
     /// Cortical area ID to name mapping (for visualization)
+    #[serde(serialize_with = "serialize_map_sorted")]
     pub cortical_area_names: AHashMap<u32, String>,
 
     /// Burst count (runtime state)
@@ -426,6 +498,18 @@ pub struct ConnectomeSnapshotV1 {
     /// Stable memory/plastic edge overlay used only by lite snapshots.
     #[serde(default)]
     pub lite_synapses: Vec<SerializableSemanticSynapse>,
+
+    // Appended last: the binary layout of earlier fields must not move.
+    /// Base64 cortical IDs of memory areas whose learning-freeze switch was on at export.
+    /// Brain-instance runtime state; a genome load never sets it.
+    /// In-memory only (`serde(skip)`): persisted by feagi-services as a metadata tag so the
+    /// positional bincode body keeps its older layout.
+    #[serde(skip)]
+    pub learning_frozen_memory_areas: Vec<String>,
+
+    /// Mappings `(src_base64, dst_base64)` whose learning-freeze switch was on at export.
+    #[serde(skip)]
+    pub learning_frozen_mappings: Vec<(String, String)>,
 }
 
 /// Current connectome snapshot schema.
@@ -575,6 +659,11 @@ impl ConnectomeSnapshot {
         require_optional_len(
             "neurons.mp_charge_accumulation",
             self.neurons.mp_charge_accumulation.len(),
+            n,
+        )?;
+        require_optional_len(
+            "neurons.constant_leaks",
+            self.neurons.constant_leaks.len(),
             n,
         )?;
 
@@ -760,7 +849,7 @@ impl ConnectomeSnapshot {
             replay_frames_for_ltm_ids(&self.long_term_memory_replay_frames, ltm_ids);
     }
 
-    fn long_term_memory_id_set(&self) -> HashSet<u32> {
+    pub fn long_term_memory_id_set(&self) -> HashSet<u32> {
         self.long_term_memory_neurons
             .iter()
             .filter(|n| n.is_longterm_memory && n.is_active)
@@ -821,6 +910,9 @@ impl ConnectomeSnapshot {
             if old < self.neurons.mp_charge_accumulation.len() {
                 neurons.mp_charge_accumulation[new_i] = self.neurons.mp_charge_accumulation[old];
             }
+            if old < self.neurons.constant_leaks.len() {
+                neurons.constant_leaks[new_i] = self.neurons.constant_leaks[old];
+            }
         }
 
         let long_term_memory_neurons: Vec<SerializableLongTermMemoryNeuron> = self
@@ -868,6 +960,8 @@ impl ConnectomeSnapshot {
             persist_mode: self.persist_mode,
             genome_json: self.genome_json.clone(),
             memory_area_ids: self.memory_area_ids.clone(),
+            learning_frozen_memory_areas: self.learning_frozen_memory_areas.clone(),
+            learning_frozen_mappings: self.learning_frozen_mappings.clone(),
             plastic_mappings: self.plastic_mappings.clone(),
             brain_region_ids: self.brain_region_ids.clone(),
             long_term_memory_neurons,
@@ -945,6 +1039,8 @@ impl ConnectomeSnapshot {
             persist_mode: self.persist_mode,
             genome_json: self.genome_json.clone(),
             memory_area_ids: self.memory_area_ids.clone(),
+            learning_frozen_memory_areas: self.learning_frozen_memory_areas.clone(),
+            learning_frozen_mappings: self.learning_frozen_mappings.clone(),
             plastic_mappings: self.plastic_mappings.clone(),
             brain_region_ids: self.brain_region_ids.clone(),
             long_term_memory_neurons,
@@ -1015,6 +1111,8 @@ impl ConnectomeSnapshot {
             persist_mode: self.persist_mode,
             genome_json: self.genome_json.clone(),
             memory_area_ids: self.memory_area_ids.clone(),
+            learning_frozen_memory_areas: self.learning_frozen_memory_areas.clone(),
+            learning_frozen_mappings: self.learning_frozen_mappings.clone(),
             plastic_mappings: self.plastic_mappings.clone(),
             brain_region_ids: self.brain_region_ids.clone(),
             long_term_memory_neurons,
@@ -1164,6 +1262,9 @@ fn copy_neuron_range(
         if s < src.mp_charge_accumulation.len() {
             dst.mp_charge_accumulation[d] = src.mp_charge_accumulation[s];
         }
+        if s < src.constant_leaks.len() {
+            dst.constant_leaks[d] = src.constant_leaks[s];
+        }
     }
 }
 
@@ -1231,6 +1332,7 @@ mod tests {
         neurons.consecutive_fire_limits = vec![0, 0, 0];
         neurons.snooze_periods = vec![0, 0, 0];
         neurons.mp_charge_accumulation = vec![false, false, false];
+        neurons.constant_leaks = vec![0.0, 0.0, 0.0];
 
         let mut synapses = SerializableSynapseArray::new(2);
         synapses.count = 2;
@@ -1264,6 +1366,8 @@ mod tests {
             persist_mode: ConnectomePersistMode::Full,
             genome_json: Some("{\"version\":\"3.0\"}".to_string()),
             memory_area_ids: vec!["mmem".to_string()],
+            learning_frozen_memory_areas: Vec::new(),
+            learning_frozen_mappings: Vec::new(),
             plastic_mappings: vec![("a".to_string(), "b".to_string())],
             brain_region_ids: vec!["root".to_string()],
             long_term_memory_neurons: Vec::new(),
@@ -1337,6 +1441,8 @@ mod tests {
             spatial_signature: None,
             class_channels: Vec::new(),
             class_channel_weights: Vec::new(),
+            change_record: None,
+            episode_members: Vec::new(),
         }];
 
         let ltm_ids = HashSet::from([50_000_001]);

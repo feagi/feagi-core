@@ -6,7 +6,7 @@ use crate::genomic::cortical_area::io_cortical_area_configuration_flag::{
 use crate::genomic::cortical_area::{
     CorticalAreaType, CorticalID, IOCorticalAreaConfigurationFlag,
 };
-use crate::genomic::sensory_cortical_unit::UnitTopology;
+use crate::genomic::sensory_cortical_unit::{format_sub_unit_area_name, UnitTopology};
 use crate::motor_cortical_units;
 use paste;
 use serde_json::{Map, Value};
@@ -224,6 +224,56 @@ macro_rules! define_motor_cortical_units_enum {
 motor_cortical_units!(define_motor_cortical_units_enum);
 
 impl MotorCorticalUnit {
+    /// Consecutive-fire limit written only when a visual output area is first created.
+    /// `None` means this unit has no override. `Some(0)` means unlimited.
+    /// A value already stored on an area, including a non-zero one, is left alone.
+    pub const fn get_default_consecutive_fire_count(&self) -> Option<u32> {
+        match self {
+            MotorCorticalUnit::SimpleVisionOutput
+            | MotorCorticalUnit::ObjectSegmentation
+            | MotorCorticalUnit::PoseEstimation => Some(0),
+            _ => None,
+        }
+    }
+
+    /// Value written only when an output area is first created.
+    /// A later edit, including turning it off, is stored on the area and reloaded
+    /// from the genome. Re-registration of an existing area must not call this.
+    pub const fn get_default_mp_driven_psp(&self) -> bool {
+        true
+    }
+
+    /// Display names of the areas of a unit whose areas have distinct roles, in
+    /// sub-unit order. `None` for units that do not name their areas.
+    pub const fn get_sub_unit_display_names(&self) -> Option<&'static [&'static str]> {
+        match self {
+            MotorCorticalUnit::MidiOutput => Some(&["Notes", "Expression"]),
+            _ => None,
+        }
+    }
+
+    /// Title for one area of a unit whose areas have distinct roles (see
+    /// [`Self::get_sub_unit_display_names`]). `None` for units without area display names,
+    /// whose naming is unchanged.
+    ///
+    /// With a unit label the title is `"<label> (<area display name>)"`; without one it is
+    /// `"<type display name> (<area display name>) Unit <unit_index>"`. The label is used
+    /// as given (not trimmed, escaped or length-limited here).
+    pub fn build_sub_unit_area_name(
+        &self,
+        unit_label: Option<&str>,
+        sub_unit_index: usize,
+        unit_index: u16,
+    ) -> Option<String> {
+        let area_name = self.get_sub_unit_display_names()?.get(sub_unit_index)?;
+        Some(format_sub_unit_area_name(
+            self.get_friendly_name(),
+            area_name,
+            unit_label,
+            unit_index,
+        ))
+    }
+
     /// Check if a legacy 3-char subtype matches a supported OPU type and return its default CorticalID.
     /// Used by genome migrator to avoid converting unsupported legacy OPU areas to MiscData.
     pub fn try_from_legacy_subtype(subtype: &str) -> Option<CorticalID> {
@@ -317,6 +367,13 @@ impl MotorCorticalUnit {
             }
             MotorCorticalUnit::AudioOutput => {
                 Self::get_cortical_ids_array_for_audio_output_with_parameters(fh, group_index)[0]
+            }
+            MotorCorticalUnit::MidiOutput => {
+                Self::get_cortical_ids_array_for_midi_output_with_parameters(fh, pos, group_index)
+                    [0]
+            }
+            MotorCorticalUnit::Muscle => {
+                Self::get_cortical_ids_array_for_muscle_with_parameters(fh, pos, group_index)[0]
             }
         }
     }

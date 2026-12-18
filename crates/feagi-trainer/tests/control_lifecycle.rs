@@ -18,8 +18,8 @@ use feagi_trainer::contracts::common::{PluginId, Split};
 use feagi_trainer::contracts::ir_sample::Payload;
 use feagi_trainer::contracts::run_summary::SCHEMA_VERSION as RUN_SUMMARY_SCHEMA_VERSION;
 use feagi_trainer::contracts::{
-    DatasetVersionId, IRSample, Modality, OutputType, PluginRef, RunEventKind, RunId, RunStatus,
-    RunSummary, SampleId, ScorecardId, TypedPrediction, TypedTarget,
+    ClassReadout, DatasetVersionId, IRSample, Modality, OutputType, PluginRef, RunEventKind, RunId,
+    RunStatus, RunSummary, SampleId, ScorecardId, TypedPrediction, TypedTarget,
 };
 use feagi_trainer::control::{
     CancelToken, ClosureRunControl, CollectingEventSink, RunControl, RunEventSink,
@@ -78,7 +78,7 @@ impl DecoderPlugin for ArgmaxDecoder {
             .map(|(idx, _)| idx as u32)
             .ok_or_else(|| TrainerError::Runtime("empty motor frame".to_string()))?;
         Ok(TypedPrediction::Class {
-            class_id: argmax,
+            readout: ClassReadout::Class(argmax),
             scores: motor,
         })
     }
@@ -180,6 +180,8 @@ fn controller_runs_full_rollout_and_streams_lifecycle_events() {
                 },
                 events,
                 cancel,
+                None,
+                0,
             )?;
 
             Ok(RunSummary {
@@ -216,7 +218,7 @@ fn controller_runs_full_rollout_and_streams_lifecycle_events() {
 }
 
 #[test]
-fn controller_surfaces_cancellation_as_failed() {
+fn controller_surfaces_cancellation_as_cancelled() {
     let run_id = RunId("run-ctrl-cancel".to_string());
     let data = samples();
 
@@ -245,6 +247,8 @@ fn controller_surfaces_cancellation_as_failed() {
             },
             events,
             cancel,
+            None,
+            0,
         )?;
         Ok(RunSummary {
             schema_version: RUN_SUMMARY_SCHEMA_VERSION,
@@ -259,12 +263,15 @@ fn controller_surfaces_cancellation_as_failed() {
 
     let error = control.execute(&mut sink).unwrap_err();
     assert!(matches!(error, TrainerError::Cancelled(_)));
-    assert_eq!(control.status(), RunStatus::Failed);
+    assert_eq!(control.status(), RunStatus::Cancelled);
 
     let kinds: Vec<&RunEventKind> = sink.events.iter().map(|e| &e.kind).collect();
-    // Running first, Failed last; no Completed.
+    // Running first, Cancelled last; no Completed, no Failed.
     assert!(matches!(kinds.first(), Some(RunEventKind::Running)));
-    assert!(matches!(kinds.last(), Some(RunEventKind::Failed { .. })));
+    assert!(matches!(kinds.last(), Some(RunEventKind::Cancelled { .. })));
+    assert!(!kinds
+        .iter()
+        .any(|k| matches!(k, RunEventKind::Failed { .. })));
     assert!(!kinds.iter().any(|k| matches!(k, RunEventKind::Completed)));
 }
 
@@ -340,6 +347,8 @@ fn controller_skip_scores_seen_samples_and_emits_skipped() {
                 },
                 events,
                 cancel,
+                None,
+                0,
             )?;
             Ok(RunSummary {
                 scorecard_id: Some(scorecard_id.clone()),

@@ -4,8 +4,9 @@
 //! Genome modulator instances.
 //!
 //! An instance is a named copy of a built-in [`ModulatorKind`] plus the cortical
-//! id of the 1x1x1 driver area that turns it on. Areas and mapping rules
-//! subscribe by instance id.
+//! id of the driver area that turns it on. The driver is either a 1x1x1 area the
+//! instance owns, or an existing area it adopts. Areas and mapping rules subscribe
+//! by instance id.
 
 use feagi_structures::genomic::cortical_area::CorticalID;
 use feagi_structures::genomic::{
@@ -27,9 +28,18 @@ pub struct ModulatorInstance {
     pub graded: bool,
     pub full_scale_potential: Option<f32>,
     pub driver_cortical_id: CorticalID,
+    /// `memory.forget` only. Bursts of recall that still count as recent. `None` means the
+    /// subscribed area's `initial_lifespan` at apply time.
+    pub recency_window_bursts: Option<u32>,
 }
 
 impl ModulatorInstance {
+    /// True when the driver is an existing area, not one created for this instance.
+    /// An adopted driver keeps its own timing and is not deleted with the instance.
+    pub fn adopts_driver(&self) -> bool {
+        !self.driver_cortical_id.is_modulator_driver()
+    }
+
     /// Reject fields that cannot produce a defined signal.
     pub fn validate(&self) -> Result<(), ModulatorValidationError> {
         validate_instance_fields(
@@ -37,7 +47,39 @@ impl ModulatorInstance {
             self.effect_duration_bursts,
             self.graded,
             self.full_scale_potential,
-        )
+        )?;
+        if self.kind == ModulatorKind::MemoryFreeze && self.magnitude_percent <= 0.0 {
+            return Err(ModulatorValidationError(
+                "memory.freeze requires magnitude_percent > 0".to_string(),
+            ));
+        }
+        if self.kind == ModulatorKind::MemoryCapture
+            && !(1.0..=100.0).contains(&self.magnitude_percent)
+        {
+            return Err(ModulatorValidationError(format!(
+                "memory.capture requires magnitude_percent between 1 and 100 (got {})",
+                self.magnitude_percent
+            )));
+        }
+        if self.recency_window_bursts.is_some() && self.kind != ModulatorKind::MemoryForget {
+            return Err(ModulatorValidationError(
+                "recency_window_bursts is only valid on memory.forget".to_string(),
+            ));
+        }
+        if self.kind == ModulatorKind::MemoryForget {
+            if !(1.0..=100.0).contains(&self.magnitude_percent) {
+                return Err(ModulatorValidationError(format!(
+                    "memory.forget requires magnitude_percent between 1 and 100 (got {})",
+                    self.magnitude_percent
+                )));
+            }
+            if self.recency_window_bursts.is_some_and(|window| window < 1) {
+                return Err(ModulatorValidationError(
+                    "memory.forget recency_window_bursts must be >= 1".to_string(),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Hierarchical genome object for this instance.
@@ -61,6 +103,9 @@ impl ModulatorInstance {
             "driver_cortical_id".to_string(),
             json!(self.driver_cortical_id.as_base_64()),
         );
+        if let Some(window) = self.recency_window_bursts {
+            object.insert("recency_window_bursts".to_string(), json!(window));
+        }
         Value::Object(object)
     }
 }
@@ -162,8 +207,10 @@ fn parse_modulator_instance(id: &str, body: &Value) -> EvoResult<ModulatorInstan
         .get("type")
         .and_then(|v| v.as_str())
         .ok_or_else(|| EvoError::InvalidGenome(format!("modulator '{id}' is missing type")))?;
-    let kind = ModulatorKind::parse(type_name)
-        .map_err(|err| EvoError::InvalidGenome(format!("modulator '{id}': {err}")))?;
+    let kind = ModulatorKind::parse(type_name).map_err(|feature| EvoError::UnknownFeature {
+        context: format!("modulator '{id}'"),
+        feature,
+    })?;
     let magnitude_percent = object
         .get("magnitude_percent")
         .and_then(|v| v.as_f64())
@@ -208,6 +255,27 @@ fn parse_modulator_instance(id: &str, body: &Value) -> EvoResult<ModulatorInstan
         })?;
     let driver_cortical_id = CorticalID::try_from_base_64(driver)
         .map_err(|err| EvoError::InvalidGenome(format!("modulator '{id}' driver id: {err}")))?;
+    let recency_window_bursts = match object.get("recency_window_bursts") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            if kind != ModulatorKind::MemoryForget {
+                return Err(EvoError::InvalidGenome(format!(
+                    "modulator '{id}': recency_window_bursts is only valid on memory.forget"
+                )));
+            }
+            let window = value.as_u64().ok_or_else(|| {
+                EvoError::InvalidGenome(format!(
+                    "modulator '{id}': recency_window_bursts must be an integer >= 1"
+                ))
+            })?;
+            if window < 1 || window > u32::MAX as u64 {
+                return Err(EvoError::InvalidGenome(format!(
+                    "modulator '{id}': recency_window_bursts must be an integer >= 1"
+                )));
+            }
+            Some(window as u32)
+        }
+    };
     let instance = ModulatorInstance {
         kind,
         magnitude_percent,
@@ -216,6 +284,7 @@ fn parse_modulator_instance(id: &str, body: &Value) -> EvoResult<ModulatorInstan
         graded,
         full_scale_potential,
         driver_cortical_id,
+        recency_window_bursts,
     };
     instance
         .validate()
@@ -262,7 +331,7 @@ pub fn driver_locked_property_names() -> &'static [&'static str] {
 }
 
 /// Request body shape shared by create and update. Serde is used by the API layer.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModulatorWrite {
     #[serde(rename = "type")]
     pub kind: String,
@@ -273,11 +342,33 @@ pub struct ModulatorWrite {
     pub graded: bool,
     #[serde(default)]
     pub full_scale_potential: Option<f32>,
+    /// Existing area to adopt as the driver. Absent creates a new driver area.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver_cortical_id: Option<String>,
+    /// `memory.forget` only. Absent means the area `initial_lifespan` at apply time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recency_window_bursts: Option<u32>,
 }
 
 impl ModulatorWrite {
+    /// An adopted driver fires on its own schedule, so the instance cannot add duration or rest.
+    pub fn validate_adopted_timing(&self) -> EvoResult<()> {
+        if self.effect_duration_bursts != 1 || self.rest_bursts != 0 {
+            return Err(EvoError::InvalidGenome(
+                "a modulator on an existing area takes its timing from that area: \
+                 effect_duration_bursts must be 1 and rest_bursts 0"
+                    .to_string(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn into_instance(self, driver_cortical_id: CorticalID) -> EvoResult<ModulatorInstance> {
-        let kind = ModulatorKind::parse(&self.kind).map_err(EvoError::InvalidGenome)?;
+        let kind =
+            ModulatorKind::parse(&self.kind).map_err(|feature| EvoError::UnknownFeature {
+                context: "modulator".to_string(),
+                feature,
+            })?;
         let instance = ModulatorInstance {
             kind,
             magnitude_percent: self.magnitude_percent,
@@ -286,10 +377,177 @@ impl ModulatorWrite {
             graded: self.graded,
             full_scale_potential: self.full_scale_potential,
             driver_cortical_id,
+            recency_window_bursts: self.recency_window_bursts,
         };
         instance
             .validate()
             .map_err(|err| EvoError::InvalidGenome(err.0))?;
         Ok(instance)
+    }
+}
+
+#[cfg(test)]
+mod memory_formation_tests {
+    use super::*;
+
+    #[test]
+    fn memory_formation_instance_round_trips_through_genome_json() {
+        let mut registry = ModulatorRegistry::new();
+        registry.insert(
+            "no_new_memory".to_string(),
+            ModulatorInstance {
+                kind: ModulatorKind::MemoryFormation,
+                magnitude_percent: -100.0,
+                effect_duration_bursts: 1,
+                rest_bursts: 0,
+                graded: false,
+                full_scale_potential: None,
+                driver_cortical_id: CorticalID::modulator_driver(0),
+
+                recency_window_bursts: None,
+            },
+        );
+        let json = registry.to_json();
+        assert_eq!(json["no_new_memory"]["type"], "memory.formation");
+        let parsed = parse_modulator_registry(Some(&json)).expect("parse");
+        let instance = parsed.get("no_new_memory").expect("instance");
+        assert_eq!(instance.kind, ModulatorKind::MemoryFormation);
+        assert_eq!(instance.magnitude_percent, -100.0);
+        assert_eq!(parsed.to_json(), json);
+    }
+}
+
+#[cfg(test)]
+mod memory_freeze_tests {
+    use super::*;
+
+    fn freeze_instance(magnitude_percent: f32) -> ModulatorInstance {
+        ModulatorInstance {
+            kind: ModulatorKind::MemoryFreeze,
+            magnitude_percent,
+            effect_duration_bursts: 1,
+            rest_bursts: 0,
+            graded: false,
+            full_scale_potential: None,
+            driver_cortical_id: CorticalID::modulator_driver(1),
+            recency_window_bursts: None,
+        }
+    }
+
+    #[test]
+    fn memory_freeze_rejects_non_positive_magnitude() {
+        assert!(freeze_instance(0.0).validate().is_err());
+        assert!(freeze_instance(-50.0).validate().is_err());
+        assert!(freeze_instance(100.0).validate().is_ok());
+    }
+
+    #[test]
+    fn memory_freeze_round_trips_through_genome_json() {
+        let mut registry = ModulatorRegistry::new();
+        registry.insert("hold".to_string(), freeze_instance(100.0));
+        let parsed = parse_modulator_registry(Some(&registry.to_json())).unwrap();
+        assert_eq!(
+            parsed.get("hold").unwrap().kind,
+            ModulatorKind::MemoryFreeze
+        );
+    }
+}
+
+#[cfg(test)]
+mod memory_capture_tests {
+    use super::*;
+
+    fn capture_instance(magnitude_percent: f32) -> ModulatorInstance {
+        ModulatorInstance {
+            kind: ModulatorKind::MemoryCapture,
+            magnitude_percent,
+            effect_duration_bursts: 1,
+            rest_bursts: 0,
+            graded: false,
+            full_scale_potential: None,
+            driver_cortical_id: CorticalID::modulator_driver(1),
+            recency_window_bursts: None,
+        }
+    }
+
+    #[test]
+    fn memory_capture_magnitude_must_be_one_to_one_hundred() {
+        assert!(capture_instance(0.0).validate().is_err());
+        assert!(capture_instance(-1.0).validate().is_err());
+        assert!(capture_instance(101.0).validate().is_err());
+        assert!(capture_instance(1.0).validate().is_ok());
+        assert!(capture_instance(100.0).validate().is_ok());
+        let message = capture_instance(0.0).validate().unwrap_err().to_string();
+        assert!(message.contains("between 1 and 100"), "{message}");
+    }
+
+    #[test]
+    fn memory_capture_round_trips_through_genome_json() {
+        let mut registry = ModulatorRegistry::new();
+        registry.insert("rec".to_string(), capture_instance(50.0));
+        let parsed = parse_modulator_registry(Some(&registry.to_json())).unwrap();
+        assert_eq!(
+            parsed.get("rec").unwrap().kind,
+            ModulatorKind::MemoryCapture
+        );
+    }
+}
+
+#[cfg(test)]
+mod memory_forget_tests {
+    use super::*;
+
+    fn forget(magnitude: f32, window: Option<u32>) -> ModulatorInstance {
+        ModulatorInstance {
+            kind: ModulatorKind::MemoryForget,
+            magnitude_percent: magnitude,
+            effect_duration_bursts: 1,
+            rest_bursts: 0,
+            graded: false,
+            full_scale_potential: None,
+            driver_cortical_id: CorticalID::modulator_driver(2),
+            recency_window_bursts: window,
+        }
+    }
+
+    #[test]
+    fn magnitude_bounds_and_window_rules() {
+        assert!(forget(0.0, None).validate().is_err());
+        assert!(forget(100.1, None).validate().is_err());
+        assert!(forget(-1.0, None).validate().is_err());
+        assert!(forget(1.0, None).validate().is_ok());
+        assert!(forget(100.0, Some(1)).validate().is_ok());
+        assert!(forget(50.0, Some(0)).validate().is_err());
+        let mut other = forget(50.0, Some(3));
+        other.kind = ModulatorKind::MemoryFreeze;
+        other.magnitude_percent = 100.0;
+        assert!(other.validate().is_err());
+    }
+
+    #[test]
+    fn omitted_window_stays_none_and_round_trips_when_set() {
+        let mut registry = ModulatorRegistry::new();
+        registry.insert("fade".to_string(), forget(80.0, None));
+        let parsed = parse_modulator_registry(Some(&registry.to_json())).unwrap();
+        assert_eq!(parsed.get("fade").unwrap().recency_window_bursts, None);
+        assert!(parsed.to_json()["fade"]
+            .get("recency_window_bursts")
+            .is_none());
+        registry.insert("fade".to_string(), forget(80.0, Some(12)));
+        let parsed = parse_modulator_registry(Some(&registry.to_json())).unwrap();
+        assert_eq!(parsed.get("fade").unwrap().recency_window_bursts, Some(12));
+    }
+
+    #[test]
+    fn a_window_on_another_kind_is_rejected() {
+        let mut body = forget(50.0, None).to_json();
+        body["type"] = json!("memory.freeze");
+        body["magnitude_percent"] = json!(100.0);
+        body["recency_window_bursts"] = json!(4);
+        let err = super::parse_modulator_instance("x", &body).unwrap_err();
+        assert!(
+            err.to_string().contains("only valid on memory.forget"),
+            "{err}"
+        );
     }
 }

@@ -12,8 +12,6 @@ use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
-use std::sync::Arc;
 use tracing::{info, warn};
 use utoipa::{IntoParams, ToSchema};
 
@@ -62,6 +60,22 @@ pub struct MemoryNeuronQuery {
     pub neuron_id: u32,
 }
 
+/// Body for [`delete_memory_neurons`].
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct MemoryNeuronDeleteRequest {
+    /// Base64 cortical id of the memory area that owns the neurons.
+    #[serde(alias = "area")]
+    pub cortical_id: String,
+    /// Global memory neuron ids to delete. All must be active neurons of that area.
+    pub neuron_ids: Vec<u32>,
+}
+
+/// Result of [`delete_memory_neurons`].
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct MemoryNeuronDeleteResponse {
+    pub deleted: usize,
+}
+
 /// Query for connectome download persistence mode.
 #[derive(Debug, Clone, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -86,6 +100,11 @@ pub struct MemoryNeuronDetailResponse {
     pub creation_burst: u64,
     pub last_activation_burst: u64,
     pub activation_count: u32,
+    /// `"state"` for a neuron that encodes one input pattern, `"episode"` for an episode
+    /// neuron (`memory.capture`): one per recorded piece, with an ordered member list.
+    pub kind: String,
+    /// Ordered member state ids of an episode neuron; empty for a state.
+    pub episode_members: Vec<u64>,
     pub outgoing_synapse_count: usize,
     pub incoming_synapse_count: usize,
     pub outgoing_synapses: serde_json::Value,
@@ -205,6 +224,252 @@ pub async fn get_stats(
         serde_json::json!(health.cortical_area_count),
     );
     Ok(Json(response))
+}
+
+/// One IO plate in the plate listing.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct IoPlateEntry {
+    pub owner_agent_uuid: String,
+    pub label: Option<String>,
+    pub anchor: [i32; 3],
+    /// Base64 ids of the plate's input (IPU) areas.
+    pub input_area_ids: Vec<String>,
+    /// Base64 ids of the plate's output (OPU) areas.
+    pub output_area_ids: Vec<String>,
+    /// The owner has a currently registered session.
+    pub connected: bool,
+    /// Area id to the index the owner declared for it, only for areas whose assigned unit
+    /// index differs from that local index. Omitted when empty.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub local_indexes: std::collections::BTreeMap<String, u16>,
+}
+
+/// IO areas that no plate owns.
+#[derive(Debug, Clone, Default, Serialize, ToSchema)]
+pub struct UnassignedIoAreas {
+    pub input_area_ids: Vec<String>,
+    pub output_area_ids: Vec<String>,
+}
+
+/// Response of GET /v1/connectome/io_plates.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct IoPlatesResponse {
+    pub plates: Vec<IoPlateEntry>,
+    pub unassigned: UnassignedIoAreas,
+}
+
+/// Body of POST /v1/connectome/io_plates/unlock.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct IoPlateUnlockRequest {
+    pub owner_agent_uuid: String,
+}
+
+/// Response of POST /v1/connectome/io_plates/unlock.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct IoPlateUnlockResponse {
+    pub unlocked_area_ids: Vec<String>,
+    pub removed_mapping_count: usize,
+}
+
+/// Permanent UUIDs of the sessions registered right now.
+fn connected_agent_uuids(state: &ApiState) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    #[cfg(feature = "feagi-agent")]
+    if let Some(handler) = state.agent_handler.as_ref() {
+        if let Ok(guard) = handler.lock() {
+            for session in guard.get_all_registered_agents().keys() {
+                if let Some(uuid) = guard.agent_uuid_for_session(*session) {
+                    out.insert(uuid.to_string());
+                }
+            }
+        }
+    }
+    #[cfg(not(feature = "feagi-agent"))]
+    let _ = state;
+    out
+}
+
+/// GET /v1/connectome/io_plates
+#[utoipa::path(get, path = "/v1/connectome/io_plates", tag = "connectome", responses((status = 200, body = IoPlatesResponse)))]
+pub async fn get_io_plates(State(state): State<ApiState>) -> ApiResult<Json<IoPlatesResponse>> {
+    let service = state.connectome_service.as_ref();
+    let plates = service.list_io_plates().await?;
+    let areas = service.list_cortical_areas().await?;
+    let kind: HashMap<&str, &str> = areas
+        .iter()
+        .map(|a| (a.cortical_id.as_str(), a.cortical_group.as_str()))
+        .collect();
+    let connected = connected_agent_uuids(&state);
+    let mut owned: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut entries = Vec::with_capacity(plates.len());
+    for plate in &plates {
+        let mut entry = IoPlateEntry {
+            owner_agent_uuid: plate.owner_agent_uuid.clone(),
+            label: if plate.label.is_empty() {
+                None
+            } else {
+                Some(plate.label.clone())
+            },
+            anchor: plate.anchor,
+            input_area_ids: Vec::new(),
+            output_area_ids: Vec::new(),
+            connected: connected.contains(&plate.owner_agent_uuid),
+            local_indexes: std::collections::BTreeMap::new(),
+        };
+        for id in &plate.area_ids {
+            owned.insert(id.as_str());
+            match kind.get(id.as_str()).copied() {
+                Some("IPU") => entry.input_area_ids.push(id.clone()),
+                Some("OPU") => entry.output_area_ids.push(id.clone()),
+                _ => {}
+            }
+            if let Some(local) =
+                feagi_structures::genomic::cortical_area::CorticalID::try_from_base_64(id)
+                    .ok()
+                    .and_then(|cid| {
+                        feagi_structures::genomic::io_plates::declared_local_index(
+                            &plate.index_map,
+                            &cid,
+                        )
+                    })
+            {
+                entry.local_indexes.insert(id.clone(), local);
+            }
+        }
+        entries.push(entry);
+    }
+    let mut unassigned = UnassignedIoAreas::default();
+    for area in &areas {
+        if owned.contains(area.cortical_id.as_str()) {
+            continue;
+        }
+        match area.cortical_group.as_str() {
+            "IPU" => unassigned.input_area_ids.push(area.cortical_id.clone()),
+            "OPU" => unassigned.output_area_ids.push(area.cortical_id.clone()),
+            _ => {}
+        }
+    }
+    unassigned.input_area_ids.sort();
+    unassigned.output_area_ids.sort();
+    Ok(Json(IoPlatesResponse {
+        plates: entries,
+        unassigned,
+    }))
+}
+
+/// POST /v1/connectome/io_plates/unlock
+#[utoipa::path(post, path = "/v1/connectome/io_plates/unlock", tag = "connectome", request_body = IoPlateUnlockRequest, responses((status = 200, body = IoPlateUnlockResponse), (status = 404, description = "No plate owned by that UUID")))]
+pub async fn post_io_plates_unlock(
+    State(state): State<ApiState>,
+    Json(request): Json<IoPlateUnlockRequest>,
+) -> ApiResult<Json<IoPlateUnlockResponse>> {
+    let service = state.connectome_service.as_ref();
+    let plate = service
+        .get_io_plate_for_owner(&request.owner_agent_uuid)
+        .await?
+        .ok_or_else(|| ApiError::not_found("IoPlate", &request.owner_agent_uuid))?;
+    let result = service.unlock_io_plate(&plate.plate_id).await?;
+    Ok(Json(IoPlateUnlockResponse {
+        unlocked_area_ids: result.unlocked_area_ids,
+        removed_mapping_count: result.removed_mapping_count,
+    }))
+}
+
+/// Body of PUT /v1/connectome/io_plates/move.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct IoPlateMoveRequest {
+    pub owner_agent_uuid: String,
+    /// New plate anchor in root-region space.
+    pub anchor: [i32; 3],
+}
+
+/// Response of PUT /v1/connectome/io_plates/move.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct IoPlateMoveResponse {
+    pub owner_agent_uuid: String,
+    pub anchor: [i32; 3],
+    /// Areas that moved with the plate. Viewers lay a plate's areas out from its anchor, so no
+    /// per-area coordinate changes.
+    pub moved_area_count: usize,
+}
+
+/// PUT /v1/connectome/io_plates/move
+///
+/// Moves one agent's plate. The plate's IO areas are placed relative to the anchor, so they move
+/// with it in the same single change; the new anchor is saved with the genome.
+#[utoipa::path(put, path = "/v1/connectome/io_plates/move", tag = "connectome", request_body = IoPlateMoveRequest, responses((status = 200, body = IoPlateMoveResponse), (status = 404, description = "No plate owned by that UUID")))]
+pub async fn put_io_plates_move(
+    State(state): State<ApiState>,
+    Json(request): Json<IoPlateMoveRequest>,
+) -> ApiResult<Json<IoPlateMoveResponse>> {
+    let service = state.connectome_service.as_ref();
+    let plate = service
+        .get_io_plate_for_owner(&request.owner_agent_uuid)
+        .await?
+        .ok_or_else(|| ApiError::not_found("IoPlate", &request.owner_agent_uuid))?;
+    service
+        .move_io_plate(&plate.plate_id, request.anchor)
+        .await?;
+    Ok(Json(IoPlateMoveResponse {
+        owner_agent_uuid: plate.owner_agent_uuid,
+        anchor: request.anchor,
+        moved_area_count: plate.area_ids.len(),
+    }))
+}
+
+/// Body of PUT /v1/connectome/io_plate_scope.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct IoPlateScopeRequest {
+    pub scope: String,
+}
+
+/// Response of GET /v1/connectome/io_plate_scope.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct IoPlateScopeResponse {
+    pub scope: Option<String>,
+}
+
+/// Response of PUT /v1/connectome/io_plate_scope.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct IoPlateScopeSetResponse {
+    pub scope: String,
+    pub dropped_plate_ids: Vec<String>,
+}
+
+/// GET /v1/connectome/io_plate_scope
+#[utoipa::path(get, path = "/v1/connectome/io_plate_scope", tag = "connectome", responses((status = 200, body = IoPlateScopeResponse)))]
+pub async fn get_io_plate_scope(
+    State(state): State<ApiState>,
+) -> ApiResult<Json<IoPlateScopeResponse>> {
+    let scope = state
+        .connectome_service
+        .as_ref()
+        .get_io_plate_reservation_scope()
+        .await?;
+    Ok(Json(IoPlateScopeResponse { scope }))
+}
+
+/// PUT /v1/connectome/io_plate_scope
+///
+/// Sets the reservation scope on the live brain. Plates whose scope differs are dropped (areas
+/// Unassigned and unwired); setting the same scope drops nothing.
+#[utoipa::path(put, path = "/v1/connectome/io_plate_scope", tag = "connectome", request_body = IoPlateScopeRequest, responses((status = 200, body = IoPlateScopeSetResponse), (status = 400, description = "Empty scope")))]
+pub async fn put_io_plate_scope(
+    State(state): State<ApiState>,
+    Json(request): Json<IoPlateScopeRequest>,
+) -> ApiResult<Json<IoPlateScopeSetResponse>> {
+    if request.scope.trim().is_empty() {
+        return Err(ApiError::invalid_input("scope must not be empty"));
+    }
+    let dropped = state
+        .connectome_service
+        .as_ref()
+        .set_io_plate_reservation_scope(Some(request.scope.clone()))
+        .await?;
+    Ok(Json(IoPlateScopeSetResponse {
+        scope: request.scope,
+        dropped_plate_ids: dropped,
+    }))
 }
 
 /// POST /v1/connectome/batch_neuron_operations
@@ -466,12 +731,146 @@ pub async fn get_cortical_area_neurons(
     Ok(Json(neuron_ids))
 }
 
+/// Query parameters for [`get_cortical_area_neuron_state`].
+#[derive(Debug, Clone, Deserialize, IntoParams, ToSchema)]
+#[into_params(parameter_in = Query)]
+pub struct NeuronStateQuery {
+    /// Comma-separated per-neuron fields. Omitted or empty returns every field.
+    pub fields: Option<String>,
+}
+
+/// Columnar per-neuron runtime state for one cortical area (dense neurons only).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct NeuronStateResponse {
+    pub cortical_id: String,
+    pub count: usize,
+    pub x: Vec<u32>,
+    pub y: Vec<u32>,
+    pub z: Vec<u32>,
+    /// One array per requested field, aligned with `x`/`y`/`z`; `null` where the value does not
+    /// exist for that neuron (for example `rate_ema`, `rate_target` or `homeostat_regulated` in an area
+    /// without the homeostat).
+    #[schema(value_type = Object)]
+    pub fields: serde_json::Map<String, serde_json::Value>,
+}
+
+fn neuron_state_json_number(v: f32) -> serde_json::Value {
+    // Round-trip through the shortest f32 decimal so 0.1 stays 0.1 instead of 0.10000000149.
+    v.to_string()
+        .parse::<f64>()
+        .ok()
+        .and_then(serde_json::Number::from_f64)
+        .map(serde_json::Value::Number)
+        .unwrap_or(serde_json::Value::Null)
+}
+
+#[cfg(feature = "services")]
+fn neuron_state_response(
+    cortical_id: String,
+    cols: feagi_npu_burst_engine::NeuronStateColumns,
+) -> NeuronStateResponse {
+    let count = cols.count();
+    let fields = cols
+        .fields
+        .into_iter()
+        .map(|(field, values)| {
+            let arr = values
+                .into_iter()
+                .map(|v| v.map_or(serde_json::Value::Null, neuron_state_json_number))
+                .collect();
+            (field.name().to_string(), serde_json::Value::Array(arr))
+        })
+        .collect();
+    NeuronStateResponse {
+        cortical_id,
+        count,
+        x: cols.x,
+        y: cols.y,
+        z: cols.z,
+        fields,
+    }
+}
+
+/// GET /v1/connectome/cortical_area/{cortical_id}/neuron_state?fields=a,b
+///
+/// Bulk read of per-neuron runtime state (membrane potential, threshold, leak coefficient,
+/// refractory countdown, consecutive fire count, excitability, ..., `rate_ema`, `rate_target`,
+/// `homeostat_regulated`) in columnar form.
+#[utoipa::path(
+    get,
+    path = "/v1/connectome/cortical_area/{cortical_id}/neuron_state",
+    tag = "connectome",
+    params(
+        ("cortical_id" = String, Path, description = "Cortical area ID"),
+        NeuronStateQuery
+    ),
+    responses(
+        (status = 200, description = "Columnar per-neuron state", body = NeuronStateResponse),
+        (status = 400, description = "Unknown field name; the message lists the valid ones"),
+        (status = 404, description = "Unknown cortical area")
+    )
+)]
+pub async fn get_cortical_area_neuron_state(
+    State(state): State<ApiState>,
+    Path(cortical_id): Path<String>,
+    Query(params): Query<NeuronStateQuery>,
+) -> ApiResult<Json<NeuronStateResponse>> {
+    #[cfg(feature = "services")]
+    {
+        use feagi_npu_burst_engine::NeuronStateField;
+        let fields = NeuronStateField::parse_list(params.fields.as_deref()).map_err(|unknown| {
+            ApiError::invalid_input(format!(
+                "Unknown neuron state field(s): {}. Valid fields: {}",
+                unknown.join(", "),
+                NeuronStateField::all_names().join(", ")
+            ))
+        })?;
+        let area = state
+            .connectome_service
+            .as_ref()
+            .get_cortical_area(&cortical_id)
+            .await
+            .map_err(ApiError::from)?;
+        let cols = {
+            let manager = feagi_brain_development::ConnectomeManager::instance();
+            let mgr = manager.read();
+            mgr.neuron_state_columns(area.cortical_idx, &fields)
+        }
+        .ok_or_else(|| ApiError::internal("NPU not available"))?;
+        Ok(Json(neuron_state_response(cortical_id, cols)))
+    }
+    #[cfg(not(feature = "services"))]
+    {
+        let _ = (state, cortical_id, params);
+        Err(ApiError::not_implemented(
+            "Neuron state requires the services feature".to_string(),
+        ))
+    }
+}
+
+/// Neuron ids whose synapses belong to an area listing.
+///
+/// Dense storage ids come from `list_neurons_in_area`. Dynamic memory neurons
+/// live outside that array. Leaving them out makes an associative mapping
+/// report 0 synapses after those neurons co-fire and grow edges.
+pub(crate) fn synapse_query_neuron_ids(dense_ids: &[u32], memory_ids: &[u32]) -> Vec<u32> {
+    let mut ids = Vec::with_capacity(dense_ids.len().saturating_add(memory_ids.len()));
+    let mut seen =
+        std::collections::HashSet::with_capacity(dense_ids.len().saturating_add(memory_ids.len()));
+    for id in dense_ids.iter().chain(memory_ids.iter()) {
+        if seen.insert(*id) {
+            ids.push(*id);
+        }
+    }
+    ids
+}
+
 /// GET /v1/connectome/{cortical_area_id}/synapses
 ///
 /// **Outgoing synapses only**: edges whose **source** is a neuron in
-/// `cortical_area_id`. To list **IPU→OPU** afferent synapses, use
-/// [`get_area_synapses_incoming`] instead; destination motor areas are usually
-/// dominated by the latter.
+/// `cortical_area_id`, including dynamic memory neurons mapped into the area.
+/// To list **IPU→OPU** afferent synapses, use [`get_area_synapses_incoming`]
+/// instead; destination motor areas are usually dominated by the latter.
 #[utoipa::path(
     get,
     path = "/v1/connectome/{cortical_area_id}/synapses",
@@ -529,18 +928,27 @@ pub async fn get_area_synapses(
         lock_wait.as_secs_f64() * 1000.0
     );
 
-    let mut all_synapses = Vec::new();
-    for neuron_info in &neurons {
-        let neuron_id = neuron_info.id as u32;
-        let outgoing = npu_lock.get_outgoing_synapses(neuron_id);
+    let dense_ids: Vec<u32> = neurons.iter().map(|neuron| neuron.id as u32).collect();
+    let memory_ids = npu_lock.dynamic_memory_neuron_ids_in_area(cortical_idx);
+    let neuron_ids = synapse_query_neuron_ids(&dense_ids, &memory_ids);
 
-        for (target_id, weight, psp, synapse_type) in outgoing {
+    let mut all_synapses = Vec::new();
+    for neuron_id in neuron_ids {
+        let outgoing = npu_lock.get_outgoing_synapses_detailed(neuron_id);
+
+        for (target_id, weight, psp, synapse_type, flags, group) in outgoing {
             let mut synapse_obj = HashMap::new();
             synapse_obj.insert("source_neuron_id".to_string(), serde_json::json!(neuron_id));
             synapse_obj.insert("target_neuron_id".to_string(), serde_json::json!(target_id));
             synapse_obj.insert("weight".to_string(), serde_json::json!(weight));
             synapse_obj.insert("postsynaptic_potential".to_string(), serde_json::json!(psp));
             synapse_obj.insert("synapse_type".to_string(), serde_json::json!(synapse_type));
+            synapse_obj.insert("edge_flags".to_string(), serde_json::json!(flags));
+            synapse_obj.insert(
+                "edge_flag_names".to_string(),
+                serde_json::json!(crate::endpoints::cortical_area::edge_flag_names(flags)),
+            );
+            synapse_obj.insert("modulation_group".to_string(), serde_json::json!(group));
             all_synapses.push(synapse_obj);
         }
     }
@@ -552,10 +960,11 @@ pub async fn get_area_synapses(
 /// GET /v1/connectome/{cortical_area_id}/synapses/incoming
 ///
 /// Lists **afferent** synapses whose **post-synaptic** targets are neurons in
-/// `cortical_area_id`. Complements [`get_area_synapses`], which returns only
-/// **efferent** (outgoing) edges from this area. OPUs and other destinations
-/// are primarily driven by incoming IPU→OPU plastic synapses, so the outgoing
-/// endpoint can legitimately be empty at 200 with count 0.
+/// `cortical_area_id`, including dynamic memory neurons mapped into the area.
+/// Complements [`get_area_synapses`], which returns only **efferent** (outgoing)
+/// edges from this area. OPUs and other destinations are primarily driven by
+/// incoming IPU→OPU plastic synapses, so the outgoing endpoint can legitimately
+/// be empty at 200 with count 0.
 #[utoipa::path(
     get,
     path = "/v1/connectome/{cortical_area_id}/synapses/incoming",
@@ -570,10 +979,11 @@ pub async fn get_area_synapses_incoming(
     let connectome_service = state.connectome_service.as_ref();
     let neuron_service = state.neuron_service.as_ref();
 
-    let _area_info = connectome_service
+    let area_info = connectome_service
         .get_cortical_area(&area_id)
         .await
         .map_err(|_| ApiError::not_found("CorticalArea", &area_id))?;
+    let cortical_idx = area_info.cortical_idx;
 
     let neurons = neuron_service
         .list_neurons_in_area(&area_id, None)
@@ -598,18 +1008,30 @@ pub async fn get_area_synapses_incoming(
         .ok_or_else(|| ApiError::internal("NPU not initialized"))?;
     let npu_lock = npu_arc.lock().unwrap();
 
-    let mut all_synapses = Vec::new();
-    for neuron_info in &neurons {
-        let neuron_id = neuron_info.id as u32;
-        let incoming = npu_lock.get_incoming_synapses(neuron_id);
+    let dense_ids: Vec<u32> = neurons.iter().map(|neuron| neuron.id as u32).collect();
+    let memory_ids = npu_lock.dynamic_memory_neuron_ids_in_area(cortical_idx);
+    let neuron_ids = synapse_query_neuron_ids(&dense_ids, &memory_ids);
 
-        for (source_id, weight, psp, synapse_type) in incoming {
+    // One pass over the synapse store for the whole area (not one scan per neuron).
+    let mut incoming_by_target = npu_lock.get_incoming_synapses_detailed_batch(&neuron_ids);
+
+    let mut all_synapses = Vec::new();
+    for neuron_id in neuron_ids {
+        let incoming = incoming_by_target.remove(&neuron_id).unwrap_or_default();
+
+        for (source_id, weight, psp, synapse_type, flags, group) in incoming {
             let mut synapse_obj = HashMap::new();
             synapse_obj.insert("source_neuron_id".to_string(), serde_json::json!(source_id));
             synapse_obj.insert("target_neuron_id".to_string(), serde_json::json!(neuron_id));
             synapse_obj.insert("weight".to_string(), serde_json::json!(weight));
             synapse_obj.insert("postsynaptic_potential".to_string(), serde_json::json!(psp));
             synapse_obj.insert("synapse_type".to_string(), serde_json::json!(synapse_type));
+            synapse_obj.insert("edge_flags".to_string(), serde_json::json!(flags));
+            synapse_obj.insert(
+                "edge_flag_names".to_string(),
+                serde_json::json!(crate::endpoints::cortical_area::edge_flag_names(flags)),
+            );
+            synapse_obj.insert("modulation_group".to_string(), serde_json::json!(group));
             all_synapses.push(synapse_obj);
         }
     }
@@ -1302,6 +1724,39 @@ pub async fn get_cortical_area_list_types(
     Ok(Json(response))
 }
 
+/// DELETE /v1/connectome/memory_neuron — delete specific memory neurons of one area by id.
+///
+/// A cleanup for test residue, not a learning mechanism. Ids that are not active neurons of
+/// the named area are refused (400, error names them) and nothing is deleted.
+#[utoipa::path(
+    delete,
+    path = "/v1/connectome/memory_neuron",
+    tag = "connectome",
+    request_body = MemoryNeuronDeleteRequest,
+    responses(
+        (status = 200, description = "Neurons deleted", body = MemoryNeuronDeleteResponse),
+        (status = 400, description = "Invalid area or ids not in that area"),
+        (status = 500, description = "Internal server error")
+    )
+)]
+pub async fn delete_memory_neurons(
+    State(state): State<ApiState>,
+    Json(body): Json<MemoryNeuronDeleteRequest>,
+) -> ApiResult<Json<MemoryNeuronDeleteResponse>> {
+    let area = state
+        .connectome_service
+        .get_cortical_area(&body.cortical_id)
+        .await
+        .map_err(ApiError::from)?;
+    // Through the runtime service: it takes the plasticity and NPU locks in burst-loop order.
+    let deleted = state
+        .runtime_service
+        .delete_memory_neurons(area.cortical_idx, &body.neuron_ids)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(MemoryNeuronDeleteResponse { deleted }))
+}
+
 /// GET /v1/connectome/memory_neuron — plasticity memory-neuron record and NPU synapse lists.
 #[utoipa::path(
     get,
@@ -1353,8 +1808,8 @@ pub async fn get_memory_neuron(
         })
         .unwrap_or_else(|| (String::new(), String::new()));
 
-    let outgoing_full = mgr.get_outgoing_synapses(q.neuron_id as u64);
-    let incoming_full = mgr.get_incoming_synapses(q.neuron_id as u64);
+    let outgoing_full = mgr.get_outgoing_synapses_detailed(q.neuron_id as u64);
+    let incoming_full = mgr.get_incoming_synapses_detailed(q.neuron_id as u64);
     let oc = outgoing_full.len();
     let ic = incoming_full.len();
     let (out_json, in_json) =
@@ -1374,22 +1829,18 @@ pub async fn get_memory_neuron(
         creation_burst: detail.creation_burst,
         last_activation_burst: detail.last_activation_burst,
         activation_count: detail.activation_count,
+        kind: if detail.is_episode() {
+            "episode"
+        } else {
+            "state"
+        }
+        .to_string(),
+        episode_members: detail.episode_members.iter().map(|id| *id as u64).collect(),
         outgoing_synapse_count: oc,
         incoming_synapse_count: ic,
         outgoing_synapses: out_json,
         incoming_synapses: in_json,
     }))
-}
-
-/// Clears the transition flag when an import completes or fails.
-struct ConnectomeTransitionFlagGuard {
-    in_progress: Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl Drop for ConnectomeTransitionFlagGuard {
-    fn drop(&mut self) {
-        self.in_progress.store(false, Ordering::SeqCst);
-    }
 }
 
 /// Import a connectome as an exclusive genome transition.
@@ -1401,28 +1852,40 @@ async fn import_connectome_snapshot(
     state: &ApiState,
     snapshot: feagi_npu_neural::types::connectome::ConnectomeSnapshot,
 ) -> ApiResult<Json<HashMap<String, String>>> {
-    let _transition_lock = state.genome_transition_lock.try_lock().map_err(|_| {
-        ApiError::conflict(
-            "Another genome transition is already in progress; wait for it to finish",
-        )
-    })?;
-    state
-        .genome_transition_in_progress
-        .store(true, Ordering::SeqCst);
-    let _transition_flag = ConnectomeTransitionFlagGuard {
-        in_progress: Arc::clone(&state.genome_transition_in_progress),
-    };
+    use crate::common::genome_transition::{run_genome_transition, GenomeTransitionKind};
+    run_genome_transition(
+        state,
+        GenomeTransitionKind::ConnectomeImport,
+        "import_connectome",
+        move |state| async move { import_connectome_snapshot_body(&state, snapshot).await },
+    )
+    .await
+}
 
-    state
-        .connectome_service
-        .import_connectome(snapshot)
-        .await
-        .map_err(ApiError::from)?;
+async fn import_connectome_snapshot_body(
+    state: &ApiState,
+    snapshot: feagi_npu_neural::types::connectome::ConnectomeSnapshot,
+) -> ApiResult<Json<HashMap<String, String>>> {
+    let outcome = super::genome::with_rollback_aware_genome_state_lifecycle(
+        state.connectome_service.import_connectome(snapshot),
+    )
+    .await
+    .map_err(ApiError::from)?;
 
-    Ok(Json(HashMap::from([(
+    let mut response = HashMap::from([(
         "message".to_string(),
         "Connectome imported successfully".to_string(),
-    )])))
+    )]);
+    // Not silent: rows that no longer fit their memory area are reported, never dropped quietly.
+    if let Some(summary) = outcome.skipped_summary() {
+        tracing::warn!(target: "feagi-api", "[API] Connectome import skipped memory neurons: {}", summary);
+        response.insert(
+            "memory_neurons_skipped".to_string(),
+            outcome.total_memory_neurons_skipped().to_string(),
+        );
+        response.insert("memory_neurons_skipped_detail".to_string(), summary);
+    }
+    Ok(Json(response))
 }
 
 /// Connectome files are written under `{data_root}/connectome/{file_name}`.
@@ -1601,8 +2064,52 @@ fn load_connectome_snapshot_from_bytes(
 mod tests {
     use super::{
         connectome_dir, connectome_file_name, connectome_save_path, list_connectome_directory,
-        resolve_connectome_file_name, save_connectome_snapshot,
+        resolve_connectome_file_name, save_connectome_snapshot, synapse_query_neuron_ids,
     };
+
+    #[test]
+    fn neuron_state_json_number_keeps_short_decimals() {
+        assert_eq!(super::neuron_state_json_number(0.1), serde_json::json!(0.1));
+        assert_eq!(
+            super::neuron_state_json_number(f32::NAN),
+            serde_json::Value::Null
+        );
+    }
+
+    #[cfg(feature = "services")]
+    #[test]
+    fn neuron_state_response_is_columnar_with_nulls() {
+        use feagi_npu_burst_engine::{NeuronStateColumns, NeuronStateField};
+        let cols = NeuronStateColumns {
+            x: vec![0, 1],
+            y: vec![0, 0],
+            z: vec![0, 0],
+            fields: vec![
+                (
+                    NeuronStateField::LeakCoefficient,
+                    vec![Some(0.25), Some(0.5)],
+                ),
+                (NeuronStateField::RateEma, vec![None, None]),
+                (NeuronStateField::RateTarget, vec![Some(0.25), None]),
+                (NeuronStateField::HomeostatRegulated, vec![Some(1.0), None]),
+            ],
+        };
+        let r = super::neuron_state_response("area".to_string(), cols);
+        assert_eq!(r.count, 2);
+        assert_eq!(r.fields["leak_coefficient"], serde_json::json!([0.25, 0.5]));
+        assert_eq!(r.fields["rate_ema"], serde_json::json!([null, null]));
+        assert_eq!(r.fields["rate_target"], serde_json::json!([0.25, null]));
+        assert_eq!(
+            r.fields["homeostat_regulated"],
+            serde_json::json!([1.0, null])
+        );
+    }
+
+    #[test]
+    fn synapse_query_includes_memory_ids_absent_from_dense_storage() {
+        let ids = synapse_query_neuron_ids(&[4, 9], &[50_000_010, 9]);
+        assert_eq!(ids, vec![4, 9, 50_000_010]);
+    }
     use feagi_npu_neural::types::connectome::{
         ConnectomeMetadata, ConnectomeSnapshot, SerializableNeuronArray, SerializableSynapseArray,
     };
@@ -1621,6 +2128,8 @@ mod tests {
             persist_mode: feagi_npu_neural::types::connectome::ConnectomePersistMode::Full,
             genome_json: None,
             memory_area_ids: Vec::new(),
+            learning_frozen_memory_areas: Vec::new(),
+            learning_frozen_mappings: Vec::new(),
             plastic_mappings: Vec::new(),
             brain_region_ids: Vec::new(),
             long_term_memory_neurons: Vec::new(),
@@ -1704,4 +2213,36 @@ mod tests {
         assert_eq!(loaded.burst_count, 0);
         std::fs::remove_dir_all(&data_root).expect("cleanup temp connectome dir");
     }
+}
+
+/// GET /v1/connectome/learning_frozen
+///
+/// Every learning-freeze switch that is on: `{"memory_areas": [<base64>], "mappings":
+/// [[<src base64>, <dst base64>]]}`. Brain-instance runtime state, not genome content.
+#[utoipa::path(
+    get,
+    path = "/v1/connectome/learning_frozen",
+    tag = "connectome",
+    responses(
+        (status = 200, description = "Learning-freeze switches", body = HashMap<String, serde_json::Value>)
+    )
+)]
+pub async fn get_learning_frozen(
+    State(state): State<ApiState>,
+) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
+    let switches = state.connectome_service.learning_frozen_state().await?;
+    let mut response = HashMap::new();
+    response.insert(
+        "memory_areas".to_string(),
+        serde_json::json!(switches.memory_areas),
+    );
+    response.insert(
+        "mappings".to_string(),
+        serde_json::json!(switches
+            .mappings
+            .iter()
+            .map(|(s, d)| [s, d])
+            .collect::<Vec<_>>()),
+    );
+    Ok(Json(response))
 }

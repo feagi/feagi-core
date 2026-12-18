@@ -184,6 +184,43 @@ pub struct Neuroembryogenesis {
     start_time: std::time::Instant,
 }
 
+/// Order in which a genome's areas are registered: core areas first in reserved index order,
+/// then areas with a stored index in index order, then areas without one by id.
+///
+/// `genome.cortical_areas` is a `HashMap`, so iterating it registers areas in a different order
+/// on every load. That breaks the rule that core area `n` owns neuron `n` and gives the other
+/// areas different indices each time.
+pub fn registration_order_key(cortical_id: &CorticalID, area: &CorticalArea) -> (u8, u32, String) {
+    use feagi_structures::genomic::cortical_area::CoreCorticalType;
+
+    const CORE_ORDER: [CoreCorticalType; 7] = [
+        CoreCorticalType::Death,
+        CoreCorticalType::Power,
+        CoreCorticalType::Fatigue,
+        CoreCorticalType::Pain,
+        CoreCorticalType::Pleasure,
+        CoreCorticalType::Fear,
+        CoreCorticalType::Hope,
+    ];
+    if let Some(position) = CORE_ORDER
+        .iter()
+        .position(|core| core.to_cortical_id() == *cortical_id)
+    {
+        return (0, position as u32, String::new());
+    }
+    if area.cortical_idx != 0 {
+        return (1, area.cortical_idx, cortical_id.as_base_64());
+    }
+    (2, 0, cortical_id.as_base_64())
+}
+
+/// The genome's areas in registration order (see [`registration_order_key`]).
+fn ordered_genome_areas(genome: &RuntimeGenome) -> Vec<(&CorticalID, &CorticalArea)> {
+    let mut areas: Vec<(&CorticalID, &CorticalArea)> = genome.cortical_areas.iter().collect();
+    areas.sort_by_key(|(cortical_id, area)| registration_order_key(cortical_id, area));
+    areas
+}
+
 impl Neuroembryogenesis {
     /// Create a new neuroembryogenesis instance
     pub fn new(connectome_manager: Arc<RwLock<ConnectomeManager>>) -> Self {
@@ -226,6 +263,7 @@ impl Neuroembryogenesis {
         );
         npu_lock.update_cortical_area_threshold_limit(cortical_idx, area.firing_threshold_limit());
         npu_lock.update_cortical_area_leak(cortical_idx, area.leak_coefficient());
+        npu_lock.update_cortical_area_constant_leak(cortical_idx, area.constant_leak());
         npu_lock.update_cortical_area_excitability(cortical_idx, area.neuron_excitability());
         npu_lock.update_cortical_area_refractory_period(cortical_idx, area.refractory_period());
         npu_lock.update_cortical_area_consecutive_fire_limit(
@@ -522,7 +560,7 @@ impl Neuroembryogenesis {
         let total_areas = genome.cortical_areas.len();
 
         // CRITICAL: Minimize lock scope - only hold lock when actually adding areas
-        for (idx, (cortical_id, area)) in genome.cortical_areas.iter().enumerate() {
+        for (idx, (cortical_id, area)) in ordered_genome_areas(genome).into_iter().enumerate() {
             // Add cortical area to connectome - lock held only during this operation
             {
                 let mut manager = self.connectome_manager.write();
@@ -911,6 +949,16 @@ impl Neuroembryogenesis {
             info!(target: "feagi-bdu","  Total brain regions in ConnectomeManager: {}", manager.get_brain_region_ids().len());
 
             manager.replace_classifiers(genome.classifiers.clone());
+            let dropped_plates = manager.replace_io_plates(genome.io_plates.clone());
+            // The scope drop unwired the live areas; the loaded genome is not rewritten here.
+            let _ = manager.take_unwired_io_mappings();
+            if !dropped_plates.is_empty() {
+                info!(
+                    target: "feagi-bdu",
+                    "  Dropped {} IO plate reservation(s) from another reservation scope; their areas are Unassigned",
+                    dropped_plates.len()
+                );
+            }
             for classifier in genome.classifiers.values() {
                 if let Some(region) = manager.get_brain_region_mut(&classifier.parent_region_id) {
                     for area_id in classifier.owned_area_ids() {
@@ -930,6 +978,10 @@ impl Neuroembryogenesis {
                 "  Loaded {} classifier assemblies from genome",
                 genome.classifiers.len()
             );
+
+            // Derive region IO (including each designated port's `port_encoding`) from the loaded
+            // regions and mappings, the same pass every later mapping or membership change runs.
+            manager.recompute_brain_region_io_registry()?;
         } // Lock released
 
         self.update_stage(DevelopmentStage::Corticogenesis, 100);
@@ -1001,8 +1053,9 @@ impl Neuroembryogenesis {
             }
         }
 
-        // Sort core areas by their deterministic index (0..=6)
+        // Sort core areas by their deterministic index (0..=6); the rest in registration order
         core_areas.sort_by_key(|(idx, _, _)| *idx);
+        other_areas.sort_by_key(|(cortical_id, area)| registration_order_key(cortical_id, area));
 
         info!(target: "feagi-bdu","  🎯 Creating core area neurons FIRST ({} areas) for deterministic IDs", core_areas.len());
 
@@ -1183,13 +1236,18 @@ impl Neuroembryogenesis {
         let expected_synapses = genome.stats.innate_synapse_count;
         info!(target: "feagi-bdu","  Expected innate synapses from genome: {}", expected_synapses);
 
-        self.rebuild_memory_twin_mappings_from_genome(genome)?;
+        self.rebuild_memory_twin_mappings()?;
         self.connectome_manager
             .write()
             .sync_modulators_from_genome(genome)?;
 
         let mut total_synapses_created = 0;
         let total_areas = genome.cortical_areas.len();
+
+        // The per-rule synapse-index rebuilds in the mapping-application path are deferred for
+        // the whole loop (cost would grow with rules x synapses); the single rebuild below
+        // makes the index current. The guard clears the deferral on every exit path.
+        let bulk_guard = self.connectome_manager.read().begin_bulk_synapse_build();
 
         // Process each source area via ConnectomeManager (each mapping = one SIMD batch)
         // NOTE: Loop is over AREAS, not synapses. Each area applies all mappings in batch calls.
@@ -1235,11 +1293,10 @@ impl Neuroembryogenesis {
                     );
                 }
                 Err(e) => {
-                    // If NPU not connected, estimate count
-                    warn!(target: "feagi-bdu","  Failed to create synapses for {}: {} (NPU may not be connected)",
+                    // Synapses for destinations applied before the error already exist
+                    // but are not reported by the failing call, so nothing is added here.
+                    warn!(target: "feagi-bdu", "  Mappings from {} were not fully applied: {}",
                         src_cortical_id_str, e);
-                    let estimated = estimate_synapses_for_area(src_area, genome);
-                    total_synapses_created += estimated;
                 }
             }
 
@@ -1251,10 +1308,14 @@ impl Neuroembryogenesis {
             });
         }
 
+        // Deferral ends here; the rebuild below is the one that makes the index current.
+        drop(bulk_guard);
+
         // CRITICAL: Rebuild the NPU synapse index so newly created synapses are visible to
         // queries (e.g. get_outgoing_synapses / synapse counts) and propagation.
         //
-        // Note: We do this once at the end for performance.
+        // The mapping-application path skipped its per-rule rebuilds while the bulk guard was
+        // held, so this single rebuild (synapse index and STDP mapping index) covers them all.
         let npu_arc = {
             let manager = self.connectome_manager.read();
             manager.get_npu().cloned()
@@ -1275,7 +1336,7 @@ impl Neuroembryogenesis {
         #[cfg(feature = "plasticity")]
         {
             use feagi_evolutionary::extract_memory_properties;
-            use feagi_npu_plasticity::{MemoryNeuronLifecycleConfig, PlasticityExecutor};
+            use feagi_npu_plasticity::PlasticityExecutor;
 
             let manager = self.connectome_manager.read();
             if let Some(executor) = manager.get_plasticity_executor() {
@@ -1322,13 +1383,9 @@ impl Neuroembryogenesis {
                                 }
                             }
 
+                            manager.sync_memory_associative_lif_params(area_id);
                             if let Ok(exec) = executor.lock() {
-                                let lifecycle_config = MemoryNeuronLifecycleConfig {
-                                    initial_lifespan: mem_props.init_lifespan,
-                                    lifespan_growth_rate: mem_props.lifespan_growth_rate,
-                                    longterm_threshold: mem_props.longterm_threshold,
-                                    max_reactivations: 1000,
-                                };
+                                let lifecycle_config = crate::memory_lifecycle_config(&mem_props);
 
                                 let mp_mode =
                                     match crate::memory_mp_mode(&area.properties, &mem_props) {
@@ -1362,6 +1419,13 @@ impl Neuroembryogenesis {
             }
         }
 
+        // Mapping rules reach the manager only inside the loop above, so the eligibility of
+        // reward-trained classifiers (derived from the circuit's answer delay) can only be
+        // recomputed now. The earlier pass in corticogenesis finds no rules and skips.
+        self.connectome_manager
+            .write()
+            .refresh_classifier_reward_eligibility();
+
         // Verify against genome stats
         if expected_synapses > 0 {
             let diff = (total_synapses_created as i64 - expected_synapses as i64).abs();
@@ -1386,137 +1450,19 @@ impl Neuroembryogenesis {
         Ok(())
     }
 
-    fn rebuild_memory_twin_mappings_from_genome(
-        &mut self,
-        genome: &RuntimeGenome,
-    ) -> BduResult<()> {
-        use feagi_structures::genomic::cortical_area::CorticalAreaType;
-        {
-            let mut manager = self.connectome_manager.write();
-            manager.purge_classifier_auto_twins()?;
-        }
-        let mut repaired = 0usize;
-
-        for (memory_id, memory_area) in genome.cortical_areas.iter() {
-            let is_memory = matches!(
-                memory_area.cortical_id.as_cortical_type(),
-                Ok(CorticalAreaType::Memory(_))
-            ) || memory_area
-                .properties
-                .get("is_mem_type")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-                || memory_area
-                    .properties
-                    .get("cortical_group")
-                    .and_then(|v| v.as_str())
-                    .is_some_and(|v| v.eq_ignore_ascii_case("MEMORY"));
-            if !is_memory {
-                continue;
-            }
-
-            let Some(dstmap) = memory_area
-                .properties
-                .get("cortical_mapping_dst")
-                .and_then(|v| v.as_object())
-            else {
-                continue;
-            };
-
-            for (dst_id_str, rules) in dstmap {
-                let Some(rule_array) = rules.as_array() else {
-                    continue;
-                };
-                let has_twin_recall = rule_array.iter().any(|rule| {
-                    matches!(
-                        rule.get("morphology_id").and_then(|v| v.as_str()),
-                        Some("memory_replay") | Some("episodic_memory")
-                    )
-                });
-                if !has_twin_recall {
-                    continue;
-                }
-
-                let dst_id = match CorticalID::try_from_base_64(dst_id_str) {
-                    Ok(id) => id,
-                    Err(_) => {
-                        warn!(
-                            target: "feagi-bdu",
-                            "Invalid twin cortical ID in memory_replay dstmap: {}",
-                            dst_id_str
-                        );
-                        continue;
-                    }
-                };
-
-                let Some(twin_area) = genome.cortical_areas.get(&dst_id) else {
-                    continue;
-                };
-                let owned_by_this_memory = ConnectomeManager::memory_owns_twin(
-                    memory_id,
-                    twin_area,
-                    &genome.cortical_areas,
-                );
-                let legacy_replay = rule_array.iter().any(|rule| {
-                    rule.get("morphology_id").and_then(|v| v.as_str()) == Some("memory_replay")
-                });
-                if !legacy_replay && !owned_by_this_memory {
-                    continue;
-                }
-                let Some(upstream_id_str) = twin_area
-                    .properties
-                    .get("memory_twin_of")
-                    .and_then(|v| v.as_str())
-                else {
-                    continue;
-                };
-                let upstream_id = match CorticalID::try_from_base_64(upstream_id_str) {
-                    Ok(id) => id,
-                    Err(_) => {
-                        warn!(
-                            target: "feagi-bdu",
-                            "Invalid memory_twin_of value on twin area {}: {}",
-                            dst_id.as_base_64(),
-                            upstream_id_str
-                        );
-                        continue;
-                    }
-                };
-
-                let mut manager = self.connectome_manager.write();
-                if manager.auto_memory_twin_forbidden(memory_id, Some(&dst_id)) {
-                    continue;
-                }
-                // Index the saved twin first so ensure_memory_twin_area reuses it.
-                if let Err(e) = manager.restore_memory_twin_index(memory_id, &upstream_id, &dst_id)
-                {
-                    warn!(
-                        target: "feagi-bdu",
-                        "Failed to restore memory twin index for memory {} twin {}: {}",
-                        memory_id.as_base_64(),
-                        dst_id.as_base_64(),
-                        e
-                    );
-                    continue;
-                }
-                if let Err(e) = manager.ensure_memory_twin_area(memory_id, &upstream_id) {
-                    warn!(
-                        target: "feagi-bdu",
-                        "Failed to rebuild memory twin mapping for memory {} upstream {}: {}",
-                        memory_id.as_base_64(),
-                        upstream_id.as_base_64(),
-                        e
-                    );
-                    continue;
-                }
-                repaired += 1;
-            }
-        }
-
+    /// Rebuild memory twins with the same job list the connectome import rebind uses
+    /// (`ConnectomeManager::rebuild_memory_twin_mappings`), so a genome load and an import of
+    /// its export hold the same areas. That includes creating the twin of an episodic
+    /// upstream-to-memory pair that has no saved twin. Errors propagate under one policy.
+    fn rebuild_memory_twin_mappings(&mut self) -> BduResult<()> {
+        let restored = self
+            .connectome_manager
+            .write()
+            .rebuild_memory_twin_mappings()?;
         info!(
             target: "feagi-bdu",
             "Rebuilt {} memory twin mapping(s) from genome",
-            repaired
+            restored
         );
         Ok(())
     }
@@ -1735,6 +1681,9 @@ mod tests {
 
     #[test]
     fn test_neuroembryogenesis_creation() {
+        let _state_guard = crate::connectome_manager::tests::PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let manager = ConnectomeManager::instance();
         let neuro = Neuroembryogenesis::new(manager);
 
@@ -1826,6 +1775,9 @@ mod tests {
 
     #[test]
     fn test_development_from_minimal_genome() {
+        let _state_guard = crate::connectome_manager::tests::PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         ConnectomeManager::reset_for_testing(); // Ensure clean state
         let manager = ConnectomeManager::instance();
         {
@@ -1877,5 +1829,887 @@ mod tests {
         // and share the same singleton; the progress fields above already reflect this run's outcome.
 
         println!("✅ Development completed in {}ms", progress.duration_ms);
+    }
+
+    /// Core area `n` must own neuron `n` on every load, however the genome map iterates.
+    #[test]
+    fn core_neuron_ids_equal_area_index_on_every_load() {
+        let _state_guard = crate::connectome_manager::tests::PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        use feagi_structures::genomic::cortical_area::{
+            CoreCorticalType, CorticalAreaType, CustomCorticalType,
+        };
+
+        let core = [
+            CoreCorticalType::Death,
+            CoreCorticalType::Power,
+            CoreCorticalType::Fatigue,
+            CoreCorticalType::Pain,
+            CoreCorticalType::Pleasure,
+            CoreCorticalType::Fear,
+            CoreCorticalType::Hope,
+        ];
+        for load in 0..12 {
+            let runtime = feagi_npu_runtime::StdRuntime;
+            let backend = feagi_npu_burst_engine::backend::CPUBackend::new();
+            let npu = feagi_npu_burst_engine::RustNPU::new(runtime, backend, 100_000, 100_000, 10)
+                .expect("Failed to create NPU");
+            let npu = std::sync::Arc::new(feagi_npu_burst_engine::TracingMutex::new(
+                feagi_npu_burst_engine::DynamicNPU::F32(npu),
+                "core-order-test-npu",
+            ));
+            let manager = Arc::new(RwLock::new(ConnectomeManager::new_for_testing_with_npu(
+                npu.clone(),
+            )));
+            let mut neuro = Neuroembryogenesis::new(manager.clone());
+            let mut genome = create_genome_with_core_morphologies(
+                "core_order".to_string(),
+                "Core Order".to_string(),
+            );
+            for kind in core {
+                let id = kind.to_cortical_id();
+                let area = CorticalArea::new(
+                    id,
+                    0,
+                    format!("core-{id}"),
+                    CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+                    (0, 0, 0).into(),
+                    CorticalAreaType::Core(kind),
+                )
+                .unwrap();
+                genome.cortical_areas.insert(id, area);
+            }
+            for n in 0..24u8 {
+                let id = CorticalID::try_from_bytes(&[
+                    b'c',
+                    b'o',
+                    b'r',
+                    b'd',
+                    b'0',
+                    b'0',
+                    b'0' + n / 10,
+                    b'0' + n % 10,
+                ])
+                .unwrap();
+                let area = CorticalArea::new(
+                    id,
+                    0,
+                    format!("other-{n}"),
+                    CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+                    (n as i32, 0, 0).into(),
+                    CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+                )
+                .unwrap();
+                genome.cortical_areas.insert(id, area);
+            }
+            neuro
+                .develop_from_genome(&genome)
+                .expect("development must succeed");
+
+            let npu = npu.lock().unwrap();
+            for index in 0..7u32 {
+                assert_eq!(
+                    npu.get_neurons_in_cortical_area(index),
+                    vec![index],
+                    "load {load}: core area {index} must own neuron {index}"
+                );
+            }
+        }
+    }
+
+    /// Other areas get the same indices on every load.
+    #[test]
+    fn registration_order_is_deterministic() {
+        use feagi_structures::genomic::cortical_area::{CorticalAreaType, CustomCorticalType};
+
+        let mut genome = create_genome_with_core_morphologies("o".to_string(), "o".to_string());
+        for n in 0..16u8 {
+            let id = CorticalID::try_from_bytes(&[
+                b'o',
+                b'r',
+                b'd',
+                b'0',
+                b'0',
+                b'0',
+                b'0' + n / 10,
+                b'0' + n % 10,
+            ])
+            .unwrap();
+            let area = CorticalArea::new(
+                id,
+                0,
+                format!("a{n}"),
+                CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+                (0, 0, 0).into(),
+                CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+            )
+            .unwrap();
+            genome.cortical_areas.insert(id, area);
+        }
+        let expected: Vec<String> = ordered_genome_areas(&genome)
+            .iter()
+            .map(|(id, _)| id.as_base_64())
+            .collect();
+        let mut sorted = expected.clone();
+        sorted.sort();
+        assert_eq!(expected, sorted, "unindexed areas register by id");
+    }
+
+    /// Loading a genome creates the twin of an episodic upstream-to-memory pair that has no
+    /// saved twin, so the rebind after an import of its export has nothing left to add.
+    #[test]
+    fn genome_load_creates_missing_twins_like_the_import_rebind() {
+        let _state_guard = crate::connectome_manager::tests::PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        use feagi_structures::genomic::cortical_area::{
+            CorticalAreaType, CustomCorticalType, MemoryCorticalType,
+        };
+
+        let runtime = feagi_npu_runtime::StdRuntime;
+        let backend = feagi_npu_burst_engine::backend::CPUBackend::new();
+        let npu = feagi_npu_burst_engine::RustNPU::new(runtime, backend, 100_000, 100_000, 10)
+            .expect("Failed to create NPU");
+        let npu = std::sync::Arc::new(feagi_npu_burst_engine::TracingMutex::new(
+            feagi_npu_burst_engine::DynamicNPU::F32(npu),
+            "twin-load-test-npu",
+        ));
+        let manager = Arc::new(RwLock::new(ConnectomeManager::new_for_testing_with_npu(
+            npu,
+        )));
+        let mut neuro = Neuroembryogenesis::new(manager.clone());
+        let mut genome =
+            create_genome_with_core_morphologies("twin_load".to_string(), "Twin Load".to_string());
+        let upstream_id = CorticalID::try_from_bytes(b"cupa0021").unwrap();
+        let memory_id = CorticalID::try_from_bytes(b"mmem0021").unwrap();
+        let mut upstream = CorticalArea::new(
+            upstream_id,
+            0,
+            "upstream".to_string(),
+            CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+            (0, 0, 0).into(),
+            CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+        )
+        .unwrap();
+        upstream.properties.insert(
+            "cortical_mapping_dst".to_string(),
+            serde_json::json!({ memory_id.as_base_64(): [{ "morphology_id": "episodic_memory" }] }),
+        );
+        let mut memory = CorticalArea::new(
+            memory_id,
+            0,
+            "memory".to_string(),
+            CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+            (1, 0, 0).into(),
+            CorticalAreaType::Memory(MemoryCorticalType::Memory),
+        )
+        .unwrap();
+        memory
+            .properties
+            .insert("is_mem_type".to_string(), serde_json::json!(true));
+        genome.cortical_areas.insert(upstream_id, upstream);
+        genome.cortical_areas.insert(memory_id, memory);
+
+        neuro
+            .develop_from_genome(&genome)
+            .expect("development must succeed");
+
+        let area_count = || manager.read().get_cortical_area_ids().len();
+        let after_load = area_count();
+        let twin_id = {
+            let guard = manager.read();
+            guard
+                .get_cortical_area(&memory_id)
+                .and_then(|area| area.properties.get("memory_twin_areas"))
+                .and_then(|value| value.get(upstream_id.as_base_64()))
+                .and_then(|value| value.as_str())
+                .and_then(|twin| CorticalID::try_from_base_64(twin).ok())
+                .expect("load must index the twin it created")
+        };
+        assert!(manager.read().has_cortical_area(&twin_id));
+        manager
+            .write()
+            .rebuild_memory_twin_mappings()
+            .expect("the import rebind must succeed");
+        assert_eq!(
+            area_count(),
+            after_load,
+            "the rebind adds no area after a load"
+        );
+    }
+
+    /// Loads a genome whose explicit root region holds the given stray placement, then
+    /// returns the manager and the ids (upstream, memory).
+    fn develop_genome_with_strays(
+        place_in_root: bool,
+        place_in_circuit: bool,
+    ) -> (Arc<RwLock<ConnectomeManager>>, CorticalID, CorticalID) {
+        use feagi_structures::genomic::brain_regions::{BrainRegion, RegionID, RegionType};
+        use feagi_structures::genomic::cortical_area::{
+            CorticalAreaType, CustomCorticalType, MemoryCorticalType,
+        };
+        let runtime = feagi_npu_runtime::StdRuntime;
+        let backend = feagi_npu_burst_engine::backend::CPUBackend::new();
+        let npu = feagi_npu_burst_engine::RustNPU::new(runtime, backend, 100_000, 100_000, 10)
+            .expect("Failed to create NPU");
+        let npu = std::sync::Arc::new(feagi_npu_burst_engine::TracingMutex::new(
+            feagi_npu_burst_engine::DynamicNPU::F32(npu),
+            "stray-load-test-npu",
+        ));
+        let manager = Arc::new(RwLock::new(ConnectomeManager::new_for_testing_with_npu(
+            npu,
+        )));
+        let mut neuro = Neuroembryogenesis::new(manager.clone());
+        let mut genome =
+            create_genome_with_core_morphologies("stray_load".to_string(), "Stray".to_string());
+        let upstream_id = CorticalID::try_from_bytes(b"cupa0031").unwrap();
+        let memory_id = CorticalID::try_from_bytes(b"mmem0031").unwrap();
+        let mut upstream = CorticalArea::new(
+            upstream_id,
+            0,
+            "upstream".to_string(),
+            CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+            (0, 0, 0).into(),
+            CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+        )
+        .unwrap();
+        upstream.properties.insert(
+            "cortical_mapping_dst".to_string(),
+            serde_json::json!({ memory_id.as_base_64(): [{ "morphology_id": "episodic_memory" }] }),
+        );
+        let mut memory = CorticalArea::new(
+            memory_id,
+            0,
+            "memory".to_string(),
+            CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+            (1, 0, 0).into(),
+            CorticalAreaType::Memory(MemoryCorticalType::Memory),
+        )
+        .unwrap();
+        memory
+            .properties
+            .insert("is_mem_type".to_string(), serde_json::json!(true));
+        genome.cortical_areas.insert(upstream_id, upstream);
+        genome.cortical_areas.insert(memory_id, memory);
+
+        let mut root = BrainRegion::new(
+            RegionID::new(),
+            ROOT_BRAIN_REGION_NAME.to_string(),
+            RegionType::Undefined,
+        )
+        .unwrap();
+        if place_in_root {
+            root = root.with_areas([upstream_id, memory_id]);
+        }
+        let root_key = root.region_id.to_string();
+        genome.brain_regions.insert(root_key.clone(), root);
+        if place_in_circuit {
+            let mut circuit = BrainRegion::new(
+                RegionID::new(),
+                "circuit".to_string(),
+                RegionType::Undefined,
+            )
+            .unwrap()
+            .with_areas([upstream_id, memory_id]);
+            circuit.add_property("parent_region_id".to_string(), serde_json::json!(root_key));
+            genome
+                .brain_regions
+                .insert(circuit.region_id.to_string(), circuit);
+        }
+        neuro
+            .develop_from_genome(&genome)
+            .expect("load must repair strays instead of failing");
+        (manager, upstream_id, memory_id)
+    }
+
+    fn recovered_region_ids(manager: &Arc<RwLock<ConnectomeManager>>) -> Vec<String> {
+        let guard = manager.read();
+        guard
+            .get_brain_region_ids()
+            .into_iter()
+            .filter(|id| {
+                guard.get_brain_region(id).is_some_and(|r| {
+                    r.name == crate::connectome_manager::RECOVERED_AREAS_REGION_NAME
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn assert_stray_load_repaired(
+        manager: &Arc<RwLock<ConnectomeManager>>,
+        upstream_id: CorticalID,
+        memory_id: CorticalID,
+    ) {
+        let recovered = recovered_region_ids(manager);
+        assert_eq!(recovered.len(), 1);
+        let guard = manager.read();
+        let root_id = guard.get_root_region_id().unwrap();
+        let region = guard.get_brain_region(&recovered[0]).unwrap();
+        assert!(region.contains_area(&upstream_id) && region.contains_area(&memory_id));
+        let root = guard.get_brain_region(&root_id).unwrap();
+        assert!(!root.contains_area(&upstream_id) && !root.contains_area(&memory_id));
+        let twin_id = guard
+            .get_cortical_area(&memory_id)
+            .and_then(|area| area.properties.get("memory_twin_areas"))
+            .and_then(|value| value.get(upstream_id.as_base_64()))
+            .and_then(|value| value.as_str())
+            .and_then(|twin| CorticalID::try_from_base_64(twin).ok())
+            .expect("twin must be created");
+        let twin_region = guard.get_parent_region_id_for_area(&twin_id).unwrap();
+        assert_ne!(twin_region, root_id, "twin must not sit in root");
+    }
+
+    #[test]
+    fn genome_load_moves_custom_and_memory_areas_out_of_root() {
+        let _state_guard = crate::connectome_manager::tests::PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (manager, up, mem) = develop_genome_with_strays(true, false);
+        assert_stray_load_repaired(&manager, up, mem);
+    }
+
+    #[test]
+    fn genome_load_places_custom_and_memory_areas_without_a_region() {
+        let _state_guard = crate::connectome_manager::tests::PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (manager, up, mem) = develop_genome_with_strays(false, false);
+        assert_stray_load_repaired(&manager, up, mem);
+    }
+
+    #[test]
+    fn genome_load_of_clean_regions_creates_no_recovered_areas_region() {
+        let _state_guard = crate::connectome_manager::tests::PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (manager, _, _) = develop_genome_with_strays(false, true);
+        assert!(recovered_region_ids(&manager).is_empty());
+    }
+
+    /// A genome with a saved memory twin must register the twin's replay route with the NPU on
+    /// load, without adding or regenerating anything: replay to twins is off without the route.
+    #[test]
+    fn genome_load_registers_saved_twin_route_with_npu() {
+        let _state_guard = crate::connectome_manager::tests::PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        use feagi_structures::genomic::cortical_area::{
+            CorticalAreaType, CustomCorticalType, MemoryCorticalType,
+        };
+
+        let runtime = feagi_npu_runtime::StdRuntime;
+        let backend = feagi_npu_burst_engine::backend::CPUBackend::new();
+        let npu = feagi_npu_burst_engine::RustNPU::new(runtime, backend, 100_000, 100_000, 10)
+            .expect("Failed to create NPU");
+        let npu = std::sync::Arc::new(feagi_npu_burst_engine::TracingMutex::new(
+            feagi_npu_burst_engine::DynamicNPU::F32(npu),
+            "saved-twin-load-test-npu",
+        ));
+        let manager = Arc::new(RwLock::new(ConnectomeManager::new_for_testing_with_npu(
+            npu.clone(),
+        )));
+        let mut neuro = Neuroembryogenesis::new(manager.clone());
+        let mut genome = create_genome_with_core_morphologies(
+            "saved_twin".to_string(),
+            "Saved Twin".to_string(),
+        );
+        let upstream_id = CorticalID::try_from_bytes(b"cupa0031").unwrap();
+        let memory_id = CorticalID::try_from_bytes(b"mmem0031").unwrap();
+        // Not the hash-derived twin id, as in a genome saved by an older build.
+        let twin_id = CorticalID::try_from_bytes(b"ctwin031").unwrap();
+        let lif = |id: CorticalID, name: &str| {
+            CorticalArea::new(
+                id,
+                0,
+                name.to_string(),
+                CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+                (0, 0, 0).into(),
+                CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+            )
+            .unwrap()
+        };
+        let mut upstream = lif(upstream_id, "upstream");
+        upstream.properties.insert(
+            "cortical_mapping_dst".to_string(),
+            serde_json::json!({ memory_id.as_base_64(): [{ "morphology_id": "episodic_memory" }] }),
+        );
+        let mut memory = CorticalArea::new(
+            memory_id,
+            0,
+            "memory".to_string(),
+            CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+            (1, 0, 0).into(),
+            CorticalAreaType::Memory(MemoryCorticalType::Memory),
+        )
+        .unwrap();
+        memory
+            .properties
+            .insert("is_mem_type".to_string(), serde_json::json!(true));
+        memory.properties.insert(
+            "cortical_mapping_dst".to_string(),
+            serde_json::json!({ twin_id.as_base_64(): [{ "morphology_id": "episodic_memory" }] }),
+        );
+        let mut twin = lif(twin_id, "upstream_twin");
+        twin.properties.insert(
+            "memory_twin_of".to_string(),
+            serde_json::json!(upstream_id.as_base_64()),
+        );
+        genome.cortical_areas.insert(upstream_id, upstream);
+        genome.cortical_areas.insert(memory_id, memory);
+        genome.cortical_areas.insert(twin_id, twin);
+
+        neuro
+            .develop_from_genome(&genome)
+            .expect("development must succeed");
+
+        let (mem_idx, up_idx, twin_idx, area_count) = {
+            let guard = manager.read();
+            assert!(guard.has_cortical_area(&twin_id), "the saved twin is kept");
+            (
+                guard.get_cortical_idx(&memory_id).unwrap(),
+                guard.get_cortical_idx(&upstream_id).unwrap(),
+                guard.get_cortical_idx(&twin_id).unwrap(),
+                guard.get_cortical_area_ids().len(),
+            )
+        };
+        let route = npu
+            .lock()
+            .unwrap()
+            .get_memory_twin_mapping(mem_idx, up_idx)
+            .map(|(idx, _)| idx);
+        assert_eq!(
+            route,
+            Some(twin_idx),
+            "load must register the saved twin route"
+        );
+        assert_eq!(
+            area_count, 3,
+            "the saved twin is reused, no second twin is created"
+        );
+    }
+
+    /// Genome load must refresh a reward-trained classifier's stored eligibility: the mapping
+    /// rules only exist once synaptogenesis has run.
+    #[test]
+    fn genome_load_refreshes_classifier_reward_eligibility() {
+        let _state_guard = crate::connectome_manager::tests::PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        use feagi_structures::genomic::classifiers::Classifier;
+        use feagi_structures::genomic::cortical_area::{CorticalAreaType, MemoryCorticalType};
+
+        let runtime = feagi_npu_runtime::StdRuntime;
+        let backend = feagi_npu_burst_engine::backend::CPUBackend::new();
+        let npu = feagi_npu_burst_engine::RustNPU::new(runtime, backend, 100_000, 100_000, 10)
+            .expect("Failed to create NPU");
+        let npu = std::sync::Arc::new(feagi_npu_burst_engine::TracingMutex::new(
+            feagi_npu_burst_engine::DynamicNPU::F32(npu),
+            "eligibility-load-test-npu",
+        ));
+        let manager = Arc::new(RwLock::new(ConnectomeManager::new_for_testing_with_npu(
+            npu.clone(),
+        )));
+        let mut neuro = Neuroembryogenesis::new(manager.clone());
+
+        let mut genome = create_genome_with_core_morphologies(
+            "elig_genome".to_string(),
+            "Elig Genome".to_string(),
+        );
+        let memory_area = |bytes: &[u8; 8], name: &str| {
+            let mut area = CorticalArea::new(
+                CorticalID::try_from_bytes(bytes).unwrap(),
+                0,
+                name.to_string(),
+                CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+                (0, 0, 0).into(),
+                CorticalAreaType::Memory(MemoryCorticalType::Memory),
+            )
+            .unwrap();
+            area.properties
+                .insert("is_mem_type".to_string(), serde_json::json!(true));
+            area
+        };
+        let mut sample = memory_area(b"melgsmp1", "sample");
+        let class_mem = memory_area(b"melgcls1", "class");
+        let (sample_id, class_id) = (sample.cortical_id, class_mem.cortical_id);
+        sample.properties.insert(
+            "cortical_mapping_dst".to_string(),
+            serde_json::json!({ class_id.as_base_64(): [{
+                "morphology_id": "associative_memory",
+                "plasticity_flag": true,
+                "plasticity_mode": "rstdp",
+                "modulators": [],
+                "eligibility_decay_bursts": 4,
+                "plasticity_constant": 1,
+                "ltp_multiplier": 1,
+                "ltd_multiplier": 1,
+                "plasticity_window": 4
+            }]}),
+        );
+        genome.cortical_areas.insert(sample_id, sample);
+        genome.cortical_areas.insert(class_id, class_mem);
+        genome.classifiers.insert(
+            "clf-elig".to_string(),
+            Classifier {
+                classifier_id: "clf-elig".to_string(),
+                name: "elig".to_string(),
+                parent_region_id: "root".to_string(),
+                coordinates_3d: [0, 0, 0],
+                sample_area_ids: Vec::new(),
+                class_bindings: Vec::new(),
+                sample_memory_id: sample_id.as_base_64(),
+                class_memory_id: class_id.as_base_64(),
+                error_area_id: "err".to_string(),
+                reward_training: true,
+                answer_feedback_area_id: None,
+                correct_area_id: String::new(),
+                reward_modulator_ids: Vec::new(),
+                answer_latency_bursts: 0,
+                learn_area_id: None,
+                confidence_area_id: None,
+                properties: std::collections::HashMap::new(),
+            },
+        );
+
+        neuro.develop_from_genome(&genome).expect("load failed");
+
+        let guard = manager.read();
+        let stored = guard.get_mapping_rules(&sample_id, &class_id).unwrap()[0]
+            ["eligibility_decay_bursts"]
+            .as_u64()
+            .unwrap();
+        // Default circuit answer delay 3 gives eligibility 5.
+        assert_eq!(stored, 5, "stored rule must follow the circuit on load");
+        let params = npu.lock().unwrap().stdp_mapping_params(
+            guard.get_cortical_area(&sample_id).unwrap().cortical_idx,
+            guard.get_cortical_area(&class_id).unwrap().cortical_idx,
+        );
+        if let Some(params) = params {
+            assert_eq!(params.eligibility_decay_bursts, 5);
+        }
+    }
+
+    // ----------------------------------------------------------------------------------
+    // Bulk synapse build: deferred index rebuilds during a full load
+    // ----------------------------------------------------------------------------------
+
+    /// Morphology kinds the neutral bulk genome cycles through (all produce synapses).
+    const BULK_KINDS: [&str; 6] = [
+        "projector",
+        "block_to_block",
+        "centered_projector",
+        "transpose_xy",
+        "last_to_first",
+        "first_to_last",
+    ];
+
+    /// Result of one full load of the neutral bulk genome.
+    struct BulkLoad {
+        /// Wall time of the synaptogenesis stage alone.
+        synaptogenesis: std::time::Duration,
+        /// Index rebuilds in the mapping-application path, plus the stage's own final one.
+        index_rebuilds: usize,
+        total_synapses: usize,
+        /// (src area idx, dst area idx) -> outgoing synapse count, from the index queries.
+        per_pair: std::collections::BTreeMap<(u32, u32), usize>,
+        /// Sorted outgoing synapses (target, weight bits, psp bits, type) per neuron.
+        outgoing: std::collections::BTreeMap<u32, Vec<(u32, u32, u32, u8)>>,
+        /// Registered plastic mapping parameters, by (src idx, dst idx).
+        stdp_registered: Vec<(u32, u32)>,
+    }
+
+    /// Neutral multi-area genome: `areas` plain areas (`side` x `side` x `depth` voxels),
+    /// each mapped to the next `fanout` areas with one rule (every fifth pair gets a second
+    /// rule of another kind), plus a memory area with an upstream twin source and a plastic
+    /// associative pair of memory areas. Returns the genome and its rule count.
+    fn bulk_load_genome(
+        areas: usize,
+        fanout: usize,
+        side: u32,
+        depth: u32,
+    ) -> (RuntimeGenome, usize) {
+        use feagi_structures::genomic::cortical_area::{
+            CorticalAreaType, CustomCorticalType, MemoryCorticalType,
+        };
+        let mut genome =
+            create_genome_with_core_morphologies("bulk_load".to_string(), "Bulk Load".to_string());
+        let id_of = |i: usize| {
+            let bytes: [u8; 8] = format!("cn{:06}", i)
+                .into_bytes()
+                .try_into()
+                .expect("8-byte id");
+            CorticalID::try_from_bytes(&bytes).expect("valid id")
+        };
+        let mut rules_total = 0usize;
+        let mut pair_counter = 0usize;
+        for i in 0..areas {
+            let mut area = CorticalArea::new(
+                id_of(i),
+                0,
+                format!("area-{i}"),
+                CorticalAreaDimensions::new(side, side, depth).unwrap(),
+                (i as i32, 0, 0).into(),
+                CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+            )
+            .unwrap();
+            let mut dst_map = serde_json::Map::new();
+            for t in 0..fanout {
+                let j = (i + 1 + t) % areas;
+                if j == i {
+                    continue;
+                }
+                let kind = BULK_KINDS[pair_counter % BULK_KINDS.len()];
+                let rule = |kind: &str| {
+                    serde_json::json!({
+                        "morphology_id": kind,
+                        "morphology_scalar": 1,
+                        "postSynapticCurrent_multiplier": 1,
+                        "synapse_attractivity": 100
+                    })
+                };
+                let mut rules = vec![rule(kind)];
+                // `is_multiple_of` needs Rust 1.87. Workspace MSRV is 1.75.
+                #[allow(clippy::manual_is_multiple_of)]
+                if pair_counter % 5 == 0 {
+                    rules.push(rule(BULK_KINDS[(pair_counter + 1) % BULK_KINDS.len()]));
+                }
+                rules_total += rules.len();
+                dst_map.insert(id_of(j).as_base_64(), serde_json::Value::Array(rules));
+                pair_counter += 1;
+            }
+            area.properties.insert(
+                "cortical_mapping_dst".to_string(),
+                serde_json::Value::Object(dst_map),
+            );
+            genome.cortical_areas.insert(id_of(i), area);
+        }
+
+        // Memory area fed by an upstream area (episodic encode, twin created on load).
+        let memory_area = |bytes: &[u8; 8], name: &str| {
+            let mut area = CorticalArea::new(
+                CorticalID::try_from_bytes(bytes).unwrap(),
+                0,
+                name.to_string(),
+                CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+                (0, 1, 0).into(),
+                CorticalAreaType::Memory(MemoryCorticalType::Memory),
+            )
+            .unwrap();
+            area.properties
+                .insert("is_mem_type".to_string(), serde_json::json!(true));
+            area
+        };
+        let mem = memory_area(b"mbulk001", "memory");
+        let mem_id = mem.cortical_id;
+        genome
+            .cortical_areas
+            .get_mut(&id_of(0))
+            .unwrap()
+            .properties
+            .get_mut("cortical_mapping_dst")
+            .and_then(|v| v.as_object_mut())
+            .unwrap()
+            .insert(
+                mem_id.as_base_64(),
+                serde_json::json!([{ "morphology_id": "episodic_memory" }]),
+            );
+        rules_total += 1;
+        genome.cortical_areas.insert(mem_id, mem);
+
+        // One plastic associative mapping between two memory areas.
+        let mut plastic_src = memory_area(b"mbulk002", "plastic-src");
+        let plastic_dst = memory_area(b"mbulk003", "plastic-dst");
+        let (psrc_id, pdst_id) = (plastic_src.cortical_id, plastic_dst.cortical_id);
+        plastic_src.properties.insert(
+            "cortical_mapping_dst".to_string(),
+            serde_json::json!({ pdst_id.as_base_64(): [{
+                "morphology_id": "associative_memory",
+                "plasticity_flag": true,
+                "plasticity_mode": "rstdp",
+                "modulators": [],
+                "eligibility_decay_bursts": 4,
+                "plasticity_constant": 1,
+                "ltp_multiplier": 1,
+                "ltd_multiplier": 1,
+                "plasticity_window": 4
+            }]}),
+        );
+        rules_total += 1;
+        genome.cortical_areas.insert(psrc_id, plastic_src);
+        genome.cortical_areas.insert(pdst_id, plastic_dst);
+        (genome, rules_total)
+    }
+
+    /// Full load of `genome` into a fresh brain (stages 1-3, then a timed stage 4).
+    /// `defer` false keeps the old behaviour: an index rebuild after every rule.
+    fn bulk_load(genome: &RuntimeGenome, defer: bool, collect_detail: bool) -> BulkLoad {
+        let runtime = feagi_npu_runtime::StdRuntime;
+        let backend = feagi_npu_burst_engine::backend::CPUBackend::new();
+        let neuron_cap: usize = genome
+            .cortical_areas
+            .values()
+            .map(|a| {
+                let d = a.dimensions;
+                (d.width as usize) * (d.height as usize) * (d.depth as usize)
+            })
+            .sum::<usize>()
+            + 1024;
+        let npu =
+            feagi_npu_burst_engine::RustNPU::new(runtime, backend, neuron_cap * 2, 8_000_000, 10)
+                .expect("Failed to create NPU");
+        let npu = std::sync::Arc::new(feagi_npu_burst_engine::TracingMutex::new(
+            feagi_npu_burst_engine::DynamicNPU::F32(npu),
+            "bulk-load-test-npu",
+        ));
+        let manager = Arc::new(RwLock::new(ConnectomeManager::new_for_testing_with_npu(
+            npu.clone(),
+        )));
+        manager
+            .write()
+            .set_bulk_synapse_build_disabled_for_test(!defer);
+        let mut neuro = Neuroembryogenesis::new(manager.clone());
+        neuro.corticogenesis(genome).expect("corticogenesis");
+        neuro.voxelogenesis(genome).expect("voxelogenesis");
+        neuro.neurogenesis(genome).expect("neurogenesis");
+
+        let started = std::time::Instant::now();
+        neuro.synaptogenesis(genome).expect("synaptogenesis");
+        let synaptogenesis = started.elapsed();
+
+        let guard = manager.read();
+        let index_rebuilds = guard.mapping_index_rebuilds_for_test() + 1;
+        let mut per_pair = std::collections::BTreeMap::new();
+        let mut outgoing = std::collections::BTreeMap::new();
+        let mut stdp_registered = Vec::new();
+        let total_synapses = npu.lock().unwrap().get_synapse_count();
+        if collect_detail {
+            let idxs: Vec<u32> = genome
+                .cortical_areas
+                .keys()
+                .filter_map(|id| guard.get_cortical_area(id).map(|a| a.cortical_idx))
+                .collect();
+            for &src_idx in &idxs {
+                let neurons = npu.lock().unwrap().get_neurons_in_cortical_area(src_idx);
+                for neuron in neurons {
+                    let mut list: Vec<(u32, u32, u32, u8)> = guard
+                        .get_outgoing_synapses(neuron as u64)
+                        .into_iter()
+                        .map(|(t, w, p, ty)| (t, w.to_bits(), p.to_bits(), ty))
+                        .collect();
+                    for (target, _, _, _) in &list {
+                        if let Some(dst_idx) = npu.lock().unwrap().get_neuron_cortical_area(*target)
+                        {
+                            *per_pair.entry((src_idx, dst_idx)).or_insert(0usize) += 1;
+                        }
+                    }
+                    list.sort();
+                    if !list.is_empty() {
+                        outgoing.insert(neuron, list);
+                    }
+                }
+                for &dst_idx in &idxs {
+                    if npu
+                        .lock()
+                        .unwrap()
+                        .stdp_mapping_params(src_idx, dst_idx)
+                        .is_some()
+                    {
+                        stdp_registered.push((src_idx, dst_idx));
+                    }
+                }
+            }
+        }
+        BulkLoad {
+            synaptogenesis,
+            index_rebuilds,
+            total_synapses,
+            per_pair,
+            outgoing,
+            stdp_registered,
+        }
+    }
+
+    /// A deferred full load must leave exactly the brain the per-rule rebuilds left: same
+    /// synapse total, same per-pair counts, same outgoing-synapse query results for every
+    /// neuron, same registered plastic mappings; with far fewer index rebuilds.
+    #[test]
+    fn deferred_index_rebuild_load_matches_per_rule_rebuild_load() {
+        let _state_guard = crate::connectome_manager::tests::PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (genome, rules) = bulk_load_genome(12, 3, 4, 2);
+
+        let eager = bulk_load(&genome, false, true);
+        let deferred = bulk_load(&genome, true, true);
+
+        println!(
+            "rules={rules} synapses={} pairs_with_synapses={} plastic={} eager_rebuilds={} deferred_rebuilds={}",
+            eager.total_synapses,
+            eager.per_pair.len(),
+            eager.stdp_registered.len(),
+            eager.index_rebuilds,
+            deferred.index_rebuilds
+        );
+        assert!(eager.total_synapses > 0, "the fixture must create synapses");
+        assert!(
+            !eager.outgoing.is_empty(),
+            "index queries must return synapses"
+        );
+        assert!(
+            !eager.stdp_registered.is_empty(),
+            "the plastic mapping must register"
+        );
+        assert_eq!(deferred.total_synapses, eager.total_synapses);
+        assert_eq!(deferred.per_pair, eager.per_pair);
+        assert_eq!(deferred.outgoing, eager.outgoing);
+        assert_eq!(deferred.stdp_registered, eager.stdp_registered);
+        assert_eq!(deferred.index_rebuilds, 1, "only the end-of-stage rebuild");
+        assert!(
+            eager.index_rebuilds > 10,
+            "the eager load rebuilds per rule (got {})",
+            eager.index_rebuilds
+        );
+    }
+
+    /// Timing, not a check: synaptogenesis wall time of a large synthetic brain with the
+    /// per-rule index rebuilds on (old) and deferred (new). Run explicitly:
+    /// `cargo test -p feagi-brain-development --release bulk_synaptogenesis_timing -- --ignored --nocapture`
+    /// Size comes from BULK_TIMING_AREAS / _FANOUT / _SIDE / _DEPTH (defaults below).
+    #[test]
+    #[ignore]
+    fn bulk_synaptogenesis_timing() {
+        let _state_guard = crate::connectome_manager::tests::PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let env = |name: &str, default: usize| {
+            std::env::var(name)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(default)
+        };
+        let (genome, rules) = bulk_load_genome(
+            env("BULK_TIMING_AREAS", 300),
+            env("BULK_TIMING_FANOUT", 4),
+            env("BULK_TIMING_SIDE", 32) as u32,
+            env("BULK_TIMING_DEPTH", 2) as u32,
+        );
+        println!("areas={} rules={}", genome.cortical_areas.len(), rules);
+        let deferred = bulk_load(&genome, true, false);
+        println!(
+            "DEFERRED ON : synaptogenesis {:.2}s, synapses {}, index rebuilds {}",
+            deferred.synaptogenesis.as_secs_f64(),
+            deferred.total_synapses,
+            deferred.index_rebuilds
+        );
+        let eager = bulk_load(&genome, false, false);
+        println!(
+            "DEFERRED OFF: synaptogenesis {:.2}s, synapses {}, index rebuilds {}",
+            eager.synaptogenesis.as_secs_f64(),
+            eager.total_synapses,
+            eager.index_rebuilds
+        );
+        assert_eq!(deferred.total_synapses, eager.total_synapses);
     }
 }

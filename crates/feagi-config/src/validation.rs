@@ -270,6 +270,24 @@ fn validate_value_ranges(config: &FeagiConfig, errors: &mut Vec<ConfigValidation
         });
     }
 
+    // Stimulus schedule caps must allow at least one schedule of at least one voxel
+    if config.burst_engine.stimulus_schedule_max_schedules == 0 {
+        errors.push(ConfigValidationError::InvalidValue {
+            field: "burst_engine.stimulus_schedule_max_schedules".to_string(),
+            reason: "must be at least 1".to_string(),
+        });
+    }
+    if config
+        .burst_engine
+        .stimulus_schedule_max_voxels_per_schedule
+        == 0
+    {
+        errors.push(ConfigValidationError::InvalidValue {
+            field: "burst_engine.stimulus_schedule_max_voxels_per_schedule".to_string(),
+            reason: "must be at least 1".to_string(),
+        });
+    }
+
     // Burst engine mode must be "inference" or "design"
     if config.burst_engine.mode != "inference" && config.burst_engine.mode != "design" {
         errors.push(ConfigValidationError::InvalidValue {
@@ -411,6 +429,29 @@ mod tests {
             }
             other => panic!("0 should be rejected, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn test_stimulus_schedule_caps_must_be_at_least_one() {
+        let mut config = FeagiConfig::default();
+        config.burst_engine.stimulus_schedule_max_schedules = 0;
+        match validate_config(&config) {
+            Err(ConfigError::ValidationError(msg)) => {
+                assert!(msg.contains("burst_engine.stimulus_schedule_max_schedules"))
+            }
+            other => panic!("0 should be rejected, got {other:?}"),
+        }
+        let mut config = FeagiConfig::default();
+        config
+            .burst_engine
+            .stimulus_schedule_max_voxels_per_schedule = 0;
+        match validate_config(&config) {
+            Err(ConfigError::ValidationError(msg)) => {
+                assert!(msg.contains("burst_engine.stimulus_schedule_max_voxels_per_schedule"))
+            }
+            other => panic!("0 should be rejected, got {other:?}"),
+        }
+        assert!(validate_config(&FeagiConfig::default()).is_ok());
     }
 
     #[test]

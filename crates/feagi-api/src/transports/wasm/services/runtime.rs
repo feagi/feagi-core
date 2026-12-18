@@ -67,7 +67,7 @@ impl RuntimeService for WasmRuntimeService {
         ))
     }
 
-    async fn step(&self) -> ServiceResult<()> {
+    async fn step(&self, _n: u32) -> ServiceResult<u64> {
         Err(ServiceError::NotImplemented(
             "WASM mode runtime control not yet implemented".to_string(),
         ))

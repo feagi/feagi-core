@@ -1,4 +1,4 @@
-#[cfg(feature = "websocket-transport-std")]
+#[cfg(feature = "websocket-endpoint")]
 pub mod websocket;
 
 // Shelved for now; re-enable when websocket_wasm is restored

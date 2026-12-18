@@ -7,13 +7,7 @@ use crate::data_types::{
     Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D,
     SignedPercentage3D, SignedPercentage4D,
 };
-use crate::neuron_voxel_coding::xyzp::coder_shared_functions::{
-    decode_signed_percentage_from_fractional_exponential_neurons,
-    decode_signed_percentage_from_linear_neurons,
-    decode_signed_percentage_from_linear_neurons_along_z,
-    decode_unsigned_percentage_from_fractional_exponential_neurons,
-    decode_unsigned_percentage_from_linear_neurons,
-};
+use crate::neuron_voxel_coding::xyzp::percentage_variant::PercentageCodingVariant;
 use crate::neuron_voxel_coding::xyzp::NeuronVoxelXYZPDecoder;
 use crate::wrapped_io_data::{WrappedIOData, WrappedIOType};
 use feagi_structures::genomic::cortical_area::descriptors::{
@@ -39,6 +33,10 @@ pub struct PercentageNeuronVoxelXYZPDecoder {
     z_depth_scratch_space: Vec<Vec<u32>>,
     /// Only used for signed decoders
     z_depth_scratch_space_negative: Vec<Vec<u32>>,
+    /// When set, a channel without a spike decodes to zero (and is flagged changed) on every
+    /// decoded frame, including a frame that carries no data for the area at all. The default
+    /// holds the last value of a silent channel. Only supported for unsigned 1D percentages.
+    zero_when_silent: bool,
 }
 
 impl PercentageNeuronVoxelXYZPDecoder {
@@ -56,11 +54,56 @@ impl PercentageNeuronVoxelXYZPDecoder {
         is_signed: bool,
         number_percentages: PercentageChannelDimensionality,
     ) -> Result<Box<dyn NeuronVoxelXYZPDecoder + Sync + Send>, FeagiDataError> {
+        Self::new_box_with_silence(
+            cortical_read_target,
+            z_resolution,
+            number_channels,
+            interpolation,
+            is_signed,
+            number_percentages,
+            false,
+        )
+    }
+
+    /// Unsigned 1D percentage decoder where a silent channel reads zero.
+    ///
+    /// On every decoded frame, every channel without a spike is written as 0.0 and flagged
+    /// changed, also when the frame has no data for the area. This is for activations that
+    /// are zero unless driven (the latest frame is the whole truth), unlike the default
+    /// decoder which holds a silent channel's last value.
+    pub fn new_box_zero_when_silent(
+        cortical_read_target: CorticalID,
+        z_resolution: NeuronDepth,
+        number_channels: CorticalChannelCount,
+        interpolation: PercentageNeuronPositioning,
+    ) -> Result<Box<dyn NeuronVoxelXYZPDecoder + Sync + Send>, FeagiDataError> {
+        Self::new_box_with_silence(
+            cortical_read_target,
+            z_resolution,
+            number_channels,
+            interpolation,
+            false,
+            PercentageChannelDimensionality::D1,
+            true,
+        )
+    }
+
+    fn new_box_with_silence(
+        cortical_read_target: CorticalID,
+        z_resolution: NeuronDepth,
+        number_channels: CorticalChannelCount,
+        interpolation: PercentageNeuronPositioning,
+        is_signed: bool,
+        number_percentages: PercentageChannelDimensionality,
+        zero_when_silent: bool,
+    ) -> Result<Box<dyn NeuronVoxelXYZPDecoder + Sync + Send>, FeagiDataError> {
         const CHANNEL_Y_HEIGHT: u32 = 1;
         let number_pairs_per_channel = number_percentages.as_u32();
-        let along_z_signed_d1_linear = is_signed
-            && number_percentages == PercentageChannelDimensionality::D1
-            && interpolation == PercentageNeuronPositioning::Linear;
+        let along_z_signed_d1_linear = PercentageCodingVariant::from_parts(
+            is_signed,
+            number_percentages == PercentageChannelDimensionality::D1,
+            interpolation,
+        ) == PercentageCodingVariant::SignedLinearAlongZ;
         let per_channel_width = if is_signed {
             if along_z_signed_d1_linear {
                 WIDTH_PER_UNSIGNED_PERCENTAGE * number_pairs_per_channel
@@ -91,6 +134,7 @@ impl PercentageNeuronVoxelXYZPDecoder {
             number_percentages,
             z_depth_scratch_space: vec![Vec::new(); scratch_size],
             z_depth_scratch_space_negative,
+            zero_when_silent,
         };
         Ok(Box::new(decoder))
     }
@@ -98,9 +142,11 @@ impl PercentageNeuronVoxelXYZPDecoder {
     /// Signed 1D linear: one cortical X index per channel; Z carries -1..+1.
     #[inline]
     fn signed_d1_linear_uses_along_z_layout(&self) -> bool {
-        self.is_signed
-            && self.number_percentages == PercentageChannelDimensionality::D1
-            && self.interpolation == PercentageNeuronPositioning::Linear
+        PercentageCodingVariant::from_parts(
+            self.is_signed,
+            self.number_percentages == PercentageChannelDimensionality::D1,
+            self.interpolation,
+        ) == PercentageCodingVariant::SignedLinearAlongZ
     }
 
     /// Clear all scratch spaces
@@ -115,45 +161,40 @@ impl PercentageNeuronVoxelXYZPDecoder {
     }
 
     /// Decode a single unsigned percentage using the configured interpolation
-    fn decode_unsigned(&self, z_vector: &Vec<u32>, target: &mut Percentage) {
-        match self.interpolation {
-            PercentageNeuronPositioning::Linear => {
-                decode_unsigned_percentage_from_linear_neurons(
-                    z_vector,
-                    self.channel_dimensions.depth,
-                    target,
-                );
-            }
-            PercentageNeuronPositioning::Fractional => {
-                decode_unsigned_percentage_from_fractional_exponential_neurons(z_vector, target);
-            }
-        }
+    fn decode_unsigned(&self, z_vector: &[u32], target: &mut Percentage) {
+        PercentageCodingVariant::from_parts(false, true, self.interpolation).decode_unsigned_into(
+            z_vector,
+            self.channel_dimensions.depth,
+            target,
+        );
     }
 
-    /// Decode a single signed percentage using the configured interpolation
+    /// Decode a single signed percentage on two lobes (linear two-lobe or fractional); the
+    /// single-column along-z layout is handled by the caller through the shared selector.
     fn decode_signed(
         &self,
-        z_vector_positive: &Vec<u32>,
-        z_vector_negative: &Vec<u32>,
+        z_vector_positive: &[u32],
+        z_vector_negative: &[u32],
         target: &mut SignedPercentage,
     ) {
-        match self.interpolation {
-            PercentageNeuronPositioning::Linear => {
-                decode_signed_percentage_from_linear_neurons(
-                    z_vector_positive,
-                    z_vector_negative,
-                    self.channel_dimensions.depth,
-                    target,
-                );
-            }
-            PercentageNeuronPositioning::Fractional => {
-                decode_signed_percentage_from_fractional_exponential_neurons(
-                    z_vector_positive,
-                    z_vector_negative,
-                    target,
-                );
-            }
-        }
+        PercentageCodingVariant::from_parts(true, false, self.interpolation).decode_signed_into(
+            z_vector_positive,
+            z_vector_negative,
+            self.channel_dimensions.depth,
+            target,
+        );
+    }
+
+    /// Write 0.0 into a channel's cached 1D percentage and flag it changed.
+    fn write_zero(
+        pipeline: &mut MotorPipelineStageRunner,
+        changed_flag: &mut bool,
+    ) -> Result<(), FeagiDataError> {
+        let percentage: &mut Percentage =
+            pipeline.get_preprocessed_cached_value_mut().try_into()?;
+        *percentage = Percentage::new_zero();
+        *changed_flag = true;
+        Ok(())
     }
 
     fn process_unsigned_channel(
@@ -173,6 +214,9 @@ impl PercentageNeuronVoxelXYZPDecoder {
         });
 
         if !has_data {
+            if self.zero_when_silent {
+                Self::write_zero(pipeline, changed_flag)?;
+            }
             return Ok(());
         }
 
@@ -283,8 +327,9 @@ impl PercentageNeuronVoxelXYZPDecoder {
                 if self.signed_d1_linear_uses_along_z_layout() {
                     let z_col = self.z_depth_scratch_space.get(base_index).unwrap();
                     if !z_col.is_empty() {
-                        decode_signed_percentage_from_linear_neurons_along_z(
+                        PercentageCodingVariant::SignedLinearAlongZ.decode_signed_into(
                             z_col,
+                            &[],
                             self.channel_dimensions.depth,
                             signed_percentage,
                         );
@@ -393,6 +438,12 @@ impl NeuronVoxelXYZPDecoder for PercentageNeuronVoxelXYZPDecoder {
     }
 
     fn get_as_properties(&self) -> JSONDecoderProperties {
+        if self.zero_when_silent {
+            return JSONDecoderProperties::Muscle(
+                NeuronDepth::new(self.channel_dimensions.depth).unwrap(),
+                self.interpolation,
+            );
+        }
         JSONDecoderProperties::Percentage(
             NeuronDepth::new(self.channel_dimensions.depth).unwrap(),
             self.interpolation,
@@ -411,14 +462,21 @@ impl NeuronVoxelXYZPDecoder for PercentageNeuronVoxelXYZPDecoder {
         const ONLY_ALLOWED_Y: u32 = 0;
 
         let neuron_array = neurons_to_read.get_neurons_of(&self.cortical_read_target);
-        if neuron_array.is_none() {
-            return Ok(());
-        }
-
-        let neuron_array = neuron_array.unwrap();
-        if neuron_array.is_empty() {
-            return Ok(());
-        }
+        let neuron_array = match neuron_array {
+            Some(array) if !array.is_empty() => array,
+            _ => {
+                if self.zero_when_silent {
+                    // No spikes this frame: every channel is zero excitation.
+                    for (pipeline, changed_flag) in pipelines_with_data_to_update
+                        .iter_mut()
+                        .zip(channel_changed.iter_mut())
+                    {
+                        Self::write_zero(pipeline, changed_flag)?;
+                    }
+                }
+                return Ok(());
+            }
+        };
 
         self.clear_scratch_spaces();
 

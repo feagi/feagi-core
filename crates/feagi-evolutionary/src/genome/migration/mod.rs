@@ -28,12 +28,14 @@ pub mod v2_to_v3;
 pub mod v3_to_v4;
 pub mod v4_to_v5;
 pub mod v5_to_v6;
+pub mod v6_to_v7;
 
 pub use chain::ChainRunner;
 pub use v2_to_v3::V2ToV3Migrator;
 pub use v3_to_v4::V3ToV4Migrator;
 pub use v4_to_v5::V4ToV5Migrator;
 pub use v5_to_v6::V5ToV6Migrator;
+pub use v6_to_v7::V6ToV7Migrator;
 
 /// Errors emitted by migrators and by the chain machinery itself.
 #[derive(Debug, Error)]
@@ -49,7 +51,7 @@ pub enum MigrationError {
 
     /// The runner needed a migrator for a version but the registry didn't
     /// have one. Indicates a gap in the chain.
-    #[error("No migrator registered with from_version={from} (needed to reach v{target})")]
+    #[error("No migrator registered with from_version={from} (needed to reach {target})")]
     MissingMigrator {
         from: GenomeSchemaVersion,
         target: GenomeSchemaVersion,
@@ -63,7 +65,7 @@ pub enum MigrationError {
 
     /// The genome's detected schema version is newer than the requested
     /// target. Forward-only migrations are by design.
-    #[error("Cannot migrate downward: genome is at v{from} but target is v{target}")]
+    #[error("Cannot migrate downward: genome is at {from} but target is {target}")]
     DowngradeRefused {
         from: GenomeSchemaVersion,
         target: GenomeSchemaVersion,

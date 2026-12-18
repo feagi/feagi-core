@@ -37,6 +37,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub mod connectivity;
 pub mod connectome_manager;
 pub mod cortical_type_utils;
+pub mod mapping_rule_schema;
 #[cfg(feature = "plasticity")]
 pub mod memory_mp_mode;
 pub mod neuroembryogenesis;
@@ -78,13 +79,15 @@ pub use types::Position;
 pub use feagi_evolutionary::{GenomeParser, GenomeSaver, ParsedGenome};
 
 // Re-export connectome manager
-pub use connectome_manager::{BrainRegionIoRegistry, ConnectomeConfig, ConnectomeManager};
+pub use connectome_manager::{
+    BrainRegionIoRegistry, ConnectomeConfig, ConnectomeManager, MembershipOutcome,
+};
 
 // Re-export neuroembryogenesis
 pub use neuroembryogenesis::{DevelopmentProgress, DevelopmentStage, Neuroembryogenesis};
 
 #[cfg(feature = "plasticity")]
-pub use memory_mp_mode::memory_mp_mode;
+pub use memory_mp_mode::{memory_lifecycle_config, memory_mp_mode};
 
 // Re-export cortical type utilities (Phase 3)
 pub use cortical_type_utils::{

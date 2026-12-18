@@ -19,6 +19,7 @@ pub mod run_event;
 pub mod run_spec;
 pub mod run_summary;
 pub mod scorecard;
+pub mod verdict;
 
 pub use common::{
     BackendKind, ConnectomeHash, ContentHash, DatasetAssetId, DatasetVersionId,
@@ -29,8 +30,10 @@ pub use dataset_manifest::{DatasetManifest, SplitDescriptor};
 pub use evaluation_spec::EvaluationSpec;
 pub use ir_sample::{CoordinateFrame, HoldEnd, IRSample, Payload, TypedTarget};
 pub use metric_stats::MetricStat;
-pub use prediction_record::{PredictionRecord, TypedPrediction, UNPREDICTED_PIXEL};
-pub use run_event::{ClassBreakdown, MetricScope, RunEvent, RunEventKind};
+pub use prediction_record::{ClassReadout, PredictionRecord, TypedPrediction, UNPREDICTED_PIXEL};
+pub use run_event::{
+    AttemptStand, ClassBreakdown, ConfusionSummary, MetricScope, RunEvent, RunEventKind,
+};
 pub use run_spec::{
     CoderBinding, ExecutionMode, PinnedBinding, RewardPolicyBinding, RunSpec, SamplerBinding,
 };
@@ -38,3 +41,4 @@ pub use run_summary::{RunStatus, RunSummary};
 pub use scorecard::{
     BackendFingerprint, Scorecard, ScorecardSkip, ScorecardStatus, ScorecardVisibility,
 };
+pub use verdict::{Verdict, VerdictBar, VerdictBarSource, VerdictRequest};

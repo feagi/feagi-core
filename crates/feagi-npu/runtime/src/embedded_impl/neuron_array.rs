@@ -48,6 +48,10 @@ pub struct NeuronArray<T: NeuralValue, const N: usize> {
     /// Leftover membrane charge below one stored level, in `[0, 1)`.
     pub membrane_fractions: alloc::boxed::Box<[f32; N]>,
 
+    /// Burst index of the last membrane update; the leak since then is applied lazily
+    /// (`V * (1 - leak) ^ (burst - last_update_burst)`) when the neuron next gets input.
+    pub last_update_bursts: alloc::boxed::Box<[u64; N]>,
+
     /// Firing thresholds (quantized to T) - minimum MP to fire
     pub thresholds: alloc::boxed::Box<[T; N]>,
 
@@ -59,6 +63,12 @@ pub struct NeuronArray<T: NeuralValue, const N: usize> {
 
     /// Leak coefficients (kept as f32 for precision)
     pub leak_coefficients: alloc::boxed::Box<[f32; N]>,
+
+    /// Constant leak per burst (0 disables; never drives the membrane below 0)
+    pub constant_leaks: alloc::boxed::Box<[f32; N]>,
+
+    /// Homeostat-driven leak current per burst (>= 0), added to `constant_leaks`; not persisted.
+    pub homeostatic_leak_currents: alloc::boxed::Box<[f32; N]>,
 
     /// Resting potentials
     pub resting_potentials: alloc::boxed::Box<[T; N]>,
@@ -106,10 +116,13 @@ impl<T: NeuralValue, const N: usize> NeuronArray<T, N> {
             count: 0,
             membrane_potentials: crate::embedded_impl::boxed_repeat(T::zero()),
             membrane_fractions: crate::embedded_impl::boxed_repeat(0.0),
+            last_update_bursts: crate::embedded_impl::boxed_repeat(0),
             thresholds: crate::embedded_impl::boxed_repeat(T::from_f32(1.0)),
             threshold_fractions: crate::embedded_impl::boxed_repeat(0.0),
             threshold_limits: crate::embedded_impl::boxed_repeat(T::max_value()),
             leak_coefficients: crate::embedded_impl::boxed_repeat(0.1),
+            constant_leaks: crate::embedded_impl::boxed_repeat(0.0),
+            homeostatic_leak_currents: crate::embedded_impl::boxed_repeat(0.0),
             resting_potentials: crate::embedded_impl::boxed_repeat(T::zero()),
             neuron_types: crate::embedded_impl::boxed_repeat(0),
             refractory_periods: crate::embedded_impl::boxed_repeat(0),
@@ -148,6 +161,7 @@ impl<T: NeuralValue, const N: usize> NeuronArray<T, N> {
             threshold,
             T::zero(), // threshold_limit (0 = no limit)
             leak,
+            0.0,
             T::zero(), // resting potential
             0,         // neuron type (excitatory)
             refractory_period,
@@ -206,8 +220,10 @@ impl<T: NeuralValue, const N: usize> NeuronArray<T, N> {
                 self.thresholds[idx],
                 self.threshold_fractions[idx],
                 self.leak_coefficients[idx],
+                self.constant_leaks[idx] + self.homeostatic_leak_currents[idx],
                 T::zero(), // resting_potential
                 input.to_f32(),
+                1, // dense path: every neuron is updated once per call (one burst)
             );
 
             if fired {
@@ -245,6 +261,10 @@ impl<T: NeuralValue, const N: usize> NeuronStorage for NeuronArray<T, N> {
         &self.membrane_fractions[..self.count]
     }
 
+    fn last_update_bursts(&self) -> &[u64] {
+        &self.last_update_bursts[..self.count]
+    }
+
     fn thresholds(&self) -> &[Self::Value] {
         &self.thresholds[..self.count]
     }
@@ -259,6 +279,14 @@ impl<T: NeuralValue, const N: usize> NeuronStorage for NeuronArray<T, N> {
 
     fn leak_coefficients(&self) -> &[f32] {
         &self.leak_coefficients[..self.count]
+    }
+
+    fn constant_leaks(&self) -> &[f32] {
+        &self.constant_leaks[..self.count]
+    }
+
+    fn homeostatic_leak_currents(&self) -> &[f32] {
+        &self.homeostatic_leak_currents[..self.count]
     }
 
     fn resting_potentials(&self) -> &[Self::Value] {
@@ -319,6 +347,11 @@ impl<T: NeuralValue, const N: usize> NeuronStorage for NeuronArray<T, N> {
         &mut self.membrane_fractions[..count]
     }
 
+    fn last_update_bursts_mut(&mut self) -> &mut [u64] {
+        let count = self.count;
+        &mut self.last_update_bursts[..count]
+    }
+
     fn thresholds_mut(&mut self) -> &mut [Self::Value] {
         let count = self.count;
         &mut self.thresholds[..count]
@@ -337,6 +370,16 @@ impl<T: NeuralValue, const N: usize> NeuronStorage for NeuronArray<T, N> {
     fn leak_coefficients_mut(&mut self) -> &mut [f32] {
         let count = self.count;
         &mut self.leak_coefficients[..count]
+    }
+
+    fn homeostatic_leak_currents_mut(&mut self) -> &mut [f32] {
+        let count = self.count;
+        &mut self.homeostatic_leak_currents[..count]
+    }
+
+    fn constant_leaks_mut(&mut self) -> &mut [f32] {
+        let count = self.count;
+        &mut self.constant_leaks[..count]
     }
 
     fn resting_potentials_mut(&mut self) -> &mut [Self::Value] {
@@ -402,6 +445,7 @@ impl<T: NeuralValue, const N: usize> NeuronStorage for NeuronArray<T, N> {
         threshold: Self::Value,
         threshold_limit: Self::Value,
         leak: f32,
+        constant_leak: f32,
         resting: Self::Value,
         neuron_type: i32,
         refractory_period: u16,
@@ -423,10 +467,13 @@ impl<T: NeuralValue, const N: usize> NeuronStorage for NeuronArray<T, N> {
 
         let idx = self.count;
         self.membrane_fractions[idx] = 0.0;
+        self.last_update_bursts[idx] = 0;
         self.thresholds[idx] = threshold;
         self.threshold_fractions[idx] = 0.0;
         self.threshold_limits[idx] = threshold_limit;
         self.leak_coefficients[idx] = leak;
+        self.constant_leaks[idx] = constant_leak;
+        self.homeostatic_leak_currents[idx] = 0.0;
         self.resting_potentials[idx] = resting;
         self.neuron_types[idx] = neuron_type;
         self.refractory_periods[idx] = refractory_period;
@@ -447,6 +494,7 @@ impl<T: NeuralValue, const N: usize> NeuronStorage for NeuronArray<T, N> {
         thresholds: &[Self::Value],
         threshold_limits: &[Self::Value],
         leak_coefficients: &[f32],
+        constant_leaks: &[f32],
         resting_potentials: &[Self::Value],
         neuron_types: &[i32],
         refractory_periods: &[u16],
@@ -473,6 +521,7 @@ impl<T: NeuralValue, const N: usize> NeuronStorage for NeuronArray<T, N> {
                 thresholds[i],
                 threshold_limits[i],
                 leak_coefficients[i],
+                constant_leaks[i],
                 resting_potentials[i],
                 neuron_types[i],
                 refractory_periods[i],

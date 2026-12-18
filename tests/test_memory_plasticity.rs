@@ -53,6 +53,7 @@ fn create_single_neuron_area(npu: &Arc<TracingMutex<DynamicNPU>>, cortical_idx: 
             f32::MAX,
             0.0,
             0.0,
+            0.0,
             0,
             0,
             1.0,
@@ -84,6 +85,7 @@ fn create_multi_neuron_area(
             0.0,
             0.0,
             f32::MAX,
+            0.0,
             0.0,
             0.0,
             0,
@@ -156,7 +158,7 @@ fn cortical_id_by_name(genome: &feagi_evolutionary::RuntimeGenome, name: &str) -
 #[test]
 fn test_associative_mem_genome_l1_l2_do_not_drive_m1_m2_firing() {
     let genome_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../feagi-rs/genomes/associative_mem_genome.json");
+        .join("tests/fixtures/genomes/associative_mem_genome.json");
     let genome =
         load_genome_from_file(&genome_path).expect("Failed to load associative_mem_genome.json");
 
@@ -258,7 +260,7 @@ fn test_associative_mem_genome_l1_l2_do_not_drive_m1_m2_firing() {
 #[test]
 fn test_associative_mem_genome_creates_memory_synapse_between_m1_m2() {
     let genome_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../feagi-rs/genomes/associative_mem_genome.json");
+        .join("tests/fixtures/genomes/associative_mem_genome.json");
     let genome =
         load_genome_from_file(&genome_path).expect("Failed to load associative_mem_genome.json");
 
@@ -586,6 +588,7 @@ fn apply_plasticity_commands(npu: &Arc<TracingMutex<DynamicNPU>>, commands: &[Pl
             PlasticityCommand::UpdateWeightsDelta { .. } => {}
             PlasticityCommand::UpdateStateCounters { .. } => {}
             PlasticityCommand::ResetMemoryNeuronsInArea { .. } => {}
+            PlasticityCommand::MemoryNeuronRemoved { .. } => {}
         }
     }
 }
@@ -640,6 +643,7 @@ fn apply_plasticity_commands_with_manager(
             PlasticityCommand::UpdateWeightsDelta { .. } => {}
             PlasticityCommand::UpdateStateCounters { .. } => {}
             PlasticityCommand::ResetMemoryNeuronsInArea { .. } => {}
+            PlasticityCommand::MemoryNeuronRemoved { .. } => {}
         }
     }
 }
@@ -1080,6 +1084,7 @@ fn test_longterm_memory_converts_and_never_dies() {
         longterm_threshold: 5,
         lifespan_growth_rate: 1.0,
         max_reactivations: 1000,
+        ..MemoryNeuronLifecycleConfig::default()
     };
     service.register_memory_area(
         100,
@@ -1154,6 +1159,7 @@ fn test_memory_neuron_count_stalls_with_limited_unique_patterns() {
         lifespan_growth_rate: 9.0,
         longterm_threshold: 9,
         max_reactivations: 1000,
+        ..MemoryNeuronLifecycleConfig::default()
     };
     service.register_memory_area(
         100,
@@ -1596,6 +1602,7 @@ fn test_mp_learning_off_force_fires_high_threshold_twin() {
                 f32::MAX,
                 0.0,
                 0.0,
+                0.0,
                 0,
                 0,
                 1.0,
@@ -1616,6 +1623,7 @@ fn test_mp_learning_off_force_fires_high_threshold_twin() {
                 30.0,
                 0.0,
                 f32::MAX,
+                0.0,
                 0.0,
                 0.0,
                 0,

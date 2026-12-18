@@ -11,7 +11,10 @@
 use ahash::AHashMap;
 use feagi_npu_neural::excitability_random;
 
-use crate::fire_structures::{FiringNeuron, FIRE_KIND_EPISODIC_MEMORY, FIRE_KIND_STDP_ELIGIBLE};
+use crate::fire_structures::{
+    FiringNeuron, FIRE_KIND_ASSOCIATIVE_RECALL, FIRE_KIND_CHAIN_RECALL, FIRE_KIND_EPISODIC_MEMORY,
+    FIRE_KIND_STDP_ELIGIBLE,
+};
 
 /// Configurable LIF-style parameters for associative memory neurons (per memory cortical area).
 #[derive(Debug, Clone)]
@@ -22,6 +25,10 @@ pub struct MemoryAssociativeLifParams {
     pub refractory_period: u16,
     pub consecutive_fire_limit: u16,
     pub snooze_period: u16,
+    /// When true, this area's neurons replay their stored frames onto the twin area only when
+    /// they fired by associative recall (`replay_trigger = "recall_only"`). Fires injected by
+    /// live episodic pattern match, and force-fires with no fire kind, do not replay.
+    pub replay_recall_only: bool,
 }
 
 impl Default for MemoryAssociativeLifParams {
@@ -33,6 +40,7 @@ impl Default for MemoryAssociativeLifParams {
             refractory_period: 0,
             consecutive_fire_limit: u16::MAX,
             snooze_period: 0,
+            replay_recall_only: false,
         }
     }
 }
@@ -66,7 +74,11 @@ pub type SparseMemoryAssociativeLifStates = AHashMap<u32, MemoryAssociativeLifSt
 /// `assoc_psp` is summed from synapses with [`feagi_npu_neural::synapse::SYNAPSE_EDGE_ASSOCIATIVE_MEMORY`];
 /// `non_assoc_psp` is the remainder of the FCL candidate (`total_fcl - assoc_psp`).
 ///
-/// Returns [`FIRE_KIND_STDP_ELIGIBLE`] on fire; [`None`] if the neuron does not emit a spike this burst.
+/// Returns a fire, or [`None`] if the neuron does not emit a spike this burst.
+///
+/// `tag_associative_recall` is the `memory.forget` subscription gate. When it is set the fire
+/// is [`FIRE_KIND_ASSOCIATIVE_RECALL`] (a non-default kind the ledger stores). When it is clear
+/// the fire stays [`FIRE_KIND_STDP_ELIGIBLE`], so an unsubscribed brain pays no kind-bitmap cost.
 #[allow(clippy::too_many_arguments)]
 pub fn step_sparse_memory_associative_lif(
     neuron_id: u32,
@@ -76,6 +88,7 @@ pub fn step_sparse_memory_associative_lif(
     burst_count: u64,
     state: &mut MemoryAssociativeLifState,
     p: &MemoryAssociativeLifParams,
+    tag_associative_recall: bool,
 ) -> Option<FiringNeuron> {
     // Refractory: block burst and decrement (same semantics as dense LIF).
     if state.refractory_countdown > 0 {
@@ -169,7 +182,11 @@ pub fn step_sparse_memory_associative_lif(
         x: 0,
         y: 0,
         z: 0,
-        fire_kind: FIRE_KIND_STDP_ELIGIBLE,
+        fire_kind: if tag_associative_recall {
+            FIRE_KIND_ASSOCIATIVE_RECALL
+        } else {
+            FIRE_KIND_STDP_ELIGIBLE
+        },
     })
 }
 
@@ -240,6 +257,7 @@ pub fn resolve_memory_neuron_output(
     associative_psp: Option<&AHashMap<u32, f32>>,
     sparse_lif: &mut SparseMemoryAssociativeLifStates,
     lif_params_by_cortical: Option<&MemoryAssociativeLifParamsByArea>,
+    tag_associative_recall: bool,
 ) -> Option<FiringNeuron> {
     if staged_fire_kind_from_injection == Some(FIRE_KIND_EPISODIC_MEMORY) {
         return Some(memory_neuron_episodic_fire(
@@ -247,6 +265,35 @@ pub fn resolve_memory_neuron_output(
             cortical_idx,
             total_fcl_candidate,
         ));
+    }
+
+    // A chain step carries only flagged link PSP (summed apart from associative PSP, already
+    // gated and scaled): it fires deterministically with its own kind and never touches the
+    // sparse associative state.
+    if staged_fire_kind_from_injection == Some(FIRE_KIND_CHAIN_RECALL) {
+        return Some(FiringNeuron {
+            neuron_id: feagi_npu_neural::types::NeuronId(neuron_id),
+            membrane_potential: total_fcl_candidate,
+            cortical_idx,
+            x: 0,
+            y: 0,
+            z: 0,
+            fire_kind: FIRE_KIND_CHAIN_RECALL,
+        });
+    }
+
+    // An explicit associative-recall cue (tests and any caller that staged the kind) keeps it,
+    // so chain replay can tell it from a legacy force-fire.
+    if staged_fire_kind_from_injection == Some(FIRE_KIND_ASSOCIATIVE_RECALL) {
+        return Some(FiringNeuron {
+            neuron_id: feagi_npu_neural::types::NeuronId(neuron_id),
+            membrane_potential: total_fcl_candidate,
+            cortical_idx,
+            x: 0,
+            y: 0,
+            z: 0,
+            fire_kind: FIRE_KIND_ASSOCIATIVE_RECALL,
+        });
     }
 
     let (Some(assoc_map), Some(params_by_area)) = (associative_psp, lif_params_by_cortical) else {
@@ -274,6 +321,7 @@ pub fn resolve_memory_neuron_output(
             burst_count,
             state,
             &p,
+            tag_associative_recall,
         );
     }
 
@@ -282,4 +330,29 @@ pub fn resolve_memory_neuron_output(
         cortical_idx,
         total_fcl_candidate,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn firing_params() -> MemoryAssociativeLifParams {
+        MemoryAssociativeLifParams {
+            threshold: 1.0,
+            ..MemoryAssociativeLifParams::default()
+        }
+    }
+
+    #[test]
+    fn associative_recall_kind_is_tagged_only_when_forget_is_subscribed() {
+        let p = firing_params();
+        let mut off = MemoryAssociativeLifState::new();
+        let plain = step_sparse_memory_associative_lif(1, 2, 1.0, 0.0, 1, &mut off, &p, false)
+            .expect("fires");
+        assert_eq!(plain.fire_kind, FIRE_KIND_STDP_ELIGIBLE);
+        let mut on = MemoryAssociativeLifState::new();
+        let tagged = step_sparse_memory_associative_lif(1, 2, 1.0, 0.0, 1, &mut on, &p, true)
+            .expect("fires");
+        assert_eq!(tagged.fire_kind, FIRE_KIND_ASSOCIATIVE_RECALL);
+    }
 }

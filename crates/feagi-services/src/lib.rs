@@ -88,15 +88,18 @@ Licensed under the Apache License, Version 2.0
 */
 
 #[cfg(feature = "connectome-serialization")]
-pub mod brain_artifact;
+pub use feagi_evolutionary::brain_artifact;
 #[cfg(feature = "std")]
 pub mod change_ledger;
 #[cfg(feature = "connectome-serialization")]
-pub mod connectome;
+pub use feagi_evolutionary::connectome;
 #[cfg(feature = "std")]
 pub mod genome;
 #[cfg(feature = "std")]
 pub mod impls;
+pub mod lock_order;
+#[cfg(feature = "plasticity")]
+pub mod plasticity_runtime;
 pub mod traits;
 pub mod types;
 
@@ -126,6 +129,8 @@ pub use types::{
     CreateNeuronParams,
     CreateSynapseParams,
     GenomeInfo,
+    IoGroupMove,
+    IoGroupRename,
     LoadGenomeParams,
     NeuronInfo,
     RuntimeStatus,

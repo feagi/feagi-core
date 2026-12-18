@@ -88,6 +88,7 @@ fn add_test_neuron(
         threshold,
         f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
         leak,
+        0.0,
         0.0, // resting_potential
         0,   // neuron_type
         refractory,
@@ -850,6 +851,7 @@ fn test_excitability_zero_prevents_firing() {
             1.0,      // threshold
             f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
             0.0,      // leak
+            0.0,      // constant leak
             0.0,      // resting
             0,        // neuron_type
             0,        // refractory

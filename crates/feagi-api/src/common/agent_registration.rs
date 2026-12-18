@@ -3,9 +3,15 @@
 
 //! Shared registration helpers used across transports.
 
-use crate::common::ApiState;
+use super::unit_placement::{unit_sub_area_positions, SubAreaTemplate};
+use crate::common::{ApiError, ApiState};
+use crate::v1::RegistrationAreaDiff;
 use feagi_config::load_config;
+use feagi_services::change_ledger::{
+    current_change_context, with_change_context, ChangeContext, ChangeSource,
+};
 use feagi_services::types::CreateCorticalAreaParams;
+use feagi_services::ConnectomeService;
 use feagi_structures::genomic::cortical_area::descriptors::{
     CorticalSubUnitIndex, CorticalUnitIndex,
 };
@@ -13,12 +19,15 @@ use feagi_structures::genomic::cortical_area::io_cortical_area_configuration_fla
     FrameChangeHandling, PercentageNeuronPositioning,
 };
 use feagi_structures::genomic::cortical_area::CorticalID;
+use feagi_structures::genomic::io_plates::{
+    allocate_unit_indexes, io_index_key, parse_io_index_key, DeclaredIoSubArea, DeclaredIoUnit,
+    ExistingIoArea, IndexAllocationError, MAX_IO_UNIT_INDEX,
+};
 use feagi_structures::genomic::{MotorCorticalUnit, SensoryCorticalUnit, UnitTopology};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use tracing::{info, warn};
 
-const MOTOR_AREA_X_GAP_VOXELS: i32 = 10;
 const SEGMENTED_VISION_GROUP_X_GAP_VOXELS: i32 = 10;
 /// When grouped Servo encoder registrations declare ``motor_servo_group_id`` and
 /// ``sensor_tag`` (jointpos / jointvel), IPU placement follows the corresponding
@@ -52,9 +61,12 @@ fn percentage_tuple_first_depth_u32(depth_json: &Value) -> Option<u32> {
 /// For [`MotorCorticalUnit::PositionalServo`], Z depth is taken from
 /// `PositionalServo` / `PositionalServoTargetSpeed` so absolute and incremental
 /// OPUs match the controller's registered servo resolution (xARM shared servo z).
+/// For [`MotorCorticalUnit::Muscle`], Z depth is taken from the `Muscle` decoder tuple.
 /// For [`MotorCorticalUnit::ObjectSegmentation`], all three dims may be taken from the
 /// agent's `JSONDecoderProperties::MiscData` block so the connectome matches whatever
 /// grid size the agent registered with (e.g. Vision Lab user-chosen oseg resolution).
+/// For [`MotorCorticalUnit::MiscData`] (Miscellaneous Output), all three dims likewise come
+/// from the agent's `MiscData` block, clamped to the template min/max.
 /// Other motor units keep template `channel_dimensions_default` only.
 fn per_channel_motor_dimensions_for_registration(
     motor_unit: MotorCorticalUnit,
@@ -66,10 +78,12 @@ fn per_channel_motor_dimensions_for_registration(
     let default_d = unit_topology.channel_dimensions_default[2] as usize;
     if motor_unit != MotorCorticalUnit::CountOutput
         && motor_unit != MotorCorticalUnit::ObjectSegmentation
+        && motor_unit != MotorCorticalUnit::MiscData
         && motor_unit != MotorCorticalUnit::PoseEstimation
         && motor_unit != MotorCorticalUnit::SpatialPointer
         && motor_unit != MotorCorticalUnit::AngularPointer
         && motor_unit != MotorCorticalUnit::PositionalServo
+        && motor_unit != MotorCorticalUnit::Muscle
         && motor_unit != MotorCorticalUnit::AudioOutput
     {
         return (default_w, default_h, default_d);
@@ -102,9 +116,11 @@ fn per_channel_motor_dimensions_for_registration(
         let clamped = d32.clamp(z_min, z_max);
         return (default_w, default_h, clamped as usize);
     }
-    // ObjectSegmentation: honor MiscData dimensions declared by the agent decoder.
-    if motor_unit == MotorCorticalUnit::ObjectSegmentation {
-        if let Some(dims) = oseg_dims_from_misc_data_decoder(decoder_properties, unit_topology) {
+    // ObjectSegmentation / MiscData: honor MiscData dimensions declared by the agent decoder.
+    if motor_unit == MotorCorticalUnit::ObjectSegmentation
+        || motor_unit == MotorCorticalUnit::MiscData
+    {
+        if let Some(dims) = dims_from_misc_data_decoder(decoder_properties, unit_topology) {
             return dims;
         }
         return (default_w, default_h, default_d);
@@ -138,6 +154,21 @@ fn per_channel_motor_dimensions_for_registration(
         }
         return (default_w, default_h, default_d);
     }
+    // Muscle: Z depth from the `Muscle` decoder tuple (first element = NeuronDepth).
+    if motor_unit == MotorCorticalUnit::Muscle {
+        let depth = decoder_properties
+            .and_then(|decode| decode.get("Muscle"))
+            .and_then(|payload| payload.as_array())
+            .and_then(|items| items.first())
+            .and_then(percentage_tuple_first_depth_u32)
+            .filter(|depth| *depth > 0)
+            .map(|depth| {
+                let d_min = unit_topology.channel_dimensions_min[2].max(1);
+                let d_max = unit_topology.channel_dimensions_max[2].max(1);
+                depth.clamp(d_min, d_max) as usize
+            });
+        return (default_w, default_h, depth.unwrap_or(default_d));
+    }
     (default_w, default_h, default_d)
 }
 
@@ -164,9 +195,9 @@ fn positional_servo_depth_from_decoder_properties(
     Some(depth.clamp(d_min, d_max) as usize)
 }
 
-/// Extracts and clamps oseg (width, height, depth) from a `{"MiscData": {…}}` decoder block.
+/// Extracts and clamps (width, height, depth) from a `{"MiscData": {…}}` decoder block.
 /// Returns `None` if the block is absent, malformed, or contains any zero dimension.
-fn oseg_dims_from_misc_data_decoder(
+fn dims_from_misc_data_decoder(
     decoder_properties: Option<&Value>,
     unit_topology: &UnitTopology,
 ) -> Option<(usize, usize, usize)> {
@@ -264,6 +295,131 @@ fn spatial_pointer_dims_from_decoder_properties(
     let d_min = unit_topology.channel_dimensions_min[2].max(1);
     let d_max = unit_topology.channel_dimensions_max[2].max(1);
     Some((w, h, d.clamp(d_min, d_max) as usize))
+}
+
+/// Reads the registered `{"<key>": [{note_columns, expression_depth}, positioning]}`
+/// coder block (the properties are the first tuple element). `key` is `"MidiOutput"` in a
+/// decoder block and `"MidiInput"` in an encoder block.
+fn midi_properties_from_coder(
+    coder_properties: Option<&Value>,
+    key: &str,
+) -> Option<(usize, usize)> {
+    let payload = coder_properties?.get(key)?;
+    let properties = payload.as_array().and_then(|items| items.first())?;
+    let columns = as_nonzero_usize(properties.get("note_columns"))?;
+    let depth = as_nonzero_usize(properties.get("expression_depth"))?;
+    Some((columns, depth))
+}
+
+/// IPU position of a Servo encoder: the matched PositionalServo OPU sub-area position (same
+/// Y/Z), shifted along X so the strip sits beside its motor.
+fn servo_encoder_position_from_motor(motor_position: (i32, i32, i32)) -> (i32, i32, i32) {
+    (
+        motor_position.0 + SERVO_ENCODER_X_OFFSET_FROM_MATCHED_MOTOR_VOXELS,
+        motor_position.1,
+        motor_position.2,
+    )
+}
+
+/// Expected dimensions of one sensory sub-area for a registration: encoder properties
+/// first, MIDI sizing, then the per-device width expand for grouped scalar strips.
+fn sensory_sub_area_dimensions(
+    sensory_unit: SensoryCorticalUnit,
+    encoder_properties: Option<&Value>,
+    sub_index: usize,
+    unit_topology: &UnitTopology,
+    device_count: usize,
+) -> (usize, usize, usize) {
+    let template_w = unit_topology.channel_dimensions_default[0] as usize;
+    let template_h = unit_topology.channel_dimensions_default[1] as usize;
+    let template_d = unit_topology.channel_dimensions_default[2] as usize;
+    let mut expected_dimensions = resolve_sensory_dimensions_from_encoder_properties(
+        encoder_properties,
+        sub_index,
+        (template_w, template_h, template_d),
+    );
+    // MIDI Input: both areas are sized from the registered MIDI properties.
+    if sensory_unit == SensoryCorticalUnit::MidiInput {
+        expected_dimensions = midi_area_dimensions(
+            sub_index,
+            unit_topology,
+            midi_properties_from_coder(encoder_properties, "MidiInput"),
+        );
+    }
+    // Grouped scalar strips: one X column per device. Percentage
+    // encoders only pin Z depth, so a non-template depth (e.g. 50)
+    // must not skip the width expand or the IPU collapses to 1
+    // device (Servo). The same expand applies to Proximity and
+    // MiscData so N-channel encoder IPUs match motor OPU width,
+    // and to RawIMU / SmartIMU, whose encoders write channel
+    // `c` at `c * channel_width` (6 or 8 columns per site).
+    if matches!(
+        sensory_unit,
+        SensoryCorticalUnit::Servo
+            | SensoryCorticalUnit::Force
+            | SensoryCorticalUnit::Proximity
+            | SensoryCorticalUnit::MiscData
+            | SensoryCorticalUnit::RawIMU
+            | SensoryCorticalUnit::SmartIMU
+    ) {
+        let per_channel_x = if sensory_unit == SensoryCorticalUnit::Servo {
+            template_w
+        } else {
+            expected_dimensions.0
+        };
+        expected_dimensions =
+            apply_grouped_scalar_encoder_width(expected_dimensions, per_channel_x, device_count);
+    }
+    expected_dimensions
+}
+
+/// Per-channel dims of one MIDI area (0 Notes, 1 Expression) sized from the registered
+/// properties: Notes is `note_columns x 1 x 1`, Expression is `5 x 1 x expression_depth`
+/// (5 = number of controls). Without registered properties the template default applies.
+fn midi_area_dimensions(
+    sub_unit_index: usize,
+    unit_topology: &UnitTopology,
+    properties: Option<(usize, usize)>,
+) -> (usize, usize, usize) {
+    let default = (
+        unit_topology.channel_dimensions_default[0] as usize,
+        unit_topology.channel_dimensions_default[1] as usize,
+        unit_topology.channel_dimensions_default[2] as usize,
+    );
+    let Some((columns, depth)) = properties else {
+        return default;
+    };
+    let dims = if sub_unit_index == 0 {
+        (columns, 1, 1)
+    } else {
+        (default.0, 1, depth)
+    };
+    clamp_to_unit_topology(dims, unit_topology)
+}
+
+/// Per-channel dims of one area of a registered motor unit. MIDI Output (one unit is one
+/// instrument) sizes its two areas from the registered properties (see
+/// [`midi_area_dimensions`]). Every other unit sizes the same for all its areas.
+fn registered_motor_area_dimensions(
+    motor_unit: MotorCorticalUnit,
+    sub_unit_index: usize,
+    unit_topology: &UnitTopology,
+    decoder_properties: Option<&Value>,
+    frame_handling: Option<&str>,
+) -> (usize, usize, usize) {
+    if motor_unit == MotorCorticalUnit::MidiOutput {
+        return midi_area_dimensions(
+            sub_unit_index,
+            unit_topology,
+            midi_properties_from_coder(decoder_properties, "MidiOutput"),
+        );
+    }
+    registered_motor_channel_dimensions(
+        motor_unit,
+        unit_topology,
+        decoder_properties,
+        frame_handling,
+    )
 }
 
 /// Image Enhancements is one area. Absolute is three slider columns (diff,
@@ -370,6 +526,9 @@ fn build_motor_registration_default_name(
 ) -> String {
     if motor_unit == MotorCorticalUnit::PositionalServo && sub_unit_index == 2 {
         return "Positional Servo Speed".to_string();
+    }
+    if let Some(name) = motor_unit.build_sub_unit_area_name(None, sub_unit_index, group) {
+        return name;
     }
     let legacy_name =
         build_friendly_unit_name(motor_unit.get_friendly_name(), group, sub_unit_index);
@@ -500,7 +659,8 @@ fn servo_motor_subunit_index_for_servo_tag(tag: &str) -> Option<u8> {
     }
 }
 
-fn resolve_registration_name(unit_def: &Value, default_name: &str) -> String {
+/// Label a client gave the unit (unit name, bundle id, or first channel name), if any.
+fn registration_unit_label(unit_def: &Value) -> Option<String> {
     non_empty_string(unit_def.get("friendly_name"))
         .or_else(|| first_grouping_property(unit_def, "bundle_id"))
         .or_else(|| {
@@ -510,7 +670,10 @@ fn resolve_registration_name(unit_def: &Value, default_name: &str) -> String {
                     .get("friendly_name"),
             )
         })
-        .unwrap_or_else(|| default_name.to_string())
+}
+
+fn resolve_registration_name(unit_def: &Value, default_name: &str) -> String {
+    registration_unit_label(unit_def).unwrap_or_else(|| default_name.to_string())
 }
 
 /// Like [`resolve_registration_name`], but SDK `{UnitType}_{group}` placeholders
@@ -588,6 +751,17 @@ fn is_placeholder_cartesian_area_name(current_name: &str) -> bool {
             !stem.is_empty() && stem.bytes().all(|b| b.is_ascii_digit())
         })
     })
+}
+
+/// The hold choice a registered unit declares (`sensory_hold_last_frame`, next to the other
+/// per-unit flags in `io_configuration_flags` with a unit-level fallback), if any.
+fn declared_sensory_hold(unit_def: &Value) -> Option<bool> {
+    let key = feagi_structures::genomic::SENSORY_HOLD_LAST_FRAME_PROPERTY;
+    unit_def
+        .get("io_configuration_flags")
+        .and_then(|flags| flags.get(key))
+        .and_then(Value::as_bool)
+        .or_else(|| unit_def.get(key).and_then(Value::as_bool))
 }
 
 fn build_io_config_map_from_unit_def(
@@ -839,11 +1013,15 @@ fn resolve_sensory_dimensions_from_encoder_properties(
 /// IO area width is `per_device_x * dev_count`. Y and Z are not scaled by device
 /// count, so a Servo encoder registered as `(6, 1, 20)` with 6 joints is
 /// `[1, 1, 20]` per device.
+///
+/// Width is divided rounding up: the localized rebuild recomputes the total as
+/// `per_device_x * dev_count`, so a hand-widened live width that is not a multiple
+/// of the device count must never round down (that would shrink the area).
 fn registration_per_device_dimensions(
     expected_dimensions: (usize, usize, usize),
     device_count: usize,
 ) -> (usize, usize, usize) {
-    let per_x = expected_dimensions.0 / device_count.max(1);
+    let per_x = expected_dimensions.0.div_ceil(device_count.max(1));
     (per_x.max(1), expected_dimensions.1, expected_dimensions.2)
 }
 
@@ -877,23 +1055,893 @@ fn registration_dimension_changes(
     changes
 }
 
+/// Where a UUID agent's new areas go: relative to its plate, not to the wire index.
+#[derive(Debug, Clone, Default)]
+struct PlatePlacement {
+    /// Plate anchor (root-region space), added to every new area's position.
+    anchor: [i32; 3],
+    /// `(is_input, unit key, assigned unit index)` -> the unit's ordinal on the plate. The
+    /// per-unit stride rule uses it where the wire index was used before.
+    ordinals: HashMap<(bool, String, u16), u16>,
+}
+
+impl PlatePlacement {
+    fn stack_index(&self, is_input: bool, unit_key: &str, assigned: u16) -> u16 {
+        self.ordinals
+            .get(&(is_input, unit_key.to_string(), assigned))
+            .copied()
+            .unwrap_or(assigned)
+    }
+}
+
+/// What a UUID agent's placement needs once its plate exists: the plate anchor if it already
+/// existed, the plate's persisted index map, and the declared units.
+type PlacementInputs = (Option<[i32; 3]>, BTreeMap<String, u16>, Vec<DeclaredIoUnit>);
+
+fn offset_position(position: (i32, i32, i32), anchor: [i32; 3]) -> (i32, i32, i32) {
+    (
+        position.0.saturating_add(anchor[0]),
+        position.1.saturating_add(anchor[1]),
+        position.2.saturating_add(anchor[2]),
+    )
+}
+
+/// What a pass over device registrations does with each declared area.
+enum RegistrationPass<'a> {
+    /// Create missing areas and reconcile existing ones (agent registration).
+    Apply,
+    /// Only report declared vs live geometry; the connectome is not touched.
+    Collect(&'a mut Vec<RegistrationAreaDiff>),
+}
+
+/// Live area geometry next to what the registration declares (`GET /v1/agent/registration_diff`).
+async fn build_registration_area_diff(
+    connectome_service: &(dyn ConnectomeService + Send + Sync),
+    cortical_id_b64: &str,
+    declared_name: &str,
+    direction: &str,
+    declared_dimensions: (usize, usize, usize),
+    device_count: usize,
+    exists: bool,
+) -> RegistrationAreaDiff {
+    let declared_per_device = registration_per_device_dimensions(declared_dimensions, device_count);
+    let live = if exists {
+        connectome_service
+            .get_cortical_area(cortical_id_b64)
+            .await
+            .ok()
+    } else {
+        None
+    };
+    let live_dimensions = live.as_ref().map(|area| area.dimensions);
+    let live_per_device_dimensions = live
+        .as_ref()
+        .and_then(|area| area.cortical_dimensions_per_device);
+    let live_device_count = live.as_ref().and_then(|area| {
+        area.properties
+            .get("dev_count")
+            .and_then(|v| v.as_u64())
+            .map(|u| u as usize)
+            .or(area.dev_count)
+    });
+    let matches = live_dimensions == Some(declared_dimensions)
+        && live_per_device_dimensions == Some(declared_per_device)
+        && live_device_count == Some(device_count);
+    let triplet = |d: (usize, usize, usize)| [d.0, d.1, d.2];
+    RegistrationAreaDiff {
+        cortical_id: cortical_id_b64.to_string(),
+        name: live
+            .map(|area| area.name)
+            .unwrap_or_else(|| declared_name.to_string()),
+        direction: direction.to_string(),
+        declared_dimensions: triplet(declared_dimensions),
+        declared_per_device_dimensions: triplet(declared_per_device),
+        declared_device_count: device_count,
+        live_dimensions: live_dimensions.map(triplet),
+        live_per_device_dimensions: live_per_device_dimensions.map(triplet),
+        live_device_count,
+        matches,
+    }
+}
+
+/// Declared vs live geometry for every area a device registration resolves to.
+///
+/// Same derivation as [`auto_create_cortical_areas_from_device_registrations`]
+/// (positions, encoder widths, grouped scalar strips); nothing is created or updated.
+pub async fn diff_device_registrations(
+    state: &ApiState,
+    device_registrations: &serde_json::Value,
+) -> Vec<RegistrationAreaDiff> {
+    let mut areas = Vec::new();
+    reconcile_device_registrations(
+        state,
+        device_registrations,
+        RegistrationPass::Collect(&mut areas),
+        None,
+    )
+    .await;
+    areas
+}
+
+/// Stable error code of the 409 returned when a registration's declared dimensions
+/// differ from an existing area's.
+pub const REGISTRATION_DEPTH_CONFLICT_CODE: &str = "registration_depth_conflict";
+
+/// True when an existing area's total dimensions differ from the declared ones on any
+/// axis, in either direction. A missing area never conflicts (it is created at the
+/// declared size).
+fn is_dimension_conflict(area: &RegistrationAreaDiff) -> bool {
+    area.live_dimensions
+        .is_some_and(|live| live != area.declared_dimensions)
+}
+
+/// Areas whose live dimensions differ from what the registration declares.
+///
+/// Read-only. Empty when the registration may proceed, and also when auto-create is
+/// disabled (that pass changes nothing, so there is nothing to conflict with).
+pub async fn registration_dimension_conflicts(
+    state: &ApiState,
+    device_registrations: &serde_json::Value,
+) -> Vec<RegistrationAreaDiff> {
+    match load_config(None, None) {
+        Ok(config) if config.agent.auto_create_missing_cortical_areas => {}
+        _ => return Vec::new(),
+    }
+    diff_device_registrations(state, device_registrations)
+        .await
+        .into_iter()
+        .filter(is_dimension_conflict)
+        .collect()
+}
+
+/// The 409 error for a non-empty conflict list from [`registration_dimension_conflicts`].
+pub fn registration_conflict_error(conflicts: &[RegistrationAreaDiff]) -> ApiError {
+    ApiError::conflict(format!(
+        "Registration declares different dimensions than {} existing area(s); registration does not resize areas",
+        conflicts.len()
+    ))
+    .with_error_code(REGISTRATION_DEPTH_CONFLICT_CODE)
+    .with_conflicts(serde_json::to_value(conflicts).unwrap_or(serde_json::Value::Null))
+}
+
+/// Stable error code of the 409 returned when a registration declares an IO area that sits
+/// on another agent's IO plate (or, for a legacy agent, on any plate).
+pub const IO_AREA_ASSIGNED_TO_OTHER_AGENT_CODE: &str = "io_area_assigned_to_other_agent";
+
+/// Stable error code of the 409 returned when a delete, re-index or move touches an area that
+/// sits on an IO plate. The plate must be unlocked first.
+pub const IO_AREA_ASSIGNED_CODE: &str = "io_area_assigned";
+
+/// Stable error code of the 400 returned when a generic area update writes `io_plate_id`.
+pub const IO_PLATE_ID_WRITE_REFUSED_CODE: &str = "io_plate_id_not_writable";
+
+/// One declared area that sits on a plate the registering agent does not own.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct IoPlateClash {
+    /// Base64 cortical id.
+    pub cortical_id: String,
+    /// Live area name.
+    pub name: String,
+    /// UUID of the owner of the plate the area is on.
+    pub owner_agent_uuid: String,
+    /// Label of that plate (the owner's agent name).
+    pub owner_label: String,
+    pub plate_id: String,
+}
+
+/// Why a registration was refused. Nothing was changed when this is returned.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct RegistrationRefusal {
+    pub clashes: Vec<IoPlateClash>,
+    pub dimension_conflicts: Vec<RegistrationAreaDiff>,
+    /// Units that found no free unit index (UUID agents only).
+    pub exhausted: Vec<IoIndexExhausted>,
+}
+
+/// A declared unit for which every unit index is taken or in use.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct IoIndexExhausted {
+    /// `"input"` or `"output"`.
+    pub direction: String,
+    pub unit: String,
+    /// Highest index a unit can have (`CorticalUnitIndex` is a `u16`).
+    pub max_index: u16,
+}
+
+/// Stable error code of the 409 returned when a UUID agent's unit finds no free unit index.
+pub const IO_UNIT_INDEXES_EXHAUSTED_CODE: &str = "io_unit_indexes_exhausted";
+
+/// What an accepted registration left behind.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RegistrationOutcome {
+    /// Plate of the agent (UUID agents only; `None` for legacy agents).
+    pub plate_id: Option<String>,
+    /// Declared areas that exist after the registration (base64 ids).
+    pub area_ids: Vec<String>,
+    /// The whole assignment map of the agent's plate (UUID agents only; empty for legacy
+    /// agents): `io_index_key(direction, unit, local index)` to the unit index FEAGI assigned.
+    /// The agent keeps addressing its device by the local index. Callers store the registration
+    /// rewritten by [`remap_registration_indexes`] (see `assigned_registrations`) so routing
+    /// and ownership see the assigned indexes, and keep the declared one as allocator input.
+    pub index_map: BTreeMap<String, u16>,
+    /// Plain developer messages (a declared index could not be taken).
+    pub notices: Vec<String>,
+}
+
+/// The 409 error for a refused registration. IO plate clashes use
+/// [`IO_AREA_ASSIGNED_TO_OTHER_AGENT_CODE`]; a refusal with only dimension conflicts falls back
+/// to [`registration_conflict_error`].
+pub fn registration_refusal_error(refusal: &RegistrationRefusal) -> ApiError {
+    if !refusal.exhausted.is_empty() {
+        let list: Vec<String> = refusal
+            .exhausted
+            .iter()
+            .map(|e| format!("{} unit '{}'", e.direction, e.unit))
+            .collect();
+        return ApiError::conflict(format!(
+            "Registration refused, nothing was changed: no free unit index (0..={}) left for {}",
+            refusal.exhausted.first().map(|e| e.max_index).unwrap_or(0),
+            list.join(", ")
+        ))
+        .with_error_code(IO_UNIT_INDEXES_EXHAUSTED_CODE)
+        .with_conflicts(
+            serde_json::to_value(&refusal.exhausted).unwrap_or(serde_json::Value::Null),
+        );
+    }
+    if refusal.clashes.is_empty() {
+        return registration_conflict_error(&refusal.dimension_conflicts);
+    }
+    let list: Vec<String> = refusal
+        .clashes
+        .iter()
+        .map(|c| {
+            format!(
+                "{} ({}) is owned by '{}'",
+                c.name, c.cortical_id, c.owner_label
+            )
+        })
+        .collect();
+    ApiError::conflict(format!(
+        "Registration refused, nothing was changed: {} declared IO area(s) belong to another agent: {}",
+        refusal.clashes.len(),
+        list.join("; ")
+    ))
+    .with_error_code(IO_AREA_ASSIGNED_TO_OTHER_AGENT_CODE)
+    .with_conflicts(serde_json::to_value(&refusal.clashes).unwrap_or(serde_json::Value::Null))
+}
+
+/// Registration for a legacy agent (no permanent UUID): works on Unassigned areas, never
+/// stamps ownership, and is refused when it declares an Assigned area (the refusal is logged;
+/// nothing is changed). Prefer [`reconcile_device_registrations_for_agent`].
 pub async fn auto_create_cortical_areas_from_device_registrations(
     state: &ApiState,
     device_registrations: &serde_json::Value,
 ) {
-    let config = match load_config(None, None) {
-        Ok(config) => config,
-        Err(e) => {
-            warn!(
-                "⚠️ [API] Failed to load FEAGI configuration for auto-create: {}",
-                e
-            );
+    if let Err(refusal) = reconcile_checked(state, device_registrations, None, false, None).await {
+        warn!(
+            "[API] Legacy registration refused, nothing changed: {} declared IO area(s) are on an IO plate",
+            refusal.clashes.len()
+        );
+    }
+}
+
+/// Registration entry point that knows who is registering.
+///
+/// Check pass (no mutation): every declared area is classified; a UUID agent is refused when
+/// one sits on another owner's plate, a legacy agent when one sits on any plate, and a declared
+/// area whose live size differs is a dimension conflict. Any clash refuses the whole
+/// registration. Apply pass: create or reuse areas as before, then a UUID agent's declared areas
+/// are put on its plate (`label` names the plate).
+#[cfg(feature = "feagi-agent")]
+pub async fn reconcile_device_registrations_for_agent(
+    state: &ApiState,
+    identity: &feagi_agent::server::AgentIdentityKey,
+    label: &str,
+    device_registrations: &serde_json::Value,
+) -> Result<RegistrationOutcome, RegistrationRefusal> {
+    let owner = identity
+        .uuid()
+        .map(|uuid| (uuid.to_string(), label.to_string()));
+    // The id the agent is connected under: areas it feeds or reads itself never block it.
+    let requester: Option<String> = state.agent_handler.as_ref().and_then(|handler| {
+        handler
+            .lock()
+            .ok()
+            .and_then(|guard| guard.get_identity_session_ids().get(identity).cloned())
+    });
+    reconcile_checked(
+        state,
+        device_registrations,
+        owner,
+        true,
+        requester.as_deref(),
+    )
+    .await
+}
+
+/// Re-apply every connected session's device registrations through its own identity, as done
+/// after a genome load: a UUID agent keeps its IO plate and a legacy agent never stamps one.
+/// A refused session is skipped (its areas stay as the genome has them) and logged.
+#[cfg(feature = "feagi-agent")]
+pub async fn reapply_device_registrations_for_connected_agents(state: &ApiState) {
+    let Some(handler) = &state.agent_handler else {
+        return;
+    };
+    // Local (declared) blobs are the allocator input; the stored ones carry assigned indexes.
+    let sessions: Vec<(
+        feagi_io::AgentID,
+        feagi_agent::server::AgentIdentityKey,
+        String,
+        serde_json::Value,
+    )> = {
+        let mut guard = handler.lock().unwrap();
+        let ids: Vec<(feagi_io::AgentID, String)> = guard
+            .get_all_registered_agents()
+            .iter()
+            .map(|(sid, (descriptor, _))| (*sid, descriptor.agent_name().to_string()))
+            .collect();
+        ids.into_iter()
+            .filter_map(|(sid, label)| {
+                let regs = guard.declared_registrations_for_session(sid)?.clone();
+                let identity = guard.reconcile_identity_for_session(sid)?;
+                Some((sid, identity, label, regs))
+            })
+            .collect()
+    };
+    for (session_id, identity, label, device_regs) in sessions {
+        match reconcile_device_registrations_for_agent(state, &identity, &label, &device_regs).await
+        {
+            Ok(outcome) => {
+                // Same assignments as before (the plate keeps them): the stored blobs are
+                // rewritten again and a confirmed session stays confirmed.
+                let (assigned, assignments) = assigned_registrations(&device_regs, &outcome);
+                handler.lock().unwrap().record_reconcile_success(
+                    session_id,
+                    assigned,
+                    &assignments,
+                );
+            }
+            Err(refusal) => {
+                // Registration never resizes areas and never takes another agent's areas:
+                // leave this agent's areas as the genome has them.
+                warn!(
+                    "[API] Skipping device-registration reconcile after genome load for '{}': {} area(s) on another agent's IO plate, {} area(s) differ from the declared dimensions",
+                    label,
+                    refusal.clashes.len(),
+                    refusal.dimension_conflicts.len()
+                );
+            }
+        }
+    }
+}
+
+/// The `io_index_key` of every `(direction, unit, local index)` a registration declares.
+/// Used to pick, from a plate's whole index map, the entries of the units one configuration
+/// declared.
+pub fn declared_io_index_keys(device_registrations: &Value) -> std::collections::BTreeSet<String> {
+    declared_unit_entries(device_registrations)
+        .into_iter()
+        .map(|(is_input, unit_key, local, _)| {
+            feagi_structures::genomic::io_plates::io_index_key(is_input, &unit_key, local)
+        })
+        .collect()
+}
+
+/// Every `(direction, unit, local index)` a registration declares, with the single-entry
+/// registration that derives its areas.
+fn declared_unit_entries(device_registrations: &Value) -> Vec<(bool, String, u16, Value)> {
+    let mut out = Vec::new();
+    for (field, is_input) in [
+        ("input_units_and_encoder_properties", true),
+        ("output_units_and_decoder_properties", false),
+    ] {
+        let Some(units) = device_registrations.get(field).and_then(|v| v.as_object()) else {
+            continue;
+        };
+        for (unit_key, defs) in units {
+            let Some(defs) = defs.as_array() else {
+                continue;
+            };
+            for entry in defs {
+                let Some(local) = entry
+                    .as_array()
+                    .and_then(|pair| pair.first())
+                    .and_then(|def| def.get("cortical_unit_index"))
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u16::try_from(v).ok())
+                else {
+                    continue;
+                };
+                let single = serde_json::json!({
+                    field: { unit_key.clone(): [entry.clone()] }
+                });
+                out.push((is_input, unit_key.clone(), local, single));
+            }
+        }
+    }
+    out
+}
+
+/// Key of the motor unit a servo sensor's `motor_servo_group_id` refers to (the grouped servo
+/// strips sit beside the positional servo with that unit index).
+const SERVO_GROUP_MOTOR_UNIT_KEY: &str = "PositionalServo";
+
+/// Sensor and motor unit keys a feedback registration ties together. Must stay in step with
+/// `FeedBackRegistration::get_sensor_motor_cortical_units` in feagi-sensorimotor (a test
+/// compares them).
+pub fn feedback_unit_keys(variant: &str) -> Option<(&'static str, &'static str)> {
+    match variant {
+        "SegmentedVisionWithGaze" => Some(("SegmentedVision", "Gaze")),
+        "SegmentedVisionWithImageFiltering" => Some(("SegmentedVision", "DynamicImageProcessing")),
+        "VisionWithImageFiltering" => Some(("Vision", "DynamicImageProcessing")),
+        _ => None,
+    }
+}
+
+/// The registration with every unit index it holds replaced by the index assigned on the plate
+/// (`index_map`, keyed by `io_index_key`). Entries without an assignment are kept.
+///
+/// Fields rewritten:
+/// 1. `cortical_unit_index` of every unit in `input_units_and_encoder_properties` and
+///    `output_units_and_decoder_properties`;
+/// 2. `motor_servo_group_id` in every channel's `device_properties` of a `Servo` input unit
+///    (a reference to the `PositionalServo` output unit with that unit index);
+/// 3. `sensor_unit_index` and `motor_unit_index` of every entry of
+///    `feedbacks.registered_feedbacks` (the unit types come from the feedback variant).
+pub fn remap_registration_indexes(
+    device_registrations: &Value,
+    index_map: &BTreeMap<String, u16>,
+) -> Value {
+    let mut out = device_registrations.clone();
+    for (field, is_input) in [
+        ("input_units_and_encoder_properties", true),
+        ("output_units_and_decoder_properties", false),
+    ] {
+        let Some(units) = out.get_mut(field).and_then(|v| v.as_object_mut()) else {
+            continue;
+        };
+        for (unit_key, defs) in units.iter_mut() {
+            let Some(defs) = defs.as_array_mut() else {
+                continue;
+            };
+            for entry in defs {
+                let Some(def) = entry.as_array_mut().and_then(|pair| pair.first_mut()) else {
+                    continue;
+                };
+                let Some(local) = def
+                    .get("cortical_unit_index")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u16::try_from(v).ok())
+                else {
+                    continue;
+                };
+                if let Some(assigned) = index_map.get(&io_index_key(is_input, unit_key, local)) {
+                    def["cortical_unit_index"] = serde_json::json!(*assigned);
+                }
+            }
+        }
+    }
+    remap_servo_group_references(&mut out, index_map);
+    remap_feedback_references(&mut out, index_map);
+    out
+}
+
+/// Field 2 of [`remap_registration_indexes`].
+fn remap_servo_group_references(out: &mut Value, index_map: &BTreeMap<String, u16>) {
+    let Some(defs) = out
+        .get_mut("input_units_and_encoder_properties")
+        .and_then(|v| v.get_mut("Servo"))
+        .and_then(|v| v.as_array_mut())
+    else {
+        return;
+    };
+    for entry in defs {
+        let Some(def) = entry.as_array_mut().and_then(|pair| pair.first_mut()) else {
+            continue;
+        };
+        let Some(channels) = def
+            .get_mut("device_grouping")
+            .and_then(|v| v.as_array_mut())
+        else {
+            continue;
+        };
+        for channel in channels {
+            let Some(props) = channel.get_mut("device_properties") else {
+                continue;
+            };
+            let Some(group) = props
+                .get("motor_servo_group_id")
+                .and_then(|v| v.as_u64())
+                .and_then(|v| u16::try_from(v).ok())
+            else {
+                continue;
+            };
+            if let Some(assigned) =
+                index_map.get(&io_index_key(false, SERVO_GROUP_MOTOR_UNIT_KEY, group))
+            {
+                props["motor_servo_group_id"] = serde_json::json!(*assigned);
+            }
+        }
+    }
+}
+
+/// Field 3 of [`remap_registration_indexes`].
+fn remap_feedback_references(out: &mut Value, index_map: &BTreeMap<String, u16>) {
+    let Some(feedbacks) = out
+        .get_mut("feedbacks")
+        .and_then(|v| v.get_mut("registered_feedbacks"))
+        .and_then(|v| v.as_array_mut())
+    else {
+        return;
+    };
+    for entry in feedbacks {
+        let Some(pair) = entry.as_array_mut() else {
+            continue;
+        };
+        let Some((sensor_key, motor_key)) = pair
+            .get(1)
+            .and_then(|v| v.as_object())
+            .and_then(|variant| variant.keys().next())
+            .and_then(|name| feedback_unit_keys(name))
+        else {
+            continue;
+        };
+        let Some(targets) = pair.first_mut() else {
+            continue;
+        };
+        for (field, is_input, unit_key) in [
+            ("sensor_unit_index", true, sensor_key),
+            ("motor_unit_index", false, motor_key),
+        ] {
+            let Some(local) = targets
+                .get(field)
+                .and_then(|v| v.as_u64())
+                .and_then(|v| u16::try_from(v).ok())
+            else {
+                continue;
+            };
+            if let Some(assigned) = index_map.get(&io_index_key(is_input, unit_key, local)) {
+                targets[field] = serde_json::json!(*assigned);
+            }
+        }
+    }
+}
+
+/// What a reconciled session's registrations hold once the allocation is applied: the
+/// registration rewritten to assigned indexes and the assignment list of the units the
+/// registration declared. One function for every call site (queued pass, auto-create pass,
+/// genome reload).
+#[cfg(feature = "feagi-agent")]
+pub fn assigned_registrations(
+    declared: &Value,
+    outcome: &RegistrationOutcome,
+) -> (
+    Value,
+    Vec<
+        feagi_agent::command_and_control::agent_embodiment_configuration_message::IoIndexAssignment,
+    >,
+) {
+    use feagi_agent::command_and_control::agent_embodiment_configuration_message::IoIndexAssignment;
+    let assigned = remap_registration_indexes(declared, &outcome.index_map);
+    let assignments =
+        IoIndexAssignment::from_index_map(&outcome.index_map, &declared_io_index_keys(declared));
+    (assigned, assignments)
+}
+
+/// Where a UUID agent's new areas go: the plate anchor, and each unit's ordinal on the plate
+/// (entries that were already on the plate first, by assigned index, then new ones in order).
+fn plate_placement(
+    anchor: [i32; 3],
+    persisted: &BTreeMap<String, u16>,
+    declared: &[DeclaredIoUnit],
+    index_map: &BTreeMap<String, u16>,
+) -> PlatePlacement {
+    let mut by_unit: HashMap<(bool, String), (Vec<u16>, Vec<u16>)> = HashMap::new();
+    for (key, assigned) in persisted {
+        if let Some((is_input, unit, _)) = parse_io_index_key(key) {
+            by_unit
+                .entry((is_input, unit.to_string()))
+                .or_default()
+                .0
+                .push(*assigned);
+        }
+    }
+    let mut sorted: Vec<&DeclaredIoUnit> = declared.iter().collect();
+    sorted.sort_by_key(|u| u.local_index);
+    for unit in sorted {
+        let key = unit.key();
+        if persisted.contains_key(&key) {
+            continue;
+        }
+        if let Some(assigned) = index_map.get(&key) {
+            by_unit
+                .entry((unit.is_input, unit.unit_key.clone()))
+                .or_default()
+                .1
+                .push(*assigned);
+        }
+    }
+    let mut ordinals = HashMap::new();
+    for ((is_input, unit), (mut old, new)) in by_unit {
+        old.sort_unstable();
+        for (n, assigned) in old.into_iter().chain(new).enumerate() {
+            ordinals.insert((is_input, unit.clone(), assigned), n as u16);
+        }
+    }
+    PlatePlacement { anchor, ordinals }
+}
+
+async fn reconcile_checked(
+    state: &ApiState,
+    device_registrations: &serde_json::Value,
+    owner: Option<(String, String)>,
+    include_dimension_conflicts: bool,
+    requester: Option<&str>,
+) -> Result<RegistrationOutcome, RegistrationRefusal> {
+    let connectome_service = state.connectome_service.as_ref();
+    let mut refusal = RegistrationRefusal::default();
+
+    // UUID agent: every agent gets its own IO areas. Decide the unit index of each declared
+    // unit on its plate first (nothing written), then work on the registration with the
+    // assigned indexes.
+    let mut remapped: Option<Value> = None;
+    let mut placement_inputs: Option<PlacementInputs> = None;
+    let mut index_map: BTreeMap<String, u16> = BTreeMap::new();
+    let mut notices: Vec<String> = Vec::new();
+    if let Some((uuid, _)) = &owner {
+        let own_plate = connectome_service
+            .get_io_plate_for_owner(uuid)
+            .await
+            .ok()
+            .flatten();
+        let persisted = own_plate
+            .as_ref()
+            .map(|p| p.index_map.clone())
+            .unwrap_or_default();
+        let mut declared: Vec<DeclaredIoUnit> = Vec::new();
+        for (is_input, unit_key, local_index, single) in declared_unit_entries(device_registrations)
+        {
+            let sub_areas: Vec<DeclaredIoSubArea> = diff_device_registrations(state, &single)
+                .await
+                .iter()
+                .filter_map(|d| {
+                    Some(DeclaredIoSubArea {
+                        cortical_id: CorticalID::try_from_base_64(&d.cortical_id).ok()?,
+                        dimensions: (
+                            d.declared_dimensions[0],
+                            d.declared_dimensions[1],
+                            d.declared_dimensions[2],
+                        ),
+                    })
+                })
+                .collect();
+            if !sub_areas.is_empty() {
+                declared.push(DeclaredIoUnit {
+                    is_input,
+                    unit_key,
+                    local_index,
+                    sub_areas,
+                });
+            }
+        }
+        let on_plate: HashSet<String> = connectome_service
+            .list_io_plates()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|p| p.area_ids)
+            .collect();
+        let in_use = connected_agents_using_areas(state, requester);
+        let existing: Vec<ExistingIoArea> = connectome_service
+            .list_cortical_areas()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|a| {
+                let id = CorticalID::try_from_base_64(&a.cortical_id).ok()?;
+                matches!(id.as_bytes()[0], b'i' | b'o').then(|| ExistingIoArea {
+                    cortical_id: id,
+                    dimensions: a.dimensions,
+                    on_plate: on_plate.contains(&a.cortical_id),
+                    in_use: in_use.contains_key(&a.cortical_id),
+                })
+            })
+            .collect();
+        match allocate_unit_indexes(&persisted, &declared, &existing) {
+            Ok(allocation) => {
+                remapped = Some(remap_registration_indexes(
+                    device_registrations,
+                    &allocation.index_map,
+                ));
+                placement_inputs = Some((
+                    own_plate.as_ref().map(|p| p.anchor),
+                    persisted.clone(),
+                    declared,
+                ));
+                index_map = allocation.index_map;
+                notices = allocation.notices;
+            }
+            Err(IndexAllocationError::NoFreeIndex { unit_key, is_input }) => {
+                refusal.exhausted.push(IoIndexExhausted {
+                    direction: if is_input { "input" } else { "output" }.to_string(),
+                    unit: unit_key,
+                    max_index: MAX_IO_UNIT_INDEX,
+                });
+                return Err(refusal);
+            }
+        }
+    }
+    let effective_registrations: &Value = remapped.as_ref().unwrap_or(device_registrations);
+
+    let diffs = diff_device_registrations(state, effective_registrations).await;
+    for diff in &diffs {
+        if diff.live_dimensions.is_none() {
+            continue; // R-a: missing, will be created and assigned.
+        }
+        match connectome_service
+            .get_io_plate_for_area(&diff.cortical_id)
+            .await
+        {
+            Ok(Some(plate)) => {
+                let mine = owner
+                    .as_ref()
+                    .is_some_and(|(uuid, _)| *uuid == plate.owner_agent_uuid);
+                if !mine {
+                    refusal.clashes.push(IoPlateClash {
+                        cortical_id: diff.cortical_id.clone(),
+                        name: diff.name.clone(),
+                        owner_agent_uuid: plate.owner_agent_uuid.clone(),
+                        owner_label: plate.label.clone(),
+                        plate_id: plate.plate_id.clone(),
+                    });
+                }
+            }
+            Ok(None) => {}
+            Err(e) => warn!(
+                "[API] Could not read the IO plate of area '{}' during registration: {}",
+                diff.cortical_id, e
+            ),
+        }
+    }
+    if include_dimension_conflicts {
+        let enabled = matches!(
+            load_config(None, None),
+            Ok(config) if config.agent.auto_create_missing_cortical_areas
+        );
+        if enabled {
+            refusal.dimension_conflicts = diffs
+                .iter()
+                .filter(|d| is_dimension_conflict(d))
+                .cloned()
+                .collect();
+        }
+    }
+    if !refusal.clashes.is_empty() || !refusal.dimension_conflicts.is_empty() {
+        return Err(refusal);
+    }
+
+    // A UUID agent's new areas are placed relative to its plate. A first registration creates the
+    // plate (empty) now, so its anchor is the next free slot before this agent's areas exist.
+    let mut placement: Option<PlatePlacement> = None;
+    if let (Some((uuid, label)), Some((anchor, persisted, declared))) = (&owner, placement_inputs) {
+        let anchor = match anchor {
+            Some(anchor) => Some(anchor),
+            None => {
+                let created = with_change_context(
+                    ChangeContext {
+                        source: ChangeSource::DeviceRegistration,
+                        ..current_change_context()
+                    },
+                    connectome_service.assign_io_areas(uuid, label, Vec::new()),
+                )
+                .await;
+                match created {
+                    Ok(_) => connectome_service
+                        .get_io_plate_for_owner(uuid)
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|p| p.anchor),
+                    Err(e) => {
+                        warn!(
+                            "[API] Could not create the IO plate before placing areas: {}",
+                            e
+                        );
+                        None
+                    }
+                }
+            }
+        };
+        placement = anchor.map(|anchor| plate_placement(anchor, &persisted, &declared, &index_map));
+    }
+
+    // Changes made here are machine-local: tag them so consumers that share genome
+    // edits between instances can keep them local. Inherit the caller's attribution.
+    let context = ChangeContext {
+        source: ChangeSource::DeviceRegistration,
+        ..current_change_context()
+    };
+    with_change_context(
+        context,
+        reconcile_device_registrations(
+            state,
+            effective_registrations,
+            RegistrationPass::Apply,
+            placement.as_ref(),
+        ),
+    )
+    .await;
+
+    let mut outcome = RegistrationOutcome::default();
+    for diff in &diffs {
+        if connectome_service
+            .get_cortical_area(&diff.cortical_id)
+            .await
+            .is_ok()
+        {
+            outcome.area_ids.push(diff.cortical_id.clone());
+        }
+    }
+    if let Some((uuid, label)) = owner {
+        if !outcome.area_ids.is_empty() {
+            let assign = with_change_context(
+                ChangeContext {
+                    source: ChangeSource::DeviceRegistration,
+                    ..current_change_context()
+                },
+                connectome_service.assign_io_areas(&uuid, &label, outcome.area_ids.clone()),
+            )
+            .await;
+            match assign {
+                Ok(plate_id) => {
+                    outcome.plate_id = Some(plate_id);
+                    if !index_map.is_empty() {
+                        let saved = with_change_context(
+                            ChangeContext {
+                                source: ChangeSource::DeviceRegistration,
+                                ..current_change_context()
+                            },
+                            connectome_service.set_io_plate_index_map(&uuid, index_map.clone()),
+                        )
+                        .await;
+                        if let Err(e) = saved {
+                            warn!("[API] Could not save the IO plate index map: {}", e);
+                        }
+                    }
+                }
+                Err(e) => warn!(
+                    "[API] Could not assign registered IO areas to a plate: {}",
+                    e
+                ),
+            }
+        }
+    }
+    outcome.index_map = index_map;
+    outcome.notices = notices;
+    Ok(outcome)
+}
+
+async fn reconcile_device_registrations(
+    state: &ApiState,
+    device_registrations: &serde_json::Value,
+    mut pass: RegistrationPass<'_>,
+    placement: Option<&PlatePlacement>,
+) {
+    if matches!(pass, RegistrationPass::Apply) {
+        let config = match load_config(None, None) {
+            Ok(config) => config,
+            Err(e) => {
+                warn!(
+                    "⚠️ [API] Failed to load FEAGI configuration for auto-create: {}",
+                    e
+                );
+                return;
+            }
+        };
+
+        if !config.agent.auto_create_missing_cortical_areas {
             return;
         }
-    };
-
-    if !config.agent.auto_create_missing_cortical_areas {
-        return;
     }
 
     let connectome_service = state.connectome_service.as_ref();
@@ -1043,22 +2091,22 @@ pub async fn auto_create_cortical_areas_from_device_registrations(
                 };
 
                 // Precompute dimensions and positions for all sub-areas in this
-                // motor unit/group. Keep a guaranteed X-gap between neighboring
-                // areas regardless of their computed width.
+                // motor unit/group. Placement is the shared per-unit rule
+                // (`unit_placement`); pointer units then override with their own rule.
                 let mut expected_dimensions_by_sub: Vec<Option<(usize, usize, usize)>> =
                     vec![None; cortical_ids.len()];
-                let mut expected_position_by_sub: Vec<Option<(i32, i32, i32)>> =
+                let mut sub_templates: Vec<Option<SubAreaTemplate>> =
                     vec![None; cortical_ids.len()];
-                let mut previous_position_x: Option<i32> = None;
-                let mut previous_width: Option<i32> = None;
+                let mut sub_widths: Vec<i32> = vec![1; cortical_ids.len()];
                 for i in 0..cortical_ids.len() {
                     let sub_index = CorticalSubUnitIndex::from(i as u8);
                     let Some(unit_topology) = topology.get(&sub_index) else {
                         continue;
                     };
                     let (per_channel_width, per_channel_height, per_channel_depth) =
-                        registered_motor_channel_dimensions(
+                        registered_motor_area_dimensions(
                             motor_unit,
+                            i,
                             unit_topology,
                             decoder_properties,
                             frame_handling.as_deref(),
@@ -1069,23 +2117,29 @@ pub async fn auto_create_cortical_areas_from_device_registrations(
                         per_channel_depth,
                     );
                     expected_dimensions_by_sub[i] = Some(expected_dimensions);
-
-                    let y = unit_topology.relative_position[1] + (group_u16 as i32 * 20);
-                    let z = unit_topology.relative_position[2];
-                    let width_i32 = expected_dimensions.0 as i32;
-                    let x = if let (Some(prev_x), Some(_prev_w)) =
-                        (previous_position_x, previous_width)
-                    {
-                        // Areas are anchored from their minimum X and extend to +X.
-                        // To keep a fixed empty gap when placing current area on the
-                        // left of previous area:
-                        // current_x + current_width + gap <= previous_x
-                        prev_x - width_i32 - MOTOR_AREA_X_GAP_VOXELS
-                    } else {
-                        unit_topology.relative_position[0]
+                    sub_widths[i] = expected_dimensions.0 as i32;
+                    sub_templates[i] = Some(SubAreaTemplate {
+                        position: unit_topology.relative_position,
+                        height: unit_topology.channel_dimensions_default[1] as i32,
+                    });
+                }
+                let (stack_index, anchor) = match placement {
+                    Some(p) => (p.stack_index(false, motor_unit_key, group_u16), p.anchor),
+                    None => (group_u16, [0; 3]),
+                };
+                let shared_positions =
+                    unit_sub_area_positions(stack_index, &sub_templates, &sub_widths, true);
+                let mut expected_position_by_sub: Vec<Option<(i32, i32, i32)>> =
+                    vec![None; cortical_ids.len()];
+                for i in 0..cortical_ids.len() {
+                    let sub_index = CorticalSubUnitIndex::from(i as u8);
+                    let (Some(unit_topology), Some(shared)) =
+                        (topology.get(&sub_index), shared_positions[i])
+                    else {
+                        continue;
                     };
-                    expected_position_by_sub[i] =
-                        Some(if motor_unit == MotorCorticalUnit::SpatialPointer {
+                    expected_position_by_sub[i] = Some(offset_position(
+                        if motor_unit == MotorCorticalUnit::SpatialPointer {
                             spatial_pointer_world_position(
                                 unit_topology.relative_position,
                                 frame_handling.as_deref(),
@@ -1097,10 +2151,10 @@ pub async fn auto_create_cortical_areas_from_device_registrations(
                                 frame_handling.as_deref(),
                             )
                         } else {
-                            (x, y, z)
-                        });
-                    previous_position_x = Some(x);
-                    previous_width = Some(width_i32);
+                            shared
+                        },
+                        anchor,
+                    ));
                 }
 
                 if motor_unit == MotorCorticalUnit::PositionalServo {
@@ -1142,6 +2196,15 @@ pub async fn auto_create_cortical_areas_from_device_registrations(
                         } else {
                             format!("{}-{}", resolved_base_name, i)
                         };
+                    // Types with per-area display names: "<label> (<area>)" or
+                    // "<type> (<area>) Unit <n>" so units are told apart.
+                    let resolved_name = motor_unit
+                        .build_sub_unit_area_name(
+                            registration_unit_label(unit_def).as_deref(),
+                            i,
+                            group_u16,
+                        )
+                        .unwrap_or(resolved_name);
                     let exists = match connectome_service
                         .cortical_area_exists(&cortical_id_b64)
                         .await
@@ -1191,6 +2254,22 @@ pub async fn auto_create_cortical_areas_from_device_registrations(
                         }
                     };
 
+                    if let RegistrationPass::Collect(out) = &mut pass {
+                        out.push(
+                            build_registration_area_diff(
+                                connectome_service,
+                                &cortical_id_b64,
+                                &resolved_name,
+                                "opu",
+                                expected_dimensions,
+                                device_count,
+                                exists,
+                            )
+                            .await,
+                        );
+                        continue;
+                    }
+
                     if exists {
                         // Area exists: reconcile structural properties from registrations.
                         // Preserve user-defined layout by not mutating existing position.
@@ -1214,14 +2293,22 @@ pub async fn auto_create_cortical_areas_from_device_registrations(
                             .and_then(|v| v.as_u64())
                             .map(|u| u as usize)
                             .or(current.dev_count);
+                        if current.dimensions != expected_dimensions {
+                            // Registration never resizes an existing area; the pre-check
+                            // reports this as a conflict, so only a concurrent edit lands here.
+                            warn!(
+                                "[API] Area '{}' ({}) changed size during registration (live {:?}, declared {:?}); left untouched",
+                                current.name, cortical_id_b64, current.dimensions, expected_dimensions
+                            );
+                            continue;
+                        }
                         let expected_per_device =
                             registration_per_device_dimensions(expected_dimensions, device_count);
-                        let dimensions_mismatch = current.dimensions != expected_dimensions;
                         let dev_count_mismatch = current_dev_count != Some(device_count);
                         let per_device_mismatch =
                             current.cortical_dimensions_per_device != Some(expected_per_device);
 
-                        if dimensions_mismatch || dev_count_mismatch || per_device_mismatch {
+                        if dev_count_mismatch || per_device_mismatch {
                             let changes =
                                 registration_dimension_changes(expected_dimensions, device_count);
                             if let Err(e) = genome_service
@@ -1268,8 +2355,9 @@ pub async fn auto_create_cortical_areas_from_device_registrations(
 
                     let friendly_name = resolved_name;
                     let (per_channel_width, per_channel_height, per_channel_depth) =
-                        registered_motor_channel_dimensions(
+                        registered_motor_area_dimensions(
                             motor_unit,
+                            i,
                             unit_topology,
                             decoder_properties,
                             frame_handling.as_deref(),
@@ -1316,6 +2404,12 @@ pub async fn auto_create_cortical_areas_from_device_registrations(
                             serde_json::Value::String(rid.clone()),
                         );
                     }
+                    // Creation default only. An existing area keeps the value stored
+                    // on it, including off.
+                    properties.insert(
+                        "mp_driven_psp".to_string(),
+                        serde_json::json!(motor_unit.get_default_mp_driven_psp()),
+                    );
 
                     to_create.push(CreateCorticalAreaParams {
                         cortical_id: cortical_id_b64.clone(),
@@ -1332,11 +2426,12 @@ pub async fn auto_create_cortical_areas_from_device_registrations(
                         psp_uniform_distribution: None,
                         firing_threshold_increment: None,
                         firing_threshold_limit: None,
-                        consecutive_fire_count: None,
+                        consecutive_fire_count: motor_unit.get_default_consecutive_fire_count(),
                         snooze_period: None,
                         refractory_period: None,
                         leak_coefficient: None,
                         leak_variability: None,
+                        neuron_constant_leak: None,
                         burst_engine_active: None,
                         properties: Some(properties),
                     });
@@ -1497,6 +2592,41 @@ pub async fn auto_create_cortical_areas_from_device_registrations(
                         HashMap::new()
                     };
 
+                // Shared per-unit placement (`unit_placement`). SegmentedVision units already
+                // separate in X (group offsets) and keep their existing Y/Z, so they skip the
+                // Y stride.
+                let mut sub_templates: Vec<Option<SubAreaTemplate>> =
+                    vec![None; cortical_ids.len()];
+                let mut sub_widths: Vec<i32> = vec![1; cortical_ids.len()];
+                for i in 0..cortical_ids.len() {
+                    let Some(unit_topology) = topology.get(&CorticalSubUnitIndex::from(i as u8))
+                    else {
+                        continue;
+                    };
+                    let dims = sensory_sub_area_dimensions(
+                        sensory_unit,
+                        encoder_properties,
+                        i,
+                        unit_topology,
+                        device_count,
+                    );
+                    sub_widths[i] = dims.0 as i32;
+                    sub_templates[i] = Some(SubAreaTemplate {
+                        position: unit_topology.relative_position,
+                        height: unit_topology.channel_dimensions_default[1] as i32,
+                    });
+                }
+                let (stack_index, anchor) = match placement {
+                    Some(p) => (p.stack_index(true, sensory_unit_key, group_u16), p.anchor),
+                    None => (group_u16, [0; 3]),
+                };
+                let shared_positions = unit_sub_area_positions(
+                    stack_index,
+                    &sub_templates,
+                    &sub_widths,
+                    sensory_unit != SensoryCorticalUnit::SegmentedVision,
+                );
+
                 for (i, cortical_id) in cortical_ids.iter().enumerate() {
                     let cortical_id_b64 = cortical_id.as_base_64();
                     let sub_index = CorticalSubUnitIndex::from(i as u8);
@@ -1510,41 +2640,13 @@ pub async fn auto_create_cortical_areas_from_device_registrations(
                             continue;
                         }
                     };
-                    let template_w = unit_topology.channel_dimensions_default[0] as usize;
-                    let template_h = unit_topology.channel_dimensions_default[1] as usize;
-                    let template_d = unit_topology.channel_dimensions_default[2] as usize;
-                    let mut expected_dimensions =
-                        resolve_sensory_dimensions_from_encoder_properties(
-                            encoder_properties,
-                            i,
-                            (template_w, template_h, template_d),
-                        );
-                    // Grouped scalar strips: one X column per device. Percentage
-                    // encoders only pin Z depth, so a non-template depth (e.g. 50)
-                    // must not skip the width expand or the IPU collapses to 1
-                    // device (Servo). The same expand applies to Proximity and
-                    // MiscData so N-channel encoder IPUs match motor OPU width,
-                    // and to RawIMU / SmartIMU, whose encoders write channel
-                    // `c` at `c * channel_width` (6 or 8 columns per site).
-                    if matches!(
+                    let expected_dimensions = sensory_sub_area_dimensions(
                         sensory_unit,
-                        SensoryCorticalUnit::Servo
-                            | SensoryCorticalUnit::Proximity
-                            | SensoryCorticalUnit::MiscData
-                            | SensoryCorticalUnit::RawIMU
-                            | SensoryCorticalUnit::SmartIMU
-                    ) {
-                        let per_channel_x = if sensory_unit == SensoryCorticalUnit::Servo {
-                            template_w
-                        } else {
-                            expected_dimensions.0
-                        };
-                        expected_dimensions = apply_grouped_scalar_encoder_width(
-                            expected_dimensions,
-                            per_channel_x,
-                            device_count,
-                        );
-                    }
+                        encoder_properties,
+                        i,
+                        unit_topology,
+                        device_count,
+                    );
                     let group_x_offset = *segmented_group_x_offsets.get(&group_u16).unwrap_or(&0);
                     let existing_segmented_yz =
                         if sensory_unit == SensoryCorticalUnit::SegmentedVision {
@@ -1554,14 +2656,18 @@ pub async fn auto_create_cortical_areas_from_device_registrations(
                         } else {
                             None
                         };
+                    let (shared_x, shared_y, shared_z) = offset_position(
+                        shared_positions[i].unwrap_or((
+                            unit_topology.relative_position[0],
+                            unit_topology.relative_position[1],
+                            unit_topology.relative_position[2],
+                        )),
+                        anchor,
+                    );
                     let base_expected_position = (
-                        unit_topology.relative_position[0] + group_x_offset,
-                        existing_segmented_yz
-                            .map(|(y, _)| y)
-                            .unwrap_or(unit_topology.relative_position[1]),
-                        existing_segmented_yz
-                            .map(|(_, z)| z)
-                            .unwrap_or(unit_topology.relative_position[2]),
+                        shared_x + group_x_offset,
+                        existing_segmented_yz.map(|(y, _)| y).unwrap_or(shared_y),
+                        existing_segmented_yz.map(|(_, z)| z).unwrap_or(shared_z),
                     );
                     let mut expected_position = base_expected_position;
                     if sensory_unit == SensoryCorticalUnit::Servo {
@@ -1574,11 +2680,8 @@ pub async fn auto_create_cortical_areas_from_device_registrations(
                                     .get(&(motor_gid, motor_sub))
                                     .copied()
                                 {
-                                    expected_position = (
-                                        mx + SERVO_ENCODER_X_OFFSET_FROM_MATCHED_MOTOR_VOXELS,
-                                        my,
-                                        mz,
-                                    );
+                                    expected_position =
+                                        servo_encoder_position_from_motor((mx, my, mz));
                                 }
                             }
                         }
@@ -1598,6 +2701,15 @@ pub async fn auto_create_cortical_areas_from_device_registrations(
                         } else {
                             format!("{}-{}", resolved_base_name, i)
                         };
+                    // Types with per-area display names: "<label> (<area>)" or
+                    // "<type> (<area>) Unit <n>" so units are told apart.
+                    let resolved_name = sensory_unit
+                        .build_sub_unit_area_name(
+                            registration_unit_label(unit_def).as_deref(),
+                            i,
+                            group_u16,
+                        )
+                        .unwrap_or(resolved_name);
                     let exists = match connectome_service
                         .cortical_area_exists(&cortical_id_b64)
                         .await
@@ -1611,6 +2723,22 @@ pub async fn auto_create_cortical_areas_from_device_registrations(
                             continue;
                         }
                     };
+
+                    if let RegistrationPass::Collect(out) = &mut pass {
+                        out.push(
+                            build_registration_area_diff(
+                                connectome_service,
+                                &cortical_id_b64,
+                                &resolved_name,
+                                "ipu",
+                                expected_dimensions,
+                                device_count,
+                                exists,
+                            )
+                            .await,
+                        );
+                        continue;
+                    }
 
                     if exists {
                         // Area exists: reconcile structural properties from registrations.
@@ -1635,13 +2763,21 @@ pub async fn auto_create_cortical_areas_from_device_registrations(
                             .and_then(|v| v.as_u64())
                             .map(|u| u as usize)
                             .or(current.dev_count);
+                        if current.dimensions != expected_dimensions {
+                            // Registration never resizes an existing area; the pre-check
+                            // reports this as a conflict, so only a concurrent edit lands here.
+                            warn!(
+                                "[API] Area '{}' ({}) changed size during registration (live {:?}, declared {:?}); left untouched",
+                                current.name, cortical_id_b64, current.dimensions, expected_dimensions
+                            );
+                            continue;
+                        }
                         let expected_per_device =
                             registration_per_device_dimensions(expected_dimensions, device_count);
-                        let dimensions_mismatch = current.dimensions != expected_dimensions;
                         let dev_count_mismatch = current_dev_count != Some(device_count);
                         let per_device_mismatch =
                             current.cortical_dimensions_per_device != Some(expected_per_device);
-                        if dimensions_mismatch || dev_count_mismatch || per_device_mismatch {
+                        if dev_count_mismatch || per_device_mismatch {
                             let changes =
                                 registration_dimension_changes(expected_dimensions, device_count);
                             if let Err(e) = genome_service
@@ -1682,6 +2818,19 @@ pub async fn auto_create_cortical_areas_from_device_registrations(
                                         "firing_threshold".to_string(),
                                         serde_json::json!(default_firing_threshold),
                                     );
+                                    // A legacy-threshold depth map is the old binned encoding
+                                    // (one layer per depth bin), not a user-widened area: move it
+                                    // to the registration's single-layer geometry as well.
+                                    if current.dimensions != expected_dimensions {
+                                        info!(
+                                            "[API] Legacy depth map '{}' migrates from {:?} to registration dimensions {:?}",
+                                            cortical_id_b64, current.dimensions, expected_dimensions
+                                        );
+                                        changes.extend(registration_dimension_changes(
+                                            expected_dimensions,
+                                            device_count,
+                                        ));
+                                    }
                                 }
                             }
                             if let Some(default_firing_threshold_increment) =
@@ -1819,6 +2968,19 @@ pub async fn auto_create_cortical_areas_from_device_registrations(
                             serde_json::json!(default_mp_charge_accumulation),
                         );
                     }
+                    // Creation default only. An existing area keeps the value stored
+                    // on it, including off.
+                    properties.insert(
+                        "mp_driven_psp".to_string(),
+                        serde_json::json!(sensory_unit.get_default_mp_driven_psp()),
+                    );
+                    // Sensor cadence hold: scalar sensors hold their last frame for one burst. A
+                    // controller may declare the choice per registered unit.
+                    properties.insert(
+                        feagi_structures::genomic::SENSORY_HOLD_LAST_FRAME_PROPERTY.to_string(),
+                        serde_json::json!(declared_sensory_hold(unit_def)
+                            .unwrap_or_else(|| sensory_unit.get_default_sensory_hold_last_frame())),
+                    );
 
                     to_create.push(CreateCorticalAreaParams {
                         cortical_id: cortical_id_b64.clone(),
@@ -1835,17 +2997,22 @@ pub async fn auto_create_cortical_areas_from_device_registrations(
                         psp_uniform_distribution: None,
                         firing_threshold_increment: None,
                         firing_threshold_limit: None,
-                        consecutive_fire_count: None,
+                        consecutive_fire_count: sensory_unit.get_default_consecutive_fire_count(),
                         snooze_period: None,
                         refractory_period: None,
                         leak_coefficient: None,
                         leak_variability: None,
+                        neuron_constant_leak: None,
                         burst_engine_active: None,
                         properties: Some(properties),
                     });
                 }
             }
         }
+    }
+
+    if matches!(pass, RegistrationPass::Collect(_)) {
+        return;
     }
 
     if to_create.is_empty() {
@@ -1882,6 +3049,181 @@ fn sync_connectome_cortical_ids_to_npu() {
             error
         ),
     }
+}
+
+/// One connected agent as the ownership check sees it.
+pub struct AgentRegistrationView<'a> {
+    /// Every id the agent answers to (its session id, and the id bound to its descriptor).
+    pub agent_ids: Vec<String>,
+    /// Name used in refusal messages.
+    pub label: String,
+    /// The agent's device registrations (the same blob area auto-create derives areas from).
+    pub registrations: &'a Value,
+}
+
+/// Cortical ids (base64) of the IO areas that connected agents other than `requester` feed or
+/// read, each with the labels of those agents.
+///
+/// An agent owns the areas its device registrations derive: sensory units are the areas it
+/// feeds and motor units the areas it reads. Registrations that cannot be parsed own nothing.
+/// When no agent owns an area, it is absent from the result and may be moved by anyone.
+pub fn areas_used_by_other_agents(
+    agents: &[AgentRegistrationView<'_>],
+    requester: Option<&str>,
+) -> HashMap<String, Vec<String>> {
+    let mut owners: HashMap<String, Vec<String>> = HashMap::new();
+    for agent in agents {
+        if let Some(requester) = requester {
+            if agent.agent_ids.iter().any(|id| id == requester) {
+                continue;
+            }
+        }
+        let mut ids: HashSet<String> = HashSet::new();
+        if let Ok(sensory) =
+            derive_sensory_cortical_ids_from_device_registrations(agent.registrations)
+        {
+            ids.extend(sensory);
+        }
+        if let Ok(motor) = derive_motor_cortical_ids_from_device_registrations(agent.registrations)
+        {
+            ids.extend(motor);
+        }
+        for id in ids {
+            owners.entry(id).or_default().push(agent.label.clone());
+        }
+    }
+    owners
+}
+
+/// [`areas_used_by_other_agents`] over the agents connected to this FEAGI. Without the
+/// `feagi-agent` feature or an agent handler no agent is connected, so nothing is owned.
+pub fn connected_agents_using_areas(
+    state: &ApiState,
+    requester: Option<&str>,
+) -> HashMap<String, Vec<String>> {
+    #[cfg(feature = "feagi-agent")]
+    {
+        let Some(handler) = state.agent_handler.as_ref() else {
+            return HashMap::new();
+        };
+        let Ok(guard) = handler.lock() else {
+            return HashMap::new();
+        };
+        let by_agent = guard.get_device_registrations_by_agent_store();
+        let by_descriptor = guard.get_device_registrations_by_descriptor_store();
+        let by_identity = guard.get_device_registrations_by_identity_store();
+        let descriptor_sessions = guard.get_descriptor_session_ids();
+        let identity_sessions = guard.get_identity_session_ids();
+        let mut views: Vec<AgentRegistrationView<'_>> = Vec::new();
+        for (session_id, (descriptor, _)) in guard.get_all_registered_agents() {
+            let identity = guard.identity_for_session(*session_id);
+            let mut agent_ids = vec![session_id.to_base64()];
+            let registrations = match identity {
+                // UUID agents live in the identity-keyed store, not the descriptor one.
+                Some(key @ feagi_agent::server::AgentIdentityKey::Uuid(_)) => {
+                    if let Some(bound) = identity_sessions.get(key) {
+                        agent_ids.push(bound.clone());
+                    }
+                    by_identity.get(key).or_else(|| by_agent.get(session_id))
+                }
+                // Legacy: auto-create prefers the descriptor-scoped store, so ownership does too.
+                _ => {
+                    if let Some(bound) = descriptor_sessions.get(descriptor) {
+                        agent_ids.push(bound.clone());
+                    }
+                    by_descriptor
+                        .get(descriptor)
+                        .or_else(|| by_agent.get(session_id))
+                }
+            };
+            let Some(registrations) = registrations else {
+                continue;
+            };
+            views.push(AgentRegistrationView {
+                agent_ids,
+                label: descriptor.agent_name().to_string(),
+                registrations,
+            });
+        }
+        areas_used_by_other_agents(&views, requester)
+    }
+    #[cfg(not(feature = "feagi-agent"))]
+    {
+        let _ = (state, requester);
+        HashMap::new()
+    }
+}
+
+/// The one ownership guard for every route that moves IO areas between groups
+/// (`POST /v1/cortical_area/move_groups`, and `group_id` changes on
+/// `PUT /v1/cortical_area/cortical_area` and `PUT /v1/cortical_area/multi/cortical_area`).
+///
+/// Returns 409 (`area_used_by_other_agent`) when any of `moved_ids` is fed or read by a connected
+/// agent other than `requester`. `requester` is the optional `requester_agent_id` field of the
+/// JSON request body, read the same way by all three routes; no header is used.
+pub fn refuse_moves_used_by_other_agents(
+    state: &ApiState,
+    moved_ids: &[String],
+    requester: Option<&str>,
+) -> Result<(), ApiError> {
+    if moved_ids.is_empty() {
+        return Ok(());
+    }
+    let used = connected_agents_using_areas(state, requester);
+    let blocked: Vec<String> = moved_ids
+        .iter()
+        .filter_map(|id| {
+            used.get(id)
+                .map(|agents| format!("{} (used by {})", id, agents.join(", ")))
+        })
+        .collect();
+    if blocked.is_empty() {
+        return Ok(());
+    }
+    Err(ApiError::conflict(format!(
+        "Refusing to move areas used by other connected agents: {}",
+        blocked.join("; ")
+    ))
+    .with_error_code("area_used_by_other_agent"))
+}
+
+/// The one lock for IO areas that sit on an IO plate (Assigned): delete, batch delete,
+/// `group_id` changes and `move_groups` all call this.
+///
+/// Returns 409 (`io_area_assigned`) naming the owner label and plate id of each Assigned area
+/// in `ids`. It does not look at `requester_agent_id`: that field is caller-supplied and cannot
+/// prove ownership, so even the owner must unlock the plate first (the owner agent changes its
+/// areas by registering again). Unassigned areas pass; the connected-agent guard
+/// ([`refuse_moves_used_by_other_agents`]) still covers them.
+pub async fn refuse_changes_to_assigned_io_areas(
+    state: &ApiState,
+    ids: &[String],
+) -> Result<(), ApiError> {
+    let mut blocked: Vec<String> = Vec::new();
+    let mut plates: Vec<serde_json::Value> = Vec::new();
+    for id in ids {
+        if let Ok(Some(plate)) = state.connectome_service.get_io_plate_for_area(id).await {
+            blocked.push(format!(
+                "{} (plate {}, owner '{}')",
+                id, plate.plate_id, plate.label
+            ));
+            plates.push(serde_json::json!({
+                "cortical_id": id,
+                "plate_id": plate.plate_id,
+                "owner_label": plate.label,
+                "owner_agent_uuid": plate.owner_agent_uuid,
+            }));
+        }
+    }
+    if blocked.is_empty() {
+        return Ok(());
+    }
+    Err(ApiError::conflict(format!(
+        "Refusing to change IO areas that belong to an agent's IO plate; unlock the plate first: {}",
+        blocked.join("; ")
+    ))
+    .with_error_code(IO_AREA_ASSIGNED_CODE)
+    .with_conflicts(serde_json::Value::Array(plates)))
 }
 
 pub fn derive_motor_cortical_ids_from_device_registrations(
@@ -2033,12 +3375,62 @@ pub fn derive_sensory_cortical_ids_from_device_registrations(
 #[cfg(test)]
 mod count_output_registration_tests {
     use super::{
-        motor_registration_device_count, per_channel_motor_dimensions_for_registration,
-        registered_motor_channel_dimensions,
+        build_motor_registration_default_name, build_sensory_registration_default_name,
+        midi_area_dimensions, midi_properties_from_coder, motor_registration_device_count,
+        per_channel_motor_dimensions_for_registration, registered_motor_area_dimensions,
+        registered_motor_channel_dimensions, registration_unit_label, should_auto_rename_motor,
     };
     use feagi_structures::genomic::cortical_area::descriptors::CorticalSubUnitIndex;
-    use feagi_structures::genomic::MotorCorticalUnit;
+    use feagi_structures::genomic::{MotorCorticalUnit, SensoryCorticalUnit};
     use serde_json::json;
+
+    #[test]
+    fn servo_encoder_follows_its_stacked_motor() {
+        use crate::common::unit_placement::{unit_sub_area_positions, SubAreaTemplate};
+        let topo = MotorCorticalUnit::PositionalServo.get_unit_default_topology();
+        let t = topo.get(&CorticalSubUnitIndex::from(0u8)).unwrap();
+        let templates = vec![Some(SubAreaTemplate {
+            position: t.relative_position,
+            height: t.channel_dimensions_default[1] as i32,
+        })];
+        for group in 0..3u16 {
+            let motor = unit_sub_area_positions(group, &templates, &[1], true)[0].unwrap();
+            let enc = super::servo_encoder_position_from_motor(motor);
+            assert_eq!((enc.1, enc.2), (motor.1, motor.2));
+            assert_eq!(enc.0, motor.0 - 30);
+        }
+    }
+
+    #[test]
+    fn misc_data_output_uses_registered_dimensions() {
+        let motor = MotorCorticalUnit::MiscData;
+        let topo = motor.get_unit_default_topology();
+        let ut = topo.get(&CorticalSubUnitIndex::from(0u8)).unwrap();
+        let dec = json!({"MiscData": {"width": 20u32, "height": 1u32, "depth": 1u32}});
+        let dims = per_channel_motor_dimensions_for_registration(motor, ut, Some(&dec));
+        assert_eq!(dims, (20, 1, 1));
+    }
+
+    #[test]
+    fn misc_data_output_without_block_uses_template_default() {
+        let motor = MotorCorticalUnit::MiscData;
+        let topo = motor.get_unit_default_topology();
+        let ut = topo.get(&CorticalSubUnitIndex::from(0u8)).unwrap();
+        let expected = (
+            ut.channel_dimensions_default[0] as usize,
+            ut.channel_dimensions_default[1] as usize,
+            ut.channel_dimensions_default[2] as usize,
+        );
+        assert_eq!(
+            per_channel_motor_dimensions_for_registration(motor, ut, None),
+            expected
+        );
+        let other = json!({"Percentage": [10u32, "Linear", false, "D1"]});
+        assert_eq!(
+            per_channel_motor_dimensions_for_registration(motor, ut, Some(&other)),
+            expected
+        );
+    }
 
     #[test]
     fn count_output_uses_percentage_tuple_depth_when_present() {
@@ -2186,6 +3578,191 @@ mod count_output_registration_tests {
         let dec = audio_spectrum_block(1025, 32);
         let dims = per_channel_motor_dimensions_for_registration(motor, ut, Some(&dec));
         assert_eq!(dims, (1025, 32, 1));
+    }
+
+    fn midi_output_block(columns: u32, depth: u32) -> serde_json::Value {
+        json!({"MidiOutput": [
+            {"note_columns": columns, "expression_depth": depth},
+            "Linear"
+        ]})
+    }
+
+    fn midi_area_dims(sub: usize, dec: Option<&serde_json::Value>) -> (usize, usize, usize) {
+        let motor = MotorCorticalUnit::MidiOutput;
+        let topo = motor.get_unit_default_topology();
+        let ut = topo.get(&CorticalSubUnitIndex::from(sub as u8)).unwrap();
+        registered_motor_area_dimensions(motor, sub, ut, dec, Some("Absolute"))
+    }
+
+    fn midi_input_area_dims(sub: usize, enc: Option<&serde_json::Value>) -> (usize, usize, usize) {
+        let sensor = SensoryCorticalUnit::MidiInput;
+        let topo = sensor.get_unit_default_topology();
+        let ut = topo.get(&CorticalSubUnitIndex::from(sub as u8)).unwrap();
+        midi_area_dimensions(sub, ut, midi_properties_from_coder(enc, "MidiInput"))
+    }
+
+    #[test]
+    fn midi_input_areas_are_sized_from_registration_like_midi_output() {
+        let enc = json!({"MidiInput": [
+            {"note_columns": 88, "expression_depth": 20},
+            "Linear"
+        ]});
+        assert_eq!(midi_input_area_dims(0, Some(&enc)), (88, 1, 1));
+        assert_eq!(midi_input_area_dims(1, Some(&enc)), (5, 1, 20));
+        assert_eq!(midi_input_area_dims(0, None), (128, 1, 1));
+        assert_eq!(midi_input_area_dims(1, None), (5, 1, 10));
+        let huge = json!({"MidiInput": [
+            {"note_columns": 9999, "expression_depth": 99999},
+            "Linear"
+        ]});
+        assert_eq!(midi_input_area_dims(0, Some(&huge)), (128, 1, 1));
+        assert_eq!(midi_input_area_dims(1, Some(&huge)), (5, 1, 1024));
+        // A MidiOutput block is not read as a MidiInput block.
+        let output = midi_output_block(88, 20);
+        assert_eq!(midi_input_area_dims(0, Some(&output)), (128, 1, 1));
+    }
+
+    #[test]
+    fn muscle_depth_is_read_from_the_muscle_decoder_block_and_clamped() {
+        let unit = MotorCorticalUnit::Muscle;
+        let topo = unit.get_unit_default_topology();
+        let ut = topo
+            .get(&CorticalSubUnitIndex::from(0u8))
+            .expect("muscle area 0");
+        let dims = |dec: Option<&serde_json::Value>| {
+            per_channel_motor_dimensions_for_registration(unit, ut, dec)
+        };
+        assert_eq!(dims(None), (1, 1, 20));
+        let dec = json!({"Muscle": [{"value": 50}, "Linear"]});
+        assert_eq!(dims(Some(&dec)), (1, 1, 50));
+        let huge = json!({"Muscle": [{"value": 99999}, "Linear"]});
+        assert_eq!(dims(Some(&huge)), (1, 1, 1024));
+    }
+
+    #[test]
+    fn midi_output_areas_are_sized_from_registration() {
+        let dec = midi_output_block(88, 20);
+        assert_eq!(midi_area_dims(0, Some(&dec)), (88, 1, 1));
+        assert_eq!(midi_area_dims(1, Some(&dec)), (5, 1, 20));
+    }
+
+    #[test]
+    fn midi_output_without_block_uses_template_defaults() {
+        assert_eq!(midi_area_dims(0, None), (128, 1, 1));
+        assert_eq!(midi_area_dims(1, None), (5, 1, 10));
+    }
+
+    #[test]
+    fn midi_output_clamps_to_template_bounds() {
+        let dec = midi_output_block(9999, 99999);
+        assert_eq!(midi_area_dims(0, Some(&dec)), (128, 1, 1));
+        assert_eq!(midi_area_dims(1, Some(&dec)), (5, 1, 1024));
+    }
+
+    #[test]
+    fn midi_output_extra_row_key_is_not_read_as_rows() {
+        let dec = json!({"MidiOutput": [
+            {"note_columns": 88, "rows": 4, "expression_depth": 20},
+            "Linear"
+        ]});
+        assert_eq!(midi_area_dims(0, Some(&dec)), (88, 1, 1));
+        assert_eq!(midi_area_dims(1, Some(&dec)), (5, 1, 20));
+    }
+
+    #[test]
+    fn midi_output_unlabelled_areas_are_named_by_type_area_and_unit() {
+        let type_name = MotorCorticalUnit::MidiOutput.get_friendly_name();
+        assert_eq!(
+            build_motor_registration_default_name(MotorCorticalUnit::MidiOutput, 2, 0, None, None),
+            format!("{type_name} (Notes) Unit 2")
+        );
+        assert_eq!(
+            build_motor_registration_default_name(MotorCorticalUnit::MidiOutput, 2, 1, None, None),
+            format!("{type_name} (Expression) Unit 2")
+        );
+    }
+
+    #[test]
+    fn midi_output_labelled_areas_are_named_label_and_area() {
+        let unit = MotorCorticalUnit::MidiOutput;
+        assert_eq!(
+            unit.build_sub_unit_area_name(Some("L"), 0, 0).as_deref(),
+            Some("L (Notes)")
+        );
+        assert_eq!(
+            unit.build_sub_unit_area_name(Some("L"), 1, 0).as_deref(),
+            Some("L (Expression)")
+        );
+        // Label passes through unchanged: parentheses, long text.
+        let long = format!("A (b) {}", "x".repeat(300));
+        assert_eq!(
+            unit.build_sub_unit_area_name(Some(&long), 0, 0),
+            Some(format!("{long} (Notes)"))
+        );
+    }
+
+    #[test]
+    fn midi_input_areas_are_named_like_midi_output() {
+        let unit = SensoryCorticalUnit::MidiInput;
+        assert_eq!(
+            unit.build_sub_unit_area_name(None, 0, 2).as_deref(),
+            Some("MIDI Input (Notes) Unit 2")
+        );
+        assert_eq!(
+            unit.build_sub_unit_area_name(Some("L"), 1, 0).as_deref(),
+            Some("L (Expression)")
+        );
+        // Other sensor units keep the legacy registration name.
+        assert_eq!(
+            SensoryCorticalUnit::AudioInput.build_sub_unit_area_name(None, 0, 0),
+            None
+        );
+        assert_eq!(
+            build_sensory_registration_default_name(SensoryCorticalUnit::AudioInput, 3, 0),
+            format!(
+                "{}-3-0",
+                SensoryCorticalUnit::AudioInput.get_friendly_name()
+            )
+        );
+    }
+
+    #[test]
+    fn midi_output_label_is_read_from_unit_friendly_name() {
+        let unit_def = json!({"friendly_name": "  Lead  "});
+        assert_eq!(registration_unit_label(&unit_def).as_deref(), Some("Lead"));
+        assert_eq!(registration_unit_label(&json!({})), None);
+    }
+
+    #[test]
+    fn unit_without_area_display_names_keeps_its_names() {
+        let unit = MotorCorticalUnit::PositionalServo;
+        assert_eq!(unit.build_sub_unit_area_name(Some("L"), 0, 0), None);
+        assert_eq!(unit.build_sub_unit_area_name(None, 1, 3), None);
+        assert_eq!(
+            build_motor_registration_default_name(unit, 3, 1, None, None),
+            format!("{}-3-1", unit.get_friendly_name())
+        );
+    }
+
+    #[test]
+    fn midi_output_existing_area_name_is_not_renamed_for_a_new_label() {
+        let desired = MotorCorticalUnit::MidiOutput
+            .build_sub_unit_area_name(Some("Other"), 0, 0)
+            .unwrap();
+        let legacy = format!("{}-0-0", MotorCorticalUnit::MidiOutput.get_friendly_name());
+        assert!(!should_auto_rename_motor(
+            "Mine (Notes)",
+            "cortical_id_b64",
+            &legacy,
+            &desired
+        ));
+        // A placeholder name (the raw cortical id) is still renamed.
+        assert!(should_auto_rename_motor(
+            "cortical_id_b64",
+            "cortical_id_b64",
+            &legacy,
+            &desired
+        ));
     }
 
     #[test]
@@ -2344,6 +3921,69 @@ mod sensory_registration_frame_mode_tests {
             derived.contains(&expected_incremental),
             "Expected derived sensory IDs to include incremental Servo cortical ID {}",
             expected_incremental
+        );
+    }
+
+    fn servo_unit(group: u16, frame: &str, bundle: &str) -> serde_json::Value {
+        json!([
+            {
+                "cortical_unit_index": group,
+                "io_configuration_flags": {
+                    "frame_change_handling": frame,
+                    "percentage_neuron_positioning": "Linear"
+                },
+                "device_grouping": [
+                    {
+                        "friendly_name": bundle,
+                        "device_properties": { "bundle_id": bundle }
+                    }
+                ]
+            },
+            {}
+        ])
+    }
+
+    #[test]
+    fn absolute_and_incremental_servo_units_provision_two_distinct_areas() {
+        let registration = json!({
+            "input_units_and_encoder_properties": {
+                "Servo": [
+                    servo_unit(60, "Absolute", "position"),
+                    servo_unit(61, "Incremental", "velocity")
+                ]
+            }
+        });
+        let derived = derive_sensory_cortical_ids_from_device_registrations(&registration)
+            .expect("derive sensory IDs");
+        assert_eq!(derived.len(), 2, "one area per frame mode: {derived:?}");
+        let id_for = |frame, group: u16| {
+            SensoryCorticalUnit::get_cortical_ids_array_for_servo_with_parameters(
+                frame,
+                PercentageNeuronPositioning::Linear,
+                CorticalUnitIndex::from(group),
+            )[0]
+            .as_base_64()
+        };
+        assert!(derived.contains(&id_for(FrameChangeHandling::Absolute, 60)));
+        assert!(derived.contains(&id_for(FrameChangeHandling::Incremental, 61)));
+    }
+
+    #[test]
+    fn same_index_absolute_and_incremental_servo_ids_differ() {
+        let registration = json!({
+            "input_units_and_encoder_properties": {
+                "Servo": [
+                    servo_unit(60, "Absolute", "position"),
+                    servo_unit(60, "Incremental", "velocity")
+                ]
+            }
+        });
+        let derived = derive_sensory_cortical_ids_from_device_registrations(&registration)
+            .expect("derive sensory IDs");
+        assert_eq!(
+            derived.len(),
+            2,
+            "frame flag must change the id: {derived:?}"
         );
     }
 }
@@ -2545,8 +4185,103 @@ mod sensory_dimension_extraction_tests {
 
 #[cfg(test)]
 mod registration_dimension_change_tests {
-    use super::{registration_dimension_changes, registration_per_device_dimensions};
+    use super::{
+        is_dimension_conflict, registration_conflict_error, registration_dimension_changes,
+        registration_per_device_dimensions,
+    };
+    use crate::v1::RegistrationAreaDiff;
     use serde_json::json;
+
+    fn area_diff(declared: [usize; 3], live: Option<[usize; 3]>) -> RegistrationAreaDiff {
+        RegistrationAreaDiff {
+            cortical_id: "id".to_string(),
+            name: "area".to_string(),
+            direction: "opu".to_string(),
+            declared_dimensions: declared,
+            declared_per_device_dimensions: declared,
+            declared_device_count: 1,
+            live_dimensions: live,
+            live_per_device_dimensions: live,
+            live_device_count: live.map(|_| 1),
+            matches: live == Some(declared),
+        }
+    }
+
+    #[test]
+    fn growing_an_existing_area_conflicts() {
+        assert!(is_dimension_conflict(&area_diff(
+            [6, 1, 20],
+            Some([6, 1, 10])
+        )));
+    }
+
+    #[test]
+    fn shrinking_an_existing_area_conflicts() {
+        assert!(is_dimension_conflict(&area_diff(
+            [4, 1, 10],
+            Some([8, 1, 10])
+        )));
+        assert!(is_dimension_conflict(&area_diff(
+            [6, 1, 10],
+            Some([6, 1, 20])
+        )));
+    }
+
+    #[test]
+    fn mixed_axes_conflict() {
+        assert!(is_dimension_conflict(&area_diff(
+            [4, 1, 20],
+            Some([8, 1, 10])
+        )));
+    }
+
+    #[test]
+    fn equal_dimensions_pass() {
+        assert!(!is_dimension_conflict(&area_diff(
+            [3, 1, 100],
+            Some([3, 1, 100])
+        )));
+    }
+
+    #[test]
+    fn missing_area_is_created_not_a_conflict() {
+        assert!(!is_dimension_conflict(&area_diff([3, 1, 100], None)));
+    }
+
+    #[test]
+    fn conflict_error_is_409_with_code_and_areas() {
+        let error = registration_conflict_error(&[area_diff([6, 1, 20], Some([6, 1, 10]))]);
+        assert_eq!(error.code, 409);
+        assert_eq!(
+            error.error_code.as_deref(),
+            Some("registration_depth_conflict")
+        );
+        let conflicts = error.conflicts.expect("conflict list");
+        assert_eq!(conflicts[0]["declared_dimensions"], json!([6, 1, 20]));
+        assert_eq!(conflicts[0]["live_dimensions"], json!([6, 1, 10]));
+        assert_eq!(conflicts[0]["direction"], json!("opu"));
+    }
+
+    #[test]
+    fn dimension_changes_carry_total_and_per_device() {
+        let changes = registration_dimension_changes((8, 1, 10), 1);
+        assert_eq!(changes.get("dimensions"), Some(&json!([8, 1, 10])));
+        assert_eq!(
+            changes.get("cortical_dimensions_per_device"),
+            Some(&json!([8, 1, 10]))
+        );
+        assert_eq!(changes.get("dev_count"), Some(&json!(1)));
+    }
+
+    #[test]
+    fn hand_widened_width_not_divisible_by_device_count_never_rounds_down() {
+        // Gyro IPU widened to 8 columns for 3 devices: rebuild recomputes
+        // total = per_device_x * dev_count, so per_device_x must round up.
+        assert_eq!(
+            registration_per_device_dimensions((8, 1, 10), 3),
+            (3, 1, 10)
+        );
+    }
 
     #[test]
     fn servo_encoder_registration_replaces_stale_per_device_depth() {
@@ -2828,5 +4563,108 @@ mod servo_encoder_registration_helpers_tests {
             primary_sensor_tag_first_channel(&unit_def).as_deref(),
             Some("jointpos")
         );
+    }
+
+    #[test]
+    fn a_unit_may_declare_its_sensory_hold() {
+        use serde_json::json;
+        assert_eq!(super::declared_sensory_hold(&json!({})), None);
+        assert_eq!(
+            super::declared_sensory_hold(&json!({"sensory_hold_last_frame": false})),
+            Some(false)
+        );
+        assert_eq!(
+            super::declared_sensory_hold(
+                &json!({"io_configuration_flags": {"sensory_hold_last_frame": true}, "sensory_hold_last_frame": false})
+            ),
+            Some(true),
+            "the io flags win over the unit level"
+        );
+        assert_eq!(
+            super::declared_sensory_hold(&json!({"sensory_hold_last_frame": "yes"})),
+            None
+        );
+    }
+}
+
+#[cfg(test)]
+mod area_ownership_tests {
+    use super::{areas_used_by_other_agents, AgentRegistrationView};
+    use feagi_structures::genomic::cortical_area::descriptors::CorticalUnitIndex;
+    use feagi_structures::genomic::cortical_area::io_cortical_area_configuration_flag::{
+        FrameChangeHandling, PercentageNeuronPositioning,
+    };
+    use feagi_structures::genomic::SensoryCorticalUnit;
+    use serde_json::json;
+
+    fn servo_registration(group: u16) -> serde_json::Value {
+        json!({
+            "input_units_and_encoder_properties": {
+                "Servo": [[
+                    {
+                        "cortical_unit_index": group,
+                        "io_configuration_flags": {
+                            "frame_change_handling": "Incremental",
+                            "percentage_neuron_positioning": "Linear"
+                        },
+                        "device_grouping": [
+                            { "friendly_name": "a", "device_properties": { "bundle_id": "b" } }
+                        ]
+                    },
+                    {}
+                ]]
+            }
+        })
+    }
+
+    fn servo_area(group: u16) -> String {
+        SensoryCorticalUnit::get_cortical_ids_array_for_servo_with_parameters(
+            FrameChangeHandling::Incremental,
+            PercentageNeuronPositioning::Linear,
+            CorticalUnitIndex::from(group),
+        )[0]
+        .as_base_64()
+    }
+
+    #[test]
+    fn another_agents_area_is_refused_and_the_owner_passes() {
+        let owner_registration = servo_registration(60);
+        let other_registration = servo_registration(61);
+        let agents = [
+            AgentRegistrationView {
+                agent_ids: vec!["owner-session".to_string()],
+                label: "owner".to_string(),
+                registrations: &owner_registration,
+            },
+            AgentRegistrationView {
+                agent_ids: vec!["other-session".to_string()],
+                label: "other".to_string(),
+                registrations: &other_registration,
+            },
+        ];
+
+        // No requester: both agents' areas are in use.
+        let used = areas_used_by_other_agents(&agents, None);
+        assert_eq!(used.get(&servo_area(60)), Some(&vec!["owner".to_string()]));
+        assert_eq!(used.get(&servo_area(61)), Some(&vec!["other".to_string()]));
+
+        // The owner asks: its own area passes, the other agent's stays refused.
+        let used = areas_used_by_other_agents(&agents, Some("owner-session"));
+        assert!(!used.contains_key(&servo_area(60)));
+        assert!(used.contains_key(&servo_area(61)));
+
+        // An area no agent registers is free for anyone.
+        assert!(!used.contains_key(&servo_area(99)));
+    }
+
+    #[test]
+    fn unparseable_registrations_own_nothing() {
+        let junk = json!({ "input_units_and_encoder_properties": { "NotAUnit": [] } });
+        let agents = [AgentRegistrationView {
+            agent_ids: vec!["x".to_string()],
+            label: "x".to_string(),
+            registrations: &junk,
+        }];
+        assert!(areas_used_by_other_agents(&agents, None).is_empty());
     }
 }

@@ -110,6 +110,13 @@ pub trait NeuronStorage: Send + Sync {
     /// `f32` storage keeps this at 0 because the level already holds the full value.
     fn membrane_fractions(&self) -> &[f32];
 
+    /// Burst index at which each neuron's membrane potential was last written.
+    ///
+    /// The stored membrane value is the charge *as of* this burst. The leak of the idle
+    /// stretch since then is applied lazily: at burst `t` the effective charge is
+    /// `V * (1 - leak) ^ (t - last_update_burst)`. Readers use the same rule without mutating.
+    fn last_update_bursts(&self) -> &[u64];
+
     /// Firing thresholds slice (minimum MP to fire)
     fn thresholds(&self) -> &[Self::Value];
 
@@ -121,6 +128,15 @@ pub trait NeuronStorage: Send + Sync {
 
     /// Leak coefficients slice (0.0-1.0)
     fn leak_coefficients(&self) -> &[f32];
+
+    /// Constant leak slice: charge removed from the membrane each burst, independent of its level
+    /// (same units as threshold and PSP); never drives the membrane below 0. 0 disables it.
+    fn constant_leaks(&self) -> &[f32];
+
+    /// Homeostat-driven leak current slice (charge per burst, >= 0), added to the constant leak
+    /// in the LIF step. Its own slot: modulators and constant-leak edits never touch it, and it
+    /// is not persisted (the homeostat restarts on import).
+    fn homeostatic_leak_currents(&self) -> &[f32];
 
     /// Resting potentials slice
     fn resting_potentials(&self) -> &[Self::Value];
@@ -166,6 +182,9 @@ pub trait NeuronStorage: Send + Sync {
     /// Mutable membrane fractions slice
     fn membrane_fractions_mut(&mut self) -> &mut [f32];
 
+    /// Mutable last-update burst indices (see [`NeuronStorage::last_update_bursts`])
+    fn last_update_bursts_mut(&mut self) -> &mut [u64];
+
     /// Mutable firing thresholds slice
     fn thresholds_mut(&mut self) -> &mut [Self::Value];
 
@@ -177,6 +196,12 @@ pub trait NeuronStorage: Send + Sync {
 
     /// Mutable leak coefficients slice
     fn leak_coefficients_mut(&mut self) -> &mut [f32];
+
+    /// Mutable constant leak slice (see [`NeuronStorage::constant_leaks`])
+    fn constant_leaks_mut(&mut self) -> &mut [f32];
+
+    /// Mutable homeostatic leak current slice (see [`NeuronStorage::homeostatic_leak_currents`])
+    fn homeostatic_leak_currents_mut(&mut self) -> &mut [f32];
 
     /// Mutable resting potentials slice
     fn resting_potentials_mut(&mut self) -> &mut [Self::Value];
@@ -231,6 +256,7 @@ pub trait NeuronStorage: Send + Sync {
         threshold: Self::Value,
         threshold_limit: Self::Value,
         leak: f32,
+        constant_leak: f32,
         resting: Self::Value,
         neuron_type: i32,
         refractory_period: u16,
@@ -254,6 +280,7 @@ pub trait NeuronStorage: Send + Sync {
         thresholds: &[Self::Value],
         threshold_limits: &[Self::Value],
         leak_coefficients: &[f32],
+        constant_leaks: &[f32],
         resting_potentials: &[Self::Value],
         neuron_types: &[i32],
         refractory_periods: &[u16],
@@ -394,6 +421,20 @@ pub trait SynapseStorage: Send + Sync {
 
     // === Synapse Creation ===
 
+    /// Index of the first valid synapse from `source` to `target`, if any.
+    ///
+    /// Default is a linear scan; implementations with a per-source index override it with an
+    /// O(out-degree) lookup.
+    fn find_synapse(&self, source: u32, target: u32) -> Option<usize> {
+        let valid = self.valid_mask();
+        self.source_neurons()
+            .iter()
+            .zip(self.target_neurons().iter())
+            .enumerate()
+            .find(|(i, (&s, &t))| s == source && t == target && valid[*i])
+            .map(|(i, _)| i)
+    }
+
     /// Add a single synapse (`edge_flag`: see `feagi_npu_neural::synapse::edge_flags`;
     /// `delay_bursts`: `>= 1` whole bursts until PSP is applied to the target).
     #[allow(clippy::too_many_arguments)]
@@ -436,6 +477,20 @@ pub trait SynapseStorage: Send + Sync {
 
     /// Remove every incoming and outgoing synapse touching one neuron.
     fn remove_synapses_touching_neuron(&mut self, neuron_id: u32) -> Result<usize>;
+
+    /// Remove every incoming and outgoing synapse of memory-neuron ids.
+    ///
+    /// Memory-neuron ids sit in a reserved range outside the dense neuron array.
+    /// Implementations that keep a per-endpoint index can answer in time
+    /// proportional to the removed synapses; the default scans once per id.
+    /// Returns how many synapses were invalidated.
+    fn remove_synapses_touching_memory_neurons(&mut self, neuron_ids: &[u32]) -> Result<usize> {
+        let mut removed = 0;
+        for &neuron_id in neuron_ids {
+            removed += self.remove_synapses_touching_neuron(neuron_id)?;
+        }
+        Ok(removed)
+    }
 
     /// Remove every synapse whose source or target is marked.
     ///

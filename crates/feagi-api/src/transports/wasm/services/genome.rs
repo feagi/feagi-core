@@ -36,12 +36,16 @@ impl GenomeService for WasmGenomeService {
     }
 
     async fn export_region_genome(&self, region_id: String) -> ServiceResult<String> {
-        let subset =
-            feagi_evolutionary::subset_runtime_genome_for_region_branch(&self.genome, &region_id)
-                .map_err(|e| match e {
-                feagi_evolutionary::EvoError::InvalidRegion(msg) => ServiceError::InvalidInput(msg),
-                other => ServiceError::Internal(other.to_string()),
-            })?;
+        let subset = feagi_evolutionary::subset_runtime_genome_for_region_branch(
+            &self.genome,
+            &region_id,
+            // This transport has no connectome to count synapses in.
+            |_| 0,
+        )
+        .map_err(|e| match e {
+            feagi_evolutionary::EvoError::InvalidRegion(msg) => ServiceError::InvalidInput(msg),
+            other => ServiceError::Internal(other.to_string()),
+        })?;
         feagi_evolutionary::save_genome_to_json(&subset).map_err(|e| {
             ServiceError::Internal(format!("Failed to serialize region genome: {}", e))
         })
@@ -57,6 +61,7 @@ impl GenomeService for WasmGenomeService {
             simulation_timestep: 0.0, // TODO: Extract from physiology config
             genome_num: None,
             genome_timestamp: Some(self.genome.metadata.timestamp as i64),
+            genome_loaded: true, // the wasm genome is not optional
         })
     }
 
@@ -150,6 +155,12 @@ impl GenomeService for WasmGenomeService {
     }
 
     async fn delete_modulator(&self, _id: &str, _force: bool) -> ServiceResult<()> {
+        Err(ServiceError::NotImplemented(
+            "WASM mode is read-only".to_string(),
+        ))
+    }
+
+    async fn set_simulation_timestep(&self, _timestep_s: f64) -> ServiceResult<f64> {
         Err(ServiceError::NotImplemented(
             "WASM mode is read-only".to_string(),
         ))

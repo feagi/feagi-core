@@ -151,12 +151,15 @@ fn iris_scorecard() -> Scorecard {
             feagi_core_version: "0.0.12".to_string(),
         },
         metrics,
+        class_breakdown: Vec::new(),
+        confusion: None,
         metric_stats: None,
         status: ScorecardStatus::SelfReported,
         visibility: ScorecardVisibility::Local,
         skip: None,
         elapsed_ms: None,
         sample_draw_seed: None,
+        verdict: None,
         metadata: BTreeMap::new(),
     }
 }

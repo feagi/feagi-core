@@ -3,10 +3,7 @@
 use crate::FeagiNetworkError;
 use serde::{Deserialize, Serialize};
 
-#[cfg(any(
-    feature = "websocket-transport-std",
-    feature = "websocket-transport-wasm"
-))]
+#[cfg(any(feature = "websocket-endpoint", feature = "websocket-transport-wasm"))]
 use crate::protocol_implementations::websocket::WebSocketUrl;
 #[cfg(feature = "zmq-transport")]
 use crate::protocol_implementations::zmq::ZmqUrl;
@@ -24,12 +21,12 @@ use crate::protocol_implementations::zmq::{
 };
 
 // Server properties imports
-#[cfg(feature = "websocket-transport-std")]
+#[cfg(all(feature = "feagi-server", feature = "websocket-transport-std"))]
 use crate::protocol_implementations::websocket::websocket_std::{
     FeagiWebSocketServerPublisherProperties, FeagiWebSocketServerPullerProperties,
     FeagiWebSocketServerRouterProperties,
 };
-#[cfg(feature = "zmq-transport")]
+#[cfg(all(feature = "feagi-server", feature = "zmq-transport"))]
 use crate::protocol_implementations::zmq::{
     FeagiZmqServerPublisherProperties, FeagiZmqServerPullerProperties,
     FeagiZmqServerRouterProperties,
@@ -39,6 +36,7 @@ use crate::protocol_implementations::zmq::{
 use crate::traits_and_enums::client::{
     FeagiClientPusherProperties, FeagiClientRequesterProperties, FeagiClientSubscriberProperties,
 };
+#[cfg(feature = "feagi-server")]
 use crate::traits_and_enums::server::{
     FeagiServerPublisherProperties, FeagiServerPullerProperties, FeagiServerRouterProperties,
 };
@@ -132,10 +130,7 @@ pub enum TransportProtocolImplementation {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum TransportProtocolEndpoint {
-    #[cfg(any(
-        feature = "websocket-transport-std",
-        feature = "websocket-transport-wasm"
-    ))]
+    #[cfg(any(feature = "websocket-endpoint", feature = "websocket-transport-wasm"))]
     WebSocket(WebSocketUrl),
 
     #[cfg(feature = "zmq-transport")]
@@ -145,7 +140,9 @@ pub enum TransportProtocolEndpoint {
 impl From<TransportProtocolEndpoint> for TransportProtocolImplementation {
     fn from(t: TransportProtocolEndpoint) -> Self {
         match t {
+            #[cfg(feature = "zmq-transport")]
             TransportProtocolEndpoint::Zmq(_) => TransportProtocolImplementation::Zmq,
+            #[cfg(any(feature = "websocket-endpoint", feature = "websocket-transport-wasm"))]
             TransportProtocolEndpoint::WebSocket(_) => TransportProtocolImplementation::WebSocket,
         }
     }
@@ -161,11 +158,9 @@ impl TransportProtocolEndpoint {
         &self,
     ) -> Box<dyn FeagiClientSubscriberProperties> {
         match self {
-            #[cfg(any(
-                feature = "websocket-transport-std",
-                feature = "websocket-transport-wasm"
-            ))]
+            #[cfg(any(feature = "websocket-endpoint", feature = "websocket-transport-wasm"))]
             TransportProtocolEndpoint::WebSocket(endpoint) => {
+                let _ = &endpoint;
                 #[cfg(feature = "websocket-transport-std")]
                 return Box::new(
                     FeagiWebSocketClientSubscriberProperties::new(endpoint.as_str()).unwrap(),
@@ -187,11 +182,9 @@ impl TransportProtocolEndpoint {
         &self,
     ) -> Result<Box<dyn FeagiClientSubscriberProperties>, FeagiNetworkError> {
         match self {
-            #[cfg(any(
-                feature = "websocket-transport-std",
-                feature = "websocket-transport-wasm"
-            ))]
+            #[cfg(any(feature = "websocket-endpoint", feature = "websocket-transport-wasm"))]
             TransportProtocolEndpoint::WebSocket(endpoint) => {
+                let _ = &endpoint;
                 #[cfg(feature = "websocket-transport-std")]
                 {
                     Ok(Box::new(FeagiWebSocketClientSubscriberProperties::new(
@@ -215,11 +208,9 @@ impl TransportProtocolEndpoint {
     /// Creates a boxed client pusher properties from this endpoint.
     pub fn create_boxed_client_pusher_properties(&self) -> Box<dyn FeagiClientPusherProperties> {
         match self {
-            #[cfg(any(
-                feature = "websocket-transport-std",
-                feature = "websocket-transport-wasm"
-            ))]
+            #[cfg(any(feature = "websocket-endpoint", feature = "websocket-transport-wasm"))]
             TransportProtocolEndpoint::WebSocket(endpoint) => {
+                let _ = &endpoint;
                 #[cfg(feature = "websocket-transport-std")]
                 return Box::new(
                     FeagiWebSocketClientPusherProperties::new(endpoint.as_str()).unwrap(),
@@ -241,11 +232,9 @@ impl TransportProtocolEndpoint {
         &self,
     ) -> Result<Box<dyn FeagiClientPusherProperties>, FeagiNetworkError> {
         match self {
-            #[cfg(any(
-                feature = "websocket-transport-std",
-                feature = "websocket-transport-wasm"
-            ))]
+            #[cfg(any(feature = "websocket-endpoint", feature = "websocket-transport-wasm"))]
             TransportProtocolEndpoint::WebSocket(endpoint) => {
+                let _ = &endpoint;
                 #[cfg(feature = "websocket-transport-std")]
                 {
                     Ok(Box::new(FeagiWebSocketClientPusherProperties::new(
@@ -271,11 +260,9 @@ impl TransportProtocolEndpoint {
         &self,
     ) -> Box<dyn FeagiClientRequesterProperties> {
         match self {
-            #[cfg(any(
-                feature = "websocket-transport-std",
-                feature = "websocket-transport-wasm"
-            ))]
+            #[cfg(any(feature = "websocket-endpoint", feature = "websocket-transport-wasm"))]
             TransportProtocolEndpoint::WebSocket(endpoint) => {
+                let _ = &endpoint;
                 #[cfg(feature = "websocket-transport-std")]
                 return Box::new(
                     FeagiWebSocketClientRequesterProperties::new(endpoint.as_str()).unwrap(),
@@ -297,11 +284,9 @@ impl TransportProtocolEndpoint {
         &self,
     ) -> Result<Box<dyn FeagiClientRequesterProperties>, FeagiNetworkError> {
         match self {
-            #[cfg(any(
-                feature = "websocket-transport-std",
-                feature = "websocket-transport-wasm"
-            ))]
+            #[cfg(any(feature = "websocket-endpoint", feature = "websocket-transport-wasm"))]
             TransportProtocolEndpoint::WebSocket(endpoint) => {
+                let _ = &endpoint;
                 #[cfg(feature = "websocket-transport-std")]
                 {
                     Ok(Box::new(FeagiWebSocketClientRequesterProperties::new(
@@ -331,15 +316,13 @@ impl TransportProtocolEndpoint {
 // Server Properties Factory Methods
 // ========================================================================
 
+#[cfg(feature = "feagi-server")]
 pub fn create_default_boxed_server_publisher_properties(
     server_bind: TransportProtocolEndpoint,
     agent_remote: TransportProtocolEndpoint,
 ) -> Result<Box<dyn FeagiServerPublisherProperties>, FeagiNetworkError> {
     match server_bind {
-        #[cfg(any(
-            feature = "websocket-transport-std",
-            feature = "websocket-transport-wasm"
-        ))]
+        #[cfg(feature = "websocket-transport-std")]
         TransportProtocolEndpoint::WebSocket(server_bind) => match agent_remote {
             TransportProtocolEndpoint::WebSocket(agent_remote) => {
                 Ok(Box::new(FeagiWebSocketServerPublisherProperties::new(
@@ -366,15 +349,13 @@ pub fn create_default_boxed_server_publisher_properties(
     }
 }
 
+#[cfg(feature = "feagi-server")]
 pub fn create_default_boxed_server_puller_properties(
     server_bind: TransportProtocolEndpoint,
     agent_remote: TransportProtocolEndpoint,
 ) -> Result<Box<dyn FeagiServerPullerProperties>, FeagiNetworkError> {
     match server_bind {
-        #[cfg(any(
-            feature = "websocket-transport-std",
-            feature = "websocket-transport-wasm"
-        ))]
+        #[cfg(feature = "websocket-transport-std")]
         TransportProtocolEndpoint::WebSocket(server_bind) => match agent_remote {
             TransportProtocolEndpoint::WebSocket(agent_remote) => Ok(Box::new(
                 FeagiWebSocketServerPullerProperties::new_with_remote(
@@ -398,15 +379,13 @@ pub fn create_default_boxed_server_puller_properties(
     }
 }
 
+#[cfg(feature = "feagi-server")]
 pub fn create_default_boxed_server_router_properties(
     server_bind: TransportProtocolEndpoint,
     agent_remote: TransportProtocolEndpoint,
 ) -> Result<Box<dyn FeagiServerRouterProperties>, FeagiNetworkError> {
     match server_bind {
-        #[cfg(any(
-            feature = "websocket-transport-std",
-            feature = "websocket-transport-wasm"
-        ))]
+        #[cfg(feature = "websocket-transport-std")]
         TransportProtocolEndpoint::WebSocket(server_bind) => match agent_remote {
             TransportProtocolEndpoint::WebSocket(agent_remote) => Ok(Box::new(
                 FeagiWebSocketServerRouterProperties::new_with_remote(

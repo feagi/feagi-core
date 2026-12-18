@@ -32,7 +32,9 @@ pub async fn get_simulation_timestep(State(state): State<ApiState>) -> ApiResult
     }
 }
 
-/// Set the simulation timestep in seconds (converted to burst frequency).
+/// Set the simulation timestep in seconds: stored in the genome's physiology AND applied live as
+/// burst frequency 1/timestep Hz (same behavior as `PUT /v1/physiology/`). Body:
+/// `{"simulation_timestep": 0.025}`. `PUT /v1/burst_engine/config` also stores it.
 #[utoipa::path(
     post,
     path = "/v1/burst_engine/simulation_timestep",
@@ -42,19 +44,13 @@ pub async fn post_simulation_timestep(
     State(state): State<ApiState>,
     Json(request): Json<HashMap<String, f64>>,
 ) -> ApiResult<Json<HashMap<String, String>>> {
-    let runtime_service = state.runtime_service.as_ref();
-
     if let Some(&timestep) = request.get("simulation_timestep") {
-        // Convert timestep (seconds) to frequency (Hz)
-        let frequency = if timestep > 0.0 { 1.0 / timestep } else { 0.0 };
-
-        match runtime_service.set_frequency(frequency).await {
-            Ok(_) => Ok(Json(HashMap::from([(
-                "message".to_string(),
-                format!("Timestep set to {}", timestep),
-            )]))),
-            Err(e) => Err(ApiError::internal(format!("Failed to set timestep: {}", e))),
-        }
+        let stored =
+            crate::endpoints::physiology::apply_simulation_timestep(&state, timestep).await?;
+        Ok(Json(HashMap::from([(
+            "message".to_string(),
+            format!("Timestep set to {}", stored),
+        )])))
     } else {
         Err(ApiError::invalid_input("simulation_timestep required"))
     }
@@ -106,16 +102,10 @@ pub async fn get_fcl(
         .map_err(|e| ApiError::internal(format!("Failed to get burst count: {}", e)))?;
 
     // Get all cortical areas to map cortical_idx -> cortical_id
-    let areas = connectome_service
-        .list_cortical_areas()
+    let idx_to_id = connectome_service
+        .get_cortical_idx_to_id_map()
         .await
         .map_err(|e| ApiError::internal(format!("Failed to list cortical areas: {}", e)))?;
-
-    // Build cortical_idx -> cortical_id mapping
-    let mut idx_to_id: HashMap<u32, String> = HashMap::new();
-    for area in &areas {
-        idx_to_id.insert(area.cortical_idx, area.cortical_id.clone());
-    }
 
     // Group FCL neurons by cortical area
     // Use BTreeMap for consistent ordering in JSON output
@@ -213,15 +203,10 @@ pub async fn get_fire_queue(
 
     // CRITICAL FIX: Build cortical_idx -> cortical_id mapping from ConnectomeService
     // This uses the actual stored cortical_idx values instead of fabricating names
-    let areas = connectome_service
-        .list_cortical_areas()
+    let idx_to_id = connectome_service
+        .get_cortical_idx_to_id_map()
         .await
         .map_err(|e| ApiError::internal(format!("Failed to list cortical areas: {}", e)))?;
-
-    let idx_to_id: HashMap<u32, String> = areas
-        .iter()
-        .map(|a| (a.cortical_idx, a.cortical_id.clone()))
-        .collect();
 
     // Convert cortical_idx to cortical_id and report only per-area fired neuron COUNT.
     // Caller explicitly does not need individual neuron IDs.
@@ -261,6 +246,72 @@ pub async fn get_fire_queue(
     Ok(Json(response))
 }
 
+/// Fired-neuron count per cortical area in the latest sampled burst.
+///
+/// Lightweight variant of `/v1/burst_engine/fire_queue` for live monitors: no neuron
+/// data is copied or serialized and no cortical id lookup is done. Areas are keyed by
+/// `cortical_idx` and sorted by it.
+#[utoipa::path(
+    get,
+    path = "/v1/burst_engine/fire_queue/counts",
+    tag = "burst_engine",
+    responses(
+        (status = 200, description = "Per-area fired counts", body = HashMap<String, serde_json::Value>),
+        (status = 500, description = "Internal server error")
+    )
+)]
+pub async fn get_fire_queue_counts(
+    State(state): State<ApiState>,
+) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
+    let runtime_service = state.runtime_service.as_ref();
+    let mut counts = runtime_service
+        .get_fire_queue_counts()
+        .await
+        .map_err(|e| ApiError::internal(format!("Failed to get fire queue counts: {}", e)))?;
+    let timestep = runtime_service
+        .get_burst_count()
+        .await
+        .map_err(|e| ApiError::internal(format!("Failed to get burst count: {}", e)))?;
+
+    counts.sort_unstable_by_key(|(cortical_idx, _)| *cortical_idx);
+    let total_fired: u64 = counts.iter().map(|(_, fired)| u64::from(*fired)).sum();
+    let areas: Vec<serde_json::Value> = counts
+        .into_iter()
+        .map(|(idx, fired)| serde_json::json!({ "idx": idx, "fired": fired }))
+        .collect();
+
+    let mut response = HashMap::new();
+    response.insert("timestep".to_string(), serde_json::json!(timestep));
+    response.insert("total_fired".to_string(), serde_json::json!(total_fired));
+    response.insert("areas".to_string(), serde_json::json!(areas));
+    Ok(Json(response))
+}
+
+/// Labels for a detailed fire-queue response.
+///
+/// - `timestep`: the burst the sample was taken from (`null` when no burst is cached).
+/// - `current_burst`: the burst counter when the response was built.
+/// - `bursts_since_sample`: how many bursts have run since the sampled one.
+/// - `sample_available`: false when no burst is cached (before the first burst, or after a
+///   genome load cleared the cache); the areas are then empty and `timestep` is `null`.
+fn detailed_sample_labels(
+    sample_burst: Option<u64>,
+    current_burst: u64,
+) -> [(&'static str, serde_json::Value); 4] {
+    [
+        ("timestep", serde_json::json!(sample_burst)),
+        ("current_burst", serde_json::json!(current_burst)),
+        (
+            "bursts_since_sample",
+            serde_json::json!(sample_burst.map(|b| current_burst.saturating_sub(b))),
+        ),
+        (
+            "sample_available",
+            serde_json::json!(sample_burst.is_some()),
+        ),
+    ]
+}
+
 /// Get the detailed Fire Queue (FQ) from the latest sampled burst.
 ///
 /// Unlike `/v1/burst_engine/fire_queue`, this endpoint includes per-area neuron IDs,
@@ -280,24 +331,23 @@ pub async fn get_fire_queue_detailed(
     let runtime_service = state.runtime_service.as_ref();
     let connectome_service = state.connectome_service.as_ref();
 
-    let fq_sample = runtime_service
-        .get_fire_queue_sample()
+    // The sample and the burst it belongs to come from one read. `current_burst` is read
+    // after it, so it is never behind the sample.
+    let snapshot = runtime_service
+        .get_fire_queue_snapshot()
         .await
         .map_err(|e| ApiError::internal(format!("Failed to get fire queue: {}", e)))?;
-
-    let timestep = runtime_service
+    let current_burst = runtime_service
         .get_burst_count()
         .await
         .map_err(|e| ApiError::internal(format!("Failed to get burst count: {}", e)))?;
+    let sample_burst = snapshot.as_ref().map(|s| s.burst);
+    let fq_sample = snapshot.map(|s| s.areas).unwrap_or_default();
 
-    let areas = connectome_service
-        .list_cortical_areas()
+    let idx_to_id = connectome_service
+        .get_cortical_idx_to_id_map()
         .await
         .map_err(|e| ApiError::internal(format!("Failed to list cortical areas: {}", e)))?;
-    let idx_to_id: HashMap<u32, String> = areas
-        .iter()
-        .map(|a| (a.cortical_idx, a.cortical_id.clone()))
-        .collect();
 
     let mut cortical_areas: HashMap<String, serde_json::Value> = HashMap::new();
     let mut total_fired: u64 = 0;
@@ -328,8 +378,15 @@ pub async fn get_fire_queue_detailed(
     }
 
     let mut response = HashMap::new();
-    response.insert("timestep".to_string(), serde_json::json!(timestep));
+    for (key, value) in detailed_sample_labels(sample_burst, current_burst) {
+        response.insert(key.to_string(), value);
+    }
     response.insert("total_fired".to_string(), serde_json::json!(total_fired));
+    // True when the sampled burst (`timestep`) fired nothing; `cortical_areas` is then empty.
+    response.insert(
+        "sampled_burst_fired_nothing".to_string(),
+        serde_json::json!(sample_burst.is_some() && total_fired == 0),
+    );
     response.insert(
         "cortical_areas".to_string(),
         serde_json::json!(cortical_areas),
@@ -563,15 +620,10 @@ pub async fn get_fire_ledger_areas_window_config(
 
     // CRITICAL FIX: Build cortical_idx -> cortical_id mapping from ConnectomeService
     // This uses the actual stored cortical_idx values instead of fabricating names
-    let cortical_areas_list = connectome_service
-        .list_cortical_areas()
+    let idx_to_id = connectome_service
+        .get_cortical_idx_to_id_map()
         .await
         .map_err(|e| ApiError::internal(format!("Failed to list cortical areas: {}", e)))?;
-
-    let idx_to_id: HashMap<u32, String> = cortical_areas_list
-        .iter()
-        .map(|a| (a.cortical_idx, a.cortical_id.clone()))
-        .collect();
 
     // Convert to area_id -> window_size HashMap using actual cortical_id
     let mut areas: HashMap<String, usize> = HashMap::new();
@@ -688,7 +740,7 @@ pub async fn post_control(
     let action = request.get("action").map(|s| s.as_str());
 
     match action {
-        Some("start") | Some("resume") => {
+        Some("start") => {
             runtime_service
                 .start()
                 .await
@@ -696,6 +748,16 @@ pub async fn post_control(
             Ok(Json(HashMap::from([(
                 "message".to_string(),
                 "Burst engine started".to_string(),
+            )])))
+        }
+        Some("resume") => {
+            runtime_service
+                .resume()
+                .await
+                .map_err(|e| ApiError::internal(format!("Failed to resume: {}", e)))?;
+            Ok(Json(HashMap::from([(
+                "message".to_string(),
+                "Burst engine resumed".to_string(),
             )])))
         }
         Some("pause") => {
@@ -965,6 +1027,34 @@ pub async fn post_hold(State(state): State<ApiState>) -> ApiResult<Json<HashMap<
     )])))
 }
 
+/// Request body of `POST /v1/burst_engine/step`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct StepRequest {
+    /// Number of bursts to run while held (at least 1).
+    pub n: u32,
+}
+
+/// Run `n` bursts while the engine is held. Returns after burst `n`'s motor publish with the
+/// burst counter. No pacing sleep between the stepped bursts; the engine stays held.
+#[utoipa::path(
+    post,
+    path = "/v1/burst_engine/step",
+    tag = "burst_engine",
+    request_body = StepRequest,
+    responses(
+        (status = 200, description = "Stepped; body is {\"burst_count\": <counter after burst n>}", body = serde_json::Value),
+        (status = 409, description = "Engine is not held, n is 0, or the step was interrupted"),
+        (status = 500, description = "Internal server error")
+    )
+)]
+pub async fn post_step(
+    State(state): State<ApiState>,
+    Json(request): Json<StepRequest>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let burst_count = state.runtime_service.as_ref().step(request.n).await?;
+    Ok(Json(serde_json::json!({ "burst_count": burst_count })))
+}
+
 /// Resume the burst engine after pause to continue neural processing.
 #[utoipa::path(
     post,
@@ -1035,6 +1125,10 @@ pub async fn get_config(
 }
 
 /// Update burst engine configuration including frequency and timing parameters.
+///
+/// `burst_frequency_hz` is applied live AND stored in the loaded genome's
+/// `physiology.simulation_timestep` (1 / Hz seconds), so a save, export or restart loads the
+/// same rate (same as `PUT /v1/physiology/`). When no genome is loaded the rate is live only.
 #[utoipa::path(
     put,
     path = "/v1/burst_engine/config",
@@ -1057,6 +1151,26 @@ pub async fn put_config(
             return Err(ApiError::invalid_input("Frequency must be positive"));
         }
 
+        // Store first: a value the genome rejects (non-finite period) changes nothing. With no
+        // genome loaded there is nothing to store into, so the rate stays live only.
+        match state
+            .genome_service
+            .set_simulation_timestep(1.0 / freq)
+            .await
+        {
+            Ok(_) => {}
+            Err(feagi_services::ServiceError::InvalidInput(msg)) if msg.contains("No genome") => {
+                tracing::warn!(target: "feagi-api", "Burst rate {freq} Hz applied live only: {msg}");
+            }
+            Err(feagi_services::ServiceError::InvalidInput(msg)) => {
+                return Err(ApiError::invalid_input(msg));
+            }
+            Err(e) => {
+                return Err(ApiError::internal(format!(
+                    "Failed to store simulation_timestep: {e}"
+                )));
+            }
+        }
         runtime_service
             .set_frequency(freq)
             .await
@@ -1184,6 +1298,236 @@ pub async fn get_fire_ledger_history(
         "Fire ledger history retrieval is not yet implemented (requested cortical_idx={})",
         cortical_idx
     )))
+}
+
+// ============================================================================
+// BURST-ALIGNED FIRE HISTORY
+// ============================================================================
+
+/// Most areas one fire-history request may cover.
+pub const FIRE_HISTORY_MAX_AREAS: usize = 64;
+/// Most bursts one fire-history request may cover.
+pub const FIRE_HISTORY_MAX_BURSTS: usize = 2000;
+/// Bursts returned when the query omits `bursts`.
+pub const FIRE_HISTORY_DEFAULT_BURSTS: usize = 100;
+
+fn parse_fire_history_areas(params: &HashMap<String, String>) -> ApiResult<Vec<String>> {
+    let raw = params.get("areas").ok_or_else(|| {
+        ApiError::invalid_input("areas query parameter required (comma-separated cortical ids)")
+    })?;
+    let mut areas: Vec<String> = Vec::new();
+    for id in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if !areas.iter().any(|existing| existing == id) {
+            areas.push(id.to_string());
+        }
+    }
+    if areas.is_empty() {
+        return Err(ApiError::invalid_input(
+            "areas must list at least one cortical id",
+        ));
+    }
+    if areas.len() > FIRE_HISTORY_MAX_AREAS {
+        return Err(ApiError::invalid_input(format!(
+            "areas lists {} cortical ids; at most {} per request",
+            areas.len(),
+            FIRE_HISTORY_MAX_AREAS
+        )));
+    }
+    Ok(areas)
+}
+
+fn parse_fire_history_bursts(params: &HashMap<String, String>) -> ApiResult<usize> {
+    let bursts = match params.get("bursts") {
+        None => FIRE_HISTORY_DEFAULT_BURSTS,
+        Some(raw) => raw.parse::<usize>().map_err(|_| {
+            ApiError::invalid_input(format!("bursts must be a positive integer, got '{raw}'"))
+        })?,
+    };
+    if bursts == 0 || bursts > FIRE_HISTORY_MAX_BURSTS {
+        return Err(ApiError::invalid_input(format!(
+            "bursts must be between 1 and {}, got {}",
+            FIRE_HISTORY_MAX_BURSTS, bursts
+        )));
+    }
+    Ok(bursts)
+}
+
+/// Resolve cortical ids to `(cortical_idx, cortical_id, name)`; unknown ids are 404s.
+async fn resolve_fire_history_areas(
+    state: &ApiState,
+    ids: &[String],
+) -> ApiResult<Vec<(u32, String, String)>> {
+    let mut resolved = Vec::with_capacity(ids.len());
+    for id in ids {
+        let area = state
+            .connectome_service
+            .get_cortical_area(id)
+            .await
+            .map_err(|_| ApiError::not_found("Cortical area", id))?;
+        resolved.push((area.cortical_idx, id.clone(), area.name));
+    }
+    Ok(resolved)
+}
+
+/// GET /v1/burst_engine/fire_history?areas=<id,id,...>&bursts=<n>
+///
+/// Burst-aligned firing history for up to 64 cortical areas over the last `bursts`
+/// bursts (1..=2000, default 100). Each area gets one frame per burst, oldest first,
+/// with an explicit empty frame for a silent burst, so frames of different areas line up
+/// by their `burst` number.
+///
+/// Reading subscribes the areas to the Fire Ledger ring buffer (never shrinking a window
+/// that plasticity or memory already keeps), so the first read after a subscription
+/// returns only bursts recorded since; poll again after `bursts` bursts for a full window.
+/// A subscription idles out after `subscription_ttl_s` without a read, or is dropped by
+/// `DELETE /v1/burst_engine/fire_history?areas=...`.
+///
+/// Response:
+/// ```json
+/// {"current_burst": 1234, "bursts": 100, "subscription_ttl_s": 300,
+///  "areas": {"<cortical_id>": {"cortical_idx": 7, "name": "...", "window": 100,
+///     "frames": [{"burst": 1135, "voxels": [[x,y,z], ...], "memory_neuron_ids": [..]}, ...]}}}
+/// ```
+/// `voxels` are the fired dense neurons' coordinates; dynamic memory neurons have no voxel
+/// and are listed by id in `memory_neuron_ids`.
+#[utoipa::path(
+    get,
+    path = "/v1/burst_engine/fire_history",
+    tag = "burst_engine",
+    params(
+        ("areas" = String, Query, description = "Comma-separated cortical ids (base64), at most 64"),
+        ("bursts" = Option<usize>, Query, description = "Bursts to return, 1..=2000 (default 100)")
+    ),
+    responses(
+        (status = 200, description = "Burst-aligned fire history", body = HashMap<String, serde_json::Value>),
+        (status = 400, description = "Bad areas or bursts"),
+        (status = 404, description = "Unknown cortical id")
+    )
+)]
+pub async fn get_fire_history(
+    State(state): State<ApiState>,
+    Query(params): Query<HashMap<String, String>>,
+) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
+    let ids = parse_fire_history_areas(&params)?;
+    let bursts = parse_fire_history_bursts(&params)?;
+    let resolved = resolve_fire_history_areas(&state, &ids).await?;
+    let idxs: Vec<u32> = resolved.iter().map(|(idx, _, _)| *idx).collect();
+
+    let history = state
+        .runtime_service
+        .get_fire_history(&idxs, bursts)
+        .await?;
+
+    let mut areas: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
+    for (idx, id, name) in &resolved {
+        let Some(area) = history.areas.iter().find(|a| a.cortical_idx == *idx) else {
+            continue;
+        };
+        let frames: Vec<serde_json::Value> = area
+            .frames
+            .iter()
+            .map(|frame| {
+                let mut voxels: Vec<[u32; 3]> = Vec::new();
+                let mut memory_neuron_ids: Vec<u32> = Vec::new();
+                let mut voxel_fire_kinds: Vec<u8> = Vec::new();
+                let mut memory_fire_kinds: Vec<u8> = Vec::new();
+                for neuron in &frame.neurons {
+                    match neuron.voxel {
+                        Some((x, y, z)) => {
+                            voxels.push([x, y, z]);
+                            voxel_fire_kinds.push(neuron.fire_kind);
+                        }
+                        None => {
+                            memory_neuron_ids.push(neuron.neuron_id);
+                            memory_fire_kinds.push(neuron.fire_kind);
+                        }
+                    }
+                }
+                serde_json::json!({
+                    "burst": frame.burst,
+                    "voxels": voxels,
+                    "memory_neuron_ids": memory_neuron_ids,
+                    "voxel_fire_kinds": voxel_fire_kinds,
+                    "memory_fire_kinds": memory_fire_kinds,
+                })
+            })
+            .collect();
+        areas.insert(
+            id.clone(),
+            serde_json::json!({
+                "cortical_idx": idx,
+                "name": name,
+                "window": area.window,
+                "frames": frames,
+            }),
+        );
+    }
+
+    let mut response = HashMap::new();
+    response.insert(
+        "current_burst".to_string(),
+        serde_json::json!(history.current_burst),
+    );
+    response.insert("bursts".to_string(), serde_json::json!(bursts));
+    response.insert(
+        "max_bursts".to_string(),
+        serde_json::json!(FIRE_HISTORY_MAX_BURSTS),
+    );
+    response.insert(
+        "max_areas".to_string(),
+        serde_json::json!(FIRE_HISTORY_MAX_AREAS),
+    );
+    response.insert(
+        "subscription_ttl_s".to_string(),
+        serde_json::json!(
+            feagi_services::traits::runtime_service::FIRE_HISTORY_SUBSCRIPTION_TTL.as_secs()
+        ),
+    );
+    response.insert(
+        "fire_kind_names".to_string(),
+        serde_json::json!({
+            feagi_npu_burst_engine::FIRE_KIND_STDP_ELIGIBLE.to_string(): "stdp_eligible",
+            feagi_npu_burst_engine::FIRE_KIND_EPISODIC_MEMORY.to_string(): "episodic_memory",
+            feagi_npu_burst_engine::FIRE_KIND_CHAIN_RECALL.to_string(): "chain_recall",
+            feagi_npu_burst_engine::FIRE_KIND_ASSOCIATIVE_RECALL.to_string(): "associative_recall",
+        }),
+    );
+    response.insert("areas".to_string(), serde_json::Value::Object(areas));
+    Ok(Json(response))
+}
+
+/// DELETE /v1/burst_engine/fire_history?areas=<id,id,...>
+///
+/// Drop the fire-history subscriptions of the listed areas, restoring the Fire Ledger
+/// window each had before (untracking areas nothing else tracks).
+/// Response: `{"unsubscribed": <n>, "areas": [<cortical_id>, ...]}`.
+#[utoipa::path(
+    delete,
+    path = "/v1/burst_engine/fire_history",
+    tag = "burst_engine",
+    params(
+        ("areas" = String, Query, description = "Comma-separated cortical ids (base64), at most 64")
+    ),
+    responses(
+        (status = 200, description = "Subscriptions dropped", body = HashMap<String, serde_json::Value>),
+        (status = 404, description = "Unknown cortical id")
+    )
+)]
+pub async fn delete_fire_history(
+    State(state): State<ApiState>,
+    Query(params): Query<HashMap<String, String>>,
+) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
+    let ids = parse_fire_history_areas(&params)?;
+    let resolved = resolve_fire_history_areas(&state, &ids).await?;
+    let idxs: Vec<u32> = resolved.iter().map(|(idx, _, _)| *idx).collect();
+    let dropped = state
+        .runtime_service
+        .unsubscribe_fire_history(&idxs)
+        .await?;
+    let mut response = HashMap::new();
+    response.insert("unsubscribed".to_string(), serde_json::json!(dropped));
+    response.insert("areas".to_string(), serde_json::json!(ids));
+    Ok(Json(response))
 }
 
 // ============================================================================
@@ -1372,4 +1716,36 @@ pub async fn post_force_connectome_integration(
         ),
         ("status".to_string(), "not_yet_implemented".to_string()),
     ])))
+}
+
+#[cfg(test)]
+mod detailed_label_tests {
+    use super::detailed_sample_labels;
+
+    fn labels(
+        sample: Option<u64>,
+        current: u64,
+    ) -> std::collections::HashMap<String, serde_json::Value> {
+        detailed_sample_labels(sample, current)
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect()
+    }
+
+    #[test]
+    fn timestep_is_the_sample_burst_not_the_counter() {
+        let l = labels(Some(2053), 2055);
+        assert_eq!(l["timestep"], serde_json::json!(2053));
+        assert_eq!(l["current_burst"], serde_json::json!(2055));
+        assert_eq!(l["bursts_since_sample"], serde_json::json!(2));
+        assert_eq!(l["sample_available"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn missing_sample_has_null_timestep() {
+        let l = labels(None, 7);
+        assert!(l["timestep"].is_null());
+        assert!(l["bursts_since_sample"].is_null());
+        assert_eq!(l["sample_available"], serde_json::json!(false));
+    }
 }

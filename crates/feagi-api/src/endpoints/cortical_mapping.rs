@@ -6,6 +6,7 @@
 // Removed - using crate::common::State instead
 use crate::common::ApiState;
 use crate::common::{ApiError, ApiResult, Json, Query, State};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// LTP/LTD multipliers are stored in the NPU as `i8` (aligns with effective range after
@@ -102,6 +103,105 @@ pub async fn post_efferents(
     Json(_req): Json<HashMap<String, String>>,
 ) -> ApiResult<Json<Vec<String>>> {
     Err(ApiError::internal("Not yet implemented"))
+}
+
+/// Shape one dict-format dstmap rule for `post_mapping_properties`. Strict schema, no implicit defaults.
+///
+/// Echoes every key the write path accepts, so a client that reads a rule and writes it back loses
+/// nothing. The pre-v4 `reward_source_area` / `punishment_source_area` are not echoed: the write
+/// path rejects them.
+fn format_dict_mapping_rule(
+    obj: &serde_json::Map<String, serde_json::Value>,
+) -> ApiResult<serde_json::Value> {
+    // Dict format - strict schema (no implicit defaults)
+    let morphology_id = obj
+        .get("morphology_id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| ApiError::invalid_input("morphology_id must be a string"))?;
+    let morphology_scalar = obj
+        .get("morphology_scalar")
+        .cloned()
+        .ok_or_else(|| ApiError::invalid_input("morphology_scalar missing"))?;
+    let psc_multiplier = f64_from_json_value(
+        obj.get("postSynapticCurrent_multiplier")
+            .ok_or_else(|| ApiError::invalid_input("postSynapticCurrent_multiplier missing"))?,
+        "postSynapticCurrent_multiplier",
+    )?;
+    let plasticity_flag = obj
+        .get("plasticity_flag")
+        .and_then(|v| v.as_bool())
+        .ok_or_else(|| ApiError::invalid_input("plasticity_flag must be a boolean"))?;
+    let plasticity_constant = optional_i64_field(obj, "plasticity_constant")?;
+    let ltp_multiplier = optional_i8_field(obj, "ltp_multiplier")?;
+    let ltd_multiplier = optional_i8_field(obj, "ltd_multiplier")?;
+    let plasticity_window = optional_i64_field(obj, "plasticity_window")?;
+
+    let synaptic_delay_bursts: u64 = obj
+        .get("synaptic_delay_bursts")
+        .and_then(|v| v.as_u64().or_else(|| v.as_i64().map(|i| i as u64)))
+        .unwrap_or(1)
+        .max(1);
+
+    // R-STDP optional fields. plasticity_mode is the canonical successor of
+    // plasticity_flag; when absent, downstream defaults to Stdp / Off based on the flag.
+    // The other three fields are only meaningful when plasticity_mode == "rstdp" and are
+    // validated downstream by the BDU.
+    let plasticity_mode = obj
+        .get("plasticity_mode")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let eligibility_decay_bursts = obj.get("eligibility_decay_bursts").and_then(|v| v.as_u64());
+    // Optional R-STDP / STDP weight ceiling. Validated downstream by the BDU; we only
+    // shape it here so the rule round-trips cleanly through GET.
+    let max_weight = obj
+        .get("max_weight")
+        .and_then(|v| if v.is_null() { None } else { v.as_f64() });
+    let plasticity_eta =
+        obj.get("plasticity_eta")
+            .and_then(|v| if v.is_null() { None } else { v.as_f64() });
+
+    // `one_sided_firing` ("decrement" default | "ignore"): passed through as given and validated
+    // downstream so an unknown value is refused with a clear error rather than dropped.
+    let one_sided_firing = obj
+        .get("one_sided_firing")
+        .filter(|v| !v.is_null())
+        .cloned();
+
+    let mut rule = serde_json::json!({
+        "morphology_id": morphology_id,
+        "morphology_scalar": morphology_scalar,
+        "postSynapticCurrent_multiplier": psc_multiplier,
+        "plasticity_flag": plasticity_flag,
+        "plasticity_constant": plasticity_constant,
+        "ltp_multiplier": ltp_multiplier,
+        "ltd_multiplier": ltd_multiplier,
+        "plasticity_window": plasticity_window,
+        "synaptic_delay_bursts": synaptic_delay_bursts,
+    });
+    let rule_obj = rule.as_object_mut().unwrap();
+    if let Some(value) = one_sided_firing {
+        rule_obj.insert("one_sided_firing".to_string(), value);
+    }
+    if let Some(mode) = plasticity_mode {
+        rule_obj.insert("plasticity_mode".to_string(), serde_json::json!(mode));
+    }
+    if let Some(decay) = eligibility_decay_bursts {
+        rule_obj.insert(
+            "eligibility_decay_bursts".to_string(),
+            serde_json::json!(decay),
+        );
+    }
+    // Modulator subscriptions pass through when present.
+    if let Some(value) = obj.get("modulators").filter(|v| !v.is_null()) {
+        rule_obj.insert("modulators".to_string(), value.clone());
+    }
+    if let Some(mw) = max_weight {
+        rule_obj.insert("max_weight".to_string(), serde_json::json!(mw));
+    }
+    if let Some(eta) = plasticity_eta {
+        rule_obj.insert("plasticity_eta".to_string(), serde_json::json!(eta));
+    }
+    Ok(rule)
 }
 
 /// POST /v1/cortical_mapping/mapping_properties
@@ -220,100 +320,7 @@ pub async fn post_mapping_properties(
                 "synaptic_delay_bursts": synaptic_delay_bursts,
             }));
         } else if let Some(obj) = conn.as_object() {
-            // Dict format - strict schema (no implicit defaults)
-            let morphology_id = obj
-                .get("morphology_id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| ApiError::invalid_input("morphology_id must be a string"))?;
-            let morphology_scalar = obj
-                .get("morphology_scalar")
-                .cloned()
-                .ok_or_else(|| ApiError::invalid_input("morphology_scalar missing"))?;
-            let psc_multiplier = f64_from_json_value(
-                obj.get("postSynapticCurrent_multiplier").ok_or_else(|| {
-                    ApiError::invalid_input("postSynapticCurrent_multiplier missing")
-                })?,
-                "postSynapticCurrent_multiplier",
-            )?;
-            let plasticity_flag = obj
-                .get("plasticity_flag")
-                .and_then(|v| v.as_bool())
-                .ok_or_else(|| ApiError::invalid_input("plasticity_flag must be a boolean"))?;
-            let plasticity_constant = optional_i64_field(obj, "plasticity_constant")?;
-            let ltp_multiplier = optional_i8_field(obj, "ltp_multiplier")?;
-            let ltd_multiplier = optional_i8_field(obj, "ltd_multiplier")?;
-            let plasticity_window = optional_i64_field(obj, "plasticity_window")?;
-
-            let synaptic_delay_bursts: u64 = obj
-                .get("synaptic_delay_bursts")
-                .and_then(|v| v.as_u64().or_else(|| v.as_i64().map(|i| i as u64)))
-                .unwrap_or(1)
-                .max(1);
-
-            // R-STDP optional fields. plasticity_mode is the canonical successor of
-            // plasticity_flag; when absent, downstream defaults to Stdp / Off based on the flag.
-            // The other three fields are only meaningful when plasticity_mode == "rstdp" and are
-            // validated downstream by the BDU.
-            let plasticity_mode = obj
-                .get("plasticity_mode")
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
-            let eligibility_decay_bursts =
-                obj.get("eligibility_decay_bursts").and_then(|v| v.as_u64());
-            let reward_source_area = obj
-                .get("reward_source_area")
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
-            let punishment_source_area = obj
-                .get("punishment_source_area")
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
-            // Optional R-STDP / STDP weight ceiling. Validated downstream by the BDU; we only
-            // shape it here so the rule round-trips cleanly through GET.
-            let max_weight =
-                obj.get("max_weight")
-                    .and_then(|v| if v.is_null() { None } else { v.as_f64() });
-            let plasticity_eta =
-                obj.get("plasticity_eta")
-                    .and_then(|v| if v.is_null() { None } else { v.as_f64() });
-
-            let mut rule = serde_json::json!({
-                "morphology_id": morphology_id,
-                "morphology_scalar": morphology_scalar,
-                "postSynapticCurrent_multiplier": psc_multiplier,
-                "plasticity_flag": plasticity_flag,
-                "plasticity_constant": plasticity_constant,
-                "ltp_multiplier": ltp_multiplier,
-                "ltd_multiplier": ltd_multiplier,
-                "plasticity_window": plasticity_window,
-                "synaptic_delay_bursts": synaptic_delay_bursts,
-            });
-            let rule_obj = rule.as_object_mut().unwrap();
-            if let Some(mode) = plasticity_mode {
-                rule_obj.insert("plasticity_mode".to_string(), serde_json::json!(mode));
-            }
-            if let Some(decay) = eligibility_decay_bursts {
-                rule_obj.insert(
-                    "eligibility_decay_bursts".to_string(),
-                    serde_json::json!(decay),
-                );
-            }
-            if let Some(area) = reward_source_area {
-                rule_obj.insert("reward_source_area".to_string(), serde_json::json!(area));
-            }
-            if let Some(area) = punishment_source_area {
-                rule_obj.insert(
-                    "punishment_source_area".to_string(),
-                    serde_json::json!(area),
-                );
-            }
-            if let Some(mw) = max_weight {
-                rule_obj.insert("max_weight".to_string(), serde_json::json!(mw));
-            }
-            if let Some(eta) = plasticity_eta {
-                rule_obj.insert("plasticity_eta".to_string(), serde_json::json!(eta));
-            }
-            formatted.push(rule);
+            formatted.push(format_dict_mapping_rule(obj)?);
         }
     }
 
@@ -365,8 +372,8 @@ pub async fn put_mapping_properties(
     let connectome_service = state.connectome_service.as_ref();
 
     // Update the cortical mapping (this modifies ConnectomeManager and regenerates synapses)
-    let synapse_count = connectome_service
-        .update_cortical_mapping(
+    let outcome = connectome_service
+        .update_cortical_mapping_with_mode(
             src_area.to_string(),
             dst_area.to_string(),
             mapping_string.clone(),
@@ -378,7 +385,8 @@ pub async fn put_mapping_properties(
             _ => ApiError::internal(format!("Failed to update cortical mapping: {}", e)),
         })?;
 
-    info!(target: "feagi-api", "Cortical mapping updated successfully: {} synapses created", synapse_count);
+    let synapse_count = outcome.synapse_count;
+    info!(target: "feagi-api", "Cortical mapping updated successfully ({}): {} synapses", outcome.apply_mode.as_str(), synapse_count);
 
     // Return success response matching Python format
     let mut response = HashMap::new();
@@ -393,10 +401,33 @@ pub async fn put_mapping_properties(
         "synapse_count".to_string(),
         serde_json::json!(synapse_count),
     );
+    // "in_place": nothing rebuilt (unchanged rules, or a plasticity-only change applied to the
+    // existing synapses, learned weights kept). "rebuilt": synapses regenerated from the rules.
+    response.insert(
+        "apply_mode".to_string(),
+        serde_json::json!(outcome.apply_mode.as_str()),
+    );
     response.insert("src_region".to_string(), serde_json::json!(null)); // TODO: Add region context
     response.insert("dst_region".to_string(), serde_json::json!(null)); // TODO: Add region context
 
     Ok(Json(response))
+}
+
+/// GET /v1/cortical_mapping/rule_schema
+/// Fields of a dict-format mapping rule: type, range, default, allowed values, and whether the
+/// field only configures plasticity. Served from the same table the validator reads.
+#[utoipa::path(
+    get,
+    path = "/v1/cortical_mapping/rule_schema",
+    tag = "cortical_mapping",
+    responses(
+        (status = 200, description = "Mapping rule field schema", body = HashMap<String, serde_json::Value>)
+    )
+)]
+pub async fn get_rule_schema(State(_state): State<ApiState>) -> ApiResult<Json<serde_json::Value>> {
+    Ok(Json(
+        feagi_brain_development::mapping_rule_schema::mapping_rule_schema_json(),
+    ))
 }
 
 /// GET /v1/cortical_mapping/mapping
@@ -638,8 +669,8 @@ pub async fn delete_mapping(
 #[cfg(test)]
 mod tests {
     use super::{
-        f64_from_json_value, i64_from_integer_like_json_value, optional_i64_field,
-        optional_i8_field,
+        f64_from_json_value, format_dict_mapping_rule, i64_from_integer_like_json_value,
+        optional_i64_field, optional_i8_field,
     };
 
     #[test]
@@ -726,6 +757,170 @@ mod tests {
             Some(1)
         );
     }
+
+    #[test]
+    fn dict_rule_echoes_subscriptions_and_drops_legacy_reward_fields() {
+        let stored = serde_json::json!({
+            "morphology_id": "associative_memory",
+            "morphology_scalar": 1,
+            "postSynapticCurrent_multiplier": 1.0,
+            "plasticity_flag": true,
+            "plasticity_constant": 1,
+            "ltp_multiplier": 1,
+            "ltd_multiplier": 1,
+            "plasticity_window": 5,
+            "plasticity_mode": "rstdp",
+            "modulators": ["pleasure", "pain"],
+            "gate_source_area": "gateAA=",
+            "classifier_instance_reward": true,
+            "reward_source_area": "legacy1",
+            "punishment_source_area": "legacy2",
+        });
+        let out = format_dict_mapping_rule(stored.as_object().unwrap()).unwrap();
+        assert_eq!(out["modulators"], serde_json::json!(["pleasure", "pain"]));
+        assert!(out.get("gate_source_area").is_none());
+        assert!(out.get("classifier_instance_reward").is_none());
+        assert!(out.get("reward_source_area").is_none());
+        assert!(out.get("punishment_source_area").is_none());
+        // Re-formatting the output is stable, so read -> write -> read loses nothing.
+        let again = format_dict_mapping_rule(out.as_object().unwrap()).unwrap();
+        assert_eq!(out, again);
+    }
+
+    #[test]
+    fn dict_rule_echoes_one_sided_firing_and_omits_it_when_absent() {
+        let mut stored = serde_json::json!({
+            "morphology_id": "block_to_block",
+            "morphology_scalar": 1,
+            "postSynapticCurrent_multiplier": 1.0,
+            "plasticity_flag": true,
+            "plasticity_constant": 1,
+            "ltp_multiplier": 1,
+            "ltd_multiplier": 1,
+            "plasticity_window": 1,
+            "one_sided_firing": "ignore",
+        });
+        let out = format_dict_mapping_rule(stored.as_object().unwrap()).unwrap();
+        assert_eq!(out["one_sided_firing"], "ignore");
+        // Unknown values are carried through so the downstream check can refuse them.
+        let again = format_dict_mapping_rule(out.as_object().unwrap()).unwrap();
+        assert_eq!(out, again);
+        stored.as_object_mut().unwrap().remove("one_sided_firing");
+        let out = format_dict_mapping_rule(stored.as_object().unwrap()).unwrap();
+        assert!(out.get("one_sided_firing").is_none());
+    }
+
+    #[test]
+    fn dict_rule_omits_absent_subscription_keys() {
+        let stored = serde_json::json!({
+            "morphology_id": "block_to_block",
+            "morphology_scalar": 1,
+            "postSynapticCurrent_multiplier": 1.0,
+            "plasticity_flag": false,
+        });
+        let out = format_dict_mapping_rule(stored.as_object().unwrap()).unwrap();
+        assert!(out.get("modulators").is_none());
+    }
+}
+
+/// PUT /v1/cortical_mapping/plasticity_frozen
+///
+/// Freeze (`frozen: true`) or resume (`false`) plasticity on one mapping without changing
+/// its rule: no weight commits, no eligibility-trace updates and no associative synapse
+/// synthesis while frozen; learned weights are kept. The switch is brain-instance runtime
+/// state (saved with the connectome, never in the genome); a mapping update keeps it.
+///
+/// Body: `{"src_cortical_area": <base64>, "dst_cortical_area": <base64>, "frozen": <bool>}`.
+/// Response: `{"src_cortical_area", "dst_cortical_area", "frozen": <bool>}`.
+#[utoipa::path(
+    put,
+    path = "/v1/cortical_mapping/plasticity_frozen",
+    tag = "cortical_mapping",
+    responses(
+        (status = 200, description = "Plasticity freeze state updated", body = HashMap<String, serde_json::Value>),
+        (status = 400, description = "Unknown mapping or mapping has no plastic rule")
+    )
+)]
+pub async fn put_plasticity_frozen(
+    State(state): State<ApiState>,
+    Json(req): Json<HashMap<String, serde_json::Value>>,
+) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
+    let src_area = req
+        .get("src_cortical_area")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| ApiError::invalid_input("Missing src_cortical_area"))?;
+    let dst_area = req
+        .get("dst_cortical_area")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| ApiError::invalid_input("Missing dst_cortical_area"))?;
+    let frozen = req
+        .get("frozen")
+        .and_then(|v| v.as_bool())
+        .ok_or_else(|| ApiError::invalid_input("Missing boolean field frozen"))?;
+
+    state
+        .connectome_service
+        .set_mapping_plasticity_frozen(src_area, dst_area, frozen)
+        .await?;
+
+    let mut response = HashMap::new();
+    response.insert("src_cortical_area".to_string(), serde_json::json!(src_area));
+    response.insert("dst_cortical_area".to_string(), serde_json::json!(dst_area));
+    response.insert("frozen".to_string(), serde_json::json!(frozen));
+    Ok(Json(response))
+}
+
+/// GET /v1/cortical_mapping/plasticity_frozen?src_cortical_area=..&dst_cortical_area=..
+///
+/// Response: `{"src_cortical_area", "dst_cortical_area", "frozen": <bool|null>}`; `null`
+/// when the mapping does not exist.
+#[utoipa::path(
+    get,
+    path = "/v1/cortical_mapping/plasticity_frozen",
+    tag = "cortical_mapping",
+    params(
+        ("src_cortical_area" = String, Query, description = "Source cortical area ID (base64)"),
+        ("dst_cortical_area" = String, Query, description = "Destination cortical area ID (base64)")
+    ),
+    responses(
+        (status = 200, description = "Plasticity freeze state", body = HashMap<String, serde_json::Value>)
+    )
+)]
+pub async fn get_plasticity_frozen(
+    State(state): State<ApiState>,
+    Query(params): Query<HashMap<String, String>>,
+) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
+    let src_area = params
+        .get("src_cortical_area")
+        .ok_or_else(|| ApiError::invalid_input("src_cortical_area required"))?;
+    let dst_area = params
+        .get("dst_cortical_area")
+        .ok_or_else(|| ApiError::invalid_input("dst_cortical_area required"))?;
+
+    // `null` when there is no mapping; otherwise the brain's learning-freeze switch.
+    let src_info = state.connectome_service.get_cortical_area(src_area).await?;
+    let has_mapping = src_info
+        .properties
+        .get("cortical_mapping_dst")
+        .and_then(|v| v.as_object())
+        .is_some_and(|map| map.contains_key(dst_area));
+    let frozen = if has_mapping {
+        let switches = state.connectome_service.learning_frozen_state().await?;
+        Some(
+            switches
+                .mappings
+                .iter()
+                .any(|(s, d)| s == src_area && d == dst_area),
+        )
+    } else {
+        None
+    };
+
+    let mut response = HashMap::new();
+    response.insert("src_cortical_area".to_string(), serde_json::json!(src_area));
+    response.insert("dst_cortical_area".to_string(), serde_json::json!(dst_area));
+    response.insert("frozen".to_string(), serde_json::json!(frozen));
+    Ok(Json(response))
 }
 
 /// POST /v1/cortical_mapping/batch_update
@@ -776,4 +971,52 @@ pub async fn put_mapping(
         "message".to_string(),
         "Not yet implemented".to_string(),
     )])))
+}
+
+/// Body for `PUT /v1/cortical_mapping/reset_weights`.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct MappingResetWeightsRequest {
+    pub src_cortical_area: String,
+    pub dst_cortical_area: String,
+}
+
+/// Result of resetting one mapping's learned weights.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct MappingResetWeightsResponse {
+    pub src_cortical_area: String,
+    pub dst_cortical_area: String,
+    /// Synapses written back to the initial weight.
+    pub synapses_reset: usize,
+    /// Initial weight synaptogenesis assigns for the mapping.
+    pub weight: f32,
+}
+
+/// Reset learned synapse weights of one cortical mapping to the weight synaptogenesis assigns
+/// for it (the mapping rule's initial weight) and clear per-synapse plasticity state
+/// (eligibility traces). Genome and neuron membrane state are unchanged.
+#[utoipa::path(
+    put,
+    path = "/v1/cortical_mapping/reset_weights",
+    tag = "cortical_mapping",
+    request_body = MappingResetWeightsRequest,
+    responses(
+        (status = 200, description = "Weights reset", body = MappingResetWeightsResponse),
+        (status = 404, description = "Area or mapping not found"),
+    )
+)]
+pub async fn put_reset_weights(
+    State(state): State<ApiState>,
+    Json(request): Json<MappingResetWeightsRequest>,
+) -> ApiResult<Json<MappingResetWeightsResponse>> {
+    let info = state
+        .connectome_service
+        .reset_mapping_weights(&request.src_cortical_area, &request.dst_cortical_area)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(MappingResetWeightsResponse {
+        src_cortical_area: request.src_cortical_area,
+        dst_cortical_area: request.dst_cortical_area,
+        synapses_reset: info.synapses_reset,
+        weight: info.weight,
+    }))
 }

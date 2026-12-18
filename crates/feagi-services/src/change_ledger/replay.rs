@@ -33,7 +33,7 @@ pub async fn apply_change(
     }
     if !request.operation.is_replayable() {
         return Err(ServiceError::InvalidInput(
-            "operation is a whole-brain marker and cannot be replayed".to_string(),
+            "operation is a marker or instance-local (whole-brain marker, IO plate) and cannot be replayed".to_string(),
         ));
     }
     let agent_id = request
@@ -50,6 +50,7 @@ pub async fn apply_change(
     let context = ChangeContext {
         agent_id,
         group_id: None,
+        source: request.source,
         replay: Some(ReplaySource {
             change_id: request.change_id.clone(),
             group_id: request.group_id.clone(),
@@ -88,6 +89,7 @@ async fn dispatch(
         Op::DeleteCorticalArea { cortical_id } => {
             connectome.delete_cortical_area(&cortical_id).await
         }
+        Op::MoveIoGroups { moves } => genome.move_io_groups(moves).await.map(drop),
         Op::CreateBrainRegion { params } => connectome.create_brain_region(*params).await.map(drop),
         Op::UpdateBrainRegion {
             region_id,
@@ -97,6 +99,11 @@ async fn dispatch(
             .await
             .map(drop),
         Op::DeleteBrainRegion { region_id } => connectome.delete_brain_region(&region_id).await,
+        Op::DeleteBrainRegionRaiseMembers { region_id } => {
+            connectome
+                .delete_brain_region_raise_members(&region_id)
+                .await
+        }
         Op::CreateMorphology {
             morphology_id,
             morphology,
@@ -140,10 +147,69 @@ async fn dispatch(
                 .rekey_memory_twin_source(&memory_area_id, &old_src_area_id, &new_src_area_id)
                 .await
         }
-        Op::GenomeLoaded { .. } | Op::ConnectomeReset | Op::ConnectomeImported => {
-            Err(ServiceError::InvalidInput(
-                "operation is a whole-brain marker and cannot be replayed".to_string(),
-            ))
+        Op::ChangeRegionMembership {
+            areas,
+            regions,
+            to_region,
+        } => connectome
+            .change_region_membership(areas, regions, &to_region)
+            .await
+            .map(drop),
+        Op::DesignatePortsForMapping {
+            src_area_id,
+            dst_area_id,
+        } => connectome
+            .designate_ports_for_mapping(&src_area_id, &dst_area_id)
+            .await
+            .map(drop),
+        Op::CreateModulator {
+            modulator_id,
+            write,
+            driver_cortical_id,
+        } => {
+            // An adopting create carries the existing area's id in the write itself.
+            if write.driver_cortical_id.is_some() {
+                genome
+                    .create_modulator(modulator_id, *write)
+                    .await
+                    .map(drop)
+            } else {
+                genome
+                    .create_modulator_with_driver(modulator_id, *write, &driver_cortical_id)
+                    .await
+                    .map(drop)
+            }
         }
+        Op::UpdateModulator {
+            modulator_id,
+            write,
+        } => genome
+            .update_modulator(&modulator_id, *write)
+            .await
+            .map(drop),
+        Op::RenameModulator { old_id, new_id } => genome.rename_modulator(&old_id, new_id).await,
+        Op::DeleteModulator {
+            modulator_id,
+            force,
+        } => genome.delete_modulator(&modulator_id, force).await,
+        Op::SetSimulationTimestep { timestep_s } => {
+            genome.set_simulation_timestep(timestep_s).await.map(drop)
+        }
+        Op::ImportRegionPortEncoding { region_id, entries } => {
+            connectome
+                .import_region_port_encoding(&region_id, entries)
+                .await
+        }
+        Op::GenomeLoaded { .. }
+        | Op::ConnectomeReset
+        | Op::ConnectomeImported
+        | Op::CreateIoPlate { .. }
+        | Op::AssignIoAreas { .. }
+        | Op::UnlockIoPlate { .. }
+        | Op::SetIoPlateIndexMap { .. }
+        | Op::MoveIoPlate { .. }
+        | Op::SetIoPlateLabel { .. } => Err(ServiceError::InvalidInput(
+            "operation is a whole-brain marker and cannot be replayed".to_string(),
+        )),
     }
 }

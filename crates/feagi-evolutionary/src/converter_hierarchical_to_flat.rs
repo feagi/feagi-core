@@ -12,6 +12,7 @@ Licensed under the Apache License, Version 2.0
 */
 
 use crate::{EvoResult, RuntimeGenome};
+use feagi_structures::genomic::cortical_area::PSP_UNIFORM_DISTRIBUTION_KEY;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -138,11 +139,12 @@ pub fn convert_hierarchical_to_flat(genome: &RuntimeGenome) -> EvoResult<Value> 
     });
     flat_genome.insert("stats".to_string(), stats);
 
-    // Signatures
+    // Signatures hash the flat sections as written here (shared with the loader).
+    let written = crate::genome::signatures::generate_signatures_for_flat(&flat_genome)?;
     let signatures = json!({
-        "genome": genome.signatures.genome,
-        "blueprint": genome.signatures.blueprint,
-        "physiology": genome.signatures.physiology,
+        "genome": written.genome,
+        "blueprint": written.blueprint,
+        "physiology": written.physiology,
     });
     flat_genome.insert("signatures".to_string(), signatures);
 
@@ -205,6 +207,18 @@ pub fn convert_hierarchical_to_flat(genome: &RuntimeGenome) -> EvoResult<Value> 
         classifiers_map.insert(classifier_id.clone(), classifier_json);
     }
     flat_genome.insert("classifiers".to_string(), Value::Object(classifiers_map));
+    // `io_plates` is omitted when empty so genomes without plates save exactly as before.
+    if !genome.io_plates.is_empty() {
+        let mut plates_map = serde_json::Map::new();
+        for (plate_id, plate) in &genome.io_plates {
+            plates_map.insert(
+                plate_id.clone(),
+                serde_json::to_value(plate)
+                    .map_err(|e| crate::EvoError::JsonError(e.to_string()))?,
+            );
+        }
+        flat_genome.insert("io_plates".to_string(), Value::Object(plates_map));
+    }
     if !genome.change_history.is_empty() {
         flat_genome.insert(
             "change_history".to_string(),
@@ -271,12 +285,11 @@ fn convert_area_to_flat(
 
     // Convert all properties from area.properties using reverse mapping
     // This includes cortical_group (_group-t) which should come from properties, not area_type
-    let default_psp_uniform = matches!(
-        area.cortical_type,
-        feagi_structures::genomic::cortical_area::CorticalAreaType::Core(
-            feagi_structures::genomic::cortical_area::CoreCorticalType::Power
-        )
-    );
+    // The file holds the effective value: an absent property means the area type's default.
+    let default_psp_uniform =
+        feagi_structures::genomic::cortical_area::default_psp_uniform_distribution(
+            &area.cortical_type,
+        );
     convert_properties_to_flat(
         &prefix,
         &properties_with_group,
@@ -288,58 +301,21 @@ fn convert_area_to_flat(
 }
 
 /// Convert hierarchical properties to flat format using reverse property mapping
-fn convert_properties_to_flat(
+pub(crate) fn convert_properties_to_flat(
     prefix: &str,
     properties: &HashMap<String, Value>,
     flat_blueprint: &mut serde_json::Map<String, Value>,
     default_psp_uniform: bool,
 ) -> EvoResult<()> {
-    // Reverse property mapping: hierarchical_key -> (flat_suffix, scope)
-    // This MUST match converter_flat_full.rs PROPERTY_MAPPINGS exactly (reversed)
-    let property_mapping: HashMap<&str, (&str, &str)> = [
-        ("per_voxel_neuron_cnt", ("_n_cnt-i", "cx")),
-        ("visualization", ("gd_vis-b", "cx")),
-        ("cortical_name", ("__name-t", "cx")),
-        ("synapse_attractivity", ("synatt-f", "cx")),
-        ("postsynaptic_current", ("pstcr_-f", "nx")),
-        ("postsynaptic_current_max", ("pstcrm-f", "nx")),
-        ("firing_threshold", ("fire_t-f", "nx")),
-        ("firing_threshold_increment_x", ("ftincx-f", "nx")),
-        ("firing_threshold_increment_y", ("ftincy-f", "nx")),
-        ("firing_threshold_increment_z", ("ftincz-f", "nx")),
-        ("firing_threshold_limit", ("fthlim-f", "nx")),
-        ("refractory_period", ("refrac-i", "nx")),
-        ("leak_coefficient", ("leak_c-f", "nx")),
-        ("leak_variability", ("leak_v-f", "nx")),
-        ("consecutive_fire_cnt_max", ("c_fr_c-i", "nx")),
-        ("snooze_length", ("snooze-i", "nx")),
-        ("group_id", ("_group-t", "cx")),
-        ("sub_group_id", ("subgrp-t", "cx")),
-        ("degeneration", ("de_gen-f", "cx")),
-        ("psp_uniform_distribution", ("pspuni-b", "cx")),
-        ("mp_charge_accumulation", ("mp_acc-b", "nx")),
-        ("mp_driven_psp", ("mp_psp-b", "nx")),
-        ("is_mem_type", ("memory-b", "cx")),
-        ("longterm_mem_threshold", ("mem__t-i", "cx")),
-        ("lifespan_growth_rate", ("mem_gr-i", "cx")),
-        ("init_lifespan", ("mem_ls-i", "cx")),
-        ("temporal_depth", ("tmpdpt-i", "cx")),
-        ("mp_learning_enabled", ("mplrn-b", "cx")),
-        ("mp_change_mode", ("mpchg-t", "cx")),
-        ("mp_delta_quantization", ("mpdlq-f", "cx")),
-        ("mp_ratio_quantization", ("mprtq-f", "cx")),
-        ("min_window_activity", ("mnwin-i", "cx")),
-        ("scan_skip_density", ("scnsk-f", "cx")),
-        ("neuron_excitability", ("excite-f", "nx")),
-        ("dev_count", ("devcnt-i", "cx")),
-        ("memory_twin_of", ("twinrf-t", "cx")),
-        ("burst_engine_active", ("brsten-b", "cx")),
-        ("spike_train", ("spktrn-b", "cx")),
-        ("modulators", ("modls-d", "cx")),
-    ]
-    .iter()
-    .cloned()
-    .collect();
+    // Shared with the loader (converter_flat_full): one table, so the directions cannot drift.
+    // Aliases (live names such as `snooze_period`) are folded onto the stored key first.
+    let mut normalized = properties.clone();
+    crate::area_property_table::normalize_area_aliases(&mut normalized);
+    let properties = &normalized;
+    let property_mapping: HashMap<&str, (&str, &str)> = crate::area_property_table::AREA_PROPERTIES
+        .iter()
+        .map(|spec| (spec.key, (spec.suffix, spec.scope)))
+        .collect();
 
     // Define default values for ALL required properties
     // This ensures saved genomes always have complete property sets
@@ -349,7 +325,8 @@ fn convert_properties_to_flat(
         ("synapse_attractivity", json!(100.0)),
         ("postsynaptic_current", json!(1.0)),
         ("postsynaptic_current_max", json!(35.0)),
-        ("firing_threshold", json!(0.1)),
+        // Same default the live area uses when the property is absent.
+        ("firing_threshold", json!(1.0)),
         ("firing_threshold_increment_x", json!(0.0)),
         ("firing_threshold_increment_y", json!(0.0)),
         ("firing_threshold_increment_z", json!(0.0)),
@@ -362,14 +339,15 @@ fn convert_properties_to_flat(
         ("group_id", json!("CUSTOM")),
         ("sub_group_id", json!("")),
         ("degeneration", json!(0.0)),
-        ("psp_uniform_distribution", json!(default_psp_uniform)),
+        (PSP_UNIFORM_DISTRIBUTION_KEY, json!(default_psp_uniform)),
         ("mp_charge_accumulation", json!(false)),
         ("mp_driven_psp", json!(false)),
         ("is_mem_type", json!(false)),
         ("longterm_mem_threshold", json!(100)),
-        ("lifespan_growth_rate", json!(1)),
+        ("lifespan_growth_rate", json!(1.0)),
         ("init_lifespan", json!(9)),
-        ("neuron_excitability", json!(100.0)),
+        // A fraction in [0, 1] (the API default and the schema bound), not a percent.
+        ("neuron_excitability", json!(1.0)),
     ]
     .iter()
     .map(|(k, v)| (*k, v.clone()))
@@ -422,7 +400,9 @@ fn convert_properties_to_flat(
             }
         } else if key == "cortical_mapping_dst" {
             // dstmap keys are already in base64 format (converted during genome load)
-            if let Some(dstmap_obj) = value.as_object() {
+            // An empty dstmap is no data (the flat loader's per-area template adds `{}` back),
+            // so it is not written; this keeps save(load(x)) a fixed point.
+            if let Some(dstmap_obj) = value.as_object().filter(|m| !m.is_empty()) {
                 flat_blueprint.insert(format!("{}-cx-dstmap-d", prefix), json!(dstmap_obj));
             }
         } else if key == "2d_coordinate" || key == "coordinate_2d" || key == "coordinates_2d" {
@@ -553,6 +533,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: crate::MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -595,6 +576,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: crate::MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -641,6 +623,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: crate::MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -672,8 +655,8 @@ mod tests {
                 error_area_id: "cerr1".to_string(),
                 reward_training: false,
                 answer_feedback_area_id: None,
-                pain_area_id: None,
-                pleasure_area_id: None,
+                correct_area_id: String::new(),
+                reward_modulator_ids: Vec::new(),
                 answer_latency_bursts: 0,
                 learn_area_id: None,
                 confidence_area_id: None,
@@ -709,6 +692,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: crate::MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -793,6 +777,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: crate::MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -849,6 +834,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: crate::MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -902,6 +888,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: crate::MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -941,5 +928,57 @@ mod tests {
             true,
             "Power PSP uniformity must default to on"
         );
+    }
+
+    #[test]
+    fn test_omitted_excitability_and_psp_export_the_live_defaults() {
+        use feagi_structures::genomic::cortical_area::{
+            CorticalArea, CorticalAreaDimensions, CorticalAreaType, CorticalID, CustomCorticalType,
+        };
+        use feagi_structures::genomic::descriptors::GenomeCoordinate3D;
+
+        let mut genome = RuntimeGenome {
+            metadata: GenomeMetadata {
+                genome_id: "test_genome".to_string(),
+                genome_title: "Test Genome".to_string(),
+                genome_description: "Live defaults".to_string(),
+                version: "2.0".to_string(),
+                timestamp: 1234567890.0,
+                brain_regions_root: None,
+            },
+            cortical_areas: HashMap::new(),
+            brain_regions: HashMap::new(),
+            classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
+            morphologies: crate::MorphologyRegistry::new(),
+            modulators: crate::modulators::ModulatorRegistry::new(),
+            physiology: PhysiologyConfig::default(),
+            signatures: GenomeSignatures {
+                genome: "0000000000000000".to_string(),
+                blueprint: "0000000000000000".to_string(),
+                physiology: "0000000000000000".to_string(),
+                morphologies: None,
+            },
+            stats: GenomeStats::default(),
+            change_history: Vec::new(),
+        };
+        let id = CorticalID::try_from_bytes(b"cexport1").unwrap();
+        let area = CorticalArea::new(
+            id,
+            3,
+            "plain".to_string(),
+            CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+            GenomeCoordinate3D::new(0, 0, 0),
+            CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+        )
+        .unwrap();
+        genome.cortical_areas.insert(id, area);
+
+        let flat = convert_hierarchical_to_flat(&genome).unwrap();
+        let blueprint = flat["blueprint"].as_object().unwrap();
+        let b64 = id.as_base_64();
+        // An area that never set these reads 1 live (`get_area_parameters`), so it exports 1.
+        assert_eq!(blueprint[&format!("_____10c-{}-nx-excite-f", b64)], 1.0);
+        assert_eq!(blueprint[&format!("_____10c-{}-nx-pstcr_-f", b64)], 1.0);
     }
 }

@@ -86,7 +86,241 @@ pub fn validate_genome(genome: &RuntimeGenome) -> ValidationResult {
     // Cross-validate (e.g., check references between sections)
     cross_validate(genome, &mut result);
 
+    // Warn about memory.capture without a replay loop
+    validate_memory_capture_loops(genome, &mut result);
+
+    // Board model: mappings that cross a region edge outside its ports (warnings only)
+    lint_region_boundary_crossings(genome, &mut result);
+
     result
+}
+
+/// Most boundary warnings listed individually; the rest are summarised in one line.
+const MAX_BOUNDARY_WARNINGS: usize = 20;
+
+/// Warn about every mapping that crosses a brain region edge without going through that
+/// region's ports (the board model). Never an error: loading a genome never fails on this.
+///
+/// A region's input/output ports are the areas it holds and lists in `designated_inputs` /
+/// `designated_outputs`, plus ports exported by a direct child (a non-member entry that a direct
+/// child has as a port on the same side). Every mapping that carries rules is classified, memory
+/// twin edges included.
+fn lint_region_boundary_crossings(genome: &RuntimeGenome, result: &mut ValidationResult) {
+    use std::collections::{HashMap, HashSet};
+
+    let parent_of: HashMap<&str, &str> = genome
+        .brain_regions
+        .iter()
+        .filter_map(|(id, r)| {
+            r.properties
+                .get("parent_region_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|p| !p.is_empty() && genome.brain_regions.contains_key(*p))
+                .map(|p| (id.as_str(), p))
+        })
+        .collect();
+    let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (child, parent) in &parent_of {
+        children.entry(parent).or_default().push(child);
+    }
+    let mut area_region: HashMap<String, &str> = HashMap::new();
+    let mut region_ids: Vec<&str> = genome.brain_regions.keys().map(String::as_str).collect();
+    region_ids.sort_unstable();
+    for rid in &region_ids {
+        for area in &genome.brain_regions[*rid].cortical_areas {
+            area_region.entry(area.as_base_64()).or_insert(rid);
+        }
+    }
+
+    type Ports = (HashSet<String>, HashSet<String>);
+    fn ports_of<'a>(
+        rid: &'a str,
+        genome: &RuntimeGenome,
+        children: &HashMap<&'a str, Vec<&'a str>>,
+        cache: &mut HashMap<&'a str, Ports>,
+    ) {
+        if cache.contains_key(rid) {
+            return;
+        }
+        // Placeholder first: a malformed genome with a parent cycle must not recurse forever.
+        cache.insert(rid, (HashSet::new(), HashSet::new()));
+        let kids: Vec<&str> = children.get(rid).cloned().unwrap_or_default();
+        for kid in &kids {
+            ports_of(kid, genome, children, cache);
+        }
+        let region = &genome.brain_regions[rid];
+        let list = |key: &str| -> Vec<String> {
+            region
+                .properties
+                .get(key)
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let members: HashSet<String> = region
+            .cortical_areas
+            .iter()
+            .map(|a| a.as_base_64())
+            .collect();
+        let resolve = |ids: Vec<String>, input: bool, cache: &HashMap<&str, Ports>| {
+            ids.into_iter()
+                .filter(|id| {
+                    members.contains(id)
+                        || kids.iter().any(|k| {
+                            cache
+                                .get(k)
+                                .is_some_and(|p| if input { &p.0 } else { &p.1 }.contains(id))
+                        })
+                })
+                .collect::<HashSet<String>>()
+        };
+        let entry = (
+            resolve(list("designated_inputs"), true, cache),
+            resolve(list("designated_outputs"), false, cache),
+        );
+        cache.insert(rid, entry);
+    }
+    let mut cache: HashMap<&str, Ports> = HashMap::new();
+    for rid in &region_ids {
+        ports_of(rid, genome, &children, &mut cache);
+    }
+
+    let chain_up = |start: &str| -> Vec<String> {
+        let mut chain = vec![start.to_string()];
+        let mut cur = start;
+        while let Some(p) = parent_of.get(cur) {
+            if chain.len() > genome.brain_regions.len() {
+                break; // parent cycle in a malformed genome
+            }
+            chain.push((*p).to_string());
+            cur = p;
+        }
+        chain
+    };
+    let name_of = |rid: &str| -> String {
+        genome
+            .brain_regions
+            .get(rid)
+            .map(|r| r.name.clone())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| rid.to_string())
+    };
+
+    let mut found: Vec<String> = Vec::new();
+    for (src_id, area) in &genome.cortical_areas {
+        let Some(Value::Object(dstmap)) = area.properties.get("cortical_mapping_dst") else {
+            continue;
+        };
+        let src_b64 = src_id.as_base_64();
+        let Some(&src_region) = area_region.get(&src_b64) else {
+            continue;
+        };
+        for (dst_b64, rules) in dstmap {
+            let has_rules = match rules {
+                Value::Array(a) => !a.is_empty(),
+                Value::Object(o) => !o.is_empty(),
+                _ => false,
+            };
+            let Some(&dst_region) = area_region.get(dst_b64) else {
+                continue;
+            };
+            if !has_rules || src_region == dst_region {
+                continue;
+            }
+            let src_chain = chain_up(src_region);
+            let dst_chain = chain_up(dst_region);
+            let src_name = area.name.clone();
+            let dst_name = CorticalID::try_from_base_64(dst_b64)
+                .ok()
+                .and_then(|id| genome.cortical_areas.get(&id).map(|a| a.name.clone()))
+                .unwrap_or_else(|| dst_b64.clone());
+            for r in src_chain.iter().take_while(|r| !dst_chain.contains(r)) {
+                if !cache
+                    .get(r.as_str())
+                    .is_some_and(|p| p.1.contains(&src_b64))
+                {
+                    found.push(format!(
+                        "Mapping {src_name} -> {dst_name} leaves brain region {} but {src_name} is not an output port of it",
+                        name_of(r)
+                    ));
+                }
+            }
+            for r in dst_chain.iter().take_while(|r| !src_chain.contains(r)) {
+                if !cache.get(r.as_str()).is_some_and(|p| p.0.contains(dst_b64)) {
+                    found.push(format!(
+                        "Mapping {src_name} -> {dst_name} enters brain region {} but {dst_name} is not an input port of it",
+                        name_of(r)
+                    ));
+                }
+            }
+        }
+    }
+    found.sort();
+    let extra = found.len().saturating_sub(MAX_BOUNDARY_WARNINGS);
+    for line in found.into_iter().take(MAX_BOUNDARY_WARNINGS) {
+        result.add_warning(line);
+    }
+    if extra > 0 {
+        result.add_warning(format!(
+            "{extra} more mappings cross a brain region edge outside its ports"
+        ));
+    }
+}
+
+/// Warning for a memory area that records with `memory.capture` but has no
+/// `sequential_memory` mapping from itself to itself.
+pub const MEMORY_CAPTURE_WITHOUT_LOOP_WARNING: &str = "memory.capture on this area records episodes but cannot replay them: add a sequential_memory mapping from the area to itself.";
+
+/// True when the area's own mapping list holds a `sequential_memory` rule to itself.
+fn area_has_sequential_memory_loop(
+    cortical_id: &CorticalID,
+    area: &feagi_structures::genomic::cortical_area::CorticalArea,
+) -> bool {
+    let Some(Value::Object(dstmap)) = area.properties.get("cortical_mapping_dst") else {
+        return false;
+    };
+    let Some(Value::Array(rules)) = dstmap.get(&cortical_id.as_base_64()) else {
+        return false;
+    };
+    rules.iter().any(|rule| {
+        let id = match rule {
+            Value::Object(obj) => obj.get("morphology_id").and_then(Value::as_str),
+            Value::Array(arr) => arr.first().and_then(Value::as_str),
+            _ => None,
+        };
+        id == Some("sequential_memory")
+    })
+}
+
+/// D10: a memory area subscribed to a `memory.capture` modulator without a self
+/// `sequential_memory` mapping records episodes it cannot replay. Warning only.
+fn validate_memory_capture_loops(genome: &RuntimeGenome, result: &mut ValidationResult) {
+    use feagi_structures::genomic::cortical_area::CorticalAreaType;
+    use feagi_structures::genomic::ModulatorKind;
+
+    for (cortical_id, area) in &genome.cortical_areas {
+        if !matches!(area.cortical_type, CorticalAreaType::Memory(_)) {
+            continue;
+        }
+        let Some(Value::Array(subscribed)) = area.properties.get("modulators") else {
+            continue;
+        };
+        let captures = subscribed.iter().filter_map(Value::as_str).any(|id| {
+            genome
+                .modulators
+                .get(id)
+                .is_some_and(|instance| instance.kind == ModulatorKind::MemoryCapture)
+        });
+        if captures && !area_has_sequential_memory_loop(cortical_id, area) {
+            result.add_warning(MEMORY_CAPTURE_WITHOUT_LOOP_WARNING.to_string());
+        }
+    }
 }
 
 /// Auto-fix common genome issues (zero dimensions, zero per_voxel_neuron_cnt, missing physiology)
@@ -285,6 +519,56 @@ fn validate_cortical_areas(genome: &RuntimeGenome, result: &mut ValidationResult
         }
 
         validate_memory_mp_encoding(&area.properties, &cortical_id_display, result);
+        validate_neuron_fractions(&area.properties, &cortical_id_display, result);
+    }
+}
+
+/// Leak and leak variability are fractions (0 to 1), not percents. Shared with the schema
+/// bounds in `feagi-services` so load-time and update-time validation cannot drift.
+pub const LEAK_FRACTION_MIN: f64 = 0.0;
+pub const LEAK_FRACTION_MAX: f64 = 1.0;
+/// Constant leak is charge per burst: finite and not negative, with no upper bound.
+pub const CONSTANT_LEAK_MIN: f64 = 0.0;
+/// The consecutive-fire limit is stored as a `u16` count (0 means unlimited).
+pub const CONSECUTIVE_FIRE_COUNT_MAX: f64 = u16::MAX as f64;
+
+/// Reject out-of-range leak, leak variability, constant leak and consecutive-fire limit values
+/// at load.
+fn validate_neuron_fractions(
+    properties: &std::collections::HashMap<String, Value>,
+    cortical_id_display: &str,
+    result: &mut ValidationResult,
+) {
+    for key in ["leak_coefficient", "leak_variability"] {
+        if let Some(n) = properties.get(key).and_then(|v| v.as_f64()) {
+            if !n.is_finite() || !(LEAK_FRACTION_MIN..=LEAK_FRACTION_MAX).contains(&n) {
+                result.add_error(format!(
+                    "Cortical area '{cortical_id_display}': {key} must be >= {LEAK_FRACTION_MIN} and <= {LEAK_FRACTION_MAX} (fraction, not percent); got {n}"
+                ));
+            }
+        }
+    }
+    if let Some(n) = properties
+        .get("neuron_constant_leak")
+        .and_then(|v| v.as_f64())
+    {
+        if !n.is_finite() || n < CONSTANT_LEAK_MIN {
+            result.add_error(format!(
+                "Cortical area '{cortical_id_display}': neuron_constant_leak must be finite and >= {CONSTANT_LEAK_MIN}; got {n}"
+            ));
+        }
+    }
+    for key in ["consecutive_fire_cnt_max", "consecutive_fire_limit"] {
+        if let Some(n) = properties.get(key).and_then(|v| v.as_f64()) {
+            if !n.is_finite()
+                || n.fract() != 0.0
+                || !(0.0..=CONSECUTIVE_FIRE_COUNT_MAX).contains(&n)
+            {
+                result.add_error(format!(
+                    "Cortical area '{cortical_id_display}': {key} must be an integer >= 0 and <= {CONSECUTIVE_FIRE_COUNT_MAX}; got {n}"
+                ));
+            }
+        }
     }
 }
 
@@ -716,6 +1000,23 @@ fn cross_validate(genome: &RuntimeGenome, result: &mut ValidationResult) {
                 ));
             }
         }
+        for modulator_id in &classifier.reward_modulator_ids {
+            match genome.modulators.get(modulator_id) {
+                None => result.add_error(format!(
+                    "Classifier '{}' lists missing reward modulator '{}'",
+                    classifier_id, modulator_id
+                )),
+                Some(instance)
+                    if instance.kind != feagi_structures::genomic::ModulatorKind::Reward =>
+                {
+                    result.add_error(format!(
+                        "Classifier '{}' lists '{}', which is not a Reward modulator",
+                        classifier_id, modulator_id
+                    ))
+                }
+                Some(_) => {}
+            }
+        }
     }
 
     // Validate composite morphology references
@@ -756,6 +1057,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -790,6 +1092,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -899,6 +1202,45 @@ mod tests {
     }
 
     #[test]
+    fn test_validate_rejects_out_of_range_leak_and_fire_count() {
+        let mut result = ValidationResult::new();
+        let props = std::collections::HashMap::from([
+            ("leak_coefficient".to_string(), serde_json::json!(25.0)),
+            ("leak_variability".to_string(), serde_json::json!(0.5)),
+            (
+                "consecutive_fire_cnt_max".to_string(),
+                serde_json::json!(1.5),
+            ),
+        ]);
+        validate_neuron_fractions(&props, "area", &mut result);
+        assert_eq!(result.errors.len(), 2, "{:?}", result.errors);
+        assert!(result.errors[0].contains("leak_coefficient"));
+        assert!(result.errors[1].contains("consecutive_fire_cnt_max"));
+    }
+
+    #[test]
+    fn test_validate_rejects_negative_constant_leak() {
+        for bad in [serde_json::json!(-0.01), serde_json::json!(-5.0)] {
+            let mut result = ValidationResult::new();
+            let props =
+                std::collections::HashMap::from([("neuron_constant_leak".to_string(), bad)]);
+            validate_neuron_fractions(&props, "area", &mut result);
+            assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
+            assert!(result.errors[0].contains("neuron_constant_leak"));
+        }
+        for ok in [
+            serde_json::json!(0.0),
+            serde_json::json!(0.3),
+            serde_json::json!(40.0),
+        ] {
+            let mut result = ValidationResult::new();
+            let props = std::collections::HashMap::from([("neuron_constant_leak".to_string(), ok)]);
+            validate_neuron_fractions(&props, "area", &mut result);
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+        }
+    }
+
+    #[test]
     fn test_validate_classifier_requires_parent_region() {
         let mut genome = create_minimal_genome();
         genome.classifiers.insert(
@@ -920,15 +1262,38 @@ mod tests {
                 error_area_id: "cerr1".to_string(),
                 reward_training: false,
                 answer_feedback_area_id: None,
-                pain_area_id: None,
-                pleasure_area_id: None,
+                correct_area_id: String::new(),
+                reward_modulator_ids: vec!["gone".to_string(), "boost".to_string()],
                 answer_latency_bursts: 0,
                 learn_area_id: None,
                 confidence_area_id: None,
                 properties: HashMap::new(),
             },
         );
+        genome.modulators.insert(
+            "boost".to_string(),
+            crate::modulators::ModulatorInstance {
+                kind: feagi_structures::genomic::ModulatorKind::TransmissionGain,
+                magnitude_percent: 50.0,
+                effect_duration_bursts: 1,
+                rest_bursts: 0,
+                graded: false,
+                full_scale_potential: None,
+                driver_cortical_id:
+                    feagi_structures::genomic::cortical_area::CorticalID::modulator_driver(0),
+
+                recency_window_bursts: None,
+            },
+        );
         let result = validate_genome(&genome);
+        assert!(result
+            .errors
+            .iter()
+            .any(|error| error.contains("missing reward modulator 'gone'")));
+        assert!(result
+            .errors
+            .iter()
+            .any(|error| error.contains("'boost', which is not a Reward modulator")));
         assert!(result
             .errors
             .iter()
@@ -952,6 +1317,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),

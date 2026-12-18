@@ -31,9 +31,9 @@ Licensed under the Apache License, Version 2.0
 use once_cell::sync::Lazy;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hasher;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tracing::{debug, error, info, trace, warn};
 use xxhash_rust::xxh64::Xxh64;
@@ -41,18 +41,38 @@ use xxhash_rust::xxh64::Xxh64;
 /// Merged region `inputs` / `outputs` (base64 cortical IDs) after `recompute_brain_region_io_registry`.
 pub type BrainRegionIoRegistry = HashMap<String, (Vec<String>, Vec<String>)>;
 
+/// Result of [`ConnectomeManager::change_membership`].
+#[derive(Debug, Clone)]
+pub struct MembershipOutcome {
+    /// Plain-words notices (ports dropped, ports auto-designated).
+    pub notices: Vec<String>,
+    /// Violations that remain after the change; all of them existed before it.
+    pub violations: Vec<crate::region_io_designation::CrossingViolation>,
+    /// Observed inputs/outputs per region after the change.
+    pub io_registry: BrainRegionIoRegistry,
+}
+
 use crate::models::{BrainRegion, BrainRegionHierarchy, CorticalArea, CorticalAreaDimensions};
 use crate::types::{BduError, BduResult};
 use feagi_npu_neural::synapse::SYNAPSE_EDGE_ASSOCIATIVE_MEMORY;
 use feagi_npu_neural::types::NeuronId;
+use feagi_structures::genomic::brain_regions::{
+    decode_io_area, region_port_encoding, set_region_port_encoding, IoAreaDecode, IoPortSide,
+    PortEncoding, PortEncodingSource, PORT_ENCODING_KEY,
+};
 use feagi_structures::genomic::cortical_area::{
-    CoreCorticalType, CorticalAreaType, CorticalID, CustomCorticalType,
+    default_psp_uniform_distribution, CorticalAreaType, CorticalID, CustomCorticalType,
+    PSP_UNIFORM_DISTRIBUTION_KEY,
 };
 use feagi_structures::genomic::descriptors::GenomeCoordinate3D;
 
 // State manager access for fatigue calculation
 // Note: feagi-state-manager is always available when std is enabled (it's a default feature)
 use feagi_state_manager::StateManager;
+
+/// Name of the generated non-root region that receives Custom/Memory areas found in root
+/// or in no region.
+pub const RECOVERED_AREAS_REGION_NAME: &str = "Recovered Areas";
 
 const DATA_HASH_SEED: u64 = 0;
 // JSON number precision (Godot) is limited to 53 bits; mask to keep hashes stable across transports.
@@ -107,6 +127,21 @@ pub struct MemoryTwinDiagnostic {
     pub twin_parent_matches_src_parent: Option<bool>,
 }
 
+/// Guard returned by [`ConnectomeManager::begin_bulk_synapse_build`]; clears the deferral
+/// flag when dropped.
+#[must_use = "dropping the guard immediately ends the bulk synapse build"]
+pub struct BulkSynapseBuildGuard {
+    flag: Option<Arc<AtomicBool>>,
+}
+
+impl Drop for BulkSynapseBuildGuard {
+    fn drop(&mut self) {
+        if let Some(flag) = &self.flag {
+            flag.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
 /// Central manager for the FEAGI connectome
 ///
 /// ## Responsibilities
@@ -147,6 +182,20 @@ pub struct ConnectomeManager {
     /// First-class classifier assemblies (parallel to brain_regions).
     classifiers: HashMap<String, feagi_structures::genomic::classifiers::Classifier>,
 
+    /// IO plates by plate_id (one per agent that owns IO areas). Membership is the
+    /// `io_plate_id` property on the IPU/OPU areas in `cortical_areas`.
+    io_plates: feagi_structures::genomic::io_plates::IoPlateMap,
+    /// Current IO plate reservation scope (one per process). `None` fails open: every
+    /// reservation is dropped as Unassigned on load. Survives genome loads.
+    io_plate_scope: Option<String>,
+    /// Mappings `(src, dst)` removed because an IO area became Unassigned, not yet copied into
+    /// the RuntimeGenome by the service layer (see [`Self::take_unwired_io_mappings`]).
+    unwired_io_mappings: Vec<(CorticalID, CorticalID)>,
+
+    /// True while a genome import writes mappings: the board rule is not enforced then (loading
+    /// never fails on violations; the lint reports them).
+    board_rule_suspended: bool,
+
     /// Morphology registry from loaded genome
     morphology_registry: feagi_evolutionary::MorphologyRegistry,
 
@@ -172,6 +221,20 @@ pub struct ConnectomeManager {
     /// Cached synapse count (lock-free read) - updated by burst engine
     /// This prevents health checks from blocking on NPU lock
     cached_synapse_count: Arc<AtomicUsize>,
+
+    /// True while a full brain load applies many mappings in a row (see
+    /// [`ConnectomeManager::begin_bulk_synapse_build`]). While set, the per-rule
+    /// synapse-index rebuilds in the mapping-application path are skipped and the caller
+    /// rebuilds once at the end. Shared so the guard can clear it without a manager lock.
+    bulk_synapse_build: Arc<AtomicBool>,
+
+    /// Test switch: when true `begin_bulk_synapse_build` leaves deferral off (old behaviour).
+    #[cfg(test)]
+    bulk_synapse_build_disabled_for_test: bool,
+
+    /// Test counter of synapse-index rebuilds performed by the mapping-application path.
+    #[cfg(test)]
+    mapping_index_rebuilds: Arc<AtomicUsize>,
 
     /// Per-area neuron count cache (lock-free reads) - updated when neurons are created/deleted
     /// This prevents health checks from blocking on NPU lock
@@ -205,6 +268,15 @@ type NeuronData = (
     bool,
 );
 
+/// True when a `cortical_mapping_dst` value carries at least one rule.
+fn mapping_has_rules(rules: &serde_json::Value) -> bool {
+    match rules {
+        serde_json::Value::Array(items) => !items.is_empty(),
+        serde_json::Value::Object(map) => !map.is_empty(),
+        _ => false,
+    }
+}
+
 fn rule_modulator_ids(rule_obj: &serde_json::Map<String, serde_json::Value>) -> Vec<String> {
     rule_obj
         .get("modulators")
@@ -215,41 +287,6 @@ fn rule_modulator_ids(rule_obj: &serde_json::Map<String, serde_json::Value>) -> 
                 .collect()
         })
         .unwrap_or_default()
-}
-
-/// Drop this classifier's owned areas from a region IO list, then add the ids that belong on that side.
-fn replace_classifier_owned_io_ids(
-    region: &mut BrainRegion,
-    key: &str,
-    designated: &[String],
-    owned_ids: &HashSet<String>,
-) {
-    let mut ids: Vec<String> = region
-        .properties
-        .get(key)
-        .and_then(|value| value.as_array())
-        .map(|values| {
-            values
-                .iter()
-                .filter_map(|value| value.as_str().map(str::to_string))
-                .filter(|area_id| !owned_ids.contains(area_id))
-                .collect()
-        })
-        .unwrap_or_default();
-    for area_id in designated {
-        if !ids.iter().any(|existing| existing == area_id) {
-            ids.push(area_id.clone());
-        }
-    }
-    ids.sort();
-    ids.dedup();
-    if ids.is_empty() {
-        region.properties.remove(key);
-    } else {
-        region
-            .properties
-            .insert(key.to_string(), serde_json::json!(ids));
-    }
 }
 
 impl ConnectomeManager {
@@ -290,6 +327,10 @@ impl ConnectomeManager {
             next_cortical_idx: 7, // Reserve 0=_death, 1=_power, 2=_fatigue, 3=_pain, 4=_pleasure, 5=_fear, 6=_hope
             brain_regions: BrainRegionHierarchy::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
+            io_plate_scope: None,
+            unwired_io_mappings: Vec::new(),
+            board_rule_suspended: false,
             morphology_registry: feagi_evolutionary::MorphologyRegistry::new(),
             config: ConnectomeConfig::default(),
             npu: None,
@@ -297,6 +338,11 @@ impl ConnectomeManager {
             plasticity_executor: None,
             cached_neuron_count: Arc::new(AtomicUsize::new(0)),
             cached_synapse_count: Arc::new(AtomicUsize::new(0)),
+            bulk_synapse_build: Arc::new(AtomicBool::new(false)),
+            #[cfg(test)]
+            bulk_synapse_build_disabled_for_test: false,
+            #[cfg(test)]
+            mapping_index_rebuilds: Arc::new(AtomicUsize::new(0)),
             cached_neuron_counts_per_area: Arc::new(RwLock::new(HashMap::new())),
             cached_synapse_counts_per_area: Arc::new(RwLock::new(HashMap::new())),
             initialized: false,
@@ -363,6 +409,10 @@ impl ConnectomeManager {
             next_cortical_idx: 0,
             brain_regions: BrainRegionHierarchy::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
+            io_plate_scope: None,
+            unwired_io_mappings: Vec::new(),
+            board_rule_suspended: false,
             morphology_registry: feagi_evolutionary::MorphologyRegistry::new(),
             config: ConnectomeConfig::default(),
             npu: None,
@@ -370,6 +420,11 @@ impl ConnectomeManager {
             plasticity_executor: None,
             cached_neuron_count: Arc::new(AtomicUsize::new(0)),
             cached_synapse_count: Arc::new(AtomicUsize::new(0)),
+            bulk_synapse_build: Arc::new(AtomicBool::new(false)),
+            #[cfg(test)]
+            bulk_synapse_build_disabled_for_test: false,
+            #[cfg(test)]
+            mapping_index_rebuilds: Arc::new(AtomicUsize::new(0)),
             cached_neuron_counts_per_area: Arc::new(RwLock::new(HashMap::new())),
             cached_synapse_counts_per_area: Arc::new(RwLock::new(HashMap::new())),
             initialized: false,
@@ -404,6 +459,10 @@ impl ConnectomeManager {
             next_cortical_idx: 7,
             brain_regions: BrainRegionHierarchy::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
+            io_plate_scope: None,
+            unwired_io_mappings: Vec::new(),
+            board_rule_suspended: false,
             morphology_registry: feagi_evolutionary::MorphologyRegistry::new(),
             config: ConnectomeConfig::default(),
             npu: Some(npu),
@@ -411,6 +470,11 @@ impl ConnectomeManager {
             plasticity_executor: None,
             cached_neuron_count: Arc::new(AtomicUsize::new(0)),
             cached_synapse_count: Arc::new(AtomicUsize::new(0)),
+            bulk_synapse_build: Arc::new(AtomicBool::new(false)),
+            #[cfg(test)]
+            bulk_synapse_build_disabled_for_test: false,
+            #[cfg(test)]
+            mapping_index_rebuilds: Arc::new(AtomicUsize::new(0)),
             cached_neuron_counts_per_area: Arc::new(RwLock::new(HashMap::new())),
             cached_synapse_counts_per_area: Arc::new(RwLock::new(HashMap::new())),
             initialized: false,
@@ -665,7 +729,7 @@ impl ConnectomeManager {
     }
 
     /// Compute hash for cortical mappings (cortical_mapping_dst).
-    fn compute_cortical_mappings_hash(&self) -> u64 {
+    pub fn compute_cortical_mappings_hash(&self) -> u64 {
         let mut hasher = Xxh64::new(DATA_HASH_SEED);
         let mut areas: Vec<&CorticalArea> = self.cortical_areas.values().collect();
         areas.sort_by_key(|area| area.cortical_id.as_base_64());
@@ -733,13 +797,9 @@ impl ConnectomeManager {
                 Some(area_id) => Self::hash_str(&mut hasher, area_id),
                 None => Self::hash_str(&mut hasher, "null"),
             }
-            match &classifier.pain_area_id {
-                Some(area_id) => Self::hash_str(&mut hasher, area_id),
-                None => Self::hash_str(&mut hasher, "null"),
-            }
-            match &classifier.pleasure_area_id {
-                Some(area_id) => Self::hash_str(&mut hasher, area_id),
-                None => Self::hash_str(&mut hasher, "null"),
+            Self::hash_str(&mut hasher, &classifier.correct_area_id);
+            for modulator_id in &classifier.reward_modulator_ids {
+                Self::hash_str(&mut hasher, modulator_id);
             }
             Self::hash_u32(&mut hasher, classifier.answer_latency_bursts);
             match &classifier.learn_area_id {
@@ -832,6 +892,22 @@ impl ConnectomeManager {
     // Cortical Area Management
     // ======================================================================
 
+    /// Seed the next free cortical index from the indices now in use.
+    ///
+    /// Indices 0..=6 stay reserved for the core areas. A full connectome import re-adds the
+    /// areas with the artifact's own indices, so the counter must follow those indices
+    /// instead of keeping a value left by the brain it replaced.
+    pub fn seed_next_cortical_idx_from_areas(&mut self) {
+        const FIRST_REGULAR_IDX: u32 = 7;
+        self.next_cortical_idx = self
+            .cortical_idx_to_id
+            .keys()
+            .map(|idx| idx + 1)
+            .max()
+            .unwrap_or(FIRST_REGULAR_IDX)
+            .max(FIRST_REGULAR_IDX);
+    }
+
     /// Add a new cortical area
     ///
     /// # Arguments
@@ -855,6 +931,29 @@ impl ConnectomeManager {
                 "Cortical area {} already exists",
                 area.cortical_id
             )));
+        }
+
+        // Every area enters through here (genome load, runtime create): store excitability as the
+        // fraction the NPU and the update API use. Older genomes held a percent (100 = always).
+        if let Some(raw) = area
+            .properties
+            .get("neuron_excitability")
+            .and_then(serde_json::Value::as_f64)
+        {
+            let fraction = feagi_evolutionary::units::excitability_fraction(raw);
+            if (fraction - raw).abs() > 1e-12 {
+                warn!(
+                    target: "feagi-bdu",
+                    "Area {}: neuron_excitability {} is a legacy percent; stored as the fraction {}",
+                    area.cortical_id,
+                    raw,
+                    fraction
+                );
+                area.properties.insert(
+                    "neuron_excitability".to_string(),
+                    serde_json::json!(fraction),
+                );
+            }
         }
 
         // CRITICAL: Reserve cortical_idx 0..=6 for invariant core areas.
@@ -1032,9 +1131,11 @@ impl ConnectomeManager {
             synapse_cache.insert(cortical_id, AtomicUsize::new(0));
         }
         // @cursor:critical-path - BV pulls per-area stats from StateManager without NPU lock.
-        let state_manager = StateManager::instance();
-        let state_manager = state_manager.read();
-        state_manager.init_cortical_area_stats(&cortical_id.as_base_64());
+        {
+            let state_manager = StateManager::instance();
+            let state_manager = state_manager.read();
+            state_manager.init_cortical_area_stats(&cortical_id.as_base_64());
+        }
 
         // CRITICAL: Register cortical area in NPU during corticogenesis
         // This must happen BEFORE neurogenesis so neurons can look up their cortical IDs
@@ -1047,7 +1148,7 @@ impl ConnectomeManager {
                     e
                 ))
             })?;
-            npu_lock.register_cortical_area(cortical_idx, cortical_id.as_base_64());
+            self.register_area_in_npu(&mut npu_lock, cortical_idx, &cortical_id);
             trace!(
                 target: "feagi-bdu",
                 "Registered cortical area idx={} -> '{}' in NPU",
@@ -1060,6 +1161,15 @@ impl ConnectomeManager {
         self.sync_cortical_area_flags_to_npu()?;
 
         self.initialized = true;
+
+        // Memory neurons fire through per-area associative LIF params: seed them from the area.
+        if self
+            .cortical_areas
+            .get(&cortical_id)
+            .is_some_and(Self::area_is_memory)
+        {
+            self.sync_memory_associative_lif_params(&cortical_id);
+        }
 
         self.refresh_cortical_area_hashes(true, true);
         self.refresh_brain_regions_hash();
@@ -1079,9 +1189,20 @@ impl ConnectomeManager {
     ///
     /// # Note
     ///
-    /// This does NOT remove neurons from the NPU - that must be done separately.
+    /// The area's neurons (and the synapses touching them) are deleted from the NPU first, and
+    /// the StateManager neuron counts that health and genome stats read drop with them. Without
+    /// this the deleted area's neurons stay in the NPU and the counts only ever grow.
     ///
     pub fn remove_cortical_area(&mut self, cortical_id: &CorticalID) -> BduResult<()> {
+        if !self.cortical_areas.contains_key(cortical_id) {
+            return Err(BduError::InvalidArea(format!(
+                "Cortical area {} does not exist",
+                cortical_id
+            )));
+        }
+        // Before any bookkeeping is dropped, so a failure leaves the area untouched and the
+        // per-area StateManager counts can still be resolved from `cortical_idx_to_id`.
+        self.delete_area_neurons(cortical_id)?;
         let area = self.cortical_areas.remove(cortical_id).ok_or_else(|| {
             BduError::InvalidArea(format!("Cortical area {} does not exist", cortical_id))
         })?;
@@ -1101,12 +1222,49 @@ impl ConnectomeManager {
             exec.unregister_memory_area(area.cortical_idx);
         }
 
+        // A removed area must not stay listed as a member of any live brain region.
+        self.brain_regions.remove_cortical_area_id(cortical_id);
+        self.refresh_brain_regions_hash();
+
         // Remove from lookup maps
         self.cortical_id_to_idx.remove(cortical_id);
         self.cortical_idx_to_id.remove(&area.cortical_idx);
 
+        // Drop the area from the homeostat registry and the modulator engine's homeostatic set,
+        // so stale neuron indices cannot later point at another area's neurons.
+        if let Some(npu) = &self.npu {
+            if let Ok(mut npu_lock) = npu.lock() {
+                npu_lock.remove_rate_modulated_leak(area.cortical_idx);
+                // Learning-freeze switches naming the area go with it, so a recreated area
+                // (which may reuse the idx) starts unfrozen.
+                npu_lock.clear_learning_frozen_for_area(area.cortical_idx);
+            }
+        }
+
         self.refresh_cortical_area_hashes(true, true);
         Ok(())
+    }
+
+    /// Delete every NPU neuron of `cortical_id` and lower the StateManager neuron counts by the
+    /// number removed. No NPU, an unknown area or an area without neurons removes nothing.
+    fn delete_area_neurons(&self, cortical_id: &CorticalID) -> BduResult<usize> {
+        let (Some(npu), Some(cortical_idx)) = (
+            self.npu.as_ref(),
+            self.cortical_id_to_idx.get(cortical_id).copied(),
+        ) else {
+            return Ok(0);
+        };
+        let neuron_ids: Vec<u64> = npu
+            .lock()
+            .map_err(|e| BduError::Internal(format!("Failed to lock NPU: {}", e)))?
+            .get_neurons_in_cortical_area(cortical_idx)
+            .into_iter()
+            .map(u64::from)
+            .collect();
+        if neuron_ids.is_empty() {
+            return Ok(0);
+        }
+        self.delete_neurons_batch(neuron_ids)
     }
 
     /// Update a cortical area ID without changing its cortical_idx.
@@ -1188,7 +1346,7 @@ impl ConnectomeManager {
         if update_npu_registry {
             if let Some(ref npu) = self.npu {
                 if let Ok(mut npu_lock) = npu.lock() {
-                    npu_lock.register_cortical_area(cortical_idx, new_id.as_base_64());
+                    self.register_area_in_npu(&mut npu_lock, cortical_idx, &new_id);
                 }
             }
         }
@@ -1197,6 +1355,126 @@ impl ConnectomeManager {
         self.refresh_brain_regions_hash();
         self.refresh_cortical_mappings_hash();
 
+        Ok(())
+    }
+
+    /// Rename several cortical areas at once without touching neurons or synapses.
+    ///
+    /// `renames` are simultaneous `(old, new)` pairs, so two areas may swap ids. Every old id must
+    /// exist, every new id must be distinct and free once the batch's own sources are removed.
+    /// All checks (and the NPU's own check) run before anything changes, so an error leaves the
+    /// connectome and the NPU as they were. The cortical index of each area stays, so synapses,
+    /// weights, plasticity and memory state are kept.
+    ///
+    /// Re-keys the area, index and count maps, brain-region membership and IO lists, every
+    /// area property that carries an area id (mapping destinations and rule fields, memory
+    /// twins, classifier links), classifier records, the per-area stats in the StateManager and
+    /// the NPU's id tables (`DynamicNPU::rename_cortical_areas`).
+    pub fn rename_cortical_areas(&mut self, renames: &[(CorticalID, CorticalID)]) -> BduResult<()> {
+        let id_remap: HashMap<CorticalID, CorticalID> = renames.iter().copied().collect();
+        if id_remap.len() != renames.len() {
+            return Err(BduError::InvalidArea(
+                "rename lists the same source area twice".to_string(),
+            ));
+        }
+        let mut targets: HashSet<CorticalID> = HashSet::new();
+        for (old_id, new_id) in renames {
+            if !self.cortical_areas.contains_key(old_id) {
+                return Err(BduError::InvalidArea(format!(
+                    "Cortical area {} does not exist",
+                    old_id
+                )));
+            }
+            if !targets.insert(*new_id) {
+                return Err(BduError::InvalidArea(format!(
+                    "Target id {} is used twice",
+                    new_id
+                )));
+            }
+            if self.cortical_areas.contains_key(new_id) && !id_remap.contains_key(new_id) {
+                return Err(BduError::InvalidArea(format!(
+                    "Cortical area {} already exists",
+                    new_id
+                )));
+            }
+        }
+        let changed: Vec<(CorticalID, CorticalID)> = renames
+            .iter()
+            .filter(|(old_id, new_id)| old_id != new_id)
+            .copied()
+            .collect();
+        if changed.is_empty() {
+            return Ok(());
+        }
+        let id_remap: HashMap<CorticalID, CorticalID> = changed.iter().copied().collect();
+        let b64_remap: HashMap<String, String> = changed
+            .iter()
+            .map(|(old_id, new_id)| (old_id.as_base_64(), new_id.as_base_64()))
+            .collect();
+
+        // The NPU checks before it changes anything, so a failure here leaves everything as it was.
+        if let Some(npu) = &self.npu {
+            let mut npu_lock = npu.lock().map_err(|e| {
+                BduError::Internal(format!("Failed to lock NPU for area rename: {}", e))
+            })?;
+            npu_lock
+                .rename_cortical_areas(&changed)
+                .map_err(BduError::InvalidArea)?;
+        }
+
+        // Phase 1: take every renamed area out. Phase 2: put each back under its new id.
+        let mut moved: Vec<(u32, CorticalArea)> = Vec::with_capacity(changed.len());
+        for (old_id, new_id) in &changed {
+            if let Some(mut area) = self.cortical_areas.remove(old_id) {
+                let cortical_idx = area.cortical_idx;
+                area.cortical_id = *new_id;
+                self.cortical_id_to_idx.remove(old_id);
+                moved.push((cortical_idx, area));
+            }
+        }
+        for (cortical_idx, area) in moved {
+            let new_id = area.cortical_id;
+            self.cortical_id_to_idx.insert(new_id, cortical_idx);
+            self.cortical_idx_to_id.insert(cortical_idx, new_id);
+            self.cortical_areas.insert(new_id, area);
+        }
+
+        // Per-area count caches follow the area.
+        {
+            let mut neuron_cache = self.cached_neuron_counts_per_area.write();
+            let taken: Vec<_> = changed
+                .iter()
+                .filter_map(|(old_id, new_id)| neuron_cache.remove(old_id).map(|v| (*new_id, v)))
+                .collect();
+            neuron_cache.extend(taken);
+            let mut synapse_cache = self.cached_synapse_counts_per_area.write();
+            let taken: Vec<_> = changed
+                .iter()
+                .filter_map(|(old_id, new_id)| synapse_cache.remove(old_id).map(|v| (*new_id, v)))
+                .collect();
+            synapse_cache.extend(taken);
+        }
+
+        self.brain_regions.rename_cortical_areas(&id_remap);
+        for area in self.cortical_areas.values_mut() {
+            feagi_evolutionary::rewrite_area_properties(&mut area.properties, &b64_remap);
+        }
+        for classifier in self.classifiers.values_mut() {
+            feagi_evolutionary::remap_classifier_area_fields(classifier, &b64_remap);
+        }
+
+        let stats_renames: Vec<(String, String)> = b64_remap
+            .iter()
+            .map(|(old, new)| (old.clone(), new.clone()))
+            .collect();
+        StateManager::instance()
+            .read()
+            .rename_cortical_area_stats(&stats_renames);
+
+        self.refresh_cortical_area_hashes(true, true);
+        self.refresh_brain_regions_hash();
+        self.refresh_cortical_mappings_hash();
+        self.refresh_classifiers_hash();
         Ok(())
     }
 
@@ -1230,64 +1508,6 @@ impl ConnectomeManager {
         self.brain_regions.find_region_containing_area(cortical_id)
     }
 
-    /// True if `area` has at least one efferent mapping to a cortical area outside its brain region
-    /// (including destinations not assigned to any region).
-    pub fn has_cross_region_outgoing(&self, area: &CorticalID) -> bool {
-        let Some(my_region) = self.brain_regions.find_region_containing_area(area) else {
-            return false;
-        };
-        let Some(src_area) = self.cortical_areas.get(area) else {
-            return false;
-        };
-        let Some(dst_obj) = src_area
-            .properties
-            .get("cortical_mapping_dst")
-            .and_then(|v| v.as_object())
-        else {
-            return false;
-        };
-        for dst_key in dst_obj.keys() {
-            let Ok(dst_id) = CorticalID::try_from_base_64(dst_key) else {
-                continue;
-            };
-            match self.brain_regions.find_region_containing_area(&dst_id) {
-                None => return true,
-                Some(rid) if rid != my_region => return true,
-                _ => {}
-            }
-        }
-        false
-    }
-
-    /// True if `area` has at least one afferent mapping from a cortical area outside its brain region.
-    pub fn has_cross_region_incoming(&self, area: &CorticalID) -> bool {
-        let Some(my_region) = self.brain_regions.find_region_containing_area(area) else {
-            return false;
-        };
-        let my_b64 = area.as_base_64();
-        for (src_id, src_area) in &self.cortical_areas {
-            if src_id == area {
-                continue;
-            }
-            let Some(dst_map) = src_area
-                .properties
-                .get("cortical_mapping_dst")
-                .and_then(|v| v.as_object())
-            else {
-                continue;
-            };
-            if !dst_map.contains_key(&my_b64) {
-                continue;
-            }
-            match self.brain_regions.find_region_containing_area(src_id) {
-                None => return true,
-                Some(rid) if rid != my_region => return true,
-                _ => {}
-            }
-        }
-        false
-    }
-
     /// Recompute brain-region `inputs`/`outputs` registries from current cortical mappings.
     ///
     /// This drives `/v1/region/regions_members` (via `BrainRegion.properties["inputs"/"outputs"]`).
@@ -1300,10 +1520,6 @@ impl ConnectomeManager {
     /// for downstream persistence into `RuntimeGenome`.
     pub fn recompute_brain_region_io_registry(&mut self) -> BduResult<BrainRegionIoRegistry> {
         use std::collections::HashSet;
-
-        // Classifier plates read merged inputs/outputs. Refresh the declared lists first so a
-        // class output added or removed since the last pass is included in this merge.
-        self.assign_all_classifier_circuit_io();
 
         let region_ids: Vec<String> = self
             .brain_regions
@@ -1377,9 +1593,14 @@ impl ConnectomeManager {
             }
         }
 
-        // Union in declared interface lists so export/import and pre-wired regions show IO without edges.
-        // Ids that are no longer region members are dropped from the stored designated lists too.
+        // Declared ports are not unioned into the observed `inputs`/`outputs`. Entries that are
+        // no longer valid ports (not a member, not exported by a direct child) are dropped from
+        // the stored designated lists.
+        let ipu_sources = self.ipu_sources_by_destination();
+        let port_view = crate::region_io_designation::PortView::new(self, None);
         let mut pruned_designated: HashMap<String, (Vec<String>, Vec<String>)> = HashMap::new();
+        let mut port_encoding_by_region: HashMap<String, BTreeMap<String, PortEncoding>> =
+            HashMap::new();
         for rid in &region_ids {
             let Some(region) = self.brain_regions.get_region(rid) else {
                 continue;
@@ -1394,33 +1615,42 @@ impl ConnectomeManager {
                     .properties
                     .get(crate::region_io_designation::DESIGNATED_OUTPUTS_KEY),
             )?;
-            // A deleted area can remain in designated_inputs. Only current members are region IO.
-            let mut kept_in: Vec<String> = Vec::new();
-            let mut kept_out: Vec<String> = Vec::new();
-            for id in in_ids {
-                if !region.contains_area(&id) {
-                    continue;
-                }
-                let b64 = id.as_base_64();
-                inputs_by_region
-                    .entry(rid.clone())
-                    .or_default()
-                    .insert(b64.clone());
-                kept_in.push(b64);
-            }
-            for id in out_ids {
-                if !region.contains_area(&id) {
-                    continue;
-                }
-                let b64 = id.as_base_64();
-                outputs_by_region
-                    .entry(rid.clone())
-                    .or_default()
-                    .insert(b64.clone());
-                kept_out.push(b64);
-            }
+            let mut kept_in: Vec<String> = in_ids
+                .iter()
+                .filter(|id| port_view.is_input(rid, id))
+                .map(|id| id.as_base_64())
+                .collect();
+            let mut kept_out: Vec<String> = out_ids
+                .iter()
+                .filter(|id| port_view.is_output(rid, id))
+                .map(|id| id.as_base_64())
+                .collect();
             kept_in.sort();
             kept_out.sort();
+            let member_in: Vec<String> = kept_in
+                .iter()
+                .filter(|b| {
+                    CorticalID::try_from_base_64(b).is_ok_and(|id| region.contains_area(&id))
+                })
+                .cloned()
+                .collect();
+            let member_out: Vec<String> = kept_out
+                .iter()
+                .filter(|b| {
+                    CorticalID::try_from_base_64(b).is_ok_and(|id| region.contains_area(&id))
+                })
+                .cloned()
+                .collect();
+            port_encoding_by_region.insert(
+                rid.clone(),
+                self.derive_region_port_encoding(
+                    rid,
+                    region,
+                    &member_in,
+                    &member_out,
+                    &ipu_sources,
+                )?,
+            );
             pruned_designated.insert(rid.clone(), (kept_in, kept_out));
         }
 
@@ -1463,6 +1693,10 @@ impl ConnectomeManager {
                     .insert("outputs".to_string(), serde_json::json!(outputs.clone()));
             }
 
+            if let Some(entries) = port_encoding_by_region.remove(&rid) {
+                set_region_port_encoding(region, &entries);
+            }
+
             if let Some((kept_in, kept_out)) = pruned_designated.remove(&rid) {
                 if region
                     .properties
@@ -1492,6 +1726,145 @@ impl ConnectomeManager {
         Ok(computed)
     }
 
+    /// IPU areas with a mapping that carries rules, indexed by destination (base64): the sensory
+    /// sources wired directly to each area.
+    fn ipu_sources_by_destination(&self) -> HashMap<String, Vec<CorticalID>> {
+        let mut sources: HashMap<String, Vec<CorticalID>> = HashMap::new();
+        for (src_id, src_area) in &self.cortical_areas {
+            if src_id.as_bytes()[0] != b'i' {
+                continue;
+            }
+            let Some(dstmap) = src_area
+                .properties
+                .get("cortical_mapping_dst")
+                .and_then(|v| v.as_object())
+            else {
+                continue;
+            };
+            for (dst_b64, rules) in dstmap {
+                if mapping_has_rules(rules) {
+                    sources.entry(dst_b64.clone()).or_default().push(*src_id);
+                }
+            }
+        }
+        sources
+    }
+
+    /// The region's `port_encoding` after this recompute: stored entries of areas that are still
+    /// designated, with `wiring` entries re-derived (see [`Self::derive_port_encoding_from_wiring`]).
+    /// An `author` entry is never touched.
+    fn derive_region_port_encoding(
+        &self,
+        region_id: &str,
+        region: &BrainRegion,
+        designated_inputs: &[String],
+        designated_outputs: &[String],
+        ipu_sources: &HashMap<String, Vec<CorticalID>>,
+    ) -> BduResult<BTreeMap<String, PortEncoding>> {
+        let mut entries = region_port_encoding(region).map_err(|e| {
+            BduError::InvalidArea(format!(
+                "Unable to recompute port_encoding of region '{region_id}': {e}"
+            ))
+        })?;
+        let designated: HashSet<&String> = designated_inputs
+            .iter()
+            .chain(designated_outputs.iter())
+            .collect();
+        entries.retain(|area_id, _| designated.contains(area_id));
+        for (ports, is_input) in [(designated_inputs, true), (designated_outputs, false)] {
+            for port_b64 in ports {
+                let is_author = entries
+                    .get(port_b64)
+                    .is_some_and(|entry| entry.source == PortEncodingSource::Author);
+                if is_author {
+                    continue;
+                }
+                let port_id = CorticalID::try_from_base_64(port_b64).map_err(|e| {
+                    BduError::InvalidArea(format!(
+                        "Unable to recompute port_encoding: invalid designated id '{port_b64}': {e}"
+                    ))
+                })?;
+                if let Some(derived) = self.derive_port_encoding_from_wiring(
+                    region_id,
+                    &port_id,
+                    is_input,
+                    ipu_sources,
+                ) {
+                    entries.insert(port_b64.clone(), derived);
+                }
+            }
+        }
+        Ok(entries)
+    }
+
+    /// Port encoding of one designated port, or `None` to keep the stored entry unchanged.
+    ///
+    /// * The port is itself an IPU/OPU area: its own flags.
+    /// * Otherwise the IO areas wired directly across the region boundary (IPU to a designated
+    ///   input, designated output to OPU, mappings with rules only): each field the peers agree
+    ///   on is kept, a field they disagree on is unknown.
+    /// * No such peer, or a peer whose flag cannot be decoded: `None` (region export strips
+    ///   cross-region mappings, so a stored entry must outlive a missing peer).
+    fn derive_port_encoding_from_wiring(
+        &self,
+        region_id: &str,
+        port_id: &CorticalID,
+        is_input: bool,
+        ipu_sources: &HashMap<String, Vec<CorticalID>>,
+    ) -> Option<PortEncoding> {
+        match decode_io_area(port_id) {
+            IoAreaDecode::Fields(_, fields) => {
+                return Some(PortEncoding::from_flag_fields(&fields))
+            }
+            IoAreaDecode::Refused(_) => return None,
+            IoAreaDecode::NotIo => {}
+        }
+        let (wanted, peers): (IoPortSide, Vec<CorticalID>) = if is_input {
+            (
+                IoPortSide::Input,
+                ipu_sources
+                    .get(&port_id.as_base_64())
+                    .cloned()
+                    .unwrap_or_default(),
+            )
+        } else {
+            let destinations = self
+                .cortical_areas
+                .get(port_id)
+                .and_then(|area| area.properties.get("cortical_mapping_dst"))
+                .and_then(|v| v.as_object())
+                .map(|dstmap| {
+                    dstmap
+                        .iter()
+                        .filter(|(_, rules)| mapping_has_rules(rules))
+                        .filter_map(|(dst_b64, _)| CorticalID::try_from_base_64(dst_b64).ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            (IoPortSide::Output, destinations)
+        };
+        let mut fields = Vec::new();
+        for peer in peers {
+            // Only areas outside the port's own region count as wired across its boundary.
+            if self
+                .brain_regions
+                .find_region_containing_area(&peer)
+                .as_deref()
+                == Some(region_id)
+            {
+                continue;
+            }
+            match decode_io_area(&peer) {
+                IoAreaDecode::Fields(side, peer_fields) if side == wanted => {
+                    fields.push(peer_fields)
+                }
+                IoAreaDecode::Refused(side) if side == wanted => return None,
+                _ => {}
+            }
+        }
+        PortEncoding::from_peer_fields(&fields)
+    }
+
     /// Get the root brain region ID (region with no parent)
     ///
     /// # Returns
@@ -1512,6 +1885,23 @@ impl ConnectomeManager {
         self.cortical_idx_to_id
             .iter()
             .map(|(idx, id)| (*idx, id.as_base_64()))
+            .collect()
+    }
+
+    /// Input areas whose effective `sensory_hold_last_frame` is on: the explicit property
+    /// when present, otherwise the sensory unit template default (scalar sensors hold,
+    /// vision/audio/boolean do not). Pushed to the burst runner alongside the
+    /// visualization granularity cache.
+    pub fn get_sensory_hold_areas(&self) -> ahash::AHashSet<CorticalID> {
+        self.cortical_areas
+            .iter()
+            .filter(|(cortical_id, area)| {
+                feagi_structures::genomic::resolve_sensory_hold_last_frame(
+                    cortical_id,
+                    &area.properties,
+                )
+            })
+            .map(|(cortical_id, _)| *cortical_id)
             .collect()
     }
 
@@ -2076,7 +2466,7 @@ impl ConnectomeManager {
             return Ok(Some(region));
         }
         Err(BduError::InvalidArea(format!(
-            "Generated twin of {} for memory {} cannot join root; root is reserved for core, IPU, and OPU areas",
+            "Generated twin of {} for memory {} cannot join root; root is reserved for core, IPU, OPU, and modulator areas",
             upstream_area_id.as_base_64(),
             memory_area_id.as_base_64()
         )))
@@ -2089,6 +2479,13 @@ impl ConnectomeManager {
         upstream_area_id: &CorticalID,
         memory_area_id: &CorticalID,
     ) -> BduResult<()> {
+        // A region must never list an area that does not exist.
+        if !self.cortical_areas.contains_key(twin_id) {
+            return Err(BduError::InvalidArea(format!(
+                "Twin area {} not found while assigning its region",
+                twin_id.as_base_64()
+            )));
+        }
         if let Some(root_id) = self.get_root_region_id() {
             if let Some(root) = self.get_brain_region_mut(&root_id) {
                 root.remove_area(twin_id);
@@ -2784,6 +3181,19 @@ impl ConnectomeManager {
         memory_area_id: &CorticalID,
         twin_id: &CorticalID,
     ) -> BduResult<()> {
+        self.write_memory_twin_episodic_mapping(memory_area_id, twin_id, true)
+    }
+
+    /// Write the memory-to-twin episodic rule. With `regenerate` the pair's synapses are pruned
+    /// and rebuilt from the rules; the connectome-restore path passes `false` because the
+    /// snapshot already holds those synapses (including long-term memory neuron edges onto the
+    /// twin, which synaptogenesis cannot recreate and a prune would destroy).
+    fn write_memory_twin_episodic_mapping(
+        &mut self,
+        memory_area_id: &CorticalID,
+        twin_id: &CorticalID,
+        regenerate: bool,
+    ) -> BduResult<()> {
         if !self.morphology_registry.contains("episodic_memory") {
             feagi_evolutionary::add_core_morphologies(&mut self.morphology_registry);
         }
@@ -2798,8 +3208,11 @@ impl ConnectomeManager {
             "ltd_multiplier": 0,
             "plasticity_window": 0,
         })];
-        self.update_cortical_mapping(memory_area_id, twin_id, mapping_data)?;
-        let _ = self.regenerate_synapses_for_mapping(memory_area_id, twin_id)?;
+        // Core-generated twin recall edge, not user wiring, so region IO designation does not apply.
+        self.update_cortical_mapping_with_policy(memory_area_id, twin_id, mapping_data, false)?;
+        if regenerate {
+            let _ = self.regenerate_synapses_for_mapping(memory_area_id, twin_id)?;
+        }
         // Update cortical area hash so BV refreshes area details (outgoing mappings).
         self.refresh_cortical_area_hashes(true, false);
         Ok(())
@@ -2927,6 +3340,82 @@ impl ConnectomeManager {
         Ok(Some(twin_id))
     }
 
+    /// Remove every generated replay twin whose `memory_twin_of` is `upstream_area_id`.
+    ///
+    /// Saved genomes carry `memory_twin_of` on the twin but not the owner's
+    /// `memory_twin_areas` index, so index-driven teardown misses twins of a reloaded brain.
+    /// The owner is read from `memory_twin_for`, or from the memory area whose recall mapping
+    /// targets the twin. The index is restored for that pair and the removal itself is done by
+    /// [`Self::teardown_owned_memory_twin_for_mapping`]. Classifier stamps are left to their
+    /// assembly. Returns the ids of the twins removed.
+    pub fn teardown_memory_twins_of_upstream(
+        &mut self,
+        upstream_area_id: &CorticalID,
+    ) -> BduResult<Vec<CorticalID>> {
+        let upstream_b64 = upstream_area_id.as_base_64();
+        let mut owned: Vec<(CorticalID, CorticalID)> = Vec::new();
+        for (twin_id, twin) in &self.cortical_areas {
+            let twin_of = twin
+                .properties
+                .get("memory_twin_of")
+                .and_then(|value| value.as_str());
+            if twin_of != Some(upstream_b64.as_str()) {
+                continue;
+            }
+            let twin_b64 = twin_id.as_base_64();
+            let declared_owner = twin
+                .properties
+                .get("memory_twin_for")
+                .and_then(|value| value.as_str())
+                .and_then(|owner_b64| CorticalID::try_from_base_64(owner_b64).ok());
+            let owner = declared_owner.or_else(|| {
+                self.cortical_areas
+                    .iter()
+                    .find(|(_, area)| {
+                        Self::area_is_memory(area)
+                            && area
+                                .properties
+                                .get("cortical_mapping_dst")
+                                .and_then(|value| value.as_object())
+                                .and_then(|dstmap| dstmap.get(&twin_b64))
+                                .is_some_and(Self::mapping_is_generated_twin_recall)
+                    })
+                    .map(|(memory_id, _)| *memory_id)
+            });
+            let Some(memory_id) = owner else {
+                continue;
+            };
+            if !self
+                .cortical_areas
+                .get(&memory_id)
+                .is_some_and(Self::area_is_memory)
+            {
+                continue;
+            }
+            owned.push((memory_id, *twin_id));
+        }
+
+        let mut removed = Vec::new();
+        for (memory_id, twin_id) in owned {
+            if self.twin_is_classifier_stamp(&twin_id) {
+                continue;
+            }
+            if let Some(twin) = self.cortical_areas.get_mut(&twin_id) {
+                twin.properties.insert(
+                    "memory_twin_for".to_string(),
+                    serde_json::json!(memory_id.as_base_64()),
+                );
+            }
+            self.set_memory_twin_mapping(&memory_id, upstream_area_id, &twin_id);
+            if let Some(twin_id) =
+                self.teardown_owned_memory_twin_for_mapping(&memory_id, upstream_area_id)?
+            {
+                removed.push(twin_id);
+            }
+        }
+        Ok(removed)
+    }
+
     /// Remove an upstream cortical area from a target area's upstream list
     ///
     /// This should be called when all synapses from src_cortical_idx to target_cortical_id are deleted.
@@ -3003,6 +3492,189 @@ impl ConnectomeManager {
         self.refresh_classifiers_hash();
     }
 
+    /// Replace the live IO plate registry from a loaded genome. Area membership
+    /// (`io_plate_id`) arrives with the areas.
+    ///
+    /// Reservation-scope rule: plates whose scope is missing or differs from the current scope
+    /// are dropped and their areas set Unassigned (`io_plate_id` cleared). Returns the dropped
+    /// plate ids. Call after the areas are in the connectome.
+    pub fn replace_io_plates(
+        &mut self,
+        plates: feagi_structures::genomic::io_plates::IoPlateMap,
+    ) -> Vec<String> {
+        self.io_plates = plates;
+        self.apply_io_plate_scope()
+    }
+
+    /// Current IO plate reservation scope.
+    pub fn io_plate_scope(&self) -> Option<String> {
+        self.io_plate_scope.clone()
+    }
+
+    /// Set the current scope and re-apply the rule to the live plates (fail open). Returns the
+    /// dropped plate ids. Dropped plates are not restored by setting the old scope back.
+    pub fn set_io_plate_scope(&mut self, scope: Option<String>) -> Vec<String> {
+        self.io_plate_scope = scope.filter(|s| !s.trim().is_empty());
+        self.apply_io_plate_scope()
+    }
+
+    fn apply_io_plate_scope(&mut self) -> Vec<String> {
+        let (dropped, cleared) =
+            feagi_structures::genomic::io_plates::filter_io_plates_for_scope_collect(
+                &mut self.io_plates,
+                &mut self.cortical_areas,
+                self.io_plate_scope.as_deref(),
+            );
+        self.unwire_io_areas(&cleared);
+        dropped
+    }
+
+    /// Delete every cortical mapping into and out of `ids`, with their synapses (the mapping
+    /// delete path: the `cortical_mapping_dst` entry goes, then the src -> dst synapses are
+    /// pruned). Areas, neurons and positions stay. Used whenever an IO area leaves a plate to
+    /// become Unassigned, so the next owner never inherits wiring. The removed pairs are queued
+    /// for [`Self::take_unwired_io_mappings`]. Returns the removed pairs.
+    pub fn unwire_io_areas(&mut self, ids: &[CorticalID]) -> Vec<(CorticalID, CorticalID)> {
+        let set: std::collections::HashSet<CorticalID> = ids.iter().copied().collect();
+        let mut pairs: Vec<(CorticalID, CorticalID)> = Vec::new();
+        if set.is_empty() {
+            return pairs;
+        }
+        for (src, area) in &self.cortical_areas {
+            let Some(map) = area
+                .properties
+                .get("cortical_mapping_dst")
+                .and_then(|v| v.as_object())
+            else {
+                continue;
+            };
+            for key in map.keys() {
+                let Ok(dst) = CorticalID::try_from_base_64(key) else {
+                    continue;
+                };
+                if set.contains(src) || set.contains(&dst) {
+                    pairs.push((*src, dst));
+                }
+            }
+        }
+        pairs.sort_by_key(|(s, d)| (s.as_base_64(), d.as_base_64()));
+        for (src, dst) in &pairs {
+            if let Err(e) = self.update_cortical_mapping_with_policy(src, dst, Vec::new(), false) {
+                // A stale entry (for example a destination that is not loaded) still goes.
+                debug!(target: "feagi-bdu", "[IO-PLATE] mapping delete {} -> {} refused ({}); removing the entry directly", src, dst, e);
+                if let Some(map) = self
+                    .cortical_areas
+                    .get_mut(src)
+                    .and_then(|a| a.properties.get_mut("cortical_mapping_dst"))
+                    .and_then(|v| v.as_object_mut())
+                {
+                    map.remove(&dst.as_base_64());
+                }
+                self.refresh_cortical_mappings_hash();
+                continue;
+            }
+            // Prunes the src -> dst synapses (nothing to prune before the NPU knows the areas,
+            // e.g. while a genome is loading).
+            if let Err(e) = self.regenerate_synapses_for_mapping(src, dst) {
+                debug!(target: "feagi-bdu", "[IO-PLATE] no synapse prune for {} -> {}: {}", src, dst, e);
+            }
+        }
+        if !pairs.is_empty() {
+            if let Err(e) = self.recompute_brain_region_io_registry() {
+                warn!(target: "feagi-bdu", "[IO-PLATE] region IO recompute after unwiring failed: {}", e);
+            }
+        }
+        self.unwired_io_mappings.extend(pairs.iter().copied());
+        pairs
+    }
+
+    /// Drain the mappings removed by [`Self::unwire_io_areas`] since the last call.
+    pub fn take_unwired_io_mappings(&mut self) -> Vec<(CorticalID, CorticalID)> {
+        std::mem::take(&mut self.unwired_io_mappings)
+    }
+
+    /// Snapshot of the IO plate registry, keyed by plate_id.
+    pub fn list_io_plates(&self) -> feagi_structures::genomic::io_plates::IoPlateMap {
+        self.io_plates.clone()
+    }
+
+    /// Assign IO areas to the plate of `owner_agent_uuid` (see
+    /// [`feagi_structures::genomic::io_plates::assign_io_areas`]).
+    pub fn assign_io_areas(
+        &mut self,
+        owner_agent_uuid: &str,
+        label: &str,
+        area_ids: &[CorticalID],
+    ) -> Result<
+        feagi_structures::genomic::io_plates::AssignOutcome,
+        feagi_structures::genomic::io_plates::IoPlateError,
+    > {
+        feagi_structures::genomic::io_plates::assign_io_areas(
+            &mut self.io_plates,
+            &mut self.cortical_areas,
+            owner_agent_uuid,
+            label,
+            area_ids,
+            self.io_plate_scope.as_deref(),
+        )
+    }
+
+    /// Delete a plate record and clear `io_plate_id` on its areas, then unwire those areas
+    /// (every mapping into and out of them, with synapses). Areas and neurons stay.
+    /// Returns the cleared area ids and the number of mappings removed.
+    pub fn unlock_io_plate(
+        &mut self,
+        plate_id: &str,
+    ) -> Result<(Vec<CorticalID>, usize), feagi_structures::genomic::io_plates::IoPlateError> {
+        let cleared = feagi_structures::genomic::io_plates::unlock_io_plate(
+            &mut self.io_plates,
+            &mut self.cortical_areas,
+            plate_id,
+        )?;
+        let removed = self.unwire_io_areas(&cleared).len();
+        Ok((cleared, removed))
+    }
+
+    /// Persist the plate's index map entries (merged over the existing ones).
+    pub fn set_io_plate_index_map(
+        &mut self,
+        plate_id: &str,
+        entries: std::collections::BTreeMap<String, u16>,
+    ) -> Result<(), feagi_structures::genomic::io_plates::IoPlateError> {
+        let plate = self.io_plates.get_mut(plate_id).ok_or_else(|| {
+            feagi_structures::genomic::io_plates::IoPlateError::UnknownPlate(plate_id.to_string())
+        })?;
+        plate.index_map.extend(entries);
+        Ok(())
+    }
+
+    /// Move a plate anchor.
+    pub fn move_io_plate(
+        &mut self,
+        plate_id: &str,
+        anchor: [i32; 3],
+    ) -> Result<(), feagi_structures::genomic::io_plates::IoPlateError> {
+        feagi_structures::genomic::io_plates::move_io_plate(&mut self.io_plates, plate_id, anchor)
+    }
+
+    /// Change a plate label.
+    pub fn set_io_plate_label(
+        &mut self,
+        plate_id: &str,
+        label: &str,
+    ) -> Result<(), feagi_structures::genomic::io_plates::IoPlateError> {
+        feagi_structures::genomic::io_plates::set_io_plate_label(
+            &mut self.io_plates,
+            plate_id,
+            label,
+        )
+    }
+
+    /// Area ids on a plate, sorted by base64 id.
+    pub fn io_plate_area_ids(&self, plate_id: &str) -> Vec<CorticalID> {
+        feagi_structures::genomic::io_plates::areas_of_plate(&self.cortical_areas, plate_id)
+    }
+
     /// Project a loaded classifier record onto the areas the scan reads.
     ///
     /// The genome persists the classifier object and `memory_twin_of`. It does
@@ -3014,8 +3686,7 @@ impl ConnectomeManager {
         for classifier in classifiers {
             self.apply_loaded_classifier_assembly(&classifier);
         }
-        self.sync_classifier_error_watches();
-        self.assign_all_classifier_circuit_io();
+        self.resync_classifier_watches();
     }
 
     fn apply_loaded_classifier_assembly(
@@ -3069,15 +3740,21 @@ impl ConnectomeManager {
             }
         }
 
-        if let Ok(error_id) = CorticalID::try_from_base_64(&classifier.error_area_id) {
-            if let Some(error_area) = self.cortical_areas.get_mut(&error_id) {
-                error_area
+        for (answer_id, role) in [
+            (&classifier.error_area_id, "error"),
+            (&classifier.correct_area_id, "correct"),
+        ] {
+            let Ok(area_id) = CorticalID::try_from_base_64(answer_id) else {
+                continue;
+            };
+            if let Some(answer_area) = self.cortical_areas.get_mut(&area_id) {
+                answer_area
                     .properties
                     .insert("classifier_assembly".to_string(), serde_json::json!(true));
-                error_area
+                answer_area
                     .properties
-                    .insert("classifier_role".to_string(), serde_json::json!("error"));
-                Self::ensure_assembly_burst(error_area);
+                    .insert("classifier_role".to_string(), serde_json::json!(role));
+                Self::ensure_assembly_burst(answer_area);
             }
         }
 
@@ -3156,22 +3833,8 @@ impl ConnectomeManager {
             "classifier_reward_training".to_string(),
             serde_json::json!(classifier.reward_training),
         );
-        if let Some(pain_area_id) = &classifier.pain_area_id {
-            kernel_mem.properties.insert(
-                "classifier_pain_area_id".to_string(),
-                serde_json::json!(pain_area_id),
-            );
-        } else {
-            kernel_mem.properties.remove("classifier_pain_area_id");
-        }
-        if let Some(pleasure_area_id) = &classifier.pleasure_area_id {
-            kernel_mem.properties.insert(
-                "classifier_pleasure_area_id".to_string(),
-                serde_json::json!(pleasure_area_id),
-            );
-        } else {
-            kernel_mem.properties.remove("classifier_pleasure_area_id");
-        }
+        kernel_mem.properties.remove("classifier_pain_area_id");
+        kernel_mem.properties.remove("classifier_pleasure_area_id");
         if let Some(feedback_area_id) = &classifier.answer_feedback_area_id {
             kernel_mem.properties.insert(
                 "classifier_answer_feedback_area_id".to_string(),
@@ -3228,14 +3891,17 @@ impl ConnectomeManager {
             }
         }
         self.refresh_classifiers_hash();
-        self.sync_classifier_error_watches();
+        self.resync_classifier_watches();
         self.assign_classifier_circuit_io(&classifier_id);
     }
 
-    /// Declare the classifier circuit's input and outputs.
+    /// Designate the classifier circuit's real ports, once (classifier create or binding change).
     ///
-    /// The sample memory is the classifier's input face. The error area and every class
-    /// output are outputs. Class memory stays inside the circuit and is not designated.
+    /// Inputs: the input relay areas (sample and class inputs) that are members of the circuit
+    /// region; when none is a member, sample memory and class memory are the connectors. Outputs:
+    /// the error area, the correct area and every class output. The result is merged into the
+    /// region's stored lists (author entries stay) and never recomputed afterwards, so a later
+    /// PATCH of the lists survives. The observed `inputs`/`outputs` registry is not touched.
     pub fn assign_classifier_circuit_io(&mut self, classifier_id: &str) {
         let Some(classifier) = self.classifiers.get(classifier_id).cloned() else {
             return;
@@ -3261,13 +3927,23 @@ impl ConnectomeManager {
                 None
             }
         };
-        let mut inputs = Vec::new();
-        if let Some(area_id) = member_id(region, &classifier.sample_memory_id) {
-            inputs.push(area_id);
+        let mut inputs: Vec<String> = classifier
+            .input_area_ids()
+            .iter()
+            .filter_map(|id| member_id(region, id))
+            .collect();
+        if inputs.is_empty() {
+            for core in [&classifier.sample_memory_id, &classifier.class_memory_id] {
+                if let Some(area_id) = member_id(region, core) {
+                    inputs.push(area_id);
+                }
+            }
         }
         let mut outputs = Vec::new();
-        if let Some(area_id) = member_id(region, &classifier.error_area_id) {
-            outputs.push(area_id);
+        for answer_id in [&classifier.error_area_id, &classifier.correct_area_id] {
+            if let Some(area_id) = member_id(region, answer_id) {
+                outputs.push(area_id);
+            }
         }
         for binding in &classifier.class_bindings {
             if let Some(area_id) = member_id(region, &binding.class_output_area_id) {
@@ -3277,34 +3953,38 @@ impl ConnectomeManager {
         if inputs.is_empty() && outputs.is_empty() {
             return;
         }
-        inputs.sort();
-        inputs.dedup();
-        outputs.sort();
-        outputs.dedup();
 
-        let owned_ids: std::collections::HashSet<String> =
-            classifier.owned_area_ids().into_iter().collect();
         let Some(region) = self.get_brain_region_mut(&region_id) else {
             return;
         };
-        region.properties.insert(
-            crate::region_io_designation::DESIGNATED_INPUTS_KEY.to_string(),
-            serde_json::json!(inputs.clone()),
-        );
-        region.properties.insert(
-            crate::region_io_designation::DESIGNATED_OUTPUTS_KEY.to_string(),
-            serde_json::json!(outputs.clone()),
-        );
-        replace_classifier_owned_io_ids(region, "inputs", &inputs, &owned_ids);
-        replace_classifier_owned_io_ids(region, "outputs", &outputs, &owned_ids);
-        self.refresh_brain_regions_hash();
-    }
-
-    fn assign_all_classifier_circuit_io(&mut self) {
-        let classifier_ids: Vec<String> = self.classifiers.keys().cloned().collect();
-        for classifier_id in classifier_ids {
-            self.assign_classifier_circuit_io(&classifier_id);
+        for (key, derived) in [
+            (crate::region_io_designation::DESIGNATED_INPUTS_KEY, inputs),
+            (
+                crate::region_io_designation::DESIGNATED_OUTPUTS_KEY,
+                outputs,
+            ),
+        ] {
+            let mut merged: Vec<String> = region
+                .properties
+                .get(key)
+                .and_then(|value| value.as_array())
+                .map(|values| {
+                    values
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            merged.extend(derived);
+            merged.sort();
+            merged.dedup();
+            if !merged.is_empty() {
+                region
+                    .properties
+                    .insert(key.to_string(), serde_json::json!(merged));
+            }
         }
+        self.refresh_brain_regions_hash();
     }
 
     /// Rebuild the live scan after the classifier record changes.
@@ -3348,7 +4028,7 @@ impl ConnectomeManager {
         let removed = self.classifiers.remove(classifier_id);
         if removed.is_some() {
             self.refresh_classifiers_hash();
-            self.sync_classifier_error_watches();
+            self.resync_classifier_watches();
         }
         removed
     }
@@ -3398,7 +4078,7 @@ impl ConnectomeManager {
         }
         if count > 0 {
             self.refresh_classifiers_hash();
-            self.sync_classifier_error_watches();
+            self.resync_classifier_watches();
         }
         count
     }
@@ -3466,7 +4146,7 @@ impl ConnectomeManager {
         }
         if updated > 0 {
             self.refresh_classifiers_hash();
-            self.sync_classifier_error_watches();
+            self.resync_classifier_watches();
         }
         removed_outputs
     }
@@ -3674,6 +4354,134 @@ impl ConnectomeManager {
         Ok(())
     }
 
+    /// Bursts from a class input firing to its class output answering it, from the
+    /// synaptic delay of the class input -> class memory rule (the longest across classes).
+    pub fn classifier_answer_delay_bursts(
+        &self,
+        classifier: &feagi_structures::genomic::classifiers::Classifier,
+    ) -> u32 {
+        let input_delay = classifier
+            .class_bindings
+            .iter()
+            .filter_map(|binding| {
+                let class_id = CorticalID::try_from_base_64(&binding.class_area_id).ok()?;
+                let rules = self
+                    .cortical_areas
+                    .get(&class_id)?
+                    .properties
+                    .get("cortical_mapping_dst")?
+                    .get(&classifier.class_memory_id)?
+                    .as_array()?;
+                rules
+                    .iter()
+                    .filter_map(|rule| rule.get("synaptic_delay_bursts")?.as_u64())
+                    .max()
+            })
+            .max()
+            .unwrap_or(1) as u32;
+        feagi_structures::genomic::classifiers::classifier_answer_delay_bursts(input_delay)
+    }
+
+    /// Refresh everything derived from the circuit's classifier timing: the reward mappings'
+    /// eligibility, then the error watches.
+    fn resync_classifier_watches(&mut self) {
+        self.refresh_classifier_reward_eligibility();
+        self.sync_classifier_error_watches();
+    }
+
+    /// Recompute `eligibility_decay_bursts` on the sample memory -> class memory reward rule of
+    /// every classifier with `reward_training` on, from the circuit's current answer delay (the
+    /// same rule `sync_classifier_reward_mapping` applies). Only rules whose stored value
+    /// differs are changed: the genome-side rule is updated, and a registered NPU mapping is
+    /// refreshed in place. Synapses, weights and eligibility traces are not touched.
+    pub fn refresh_classifier_reward_eligibility(&mut self) {
+        let classifiers: Vec<_> = self
+            .classifiers
+            .values()
+            .filter(|classifier| classifier.reward_training)
+            .cloned()
+            .collect();
+        for classifier in classifiers {
+            let (Ok(src_id), Ok(dst_id)) = (
+                CorticalID::try_from_base_64(&classifier.sample_memory_id),
+                CorticalID::try_from_base_64(&classifier.class_memory_id),
+            ) else {
+                continue;
+            };
+            let Some(mut rules) = self.get_mapping_rules(&src_id, &dst_id) else {
+                continue;
+            };
+            let wanted =
+                feagi_structures::genomic::classifiers::classifier_reward_eligibility_bursts(
+                    self.classifier_answer_delay_bursts(&classifier),
+                );
+            let mut old_value = None;
+            for rule in rules.iter_mut() {
+                let Some(object) = rule.as_object_mut() else {
+                    continue;
+                };
+                let is_reward_rule = object.get("morphology_id").and_then(|v| v.as_str())
+                    == Some("associative_memory")
+                    && object.get("plasticity_mode").and_then(|v| v.as_str()) == Some("rstdp");
+                if !is_reward_rule {
+                    continue;
+                }
+                let current = object
+                    .get("eligibility_decay_bursts")
+                    .and_then(|v| v.as_u64());
+                if current != Some(u64::from(wanted)) {
+                    old_value = Some(current);
+                    object.insert(
+                        "eligibility_decay_bursts".to_string(),
+                        serde_json::json!(wanted),
+                    );
+                }
+            }
+            let Some(old_value) = old_value else {
+                continue;
+            };
+            if let Err(error) = self.update_cortical_mapping(&src_id, &dst_id, rules) {
+                warn!(
+                    target: "feagi-bdu",
+                    "Classifier '{}': reward eligibility update rejected: {}",
+                    classifier.name,
+                    error
+                );
+                continue;
+            }
+            // Refresh the NPU registration only when one exists; a mapping not registered yet
+            // (genome load) is registered later from the stored rule.
+            let registered = match (
+                self.npu.as_ref(),
+                self.cortical_id_to_idx.get(&src_id),
+                self.cortical_id_to_idx.get(&dst_id),
+            ) {
+                (Some(npu), Some(&src_idx), Some(&dst_idx)) => npu
+                    .lock()
+                    .map(|npu| npu.stdp_mapping_params(src_idx, dst_idx).is_some())
+                    .unwrap_or(false),
+                _ => false,
+            };
+            if registered {
+                if let Err(error) = self.apply_mapping_plasticity_in_place(&src_id, &dst_id) {
+                    warn!(
+                        target: "feagi-bdu",
+                        "Classifier '{}': NPU reward mapping refresh failed: {}",
+                        classifier.name,
+                        error
+                    );
+                }
+            }
+            info!(
+                target: "feagi-bdu",
+                "Classifier '{}': reward eligibility_decay_bursts {} -> {}",
+                classifier.name,
+                old_value.map_or("unset".to_string(), |v| v.to_string()),
+                wanted
+            );
+        }
+    }
+
     fn sync_classifier_error_watches(&self) {
         let Some(npu) = self.npu.as_ref() else {
             return;
@@ -3707,9 +4515,15 @@ impl ConnectomeManager {
                 });
             }
             if !pairs.is_empty() {
+                let correct_area_idx = CorticalID::try_from_base_64(&classifier.correct_area_id)
+                    .ok()
+                    .and_then(|id| self.cortical_id_to_idx.get(&id).copied());
                 watches.push(feagi_npu_burst_engine::ClassifierErrorWatch {
                     error_area_idx: error_idx,
+                    correct_area_idx,
+                    answer_delay_bursts: self.classifier_answer_delay_bursts(classifier),
                     pairs,
+                    input_history: Default::default(),
                 });
             }
         }
@@ -3727,6 +4541,209 @@ impl ConnectomeManager {
         self.brain_regions.change_parent(region_id, new_parent_id)?;
         self.refresh_brain_regions_hash();
         Ok(())
+    }
+
+    /// The one membership-change primitive: move cortical areas and/or whole regions into
+    /// `to_region`, keeping every mapping.
+    ///
+    /// Rules (board model): a moved area that was a port is dropped from its old region's lists;
+    /// where the move makes a mapping of a moved area cross an edge without a port, the area is
+    /// auto-designated (a notice is returned). The change is refused, and fully rolled back, if it
+    /// would add violations that auto-designation cannot fix (those on areas that did not move).
+    /// Violations that already existed are allowed and returned.
+    pub fn change_membership(
+        &mut self,
+        areas: &[CorticalID],
+        regions: &[String],
+        to_region: &str,
+    ) -> BduResult<MembershipOutcome> {
+        use crate::region_io_designation as rid;
+
+        if self.brain_regions.get_region(to_region).is_none() {
+            return Err(BduError::InvalidArea(format!(
+                "Brain region {} not found",
+                to_region
+            )));
+        }
+        for area in areas {
+            if !self.cortical_areas.contains_key(area) {
+                return Err(BduError::InvalidArea(format!(
+                    "Cortical area {} not found",
+                    area.as_base_64()
+                )));
+            }
+        }
+        for region_id in regions {
+            if self.brain_regions.get_region(region_id).is_none() {
+                return Err(BduError::InvalidArea(format!(
+                    "Brain region {} not found",
+                    region_id
+                )));
+            }
+            if region_id == to_region || self.brain_regions.is_descendant(to_region, region_id) {
+                return Err(BduError::InvalidArea(
+                    "A region cannot be moved into itself or its own descendant".to_string(),
+                ));
+            }
+            if self.brain_regions.get_parent(region_id).is_none() {
+                return Err(BduError::InvalidArea(
+                    "The root brain region cannot be moved".to_string(),
+                ));
+            }
+        }
+
+        let before = self.all_crossing_violations();
+        let hierarchy_backup = self.brain_regions.clone();
+        let area_props_backup: Vec<(CorticalID, Option<serde_json::Value>)> = areas
+            .iter()
+            .map(|id| {
+                (
+                    *id,
+                    self.cortical_areas
+                        .get(id)
+                        .and_then(|a| a.properties.get("parent_region_id").cloned()),
+                )
+            })
+            .collect();
+
+        let mut moved: HashSet<CorticalID> = areas.iter().copied().collect();
+        for region_id in regions {
+            for b64 in self.brain_regions.get_all_areas_recursive(region_id) {
+                if let Ok(id) = CorticalID::try_from_base_64(&b64) {
+                    moved.insert(id);
+                }
+            }
+        }
+        let mut notices: Vec<String> = Vec::new();
+
+        for area in areas {
+            let old = self.brain_regions.find_region_containing_area(area);
+            if old.as_deref() == Some(to_region) {
+                continue;
+            }
+            let all_ids: Vec<String> = self
+                .brain_regions
+                .get_all_region_ids()
+                .into_iter()
+                .cloned()
+                .collect();
+            let area_name = rid::area_label(self, area);
+            for region_id in all_ids {
+                let name = rid::region_name(self, &region_id);
+                let Some(region) = self.brain_regions.get_region_mut(&region_id) else {
+                    continue;
+                };
+                if !region.remove_area(area) {
+                    continue;
+                }
+                for (key, word) in [
+                    (rid::DESIGNATED_INPUTS_KEY, "input"),
+                    (rid::DESIGNATED_OUTPUTS_KEY, "output"),
+                ] {
+                    let b64 = area.as_base_64();
+                    let Some(list) = region.properties.get(key).and_then(|v| v.as_array()) else {
+                        continue;
+                    };
+                    if list.iter().any(|v| v.as_str() == Some(b64.as_str())) {
+                        let kept: Vec<serde_json::Value> = list
+                            .iter()
+                            .filter(|v| v.as_str() != Some(b64.as_str()))
+                            .cloned()
+                            .collect();
+                        region
+                            .properties
+                            .insert(key.to_string(), serde_json::Value::Array(kept));
+                        notices.push(format!(
+                            "{} was an {} port of {} and was removed from its ports",
+                            area_name, word, name
+                        ));
+                    }
+                }
+            }
+            if let Some(target) = self.brain_regions.get_region_mut(to_region) {
+                target.add_area(*area);
+            }
+            if let Some(a) = self.cortical_areas.get_mut(area) {
+                a.properties
+                    .insert("parent_region_id".to_string(), serde_json::json!(to_region));
+            }
+        }
+        for region_id in regions {
+            if let Err(e) = self.brain_regions.change_parent(region_id, to_region) {
+                self.brain_regions = hierarchy_backup;
+                return Err(e);
+            }
+            if let Some(region) = self.brain_regions.get_region_mut(region_id) {
+                region.add_property("parent_region_id".to_string(), serde_json::json!(to_region));
+            }
+        }
+
+        // Auto-designate the moved areas whose mappings now cross an edge.
+        let added = rid::added_violations(self, &before);
+        for (area, side, region_ids) in rid::auto_designation_plan(self, &added, &moved) {
+            let key = match side {
+                rid::PortSide::Input => rid::DESIGNATED_INPUTS_KEY,
+                rid::PortSide::Output => rid::DESIGNATED_OUTPUTS_KEY,
+            };
+            let word = match side {
+                rid::PortSide::Input => "input",
+                rid::PortSide::Output => "output",
+            };
+            let b64 = area.as_base_64();
+            for region_id in region_ids {
+                let name = rid::region_name(self, &region_id);
+                let label = rid::area_label(self, &area);
+                let Some(region) = self.brain_regions.get_region_mut(&region_id) else {
+                    continue;
+                };
+                let mut list: Vec<serde_json::Value> = region
+                    .properties
+                    .get(key)
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                if list.iter().any(|v| v.as_str() == Some(b64.as_str())) {
+                    continue;
+                }
+                list.push(serde_json::json!(b64));
+                region
+                    .properties
+                    .insert(key.to_string(), serde_json::Value::Array(list));
+                notices.push(format!(
+                    "{} was designated as an {} port of {} because its mappings cross that region's edge",
+                    label, word, name
+                ));
+            }
+        }
+
+        let still_added = rid::added_violations(self, &before);
+        if !still_added.is_empty() {
+            let error = rid::violations_error(self, &still_added);
+            self.brain_regions = hierarchy_backup;
+            for (id, old) in area_props_backup {
+                if let Some(a) = self.cortical_areas.get_mut(&id) {
+                    match old {
+                        Some(v) => {
+                            a.properties.insert("parent_region_id".to_string(), v);
+                        }
+                        None => {
+                            a.properties.remove("parent_region_id");
+                        }
+                    }
+                }
+            }
+            self.refresh_brain_regions_hash();
+            return Err(error);
+        }
+
+        self.refresh_brain_regions_hash();
+        let io_registry = self.recompute_brain_region_io_registry()?;
+        let remaining = self.all_crossing_violations();
+        Ok(MembershipOutcome {
+            notices,
+            violations: remaining,
+            io_registry,
+        })
     }
 
     /// Get a brain region by ID
@@ -3813,17 +4830,48 @@ impl ConnectomeManager {
         dst_area_id: &CorticalID,
         mapping_data: Vec<serde_json::Value>,
     ) -> BduResult<()> {
+        self.update_cortical_mapping_with_policy(src_area_id, dst_area_id, mapping_data, true)
+    }
+
+    /// Suspend or resume the board rule for mapping writes (genome import paths). Returns the
+    /// previous state so a caller can restore it.
+    pub fn set_board_rule_suspended(&mut self, suspended: bool) -> bool {
+        std::mem::replace(&mut self.board_rule_suspended, suspended)
+    }
+
+    /// True while the board rule is suspended for a genome import.
+    pub fn board_rule_is_suspended(&self) -> bool {
+        self.board_rule_suspended
+    }
+
+    /// Same as [`Self::update_cortical_mapping`], with the region IO designation check optional.
+    /// Internal callers that write core-generated edges pass `enforce_region_io = false`.
+    fn update_cortical_mapping_with_policy(
+        &mut self,
+        src_area_id: &CorticalID,
+        dst_area_id: &CorticalID,
+        mapping_data: Vec<serde_json::Value>,
+        enforce_region_io: bool,
+    ) -> BduResult<()> {
         use tracing::info;
 
         self.validate_memory_outbound_mapping_contract(src_area_id, dst_area_id, &mapping_data)?;
-        crate::region_io_designation::validate_cross_region_mapping_proposal(
-            self,
-            src_area_id,
-            dst_area_id,
-            &mapping_data,
-        )?;
+        self.validate_sequential_memory_mapping(src_area_id, dst_area_id, &mapping_data)?;
+        if enforce_region_io && !self.board_rule_suspended {
+            crate::region_io_designation::validate_cross_region_mapping_proposal(
+                self,
+                src_area_id,
+                dst_area_id,
+                &mapping_data,
+            )?;
+        }
 
         debug!(target: "feagi-bdu", "Updating cortical mapping: {} -> {}", src_area_id, dst_area_id);
+
+        // A `randomizer` rule that arrives without a seed is given one here, once, so the
+        // stored rule (and any save that reads it) carries it.
+        let mut mapping_data = mapping_data;
+        feagi_evolutionary::ensure_randomizer_seeds_in_rules(&mut mapping_data);
 
         {
             // Get source area (must exist)
@@ -3872,7 +4920,316 @@ impl ConnectomeManager {
 
         self.refresh_cortical_mappings_hash();
 
+        // A class input -> class memory edge sets the classifier answer delay (and through it
+        // the reward eligibility). The sample memory -> class memory edge that the resync
+        // itself rewrites is not a class-input edge, so this does not recurse.
+        if self.is_classifier_class_input_edge(src_area_id, dst_area_id) {
+            self.resync_classifier_watches();
+        }
+
         Ok(())
+    }
+
+    /// True when `src -> dst` is a class input -> class memory edge of any classifier.
+    fn is_classifier_class_input_edge(&self, src: &CorticalID, dst: &CorticalID) -> bool {
+        let (src, dst) = (src.as_base_64(), dst.as_base_64());
+        self.classifiers.values().any(|classifier| {
+            classifier.class_memory_id == dst
+                && classifier
+                    .class_bindings
+                    .iter()
+                    .any(|binding| binding.class_area_id == src)
+        })
+    }
+
+    /// True when `new_rules` equals `old_rules` rule-for-rule (same count and order) except for
+    /// plasticity-only keys, so the update can be applied with
+    /// [`Self::apply_mapping_plasticity_in_place`] instead of rebuilding synapses.
+    /// Non-object (array-format) rules are never treated as plasticity-only.
+    pub fn mapping_rules_differ_only_in_plasticity(
+        old_rules: &[serde_json::Value],
+        new_rules: &[serde_json::Value],
+    ) -> bool {
+        if old_rules.is_empty() || old_rules.len() != new_rules.len() {
+            return false;
+        }
+        old_rules.iter().zip(new_rules).all(|(old, new)| {
+            let (Some(old), Some(new)) = (old.as_object(), new.as_object()) else {
+                return false;
+            };
+            let structural = |obj: &serde_json::Map<String, serde_json::Value>| {
+                obj.iter()
+                    .filter(|(k, _)| !crate::mapping_rule_schema::is_plasticity_only_key(k))
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect::<serde_json::Map<String, serde_json::Value>>()
+            };
+            structural(old) == structural(new)
+        })
+    }
+
+    /// Refresh the plasticity registration of mapping `src -> dst` from its stored rules without
+    /// touching synapses or their weights. The registration is dropped first, then re-created for
+    /// plastic rules, so turning plasticity off stops learning and turning it on resumes from the
+    /// current weights.
+    pub fn apply_mapping_plasticity_in_place(
+        &mut self,
+        src_area_id: &CorticalID,
+        dst_area_id: &CorticalID,
+    ) -> BduResult<()> {
+        let Some(npu_arc) = self.npu.clone() else {
+            return Ok(());
+        };
+        let rules: Vec<serde_json::Value> = self
+            .cortical_areas
+            .get(src_area_id)
+            .and_then(|area| area.properties.get("cortical_mapping_dst"))
+            .and_then(|v| v.as_object())
+            .and_then(|map| Self::get_mapping_rules_for_destination(map, dst_area_id))
+            .cloned()
+            .unwrap_or_default();
+        let src_idx = *self.cortical_id_to_idx.get(src_area_id).ok_or_else(|| {
+            BduError::InvalidArea(format!("No cortical idx for source area {}", src_area_id))
+        })?;
+        let dst_idx = *self.cortical_id_to_idx.get(dst_area_id).ok_or_else(|| {
+            BduError::InvalidArea(format!(
+                "No cortical idx for destination area {}",
+                dst_area_id
+            ))
+        })?;
+        npu_arc
+            .lock()
+            .map_err(|e| BduError::Internal(format!("Failed to lock NPU: {}", e)))?
+            .unregister_stdp_mapping(src_idx, dst_idx);
+        for rule in &rules {
+            let Some(rule_obj) = rule.as_object() else {
+                continue;
+            };
+            let plastic = rule_obj
+                .get("plasticity_flag")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+                || rule_obj.get("morphology_id").and_then(|v| v.as_str())
+                    == Some("associative_memory");
+            if !plastic {
+                continue;
+            }
+            let (_weight, psp, synapse_type, delay_bursts) =
+                self.resolve_synapse_params_for_rule(src_area_id, rule)?;
+            Self::register_stdp_mapping_for_rule(
+                &npu_arc,
+                src_area_id,
+                dst_area_id,
+                src_idx,
+                dst_idx,
+                rule_obj,
+                false,
+                psp,
+                synapse_type,
+                delay_bursts,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Rules stored for the mapping `src -> dst`, if the mapping exists.
+    pub fn get_mapping_rules(
+        &self,
+        src_area_id: &CorticalID,
+        dst_area_id: &CorticalID,
+    ) -> Option<Vec<serde_json::Value>> {
+        let mapping_dst = self
+            .cortical_areas
+            .get(src_area_id)?
+            .properties
+            .get("cortical_mapping_dst")?
+            .as_object()?;
+        Self::get_mapping_rules_for_destination(mapping_dst, dst_area_id).cloned()
+    }
+
+    /// A rule takes part in plasticity when it is flagged plastic or is an associative
+    /// memory rule (the same test the STDP registration path applies).
+    fn mapping_rule_is_plastic(rule: &serde_json::Map<String, serde_json::Value>) -> bool {
+        rule.get("plasticity_flag")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+            || rule.get("morphology_id").and_then(|v| v.as_str()) == Some("associative_memory")
+    }
+
+    /// Freeze or unfreeze plasticity on `src -> dst` without changing its rule parameters.
+    ///
+    /// The switch is brain-instance runtime state held by the NPU (saved with the connectome,
+    /// never written to the genome). The end-of-burst plasticity pass skips a frozen mapping;
+    /// no synapse is pruned or regenerated, so learned weights are kept, and the switch
+    /// survives a mapping update because it is keyed by the area pair.
+    ///
+    /// Returns the number of plastic rules of the mapping; errors when it has none.
+    pub fn set_mapping_plasticity_frozen(
+        &mut self,
+        src_area_id: &CorticalID,
+        dst_area_id: &CorticalID,
+        frozen: bool,
+    ) -> BduResult<usize> {
+        let src_area = self.cortical_areas.get(src_area_id).ok_or_else(|| {
+            BduError::InvalidArea(format!("Source area not found: {}", src_area_id))
+        })?;
+        let rules = src_area
+            .properties
+            .get("cortical_mapping_dst")
+            .and_then(|v| v.as_object())
+            .and_then(|map| map.get(&dst_area_id.as_base_64()))
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| {
+                BduError::InvalidArea(format!(
+                    "No mapping from {} to {}",
+                    src_area_id.as_base_64(),
+                    dst_area_id.as_base_64()
+                ))
+            })?;
+        let plastic_rules = rules
+            .iter()
+            .filter_map(|rule| rule.as_object())
+            .filter(|obj| Self::mapping_rule_is_plastic(obj))
+            .count();
+        if plastic_rules == 0 {
+            return Err(BduError::InvalidMorphology(format!(
+                "Mapping {} -> {} has no plastic rule to freeze",
+                src_area_id.as_base_64(),
+                dst_area_id.as_base_64()
+            )));
+        }
+
+        let src_idx = self.cortical_id_to_idx.get(src_area_id).copied();
+        let dst_idx = self.cortical_id_to_idx.get(dst_area_id).copied();
+        if let (Some(npu_arc), Some(src_idx), Some(dst_idx)) = (self.npu.clone(), src_idx, dst_idx)
+        {
+            let registered = npu_arc
+                .lock()
+                .map_err(|e| BduError::Internal(format!("Failed to lock NPU: {}", e)))?
+                .set_stdp_mapping_frozen(src_idx, dst_idx, frozen);
+            if !registered {
+                // A plastic rule whose plasticity_mode is `off` is not registered; the switch
+                // is still stored so it applies when the mode is switched on.
+                tracing::warn!(
+                    target: "feagi-bdu",
+                    "Mapping {} -> {} is not registered for plasticity in the NPU; learning_frozen={} stored for the pair",
+                    src_area_id.as_base_64(),
+                    dst_area_id.as_base_64(),
+                    frozen
+                );
+            }
+        }
+        tracing::info!(
+            target: "feagi-bdu",
+            "Plasticity on mapping {} -> {} is now {}",
+            src_area_id.as_base_64(),
+            dst_area_id.as_base_64(),
+            if frozen { "frozen" } else { "active" }
+        );
+        Ok(plastic_rules)
+    }
+
+    /// `Some(frozen)` from the NPU's learning-freeze switch for an existing mapping,
+    /// `None` when there is no mapping.
+    pub fn mapping_plasticity_frozen(
+        &self,
+        src_area_id: &CorticalID,
+        dst_area_id: &CorticalID,
+    ) -> Option<bool> {
+        self.get_mapping_rules(src_area_id, dst_area_id)?;
+        let src_idx = self.cortical_id_to_idx.get(src_area_id).copied()?;
+        let dst_idx = self.cortical_id_to_idx.get(dst_area_id).copied()?;
+        let npu = self.npu.as_ref()?.lock().ok()?;
+        Some(
+            npu.learning_frozen_mapping_switches()
+                .contains(&(src_idx, dst_idx)),
+        )
+    }
+
+    /// Switch a memory area's learning freeze on or off (brain-instance runtime state in the
+    /// NPU). Errors when the area does not exist or is not a memory area.
+    pub fn set_memory_area_learning_frozen(
+        &mut self,
+        area_id: &CorticalID,
+        frozen: bool,
+    ) -> BduResult<()> {
+        let area = self
+            .cortical_areas
+            .get(area_id)
+            .ok_or_else(|| BduError::InvalidArea(format!("Area not found: {}", area_id)))?;
+        if !matches!(area.cortical_type, CorticalAreaType::Memory(_)) {
+            return Err(BduError::InvalidArea(format!(
+                "Area {} is not a memory area",
+                area_id.as_base_64()
+            )));
+        }
+        let idx = self
+            .cortical_id_to_idx
+            .get(area_id)
+            .copied()
+            .ok_or_else(|| {
+                BduError::InvalidArea(format!("Area {} has no NPU index", area_id.as_base_64()))
+            })?;
+        if let Some(npu_arc) = self.npu.as_ref() {
+            npu_arc
+                .lock()
+                .map_err(|e| BduError::Internal(format!("Failed to lock NPU: {}", e)))?
+                .set_area_learning_frozen(idx, frozen);
+        }
+        Ok(())
+    }
+
+    /// Learning-freeze switches as cortical ids: `(memory areas, mappings)`.
+    pub fn learning_frozen_switches(&self) -> (Vec<CorticalID>, Vec<(CorticalID, CorticalID)>) {
+        let Some(npu_arc) = self.npu.as_ref() else {
+            return (Vec::new(), Vec::new());
+        };
+        let Ok(npu) = npu_arc.lock() else {
+            return (Vec::new(), Vec::new());
+        };
+        let areas = npu
+            .learning_frozen_area_switches()
+            .into_iter()
+            .filter_map(|idx| self.cortical_idx_to_id.get(&idx).copied())
+            .collect();
+        let mappings = npu
+            .learning_frozen_mapping_switches()
+            .into_iter()
+            .filter_map(|(s, d)| {
+                Some((
+                    self.cortical_idx_to_id.get(&s).copied()?,
+                    self.cortical_idx_to_id.get(&d).copied()?,
+                ))
+            })
+            .collect();
+        (areas, mappings)
+    }
+
+    /// Restore learning-freeze switches from ids (connectome import). Unknown ids are skipped.
+    pub fn restore_learning_frozen_switches(
+        &self,
+        areas: &[CorticalID],
+        mappings: &[(CorticalID, CorticalID)],
+    ) {
+        let Some(npu_arc) = self.npu.as_ref() else {
+            return;
+        };
+        let Ok(npu) = npu_arc.lock() else {
+            return;
+        };
+        let area_idx = areas
+            .iter()
+            .filter_map(|id| self.cortical_id_to_idx.get(id).copied())
+            .collect();
+        let mapping_idx = mappings
+            .iter()
+            .filter_map(|(s, d)| {
+                Some((
+                    self.cortical_id_to_idx.get(s).copied()?,
+                    self.cortical_id_to_idx.get(d).copied()?,
+                ))
+            })
+            .collect();
+        npu.restore_learning_frozen(area_idx, mapping_idx);
     }
 
     /// Clear every mapping rule into and out of `area_id` and prune the synapses they created.
@@ -4036,6 +5393,170 @@ impl ConnectomeManager {
         Ok(())
     }
 
+    /// Enforce the `sequential_memory` contract: it is the episode-link loop of one MEMORY
+    /// area, so source and destination must be the same memory area, and an area holds at most
+    /// one such rule. Mappings without a `sequential_memory` rule are not checked.
+    pub fn validate_sequential_memory_mapping(
+        &self,
+        src_area_id: &CorticalID,
+        dst_area_id: &CorticalID,
+        mapping_data: &[serde_json::Value],
+    ) -> BduResult<()> {
+        let count = mapping_data
+            .iter()
+            .filter(|rule| {
+                rule.as_object()
+                    .and_then(|rule_obj| rule_obj.get("morphology_id"))
+                    .and_then(|value| value.as_str())
+                    .or_else(|| {
+                        rule.as_array()
+                            .and_then(|rule_array| rule_array.first())
+                            .and_then(|value| value.as_str())
+                    })
+                    == Some("sequential_memory")
+            })
+            .count();
+        if count == 0 {
+            return Ok(());
+        }
+        if src_area_id != dst_area_id {
+            return Err(BduError::InvalidMorphology(format!(
+                "sequential_memory must map a memory area to itself, got {} -> {}",
+                src_area_id, dst_area_id
+            )));
+        }
+        let area = self.cortical_areas.get(src_area_id).ok_or_else(|| {
+            BduError::InvalidArea(format!("Source area not found: {}", src_area_id))
+        })?;
+        if !matches!(area.cortical_type, CorticalAreaType::Memory(_)) {
+            return Err(BduError::InvalidMorphology(format!(
+                "sequential_memory is only allowed on a memory area; {} is not a memory area",
+                src_area_id
+            )));
+        }
+        if count > 1 {
+            return Err(BduError::InvalidMorphology(format!(
+                "a memory area may have at most one sequential_memory mapping; {} has {}",
+                src_area_id, count
+            )));
+        }
+        Ok(())
+    }
+
+    /// Number of synapses that currently exist for the mapping `src` -> `dst`.
+    pub fn count_mapping_synapses(&self, src: &CorticalID, dst: &CorticalID) -> usize {
+        let (Some(npu), Some(src_idx), Some(dst_idx)) = (
+            self.npu.as_ref(),
+            self.cortical_id_to_idx.get(src).copied(),
+            self.cortical_id_to_idx.get(dst).copied(),
+        ) else {
+            return 0;
+        };
+        npu.lock()
+            .map(|npu| npu.count_synapses_between_areas(src_idx, dst_idx))
+            .unwrap_or(0)
+    }
+
+    /// Reads a rule's `one_sided_firing` (`"decrement"` default, or `"ignore"`). Absent or null
+    /// resolves to the default; any other value is an error naming the mapping.
+    pub fn parse_one_sided_firing(
+        rule: &serde_json::Map<String, serde_json::Value>,
+        src: &str,
+        dst: &str,
+    ) -> Result<feagi_npu_burst_engine::npu::OneSidedFiring, String> {
+        match rule.get("one_sided_firing") {
+            None | Some(serde_json::Value::Null) => {
+                Ok(feagi_npu_burst_engine::npu::OneSidedFiring::default())
+            }
+            Some(serde_json::Value::String(s)) => {
+                feagi_npu_burst_engine::npu::OneSidedFiring::parse(s).ok_or_else(|| {
+                    format!(
+                        "Unknown one_sided_firing '{s}' in mapping rule {src} -> {dst}; expected 'decrement' or 'ignore'"
+                    )
+                })
+            }
+            Some(other) => Err(format!(
+                "one_sided_firing must be the string 'decrement' or 'ignore' (got {other}) on mapping {src} -> {dst}"
+            )),
+        }
+    }
+
+    /// Checks the plasticity options of one plastic mapping rule that the synapse build would
+    /// reject, so a caller can refuse the update before anything is stored. `src` and `dst`
+    /// only label the messages.
+    pub fn validate_plastic_rule_options(
+        rule: &serde_json::Map<String, serde_json::Value>,
+        src: &str,
+        dst: &str,
+    ) -> Result<(), String> {
+        let mode = match rule.get("plasticity_mode").and_then(|v| v.as_str()) {
+            Some(s) if s.eq_ignore_ascii_case("rstdp") || s.eq_ignore_ascii_case("r-stdp") => {
+                "rstdp"
+            }
+            Some(s) if s.eq_ignore_ascii_case("stdp") => "stdp",
+            Some(s) if s.eq_ignore_ascii_case("off") => "off",
+            Some(other) => {
+                return Err(format!(
+                    "Unknown plasticity_mode '{other}' in mapping rule {src} -> {dst}"
+                ));
+            }
+            None => "stdp",
+        };
+        Self::parse_one_sided_firing(rule, src, dst)?;
+        let present = |key: &str| rule.get(key).is_some_and(|v| !v.is_null());
+        let eligibility = rule
+            .get("eligibility_decay_bursts")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        if mode != "rstdp" && eligibility != 0 {
+            return Err(format!(
+                "eligibility_decay_bursts is only valid when plasticity_mode='rstdp' on mapping {src} -> {dst}"
+            ));
+        }
+        if present("max_weight") {
+            let raw = rule.get("max_weight").and_then(|v| v.as_f64());
+            match raw {
+                None => {
+                    return Err(format!(
+                        "max_weight must be a number on mapping {src} -> {dst}"
+                    ))
+                }
+                Some(v) if !crate::mapping_rule_schema::MAX_WEIGHT.accepts_number(v) => {
+                    return Err(format!(
+                        "max_weight must be strictly positive (got {v}) on mapping {src} -> {dst}"
+                    ));
+                }
+                Some(_) => {}
+            }
+            if mode == "off" {
+                return Err(format!(
+                    "max_weight is only valid when plasticity_mode is 'stdp' or 'rstdp' (got off) on mapping {src} -> {dst}"
+                ));
+            }
+        }
+        if present("plasticity_eta") {
+            match rule.get("plasticity_eta").and_then(|v| v.as_f64()) {
+                None => {
+                    return Err(format!(
+                        "plasticity_eta must be a number on mapping {src} -> {dst}"
+                    ))
+                }
+                Some(v) if !crate::mapping_rule_schema::PLASTICITY_ETA.accepts_number(v) => {
+                    return Err(format!(
+                        "plasticity_eta must be finite and strictly positive (got {v}) on mapping {src} -> {dst}"
+                    ));
+                }
+                Some(_) => {}
+            }
+            if mode == "off" {
+                return Err(format!(
+                    "plasticity_eta is only valid when plasticity_mode is 'stdp' or 'rstdp' (got off) on mapping {src} -> {dst}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Regenerate synapses for a specific cortical mapping
     ///
     /// Creates new synapses based on mapping rules. Only removes existing synapses if
@@ -4121,14 +5642,20 @@ impl ConnectomeManager {
                 src_area_id,
                 dst_area_id
             );
+            // Dynamic memory neurons live outside dense neuron storage but their learned
+            // associative synapses sit in the same synapse array; without them the prune
+            // leaves those synapses (and their plastic weights) behind, so deleting and
+            // recreating a mapping restores the old weights.
             let sources: Vec<NeuronId> = npu
                 .get_neurons_in_cortical_area(src_idx)
                 .into_iter()
+                .chain(npu.dynamic_memory_neuron_ids_in_area(src_idx))
                 .map(NeuronId)
                 .collect();
             let targets: Vec<NeuronId> = npu
                 .get_neurons_in_cortical_area(dst_idx)
                 .into_iter()
+                .chain(npu.dynamic_memory_neuron_ids_in_area(dst_idx))
                 .map(NeuronId)
                 .collect();
             (sources, targets)
@@ -4157,7 +5684,12 @@ impl ConnectomeManager {
                 // Use direct source-target batch removal here rather than index-based removal.
                 // This avoids false "Pruned 0" outcomes when propagation synapse_index is stale
                 // during repeated rapid remap operations.
-                npu.remove_synapses_between(sources, targets)
+                // Episode links (memory.capture) are spared: only deleting the loop removes them.
+                npu.remove_synapses_between_sparing(
+                    sources,
+                    targets,
+                    feagi_npu_neural::synapse::SYNAPSE_EDGE_SEQUENTIAL_MEMORY,
+                )
             };
             let remove_time = remove_start.elapsed();
             let total_time = start.elapsed();
@@ -4225,6 +5757,14 @@ impl ConnectomeManager {
         // - `apply_cortical_mapping_for_pair()` returns the created synapse count but does not update
         //   StateManager/caches; we do that immediately after the call.
         let synapse_count = self.apply_cortical_mapping_for_pair(src_area_id, dst_area_id)?;
+        if src_idx == dst_idx
+            && self
+                .cortical_areas
+                .get(src_area_id)
+                .is_some_and(|a| matches!(a.cortical_type, CorticalAreaType::Memory(_)))
+        {
+            self.sync_sequential_loop_after_edit(&npu_arc, src_area_id, src_idx);
+        }
         tracing::debug!(
             target: "feagi-bdu",
             "Synaptogenesis created {} synapses for {} -> {}",
@@ -4292,6 +5832,10 @@ impl ConnectomeManager {
             if let Some(dst_area) = self.cortical_areas.get(dst_area_id) {
                 if matches!(dst_area.cortical_type, CorticalAreaType::Memory(_))
                     && !Self::area_belongs_to_classifier_assembly(dst_area)
+                    // Memory -> memory links (e.g. associative_memory) have no twin.
+                    && !self.cortical_areas.get(src_area_id).is_some_and(|src| {
+                        matches!(src.cortical_type, CorticalAreaType::Memory(_))
+                    })
                 {
                     let is_scan = self.mapping_from_src_to_dst_has_scan(src_area_id, dst_area_id);
                     let twin_result = if is_scan {
@@ -4300,14 +5844,13 @@ impl ConnectomeManager {
                         self.ensure_memory_twin_area(dst_area_id, src_area_id)
                     };
                     if let Err(e) = twin_result {
-                        warn!(
-                            target: "feagi-bdu",
+                        return Err(BduError::InvalidArea(format!(
                             "Failed to ensure {} twin for {} -> {}: {}",
                             if is_scan { "scan" } else { "memory" },
                             src_area_id.as_base_64(),
                             dst_area_id.as_base_64(),
                             e
-                        );
+                        )));
                     }
                 }
             }
@@ -4363,17 +5906,11 @@ impl ConnectomeManager {
                             }
                         }
 
+                        self.sync_memory_associative_lif_params(dst_area_id);
                         if let Ok(exec) = executor.lock() {
-                            use feagi_npu_plasticity::{
-                                MemoryNeuronLifecycleConfig, PlasticityExecutor,
-                            };
+                            use feagi_npu_plasticity::PlasticityExecutor;
 
-                            let lifecycle_config = MemoryNeuronLifecycleConfig {
-                                initial_lifespan: mem_props.init_lifespan,
-                                lifespan_growth_rate: mem_props.lifespan_growth_rate,
-                                longterm_threshold: mem_props.longterm_threshold,
-                                max_reactivations: 1000,
-                            };
+                            let lifecycle_config = crate::memory_lifecycle_config(&mem_props);
 
                             match crate::memory_mp_mode(&dst_area.properties, &mem_props) {
                                 Ok(mp_mode) => {
@@ -4434,6 +5971,8 @@ impl ConnectomeManager {
             // Ensure any STDP mapping parameters for this pair are removed when the mapping is gone.
             let mut npu = npu_arc.lock().unwrap();
             let _was_registered = npu.unregister_stdp_mapping(src_idx, dst_idx);
+            // The freeze switch belongs to the mapping: a mapping created later starts unfrozen.
+            npu.clear_learning_frozen_for_mapping(src_idx, dst_idx);
         }
 
         debug!(
@@ -4489,6 +6028,32 @@ impl ConnectomeManager {
             .or_else(|| v.as_f64().map(|f| f as usize))
     }
 
+    /// Follow a genome modulator rename in the burst engine's modulation groups and area
+    /// subscriptions. Call before `sync_modulators_from_genome` pushes the renamed bindings.
+    pub fn rename_modulator_in_runtime(&self, old_id: &str, new_id: &str) -> BduResult<()> {
+        let npu = self
+            .npu
+            .as_ref()
+            .ok_or_else(|| BduError::Internal("NPU not connected".to_string()))?;
+        npu.lock()
+            .map_err(|err| BduError::Internal(format!("Failed to lock NPU for modulators: {err}")))?
+            .rename_modulator_instance(old_id, new_id);
+        Ok(())
+    }
+
+    /// Drop a deleted genome modulator from the burst engine's modulation groups and area
+    /// subscriptions. Call before `sync_modulators_from_genome` pushes the remaining bindings.
+    pub fn remove_modulator_from_runtime(&self, id: &str) -> BduResult<()> {
+        let npu = self
+            .npu
+            .as_ref()
+            .ok_or_else(|| BduError::Internal("NPU not connected".to_string()))?;
+        npu.lock()
+            .map_err(|err| BduError::Internal(format!("Failed to lock NPU for modulators: {err}")))?
+            .remove_modulator_instance(id);
+        Ok(())
+    }
+
     /// Register STDP mapping parameters for a plastic rule
     #[allow(clippy::too_many_arguments)]
     /// Push genome modulator instances, area subscriptions, and spike-train areas into the NPU.
@@ -4528,6 +6093,7 @@ impl ConnectomeManager {
                 graded: instance.graded,
                 full_scale_potential,
                 driver_cortical_idx,
+                recency_window_bursts: instance.recency_window_bursts,
             });
         }
         let mut area_subscriptions = ahash::AHashMap::new();
@@ -4546,7 +6112,10 @@ impl ConnectomeManager {
                 spike_train_areas.insert(cortical_idx);
             }
             if let Some(value) = area.properties.get("rate_modulated_leak") {
-                if feagi_npu_burst_engine::rate_modulated_leak::RateModulatedLeakConfig::parse_from_cortical_property(value).is_some()
+                // Leak-current areas never write the leak coefficient, so they are not modulator
+                // baseline owners.
+                if feagi_npu_burst_engine::rate_modulated_leak::RateModulatedLeakConfig::parse_from_cortical_property(value)
+                    .is_some_and(|c| c.leak_target == feagi_npu_burst_engine::rate_modulated_leak::LeakTarget::Coefficient)
                 {
                     homeostatic_leak_areas.insert(cortical_idx);
                 }
@@ -4570,6 +6139,9 @@ impl ConnectomeManager {
         })?;
         npu.set_modulator_bindings(bindings);
         npu.set_modulator_area_subscriptions(area_subscriptions);
+        // Both bindings and subscriptions are now current: restore and drop the baseline of
+        // any parameter an area no longer subscribes to.
+        npu.release_unused_modulator_baselines();
         npu.set_spike_train_areas(spike_train_areas);
         npu.set_homeostatic_leak_areas(homeostatic_leak_areas);
         Ok(())
@@ -4586,7 +6158,16 @@ impl ConnectomeManager {
         bidirectional_stdp: bool,
         synapse_psp: f32,
         synapse_type: feagi_npu_neural::SynapseType,
+        synapse_delay_bursts: u8,
     ) -> BduResult<()> {
+        if rule_obj.contains_key("plasticity_frozen") {
+            tracing::info!(
+                target: "feagi-bdu",
+                "Mapping {} -> {}: ignoring `plasticity_frozen` in the rule; the learning freeze is brain-instance state (PUT /v1/cortical_mapping/plasticity_frozen)",
+                src_area_id.as_base_64(),
+                dst_area_id.as_base_64()
+            );
+        }
         let plasticity_window = rule_obj
             .get("plasticity_window")
             .and_then(Self::json_number_as_usize_for_stdp)
@@ -4614,16 +6195,19 @@ impl ConnectomeManager {
                     src_area_id, dst_area_id
                 ))
             })?;
-        let ltp_multiplier = i8::try_from(ltp_i64).map_err(|_| {
-            BduError::Internal(format!(
-                "ltp_multiplier must fit in i8 range {}..={} (got {}) on mapping {} -> {}",
-                i8::MIN,
-                i8::MAX,
-                ltp_i64,
-                src_area_id,
-                dst_area_id
-            ))
-        })?;
+        let ltp_multiplier = i8::try_from(ltp_i64)
+            .ok()
+            .filter(|v| crate::mapping_rule_schema::LTP_MULTIPLIER.accepts_number(*v as f64))
+            .ok_or_else(|| {
+                BduError::Internal(format!(
+                    "ltp_multiplier must fit in i8 range {}..={} (got {}) on mapping {} -> {}",
+                    i8::MIN,
+                    i8::MAX,
+                    ltp_i64,
+                    src_area_id,
+                    dst_area_id
+                ))
+            })?;
         let ltd_i64 = rule_obj
             .get("ltd_multiplier")
             .and_then(Self::json_number_as_i64_for_stdp)
@@ -4633,16 +6217,19 @@ impl ConnectomeManager {
                     src_area_id, dst_area_id
                 ))
             })?;
-        let ltd_multiplier = i8::try_from(ltd_i64).map_err(|_| {
-            BduError::Internal(format!(
-                "ltd_multiplier must fit in i8 range {}..={} (got {}) on mapping {} -> {}",
-                i8::MIN,
-                i8::MAX,
-                ltd_i64,
-                src_area_id,
-                dst_area_id
-            ))
-        })?;
+        let ltd_multiplier = i8::try_from(ltd_i64)
+            .ok()
+            .filter(|v| crate::mapping_rule_schema::LTD_MULTIPLIER.accepts_number(*v as f64))
+            .ok_or_else(|| {
+                BduError::Internal(format!(
+                    "ltd_multiplier must fit in i8 range {}..={} (got {}) on mapping {} -> {}",
+                    i8::MIN,
+                    i8::MAX,
+                    ltd_i64,
+                    src_area_id,
+                    dst_area_id
+                ))
+            })?;
 
         // Resolve plasticity_mode with legacy fallback (auto-migrate strategy):
         //   - new genomes set `plasticity_mode: "off" | "stdp" | "rstdp"` directly;
@@ -4672,14 +6259,6 @@ impl ConnectomeManager {
             .and_then(|v| v.as_u64())
             .map(|n| n as u32)
             .unwrap_or(0);
-        let reward_source_area_id = rule_obj
-            .get("reward_source_area")
-            .and_then(|v| v.as_str())
-            .map(str::to_string);
-        let punishment_source_area_id = rule_obj
-            .get("punishment_source_area")
-            .and_then(|v| v.as_str())
-            .map(str::to_string);
 
         // Optional upper-bound clamp for plasticity weight commits. Absent / null means no
         // clamp (legacy unbounded behaviour). When provided, must be a strictly positive
@@ -4700,7 +6279,7 @@ impl ConnectomeManager {
                         src_area_id, dst_area_id
                     ))
                 })?;
-            if raw.is_nan() || raw <= 0.0 {
+            if !crate::mapping_rule_schema::MAX_WEIGHT.accepts_number(raw) {
                 return Err(BduError::Internal(format!(
                     "max_weight must be strictly positive (got {}) on mapping {} -> {}",
                     raw, src_area_id, dst_area_id
@@ -4728,7 +6307,7 @@ impl ConnectomeManager {
                         src_area_id, dst_area_id
                     ))
                 })?;
-            if raw.is_nan() || raw <= 0.0 || !raw.is_finite() {
+            if !crate::mapping_rule_schema::PLASTICITY_ETA.accepts_number(raw) {
                 return Err(BduError::Internal(format!(
                     "plasticity_eta must be finite and strictly positive (got {}) on mapping {} -> {}",
                     raw, src_area_id, dst_area_id
@@ -4739,35 +6318,21 @@ impl ConnectomeManager {
             1.0
         };
 
-        let instance_reward = rule_obj
-            .get("classifier_instance_reward")
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false);
-        if instance_reward
-            && (!matches!(
-                plasticity_mode,
-                feagi_npu_burst_engine::npu::PlasticityMode::RStdp
-            ) || reward_source_area_id.is_none()
-                || punishment_source_area_id.is_none())
-        {
-            return Err(BduError::Internal(format!(
-                "classifier_instance_reward requires plasticity_mode='rstdp' plus \
-                 reward_source_area and punishment_source_area on mapping {} -> {}",
-                src_area_id, dst_area_id
-            )));
-        }
+        let one_sided_firing = Self::parse_one_sided_firing(
+            rule_obj,
+            &src_area_id.to_string(),
+            &dst_area_id.to_string(),
+        )
+        .map_err(BduError::Internal)?;
 
         // Validate R-STDP fields are absent when not in RStdp mode (catches genome typos early).
         if !matches!(
             plasticity_mode,
             feagi_npu_burst_engine::npu::PlasticityMode::RStdp
-        ) && (reward_source_area_id.is_some()
-            || punishment_source_area_id.is_some()
-            || eligibility_decay_bursts != 0)
+        ) && eligibility_decay_bursts != 0
         {
             return Err(BduError::Internal(format!(
-                "R-STDP fields (reward_source_area / punishment_source_area / eligibility_decay_bursts) \
-                 only valid when plasticity_mode='rstdp' on mapping {} -> {}",
+                "eligibility_decay_bursts is only valid when plasticity_mode='rstdp' on mapping {} -> {}",
                 src_area_id, dst_area_id
             )));
         }
@@ -4803,38 +6368,6 @@ impl ConnectomeManager {
             .map_err(|e| BduError::Internal(format!("Failed to lock NPU: {}", e)))?;
         trace!(target: "feagi-bdu", "[LOCK-TRACE] create_neurons_for_area: acquired NPU lock");
 
-        // Resolve reward/punishment area names to cortical_idx (R-STDP only). The detector
-        // areas must already be registered with the NPU before this mapping is parsed; the
-        // genome ordering normally handles this because cortical areas are processed before
-        // their cross-area mapping rules.
-        let resolve_optional_area =
-            |label: &str, name_opt: &Option<String>| -> BduResult<Option<u32>> {
-                let Some(name) = name_opt else {
-                    return Ok(None);
-                };
-                match npu_lock.get_cortical_area_id(name.as_str()) {
-                    Some(idx) => Ok(Some(idx)),
-                    None => Err(BduError::Internal(format!(
-                        "Unknown {} cortical area '{}' on R-STDP mapping {} -> {}",
-                        label, name, src_area_id, dst_area_id
-                    ))),
-                }
-            };
-        let reward_source_area =
-            resolve_optional_area("reward_source_area", &reward_source_area_id)?;
-        let punishment_source_area =
-            resolve_optional_area("punishment_source_area", &punishment_source_area_id)?;
-        if reward_source_area.is_some() || punishment_source_area.is_some() {
-            warn!(
-                target: "feagi-bdu",
-                "Mapping {} -> {} carries reward_source_area / punishment_source_area; the burst \
-                 engine computes R(t) only from `synaptic.reward` modulators listed in the rule's \
-                 `modulators`, so these fields only feed the wireheading lint (schema v4 migrates \
-                 them to Reward instances)",
-                src_area_id, dst_area_id
-            );
-        }
-
         // Off-mode mappings are skipped (no NPU registration, no fire-ledger tracking).
         if matches!(
             plasticity_mode,
@@ -4855,13 +6388,12 @@ impl ConnectomeManager {
                 == Some("associative_memory"),
             synapse_psp,
             synapse_type,
+            synapse_delay_bursts,
             plasticity_mode,
             eligibility_decay_bursts,
-            reward_source_area,
-            punishment_source_area,
             max_weight,
             plasticity_eta,
-            instance_reward,
+            one_sided_firing,
             modulation_group: {
                 let ids = rule_modulator_ids(rule_obj);
                 let group = npu_lock.allocate_modulation_group(&ids);
@@ -4884,19 +6416,11 @@ impl ConnectomeManager {
                 ))
             })?;
 
-        // FireLedger tracking. Plain STDP needs depth=plasticity_window on src+dst. R-STDP
-        // additionally needs depth>=1 on reward/punishment source areas so `activity_density`
-        // can sample current-burst firing.
-        let mut areas_to_track: Vec<(u32, usize)> = vec![
+        // FireLedger tracking: depth=plasticity_window on src+dst.
+        let areas_to_track: Vec<(u32, usize)> = vec![
             (src_cortical_idx, plasticity_window),
             (dst_cortical_idx, plasticity_window),
         ];
-        if let Some(area) = reward_source_area {
-            areas_to_track.push((area, 1));
-        }
-        if let Some(area) = punishment_source_area {
-            areas_to_track.push((area, 1));
-        }
 
         let existing_configs = npu_lock.get_all_fire_ledger_configs();
         for (area_idx, required_depth) in areas_to_track {
@@ -4993,6 +6517,255 @@ impl ConnectomeManager {
         );
 
         Ok((weight, psp_f32, synapse_type, delay_bursts))
+    }
+
+    /// Initial synapse weight synaptogenesis assigns for the stored mapping `src -> dst`.
+    ///
+    /// The weight is `abs(postSynapticCurrent_multiplier)` of the mapping rule (see
+    /// `resolve_synapse_params_for_rule`). Plastic rules (`plasticity_flag`, or the
+    /// `associative_memory` morphology) are the ones whose weights can drift, so they are
+    /// used when present; otherwise every rule is considered.
+    ///
+    /// Returns `Ok(None)` when the source area has no rules for that destination. Errors with
+    /// `InvalidMorphology` when the considered rules disagree on the initial weight (the
+    /// synapses of the mapping cannot be told apart per rule).
+    pub fn mapping_initial_weight(
+        &self,
+        src_area_id: &CorticalID,
+        dst_area_id: &CorticalID,
+    ) -> BduResult<Option<f32>> {
+        let src_area = self.cortical_areas.get(src_area_id).ok_or_else(|| {
+            crate::types::BduError::InvalidArea(format!("Source area not found: {}", src_area_id))
+        })?;
+        let Some(mapping_dst) = src_area
+            .properties
+            .get("cortical_mapping_dst")
+            .and_then(|v| v.as_object())
+        else {
+            return Ok(None);
+        };
+        let Some(rules) = Self::get_mapping_rules_for_destination(mapping_dst, dst_area_id) else {
+            return Ok(None);
+        };
+        if rules.is_empty() {
+            return Ok(None);
+        }
+        let is_plastic = |rule: &serde_json::Value| -> bool {
+            rule.as_object().is_some_and(|obj| {
+                obj.get("plasticity_flag")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                    || obj.get("morphology_id").and_then(|v| v.as_str())
+                        == Some("associative_memory")
+            })
+        };
+        let plastic: Vec<&serde_json::Value> = rules.iter().filter(|r| is_plastic(r)).collect();
+        let considered: Vec<&serde_json::Value> = if plastic.is_empty() {
+            rules.iter().collect()
+        } else {
+            plastic
+        };
+        let mut weight: Option<f32> = None;
+        for rule in considered {
+            let (w, _psp, _ty, _delay) = self.resolve_synapse_params_for_rule(src_area_id, rule)?;
+            match weight {
+                None => weight = Some(w),
+                Some(prev) if (prev - w).abs() > f32::EPSILON => {
+                    return Err(crate::types::BduError::InvalidMorphology(format!(
+                        "Mapping {} -> {} has rules with different initial weights ({} vs {}); \
+                         weight reset is ambiguous",
+                        src_area_id, dst_area_id, prev, w
+                    )));
+                }
+                Some(_) => {}
+            }
+        }
+        Ok(weight)
+    }
+
+    /// Cortical areas that have a stored, non-empty mapping into `dst_area_id`.
+    pub fn incoming_mapping_sources(&self, dst_area_id: &CorticalID) -> Vec<CorticalID> {
+        let mut out: Vec<CorticalID> = Vec::new();
+        for (src_id, area) in &self.cortical_areas {
+            let Some(mapping_dst) = area
+                .properties
+                .get("cortical_mapping_dst")
+                .and_then(|v| v.as_object())
+            else {
+                continue;
+            };
+            if Self::get_mapping_rules_for_destination(mapping_dst, dst_area_id)
+                .is_some_and(|rules| !rules.is_empty())
+            {
+                out.push(*src_id);
+            }
+        }
+        out
+    }
+
+    /// Register the `sequential_memory` loop of a memory area with the NPU: the PSP, type and
+    /// delay of the rule and its modulation group, which every episode link carries.
+    fn register_sequential_loop_for_rule(
+        &self,
+        npu_arc: &Arc<feagi_npu_burst_engine::TracingMutex<feagi_npu_burst_engine::DynamicNPU>>,
+        area_id: &CorticalID,
+        area_idx: u32,
+        rule: &serde_json::Value,
+    ) -> BduResult<()> {
+        let (weight, psp, synapse_type, delay_bursts) =
+            self.resolve_synapse_params_for_rule(area_id, rule)?;
+        let ids = rule.as_object().map(rule_modulator_ids).unwrap_or_default();
+        let npu = npu_arc
+            .lock()
+            .map_err(|e| BduError::Internal(format!("Failed to lock NPU: {}", e)))?;
+        let modulation_group = npu.allocate_modulation_group(&ids);
+        if !ids.is_empty() && modulation_group == 0 {
+            warn!(
+                target: "feagi-bdu",
+                "sequential_memory on {} lists modulator ids {:?}, but none is a defined synaptic modulator; episode links run without modulation",
+                area_id, ids
+            );
+        }
+        npu.register_sequential_loop(
+            area_idx,
+            feagi_npu_burst_engine::SequentialLoopParams {
+                weight,
+                psp,
+                synapse_type,
+                delay_bursts,
+                modulation_group,
+            },
+        );
+        Ok(())
+    }
+
+    /// Register every memory area's `sequential_memory` loop from the stored mappings, push
+    /// each area's `capture_max_bursts`, then re-stamp the loop's modulation group and PSP onto
+    /// the episode links already in the NPU. Run after a connectome load: lite rows carry the
+    /// edge flag but no modulation group, and a full load resets the NPU's loop table.
+    /// Returns the number of links stamped.
+    pub fn refresh_sequential_loops(&self) -> usize {
+        let Some(npu_arc) = self.npu.clone() else {
+            return 0;
+        };
+        let memory_ids: Vec<CorticalID> = self
+            .cortical_areas
+            .iter()
+            .filter(|(_, area)| matches!(area.cortical_type, CorticalAreaType::Memory(_)))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &memory_ids {
+            self.sync_memory_associative_lif_params(id);
+            let Some(&idx) = self.cortical_id_to_idx.get(id) else {
+                continue;
+            };
+            let Some(rules) = self.get_mapping_rules(id, id) else {
+                continue;
+            };
+            let loop_rule = rules.iter().find(|rule| {
+                rule.as_object()
+                    .and_then(|obj| obj.get("morphology_id"))
+                    .and_then(|v| v.as_str())
+                    == Some("sequential_memory")
+            });
+            if let Some(rule) = loop_rule {
+                if let Err(e) = self.register_sequential_loop_for_rule(&npu_arc, id, idx, rule) {
+                    warn!(
+                        target: "feagi-bdu",
+                        "Could not register the sequential_memory loop of {}: {}",
+                        id, e
+                    );
+                }
+            }
+        }
+        npu_arc
+            .lock()
+            .map(|npu| npu.restamp_sequential_links())
+            .unwrap_or(0)
+    }
+
+    /// After a mapping of a memory area to itself changed: a present `sequential_memory` rule
+    /// keeps its links (they are re-stamped from the rule); a mapping without one is the loop
+    /// being deleted, so the loop registration and the episode links go.
+    fn sync_sequential_loop_after_edit(
+        &self,
+        npu_arc: &Arc<feagi_npu_burst_engine::TracingMutex<feagi_npu_burst_engine::DynamicNPU>>,
+        area_id: &CorticalID,
+        area_idx: u32,
+    ) {
+        let has_loop = self
+            .get_mapping_rules(area_id, area_id)
+            .is_some_and(|rules| {
+                rules.iter().any(|rule| {
+                    rule.as_object()
+                        .and_then(|obj| obj.get("morphology_id"))
+                        .and_then(|v| v.as_str())
+                        == Some("sequential_memory")
+                })
+            });
+        let Ok(npu) = npu_arc.lock() else {
+            return;
+        };
+        if has_loop {
+            npu.restamp_sequential_links();
+        } else if npu.unregister_sequential_loop(area_idx) {
+            let removed = npu.remove_sequential_links(area_idx);
+            info!(
+                target: "feagi-bdu",
+                "sequential_memory loop of {} deleted: {} episode link(s) removed",
+                area_id, removed
+            );
+        } else {
+            // No loop was registered, but links may remain from an earlier load.
+            npu.remove_sequential_links(area_idx);
+        }
+    }
+
+    /// Start a bulk synapse build: while the returned guard is alive, the mapping-application
+    /// path ([`Self::apply_cortical_mapping`] and everything below it) skips its per-rule
+    /// rebuild of the NPU synapse index (and the STDP mapping index rebuilt with it). The
+    /// caller must call `NPU::rebuild_synapse_index()` once after the last mapping, before
+    /// anything queries or propagates through the index.
+    ///
+    /// Safe because nothing in the mapping-application path reads the synapse index between
+    /// rules: morphologies read neuron storage and area geometry, plastic-mapping registration
+    /// scans synapse storage directly, and the modulation-group stamp uses the raw storage
+    /// count. Dropping the guard (also on error or panic) restores immediate rebuilds.
+    ///
+    /// Only a full genome load should use this; single mappings (REST update, regeneration)
+    /// keep rebuilding immediately.
+    pub fn begin_bulk_synapse_build(&self) -> BulkSynapseBuildGuard {
+        #[cfg(test)]
+        if self.bulk_synapse_build_disabled_for_test {
+            return BulkSynapseBuildGuard { flag: None };
+        }
+        self.bulk_synapse_build.store(true, Ordering::SeqCst);
+        BulkSynapseBuildGuard {
+            flag: Some(Arc::clone(&self.bulk_synapse_build)),
+        }
+    }
+
+    /// Test switch: keep the old behaviour (rebuild after every rule) during a full load.
+    #[cfg(test)]
+    pub(crate) fn set_bulk_synapse_build_disabled_for_test(&mut self, disabled: bool) {
+        self.bulk_synapse_build_disabled_for_test = disabled;
+    }
+
+    /// Test counter: synapse-index rebuilds done by the mapping-application path.
+    #[cfg(test)]
+    pub(crate) fn mapping_index_rebuilds_for_test(&self) -> usize {
+        self.mapping_index_rebuilds.load(Ordering::Relaxed)
+    }
+
+    /// Rebuild the NPU synapse index after a morphology created synapses, unless a bulk
+    /// synapse build is active (then the caller rebuilds once at the end).
+    fn rebuild_synapse_index_unless_bulk(&self, npu: &mut feagi_npu_burst_engine::DynamicNPU) {
+        if self.bulk_synapse_build.load(Ordering::SeqCst) {
+            return;
+        }
+        #[cfg(test)]
+        self.mapping_index_rebuilds.fetch_add(1, Ordering::Relaxed);
+        npu.rebuild_synapse_index();
     }
 
     /// Apply cortical mapping for a specific area pair
@@ -5095,7 +6868,7 @@ impl ConnectomeManager {
                         "Plasticity mapping rule must be an object format".to_string(),
                     ));
                 };
-                let (_weight, psp, synapse_type, _delay_bursts) =
+                let (_weight, psp, synapse_type, delay_bursts) =
                     self.resolve_synapse_params_for_rule(src_area_id, rule)?;
                 // Associative-memory mappings are directional.
                 // Bidirectional behavior requires two explicit mappings (A->B and B->A).
@@ -5110,6 +6883,7 @@ impl ConnectomeManager {
                     bidirectional_stdp,
                     psp,
                     synapse_type,
+                    delay_bursts,
                 ) {
                     tracing::error!(
                         target: "feagi-bdu",
@@ -5124,51 +6898,16 @@ impl ConnectomeManager {
                 }
             }
 
-            // Handle conditional gate (transistor synapse) configuration if present.
-            // The gate_source_area field specifies a cortical area whose firing activity
-            // gates propagation through all synapses created by this mapping rule.
-            if let Some(gate_area_str) = rule
-                .as_object()
-                .and_then(|obj| obj.get("gate_source_area"))
-                .and_then(|v| v.as_str())
-            {
-                let gate_area_id = CorticalID::try_from_base_64(gate_area_str).map_err(|_| {
-                    crate::types::BduError::Internal(format!(
-                        "Invalid gate_source_area '{}' on mapping {} -> {}",
-                        gate_area_str, src_area_id, dst_area_id
-                    ))
-                })?;
-                let gate_cortical_idx =
-                    self.cortical_id_to_idx.get(&gate_area_id).ok_or_else(|| {
-                        crate::types::BduError::Internal(format!(
-                            "Unknown gate_source_area '{}' on mapping {} -> {}",
-                            gate_area_str, src_area_id, dst_area_id
-                        ))
-                    })?;
-
-                let mut npu_lock = npu_arc.lock().map_err(|_| {
-                    crate::types::BduError::Internal(
-                        "Failed to acquire NPU lock for gate registration".to_string(),
-                    )
-                })?;
-                if let Err(e) = npu_lock.register_gate_mapping(
+            // The loop of a memory area holds its episode links, created at runtime by
+            // memory.capture; its rule is registered with the NPU even though it builds no
+            // synapses (the modulation group is allocated here, not when links appear).
+            if morphology_id == "sequential_memory" {
+                self.register_sequential_loop_for_rule(
+                    &npu_arc,
+                    src_area_id,
                     src_cortical_idx,
-                    dst_cortical_idx,
-                    *gate_cortical_idx,
-                ) {
-                    tracing::error!(
-                        target: "feagi-bdu",
-                        "Gate mapping registration failed for {} -> {} (gate={}): {}",
-                        src_area_id,
-                        dst_area_id,
-                        gate_area_str,
-                        e
-                    );
-                    return Err(crate::types::BduError::Internal(format!(
-                        "Gate registration failed: {}",
-                        e
-                    )));
-                }
+                    rule,
+                )?;
             }
 
             // Apply the morphology rule
@@ -5200,6 +6939,15 @@ impl ConnectomeManager {
                         )
                     })?;
                     let group = npu_lock.allocate_modulation_group(&ids);
+                    if group == 0 {
+                        tracing::warn!(
+                            target: "feagi-bdu",
+                            "Mapping {} -> {} lists modulator ids {:?}, but none is a defined synaptic modulator; the mapping runs without modulation",
+                            src_area_id,
+                            dst_area_id,
+                            ids
+                        );
+                    }
                     let end = npu_lock.synapse_count();
                     let start = end.saturating_sub(synapse_count);
                     npu_lock.stamp_synapse_modulation_group(start, end, group);
@@ -5302,7 +7050,7 @@ impl ConnectomeManager {
                     delay_bursts,
                 )?;
                 // Ensure the propagation engine sees the newly created synapses immediately
-                npu.rebuild_synapse_index();
+                self.rebuild_synapse_index_unless_bulk(npu);
                 Ok(count as usize)
             }
             "centered_projector" => {
@@ -5343,7 +7091,7 @@ impl ConnectomeManager {
                     delay_bursts,
                 )?;
                 if count > 0 {
-                    npu.rebuild_synapse_index();
+                    self.rebuild_synapse_index_unless_bulk(npu);
                 }
                 Ok(count as usize)
             }
@@ -5373,6 +7121,18 @@ impl ConnectomeManager {
                 trace!(
                     target: "feagi-bdu",
                     "Memory replay morphology: {} -> {} (no physical synapses)",
+                    src_idx, dst_idx
+                );
+                Ok(0)
+            }
+            "sequential_memory" => {
+                // Episode-link loop of one memory area: it holds links created at runtime by
+                // memory.capture, never at mapping time, so no synapses are created here. The
+                // rule's PSP, type and delay are read by the caller like for any other mapping.
+                use tracing::trace;
+                trace!(
+                    target: "feagi-bdu",
+                    "Sequential memory morphology: {} -> {} (no synapses at mapping time)",
                     src_idx, dst_idx
                 );
                 Ok(0)
@@ -5423,7 +7183,7 @@ impl ConnectomeManager {
                         SYNAPSE_EDGE_ASSOCIATIVE_MEMORY,
                         delay_bursts,
                     )?;
-                    npu.rebuild_synapse_index();
+                    self.rebuild_synapse_index_unless_bulk(npu);
                     Ok(count as usize)
                 } else {
                     Ok(0)
@@ -5526,7 +7286,7 @@ impl ConnectomeManager {
                     );
                     // Rebuild synapse index while we still have the lock
                     if count > 0 {
-                        npu.rebuild_synapse_index();
+                        self.rebuild_synapse_index_unless_bulk(npu);
                     }
                     count
                 };
@@ -5534,7 +7294,7 @@ impl ConnectomeManager {
                 // Ensure the propagation engine sees the newly created synapses immediately (batched version only)
                 if count > 0 && estimated_neurons > 100_000 {
                     let mut npu_lock = npu_arc.lock().unwrap();
-                    npu_lock.rebuild_synapse_index();
+                    self.rebuild_synapse_index_unless_bulk(&mut npu_lock);
                 }
 
                 Ok(count)
@@ -5609,7 +7369,7 @@ impl ConnectomeManager {
                         delay_bursts,
                     )?;
                 if count > 0 {
-                    npu.rebuild_synapse_index();
+                    self.rebuild_synapse_index_unless_bulk(npu);
                 }
                 Ok(count as usize)
             }
@@ -5639,7 +7399,7 @@ impl ConnectomeManager {
                         delay_bursts,
                     )?;
                 if count > 0 {
-                    npu.rebuild_synapse_index();
+                    self.rebuild_synapse_index_unless_bulk(npu);
                 }
                 Ok(count as usize)
             }
@@ -5680,7 +7440,7 @@ impl ConnectomeManager {
                     delay_bursts,
                 )?;
                 if count > 0 {
-                    npu.rebuild_synapse_index();
+                    self.rebuild_synapse_index_unless_bulk(npu);
                 }
                 Ok(count as usize)
             }
@@ -5721,7 +7481,7 @@ impl ConnectomeManager {
                     delay_bursts,
                 )?;
                 if count > 0 {
-                    npu.rebuild_synapse_index();
+                    self.rebuild_synapse_index_unless_bulk(npu);
                 }
                 Ok(count as usize)
             }
@@ -5762,7 +7522,49 @@ impl ConnectomeManager {
                     delay_bursts,
                 )?;
                 if count > 0 {
-                    npu.rebuild_synapse_index();
+                    self.rebuild_synapse_index_unless_bulk(npu);
+                }
+                Ok(count as usize)
+            }
+            "randomizer" => {
+                // The draw is seeded by the rule itself (not by area ids), so a rule without a
+                // seed cannot be built: genome load and rule creation or update give it one.
+                let seed = rule
+                    .as_object()
+                    .and_then(feagi_evolutionary::rule_seed)
+                    .ok_or_else(|| {
+                        crate::types::BduError::InvalidMorphology(format!(
+                            "randomizer rule {} -> {} has no `seed` (dict-format rule with an \
+                             unsigned integer `seed` required)",
+                            src_area_id, dst_area_id
+                        ))
+                    })?;
+                let dst_area = self.cortical_areas.get(dst_area_id).ok_or_else(|| {
+                    crate::types::BduError::InvalidArea(format!(
+                        "Destination area not found: {}",
+                        dst_area_id
+                    ))
+                })?;
+                let dst_dimensions = (
+                    dst_area.dimensions.width as usize,
+                    dst_area.dimensions.height as usize,
+                    dst_area.dimensions.depth as usize,
+                );
+
+                let count = crate::connectivity::core_morphologies::apply_randomizer_morphology_with_dimensions(
+                    npu,
+                    src_idx,
+                    dst_idx,
+                    dst_dimensions,
+                    seed,
+                    weight,
+                    psp,
+                    synapse_attractivity,
+                    synapse_type,
+                    delay_bursts,
+                )?;
+                if count > 0 {
+                    self.rebuild_synapse_index_unless_bulk(npu);
                 }
                 Ok(count as usize)
             }
@@ -5916,7 +7718,7 @@ impl ConnectomeManager {
                         )?;
                         // Ensure the propagation engine sees the newly created synapses immediately,
                         // and avoid a second outer NPU mutex acquisition later in the mapping update path.
-                        npu.rebuild_synapse_index();
+                        self.rebuild_synapse_index_unless_bulk(&mut npu);
                         Ok(count as usize)
                     } else {
                         Ok(0)
@@ -6030,7 +7832,7 @@ impl ConnectomeManager {
                         delay_bursts,
                     )?;
                     if count > 0 {
-                        npu.rebuild_synapse_index();
+                        self.rebuild_synapse_index_unless_bulk(&mut npu);
                     }
                     Ok(count as usize)
                 }
@@ -6088,7 +7890,7 @@ impl ConnectomeManager {
                             delay_bursts,
                         )?;
                     if count > 0 {
-                        npu.rebuild_synapse_index();
+                        self.rebuild_synapse_index_unless_bulk(&mut npu);
                     }
                     Ok(count as usize)
                 }
@@ -6166,6 +7968,33 @@ impl ConnectomeManager {
             self.get_neuron_count(), self.get_synapse_count());
     }
 
+    /// Register a cortical area in the NPU and count any neuron the NPU creates for it.
+    ///
+    /// `register_cortical_area` creates the single neuron of each core area (indexes 0..=6)
+    /// itself, directly in NPU storage, so no add/subtract bookkeeping sees it. Every
+    /// registration goes through here so that the neuron total, the cached count and the
+    /// StateManager totals that health reads include those neurons. Re-registration of an
+    /// area that already has its neuron creates nothing and changes no count.
+    fn register_area_in_npu(
+        &self,
+        npu: &mut feagi_npu_burst_engine::DynamicNPU,
+        cortical_idx: u32,
+        cortical_id: &CorticalID,
+    ) {
+        let before = npu.get_neuron_count();
+        npu.register_cortical_area(cortical_idx, cortical_id.as_base_64());
+        let created = npu.get_neuron_count().saturating_sub(before);
+        if created > 0 {
+            self.cached_neuron_count
+                .fetch_add(created, Ordering::Relaxed);
+            let state_manager = StateManager::instance();
+            let state_manager = state_manager.read();
+            let core_state = state_manager.get_core_state();
+            core_state.add_neuron_count(created as u32);
+            core_state.add_regular_neuron_count(created as u32);
+        }
+    }
+
     /// Write every connectome cortical ID into the NPU name map.
     ///
     /// Sensory injection looks up areas in that map. An area that exists only
@@ -6179,8 +8008,11 @@ impl ConnectomeManager {
             BduError::Internal(format!("Failed to lock NPU for cortical ID sync: {}", e))
         })?;
         let count = self.cortical_id_to_idx.len();
-        for (cortical_id, cortical_idx) in &self.cortical_id_to_idx {
-            npu_lock.register_cortical_area(*cortical_idx, cortical_id.as_base_64());
+        // Ascending index: core area `n` must register before `n + 1` to own neuron `n`.
+        let mut entries: Vec<(&CorticalID, &u32)> = self.cortical_id_to_idx.iter().collect();
+        entries.sort_by_key(|(_, cortical_idx)| **cortical_idx);
+        for (cortical_id, cortical_idx) in entries {
+            self.register_area_in_npu(&mut npu_lock, *cortical_idx, cortical_id);
         }
         Ok(count)
     }
@@ -6203,6 +8035,58 @@ impl ConnectomeManager {
         self.npu.as_ref()
     }
 
+    /// Rebuild the rate-modulated leak homeostat from the live cortical areas.
+    ///
+    /// Clears the NPU registry, then registers every area whose properties carry an enabled
+    /// `rate_modulated_leak` (neuron indices from the NPU, base leak from the area). Used after a
+    /// full connectome snapshot apply, which replaces neuron storage and so invalidates the
+    /// registry's neuron indices. Returns the number of areas registered.
+    pub fn reregister_rate_modulated_leak_for_all_areas(&self) -> usize {
+        use crate::models::CorticalAreaExt;
+        let Some(npu) = &self.npu else {
+            return 0;
+        };
+        let Ok(mut npu_lock) = npu.lock() else {
+            return 0;
+        };
+        npu_lock.clear_rate_modulated_leak();
+        let mut homeostatic_areas = ahash::AHashSet::new();
+        for area in self.cortical_areas.values() {
+            let Some(value) = area.properties.get("rate_modulated_leak") else {
+                continue;
+            };
+            let idxs: Vec<usize> = npu_lock
+                .get_neurons_in_cortical_area(area.cortical_idx)
+                .into_iter()
+                .map(|id| id as usize)
+                .collect();
+            npu_lock.sync_rate_modulated_leak_from_cortical_property(
+                area.cortical_idx,
+                value,
+                area.leak_coefficient(),
+                idxs,
+            );
+            if npu_lock.is_homeostatic_leak_area(area.cortical_idx) {
+                homeostatic_areas.insert(area.cortical_idx);
+            }
+        }
+        let count = homeostatic_areas.len();
+        npu_lock.set_homeostatic_leak_areas(homeostatic_areas);
+        count
+    }
+
+    /// Bulk per-neuron runtime state for one cortical area (dense neurons only).
+    /// `None` when there is no NPU.
+    pub fn neuron_state_columns(
+        &self,
+        cortical_idx: u32,
+        fields: &[feagi_npu_burst_engine::NeuronStateField],
+    ) -> Option<feagi_npu_burst_engine::NeuronStateColumns> {
+        let npu = self.npu.as_ref()?;
+        let npu_lock = npu.lock().ok()?;
+        Some(npu_lock.read_neuron_state_columns(cortical_idx, fields))
+    }
+
     /// Re-register NPU runtime that `apply_connectome_snapshot` clears.
     ///
     /// Neurons, synapses, and LTM rows are restored from the snapshot. Twin routes,
@@ -6223,7 +8107,6 @@ impl ConnectomeManager {
         }
         self.refresh_all_upstream_cortical_areas_from_mappings();
         self.rebuild_memory_twin_mappings()?;
-        self.rebind_memory_twin_mappings_to_npu()?;
         self.rebind_stdp_mappings_to_npu()?;
         #[cfg(feature = "plasticity")]
         self.reregister_memory_areas_with_plasticity()?;
@@ -6242,6 +8125,96 @@ impl ConnectomeManager {
         }
     }
 
+    /// Move Custom and Memory areas that sit in root, or in no region, into one
+    /// generated non-root region named [`RECOVERED_AREAS_REGION_NAME`].
+    ///
+    /// Root is reserved for core, IPU, OPU, and modulator areas, but a genome or
+    /// connectome can list others there. Both entry points that rebuild memory
+    /// twins (genome load and connectome import) call this first, so twins then
+    /// place normally. The region is created only when a stray exists and is
+    /// reused when already present. Generated twins are skipped: twin placement
+    /// owns them. Returns the number of areas moved.
+    pub(crate) fn relocate_stray_custom_memory_areas(&mut self) -> BduResult<usize> {
+        let Some(root_id) = self.get_root_region_id() else {
+            return Ok(0);
+        };
+        let mut from_root: Vec<CorticalID> = Vec::new();
+        let mut from_none: Vec<CorticalID> = Vec::new();
+        for (area_id, area) in &self.cortical_areas {
+            if Self::area_may_join_root(area) || area.properties.contains_key("memory_twin_for") {
+                continue;
+            }
+            match self.get_parent_region_id_for_area(area_id) {
+                Some(region) if region == root_id => from_root.push(*area_id),
+                Some(_) => {}
+                None => from_none.push(*area_id),
+            }
+        }
+        if from_root.is_empty() && from_none.is_empty() {
+            return Ok(0);
+        }
+        from_root.sort_by_key(|id| id.as_base_64());
+        from_none.sort_by_key(|id| id.as_base_64());
+
+        let existing = self
+            .brain_regions
+            .get_all_region_ids()
+            .into_iter()
+            .find(|id| {
+                id.as_str() != root_id.as_str()
+                    && self
+                        .brain_regions
+                        .get_region(id)
+                        .is_some_and(|region| region.name == RECOVERED_AREAS_REGION_NAME)
+            })
+            .cloned();
+        let target_id = match existing {
+            Some(id) => id,
+            None => {
+                let region = BrainRegion::new(
+                    feagi_structures::genomic::brain_regions::RegionID::new(),
+                    RECOVERED_AREAS_REGION_NAME.to_string(),
+                    feagi_structures::genomic::RegionType::Undefined,
+                )
+                .map_err(|e| BduError::InvalidArea(e.to_string()))?;
+                let id = region.region_id.to_string();
+                self.add_brain_region(region, Some(root_id.clone()))?;
+                id
+            }
+        };
+
+        for area_id in from_root.iter().chain(from_none.iter()) {
+            if let Some(root) = self.get_brain_region_mut(&root_id) {
+                root.remove_area(area_id);
+            }
+            if let Some(region) = self.get_brain_region_mut(&target_id) {
+                region.add_area(*area_id);
+            }
+            if let Some(area) = self.cortical_areas.get_mut(area_id) {
+                area.properties
+                    .insert("parent_region_id".to_string(), serde_json::json!(target_id));
+            }
+        }
+        self.refresh_brain_regions_hash();
+        if !from_root.is_empty() {
+            info!(
+                target: "feagi-bdu",
+                "Moved {} Custom/Memory areas from root into region '{}' (root is reserved for core, IPU, OPU and modulator areas).",
+                from_root.len(),
+                RECOVERED_AREAS_REGION_NAME
+            );
+        }
+        if !from_none.is_empty() {
+            info!(
+                target: "feagi-bdu",
+                "Placed {} Custom/Memory areas that had no region into region '{}'.",
+                from_none.len(),
+                RECOVERED_AREAS_REGION_NAME
+            );
+        }
+        Ok(from_root.len() + from_none.len())
+    }
+
     /// Rebuild `memory_twin_areas` from existing twins and episodic mappings.
     ///
     /// Connectome import copies twin cortical areas and the memory-to-twin rule but
@@ -6253,6 +8226,7 @@ impl ConnectomeManager {
     /// an episodic memory-to-twin mapping is already present. A legacy
     /// `memory_replay` rule is rewritten to `episodic_memory`.
     pub fn rebuild_memory_twin_mappings(&mut self) -> BduResult<usize> {
+        self.relocate_stray_custom_memory_areas()?;
         self.purge_classifier_auto_twins()?;
         let jobs = self.collect_memory_twin_rebuild_jobs()?;
         let mut restored = 0usize;
@@ -6277,6 +8251,9 @@ impl ConnectomeManager {
             self.refresh_cortical_mappings_hash();
         }
         self.rebuild_scan_twin_mappings()?;
+        // Register every indexed twin route with the NPU. Saved twins are only re-indexed above
+        // (no synapse regeneration), so without this replay to twins stays off after a load.
+        self.rebind_memory_twin_mappings_to_npu()?;
         Ok(restored)
     }
 
@@ -6340,6 +8317,10 @@ impl ConnectomeManager {
                 let Some(twin_area) = self.cortical_areas.get(&twin_id) else {
                     continue;
                 };
+                // Classifier memory keeps only its detection stamps.
+                if self.auto_memory_twin_forbidden(memory_id, Some(&twin_id)) {
+                    continue;
+                }
                 let owned_by_this_memory =
                     Self::memory_owns_twin(memory_id, twin_area, &self.cortical_areas);
                 if Self::mapping_rules_use_morphology(rules, "episodic_memory")
@@ -6362,6 +8343,10 @@ impl ConnectomeManager {
                         error
                     ))
                 })?;
+                // Orphan twin: its upstream area no longer exists, so there is nothing to rebind.
+                if !self.cortical_areas.contains_key(&upstream_id) {
+                    continue;
+                }
                 if seen.insert((*memory_id, upstream_id)) {
                     jobs.push((*memory_id, upstream_id, Some(twin_id)));
                 }
@@ -6549,7 +8534,8 @@ impl ConnectomeManager {
             .and_then(|map| map.get(&twin_id.as_base_64()))
             .is_some_and(|rules| Self::mapping_rules_use_morphology(rules, "episodic_memory"));
         if !has_replay {
-            self.ensure_memory_twin_episodic_mapping(memory_area_id, twin_id)?;
+            // Restore path: keep the synapses the connectome snapshot already carries.
+            self.write_memory_twin_episodic_mapping(memory_area_id, twin_id, false)?;
         }
         self.assign_generated_twin_region(twin_id, upstream_area_id, memory_area_id)?;
         Ok(())
@@ -6701,7 +8687,7 @@ impl ConnectomeManager {
                         "Plasticity mapping rule must be an object format".to_string(),
                     ));
                 };
-                let (_weight, psp, synapse_type, _delay) =
+                let (_weight, psp, synapse_type, delay_bursts) =
                     self.resolve_synapse_params_for_rule(&src_id, rule)?;
                 Self::register_stdp_mapping_for_rule(
                     &npu_arc,
@@ -6713,6 +8699,7 @@ impl ConnectomeManager {
                     false,
                     psp,
                     synapse_type,
+                    delay_bursts,
                 )?;
             }
         }
@@ -6722,7 +8709,7 @@ impl ConnectomeManager {
     #[cfg(feature = "plasticity")]
     fn reregister_memory_areas_with_plasticity(&mut self) -> BduResult<()> {
         use feagi_evolutionary::extract_memory_properties;
-        use feagi_npu_plasticity::{MemoryNeuronLifecycleConfig, PlasticityExecutor};
+        use feagi_npu_plasticity::PlasticityExecutor;
 
         let Some(executor) = self.plasticity_executor.clone() else {
             return Ok(());
@@ -6746,12 +8733,7 @@ impl ConnectomeManager {
             };
             let area_name = memory_id.as_base_64();
             let upstream_areas = self.get_episodic_memory_upstream_cortical_areas(&memory_id);
-            let lifecycle_config = MemoryNeuronLifecycleConfig {
-                initial_lifespan: mem_props.init_lifespan,
-                lifespan_growth_rate: mem_props.lifespan_growth_rate,
-                longterm_threshold: mem_props.longterm_threshold,
-                max_reactivations: 1000,
-            };
+            let lifecycle_config = crate::memory_lifecycle_config(&mem_props);
             let mp_mode = match crate::memory_mp_mode(&area.properties, &mem_props) {
                 Ok(mode) => mode,
                 Err(e) => {
@@ -6764,6 +8746,7 @@ impl ConnectomeManager {
                     continue;
                 }
             };
+            self.sync_memory_associative_lif_params(&memory_id);
             let exec = executor.lock().map_err(|_| {
                 BduError::Internal(
                     "Failed to lock PlasticityExecutor for memory-area rebind".to_string(),
@@ -6780,6 +8763,54 @@ impl ConnectomeManager {
             self.configure_memory_scan_on_executor(&*exec, &memory_id);
         }
         Ok(())
+    }
+
+    /// Push a memory area's own neuron properties into the NPU's associative sparse LIF.
+    ///
+    /// Memory neurons fire through `MemoryAssociativeLifParams` (per `cortical_idx`), not the dense
+    /// neuron arrays, so without this every memory area would use the LIF defaults. Properties are
+    /// read through the same accessors (and encodings) as regular neurons: threshold limit 0 means
+    /// no limit, consecutive fire limit 0 means unlimited, excitability is clamped to 0..=1.
+    pub fn sync_memory_associative_lif_params(&self, memory_id: &CorticalID) {
+        use crate::models::CorticalAreaExt;
+        let (Some(npu), Some(area), Some(&idx)) = (
+            self.npu.as_ref(),
+            self.cortical_areas.get(memory_id),
+            self.cortical_id_to_idx.get(memory_id),
+        ) else {
+            return;
+        };
+        let limit = area.firing_threshold_limit();
+        let consecutive = area.consecutive_fire_count().min(u16::MAX as u32) as u16;
+        let params = feagi_npu_burst_engine::MemoryAssociativeLifParams {
+            threshold: area.firing_threshold(),
+            threshold_limit: if limit == 0.0 { f32::MAX } else { limit },
+            excitability: area.neuron_excitability().clamp(0.0, 1.0),
+            refractory_period: area.refractory_period(),
+            consecutive_fire_limit: if consecutive == 0 {
+                u16::MAX
+            } else {
+                consecutive
+            },
+            snooze_period: area.snooze_period(),
+            replay_recall_only: feagi_evolutionary::extract_memory_properties(&area.properties)
+                .is_some_and(|p| p.replay_trigger == feagi_evolutionary::ReplayTrigger::RecallOnly),
+        };
+        let capture_max_bursts = feagi_evolutionary::extract_memory_properties(&area.properties)
+            .and_then(|p| p.capture_max_bursts);
+        match npu.lock() {
+            Ok(mut npu) => {
+                npu.set_memory_associative_lif_params(idx, params);
+                // The area's memory.capture piece cap rides along with its other runtime params.
+                npu.set_memory_capture_max_bursts(idx, capture_max_bursts);
+            }
+            Err(e) => warn!(
+                target: "feagi-bdu",
+                "Failed to lock NPU to set memory LIF params for {}: {}",
+                memory_id.as_base_64(),
+                e
+            ),
+        }
     }
 
     #[cfg(feature = "plasticity")]
@@ -6809,175 +8840,6 @@ impl ConnectomeManager {
         // Scanner and kernel scan configs are no longer built.
         let _ = memory_id;
         None
-    }
-
-    /// `Some(None)` when reward training is off. `None` when it is on and its
-    /// areas or associative steps cannot be resolved.
-    #[cfg(feature = "plasticity")]
-    // Reward fields stay on the classifier. This scan grading path is not scheduled.
-    #[allow(dead_code)]
-    fn classifier_reward_scan_config(
-        &self,
-        memory_area: &CorticalArea,
-        memory_id: &CorticalID,
-        class_mem_id: &CorticalID,
-        class_channel_count: u32,
-        feedback_layout: feagi_npu_plasticity::AnswerFeedbackLayout,
-    ) -> Option<Option<feagi_npu_plasticity::ClassifierRewardConfig>> {
-        use crate::models::CorticalAreaExt;
-        let enabled = memory_area
-            .properties
-            .get("classifier_reward_training")
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false);
-        if !enabled {
-            return Some(None);
-        }
-        let pain_b64 = memory_area
-            .properties
-            .get("classifier_pain_area_id")
-            .and_then(|value| value.as_str())?;
-        let pleasure_b64 = memory_area
-            .properties
-            .get("classifier_pleasure_area_id")
-            .and_then(|value| value.as_str())?;
-        let pain_id = CorticalID::try_from_base_64(pain_b64).ok()?;
-        let pleasure_id = CorticalID::try_from_base_64(pleasure_b64).ok()?;
-        let pain_area_idx = *self.cortical_id_to_idx.get(&pain_id)?;
-        let pleasure_area_idx = *self.cortical_id_to_idx.get(&pleasure_id)?;
-        let (feedback_area_idx, feedback_width, feedback_height, feedback_layout) =
-            match memory_area
-                .properties
-                .get("classifier_answer_feedback_area_id")
-                .and_then(|value| value.as_str())
-            {
-                Some(feedback_b64) => {
-                    let feedback_id = CorticalID::try_from_base_64(feedback_b64).ok()?;
-                    let feedback_area = self.cortical_areas.get(&feedback_id)?;
-                    let width = feedback_area.dimensions.width;
-                    let height = feedback_area.dimensions.height;
-                    let depth = feedback_area.dimensions.depth;
-                    let layout = if matches!(
-                        feedback_layout,
-                        feagi_npu_plasticity::AnswerFeedbackLayout::OutputColumn
-                    ) && {
-                        let ones = [width, height, depth]
-                            .iter()
-                            .filter(|axis| **axis == 1)
-                            .count();
-                        let volume = u64::from(width)
-                            .saturating_mul(u64::from(height))
-                            .saturating_mul(u64::from(depth));
-                        class_channel_count > 0
-                            && ones >= 2
-                            && volume == u64::from(class_channel_count)
-                    } {
-                        feagi_npu_plasticity::AnswerFeedbackLayout::ImageClass
-                    } else {
-                        feedback_layout
-                    };
-                    (
-                        Some(*self.cortical_id_to_idx.get(&feedback_id)?),
-                        width,
-                        height,
-                        layout,
-                    )
-                }
-                None => (None, 0, 0, feedback_layout),
-            };
-        let learn_area_idx = match memory_area
-            .properties
-            .get("classifier_learn_area_id")
-            .and_then(|value| value.as_str())
-        {
-            Some(learn_b64) => {
-                let learn_id = CorticalID::try_from_base_64(learn_b64).ok()?;
-                Some(*self.cortical_id_to_idx.get(&learn_id)?)
-            }
-            None => None,
-        };
-        let (confidence_area_idx, confidence_width, confidence_height, confidence_depth) =
-            match memory_area
-                .properties
-                .get("classifier_confidence_area_id")
-                .and_then(|value| value.as_str())
-            {
-                Some(confidence_b64) => {
-                    let confidence_id = CorticalID::try_from_base_64(confidence_b64).ok()?;
-                    let confidence_area = self.cortical_areas.get(&confidence_id)?;
-                    (
-                        Some(*self.cortical_id_to_idx.get(&confidence_id)?),
-                        confidence_area.dimensions.width,
-                        confidence_area.dimensions.height,
-                        confidence_area.dimensions.depth,
-                    )
-                }
-                None => (None, 0, 0, 0),
-            };
-        let answer_latency_bursts = memory_area
-            .properties
-            .get("classifier_answer_latency_bursts")
-            .and_then(|value| value.as_u64())
-            .unwrap_or(0) as u32;
-        let class_mem = self.cortical_areas.get(class_mem_id)?;
-        let firing_threshold = class_mem.firing_threshold();
-        let (pleasure_step, pain_step, max_weight) =
-            self.associative_reward_steps(memory_id, class_mem_id)?;
-        Some(Some(feagi_npu_plasticity::ClassifierRewardConfig {
-            pain_area_idx,
-            pleasure_area_idx,
-            feedback_area_idx,
-            feedback_layout,
-            feedback_width,
-            feedback_height,
-            answer_latency_bursts,
-            learn_area_idx,
-            confidence_area_idx,
-            confidence_width,
-            confidence_height,
-            confidence_depth,
-            firing_threshold,
-            pleasure_step,
-            pain_step,
-            max_weight,
-        }))
-    }
-
-    #[cfg(feature = "plasticity")]
-    #[allow(dead_code)]
-    fn associative_reward_steps(
-        &self,
-        memory_id: &CorticalID,
-        class_mem_id: &CorticalID,
-    ) -> Option<(f32, f32, f32)> {
-        let memory_area = self.cortical_areas.get(memory_id)?;
-        let mapping_dst = memory_area
-            .properties
-            .get("cortical_mapping_dst")
-            .and_then(|value| value.as_object())?;
-        let rules = Self::get_mapping_rules_for_destination(mapping_dst, class_mem_id)?;
-        let rule = rules.iter().find(|rule| {
-            rule.get("morphology_id").and_then(|value| value.as_str()) == Some("associative_memory")
-        })?;
-        let constant = rule
-            .get("plasticity_constant")
-            .and_then(|value| value.as_f64())? as f32;
-        let ltp = rule
-            .get("ltp_multiplier")
-            .and_then(|value| value.as_f64())? as f32;
-        let ltd = rule
-            .get("ltd_multiplier")
-            .and_then(|value| value.as_f64())? as f32;
-        let eta = rule
-            .get("plasticity_eta")
-            .and_then(|value| value.as_f64())
-            .unwrap_or(1.0) as f32;
-        let max_weight = rule
-            .get("max_weight")
-            .and_then(|value| value.as_f64())
-            .map(|value| value as f32)
-            .unwrap_or(f32::INFINITY);
-        Some((eta * constant * ltp, eta * constant * ltd, max_weight))
     }
 
     #[cfg(feature = "plasticity")]
@@ -7256,6 +9118,7 @@ impl ConnectomeManager {
         }
 
         let leak_coefficient = area.leak_coefficient();
+        let constant_leak = area.constant_leak();
         let excitability = area.neuron_excitability();
         let refractory_period = area.refractory_period();
         // SIMD-friendly encoding: 0 means no limit, convert to MAX
@@ -7306,6 +9169,7 @@ impl ConnectomeManager {
                     firing_threshold_increment_z,
                     firing_threshold_limit,
                     leak_coefficient,
+                    constant_leak,
                     0.0, // resting_potential (LIF default)
                     0,   // neuron_type (excitatory)
                     refractory_period,
@@ -7335,21 +9199,25 @@ impl ConnectomeManager {
         }
 
         // @cursor:critical-path - Keep BV-facing stats in StateManager.
-        let state_manager = StateManager::instance();
-        let state_manager = state_manager.read();
-        state_manager
-            .set_cortical_area_neuron_count(&cortical_id.as_base_64(), neuron_count as usize);
+        {
+            let state_manager = StateManager::instance();
+            let state_manager = state_manager.read();
+            state_manager
+                .set_cortical_area_neuron_count(&cortical_id.as_base_64(), neuron_count as usize);
+        }
 
         // Update total neuron count cache
         self.cached_neuron_count
             .fetch_add(neuron_count as usize, Ordering::Relaxed);
 
         // CRITICAL: Update StateManager neuron count (for health_check endpoint)
-        let state_manager = StateManager::instance();
-        let state_manager = state_manager.read();
-        let core_state = state_manager.get_core_state();
-        core_state.add_neuron_count(neuron_count);
-        core_state.add_regular_neuron_count(neuron_count);
+        {
+            let state_manager = StateManager::instance();
+            let state_manager = state_manager.read();
+            let core_state = state_manager.get_core_state();
+            core_state.add_neuron_count(neuron_count);
+            core_state.add_regular_neuron_count(neuron_count);
+        }
 
         // Opt-in homeostatic leak: register on NPU (cold pass only when enabled; see `neural/docs/rate_modulated_leak.md`).
         if let Some(npu) = &self.npu {
@@ -7393,7 +9261,7 @@ impl ConnectomeManager {
     /// * `z` - Z coordinate
     /// * `firing_threshold` - Firing threshold (minimum MP to fire)
     /// * `firing_threshold_limit` - Firing threshold limit (maximum MP to fire, 0 = no limit)
-    /// * `leak_coefficient` - Leak coefficient
+    /// * `leak_coefficient` - Per-burst fraction of V lost (0..1): V_t = V_{t-1}*(1-g) + I_t, applied lazily as V*(1-g)^(t - t_last) when the neuron next gets input
     /// * `resting_potential` - Resting membrane potential
     /// * `neuron_type` - Neuron type (0=excitatory, 1=inhibitory)
     /// * `refractory_period` - Refractory period
@@ -7527,12 +9395,22 @@ impl ConnectomeManager {
             .lock()
             .map_err(|e| BduError::Internal(format!("Failed to lock NPU: {}", e)))?;
 
+        // The constant leak is an area parameter: a neuron takes its area's value.
+        let constant_leak = {
+            use crate::models::CorticalAreaExt;
+            self.cortical_areas
+                .get(cortical_id)
+                .map(|area| area.constant_leak())
+                .unwrap_or(0.0)
+        };
+
         // Add neuron via NPU
         let neuron_id = npu_lock
             .add_neuron(
                 firing_threshold,
                 firing_threshold_limit,
                 leak_coefficient,
+                constant_leak,
                 resting_potential,
                 neuron_type as i32,
                 refractory_period,
@@ -7653,6 +9531,9 @@ impl ConnectomeManager {
 
         let mut total_synapses = 0u32;
         let mut upstream_updates: Vec<(CorticalID, u32)> = Vec::new(); // Collect updates to apply later
+                                                                       // One failing mapping must not take the source's other mappings down with it: every
+                                                                       // destination is attempted, and the failures are reported together at the end.
+        let mut failed_pairs: Vec<String> = Vec::new();
 
         // Process each destination area using the unified path
         for (dst_cortical_id_str, _rules) in dstmap {
@@ -7673,7 +9554,23 @@ impl ConnectomeManager {
 
             // Apply cortical mapping for this pair (handles STDP and all morphology rules)
             let synapse_count =
-                self.apply_cortical_mapping_for_pair(src_cortical_id, &dst_cortical_id)?;
+                match self.apply_cortical_mapping_for_pair(src_cortical_id, &dst_cortical_id) {
+                    Ok(count) => count,
+                    Err(error) => {
+                        error!(
+                            target: "feagi-bdu",
+                            "Mapping {} -> {} was not applied: {}",
+                            src_cortical_id,
+                            dst_cortical_id,
+                            error
+                        );
+                        failed_pairs.push(format!(
+                            "{} -> {}: {}",
+                            src_cortical_id, dst_cortical_id, error
+                        ));
+                        continue;
+                    }
+                };
             total_synapses += synapse_count as u32;
 
             // Queue upstream area update for ANY mapping (even if no synapses created)
@@ -7715,6 +9612,16 @@ impl ConnectomeManager {
             core_state.add_synapse_count(total_synapses);
         }
 
+        if !failed_pairs.is_empty() {
+            return Err(BduError::Internal(format!(
+                "{} of {} mappings from {} were not applied ({} synapses created for the rest): {}",
+                failed_pairs.len(),
+                dstmap.len(),
+                src_cortical_id,
+                total_synapses,
+                failed_pairs.join("; ")
+            )));
+        }
         Ok(total_synapses)
     }
 
@@ -7789,6 +9696,28 @@ impl ConnectomeManager {
         }
     }
 
+    /// Record that `created` neurons were created directly on the NPU for an area that was just
+    /// emptied (the localized rebuild after a resize bypasses `create_neurons_for_area`, the
+    /// usual writer of these counts). Sets the per-area cache and StateManager count to
+    /// `created` and adds the neurons to the StateManager totals (the deletion before it
+    /// subtracted them).
+    pub fn record_area_neurons_rebuilt(&self, cortical_id: &CorticalID, created: usize) {
+        self.cached_neuron_counts_per_area
+            .write()
+            .entry(*cortical_id)
+            .or_insert_with(|| AtomicUsize::new(0))
+            .store(created, Ordering::Relaxed);
+        {
+            let state_manager = StateManager::instance();
+            let state_manager = state_manager.read();
+            state_manager.set_cortical_area_neuron_count(&cortical_id.as_base_64(), created);
+            let core_state = state_manager.get_core_state();
+            core_state.add_neuron_count(created as u32);
+            core_state.add_regular_neuron_count(created as u32);
+        }
+        self.update_cached_neuron_count();
+    }
+
     /// Refresh cached neuron count for a single cortical area from the NPU.
     ///
     /// Returns the refreshed count if successful.
@@ -7839,6 +9768,49 @@ impl ConnectomeManager {
 
         // Always return cached value (never blocks)
         self.cached_synapse_count.load(Ordering::Relaxed)
+    }
+
+    /// Set the neuron and synapse totals from what the runtime actually holds.
+    ///
+    /// For callers that replace NPU contents directly (connectome snapshot import), after
+    /// which the add/subtract bookkeeping of earlier builds no longer matches. Regular
+    /// neurons and synapses come from the NPU; memory neurons live in the plasticity memory
+    /// array, outside the NPU neuron storage, and are counted from its pool. The total
+    /// neuron count is regular plus memory, as in the incremental bookkeeping.
+    pub fn sync_totals_from_runtime(&self) -> BduResult<()> {
+        let (regular, synapses) = match self.npu.as_ref() {
+            Some(npu) => {
+                let npu_lock = npu
+                    .lock()
+                    .map_err(|e| BduError::Internal(format!("Failed to lock NPU: {}", e)))?;
+                (npu_lock.get_neuron_count(), npu_lock.get_synapse_count())
+            }
+            None => (0, 0),
+        };
+        #[cfg(feature = "plasticity")]
+        let memory = match self.plasticity_executor.as_ref() {
+            Some(executor) => executor
+                .lock()
+                .map_err(|_| BduError::Internal("Failed to lock PlasticityExecutor".to_string()))?
+                .memory_pool_snapshot()
+                .map(|pool| pool.pool_in_use)
+                .unwrap_or(0),
+            None => 0,
+        };
+        #[cfg(not(feature = "plasticity"))]
+        let memory = 0usize;
+
+        self.cached_neuron_count.store(regular, Ordering::Relaxed);
+        self.cached_synapse_count.store(synapses, Ordering::Relaxed);
+
+        let state_manager = StateManager::instance();
+        let state_manager = state_manager.read();
+        let core_state = state_manager.get_core_state();
+        core_state.set_regular_neuron_count(regular as u32);
+        core_state.set_memory_neuron_count(memory as u32);
+        core_state.set_neuron_count((regular + memory) as u32);
+        core_state.set_synapse_count(synapses as u32);
+        Ok(())
     }
 
     /// Update the cached synapse count (explicit update)
@@ -8023,6 +9995,42 @@ impl ConnectomeManager {
         }
     }
 
+    /// Outgoing synapses with edge flags and modulation group:
+    /// `(target, weight, psp, synapse_type, edge_flags, modulation_group)`.
+    pub fn get_outgoing_synapses_detailed(
+        &self,
+        source_neuron_id: u64,
+    ) -> Vec<(u32, f32, f32, u8, u8, u16)> {
+        match self.npu.as_ref().and_then(|n| n.lock().ok()) {
+            Some(g) => g.get_outgoing_synapses_detailed(source_neuron_id as u32),
+            None => Vec::new(),
+        }
+    }
+
+    /// Incoming synapses with edge flags and modulation group:
+    /// `(source, weight, psp, synapse_type, edge_flags, modulation_group)`.
+    pub fn get_incoming_synapses_detailed(
+        &self,
+        target_neuron_id: u64,
+    ) -> Vec<(u32, f32, f32, u8, u8, u16)> {
+        match self.npu.as_ref().and_then(|n| n.lock().ok()) {
+            Some(g) => g.get_incoming_synapses_detailed(target_neuron_id as u32),
+            None => Vec::new(),
+        }
+    }
+
+    /// Batch form of [`Self::get_incoming_synapses_detailed`]: one synapse-store scan for the
+    /// whole set of target ids. Returns `target -> [(source, weight, psp, type, flags, group)]`.
+    pub fn get_incoming_synapses_detailed_batch(
+        &self,
+        target_neuron_ids: &[u32],
+    ) -> feagi_npu_burst_engine::npu::IncomingSynapsesByTarget {
+        match self.npu.as_ref().and_then(|n| n.lock().ok()) {
+            Some(g) => g.get_incoming_synapses_detailed_batch(target_neuron_ids),
+            None => std::collections::HashMap::new(),
+        }
+    }
+
     /// Get neuron count for a specific cortical area
     ///
     /// # Arguments
@@ -8163,17 +10171,103 @@ impl ConnectomeManager {
     ///
     /// Total number of incoming synapses targeting neurons in this area.
     pub fn get_incoming_synapse_count_in_area(&self, cortical_id: &CorticalID) -> usize {
-        if !self.cortical_id_to_idx.contains_key(cortical_id) {
-            return 0;
-        }
+        self.area_synapse_counts(cortical_id)
+            .map(|(incoming, _)| incoming)
+            .unwrap_or(0)
+    }
 
-        if let Some(state_manager) = StateManager::instance().try_read() {
-            if let Some(stats) = state_manager.get_cortical_area_stats(&cortical_id.as_base_64()) {
-                return stats.incoming_synapse_count;
+    /// `(incoming, outgoing)` synapse counts for an area, counted from the NPU's synapse
+    /// storage so synapses that bypassed the stats counters (snapshot import,
+    /// synaptogenesis, plasticity) are included. The StateManager stats cache is refreshed
+    /// with the counted values; it is only used as a fallback when the NPU is unavailable.
+    fn area_synapse_counts(&self, cortical_id: &CorticalID) -> Option<(usize, usize)> {
+        let cortical_idx = *self.cortical_id_to_idx.get(cortical_id)?;
+        let cortical_id_b64 = cortical_id.as_base_64();
+
+        let counted = self.npu.as_ref().and_then(|npu| {
+            npu.lock()
+                .ok()
+                .map(|npu| npu.get_cortical_area_synapse_counts(cortical_idx))
+        });
+
+        // `read()` rather than `try_read()`: nothing in the runtime holds the StateManager
+        // write lock, and `try_read()` returns `None` whenever a writer is merely queued,
+        // which would silently skip the cache refresh.
+        let state_manager = StateManager::instance();
+        let state_manager = state_manager.read();
+        match counted {
+            Some((incoming, outgoing)) => {
+                state_manager.set_cortical_area_synapse_counts(
+                    &cortical_id_b64,
+                    incoming,
+                    outgoing,
+                );
+                Some((incoming, outgoing))
+            }
+            None => state_manager
+                .get_cortical_area_stats(&cortical_id_b64)
+                .map(|stats| (stats.incoming_synapse_count, stats.outgoing_synapse_count)),
+        }
+    }
+
+    /// `(incoming, outgoing)` synapse counts for one area, computed once (one synapse scan).
+    /// Use this instead of calling both `get_incoming_synapse_count_in_area` and
+    /// `get_outgoing_synapse_count_in_area`, which would scan twice. `(0, 0)` when unknown.
+    pub fn get_synapse_counts_in_area(&self, cortical_id: &CorticalID) -> (usize, usize) {
+        self.area_synapse_counts(cortical_id).unwrap_or((0, 0))
+    }
+
+    /// `(incoming, outgoing)` synapse counts for EVERY area, from one NPU lock and one scan
+    /// of the synapse storage. Refreshes the StateManager stats cache for each area like the
+    /// single-area path, and falls back to that cache when the NPU is unavailable. Areas
+    /// without a count are absent from the map (callers treat them as `(0, 0)`).
+    pub fn get_all_area_synapse_counts(&self) -> HashMap<CorticalID, (usize, usize)> {
+        let counted = self.npu.as_ref().and_then(|npu| {
+            npu.lock()
+                .ok()
+                .map(|npu| npu.get_all_cortical_area_synapse_counts())
+        });
+
+        let state_manager = StateManager::instance();
+        let state_manager = state_manager.read();
+        let mut result = HashMap::with_capacity(self.cortical_id_to_idx.len());
+        for (cortical_id, cortical_idx) in self.cortical_id_to_idx.iter() {
+            let cortical_id_b64 = cortical_id.as_base_64();
+            let entry = match &counted {
+                Some(all) => {
+                    let (incoming, outgoing) = all.get(cortical_idx).copied().unwrap_or((0, 0));
+                    state_manager.set_cortical_area_synapse_counts(
+                        &cortical_id_b64,
+                        incoming,
+                        outgoing,
+                    );
+                    Some((incoming, outgoing))
+                }
+                None => state_manager
+                    .get_cortical_area_stats(&cortical_id_b64)
+                    .map(|stats| (stats.incoming_synapse_count, stats.outgoing_synapse_count)),
+            };
+            if let Some(entry) = entry {
+                result.insert(*cortical_id, entry);
             }
         }
+        result
+    }
 
-        0
+    /// Genome-expressed synapses among the given cortical areas, counted from the NPU's
+    /// synapse storage in one pass under one NPU lock (not the cached total, which can be
+    /// stale). A synapse counts only when its source and target are both regular neurons in
+    /// the set; synapses touching memory neurons and synapses leaving the set are excluded.
+    /// Areas without a cortical index are skipped. Returns `None` when no NPU is attached or
+    /// its lock is poisoned.
+    pub fn count_genome_synapses_within(&self, cortical_ids: &[CorticalID]) -> Option<usize> {
+        let indices: Vec<u32> = cortical_ids
+            .iter()
+            .filter_map(|id| self.cortical_id_to_idx.get(id).copied())
+            .collect();
+        let npu = self.npu.as_ref()?;
+        let npu = npu.lock().ok()?;
+        Some(npu.count_genome_synapses_within_areas(&indices))
     }
 
     /// Get total outgoing synapse count for a specific cortical area.
@@ -8186,17 +10280,9 @@ impl ConnectomeManager {
     ///
     /// Total number of outgoing synapses originating from neurons in this area.
     pub fn get_outgoing_synapse_count_in_area(&self, cortical_id: &CorticalID) -> usize {
-        if !self.cortical_id_to_idx.contains_key(cortical_id) {
-            return 0;
-        }
-
-        if let Some(state_manager) = StateManager::instance().try_read() {
-            if let Some(stats) = state_manager.get_cortical_area_stats(&cortical_id.as_base_64()) {
-                return stats.outgoing_synapse_count;
-            }
-        }
-
-        0
+        self.area_synapse_counts(cortical_id)
+            .map(|(_, outgoing)| outgoing)
+            .unwrap_or(0)
     }
 
     /// Check if two neurons are connected (source → target)
@@ -8688,6 +10774,24 @@ impl ConnectomeManager {
                 .map_err(|e| BduError::Internal(format!("Failed to reset NPU: {}", e)))?;
         }
 
+        // Zero the neuron/synapse totals. Build paths only add and subtract, so without
+        // this the totals of the previous genome would be added to those of the next one.
+        // This must run after the memory reset above, which subtracts from the same counters.
+        {
+            let state_manager = StateManager::instance();
+            let state_manager = state_manager.read();
+            let core_state = state_manager.get_core_state();
+            core_state.set_neuron_count(0);
+            core_state.set_regular_neuron_count(0);
+            core_state.set_memory_neuron_count(0);
+            core_state.set_synapse_count(0);
+            state_manager.clear_cortical_area_stats();
+        }
+        self.cached_neuron_count.store(0, Ordering::Relaxed);
+        self.cached_synapse_count.store(0, Ordering::Relaxed);
+        self.cached_neuron_counts_per_area.write().clear();
+        self.cached_synapse_counts_per_area.write().clear();
+
         info!(target: "feagi-bdu","✅ Connectome cleared and ready for new genome");
         Ok(())
     }
@@ -8839,8 +10943,11 @@ impl ConnectomeManager {
     }
 
     /// Synchronize cortical area flags with NPU
-    /// This should be called after adding/updating cortical areas
-    fn sync_cortical_area_flags_to_npu(&mut self) -> BduResult<()> {
+    /// This should be called after adding/updating cortical areas, and after anything that
+    /// replaces the NPU's propagation engine (a connectome snapshot apply or a genome reset),
+    /// because the per-area flags (PSP uniformity, MP-driven PSP, baseline PSC, degeneration)
+    /// live in that engine and are rebuilt only from here.
+    pub fn sync_cortical_area_flags_to_npu(&self) -> BduResult<()> {
         if let Some(ref npu) = self.npu {
             if let Ok(mut npu_lock) = npu.lock() {
                 // Build psp_uniform_distribution flags map
@@ -8850,15 +10957,12 @@ impl ConnectomeManager {
                 let mut degeneration_flags = ahash::AHashMap::new();
 
                 for (cortical_id, area) in &self.cortical_areas {
-                    // When the property is absent: Power and Memory cortical areas default to uniform
-                    // PSP (full PSP per synapse); other areas default to divided PSP.
-                    let default_psp_uniform = *cortical_id
-                        == CoreCorticalType::Power.to_cortical_id()
-                        || matches!(area.cortical_type, CorticalAreaType::Memory(_));
+                    // An absent property means the area type's default (see
+                    // `default_psp_uniform_distribution`).
                     let psp_uniform = area
-                        .get_property("psp_uniform_distribution")
+                        .get_property(PSP_UNIFORM_DISTRIBUTION_KEY)
                         .and_then(|v| v.as_bool())
-                        .unwrap_or(default_psp_uniform);
+                        .unwrap_or_else(|| default_psp_uniform_distribution(&area.cortical_type));
                     psp_uniform_flags.insert(*cortical_id, psp_uniform);
 
                     // Get mp_driven_psp flag (default to false)
@@ -9081,6 +11185,10 @@ impl ConnectomeManager {
         let cortical_idx = area.cortical_idx;
 
         let count = neurons.len();
+        let area_constant_leak = {
+            use crate::models::CorticalAreaExt;
+            area.constant_leak()
+        };
 
         // Extract parameters into separate vectors for batch operation
         let mut x_coords = Vec::with_capacity(count);
@@ -9144,6 +11252,7 @@ impl ConnectomeManager {
             firing_thresholds_t,
             threshold_limits_t,
             leak_coeffs,
+            vec![area_constant_leak; count],
             resting_potentials_t,
             neuron_types,
             refractory_periods,
@@ -9202,6 +11311,20 @@ impl ConnectomeManager {
     /// Number of neurons actually deleted
     ///
     pub fn delete_neurons_batch(&self, neuron_ids: Vec<u64>) -> BduResult<usize> {
+        self.delete_neurons_batch_logged(neuron_ids, true)
+    }
+
+    /// Same as [`Self::delete_neurons_batch`] but logs the result at debug level. For callers
+    /// that delete a few neurons on many bursts, such as LTM twin cleanup after eviction.
+    pub fn delete_neurons_batch_quiet(&self, neuron_ids: Vec<u64>) -> BduResult<usize> {
+        self.delete_neurons_batch_logged(neuron_ids, false)
+    }
+
+    fn delete_neurons_batch_logged(
+        &self,
+        neuron_ids: Vec<u64>,
+        log_at_info: bool,
+    ) -> BduResult<usize> {
         // Get NPU
         let npu = self
             .npu
@@ -9228,7 +11351,11 @@ impl ConnectomeManager {
             }
         }
 
-        info!(target: "feagi-bdu","Batch deleted {} neurons", deleted_count);
+        if log_at_info {
+            info!(target: "feagi-bdu","Batch deleted {} neurons", deleted_count);
+        } else {
+            debug!(target: "feagi-bdu","Batch deleted {} neurons", deleted_count);
+        }
 
         // CRITICAL: Update StateManager neuron count (for health_check endpoint)
         if deleted_count > 0 {
@@ -9239,6 +11366,13 @@ impl ConnectomeManager {
             core_state.subtract_regular_neuron_count(deleted_count as u32);
             for (cortical_id, count) in per_area_deleted {
                 state_manager.subtract_cortical_area_neuron_count(&cortical_id, count);
+                // Keep the lock-free per-area cache (read by `get_neuron_count_in_area`) in step.
+                if let Ok(id) = CorticalID::try_from_base_64(&cortical_id) {
+                    if let Some(cached) = self.cached_neuron_counts_per_area.read().get(&id) {
+                        let current = cached.load(Ordering::Relaxed);
+                        cached.store(current.saturating_sub(count), Ordering::Relaxed);
+                    }
+                }
             }
         }
 
@@ -9261,7 +11395,7 @@ impl ConnectomeManager {
     ///
     /// * `neuron_id` - Target neuron ID
     /// * `firing_threshold` - Optional new firing threshold
-    /// * `leak_coefficient` - Optional new leak coefficient
+    /// * `leak_coefficient` - Optional new leak coefficient. Per-burst fraction of V lost (0..1): V_t = V_{t-1}*(1-g) + I_t, applied lazily as V*(1-g)^(t - t_last) when the neuron next gets input
     /// * `resting_potential` - Optional new resting potential
     /// * `excitability` - Optional new excitability
     ///
@@ -9531,6 +11665,54 @@ impl ConnectomeManager {
         Ok(())
     }
 
+    /// Import stored `port_encoding` entries onto a region, keeping each entry's `source`.
+    ///
+    /// Internal path for region import (amalgamation); the public region update only stores
+    /// `author` entries. Every key must be a designated port of the region, else
+    /// `RegionIoPolicyViolation`. Imported entries replace the region's entry for the same area.
+    /// The recompute that follows re-derives `wiring` entries from the current wiring and leaves
+    /// `author` entries alone.
+    pub fn import_brain_region_port_encoding(
+        &mut self,
+        region_id: &str,
+        entries: &serde_json::Map<String, serde_json::Value>,
+    ) -> BduResult<BrainRegionIoRegistry> {
+        let imported = crate::region_io_designation::parse_stored_port_encoding(entries)?;
+        let region = self.brain_regions.get_region(region_id).ok_or_else(|| {
+            BduError::InvalidArea(format!("Brain region {} not found", region_id))
+        })?;
+        let (inputs, outputs) = crate::region_io_designation::merged_designated_lists(
+            region,
+            &std::collections::HashMap::new(),
+        )?;
+        for area_id in imported.keys() {
+            let id = CorticalID::try_from_base_64(area_id)?;
+            if !inputs.iter().chain(outputs.iter()).any(|d| *d == id) {
+                let area_name = crate::region_io_designation::area_label(self, &id);
+                let region_name = self
+                    .brain_regions
+                    .get_region(region_id)
+                    .map(|r| r.name.clone())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| region_id.to_string());
+                return Err(BduError::RegionIoPolicyViolation(format!(
+                    "Cannot import port_encoding for area {area_name}: it is not a designated input or output of brain region {region_name}"
+                )));
+            }
+        }
+        let region = self
+            .brain_regions
+            .get_region_mut(region_id)
+            .ok_or_else(|| {
+                BduError::InvalidArea(format!("Brain region {} not found", region_id))
+            })?;
+        let mut stored = region_port_encoding(region)
+            .map_err(|e| BduError::InvalidArea(format!("Stored port_encoding is invalid: {e}")))?;
+        stored.extend(imported);
+        set_region_port_encoding(region, &stored);
+        self.recompute_brain_region_io_registry()
+    }
+
     /// Update brain region properties with generic property map
     ///
     /// Supports updating any brain region property including coordinates, title, description, etc.
@@ -9551,13 +11733,14 @@ impl ConnectomeManager {
     ) -> BduResult<Option<BrainRegionIoRegistry>> {
         use tracing::{debug, info};
 
+        let port_encoding_changes =
+            crate::region_io_designation::parse_port_encoding_patch(&properties)?;
         let should_recompute_io = properties
             .contains_key(crate::region_io_designation::DESIGNATED_INPUTS_KEY)
-            || properties.contains_key(crate::region_io_designation::DESIGNATED_OUTPUTS_KEY);
-
-        if properties.contains_key(crate::region_io_designation::DESIGNATED_INPUTS_KEY)
             || properties.contains_key(crate::region_io_designation::DESIGNATED_OUTPUTS_KEY)
-        {
+            || properties.contains_key(PORT_ENCODING_KEY);
+
+        if should_recompute_io {
             let region_snapshot = self
                 .brain_regions
                 .get_region(region_id)
@@ -9575,6 +11758,13 @@ impl ConnectomeManager {
                 &merged_in,
                 &merged_out,
             )?;
+            crate::region_io_designation::validate_port_encoding_changes(
+                self,
+                &region_snapshot,
+                &port_encoding_changes,
+                &merged_in,
+                &merged_out,
+            )?;
         }
 
         let region = self
@@ -9584,8 +11774,12 @@ impl ConnectomeManager {
                 BduError::InvalidArea(format!("Brain region {} not found", region_id))
             })?;
 
+        crate::region_io_designation::apply_port_encoding_changes(region, &port_encoding_changes)?;
+
         for (key, value) in properties {
             match key.as_str() {
+                // Author changes to `port_encoding` were applied above as a delta.
+                PORT_ENCODING_KEY => {}
                 // BV (FEAGIRequests.edit_region_object) sends `region_title`; other clients use `title` / `name`.
                 "title" | "name" | "region_title" => {
                     if let Some(name) = value.as_str() {
@@ -10186,8 +12380,14 @@ impl std::fmt::Debug for ConnectomeManager {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// `prepare_for_new_genome` zeroes process-wide `StateManager` totals and stats, so
+    /// every test in this binary that calls it holds this lock. Tests that develop a genome
+    /// also move those totals, so they hold it too.
+    pub(crate) static PREPARE_FOR_NEW_GENOME_TEST_LOCK: std::sync::Mutex<()> =
+        std::sync::Mutex::new(());
     use feagi_structures::genomic::cortical_area::CoreCorticalType;
 
     /// Genome load renumbers every non-core cortical index, so any memory neuron left
@@ -10196,6 +12396,9 @@ mod tests {
     #[cfg(feature = "plasticity")]
     #[test]
     fn prepare_for_new_genome_discards_memory_neurons_from_previous_brain() {
+        let _guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         use feagi_npu_burst_engine::{DynamicNPU, TracingMutex};
         use feagi_npu_plasticity::executor::PlasticityExecutor;
         use feagi_npu_plasticity::{
@@ -10252,6 +12455,8 @@ mod tests {
                 spatial_signature: None,
                 class_channels: Vec::new(),
                 class_channel_weights: Vec::new(),
+                change_record: None,
+                episode_members: Vec::new(),
             }])
             .expect("seeded long-term memory neuron");
             assert_eq!(
@@ -10280,11 +12485,213 @@ mod tests {
         );
     }
 
+    /// Neuron and synapse totals feed the health check. They are only moved by add and
+    /// subtract during builds, so a genome load must zero them or the next genome's
+    /// totals would be added to the previous genome's.
+    ///
+    /// `StateManager` is a process-wide singleton shared with parallel tests, so the
+    /// shared totals are compared against their pre-reset values instead of against
+    /// zero; the manager's own caches and the per-area stats of this test's areas are
+    /// exact.
+    #[test]
+    fn prepare_for_new_genome_resets_neuron_and_synapse_totals() {
+        let _guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        use feagi_npu_burst_engine::backend::CPUBackend;
+        use feagi_npu_burst_engine::{DynamicNPU, RustNPU, TracingMutex};
+        use feagi_npu_runtime::StdRuntime;
+        use feagi_structures::genomic::cortical_area::{
+            CorticalAreaDimensions, CorticalAreaType, IOCorticalAreaConfigurationFlag,
+        };
+
+        let npu = RustNPU::new(StdRuntime, CPUBackend::new(), 1_000, 1_000, 10).expect("npu");
+        let npu = Arc::new(TracingMutex::new(
+            DynamicNPU::F32(npu),
+            "prepare-totals-test-npu",
+        ));
+        let mut manager = ConnectomeManager::new_for_testing_with_npu(npu);
+
+        let area_id = CorticalID::try_from_bytes(b"cst_tot_").unwrap();
+        let area = CorticalArea::new(
+            area_id,
+            0,
+            "totals area".to_string(),
+            CorticalAreaDimensions::new(2, 2, 1).unwrap(),
+            (0, 0, 0).into(),
+            CorticalAreaType::BrainInput(IOCorticalAreaConfigurationFlag::Boolean),
+        )
+        .unwrap();
+        manager.add_cortical_area(area).unwrap();
+        let n0 = manager
+            .add_neuron(
+                &area_id, 0, 0, 0, 1.0, 0.0, 0.1, 0.0, 0, 1, 1.0, 3, 1, false,
+            )
+            .unwrap();
+        let n1 = manager
+            .add_neuron(
+                &area_id, 1, 0, 0, 1.0, 0.0, 0.1, 0.0, 0, 1, 1.0, 3, 1, false,
+            )
+            .unwrap();
+        manager.create_synapse(n0, n1, 128.0, 64.0, 0).unwrap();
+        manager.update_cached_neuron_count();
+        manager.update_cached_synapse_count();
+
+        let area_key = area_id.as_base_64();
+        let (neurons_before, synapses_before) = {
+            let sm = StateManager::instance();
+            let sm = sm.read();
+            let cs = sm.get_core_state();
+            (cs.get_neuron_count(), cs.get_synapse_count())
+        };
+        assert!(neurons_before >= 2 && synapses_before >= 1);
+        assert!(manager.cached_neuron_count.load(Ordering::Relaxed) >= 2);
+        assert!(manager.cached_synapse_count.load(Ordering::Relaxed) >= 1);
+        assert!(StateManager::instance()
+            .read()
+            .get_cortical_area_stats(&area_key)
+            .is_some());
+
+        manager
+            .prepare_for_new_genome()
+            .expect("genome preparation must succeed");
+
+        assert_eq!(manager.cached_neuron_count.load(Ordering::Relaxed), 0);
+        assert_eq!(manager.cached_synapse_count.load(Ordering::Relaxed), 0);
+        assert!(manager.cached_neuron_counts_per_area.read().is_empty());
+        assert!(manager.cached_synapse_counts_per_area.read().is_empty());
+        let sm = StateManager::instance();
+        let sm = sm.read();
+        let cs = sm.get_core_state();
+        assert!(
+            cs.get_neuron_count() < neurons_before,
+            "neuron total must not carry over from the previous genome"
+        );
+        assert!(
+            cs.get_synapse_count() < synapses_before,
+            "synapse total must not carry over from the previous genome"
+        );
+        assert!(
+            sm.get_cortical_area_stats(&area_key).is_none(),
+            "per-area stats of the previous genome must be dropped"
+        );
+    }
+
+    /// Load a genome through the real development path and compare the StateManager neuron
+    /// totals that health reads with what the NPU holds. Core neurons are created by the NPU
+    /// itself when the area is registered, so they must be counted there.
+    fn load_and_compare_totals(extra_area: bool) {
+        let _guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        use crate::neuroembryogenesis::Neuroembryogenesis;
+        use feagi_npu_burst_engine::backend::CPUBackend;
+        use feagi_npu_burst_engine::{DynamicNPU, RustNPU, TracingMutex};
+        use feagi_npu_runtime::StdRuntime;
+        use feagi_structures::genomic::cortical_area::{
+            CoreCorticalType, CorticalAreaDimensions, CorticalAreaType,
+            IOCorticalAreaConfigurationFlag,
+        };
+
+        let npu = RustNPU::new(StdRuntime, CPUBackend::new(), 1_000, 1_000, 10).expect("npu");
+        let npu = Arc::new(TracingMutex::new(
+            DynamicNPU::F32(npu),
+            "load-totals-test-npu",
+        ));
+        let manager = Arc::new(RwLock::new(ConnectomeManager::new_for_testing_with_npu(
+            npu.clone(),
+        )));
+
+        let mut genome = feagi_evolutionary::create_genome_with_core_morphologies(
+            "totals_genome".to_string(),
+            "Totals Genome".to_string(),
+        );
+        let one = CorticalAreaDimensions::new(1, 1, 1).unwrap();
+        let mut expected = 0usize;
+        for core in [
+            CoreCorticalType::Death,
+            CoreCorticalType::Power,
+            CoreCorticalType::Fatigue,
+            CoreCorticalType::Pain,
+            CoreCorticalType::Pleasure,
+            CoreCorticalType::Fear,
+            CoreCorticalType::Hope,
+        ] {
+            let id = core.to_cortical_id();
+            let area = CorticalArea::new(
+                id,
+                0,
+                format!("core {:?}", core),
+                one,
+                (0, 0, 0).into(),
+                CorticalAreaType::Core(core),
+            )
+            .unwrap();
+            genome.cortical_areas.insert(id, area);
+            expected += 1;
+        }
+        if extra_area {
+            let id = CorticalID::try_from_bytes(b"cst_tot2").unwrap();
+            let area = CorticalArea::new(
+                id,
+                0,
+                "extra area".to_string(),
+                CorticalAreaDimensions::new(2, 2, 1).unwrap(),
+                (0, 0, 0).into(),
+                CorticalAreaType::BrainInput(IOCorticalAreaConfigurationFlag::Boolean),
+            )
+            .unwrap();
+            genome.cortical_areas.insert(id, area);
+            expected += 4;
+        }
+
+        manager.write().prepare_for_new_genome().unwrap();
+        let before = {
+            let sm = StateManager::instance();
+            let sm = sm.read();
+            let cs = sm.get_core_state();
+            (cs.get_neuron_count(), cs.get_regular_neuron_count())
+        };
+        Neuroembryogenesis::new(manager.clone())
+            .develop_from_genome(&genome)
+            .expect("development must succeed");
+
+        let npu_count = npu.lock().unwrap().get_neuron_count();
+        assert_eq!(npu_count, expected, "NPU holds the genome's neurons");
+        let sm = StateManager::instance();
+        let sm = sm.read();
+        let cs = sm.get_core_state();
+        assert_eq!(
+            cs.get_neuron_count() - before.0,
+            npu_count as u32,
+            "StateManager neuron total must equal the NPU's neurons"
+        );
+        assert_eq!(
+            cs.get_regular_neuron_count() - before.1,
+            npu_count as u32,
+            "StateManager regular neuron total must equal the NPU's neurons"
+        );
+        assert_eq!(manager.read().get_neuron_count(), npu_count);
+    }
+
+    #[test]
+    fn genome_load_counts_core_neurons_in_totals_core_areas_only() {
+        load_and_compare_totals(false);
+    }
+
+    #[test]
+    fn genome_load_counts_core_neurons_in_totals_with_extra_area() {
+        load_and_compare_totals(true);
+    }
+
     /// Deleting a memory area must drop its plasticity registration. Otherwise the
     /// burst loop keeps injecting into an index that no longer has a cortical id.
     #[cfg(feature = "plasticity")]
     #[test]
     fn remove_cortical_area_unregisters_its_memory() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         use feagi_npu_burst_engine::{DynamicNPU, TracingMutex};
         use feagi_npu_plasticity::executor::PlasticityExecutor;
         use feagi_npu_plasticity::{
@@ -10357,8 +12764,148 @@ mod tests {
         );
     }
 
+    fn homeostat_test_manager() -> (
+        ConnectomeManager,
+        Arc<feagi_npu_burst_engine::TracingMutex<feagi_npu_burst_engine::DynamicNPU>>,
+        CorticalID,
+        u32,
+    ) {
+        use feagi_npu_burst_engine::{DynamicNPU, TracingMutex};
+        use feagi_npu_runtime::StdRuntime;
+        use feagi_structures::genomic::cortical_area::{
+            CorticalAreaDimensions, CorticalAreaType, CustomCorticalType,
+        };
+
+        let npu = Arc::new(TracingMutex::new(
+            DynamicNPU::new_f32(
+                StdRuntime::new(),
+                feagi_npu_burst_engine::backend::CPUBackend::new(),
+                64,
+                64,
+                8,
+            )
+            .unwrap(),
+            "homeostat-test-npu",
+        ));
+        let mut manager = ConnectomeManager::new_for_testing_with_npu(npu.clone());
+        let area_id = CorticalID::try_from_bytes(b"chomeo01").unwrap();
+        let mut area = CorticalArea::new(
+            area_id,
+            0,
+            "homeostat".to_string(),
+            CorticalAreaDimensions::new(2, 1, 1).unwrap(),
+            (0, 0, 0).into(),
+            CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+        )
+        .unwrap();
+        area.properties.insert(
+            "rate_modulated_leak".to_string(),
+            serde_json::json!({ "enabled": true }),
+        );
+        let idx = manager.add_cortical_area(area).unwrap();
+        manager.create_neurons_for_area(&area_id).unwrap();
+        (manager, npu, area_id, idx)
+    }
+
+    #[test]
+    fn remove_cortical_area_clears_homeostat_registration() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (mut manager, npu, area_id, idx) = homeostat_test_manager();
+        npu.lock()
+            .unwrap()
+            .set_homeostatic_leak_areas([idx].into_iter().collect());
+        assert!(npu.lock().unwrap().has_rate_modulated_leak(idx));
+        assert!(npu.lock().unwrap().is_homeostatic_leak_area(idx));
+
+        manager.remove_cortical_area(&area_id).unwrap();
+
+        assert!(!npu.lock().unwrap().has_rate_modulated_leak(idx));
+        assert!(!npu.lock().unwrap().is_homeostatic_leak_area(idx));
+    }
+
+    /// Deleting an area must delete its neurons and lower the counts that health and genome
+    /// stats read. The per-area StateManager entry is unique to this test's area id, so it is
+    /// asserted instead of the process-wide total that parallel tests also move.
+    #[test]
+    fn remove_cortical_area_deletes_its_neurons_and_lowers_the_counts() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (mut manager, npu, area_id, idx) = homeostat_test_manager();
+        let key = area_id.as_base_64();
+        let before = StateManager::instance()
+            .read()
+            .get_cortical_area_stats(&key)
+            .expect("per-area stats exist after neuron creation")
+            .neuron_count;
+        assert_eq!(before, 2);
+        assert_eq!(
+            npu.lock().unwrap().get_neurons_in_cortical_area(idx).len(),
+            2
+        );
+
+        manager.remove_cortical_area(&area_id).unwrap();
+
+        assert!(
+            npu.lock()
+                .unwrap()
+                .get_neurons_in_cortical_area(idx)
+                .is_empty(),
+            "the deleted area's neurons must leave the NPU"
+        );
+        let after = StateManager::instance()
+            .read()
+            .get_cortical_area_stats(&key)
+            .map_or(0, |stats| stats.neuron_count);
+        assert_eq!(
+            after, 0,
+            "the per-area neuron count must drop with the area"
+        );
+    }
+
+    #[test]
+    fn neuron_state_columns_leak_and_rate_ema_for_registered_area() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        use feagi_npu_burst_engine::NeuronStateField as F;
+        let (manager, npu, _area_id, idx) = homeostat_test_manager();
+        let cols = manager
+            .neuron_state_columns(idx, &[F::LeakCoefficient, F::RateEma])
+            .expect("npu present");
+        assert_eq!(cols.count(), 2);
+        assert!(cols.fields[1].1.iter().all(|v| *v == Some(0.0)));
+        npu.lock().unwrap().clear_rate_modulated_leak();
+        let cols = manager
+            .neuron_state_columns(idx, &[F::LeakCoefficient, F::RateEma])
+            .unwrap();
+        assert_eq!(cols.count(), 2);
+        assert!(cols.fields[0].1.iter().all(|v| v.is_some()));
+        assert!(cols.fields[1].1.iter().all(|v| v.is_none()));
+    }
+
+    #[test]
+    fn reregister_rate_modulated_leak_rebuilds_registry_from_areas() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (manager, npu, _area_id, idx) = homeostat_test_manager();
+        npu.lock().unwrap().clear_rate_modulated_leak();
+        assert!(!npu.lock().unwrap().has_rate_modulated_leak(idx));
+
+        assert_eq!(manager.reregister_rate_modulated_leak_for_all_areas(), 1);
+
+        assert!(npu.lock().unwrap().has_rate_modulated_leak(idx));
+        assert!(npu.lock().unwrap().is_homeostatic_leak_area(idx));
+    }
+
     #[test]
     fn test_singleton_instance() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let instance1 = ConnectomeManager::instance();
         let instance2 = ConnectomeManager::instance();
 
@@ -10368,6 +12915,9 @@ mod tests {
 
     #[test]
     fn test_add_cortical_area() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         ConnectomeManager::reset_for_testing();
 
         let instance = ConnectomeManager::instance();
@@ -10495,8 +13045,8 @@ mod tests {
             error_area_id: "cerr0001".to_string(),
             reward_training: false,
             answer_feedback_area_id: None,
-            pain_area_id: None,
-            pleasure_area_id: None,
+            correct_area_id: String::new(),
+            reward_modulator_ids: Vec::new(),
             answer_latency_bursts: 0,
             learn_area_id: None,
             confidence_area_id: None,
@@ -10514,6 +13064,9 @@ mod tests {
 
     #[test]
     fn test_cortical_area_lookups() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         ConnectomeManager::reset_for_testing();
 
         let instance = ConnectomeManager::instance();
@@ -10549,6 +13102,9 @@ mod tests {
 
     #[test]
     fn test_remove_cortical_area() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         ConnectomeManager::reset_for_testing();
 
         let instance = ConnectomeManager::instance();
@@ -10600,6 +13156,9 @@ mod tests {
 
     #[test]
     fn test_duplicate_area_error() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         ConnectomeManager::reset_for_testing();
 
         let instance = ConnectomeManager::instance();
@@ -10640,6 +13199,9 @@ mod tests {
 
     #[test]
     fn test_brain_region_management() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         ConnectomeManager::reset_for_testing();
 
         let instance = ConnectomeManager::instance();
@@ -10661,8 +13223,82 @@ mod tests {
         assert!(manager.get_brain_region(&region_id_str).is_some());
     }
 
+    /// Removing an area must drop it from every live brain region that lists it, in the root
+    /// region and in a child region alike.
+    #[test]
+    fn remove_cortical_area_leaves_no_region_listing_it() {
+        use feagi_structures::genomic::brain_regions::{RegionID, RegionType};
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        ConnectomeManager::reset_for_testing();
+        let instance = ConnectomeManager::instance();
+        let mut manager = instance.write();
+
+        let root_id = RegionID::new();
+        let child_id = RegionID::new();
+        let root_key = root_id.to_string();
+        let child_key = child_id.to_string();
+        manager
+            .add_brain_region(
+                BrainRegion::new(root_id, "Root".to_string(), RegionType::Undefined).unwrap(),
+                None,
+            )
+            .unwrap();
+        manager
+            .add_brain_region(
+                BrainRegion::new(child_id, "Child".to_string(), RegionType::Undefined).unwrap(),
+                Some(root_key.clone()),
+            )
+            .unwrap();
+
+        let make = |bytes: &[u8; 8], idx: u32| {
+            let id = CorticalID::try_from_bytes(bytes).unwrap();
+            let area = CorticalArea::new(
+                id,
+                idx,
+                "Region member".to_string(),
+                CorticalAreaDimensions::new(2, 2, 2).unwrap(),
+                (0, 0, 0).into(),
+                CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+            )
+            .unwrap();
+            (id, area)
+        };
+        let (in_child, child_area) = make(b"cst_rmc1", 0);
+        let (in_root, root_area) = make(b"cst_rmr1", 0);
+        manager.add_cortical_area(child_area).unwrap();
+        manager.add_cortical_area(root_area).unwrap();
+        manager
+            .get_brain_region_mut(&child_key)
+            .unwrap()
+            .add_area(in_child);
+        manager
+            .get_brain_region_mut(&root_key)
+            .unwrap()
+            .add_area(in_root);
+
+        manager.remove_cortical_area(&in_child).unwrap();
+        manager.remove_cortical_area(&in_root).unwrap();
+
+        for key in [&root_key, &child_key] {
+            let region = manager.get_brain_region(key).unwrap();
+            assert!(
+                !region.contains_area(&in_child),
+                "region {key} lists child area"
+            );
+            assert!(
+                !region.contains_area(&in_root),
+                "region {key} lists root area"
+            );
+        }
+    }
+
     #[test]
     fn test_update_brain_region_description_property() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         ConnectomeManager::reset_for_testing();
 
         let instance = ConnectomeManager::instance();
@@ -10698,6 +13334,9 @@ mod tests {
 
     #[test]
     fn test_synapse_operations() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         use feagi_npu_burst_engine::npu::RustNPU;
         use feagi_npu_burst_engine::TracingMutex;
         use std::sync::Arc;
@@ -10874,6 +13513,9 @@ mod tests {
 
     #[test]
     fn test_get_neuron_properties_always_includes_neuron_state_keys() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         use feagi_npu_burst_engine::backend::CPUBackend;
         use feagi_npu_burst_engine::RustNPU;
         use feagi_npu_burst_engine::TracingMutex;
@@ -10936,6 +13578,9 @@ mod tests {
 
     #[test]
     fn test_mapping_deletion_prunes_synapses_between_areas() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         use feagi_npu_burst_engine::backend::CPUBackend;
         use feagi_npu_burst_engine::RustNPU;
         use feagi_npu_burst_engine::TracingMutex;
@@ -11028,6 +13673,9 @@ mod tests {
 
     #[test]
     fn test_mapping_update_prunes_synapses_between_areas() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         use feagi_npu_burst_engine::backend::CPUBackend;
         use feagi_npu_burst_engine::RustNPU;
         use feagi_npu_burst_engine::TracingMutex;
@@ -11141,6 +13789,9 @@ mod tests {
 
     #[test]
     fn test_upstream_area_tracking() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         // Test that upstream_cortical_areas property is maintained correctly
         use crate::models::cortical_area::CorticalArea;
         use feagi_npu_burst_engine::backend::CPUBackend;
@@ -11246,6 +13897,9 @@ mod tests {
 
     #[test]
     fn test_refresh_upstream_areas_for_associative_memory_pairs() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         use crate::models::cortical_area::CorticalArea;
         use feagi_npu_burst_engine::backend::CPUBackend;
         use feagi_npu_burst_engine::TracingMutex;
@@ -11488,7 +14142,118 @@ mod tests {
     }
 
     #[test]
+    fn test_sequential_memory_is_a_memory_self_loop_creating_no_synapses() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        use crate::models::cortical_area::CorticalArea;
+        use feagi_npu_burst_engine::backend::CPUBackend;
+        use feagi_npu_burst_engine::TracingMutex;
+        use feagi_npu_burst_engine::{DynamicNPU, RustNPU};
+        use feagi_npu_runtime::StdRuntime;
+        use feagi_structures::genomic::cortical_area::{
+            CorticalAreaDimensions, CorticalAreaType, CorticalID, IOCorticalAreaConfigurationFlag,
+            MemoryCorticalType,
+        };
+        use std::sync::Arc;
+
+        let runtime = StdRuntime;
+        let backend = CPUBackend::new();
+        let npu = RustNPU::new(runtime, backend, 10_000, 10_000, 10).expect("Failed to create NPU");
+        let dyn_npu = Arc::new(TracingMutex::new(DynamicNPU::F32(npu), "TestNPU"));
+        let mut manager = ConnectomeManager::new_for_testing_with_npu(dyn_npu.clone());
+        feagi_evolutionary::templates::add_core_morphologies(&mut manager.morphology_registry);
+
+        let memory_id = CorticalID::try_from_bytes(b"mmem0001").unwrap();
+        let other_memory_id = CorticalID::try_from_bytes(b"mmem0002").unwrap();
+        let plain_id = CorticalID::try_from_bytes(b"csrc0001").unwrap();
+        for (id, name, cortical_type, x) in [
+            (
+                memory_id,
+                "Memory A",
+                CorticalAreaType::Memory(MemoryCorticalType::Memory),
+                0,
+            ),
+            (
+                other_memory_id,
+                "Memory B",
+                CorticalAreaType::Memory(MemoryCorticalType::Memory),
+                2,
+            ),
+            (
+                plain_id,
+                "Plain",
+                CorticalAreaType::BrainInput(IOCorticalAreaConfigurationFlag::Boolean),
+                4,
+            ),
+        ] {
+            let is_memory = matches!(cortical_type, CorticalAreaType::Memory(_));
+            let mut area = CorticalArea::new(
+                id,
+                0,
+                name.to_string(),
+                CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+                (x, 0, 0).into(),
+                cortical_type,
+            )
+            .unwrap();
+            if is_memory {
+                area.properties
+                    .insert("is_mem_type".to_string(), serde_json::json!(true));
+            }
+            manager.add_cortical_area(area).unwrap();
+        }
+
+        let rule = || {
+            serde_json::json!({
+                "morphology_id": "sequential_memory",
+                "morphology_scalar": 1,
+                "postSynapticCurrent_multiplier": 1.0,
+                "plasticity_flag": false,
+                "synaptic_delay_bursts": 2,
+            })
+        };
+
+        // To another memory area, from a non-memory area, and to a non-memory area: rejected.
+        for (src, dst) in [
+            (memory_id, other_memory_id),
+            (plain_id, plain_id),
+            (memory_id, plain_id),
+        ] {
+            let err = manager.update_cortical_mapping(&src, &dst, vec![rule()]);
+            assert!(
+                matches!(err, Err(BduError::InvalidMorphology(_))),
+                "{src} -> {dst}: {err:?}"
+            );
+        }
+        // A second one on the same area is rejected.
+        let twice = manager.update_cortical_mapping(&memory_id, &memory_id, vec![rule(), rule()]);
+        assert!(
+            matches!(twice, Err(BduError::InvalidMorphology(ref m)) if m.contains("at most one")),
+            "{twice:?}"
+        );
+
+        // The self-loop on a memory area is accepted and creates no synapses.
+        manager
+            .add_neuron(
+                &memory_id, 0, 0, 0, 1.0, 0.0, 0.1, 0.0, 0, 1, 1.0, 3, 1, false,
+            )
+            .unwrap();
+        manager
+            .update_cortical_mapping(&memory_id, &memory_id, vec![rule()])
+            .unwrap();
+        let created = manager
+            .regenerate_synapses_for_mapping(&memory_id, &memory_id)
+            .unwrap();
+        assert_eq!(created, 0, "sequential_memory creates no synapses");
+        assert_eq!(manager.count_mapping_synapses(&memory_id, &memory_id), 0);
+    }
+
+    #[test]
     fn test_memory_twin_created_for_memory_mapping() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         use crate::models::cortical_area::CorticalArea;
         use feagi_npu_burst_engine::backend::CPUBackend;
         use feagi_npu_burst_engine::TracingMutex;
@@ -11872,6 +14637,79 @@ mod tests {
         .unwrap()
     }
 
+    /// The area's `neuron_constant_leak` reaches every way a neuron is created, and an in-place
+    /// update reaches the live neurons.
+    #[test]
+    fn area_constant_leak_reaches_created_neurons_and_live_updates() {
+        let (mut manager, dyn_npu) = manager_with_npu();
+        let mut area = custom_area_1x1x1(b"cclkbld1", "pacer");
+        area.dimensions =
+            feagi_structures::genomic::cortical_area::CorticalAreaDimensions::new(2, 1, 1).unwrap();
+        area.properties
+            .insert("leak_coefficient".to_string(), serde_json::json!(0.0));
+        area.properties
+            .insert("neuron_constant_leak".to_string(), serde_json::json!(0.3));
+        area.properties
+            .insert("firing_threshold".to_string(), serde_json::json!(100.0));
+        area.properties.insert(
+            "mp_charge_accumulation".to_string(),
+            serde_json::json!(true),
+        );
+        let area_id = area.cortical_id;
+        let idx = manager.add_cortical_area(area).unwrap();
+        manager.create_neurons_for_area(&area_id).unwrap();
+        let single = manager
+            .add_neuron(
+                &area_id, 5, 0, 0, 100.0, 0.0, 0.0, 0.0, 0, 0, 1.0, 0, 0, true,
+            )
+            .unwrap() as u32;
+        let batch = manager
+            .batch_create_neurons(
+                &area_id,
+                vec![(6, 0, 0, 100.0, 0.0, 0.0, 0.0, 0, 0, 1.0, 0, 0, true)],
+            )
+            .unwrap()[0] as u32;
+        let mut ids = dyn_npu.lock().unwrap().get_neurons_in_cortical_area(idx);
+        assert!(ids.contains(&single) && ids.contains(&batch));
+        ids.sort_unstable();
+
+        // Charge every neuron at burst 1; with g = 0 the membrane falls by c per idle burst.
+        let membrane_at = |burst: u64, id: u32| -> f32 {
+            let npu = dyn_npu.lock().unwrap();
+            while npu.get_burst_count() < burst {
+                npu.process_burst().unwrap();
+            }
+            npu.get_neuron_property_by_index(id as usize, "membrane_potential")
+                .unwrap()
+        };
+        {
+            let mut npu = dyn_npu.lock().unwrap();
+            let pairs: Vec<(feagi_npu_neural::types::NeuronId, f32)> = ids
+                .iter()
+                .map(|&id| (feagi_npu_neural::types::NeuronId(id), 5.0))
+                .collect();
+            npu.inject_sensory_with_potentials(&pairs);
+            npu.process_burst().unwrap();
+        }
+        for &id in &ids {
+            let v = membrane_at(4, id);
+            assert!((v - (5.0 - 3.0 * 0.3)).abs() < 1e-5, "{id}: {v}");
+        }
+
+        // A live update catches up with 0.3 first, then applies 0.0 from the same burst.
+        let updated = dyn_npu
+            .lock()
+            .unwrap()
+            .update_cortical_area_constant_leak(idx, 0.0);
+        assert_eq!(updated, ids.len());
+        for &id in &ids {
+            assert!(
+                (membrane_at(8, id) - (5.0 - 3.0 * 0.3)).abs() < 1e-5,
+                "{id}"
+            );
+        }
+    }
+
     /// Item 6: a `cortical_mapping_dst` entry whose destination was dropped from the index
     /// (what `delete_modulator` used to leave behind) must not abort the cascade or touch
     /// unrelated mappings.
@@ -12110,7 +14948,105 @@ mod tests {
     }
 
     #[test]
+    fn memory_area_properties_drive_associative_lif_params() {
+        use crate::models::cortical_area::CorticalArea;
+        use feagi_structures::genomic::cortical_area::{
+            CorticalAreaDimensions, CorticalAreaType, CorticalID, MemoryCorticalType,
+        };
+
+        let (mut manager, dyn_npu) = manager_with_npu();
+        let id = CorticalID::try_from_bytes(b"mmem0410").unwrap();
+        let mut area = CorticalArea::new(
+            id,
+            0,
+            "Memory LIF".to_string(),
+            CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+            (0, 0, 0).into(),
+            CorticalAreaType::Memory(MemoryCorticalType::Memory),
+        )
+        .unwrap();
+        area.properties
+            .insert("is_mem_type".to_string(), serde_json::json!(true));
+        area.properties
+            .insert("firing_threshold".to_string(), serde_json::json!(3.0));
+        area.properties
+            .insert("firing_threshold_limit".to_string(), serde_json::json!(0.0));
+        area.properties
+            .insert("refractory_period".to_string(), serde_json::json!(2));
+        area.properties
+            .insert("consecutive_fire_limit".to_string(), serde_json::json!(0));
+        area.properties
+            .insert("snooze_period".to_string(), serde_json::json!(4));
+        area.properties.insert(
+            "replay_trigger".to_string(),
+            serde_json::json!("recall_only"),
+        );
+        let idx = manager.add_cortical_area(area).unwrap();
+
+        let p = dyn_npu
+            .lock()
+            .unwrap()
+            .get_memory_associative_lif_params(idx)
+            .expect("memory area registration must set its associative LIF params");
+        assert_eq!(p.threshold, 3.0);
+        assert_eq!(p.threshold_limit, f32::MAX);
+        assert_eq!(p.excitability, 1.0);
+        assert_eq!(p.refractory_period, 2);
+        assert_eq!(p.consecutive_fire_limit, u16::MAX);
+        assert_eq!(p.snooze_period, 4);
+        assert!(p.replay_recall_only, "replay_trigger must reach the NPU");
+
+        // Live update through the regular per-area setter takes effect without restart.
+        dyn_npu
+            .lock()
+            .unwrap()
+            .update_cortical_area_threshold(idx, 5.0);
+        let p = dyn_npu
+            .lock()
+            .unwrap()
+            .get_memory_associative_lif_params(idx)
+            .unwrap();
+        assert_eq!(p.threshold, 5.0);
+    }
+
+    #[test]
+    fn default_memory_firing_threshold_drives_associative_lif_params() {
+        use crate::models::cortical_area::CorticalArea;
+        use feagi_structures::genomic::cortical_area::{
+            CorticalAreaDimensions, CorticalAreaType, CorticalID, MemoryCorticalType,
+        };
+
+        let (mut manager, dyn_npu) = manager_with_npu();
+        let id = CorticalID::try_from_bytes(b"mmem0411").unwrap();
+        let mut area = CorticalArea::new(
+            id,
+            0,
+            "Memory default".to_string(),
+            CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+            (0, 0, 0).into(),
+            CorticalAreaType::Memory(MemoryCorticalType::Memory),
+        )
+        .unwrap();
+        area.properties
+            .insert("is_mem_type".to_string(), serde_json::json!(true));
+        area.properties.insert(
+            "firing_threshold".to_string(),
+            serde_json::json!(feagi_evolutionary::DEFAULT_MEMORY_FIRING_THRESHOLD),
+        );
+        let idx = manager.add_cortical_area(area).unwrap();
+        let p = dyn_npu
+            .lock()
+            .unwrap()
+            .get_memory_associative_lif_params(idx)
+            .expect("memory area registration must set its associative LIF params");
+        assert_eq!(p.threshold, 1.0);
+    }
+
+    #[test]
     fn test_associative_memory_between_memory_areas_creates_synapses() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         use crate::models::cortical_area::CorticalArea;
         use feagi_npu_burst_engine::backend::CPUBackend;
         use feagi_npu_burst_engine::TracingMutex;
@@ -12204,6 +15140,9 @@ mod tests {
 
     #[test]
     fn test_kernel_scan_twin_matches_the_class_input() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         use crate::models::cortical_area::CorticalArea;
         use feagi_npu_burst_engine::backend::CPUBackend;
         use feagi_npu_burst_engine::TracingMutex;
@@ -12327,6 +15266,9 @@ mod tests {
 
     #[test]
     fn test_scan_twin_rejects_class_area_that_is_not_one_by_one_by_n() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         use crate::models::cortical_area::CorticalArea;
         use feagi_npu_burst_engine::backend::CPUBackend;
         use feagi_npu_burst_engine::TracingMutex;
@@ -12399,6 +15341,9 @@ mod tests {
     /// The saved twin must still be indexed and bound for NPU replay.
     #[test]
     fn reloaded_twin_without_owner_field_is_bound_for_replay() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         use crate::models::cortical_area::CorticalArea;
         use feagi_npu_burst_engine::backend::CPUBackend;
         use feagi_npu_burst_engine::TracingMutex;
@@ -12463,8 +15408,13 @@ mod tests {
         manager.add_cortical_area(mem_area).unwrap();
         manager.add_cortical_area(twin_area).unwrap();
 
+        let synapses_before = manager.get_synapse_count();
         manager.rebuild_memory_twin_mappings().unwrap();
-        manager.rebind_memory_twin_mappings_to_npu().unwrap();
+        assert_eq!(
+            manager.get_synapse_count(),
+            synapses_before,
+            "rebinding a saved twin must not regenerate synapses"
+        );
 
         let indexed = manager
             .get_cortical_area(&mem_id)
@@ -12495,8 +15445,326 @@ mod tests {
         );
     }
 
+    /// A twin whose upstream area was deleted is an orphan. Rebuilding twin
+    /// mappings must skip it instead of failing with "Upstream area not found".
+    #[test]
+    fn rebuild_memory_twin_mappings_skips_twin_with_missing_upstream() {
+        use crate::models::cortical_area::CorticalArea;
+        use feagi_structures::genomic::cortical_area::{
+            CorticalAreaDimensions, CorticalAreaType, CorticalID, CustomCorticalType,
+            MemoryCorticalType,
+        };
+
+        let mut manager = ConnectomeManager::new_for_testing();
+        feagi_evolutionary::templates::add_core_morphologies(&mut manager.morphology_registry);
+
+        let mem_id = CorticalID::try_from_bytes(b"mmem0010").unwrap();
+        let twin_id = CorticalID::try_from_bytes(b"ctwin010").unwrap();
+        // Never added to the manager: the upstream area is gone.
+        let missing_upstream_id = CorticalID::try_from_bytes(b"cgone010").unwrap();
+
+        let mut mem_area = CorticalArea::new(
+            mem_id,
+            0,
+            "memory".to_string(),
+            CorticalAreaDimensions::new(2, 2, 1).unwrap(),
+            (0, 0, 0).into(),
+            CorticalAreaType::Memory(MemoryCorticalType::Memory),
+        )
+        .unwrap();
+        mem_area
+            .properties
+            .insert("is_mem_type".to_string(), serde_json::json!(true));
+        mem_area.properties.insert(
+            "cortical_mapping_dst".to_string(),
+            serde_json::json!({ twin_id.as_base_64(): [{ "morphology_id": "episodic_memory" }] }),
+        );
+        let mut twin_area = CorticalArea::new(
+            twin_id,
+            0,
+            "orphan_twin".to_string(),
+            CorticalAreaDimensions::new(2, 2, 1).unwrap(),
+            (0, 0, 0).into(),
+            CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+        )
+        .unwrap();
+        twin_area.properties.insert(
+            "memory_twin_of".to_string(),
+            serde_json::json!(missing_upstream_id.as_base_64()),
+        );
+        twin_area.properties.insert(
+            "memory_twin_for".to_string(),
+            serde_json::json!(mem_id.as_base_64()),
+        );
+        manager.add_cortical_area(mem_area).unwrap();
+        manager.add_cortical_area(twin_area).unwrap();
+
+        let restored = manager
+            .rebuild_memory_twin_mappings()
+            .expect("orphan twin must not fail the rebuild");
+        assert_eq!(
+            restored, 0,
+            "no twin mapping is rebuilt for a missing upstream"
+        );
+        assert!(
+            !manager
+                .get_cortical_area(&mem_id)
+                .unwrap()
+                .properties
+                .contains_key("memory_twin_areas"),
+            "no index entry may be created for a missing upstream"
+        );
+    }
+
+    /// Placing a twin that does not exist must fail, not skip: a region never lists a
+    /// missing area.
+    #[test]
+    fn assign_generated_twin_region_rejects_a_missing_twin() {
+        use crate::models::cortical_area::CorticalArea;
+        use feagi_structures::genomic::cortical_area::{
+            CorticalAreaDimensions, CorticalAreaType, CorticalID, CustomCorticalType,
+        };
+
+        let mut manager = ConnectomeManager::new_for_testing();
+        let upstream_id = CorticalID::try_from_bytes(b"cupa0011").unwrap();
+        let memory_id = CorticalID::try_from_bytes(b"mmem0011").unwrap();
+        let missing_twin_id = CorticalID::try_from_bytes(b"ctwn0011").unwrap();
+        let area = CorticalArea::new(
+            upstream_id,
+            0,
+            "upstream".to_string(),
+            CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+            (0, 0, 0).into(),
+            CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+        )
+        .unwrap();
+        manager.add_cortical_area(area).unwrap();
+
+        let error = manager
+            .assign_generated_twin_region(&missing_twin_id, &upstream_id, &memory_id)
+            .expect_err("a missing twin must be an error");
+        assert!(error.to_string().contains("not found"), "{error}");
+        for region_id in manager.get_brain_region_ids() {
+            assert!(!manager
+                .get_brain_region(region_id)
+                .unwrap()
+                .contains_area(&missing_twin_id));
+        }
+    }
+
+    // ---- Stray Custom/Memory area repair (root membership or no region) ----
+
+    fn stray_fixture(
+        stray_in_root: bool,
+    ) -> (
+        ConnectomeManager,
+        String,
+        CorticalID,
+        CorticalID,
+        CorticalID,
+    ) {
+        use feagi_structures::genomic::brain_regions::RegionID;
+        use feagi_structures::genomic::cortical_area::{CustomCorticalType, MemoryCorticalType};
+        let mut manager = ConnectomeManager::new_for_testing();
+        feagi_evolutionary::templates::add_core_morphologies(&mut manager.morphology_registry);
+        let root = BrainRegion::new(
+            RegionID::new(),
+            "root".to_string(),
+            crate::models::RegionType::Undefined,
+        )
+        .unwrap();
+        let root_id = root.region_id.to_string();
+        manager.add_brain_region(root, None).unwrap();
+
+        let up_id = CorticalID::try_from_bytes(b"cstr0001").unwrap();
+        let mem_id = CorticalID::try_from_bytes(b"mstr0001").unwrap();
+        let ipu_id = CorticalID::try_from_bytes(b"cstr0002").unwrap();
+        let dims = CorticalAreaDimensions::new(1, 1, 1).unwrap();
+        let up = CorticalArea::new(
+            up_id,
+            0,
+            "upstream".to_string(),
+            dims,
+            (0, 0, 0).into(),
+            CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+        )
+        .unwrap();
+        let mut mem = CorticalArea::new(
+            mem_id,
+            0,
+            "memory".to_string(),
+            dims,
+            (1, 0, 0).into(),
+            CorticalAreaType::Memory(MemoryCorticalType::Memory),
+        )
+        .unwrap();
+        mem.properties
+            .insert("is_mem_type".to_string(), serde_json::json!(true));
+        mem.properties
+            .insert("temporal_depth".to_string(), serde_json::json!(1));
+        let mut up = up;
+        up.properties.insert(
+            "cortical_mapping_dst".to_string(),
+            serde_json::json!({ mem_id.as_base_64(): [{ "morphology_id": "episodic_memory" }] }),
+        );
+        manager.add_cortical_area(up).unwrap();
+        manager.add_cortical_area(mem).unwrap();
+        if stray_in_root {
+            let root = manager.get_brain_region_mut(&root_id).unwrap();
+            root.add_area(up_id);
+            root.add_area(mem_id);
+        }
+        (manager, root_id, up_id, mem_id, ipu_id)
+    }
+
+    fn assert_strays_repaired(manager: &ConnectomeManager, root_id: &str, ids: &[CorticalID]) {
+        let recovered: Vec<String> = manager
+            .get_brain_region_ids()
+            .into_iter()
+            .filter(|id| {
+                manager
+                    .get_brain_region(id)
+                    .is_some_and(|r| r.name == RECOVERED_AREAS_REGION_NAME)
+            })
+            .cloned()
+            .collect();
+        assert_eq!(recovered.len(), 1, "exactly one Recovered Areas region");
+        let region = manager.get_brain_region(&recovered[0]).unwrap();
+        assert_eq!(
+            manager
+                .get_brain_region_hierarchy()
+                .get_parent(&recovered[0])
+                .map(|p| p.to_string()),
+            Some(root_id.to_string())
+        );
+        for id in ids {
+            assert!(region.contains_area(id));
+            assert!(!manager.get_brain_region(root_id).unwrap().contains_area(id));
+        }
+    }
+
+    fn twin_of(manager: &ConnectomeManager, up: &CorticalID, mem: &CorticalID) -> CorticalID {
+        let twin = manager
+            .get_cortical_area(mem)
+            .and_then(|a| a.properties.get("memory_twin_areas"))
+            .and_then(|v| v.get(up.as_base_64()))
+            .and_then(|v| v.as_str())
+            .and_then(|s| CorticalID::try_from_base_64(s).ok())
+            .expect("twin must be indexed");
+        assert!(manager.has_cortical_area(&twin));
+        twin
+    }
+
+    #[test]
+    fn strays_in_root_are_moved_and_twin_places_on_rebuild() {
+        let (mut manager, root_id, up, mem, _) = stray_fixture(true);
+        manager.rebuild_memory_twin_mappings().expect("rebuild");
+        assert_strays_repaired(&manager, &root_id, &[up, mem]);
+        let twin = twin_of(&manager, &up, &mem);
+        let twin_region = manager.get_parent_region_id_for_area(&twin).unwrap();
+        assert_ne!(twin_region, root_id);
+    }
+
+    #[test]
+    fn strays_in_no_region_are_placed_and_twin_places_on_rebuild() {
+        let (mut manager, root_id, up, mem, _) = stray_fixture(false);
+        assert!(manager.get_parent_region_id_for_area(&mem).is_none());
+        manager.rebuild_memory_twin_mappings().expect("rebuild");
+        assert_strays_repaired(&manager, &root_id, &[up, mem]);
+        let twin = twin_of(&manager, &up, &mem);
+        assert_ne!(
+            manager.get_parent_region_id_for_area(&twin).unwrap(),
+            root_id
+        );
+    }
+
+    #[test]
+    fn stray_repair_survives_save_and_reload() {
+        use feagi_evolutionary::{
+            convert_hierarchical_to_flat, load_genome_from_json, GenomeMetadata, GenomeSignatures,
+            GenomeStats, PhysiologyConfig, RuntimeGenome,
+        };
+        let (mut manager, root_id, up, mem, _) = stray_fixture(true);
+        manager.rebuild_memory_twin_mappings().expect("rebuild");
+        let mut genome = RuntimeGenome {
+            metadata: GenomeMetadata {
+                genome_id: "stray-round-trip".to_string(),
+                genome_title: "stray".to_string(),
+                genome_description: "".to_string(),
+                version: "3.0".to_string(),
+                timestamp: 0.0,
+                brain_regions_root: Some(root_id.clone()),
+            },
+            cortical_areas: HashMap::new(),
+            brain_regions: HashMap::new(),
+            classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
+            morphologies: feagi_evolutionary::MorphologyRegistry::new(),
+            modulators: feagi_evolutionary::ModulatorRegistry::new(),
+            physiology: PhysiologyConfig::default(),
+            signatures: GenomeSignatures {
+                genome: "0".to_string(),
+                blueprint: "0".to_string(),
+                physiology: "0".to_string(),
+                morphologies: None,
+            },
+            stats: GenomeStats::default(),
+            change_history: Vec::new(),
+        };
+        for id in manager.get_cortical_area_ids() {
+            genome
+                .cortical_areas
+                .insert(*id, manager.get_cortical_area(id).unwrap().clone());
+        }
+        for region_id in manager.get_brain_region_ids() {
+            let mut region = manager.get_brain_region(region_id).unwrap().clone();
+            if let Some(parent) = manager.get_brain_region_hierarchy().get_parent(region_id) {
+                region.add_property("parent_region_id".to_string(), serde_json::json!(parent));
+            }
+            genome.brain_regions.insert(region_id.clone(), region);
+        }
+        let flat = convert_hierarchical_to_flat(&genome).unwrap();
+        let loaded = load_genome_from_json(&flat.to_string()).unwrap();
+        let recovered = loaded
+            .brain_regions
+            .values()
+            .find(|r| r.name == RECOVERED_AREAS_REGION_NAME)
+            .expect("Recovered Areas must survive save and reload");
+        assert!(recovered.contains_area(&up) && recovered.contains_area(&mem));
+        for region in loaded.brain_regions.values() {
+            if region.name != RECOVERED_AREAS_REGION_NAME {
+                assert!(!region.contains_area(&up) && !region.contains_area(&mem));
+            }
+        }
+    }
+
+    #[test]
+    fn clean_hierarchy_gets_no_recovered_areas_region() {
+        let (mut manager, root_id, up, mem, _) = stray_fixture(false);
+        use feagi_structures::genomic::brain_regions::RegionID;
+        let circuit = BrainRegion::new(
+            RegionID::new(),
+            "circuit".to_string(),
+            crate::models::RegionType::Undefined,
+        )
+        .unwrap()
+        .with_areas([up, mem]);
+        manager.add_brain_region(circuit, Some(root_id)).unwrap();
+        let before = manager.get_brain_region_ids().len();
+        manager.rebuild_memory_twin_mappings().expect("rebuild");
+        assert_eq!(manager.get_brain_region_ids().len(), before);
+        assert!(manager.get_brain_region_ids().into_iter().all(|id| manager
+            .get_brain_region(id)
+            .unwrap()
+            .name
+            != RECOVERED_AREAS_REGION_NAME));
+    }
+
     #[test]
     fn test_memory_twin_repair_on_load_preserves_replay_mapping() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         use crate::models::cortical_area::CorticalArea;
         use feagi_npu_burst_engine::backend::CPUBackend;
         use feagi_npu_burst_engine::TracingMutex;
@@ -12628,8 +15896,8 @@ mod tests {
             error_area_id: "cerr0001".to_string(),
             reward_training: false,
             answer_feedback_area_id: None,
-            pain_area_id: None,
-            pleasure_area_id: None,
+            correct_area_id: String::new(),
+            reward_modulator_ids: Vec::new(),
             answer_latency_bursts: 0,
             learn_area_id: None,
             confidence_area_id: None,
@@ -12758,8 +16026,8 @@ mod tests {
             error_area_id: "cerr0001".to_string(),
             reward_training: false,
             answer_feedback_area_id: None,
-            pain_area_id: None,
-            pleasure_area_id: None,
+            correct_area_id: String::new(),
+            reward_modulator_ids: Vec::new(),
             answer_latency_bursts: 0,
             learn_area_id: None,
             confidence_area_id: None,
@@ -12834,6 +16102,7 @@ mod tests {
         let sample_mem = CorticalID::try_from_bytes(b"msamp001").unwrap();
         let class_mem = CorticalID::try_from_bytes(b"mclass01").unwrap();
         let error_id = CorticalID::try_from_bytes(b"cerr0001").unwrap();
+        let correct_id = CorticalID::try_from_bytes(b"cok00001").unwrap();
         let class_area = CorticalArea::new(
             class_id,
             0,
@@ -12874,6 +16143,19 @@ mod tests {
         manager.add_cortical_area(sample_area).unwrap();
         manager.add_cortical_area(class_memory).unwrap();
         manager.add_cortical_area(error_area).unwrap();
+        manager
+            .add_cortical_area(
+                CorticalArea::new(
+                    correct_id,
+                    0,
+                    "correct".to_string(),
+                    CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+                    (0, 0, 0).into(),
+                    CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+                )
+                .unwrap(),
+            )
+            .unwrap();
         {
             let circuit = manager
                 .get_brain_region_mut(&circuit_key)
@@ -12884,6 +16166,7 @@ mod tests {
             circuit.add_area(sample_mem);
             circuit.add_area(class_mem);
             circuit.add_area(error_id);
+            circuit.add_area(correct_id);
         }
         manager.upsert_classifier(feagi_structures::genomic::classifiers::Classifier {
             classifier_id: "clf-io".to_string(),
@@ -12897,20 +16180,61 @@ mod tests {
             error_area_id: error_id.as_base_64(),
             reward_training: false,
             answer_feedback_area_id: None,
-            pain_area_id: None,
-            pleasure_area_id: None,
+            correct_area_id: correct_id.as_base_64(),
+            reward_modulator_ids: Vec::new(),
             answer_latency_bursts: 0,
             learn_area_id: None,
             confidence_area_id: None,
             properties: HashMap::new(),
         });
 
+        let designated = |manager: &ConnectomeManager, key: &str| -> Vec<String> {
+            manager
+                .get_brain_region(&circuit_key)
+                .unwrap()
+                .properties
+                .get(key)
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        // No relay area is a member, so sample memory and class memory are the connectors.
+        let mut expected_in = vec![sample_mem.as_base_64(), class_mem.as_base_64()];
+        expected_in.sort();
+        assert_eq!(designated(&manager, "designated_inputs"), expected_in);
+        let mut expected = vec![error_id.as_base_64(), correct_id.as_base_64()];
+        expected.sort();
+        assert_eq!(
+            designated(&manager, "designated_outputs"),
+            expected,
+            "error and correct areas are both circuit outputs"
+        );
+
+        // A PATCH of the lists is stored and survives a recompute (derived once, not every pass).
+        let mut patch = HashMap::new();
+        patch.insert(
+            "designated_inputs".to_string(),
+            serde_json::json!([sample_mem.as_base_64()]),
+        );
+        manager
+            .update_brain_region_properties(&circuit_key, patch)
+            .unwrap();
+        manager.recompute_brain_region_io_registry().unwrap();
+        assert_eq!(
+            designated(&manager, "designated_inputs"),
+            vec![sample_mem.as_base_64()],
+            "classifier PATCH survives recompute"
+        );
         let io = manager.recompute_brain_region_io_registry().unwrap();
-        let (inputs, outputs) = io.get(&circuit_key).expect("circuit io");
-        assert_eq!(inputs, &vec![sample_mem.as_base_64()]);
-        assert_eq!(outputs, &vec![error_id.as_base_64()]);
-        assert!(!inputs.contains(&class_mem.as_base_64()));
-        assert!(!outputs.contains(&class_mem.as_base_64()));
+        assert!(
+            io.get(&circuit_key)
+                .is_none_or(|(i, o)| i.is_empty() && o.is_empty()),
+            "registry is observed traffic only"
+        );
 
         manager.apply_classifier_mapping_change(
             &class_id.as_base_64(),
@@ -12925,22 +16249,296 @@ mod tests {
             .unwrap()
             .class_output_area_id
             .clone();
-        let io = manager.recompute_brain_region_io_registry().unwrap();
-        let (inputs, outputs) = io.get(&circuit_key).expect("circuit io after class output");
-        assert_eq!(inputs, &vec![sample_mem.as_base_64()]);
-        assert!(outputs.contains(&error_id.as_base_64()));
-        assert!(outputs.contains(&output_id));
-        assert!(!outputs.contains(&class_mem.as_base_64()));
+        let classifier = manager.get_classifier("clf-io").unwrap().clone();
+        manager.upsert_classifier(classifier);
+        let outs = designated(&manager, "designated_outputs");
+        assert!(outs.contains(&error_id.as_base_64()));
+        assert!(outs.contains(&output_id));
+        assert!(!outs.contains(&class_mem.as_base_64()));
+    }
 
-        manager.apply_classifier_mapping_change(
-            &class_id.as_base_64(),
-            &class_mem.as_base_64(),
-            CLASSIFIER_CLASS_MORPHOLOGY,
-            true,
+    #[test]
+    fn classifier_answer_delay_follows_the_class_input_rule() {
+        let mut manager = ConnectomeManager::new_for_testing();
+        let class_id = CorticalID::try_from_bytes(b"cdlycls1").unwrap();
+        let class_mem = CorticalID::try_from_bytes(b"mdlymem1").unwrap();
+        manager
+            .add_cortical_area(
+                CorticalArea::new(
+                    class_id,
+                    0,
+                    "Class".to_string(),
+                    feagi_structures::genomic::cortical_area::CorticalAreaDimensions::new(1, 1, 2)
+                        .unwrap(),
+                    (0, 0, 0).into(),
+                    feagi_structures::genomic::cortical_area::CorticalAreaType::Custom(
+                        feagi_structures::genomic::cortical_area::CustomCorticalType::LeakyIntegrateFire,
+                    ),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let mut classifier = feagi_structures::genomic::classifiers::Classifier {
+            classifier_id: "clf-delay".to_string(),
+            name: "delay".to_string(),
+            parent_region_id: "root".to_string(),
+            coordinates_3d: [0, 0, 0],
+            sample_area_ids: Vec::new(),
+            class_bindings: vec![
+                feagi_structures::genomic::classifiers::ClassifierClassBinding {
+                    class_area_id: class_id.as_base_64(),
+                    class_output_area_id: "out".to_string(),
+                },
+            ],
+            sample_memory_id: "smem".to_string(),
+            class_memory_id: class_mem.as_base_64(),
+            error_area_id: "err".to_string(),
+            reward_training: true,
+            answer_feedback_area_id: None,
+            correct_area_id: String::new(),
+            reward_modulator_ids: Vec::new(),
+            answer_latency_bursts: 0,
+            learn_area_id: None,
+            confidence_area_id: None,
+            properties: HashMap::new(),
+        };
+        assert_eq!(
+            manager.classifier_answer_delay_bursts(&classifier),
+            3,
+            "no rule: one burst into class memory, one to fire the memory neuron, one replay"
         );
-        let io = manager.recompute_brain_region_io_registry().unwrap();
-        let outputs = &io.get(&circuit_key).expect("circuit io after unmap").1;
-        assert_eq!(outputs, &vec![error_id.as_base_64()]);
+        manager
+            .get_cortical_area_mut(&class_id)
+            .unwrap()
+            .properties
+            .insert(
+                "cortical_mapping_dst".to_string(),
+                serde_json::json!({ class_mem.as_base_64(): [{"synaptic_delay_bursts": 3}] }),
+            );
+        assert_eq!(manager.classifier_answer_delay_bursts(&classifier), 5);
+        classifier.class_bindings.clear();
+        assert_eq!(manager.classifier_answer_delay_bursts(&classifier), 3);
+    }
+
+    fn eligibility_test_memory_area(
+        bytes: &[u8; 8],
+        name: &str,
+    ) -> crate::models::cortical_area::CorticalArea {
+        use feagi_structures::genomic::cortical_area::{
+            CorticalAreaDimensions, CorticalAreaType, MemoryCorticalType,
+        };
+        let mut area = CorticalArea::new(
+            CorticalID::try_from_bytes(bytes).unwrap(),
+            0,
+            name.to_string(),
+            CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+            (0, 0, 0).into(),
+            CorticalAreaType::Memory(MemoryCorticalType::Memory),
+        )
+        .unwrap();
+        area.properties
+            .insert("is_mem_type".to_string(), serde_json::json!(true));
+        area
+    }
+
+    /// Manager with a sample memory -> class memory rstdp mapping that stores `stored`
+    /// eligibility, registered on the NPU, plus one classifier over it.
+    fn eligibility_fixture(
+        reward_training: bool,
+        stored: u32,
+    ) -> (
+        ConnectomeManager,
+        std::sync::Arc<feagi_npu_burst_engine::TracingMutex<feagi_npu_burst_engine::DynamicNPU>>,
+        CorticalID,
+        CorticalID,
+    ) {
+        let (mut manager, npu) = manager_with_npu();
+        let sample = eligibility_test_memory_area(b"melgsmp1", "sample");
+        let class_mem = eligibility_test_memory_area(b"melgcls1", "class");
+        let (sample_id, class_id) = (sample.cortical_id, class_mem.cortical_id);
+        manager.add_cortical_area(sample).unwrap();
+        manager.add_cortical_area(class_mem).unwrap();
+        manager
+            .update_cortical_mapping(
+                &sample_id,
+                &class_id,
+                vec![serde_json::json!({
+                    "morphology_id": "associative_memory",
+                    "plasticity_flag": true,
+                    "plasticity_mode": "rstdp",
+                    "modulators": [],
+                    "eligibility_decay_bursts": stored,
+                    "plasticity_constant": 1,
+                    "ltp_multiplier": 1,
+                    "ltd_multiplier": 1,
+                    "plasticity_window": 4
+                })],
+            )
+            .unwrap();
+        manager
+            .apply_mapping_plasticity_in_place(&sample_id, &class_id)
+            .unwrap();
+        manager.replace_classifiers(HashMap::from([(
+            "clf-elig".to_string(),
+            feagi_structures::genomic::classifiers::Classifier {
+                classifier_id: "clf-elig".to_string(),
+                name: "elig".to_string(),
+                parent_region_id: "root".to_string(),
+                coordinates_3d: [0, 0, 0],
+                sample_area_ids: Vec::new(),
+                class_bindings: Vec::new(),
+                sample_memory_id: sample_id.as_base_64(),
+                class_memory_id: class_id.as_base_64(),
+                error_area_id: "err".to_string(),
+                reward_training,
+                answer_feedback_area_id: None,
+                correct_area_id: String::new(),
+                reward_modulator_ids: Vec::new(),
+                answer_latency_bursts: 0,
+                learn_area_id: None,
+                confidence_area_id: None,
+                properties: HashMap::new(),
+            },
+        )]));
+        (manager, npu, sample_id, class_id)
+    }
+
+    fn stored_and_npu_eligibility(
+        manager: &ConnectomeManager,
+        npu: &std::sync::Arc<
+            feagi_npu_burst_engine::TracingMutex<feagi_npu_burst_engine::DynamicNPU>,
+        >,
+        sample_id: &CorticalID,
+        class_id: &CorticalID,
+    ) -> (u64, u32) {
+        let stored = manager.get_mapping_rules(sample_id, class_id).unwrap()[0]
+            ["eligibility_decay_bursts"]
+            .as_u64()
+            .unwrap();
+        let npu_value = npu
+            .lock()
+            .unwrap()
+            .stdp_mapping_params(
+                manager.cortical_id_to_idx[sample_id],
+                manager.cortical_id_to_idx[class_id],
+            )
+            .unwrap()
+            .eligibility_decay_bursts;
+        (stored, npu_value)
+    }
+
+    #[test]
+    fn classifier_reward_eligibility_refreshes_on_sync_and_is_idempotent() {
+        let (mut manager, npu, sample_id, class_id) = eligibility_fixture(true, 4);
+        assert_eq!(
+            stored_and_npu_eligibility(&manager, &npu, &sample_id, &class_id),
+            (4, 4)
+        );
+        manager.apply_loaded_classifier_assemblies();
+        // Default circuit: answer delay 3, so eligibility 5, in the rule and on the NPU.
+        assert_eq!(
+            stored_and_npu_eligibility(&manager, &npu, &sample_id, &class_id),
+            (5, 5)
+        );
+        let rules_after_first = manager.get_mapping_rules(&sample_id, &class_id);
+        manager.apply_loaded_classifier_assemblies();
+        assert_eq!(
+            manager.get_mapping_rules(&sample_id, &class_id),
+            rules_after_first
+        );
+        assert_eq!(
+            stored_and_npu_eligibility(&manager, &npu, &sample_id, &class_id),
+            (5, 5)
+        );
+    }
+
+    #[test]
+    fn class_input_mapping_delay_edit_resyncs_answer_delay_and_eligibility() {
+        use feagi_structures::genomic::classifiers::{
+            classifier_answer_delay_bursts, classifier_reward_eligibility_bursts,
+            ClassifierClassBinding,
+        };
+        let (mut manager, npu, sample_id, class_id) = eligibility_fixture(true, 4);
+        let input = eligibility_test_memory_area(b"melgin01", "input");
+        let other = eligibility_test_memory_area(b"melgoth1", "other");
+        let output = eligibility_test_memory_area(b"melgout1", "output");
+        let (input_id, other_id, output_id) =
+            (input.cortical_id, other.cortical_id, output.cortical_id);
+        manager.add_cortical_area(input).unwrap();
+        manager.add_cortical_area(other).unwrap();
+        manager.add_cortical_area(output).unwrap();
+        let mut classifier = manager.get_classifier("clf-elig").unwrap().clone();
+        classifier.class_bindings = vec![ClassifierClassBinding {
+            class_area_id: input_id.as_base_64(),
+            class_output_area_id: output_id.as_base_64(),
+        }];
+        classifier.error_area_id = other_id.as_base_64();
+        manager.replace_classifiers(HashMap::from([("clf-elig".to_string(), classifier)]));
+        let set_delay = |manager: &mut ConnectomeManager, delay: u64| {
+            manager
+                .update_cortical_mapping(
+                    &input_id,
+                    &class_id,
+                    vec![serde_json::json!({
+                        "morphology_id": "episodic_memory",
+                        "synaptic_delay_bursts": delay
+                    })],
+                )
+                .unwrap();
+        };
+        let delays = |npu: &std::sync::Arc<
+            feagi_npu_burst_engine::TracingMutex<feagi_npu_burst_engine::DynamicNPU>,
+        >| npu.lock().unwrap().classifier_error_watch_answer_delays();
+
+        set_delay(&mut manager, 1);
+        let (answer_1, elig_1) = (
+            classifier_answer_delay_bursts(1),
+            classifier_reward_eligibility_bursts(classifier_answer_delay_bursts(1)),
+        );
+        assert_eq!(
+            stored_and_npu_eligibility(&manager, &npu, &sample_id, &class_id),
+            (u64::from(elig_1), elig_1)
+        );
+        assert_eq!(delays(&npu), vec![answer_1]);
+
+        set_delay(&mut manager, 2);
+        let (answer_2, elig_2) = (
+            classifier_answer_delay_bursts(2),
+            classifier_reward_eligibility_bursts(classifier_answer_delay_bursts(2)),
+        );
+        assert_ne!(answer_1, answer_2);
+        assert_eq!(delays(&npu), vec![answer_2]);
+        assert_eq!(
+            stored_and_npu_eligibility(&manager, &npu, &sample_id, &class_id),
+            (u64::from(elig_2), elig_2)
+        );
+
+        // An unrelated mapping edit changes nothing, even with a stale stored eligibility.
+        manager
+            .update_cortical_mapping(
+                &other_id,
+                &class_id,
+                vec![serde_json::json!({
+                    "morphology_id": "episodic_memory",
+                    "synaptic_delay_bursts": 9
+                })],
+            )
+            .unwrap();
+        assert_eq!(delays(&npu), vec![answer_2]);
+        assert_eq!(
+            stored_and_npu_eligibility(&manager, &npu, &sample_id, &class_id),
+            (u64::from(elig_2), elig_2)
+        );
+    }
+
+    #[test]
+    fn classifier_reward_eligibility_left_alone_without_reward_training() {
+        let (mut manager, npu, sample_id, class_id) = eligibility_fixture(false, 4);
+        manager.apply_loaded_classifier_assemblies();
+        assert_eq!(
+            stored_and_npu_eligibility(&manager, &npu, &sample_id, &class_id),
+            (4, 4)
+        );
     }
 
     #[test]
@@ -12958,8 +16556,8 @@ mod tests {
             class_memory_id: "mcmem1".to_string(),
             reward_training: false,
             answer_feedback_area_id: None,
-            pain_area_id: None,
-            pleasure_area_id: None,
+            correct_area_id: String::new(),
+            reward_modulator_ids: Vec::new(),
             answer_latency_bursts: 0,
             learn_area_id: None,
             confidence_area_id: None,
@@ -12977,6 +16575,266 @@ mod tests {
         assert_ne!(
             hash_after_remove, hash_after_clear,
             "removing a classifier must change classifiers_hash"
+        );
+    }
+
+    #[test]
+    fn generated_memory_twin_edge_ignores_region_io_designation() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        use feagi_structures::genomic::brain_regions::{RegionID, RegionType};
+        use feagi_structures::genomic::cortical_area::{
+            CorticalAreaDimensions, CorticalAreaType, CorticalID, CustomCorticalType,
+            MemoryCorticalType,
+        };
+
+        use feagi_npu_burst_engine::backend::CPUBackend;
+        use feagi_npu_burst_engine::TracingMutex;
+        use feagi_npu_burst_engine::{DynamicNPU, RustNPU};
+        use feagi_npu_runtime::StdRuntime;
+        use std::sync::Arc;
+
+        let npu = RustNPU::new(StdRuntime, CPUBackend::new(), 10_000, 10_000, 10)
+            .expect("Failed to create NPU");
+        let dyn_npu = Arc::new(TracingMutex::new(DynamicNPU::F32(npu), "TestNPU"));
+        let mut manager = ConnectomeManager::new_for_testing_with_npu(dyn_npu);
+        feagi_evolutionary::templates::add_core_morphologies(&mut manager.morphology_registry);
+        let root_id = RegionID::new();
+        let r1_id = RegionID::new();
+        let r2_id = RegionID::new();
+        let root_key = root_id.to_string();
+        let r1_key = r1_id.to_string();
+        let r2_key = r2_id.to_string();
+        for (id, name, parent) in [
+            (root_id, "Root", None),
+            (r1_id, "R1", Some(root_key.clone())),
+            (r2_id, "R2", Some(root_key.clone())),
+        ] {
+            manager
+                .add_brain_region(
+                    BrainRegion::new(id, name.to_string(), RegionType::Undefined).unwrap(),
+                    parent,
+                )
+                .unwrap();
+        }
+
+        let upstream_id = CorticalID::try_from_bytes(b"cupstrm1").unwrap();
+        let other_id = CorticalID::try_from_bytes(b"cother01").unwrap();
+        let mem_id = CorticalID::try_from_bytes(b"mtwinio1").unwrap();
+        for (idx, (id, name)) in [(upstream_id, "upstream"), (other_id, "other")]
+            .into_iter()
+            .enumerate()
+        {
+            let area = CorticalArea::new(
+                id,
+                idx as u32,
+                name.to_string(),
+                CorticalAreaDimensions::new(2, 2, 1).unwrap(),
+                (0, 0, 0).into(),
+                CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+            )
+            .unwrap();
+            manager.add_cortical_area(area).unwrap();
+        }
+        let mut mem = CorticalArea::new(
+            mem_id,
+            2,
+            "mem".to_string(),
+            CorticalAreaDimensions::new(2, 2, 1).unwrap(),
+            (0, 0, 0).into(),
+            CorticalAreaType::Memory(MemoryCorticalType::Memory),
+        )
+        .unwrap();
+        mem.properties
+            .insert("is_mem_type".to_string(), serde_json::json!(true));
+        mem.properties
+            .insert("temporal_depth".to_string(), serde_json::json!(1));
+        manager.add_cortical_area(mem).unwrap();
+
+        // R1 holds the memory area (designated input); R2 holds the upstream and another area.
+        manager
+            .brain_regions
+            .get_region_mut(&r1_key)
+            .expect("region")
+            .add_area(mem_id);
+        manager
+            .brain_regions
+            .get_region_mut(&r2_key)
+            .expect("region")
+            .add_area(upstream_id);
+        manager
+            .brain_regions
+            .get_region_mut(&r2_key)
+            .expect("region")
+            .add_area(other_id);
+        manager
+            .brain_regions
+            .get_region_mut(&r1_key)
+            .expect("R1")
+            .properties
+            .insert(
+                "designated_inputs".to_string(),
+                serde_json::json!([mem_id.as_base_64()]),
+            );
+
+        manager
+            .brain_regions
+            .get_region_mut(&r2_key)
+            .expect("R2")
+            .properties
+            .insert(
+                "designated_outputs".to_string(),
+                serde_json::json!([upstream_id.as_base_64()]),
+            );
+
+        // (a) upstream -> memory episodic mapping creates the memory -> twin episodic edge.
+        manager
+            .update_cortical_mapping(
+                &upstream_id,
+                &mem_id,
+                vec![serde_json::json!({
+                    "morphology_id": "episodic_memory",
+                    "morphology_scalar": 1,
+                    "postSynapticCurrent_multiplier": 1.0,
+                })],
+            )
+            .unwrap();
+        manager
+            .regenerate_synapses_for_mapping(&upstream_id, &mem_id)
+            .unwrap();
+        let memory_area = manager.get_cortical_area(&mem_id).unwrap();
+        let twin_key = memory_area
+            .properties
+            .get("memory_twin_areas")
+            .and_then(|v| v.as_object())
+            .and_then(|map| map.get(&upstream_id.as_base_64()))
+            .and_then(|v| v.as_str())
+            .expect("twin entry for upstream")
+            .to_string();
+        let twin_rules = memory_area
+            .properties
+            .get("cortical_mapping_dst")
+            .and_then(|v| v.as_object())
+            .and_then(|map| map.get(&twin_key))
+            .and_then(|v| v.as_array())
+            .expect("memory -> twin mapping");
+        assert!(twin_rules.iter().any(|rule| {
+            rule.get("morphology_id").and_then(|v| v.as_str()) == Some("episodic_memory")
+        }));
+
+        // (b) rebuilding the generated twin mappings must not trip region IO designation.
+        manager
+            .rebuild_memory_twin_mappings()
+            .expect("twin rebuild must ignore region IO designation");
+
+        // (c) a user-authored edge out of the designated input is still rejected.
+        let err = manager
+            .update_cortical_mapping(
+                &mem_id,
+                &other_id,
+                vec![serde_json::json!({
+                    "morphology_id": "associative_memory",
+                    "postSynapticCurrent_multiplier": 1.0,
+                })],
+            )
+            .unwrap_err();
+        assert!(
+            matches!(err, BduError::RegionIoPolicyViolation(_)),
+            "expected RegionIoPolicyViolation, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn regenerate_mapping_returns_error_when_memory_twin_cannot_be_created() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        use feagi_npu_burst_engine::backend::CPUBackend;
+        use feagi_npu_burst_engine::TracingMutex;
+        use feagi_npu_burst_engine::{DynamicNPU, RustNPU};
+        use feagi_npu_runtime::StdRuntime;
+        use feagi_structures::genomic::brain_regions::{RegionID, RegionType};
+        use feagi_structures::genomic::cortical_area::{
+            CorticalAreaDimensions, CorticalAreaType, CorticalID, CustomCorticalType,
+            MemoryCorticalType,
+        };
+        use std::sync::Arc;
+
+        let npu = RustNPU::new(StdRuntime, CPUBackend::new(), 10_000, 10_000, 10)
+            .expect("Failed to create NPU");
+        let dyn_npu = Arc::new(TracingMutex::new(DynamicNPU::F32(npu), "TestNPU"));
+        let mut manager = ConnectomeManager::new_for_testing_with_npu(dyn_npu);
+        feagi_evolutionary::templates::add_core_morphologies(&mut manager.morphology_registry);
+
+        // A non-root region exists, but both areas are only in root, so no twin region is available.
+        let root_id = RegionID::new();
+        let child_id = RegionID::new();
+        let root_key = root_id.to_string();
+        manager
+            .add_brain_region(
+                BrainRegion::new(root_id, "Root".to_string(), RegionType::Undefined).unwrap(),
+                None,
+            )
+            .unwrap();
+        manager
+            .add_brain_region(
+                BrainRegion::new(child_id, "Child".to_string(), RegionType::Undefined).unwrap(),
+                Some(root_key.clone()),
+            )
+            .unwrap();
+
+        let upstream_id = CorticalID::try_from_bytes(b"cupstrm2").unwrap();
+        let mem_id = CorticalID::try_from_bytes(b"mtwinerr").unwrap();
+        let upstream = CorticalArea::new(
+            upstream_id,
+            0,
+            "upstream".to_string(),
+            CorticalAreaDimensions::new(2, 2, 1).unwrap(),
+            (0, 0, 0).into(),
+            CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+        )
+        .unwrap();
+        let mut mem = CorticalArea::new(
+            mem_id,
+            1,
+            "mem".to_string(),
+            CorticalAreaDimensions::new(2, 2, 1).unwrap(),
+            (0, 0, 0).into(),
+            CorticalAreaType::Memory(MemoryCorticalType::Memory),
+        )
+        .unwrap();
+        mem.properties
+            .insert("is_mem_type".to_string(), serde_json::json!(true));
+        mem.properties
+            .insert("temporal_depth".to_string(), serde_json::json!(1));
+        manager.add_cortical_area(upstream).unwrap();
+        manager.add_cortical_area(mem).unwrap();
+        for id in [upstream_id, mem_id] {
+            manager
+                .brain_regions
+                .get_region_mut(&root_key)
+                .expect("root")
+                .add_area(id);
+        }
+
+        manager
+            .update_cortical_mapping(
+                &upstream_id,
+                &mem_id,
+                vec![serde_json::json!({
+                    "morphology_id": "episodic_memory",
+                    "morphology_scalar": 1,
+                    "postSynapticCurrent_multiplier": 1.0,
+                })],
+            )
+            .unwrap();
+        let err = manager
+            .regenerate_synapses_for_mapping(&upstream_id, &mem_id)
+            .expect_err("twin creation failure must surface from regeneration");
+        assert!(
+            err.to_string().contains("twin"),
+            "error should name the twin failure, got {err}"
         );
     }
 
@@ -13036,12 +16894,9 @@ mod tests {
         let io = manager.recompute_brain_region_io_registry().unwrap();
         let child_inputs = &io.get(&child_key).expect("child region io").0;
         assert!(
-            child_inputs.contains(&member_id.as_base_64()),
-            "a designated member must stay a region input; got {child_inputs:?}"
-        );
-        assert!(
-            !child_inputs.contains(&stale_id.as_base_64()),
-            "a designated id that is not a member must not become a region input; got {child_inputs:?}"
+            !child_inputs.contains(&stale_id.as_base_64())
+                && !child_inputs.contains(&member_id.as_base_64()),
+            "designated ids are not observed traffic; got {child_inputs:?}"
         );
         let stored = manager
             .brain_regions
@@ -13390,8 +17245,8 @@ mod tests {
             class_memory_id: "mcmem001".to_string(),
             reward_training: false,
             answer_feedback_area_id: None,
-            pain_area_id: None,
-            pleasure_area_id: None,
+            correct_area_id: String::new(),
+            reward_modulator_ids: Vec::new(),
             answer_latency_bursts: 0,
             learn_area_id: None,
             confidence_area_id: None,
@@ -13425,6 +17280,9 @@ mod tests {
 
     #[test]
     fn classifier_stamp_survives_field_mapping_delete() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         use feagi_npu_burst_engine::backend::CPUBackend;
         use feagi_npu_burst_engine::TracingMutex;
         use feagi_npu_burst_engine::{DynamicNPU, RustNPU};
@@ -13509,8 +17367,8 @@ mod tests {
             class_memory_id: "mcmem001".to_string(),
             reward_training: false,
             answer_feedback_area_id: None,
-            pain_area_id: None,
-            pleasure_area_id: None,
+            correct_area_id: String::new(),
+            reward_modulator_ids: Vec::new(),
             answer_latency_bursts: 0,
             learn_area_id: None,
             confidence_area_id: None,
@@ -13753,6 +17611,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -13782,8 +17641,8 @@ mod tests {
                 class_memory_id: class_mem_id.as_base_64(),
                 reward_training: false,
                 answer_feedback_area_id: None,
-                pain_area_id: None,
-                pleasure_area_id: None,
+                correct_area_id: String::new(),
+                reward_modulator_ids: Vec::new(),
                 answer_latency_bursts: 0,
                 learn_area_id: None,
                 confidence_area_id: None,
@@ -13966,6 +17825,7 @@ mod tests {
             cortical_areas: HashMap::new(),
             brain_regions: HashMap::new(),
             classifiers: HashMap::new(),
+            io_plates: HashMap::new(),
             morphologies: feagi_evolutionary::MorphologyRegistry::new(),
             modulators: feagi_evolutionary::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),
@@ -13995,8 +17855,8 @@ mod tests {
                 class_memory_id: class_mem_id.as_base_64(),
                 reward_training: false,
                 answer_feedback_area_id: None,
-                pain_area_id: None,
-                pleasure_area_id: None,
+                correct_area_id: String::new(),
+                reward_modulator_ids: Vec::new(),
                 answer_latency_bursts: 0,
                 learn_area_id: None,
                 confidence_area_id: None,
@@ -14033,5 +17893,506 @@ mod tests {
             Some("sample_memory")
         );
         assert!(manager.build_memory_scan_config(&mem_id).is_none());
+    }
+
+    fn classifier_reward_test_npu(
+    ) -> Arc<feagi_npu_burst_engine::TracingMutex<feagi_npu_burst_engine::DynamicNPU>> {
+        use feagi_npu_burst_engine::modulator_engine::ModulatorBinding;
+        use feagi_structures::genomic::ModulatorKind;
+        let npu = Arc::new(feagi_npu_burst_engine::TracingMutex::new(
+            feagi_npu_burst_engine::DynamicNPU::new_f32(
+                feagi_npu_runtime::StdRuntime::new(),
+                feagi_npu_burst_engine::backend::CPUBackend::new(),
+                16,
+                16,
+                8,
+            )
+            .unwrap(),
+            "classifier-reward-test-npu",
+        ));
+        let binding = |id: &str, kind: ModulatorKind, idx: u32| ModulatorBinding {
+            instance_id: id.to_string(),
+            kind,
+            magnitude_percent: 100.0,
+            graded: false,
+            full_scale_potential: 1.0,
+            driver_cortical_idx: idx,
+
+            recency_window_bursts: None,
+        };
+        npu.lock().unwrap().set_modulator_bindings(vec![
+            binding("pleasure", ModulatorKind::Reward, 20),
+            binding("pain", ModulatorKind::Reward, 21),
+            binding("eta", ModulatorKind::LearningRate, 22),
+        ]);
+        npu
+    }
+
+    fn register_classifier_reward_rule(
+        npu: &Arc<feagi_npu_burst_engine::TracingMutex<feagi_npu_burst_engine::DynamicNPU>>,
+        modulators: serde_json::Value,
+    ) -> BduResult<()> {
+        let src = CorticalID::try_from_bytes(b"mcsrc001").unwrap();
+        let dst = CorticalID::try_from_bytes(b"mcdst001").unwrap();
+        // Rule shape produced by feagi-api `classifier_reward_mapping_rule`: standard R-STDP
+        // over the reward sources in `modulators`.
+        let rule = serde_json::json!({
+            "morphology_id": "associative_memory",
+            "plasticity_flag": true,
+            "plasticity_mode": "rstdp",
+            "modulators": modulators,
+            "eligibility_decay_bursts": 4,
+            "plasticity_constant": 1,
+            "ltp_multiplier": 1,
+            "ltd_multiplier": 1,
+            "plasticity_window": 4
+        });
+        ConnectomeManager::register_stdp_mapping_for_rule(
+            npu,
+            &src,
+            &dst,
+            1,
+            2,
+            rule.as_object().unwrap(),
+            false,
+            1.0,
+            feagi_npu_neural::SynapseType::Excitatory,
+            1,
+        )
+    }
+
+    #[test]
+    fn classifier_reward_rule_registers_as_standard_rstdp() {
+        let npu = classifier_reward_test_npu();
+        let result = register_classifier_reward_rule(&npu, serde_json::json!(["pleasure", "pain"]));
+        assert!(result.is_ok(), "reward mapping rejected: {:?}", result);
+    }
+
+    #[test]
+    fn classifier_reward_rule_without_sources_registers() {
+        let npu = classifier_reward_test_npu();
+        let result = register_classifier_reward_rule(&npu, serde_json::json!([]));
+        assert!(
+            result.is_ok(),
+            "empty reward sources rejected: {:?}",
+            result
+        );
+    }
+
+    fn stdp_rule(weight: f64) -> serde_json::Value {
+        serde_json::json!({
+            "morphology_id": "projector",
+            "morphology_scalar": [1, 1, 1],
+            "postSynapticCurrent_multiplier": weight,
+            "plasticity_flag": true,
+            "plasticity_constant": 1,
+            "ltp_multiplier": 1,
+            "ltd_multiplier": 1,
+            "plasticity_window": 1,
+        })
+    }
+
+    /// Deleting a plastic mapping between two dense areas must drop its synapses, and
+    /// recreating the mapping must start from the rule's initial weight, not the learned one.
+    #[test]
+    fn test_delete_then_recreate_dense_plastic_mapping_resets_weights() {
+        use feagi_npu_neural::types::{NeuronId, SynapticWeight};
+        let (mut manager, dyn_npu) = manager_with_npu();
+        let src = custom_area_1x1x1(b"cwrsrc01", "src");
+        let dst = custom_area_1x1x1(b"cwrdst01", "dst");
+        let (src_id, dst_id) = (src.cortical_id, dst.cortical_id);
+        manager.add_cortical_area(src).unwrap();
+        manager.add_cortical_area(dst).unwrap();
+        let s0 = manager
+            .add_neuron(&src_id, 0, 0, 0, 1.0, 0.0, 0.1, 0.0, 0, 1, 1.0, 3, 1, false)
+            .unwrap();
+        let t0 = manager
+            .add_neuron(&dst_id, 0, 0, 0, 1.0, 0.0, 0.1, 0.0, 0, 1, 1.0, 3, 1, false)
+            .unwrap();
+
+        manager
+            .update_cortical_mapping(&src_id, &dst_id, vec![stdp_rule(2.0)])
+            .unwrap();
+        let created = manager
+            .regenerate_synapses_for_mapping(&src_id, &dst_id)
+            .unwrap();
+        assert_eq!(created, 1);
+        {
+            let mut npu = dyn_npu.lock().unwrap();
+            assert!(npu.update_synapse_weight(
+                NeuronId(s0 as u32),
+                NeuronId(t0 as u32),
+                SynapticWeight(9.0)
+            ));
+            assert_eq!(npu.get_outgoing_synapses(s0 as u32)[0].1, 9.0);
+        }
+
+        manager
+            .update_cortical_mapping(&src_id, &dst_id, Vec::new())
+            .unwrap();
+        manager
+            .regenerate_synapses_for_mapping(&src_id, &dst_id)
+            .unwrap();
+        {
+            let npu = dyn_npu.lock().unwrap();
+            assert!(npu.get_outgoing_synapses(s0 as u32).is_empty());
+            assert_eq!(npu.get_synapse_count(), 0);
+        }
+
+        manager
+            .update_cortical_mapping(&src_id, &dst_id, vec![stdp_rule(2.0)])
+            .unwrap();
+        manager
+            .regenerate_synapses_for_mapping(&src_id, &dst_id)
+            .unwrap();
+        let npu = dyn_npu.lock().unwrap();
+        let out = npu.get_outgoing_synapses(s0 as u32);
+        assert_eq!(out.len(), 1);
+        assert_eq!(
+            out[0].1, 2.0,
+            "recreated synapse must carry the rule weight"
+        );
+    }
+
+    /// A synapse learned from a dynamic memory neuron (id outside dense neuron storage)
+    /// must be pruned when its mapping is deleted. Before the fix the prune only looked at
+    /// dense neurons, so the learned synapse and its weight survived delete + recreate.
+    #[test]
+    fn test_delete_associative_mapping_prunes_memory_neuron_synapses() {
+        use feagi_npu_burst_engine::fire_structures::FIRE_KIND_EPISODIC_MEMORY;
+        use feagi_npu_neural::types::NeuronId;
+        use feagi_structures::genomic::cortical_area::{
+            CorticalAreaDimensions, CorticalAreaType, CorticalID, MemoryCorticalType,
+        };
+        const MEMORY_NEURON_ID_START: u32 = 50_000_000;
+
+        let (mut manager, dyn_npu) = manager_with_npu();
+        let mem_id = CorticalID::try_from_bytes(b"mmemdel1").unwrap();
+        let mut mem_area = crate::models::cortical_area::CorticalArea::new(
+            mem_id,
+            0,
+            "Memory".to_string(),
+            CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+            (0, 0, 0).into(),
+            CorticalAreaType::Memory(MemoryCorticalType::Memory),
+        )
+        .unwrap();
+        mem_area
+            .properties
+            .insert("is_mem_type".to_string(), serde_json::json!(true));
+        mem_area
+            .properties
+            .insert("temporal_depth".to_string(), serde_json::json!(1));
+        let dst = custom_area_1x1x1(b"cmemdel1", "Drive");
+        let dst_id = dst.cortical_id;
+        manager.add_cortical_area(mem_area).unwrap();
+        manager.add_cortical_area(dst).unwrap();
+        let d0 = manager
+            .add_neuron(
+                &dst_id,
+                0,
+                0,
+                0,
+                1.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                false,
+            )
+            .unwrap();
+        let rule = serde_json::json!({
+            "morphology_id": "associative_memory",
+            "morphology_scalar": [1, 1, 1],
+            "postSynapticCurrent_multiplier": 1.0,
+            "plasticity_flag": true,
+            "plasticity_constant": 1,
+            "ltp_multiplier": 1,
+            "ltd_multiplier": 1,
+            "plasticity_window": 1,
+        });
+        manager
+            .update_cortical_mapping(&mem_id, &dst_id, vec![rule.clone()])
+            .unwrap();
+        manager
+            .regenerate_synapses_for_mapping(&mem_id, &dst_id)
+            .unwrap();
+        let mem_idx = manager.get_cortical_idx(&mem_id).unwrap();
+
+        let mem_neuron = MEMORY_NEURON_ID_START + 1;
+        {
+            let mut npu = dyn_npu.lock().unwrap();
+            npu.register_dynamic_neuron_mapping(mem_neuron, mem_id);
+            for _ in 0..3 {
+                npu.inject_memory_neuron_to_fcl_with_kind(
+                    mem_neuron,
+                    mem_idx,
+                    2.0,
+                    FIRE_KIND_EPISODIC_MEMORY,
+                );
+                npu.inject_sensory_with_potentials(&[(NeuronId(d0 as u32), 128.0)]);
+                npu.process_burst().unwrap();
+            }
+            assert_eq!(npu.get_outgoing_synapses(mem_neuron).len(), 1);
+            // The weight reset must also cover the learned memory-neuron synapse.
+            let dst_idx = manager.get_cortical_idx(&dst_id).unwrap();
+            assert_eq!(npu.reset_mapping_synapse_weights(mem_idx, dst_idx, 0.5), 1);
+            assert_eq!(npu.get_outgoing_synapses(mem_neuron)[0].1, 0.5);
+        }
+
+        manager
+            .update_cortical_mapping(&mem_id, &dst_id, Vec::new())
+            .unwrap();
+        manager
+            .regenerate_synapses_for_mapping(&mem_id, &dst_id)
+            .unwrap();
+        let npu = dyn_npu.lock().unwrap();
+        assert!(
+            npu.get_outgoing_synapses(mem_neuron).is_empty(),
+            "learned memory -> destination synapse must not survive mapping deletion"
+        );
+        assert_eq!(npu.get_synapse_count(), 0);
+    }
+
+    #[test]
+    fn plastic_rule_options_are_validated_before_a_mapping_is_stored() {
+        let check = |rule: serde_json::Value| {
+            ConnectomeManager::validate_plastic_rule_options(
+                rule.as_object().unwrap(),
+                "src",
+                "dst",
+            )
+        };
+        assert!(check(
+            serde_json::json!({"plasticity_mode": "rstdp", "eligibility_decay_bursts": 20})
+        )
+        .is_ok());
+        assert!(check(
+            serde_json::json!({"plasticity_mode": "stdp", "max_weight": 5.0, "plasticity_eta": 0.5})
+        )
+        .is_ok());
+        assert!(check(serde_json::json!({})).is_ok(), "absent mode is stdp");
+        let eligibility =
+            check(serde_json::json!({"plasticity_mode": "stdp", "eligibility_decay_bursts": 5}));
+        assert!(eligibility
+            .unwrap_err()
+            .contains("only valid when plasticity_mode='rstdp'"));
+        assert!(check(serde_json::json!({"eligibility_decay_bursts": 5})).is_err());
+        assert!(check(serde_json::json!({"plasticity_mode": "wat"})).is_err());
+        assert!(check(serde_json::json!({"max_weight": -1.0})).is_err());
+        assert!(check(serde_json::json!({"plasticity_eta": 0.0})).is_err());
+        assert!(check(serde_json::json!({"plasticity_mode": "off", "max_weight": 2.0})).is_err());
+        assert!(
+            check(serde_json::json!({"plasticity_mode": "off", "plasticity_eta": 2.0})).is_err()
+        );
+    }
+
+    #[test]
+    fn one_sided_firing_rule_option_defaults_validates_and_is_plasticity_only() {
+        use feagi_npu_burst_engine::npu::OneSidedFiring;
+        let parse = |rule: serde_json::Value| {
+            ConnectomeManager::parse_one_sided_firing(rule.as_object().unwrap(), "src", "dst")
+        };
+        // Missing (or null) field resolves to the default; known values parse.
+        assert_eq!(parse(serde_json::json!({})), Ok(OneSidedFiring::Decrement));
+        assert_eq!(
+            parse(serde_json::json!({"one_sided_firing": null})),
+            Ok(OneSidedFiring::Decrement)
+        );
+        assert_eq!(
+            parse(serde_json::json!({"one_sided_firing": "decrement"})),
+            Ok(OneSidedFiring::Decrement)
+        );
+        assert_eq!(
+            parse(serde_json::json!({"one_sided_firing": "ignore"})),
+            Ok(OneSidedFiring::Ignore)
+        );
+        // Unknown values and wrong types are refused with a message naming the mapping.
+        let unknown = parse(serde_json::json!({"one_sided_firing": "increment"})).unwrap_err();
+        assert!(unknown.contains("Unknown one_sided_firing 'increment'"));
+        assert!(unknown.contains("src -> dst"));
+        assert!(parse(serde_json::json!({"one_sided_firing": 1})).is_err());
+        // The same check guards a mapping update before anything is stored.
+        let validate = |rule: serde_json::Value| {
+            ConnectomeManager::validate_plastic_rule_options(
+                rule.as_object().unwrap(),
+                "src",
+                "dst",
+            )
+        };
+        assert!(validate(serde_json::json!({"one_sided_firing": "ignore"})).is_ok());
+        assert!(validate(serde_json::json!({"one_sided_firing": "bogus"})).is_err());
+        // Changing only this option re-registers plasticity in place (no synapse rebuild) and
+        // the value survives a JSON round trip of the stored rule.
+        let rule = |value: &str| {
+            serde_json::json!({
+                "morphology_id": "projector", "plasticity_flag": true,
+                "plasticity_constant": 1, "ltp_multiplier": 1, "ltd_multiplier": 1,
+                "plasticity_window": 1, "one_sided_firing": value
+            })
+        };
+        assert!(ConnectomeManager::mapping_rules_differ_only_in_plasticity(
+            &[rule("decrement")],
+            &[rule("ignore")]
+        ));
+        let round_trip: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&rule("ignore")).unwrap()).unwrap();
+        assert_eq!(round_trip["one_sided_firing"], "ignore");
+    }
+
+    /// One mapping that cannot be applied (a rule naming a modulator the genome never defined)
+    /// must not stop the source area's other mappings from getting their synapses.
+    #[test]
+    fn a_failing_mapping_does_not_take_the_sources_other_mappings_down() {
+        let _state_guard = PREPARE_FOR_NEW_GENOME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        use feagi_npu_burst_engine::backend::CPUBackend;
+        use feagi_npu_burst_engine::{DynamicNPU, RustNPU, TracingMutex};
+        use feagi_npu_runtime::StdRuntime;
+        use feagi_structures::genomic::cortical_area::{
+            CorticalAreaDimensions, CorticalAreaType, CustomCorticalType,
+        };
+
+        let npu = RustNPU::new(StdRuntime, CPUBackend::new(), 10_000, 10_000, 10).unwrap();
+        let dyn_npu = Arc::new(TracingMutex::new(DynamicNPU::F32(npu), "TestNPU"));
+        let mut mgr = ConnectomeManager::new_for_testing_with_npu(dyn_npu);
+        mgr.setup_core_morphologies_for_testing();
+        let make = |mgr: &mut ConnectomeManager, bytes: &[u8; 8]| {
+            let id = CorticalID::try_from_bytes(bytes).unwrap();
+            mgr.add_cortical_area(
+                CorticalArea::new(
+                    id,
+                    0,
+                    "a".to_string(),
+                    CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+                    (0, 0, 0).into(),
+                    CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            mgr.add_neuron(&id, 0, 0, 0, 1.0, 0.0, 0.1, 0.0, 0, 1, 1.0, 3, 1, false)
+                .unwrap();
+            id
+        };
+        let src = make(&mut mgr, b"cfpsrc01");
+        let mut dsts = [
+            make(&mut mgr, b"cfpdst01"),
+            make(&mut mgr, b"cfpdst02"),
+            make(&mut mgr, b"cfpdst03"),
+        ];
+        // The dstmap is walked in key order; the middle destination is the bad one.
+        dsts.sort_by_key(|id| id.as_base_64());
+        let rule = |bad: bool| {
+            let mut rule = serde_json::json!({
+                "morphology_id": "projector",
+                "morphology_scalar": [1, 1, 1],
+                "postSynapticCurrent_multiplier": 1.0,
+                "plasticity_flag": false,
+                "plasticity_constant": 0,
+                "ltp_multiplier": 1,
+                "ltd_multiplier": 1,
+                "plasticity_window": 10,
+                "synaptic_delay_bursts": 1,
+            });
+            if bad {
+                let object = rule.as_object_mut().unwrap();
+                object.insert("plasticity_flag".into(), serde_json::json!(true));
+                object.insert("plasticity_mode".into(), serde_json::json!("rstdp"));
+                object.insert("eligibility_decay_bursts".into(), serde_json::json!(20));
+                object.insert("modulators".into(), serde_json::json!(["never_defined"]));
+            }
+            rule
+        };
+        let dstmap: serde_json::Map<String, serde_json::Value> = dsts
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (id.as_base_64(), serde_json::json!([rule(i == 1)])))
+            .collect();
+        mgr.get_cortical_area_mut(&src).unwrap().properties.insert(
+            "cortical_mapping_dst".to_string(),
+            serde_json::Value::Object(dstmap),
+        );
+
+        let result = mgr.apply_cortical_mapping(&src);
+        let error = result
+            .expect_err("the bad mapping is still reported")
+            .to_string();
+        assert!(error.contains("1 of 3 mappings"), "{error}");
+        assert!(error.contains("not synaptic instances"), "{error}");
+        assert_eq!(
+            mgr.count_mapping_synapses(&src, &dsts[0]),
+            1,
+            "before the bad one"
+        );
+        assert_eq!(mgr.count_mapping_synapses(&src, &dsts[1]), 0, "the bad one");
+        assert_eq!(
+            mgr.count_mapping_synapses(&src, &dsts[2]),
+            1,
+            "after the bad one"
+        );
+    }
+
+    /// Areas of one genome must report one unit: a legacy percent (100) and the fraction (1) are
+    /// the same excitability and are both stored and reported as the fraction.
+    #[test]
+    fn excitability_is_stored_and_reported_as_a_fraction() {
+        use crate::models::CorticalAreaExt;
+        use feagi_structures::genomic::cortical_area::{
+            CorticalAreaDimensions, CorticalAreaType, CustomCorticalType,
+        };
+
+        let mut mgr = ConnectomeManager::new_for_testing();
+        let mut make = |bytes: &[u8; 8], value: Option<serde_json::Value>| {
+            let id = CorticalID::try_from_bytes(bytes).unwrap();
+            let mut area = CorticalArea::new(
+                id,
+                0,
+                "a".to_string(),
+                CorticalAreaDimensions::new(1, 1, 1).unwrap(),
+                (0, 0, 0).into(),
+                CorticalAreaType::Custom(CustomCorticalType::LeakyIntegrateFire),
+            )
+            .unwrap();
+            if let Some(value) = value {
+                area.properties
+                    .insert("neuron_excitability".to_string(), value);
+            }
+            mgr.add_cortical_area(area).unwrap();
+            id
+        };
+        let percent = make(b"cexcpct1", Some(serde_json::json!(100)));
+        let fraction = make(b"cexcfrc1", Some(serde_json::json!(1.0)));
+        let partial = make(b"cexcpar1", Some(serde_json::json!(0.25)));
+        let legacy_partial = make(b"cexcleg1", Some(serde_json::json!(25)));
+        let unset = make(b"cexcunk1", None);
+        for (id, expected) in [
+            (percent, 1.0),
+            (fraction, 1.0),
+            (partial, 0.25),
+            (legacy_partial, 0.25),
+        ] {
+            let area = mgr.get_cortical_area(&id).unwrap();
+            let stored = area.properties["neuron_excitability"].as_f64().unwrap();
+            assert!(
+                (stored - expected).abs() < 1e-6,
+                "stored {stored} for {expected}"
+            );
+            assert!((f64::from(area.neuron_excitability()) - expected).abs() < 1e-6);
+        }
+        assert!(!mgr
+            .get_cortical_area(&unset)
+            .unwrap()
+            .properties
+            .contains_key("neuron_excitability"));
+        assert_eq!(
+            mgr.get_cortical_area(&unset).unwrap().neuron_excitability(),
+            1.0
+        );
     }
 }

@@ -1,4 +1,5 @@
 mod cortical_mapped_xyzp_neuron_voxels;
+pub mod merge;
 /// XYZP neuron voxel representation.
 ///
 /// Each voxel stores its (x, y, z) position and activation potential (p) as floats.

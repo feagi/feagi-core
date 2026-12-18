@@ -34,6 +34,11 @@ pub struct RuntimeGenome {
     /// not a region and not exportable as a circuit.
     pub classifiers: HashMap<String, Classifier>,
 
+    /// IO plates (by plate_id): one per agent that owns IO areas. Parallel to `classifiers`
+    /// (top-level genome key `io_plates`, omitted when empty). Membership lives on the areas
+    /// as the `io_plate_id` property.
+    pub io_plates: HashMap<String, feagi_structures::genomic::io_plates::IoPlate>,
+
     /// Morphology registry
     pub morphologies: MorphologyRegistry,
 
@@ -474,6 +479,39 @@ pub struct GenomeStats {
     pub innate_synapse_count: usize,
 }
 
+impl GenomeStats {
+    /// Stats for what loading `genome` fresh produces.
+    ///
+    /// - Areas: every cortical area in the genome.
+    /// - Neurons: for every area (memory areas included) width x height x depth x
+    ///   `neurons_per_voxel` (property, 1 when absent or not a number).
+    /// - Synapses: `synapse_count`, which the caller counts from the live connectome with
+    ///   genome-expressed synapses only (no memory-neuron synapses, none leaving the genome's
+    ///   areas); learned synapses belong to connectomes.
+    pub fn from_genome(genome: &RuntimeGenome, synapse_count: usize) -> Self {
+        let innate_neuron_count = genome
+            .cortical_areas
+            .values()
+            .map(|area| {
+                let per_voxel = area
+                    .properties
+                    .get("neurons_per_voxel")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(1) as usize;
+                area.dimensions.width as usize
+                    * area.dimensions.height as usize
+                    * area.dimensions.depth as usize
+                    * per_voxel
+            })
+            .sum();
+        Self {
+            innate_cortical_area_count: genome.cortical_areas.len(),
+            innate_neuron_count,
+            innate_synapse_count: synapse_count,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -564,8 +602,8 @@ mod tests {
             error_area_id: "err".to_string(),
             reward_training: false,
             answer_feedback_area_id: None,
-            pain_area_id: None,
-            pleasure_area_id: None,
+            correct_area_id: String::new(),
+            reward_modulator_ids: Vec::new(),
             answer_latency_bursts: 0,
             learn_area_id: None,
             confidence_area_id: None,
@@ -583,6 +621,7 @@ mod tests {
             cortical_areas,
             brain_regions: HashMap::new(),
             classifiers: HashMap::from([("clf".to_string(), classifier)]),
+            io_plates: HashMap::new(),
             morphologies: MorphologyRegistry::new(),
             modulators: crate::modulators::ModulatorRegistry::new(),
             physiology: PhysiologyConfig::default(),

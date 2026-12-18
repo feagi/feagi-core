@@ -54,6 +54,20 @@ pub struct CorticalAreaResetResponse {
     pub results: Vec<CorticalAreaResetItem>,
 }
 
+/// Per-area outcome for incoming-weight reset.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct CorticalAreaResetWeightsItem {
+    pub cortical_id: String,
+    pub mappings_reset: usize,
+    pub synapses_reset: usize,
+}
+
+/// Response for `PUT /v1/cortical_area/reset_weights`.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct CorticalAreaResetWeightsResponse {
+    pub results: Vec<CorticalAreaResetWeightsItem>,
+}
+
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct UnitTopologyData {
     pub relative_position: [i32; 3],
@@ -133,6 +147,29 @@ pub struct MemoryCorticalAreaQuery {
     /// Page size for `memory_neuron_ids` (clamped to [`MEMORY_CORTICAL_NEURON_IDS_PAGE_SIZE_MAX`]).
     #[serde(default = "default_memory_cortical_page_size")]
     pub page_size: u32,
+    /// When true, the response also carries `memory_neuron_details` for the same page.
+    /// Off by default; the response is otherwise unchanged.
+    #[serde(default)]
+    pub detail: bool,
+}
+
+/// Per-neuron lifecycle fields for one entry of a `detail=true` memory list page.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct MemoryNeuronListItem {
+    pub neuron_id: u64,
+    /// Burst in which the neuron was created.
+    pub creation_burst: u64,
+    /// Burst of the latest match (reactivation) or creation.
+    pub last_activation_burst: u64,
+    /// Number of matches, counting the creation.
+    pub activation_count: u32,
+    /// Remaining lifespan in bursts (current value).
+    pub lifespan: u32,
+    pub is_long_term: bool,
+    /// `"state"` or `"episode"` (an episode neuron of `memory.capture`).
+    pub kind: String,
+    /// Ordered member state ids of an episode neuron; empty for a state.
+    pub episode_members: Vec<u64>,
 }
 
 /// Lifecycle values the area record already resolved, plus the keys that stay in
@@ -164,6 +201,18 @@ fn memory_parameters_from_reported_area(
             .unwrap_or(extracted.mp_ratio_quantization),
         min_window_activity: extracted.min_window_activity,
         scan_skip_density: extracted.scan_skip_density,
+        memory_neuron_cap: area
+            .memory_neuron_cap
+            .unwrap_or(extracted.memory_neuron_cap),
+        ltm_eviction: area
+            .ltm_eviction
+            .clone()
+            .unwrap_or_else(|| extracted.ltm_eviction.as_str().to_string()),
+        replay_trigger: area
+            .replay_trigger
+            .clone()
+            .unwrap_or_else(|| extracted.replay_trigger.as_str().to_string()),
+        capture_max_bursts: area.capture_max_bursts.or(extracted.capture_max_bursts),
     }
 }
 
@@ -183,6 +232,30 @@ pub struct MemoryCorticalAreaParamsResponse {
     pub mp_ratio_quantization: f32,
     pub min_window_activity: u32,
     pub scan_skip_density: f32,
+    /// Most memory neurons (short-term plus long-term) this area may hold. `0` means no
+    /// per-area cap; only the shared pool limits the area.
+    pub memory_neuron_cap: u32,
+    /// What the area does when its cap or the shared pool is full: "lru" evicts one of its
+    /// neurons to make room, "none" lets the creation fail.
+    pub ltm_eviction: String,
+    /// Which fires of a memory neuron replay its frames onto its twin: "any_fire" replays on
+    /// every fire, "recall_only" only on associative recall.
+    pub replay_trigger: String,
+    /// Optional cap on one `memory.capture` recording piece, in bursts. Absent when unset
+    /// (the cap is then derived from 5 s at runtime).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture_max_bursts: Option<u32>,
+}
+
+/// Occupancy of the pool shared by all memory areas.
+#[derive(Debug, Clone, Copy, Serialize, serde::Deserialize, ToSchema)]
+pub struct MemoryPoolResponse {
+    /// Slots in the pool.
+    pub pool_capacity: usize,
+    /// Active memory neurons across all areas.
+    pub pool_in_use: usize,
+    /// Active long-term memory neurons across all areas.
+    pub pool_ltm: usize,
 }
 
 /// Response for [`get_memory_cortical_area`].
@@ -194,6 +267,26 @@ pub struct MemoryCorticalAreaResponse {
     pub short_term_neuron_count: usize,
     pub long_term_neuron_count: usize,
     pub memory_parameters: MemoryCorticalAreaParamsResponse,
+    /// Neurons evicted from this area to make room for new ones since the area was created.
+    pub evicted_total: usize,
+    /// New-pattern creations in this area that failed because no slot could be freed.
+    pub creation_failed_total: usize,
+    /// New-pattern creations skipped because a subscribed `memory.formation` modulator is
+    /// suppressing formation. Not failures.
+    pub formation_suppressed_total: usize,
+    /// Times an existing neuron in this area was matched again (reactivated), on any path.
+    pub reactivated_total: usize,
+    /// Occupancy of the pool shared by all memory areas.
+    pub memory_pool: MemoryPoolResponse,
+    /// Active episode neurons (`memory.capture`) in this area.
+    pub episode_neuron_count: usize,
+    /// The area is inside a recording session (its `memory.capture` driver is on).
+    pub recording: bool,
+    /// Replays of this area blocked so far because a chain replay was running.
+    pub replay_blocked_by_lockout: u64,
+    /// Replays of this area blocked so far because the area was recording. A tonic driver keeps
+    /// this rising: the twin stays silent while the area records.
+    pub replay_blocked_by_recording: u64,
     /// Mode the plasticity layer actually runs: "pattern_only", "mp_learning",
     /// "mp_differential", or "mp_ratio". Differs from `memory_parameters` when a change
     /// mode was auto-disabled (temporal_depth < 2). `None` if the area is not registered.
@@ -209,6 +302,9 @@ pub struct MemoryCorticalAreaResponse {
     pub page: u32,
     pub page_size: u32,
     pub memory_neuron_ids: Vec<u64>,
+    /// Lifecycle fields for the same page; present only when requested with `detail=true`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_neuron_details: Option<Vec<MemoryNeuronListItem>>,
     pub has_more: bool,
 }
 
@@ -244,36 +340,61 @@ pub(crate) fn peer_cortical_voxel_fields(
     m
 }
 
+/// Decoded edge flag names for a packed edge-flag byte (bit order; unknown bits only in the raw value).
+pub(crate) fn edge_flag_names(flags: u8) -> Vec<&'static str> {
+    feagi_npu_neural::synapse::edge_flags::SYNAPSE_EDGE_FLAG_NAMES
+        .iter()
+        .filter(|(bit, _)| flags & bit != 0)
+        .map(|(_, name)| *name)
+        .collect()
+}
+
+/// Insert `edge_flags` (raw byte), `edge_flag_names` (decoded) and `modulation_group` into a synapse object.
+pub(crate) fn insert_synapse_tags(
+    obj: &mut serde_json::Map<String, serde_json::Value>,
+    flags: u8,
+    group: u16,
+) {
+    obj.insert("edge_flags".to_string(), serde_json::json!(flags));
+    obj.insert(
+        "edge_flag_names".to_string(),
+        serde_json::json!(edge_flag_names(flags)),
+    );
+    obj.insert("modulation_group".to_string(), serde_json::json!(group));
+}
+
 /// Build JSON arrays for NPU synapse tuples, aligned with `/v1/connectome/{cortical_area_id}/synapses`,
 /// plus peer cortical id, `target_cortical_name` / `source_cortical_name` (genome name), and voxel for the **target** (outgoing) or **source** (incoming) neuron.
 pub(crate) fn synapse_details_for_neuron(
     mgr: &feagi_brain_development::ConnectomeManager,
     neuron_id: u32,
-    outgoing: &[(u32, f32, f32, u8)],
-    incoming: &[(u32, f32, f32, u8)],
+    outgoing: &[(u32, f32, f32, u8, u8, u16)],
+    incoming: &[(u32, f32, f32, u8, u8, u16)],
 ) -> (serde_json::Value, serde_json::Value) {
     let outgoing_json: Vec<serde_json::Value> = outgoing
         .iter()
-        .map(|&(target_id, weight, psp, synapse_type)| {
+        .map(|&(target_id, weight, psp, synapse_type, flags, group)| {
             let mut obj = serde_json::Map::new();
             obj.insert("source_neuron_id".to_string(), serde_json::json!(neuron_id));
             obj.insert("target_neuron_id".to_string(), serde_json::json!(target_id));
             obj.insert("weight".to_string(), serde_json::json!(weight));
             obj.insert("postsynaptic_potential".to_string(), serde_json::json!(psp));
             obj.insert("synapse_type".to_string(), serde_json::json!(synapse_type));
+            insert_synapse_tags(&mut obj, flags, group);
             obj.extend(peer_cortical_voxel_fields(mgr, target_id as u64, "target"));
             serde_json::Value::Object(obj)
         })
         .collect();
     let incoming_json: Vec<serde_json::Value> = incoming
         .iter()
-        .map(|&(source_id, weight, psp, synapse_type)| {
+        .map(|&(source_id, weight, psp, synapse_type, flags, group)| {
             let mut obj = serde_json::Map::new();
             obj.insert("source_neuron_id".to_string(), serde_json::json!(source_id));
             obj.insert("target_neuron_id".to_string(), serde_json::json!(neuron_id));
             obj.insert("weight".to_string(), serde_json::json!(weight));
             obj.insert("postsynaptic_potential".to_string(), serde_json::json!(psp));
             obj.insert("synapse_type".to_string(), serde_json::json!(synapse_type));
+            insert_synapse_tags(&mut obj, flags, group);
             obj.extend(peer_cortical_voxel_fields(mgr, source_id as u64, "source"));
             serde_json::Value::Object(obj)
         })
@@ -346,6 +467,13 @@ async fn resolve_voxel_neurons(
         ids
     };
 
+    // One synapse-store pass for all neurons on the page, grouped by target.
+    let mut incoming_by_target = {
+        let manager = feagi_brain_development::ConnectomeManager::instance();
+        let mgr = manager.read();
+        mgr.get_incoming_synapses_detailed_batch(&matching_ids)
+    };
+
     let mut neurons: Vec<serde_json::Value> = Vec::with_capacity(matching_ids.len());
     for neuron_id in &matching_ids {
         let nid = *neuron_id;
@@ -369,8 +497,8 @@ async fn resolve_voxel_neurons(
         ) = {
             let manager = feagi_brain_development::ConnectomeManager::instance();
             let mgr = manager.read();
-            let outgoing_full = mgr.get_outgoing_synapses(nid as u64);
-            let incoming_full = mgr.get_incoming_synapses(nid as u64);
+            let outgoing_full = mgr.get_outgoing_synapses_detailed(nid as u64);
+            let incoming_full = incoming_by_target.remove(&nid).unwrap_or_default();
             let oc = outgoing_full.len();
             let ic = incoming_full.len();
             let (o_start, o_end, out_has_more) = synapse_page_window(oc, synapse_page);
@@ -543,17 +671,10 @@ pub async fn get_cortical_id_name_mapping(
     State(state): State<ApiState>,
 ) -> ApiResult<Json<HashMap<String, String>>> {
     let connectome_service = state.connectome_service.as_ref();
-    let ids = connectome_service
-        .get_cortical_area_ids()
+    let mapping = connectome_service
+        .get_cortical_id_name_map()
         .await
-        .map_err(|e| ApiError::internal(format!("Failed to get IDs: {}", e)))?;
-
-    let mut mapping = HashMap::new();
-    for id in ids {
-        if let Ok(area) = connectome_service.get_cortical_area(&id).await {
-            mapping.insert(id, area.name);
-        }
-    }
+        .map_err(ApiError::from)?;
     Ok(Json(mapping))
 }
 
@@ -582,25 +703,8 @@ pub async fn get_cortical_map_detailed(
     State(state): State<ApiState>,
 ) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
     let connectome_service = state.connectome_service.as_ref();
-    match connectome_service.list_cortical_areas().await {
-        Ok(areas) => {
-            let mut map: HashMap<String, serde_json::Value> = HashMap::new();
-
-            for area in areas {
-                // Extract cortical_mapping_dst from area properties
-                if let Some(cortical_mapping_dst) = area.properties.get("cortical_mapping_dst") {
-                    if !cortical_mapping_dst.is_null()
-                        && cortical_mapping_dst
-                            .as_object()
-                            .is_some_and(|obj| !obj.is_empty())
-                    {
-                        map.insert(area.cortical_id.clone(), cortical_mapping_dst.clone());
-                    }
-                }
-            }
-
-            Ok(Json(map))
-        }
+    match connectome_service.get_cortical_mapping_dst_map().await {
+        Ok(map) => Ok(Json(map)),
         Err(e) => Err(ApiError::internal(format!(
             "Failed to get detailed map: {}",
             e
@@ -686,12 +790,15 @@ pub async fn get_cortical_area_geometry(
                         "plasticity_constant": area.plasticity_constant,
                         "degeneration": area.degeneration,
                         "leak_coefficient": area.leak_coefficient,
+                        "neuron_constant_leak": area.constant_leak,
                         "refractory_period": area.refractory_period,
                         "snooze_period": area.snooze_period,
                         // Parent region ID (required by Brain Visualizer)
                         "parent_region_id": area.parent_region_id,
                         // Visualization voxel granularity for large-area rendering (optional)
                         "visualization_voxel_granularity": area.visualization_voxel_granularity.map(|(x, y, z)| serde_json::json!([x, y, z])),
+                        // Sensor cadence hold (input areas only; effective value incl. template default)
+                        "sensory_hold_last_frame": area.sensory_hold_last_frame,
                         "scan_twin": geometry_scan_twin_flag(&area.properties),
                         "classifier_role": geometry_classifier_role(&area.properties),
                         "temporal_depth": area.temporal_depth,
@@ -753,6 +860,76 @@ pub async fn post_cortical_name_location(
         )]))),
         Err(e) => Err(ApiError::internal(format!("Failed to get location: {}", e))),
     }
+}
+
+/// Query for [`get_cortical_area_parameter_schema`].
+#[derive(Debug, Clone, Deserialize, IntoParams, ToSchema)]
+#[into_params(parameter_in = Query)]
+pub struct CorticalAreaParameterSchemaQuery {
+    /// Cortical area ID (base64). Omit for every parameter with the area groups each applies to.
+    pub cortical_id: Option<String>,
+}
+
+/// Response of `GET /v1/cortical_area/parameter_schema`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CorticalAreaParameterSchemaResponse {
+    /// Echo of the requested area, when one was given.
+    pub cortical_id: Option<String>,
+    /// Group of that area (IPU, OPU, CORE, CUSTOM, MEMORY); parameters are filtered to it.
+    pub area_group: Option<String>,
+    /// Editor sections in display order.
+    pub categories: Vec<String>,
+    /// One entry per parameter `update_cortical_area` accepts: key, aliases, label, description,
+    /// type (number|integer|boolean|enum|object|array|string), unit, min/max (enforced),
+    /// suggested_min/suggested_max (advisory), enum_values, default, fields (objects), category,
+    /// applies_to, live_updatable, update_class, nullable and current_value (area given).
+    #[schema(value_type = Vec<Object>)]
+    pub parameters: Vec<feagi_services::genome::area_parameter_schema::AreaParameterSchemaEntry>,
+}
+
+/// Schema of every parameter `update_cortical_area` accepts, derived from core's own change
+/// classifier and validation bounds. With `cortical_id`, filtered to that area's group and
+/// carrying each parameter's current value.
+#[utoipa::path(
+    get,
+    path = "/v1/cortical_area/parameter_schema",
+    tag = "cortical_area",
+    params(CorticalAreaParameterSchemaQuery),
+    responses(
+        (status = 200, description = "Parameter schema", body = CorticalAreaParameterSchemaResponse),
+        (status = 404, description = "Cortical area not found")
+    )
+)]
+pub async fn get_cortical_area_parameter_schema(
+    State(state): State<ApiState>,
+    Query(query): Query<CorticalAreaParameterSchemaQuery>,
+) -> ApiResult<Json<CorticalAreaParameterSchemaResponse>> {
+    use feagi_services::genome::area_parameter_schema as schema;
+    let connectome_service = state.connectome_service.as_ref();
+    let (group, props) = match query.cortical_id.as_deref() {
+        Some(id) => {
+            let info = connectome_service
+                .get_cortical_area(id)
+                .await
+                .map_err(|e| ApiError::not_found("cortical_area", &format!("{id}: {e}")))?;
+            let mut props = connectome_service
+                .get_cortical_area_properties(id)
+                .await
+                .map_err(|e| ApiError::internal(format!("Failed to read properties: {e}")))?;
+            // Stored properties omit values an area leaves at its defaults; the area info has them.
+            if let Ok(effective) = serde_json::to_value(&info) {
+                schema::merge_effective_values(&mut props, &effective);
+            }
+            (Some(info.cortical_group.to_uppercase()), Some(props))
+        }
+        None => (None, None),
+    };
+    Ok(Json(CorticalAreaParameterSchemaResponse {
+        cortical_id: query.cortical_id,
+        parameters: schema::build_area_parameter_schema(group.as_deref(), props.as_ref()),
+        area_group: group,
+        categories: schema::CATEGORIES.iter().map(|c| c.to_string()).collect(),
+    }))
 }
 
 /// Get detailed properties of a single cortical area by ID. Request: {cortical_id: string}.
@@ -1080,45 +1257,48 @@ pub async fn post_cortical_area(
     // Determine number of units and get topology. `resolved_sensory_unit` is carried into the
     // per-subunit loop below so IPU creation can apply the unit's template-defined neural
     // tunables (firing threshold / increment) instead of generic zeros.
-    let (num_units, unit_topology, resolved_sensory_unit) = if cortical_type_str == "IPU" {
-        // Find the matching sensory cortical unit
-        let unit = *SensoryCorticalUnit::list_all()
-            .iter()
-            .find(|u| {
-                let id_ref = u.get_cortical_id_unit_reference();
-                let key = format!("i{}", std::str::from_utf8(&id_ref).unwrap_or(""));
-                key == cortical_type_key
-            })
-            .ok_or_else(|| {
-                ApiError::invalid_input(format!("Unknown IPU type: {}", cortical_type_key))
-            })?;
+    let (num_units, unit_topology, resolved_sensory_unit, default_mp_driven_psp) =
+        if cortical_type_str == "IPU" {
+            // Find the matching sensory cortical unit
+            let unit = *SensoryCorticalUnit::list_all()
+                .iter()
+                .find(|u| {
+                    let id_ref = u.get_cortical_id_unit_reference();
+                    let key = format!("i{}", std::str::from_utf8(&id_ref).unwrap_or(""));
+                    key == cortical_type_key
+                })
+                .ok_or_else(|| {
+                    ApiError::invalid_input(format!("Unknown IPU type: {}", cortical_type_key))
+                })?;
 
-        (
-            unit.get_number_cortical_areas(),
-            unit.get_unit_default_topology(),
-            Some(unit),
-        )
-    } else if cortical_type_str == "OPU" {
-        // Find the matching motor cortical unit
-        let unit = MotorCorticalUnit::list_all()
-            .iter()
-            .find(|u| {
-                let id_ref = u.get_cortical_id_unit_reference();
-                let key = format!("o{}", std::str::from_utf8(&id_ref).unwrap_or(""));
-                key == cortical_type_key
-            })
-            .ok_or_else(|| {
-                ApiError::invalid_input(format!("Unknown OPU type: {}", cortical_type_key))
-            })?;
+            (
+                unit.get_number_cortical_areas(),
+                unit.get_unit_default_topology(),
+                Some(unit),
+                unit.get_default_mp_driven_psp(),
+            )
+        } else if cortical_type_str == "OPU" {
+            // Find the matching motor cortical unit
+            let unit = MotorCorticalUnit::list_all()
+                .iter()
+                .find(|u| {
+                    let id_ref = u.get_cortical_id_unit_reference();
+                    let key = format!("o{}", std::str::from_utf8(&id_ref).unwrap_or(""));
+                    key == cortical_type_key
+                })
+                .ok_or_else(|| {
+                    ApiError::invalid_input(format!("Unknown OPU type: {}", cortical_type_key))
+                })?;
 
-        (
-            unit.get_number_cortical_areas(),
-            unit.get_unit_default_topology(),
-            None,
-        )
-    } else {
-        return Err(ApiError::invalid_input("cortical_type must be IPU or OPU"));
-    };
+            (
+                unit.get_number_cortical_areas(),
+                unit.get_unit_default_topology(),
+                None,
+                unit.get_default_mp_driven_psp(),
+            )
+        } else {
+            return Err(ApiError::invalid_input("cortical_type must be IPU or OPU"));
+        };
 
     tracing::info!(
         "Creating {} units for cortical type: {}",
@@ -1229,10 +1409,9 @@ pub async fn post_cortical_area(
             ]),
         );
 
-        // Apply per-unit neural tunables. `CreateCorticalAreaParams.properties` fully replaces
-        // `area.properties` for non-Memory area types (see GenomeServiceImpl::create_cortical_areas),
-        // so these must be set here rather than via the (unused-for-IPU/OPU) typed
-        // firing_threshold_increment/limit fields below.
+        // Apply per-unit neural tunables. `CreateCorticalAreaParams.properties` entries win over the
+        // typed params for the same key (see GenomeServiceImpl::create_cortical_areas), so these
+        // are set here rather than via the typed firing_threshold_increment/limit fields below.
         if let Some(sensory_unit) = resolved_sensory_unit {
             if let Some(default_firing_threshold) = sensory_unit.get_default_firing_threshold() {
                 properties.insert(
@@ -1262,7 +1441,18 @@ pub async fn post_cortical_area(
                     serde_json::json!(default_mp_charge_accumulation),
                 );
             }
+            // Sensor cadence hold: scalar sensors hold their last frame for one burst.
+            properties.insert(
+                feagi_structures::genomic::SENSORY_HOLD_LAST_FRAME_PROPERTY.to_string(),
+                serde_json::json!(sensory_unit.get_default_sensory_hold_last_frame()),
+            );
         }
+        // Creation default only. The area property is editable and is what the
+        // genome saves; this insert does not run for an area that already exists.
+        properties.insert(
+            "mp_driven_psp".to_string(),
+            serde_json::json!(default_mp_driven_psp),
+        );
 
         let area_name = request
             .get("cortical_name")
@@ -1287,10 +1477,10 @@ pub async fn post_cortical_area(
             visible: Some(true),
             sub_group: None,
             neurons_per_voxel: Some(neurons_per_voxel),
-            postsynaptic_current: Some(0.0),
+            postsynaptic_current: None,
             plasticity_constant: Some(0.0),
             degeneration: Some(0.0),
-            psp_uniform_distribution: Some(false),
+            psp_uniform_distribution: requested_psp_uniform_distribution(&request),
             firing_threshold_increment: Some(0.0),
             firing_threshold_limit: Some(0.0),
             consecutive_fire_count: Some(0),
@@ -1298,6 +1488,7 @@ pub async fn post_cortical_area(
             refractory_period: Some(0),
             leak_coefficient: Some(0.0),
             leak_variability: Some(0.0),
+            neuron_constant_leak: None,
             burst_engine_active: Some(true),
             properties: Some(properties),
         };
@@ -1429,6 +1620,19 @@ pub async fn post_cortical_area(
     Ok(Json(serde_json::Value::Object(response)))
 }
 
+/// Only the IO plate operations may set `io_plate_id`; a generic area update never does.
+fn refuse_io_plate_id_write(
+    properties: &HashMap<String, serde_json::Value>,
+) -> Result<(), ApiError> {
+    if properties.contains_key(feagi_structures::genomic::io_plates::IO_PLATE_ID_PROPERTY) {
+        return Err(ApiError::invalid_input(
+            "io_plate_id cannot be written through an area update; use the IO plate operations",
+        )
+        .with_error_code(crate::common::agent_registration::IO_PLATE_ID_WRITE_REFUSED_CODE));
+    }
+    Ok(())
+}
+
 /// Update properties of an existing cortical area (position, dimensions, neural parameters, etc.).
 #[utoipa::path(put, path = "/v1/cortical_area/cortical_area", tag = "cortical_area")]
 pub async fn put_cortical_area(
@@ -1454,6 +1658,25 @@ pub async fn put_cortical_area(
     // Remove cortical_id from changes (it's not a property to update)
     request.remove("cortical_id");
 
+    // `requester_agent_id` is not an area property: it names the agent asking, for the
+    // ownership guard on a group move.
+    let requester_agent_id = request
+        .remove("requester_agent_id")
+        .and_then(|v| v.as_str().map(String::from));
+    refuse_io_plate_id_write(&request)?;
+    if request.contains_key("group_id") {
+        crate::common::agent_registration::refuse_changes_to_assigned_io_areas(
+            &state,
+            std::slice::from_ref(&cortical_id),
+        )
+        .await?;
+        crate::common::agent_registration::refuse_moves_used_by_other_agents(
+            &state,
+            std::slice::from_ref(&cortical_id),
+            requester_agent_id.as_deref(),
+        )?;
+    }
+
     // Call GenomeService with raw changes (it handles classification and routing)
     match genome_service
         .update_cortical_area(&cortical_id, request)
@@ -1467,11 +1690,22 @@ pub async fn put_cortical_area(
                 cortical_id,
                 updated_id
             );
-            Ok(Json(HashMap::from([
+            let mut response = HashMap::from([
                 ("message".to_string(), "Cortical area updated".to_string()),
                 ("cortical_id".to_string(), updated_id),
                 ("previous_cortical_id".to_string(), cortical_id),
-            ])))
+            ]);
+            if let Some(removed) = &area_info.memory_neurons_removed {
+                response.insert(
+                    "memory_neurons_removed".to_string(),
+                    removed.count.to_string(),
+                );
+                response.insert(
+                    "memory_neurons_removed_reason".to_string(),
+                    removed.reason.clone(),
+                );
+            }
+            Ok(Json(response))
         }
         Err(e) => {
             tracing::error!(target: "feagi-api", "PUT /v1/cortical_area/cortical_area - failed for {}: {}", cortical_id, e);
@@ -1496,6 +1730,11 @@ pub async fn delete_cortical_area(
         .get("cortical_id")
         .ok_or_else(|| ApiError::invalid_input("cortical_id required"))?;
 
+    crate::common::agent_registration::refuse_changes_to_assigned_io_areas(
+        &state,
+        std::slice::from_ref(cortical_id),
+    )
+    .await?;
     match connectome_service.delete_cortical_area(cortical_id).await {
         Ok(_) => Ok(Json(HashMap::from([(
             "message".to_string(),
@@ -1503,6 +1742,31 @@ pub async fn delete_cortical_area(
         )]))),
         Err(e) => Err(ApiError::internal(format!("Failed to delete: {}", e))),
     }
+}
+
+/// The PSP uniform distribution a create request asks for, if it has one. When the request has
+/// none, the value stays unset so the area type's default applies.
+fn requested_psp_uniform_distribution(
+    request: &HashMap<String, serde_json::Value>,
+) -> Option<bool> {
+    request
+        .get(feagi_structures::genomic::cortical_area::PSP_UNIFORM_DISTRIBUTION_KEY)
+        .or_else(|| request.get("neuron_psp_uniform_distribution"))
+        .and_then(|v| v.as_bool())
+}
+
+/// Fill byte 7 of a custom/memory cortical id: try `start`, `start+1`, ... (wrapping) until
+/// `is_taken` reports the candidate id free. Returns `None` when all 256 values are taken.
+fn pick_free_custom_cortical_id(
+    prefix: [u8; 8],
+    start: u8,
+    is_taken: impl Fn(&[u8; 8]) -> bool,
+) -> Option<[u8; 8]> {
+    (0..=255u8).find_map(|offset| {
+        let mut candidate = prefix;
+        candidate[7] = start.wrapping_add(offset);
+        (!is_taken(&candidate)).then_some(candidate)
+    })
 }
 
 /// Create a custom cortical area for internal processing with specified dimensions and position.
@@ -1601,8 +1865,9 @@ pub async fn post_custom_cortical_area(
     );
 
     // Generate unique cortical ID for custom cortical area
-    // Format: [b'c', 6 random alphanumeric bytes, group_counter]
-    // Use timestamp + counter to ensure uniqueness
+    // Format: [b'c' or b'm', first 6 name characters (non-alphanumeric -> '_', padded with '_'),
+    // one disambiguating byte]. The last byte starts at the timestamp's low byte and is probed
+    // upward (wrapping) until the id is free.
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -1631,8 +1896,29 @@ pub async fn post_custom_cortical_area(
         };
     }
 
-    // Byte 7: Use timestamp lower byte for uniqueness
-    cortical_id_bytes[7] = (timestamp & 0xFF) as u8;
+    // Byte 7: start from the timestamp's low byte, then probe for a free id. Two names sharing
+    // their first 6 characters would otherwise collide by chance. Any byte value is accepted
+    // here today (only byte 0 discriminates the area type), so all 256 values are candidates.
+    let existing_ids: std::collections::HashSet<String> = state
+        .connectome_service
+        .as_ref()
+        .get_cortical_area_ids()
+        .await
+        .map_err(|e| ApiError::internal(format!("Failed to list cortical areas: {}", e)))?
+        .into_iter()
+        .collect();
+    let cortical_id_bytes = pick_free_custom_cortical_id(
+        cortical_id_bytes,
+        (timestamp & 0xFF) as u8,
+        |candidate| existing_ids.contains(&general_purpose::STANDARD.encode(candidate)),
+    )
+    .ok_or_else(|| {
+        ApiError::conflict(format!(
+            "Cannot create cortical area '{}': too many areas share the same first six name characters ('{}'); all 256 ids for that prefix are taken. Use a different name.",
+            cortical_name,
+            String::from_utf8_lossy(&cortical_id_bytes[1..7])
+        ))
+    })?;
 
     // Encode to base64 for use as cortical_id string
     let cortical_id = general_purpose::STANDARD.encode(cortical_id_bytes);
@@ -1670,7 +1956,7 @@ pub async fn post_custom_cortical_area(
         postsynaptic_current: None,
         plasticity_constant: Some(0.0),
         degeneration: Some(0.0),
-        psp_uniform_distribution: Some(false),
+        psp_uniform_distribution: requested_psp_uniform_distribution(&request),
         firing_threshold_increment: Some(0.0),
         firing_threshold_limit: Some(0.0),
         consecutive_fire_count: Some(0),
@@ -1678,6 +1964,7 @@ pub async fn post_custom_cortical_area(
         refractory_period: Some(0),
         leak_coefficient: Some(0.0),
         leak_variability: Some(0.0),
+        neuron_constant_leak: None,
         burst_engine_active: Some(true),
         properties: Some(properties),
     };
@@ -1738,7 +2025,7 @@ fn classifier_memory_params(
         postsynaptic_current: None,
         plasticity_constant: Some(0.0),
         degeneration: Some(0.0),
-        psp_uniform_distribution: Some(false),
+        psp_uniform_distribution: None,
         firing_threshold_increment: Some(0.0),
         firing_threshold_limit: Some(0.0),
         consecutive_fire_count: Some(0),
@@ -1746,6 +2033,7 @@ fn classifier_memory_params(
         refractory_period: Some(0),
         leak_coefficient: Some(0.0),
         leak_variability: Some(0.0),
+        neuron_constant_leak: None,
         burst_engine_active: Some(true),
         properties: Some(properties),
     }
@@ -1873,14 +2161,15 @@ fn classifier_scan_twin_params(
         postsynaptic_current: None,
         plasticity_constant: Some(0.0),
         degeneration: Some(0.0),
-        psp_uniform_distribution: Some(false),
+        psp_uniform_distribution: None,
         firing_threshold_increment: Some(0.0),
         firing_threshold_limit: Some(0.0),
         consecutive_fire_count: Some(0),
         snooze_period: Some(0),
         refractory_period: Some(0),
-        leak_coefficient: Some(1.0),
+        leak_coefficient: None,
         leak_variability: Some(0.0),
+        neuron_constant_leak: None,
         burst_engine_active: Some(true),
         properties: Some(properties),
     }
@@ -1949,8 +2238,8 @@ fn classifier_edge_rules_without_morphology(
 fn classifier_reward_mapping_rule(
     associative_window: u32,
     existing: &serde_json::Value,
-    pleasure_instance_id: &str,
-    pain_instance_id: &str,
+    reward_modulator_ids: &[String],
+    eligibility_decay_bursts: u32,
 ) -> serde_json::Value {
     let mut rule = if existing.is_object() {
         existing.clone()
@@ -1966,13 +2255,18 @@ fn classifier_reward_mapping_rule(
         object.insert("plasticity_mode".to_string(), serde_json::json!("rstdp"));
         object.remove("reward_source_area");
         object.remove("punishment_source_area");
+        if reward_modulator_ids.is_empty() {
+            object.remove("modulators");
+        } else {
+            object.insert(
+                "modulators".to_string(),
+                serde_json::json!(reward_modulator_ids),
+            );
+        }
+        object.remove("classifier_instance_reward");
         object.insert(
-            "modulators".to_string(),
-            serde_json::json!([pleasure_instance_id, pain_instance_id]),
-        );
-        object.insert(
-            "classifier_instance_reward".to_string(),
-            serde_json::json!(true),
+            "eligibility_decay_bursts".to_string(),
+            serde_json::json!(eligibility_decay_bursts),
         );
         object
             .entry("plasticity_constant".to_string())
@@ -2013,21 +2307,6 @@ fn classifier_plain_associative_rule(
         );
     }
     rule
-}
-
-fn classifier_reward_instance_id(name: &str, role: &str) -> String {
-    let mut id = String::new();
-    for ch in name.chars() {
-        if ch.is_ascii_alphanumeric() || ch == '_' {
-            id.push(ch.to_ascii_lowercase());
-        } else {
-            id.push('_');
-        }
-    }
-    if id.is_empty() {
-        id.push_str("classifier");
-    }
-    format!("{id}_{role}")
 }
 
 fn existing_associative_rule(
@@ -2193,6 +2472,7 @@ pub async fn post_classifier(
     let sample_mem_id = classifier_owned_area_id(b'm', name, timestamp, 1)?;
     let class_mem_id = classifier_owned_area_id(b'm', name, timestamp, 2)?;
     let error_area_id = classifier_owned_area_id(b'c', name, timestamp, 3)?;
+    let correct_area_id = classifier_owned_area_id(b'c', name, timestamp, 4)?;
 
     let mut sample_mem_props = HashMap::new();
     sample_mem_props.insert(
@@ -2220,14 +2500,6 @@ pub async fn post_classifier(
     );
     class_mem_props.insert("memory_twin_areas".to_string(), serde_json::json!({}));
 
-    let mut error_props = HashMap::new();
-    error_props.insert("classifier_role".to_string(), serde_json::json!("error"));
-    error_props.insert(
-        "parent_region_id".to_string(),
-        serde_json::Value::String(circuit_region_id.clone()),
-    );
-    error_props.insert("classifier_assembly".to_string(), serde_json::json!(true));
-
     let mut sample_mem_params = classifier_memory_params(
         sample_mem_id.clone(),
         format!("{name}_sample_mem"),
@@ -2243,33 +2515,29 @@ pub async fn post_classifier(
         &circuit_region_id,
         class_mem_props,
     );
-    let error_params = feagi_services::types::CreateCorticalAreaParams {
-        cortical_id: error_area_id.clone(),
-        name: format!("{name} error"),
-        dimensions: (1, 1, 1),
-        position: (coordinates_3d[0], coordinates_3d[1] + 2, coordinates_3d[2]),
-        area_type: "Custom".to_string(),
-        visible: Some(true),
-        sub_group: None,
-        neurons_per_voxel: Some(1),
-        postsynaptic_current: None,
-        plasticity_constant: Some(0.0),
-        degeneration: Some(0.0),
-        psp_uniform_distribution: Some(false),
-        firing_threshold_increment: Some(0.0),
-        firing_threshold_limit: Some(0.0),
-        consecutive_fire_count: Some(0),
-        snooze_period: Some(0),
-        refractory_period: Some(0),
-        leak_coefficient: Some(1.0),
-        leak_variability: Some(0.0),
-        burst_engine_active: Some(true),
-        properties: Some(error_props),
-    };
+    let error_params = classifier_answer_area_params(
+        error_area_id.clone(),
+        format!("{name} error"),
+        (coordinates_3d[0], coordinates_3d[1] + 2, coordinates_3d[2]),
+        &circuit_region_id,
+        "error",
+    );
+    let correct_params = classifier_answer_area_params(
+        correct_area_id.clone(),
+        format!("{name} correct"),
+        (coordinates_3d[0], coordinates_3d[1] + 4, coordinates_3d[2]),
+        &circuit_region_id,
+        "correct",
+    );
 
     let genome_service = state.genome_service.as_ref();
     let created_areas = match genome_service
-        .create_cortical_areas(vec![sample_mem_params, class_mem_params, error_params])
+        .create_cortical_areas(vec![
+            sample_mem_params,
+            class_mem_params,
+            error_params,
+            correct_params,
+        ])
         .await
     {
         Ok(created_areas) => created_areas,
@@ -2324,13 +2592,15 @@ pub async fn post_classifier(
         error_area_id: error_area_id.clone(),
         reward_training: false,
         answer_feedback_area_id: None,
-        pain_area_id: None,
-        pleasure_area_id: None,
+        correct_area_id: correct_area_id.clone(),
+        reward_modulator_ids: Vec::new(),
         answer_latency_bursts: 0,
         learn_area_id: None,
         confidence_area_id: None,
         properties: HashMap::new(),
     };
+    let mut classifier = classifier;
+    ensure_classifier_answer_modulators(&state, &mut classifier).await?;
     connectome_service
         .upsert_classifier(classifier)
         .await
@@ -2345,6 +2615,7 @@ pub async fn post_classifier(
     response.insert("sample_memory_id".to_string(), sample_mem_id);
     response.insert("class_memory_id".to_string(), class_mem_id);
     response.insert("error_area_id".to_string(), error_area_id);
+    response.insert("correct_area_id".to_string(), correct_area_id);
     response.insert("circuit_region_id".to_string(), circuit_region_id);
     response.insert("name".to_string(), name.to_string());
     Ok(Json(response))
@@ -2401,6 +2672,262 @@ pub struct UpdateClassifierRequest {
     /// Empty string clears the confidence OPU. Absent leaves it unchanged.
     #[serde(default)]
     pub confidence_area_id: Option<String>,
+    /// `synaptic.reward` modulators the associative mapping learns from. Replaces the list.
+    /// Absent leaves it unchanged; turning reward training on with an empty list selects the
+    /// classifier's correct-answer and error modulators.
+    #[serde(default)]
+    pub reward_modulator_ids: Option<Vec<String>>,
+}
+
+/// Rejects ids that are not `synaptic.reward` modulators.
+async fn validated_reward_modulator_ids(
+    state: &ApiState,
+    ids: Vec<String>,
+) -> ApiResult<Vec<String>> {
+    let mut accepted: Vec<String> = Vec::new();
+    for id in ids {
+        let id = id.trim().to_string();
+        if id.is_empty() || accepted.contains(&id) {
+            continue;
+        }
+        let body = state
+            .genome_service
+            .get_modulator(&id)
+            .await
+            .map_err(|e| ApiError::invalid_input(format!("reward modulator not found: {e}")))?;
+        if body.get("type").and_then(|value| value.as_str()) != Some("synaptic.reward") {
+            return Err(ApiError::invalid_input(format!(
+                "modulator '{id}' is not a Reward modulator"
+            )));
+        }
+        accepted.push(id);
+    }
+    Ok(accepted)
+}
+
+/// Settings shared by the classifier's 1x1x1 error and correct areas.
+fn classifier_answer_area_params(
+    cortical_id: String,
+    name: String,
+    position: (i32, i32, i32),
+    circuit_region_id: &str,
+    role: &str,
+) -> feagi_services::types::CreateCorticalAreaParams {
+    let mut props = HashMap::new();
+    props.insert("classifier_role".to_string(), serde_json::json!(role));
+    props.insert(
+        "parent_region_id".to_string(),
+        serde_json::Value::String(circuit_region_id.to_string()),
+    );
+    props.insert("classifier_assembly".to_string(), serde_json::json!(true));
+    feagi_services::types::CreateCorticalAreaParams {
+        cortical_id,
+        name,
+        dimensions: (1, 1, 1),
+        position,
+        area_type: "Custom".to_string(),
+        visible: Some(true),
+        sub_group: None,
+        neurons_per_voxel: Some(1),
+        postsynaptic_current: None,
+        plasticity_constant: Some(0.0),
+        degeneration: Some(0.0),
+        psp_uniform_distribution: None,
+        firing_threshold_increment: Some(0.0),
+        firing_threshold_limit: Some(0.0),
+        consecutive_fire_count: Some(0),
+        snooze_period: Some(0),
+        refractory_period: Some(0),
+        leak_coefficient: None,
+        leak_variability: Some(0.0),
+        neuron_constant_leak: None,
+        burst_engine_active: Some(true),
+        properties: Some(props),
+    }
+}
+
+/// Creates the error or correct area when the classifier has none: made before the correct
+/// area existed, or the area was deleted.
+async fn ensure_classifier_answer_areas(
+    state: &ApiState,
+    classifier: &mut feagi_structures::genomic::classifiers::Classifier,
+) -> ApiResult<bool> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let [x, y, z] = classifier.coordinates_3d;
+    let mut created = false;
+    for (role, y_offset) in [("error", 2), ("correct", 4)] {
+        let current = if role == "error" {
+            &classifier.error_area_id
+        } else {
+            &classifier.correct_area_id
+        };
+        if !current.is_empty() {
+            continue;
+        }
+        // The id is name-derived; step the suffix past any id already in use.
+        let mut area_id = String::new();
+        for suffix in 3u8..=255 {
+            let candidate = classifier_owned_area_id(b'c', &classifier.name, timestamp, suffix)?;
+            if state
+                .connectome_service
+                .get_cortical_area(&candidate)
+                .await
+                .is_err()
+            {
+                area_id = candidate;
+                break;
+            }
+        }
+        if area_id.is_empty() {
+            return Err(ApiError::internal(
+                "No free id for a classifier answer area".to_string(),
+            ));
+        }
+        state
+            .genome_service
+            .create_cortical_areas(vec![classifier_answer_area_params(
+                area_id.clone(),
+                format!("{} {role}", classifier.name),
+                (x, y + y_offset, z),
+                &classifier.parent_region_id,
+                role,
+            )])
+            .await
+            .map_err(|e| {
+                ApiError::internal(format!("Failed to create classifier {role} area: {e}"))
+            })?;
+        if role == "error" {
+            classifier.error_area_id = area_id;
+        } else {
+            classifier.correct_area_id = area_id;
+        }
+        created = true;
+    }
+    Ok(created)
+}
+
+/// Reward modulator adopting `area_id`, created as `name` when none exists yet.
+async fn ensure_answer_modulator(
+    state: &ApiState,
+    area_id: &str,
+    name: String,
+    magnitude_percent: f32,
+) -> ApiResult<String> {
+    let modulators = state
+        .genome_service
+        .list_modulators()
+        .await
+        .map_err(|e| ApiError::internal(format!("Failed to list modulators: {e}")))?;
+    if let Some(object) = modulators.as_object() {
+        for (id, body) in object {
+            if body.get("driver_cortical_id").and_then(|v| v.as_str()) != Some(area_id) {
+                continue;
+            }
+            // One modulator per driver: reuse it only if it can serve as this answer signal.
+            let is_reward = body.get("type").and_then(|v| v.as_str()) == Some("synaptic.reward");
+            let magnitude = body
+                .get("magnitude_percent")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0) as f32;
+            if is_reward && magnitude.signum() == magnitude_percent.signum() && magnitude != 0.0 {
+                return Ok(id.clone());
+            }
+            return Err(ApiError::invalid_input(format!(
+                "modulator '{id}' already uses this classifier answer area but is not a {} Reward modulator",
+                if magnitude_percent < 0.0 { "negative" } else { "positive" }
+            )));
+        }
+    }
+    let write = feagi_evolutionary::ModulatorWrite {
+        kind: "synaptic.reward".to_string(),
+        magnitude_percent,
+        effect_duration_bursts: 1,
+        rest_bursts: 0,
+        graded: false,
+        full_scale_potential: None,
+        driver_cortical_id: Some(area_id.to_string()),
+
+        recency_window_bursts: None,
+    };
+    let mut id = name.clone();
+    let mut attempt = 1;
+    loop {
+        match state
+            .genome_service
+            .create_modulator(id.clone(), write.clone())
+            .await
+        {
+            Ok(_) => return Ok(id),
+            Err(feagi_services::types::errors::ServiceError::Conflict(_)) if attempt < 100 => {
+                attempt += 1;
+                id = format!("{name} {attempt}");
+            }
+            Err(err) => {
+                return Err(ApiError::internal(format!(
+                    "Failed to create answer modulator: {err}"
+                )))
+            }
+        }
+    }
+}
+
+/// The classifier's correct-answer (+) and error (-) Reward modulators, created if missing.
+async fn ensure_classifier_answer_modulators(
+    state: &ApiState,
+    classifier: &mut feagi_structures::genomic::classifiers::Classifier,
+) -> ApiResult<[String; 2]> {
+    ensure_classifier_answer_areas(state, classifier).await?;
+    let right = ensure_answer_modulator(
+        state,
+        &classifier.correct_area_id,
+        format!("{} correct answer", classifier.name),
+        100.0,
+    )
+    .await?;
+    let wrong = ensure_answer_modulator(
+        state,
+        &classifier.error_area_id,
+        format!("{} error", classifier.name),
+        -100.0,
+    )
+    .await?;
+    Ok([right, wrong])
+}
+
+/// Bursts from a class input to its class output, from the class input -> class memory rules.
+async fn classifier_answer_delay_bursts(
+    state: &ApiState,
+    classifier: &feagi_structures::genomic::classifiers::Classifier,
+) -> u32 {
+    let mut input_delay: Option<u64> = None;
+    for binding in &classifier.class_bindings {
+        let Ok(area) = state
+            .connectome_service
+            .get_cortical_area(&binding.class_area_id)
+            .await
+        else {
+            continue;
+        };
+        let delay = area
+            .properties
+            .get("cortical_mapping_dst")
+            .and_then(|dst| dst.get(&classifier.class_memory_id))
+            .and_then(|rules| rules.as_array())
+            .and_then(|rules| {
+                rules
+                    .iter()
+                    .filter_map(|rule| rule.get("synaptic_delay_bursts")?.as_u64())
+                    .max()
+            });
+        input_delay = input_delay.max(delay);
+    }
+    feagi_structures::genomic::classifiers::classifier_answer_delay_bursts(
+        input_delay.unwrap_or(1) as u32
+    )
 }
 
 fn classifier_from_info(
@@ -2418,8 +2945,8 @@ fn classifier_from_info(
         error_area_id: existing.error_area_id,
         reward_training: existing.reward_training,
         answer_feedback_area_id: existing.answer_feedback_area_id,
-        pain_area_id: existing.pain_area_id,
-        pleasure_area_id: existing.pleasure_area_id,
+        correct_area_id: existing.correct_area_id,
+        reward_modulator_ids: existing.reward_modulator_ids,
         answer_latency_bursts: existing.answer_latency_bursts,
         learn_area_id: existing.learn_area_id,
         confidence_area_id: existing.confidence_area_id,
@@ -2494,117 +3021,10 @@ async fn remap_classifier_input(
     Ok(())
 }
 
-async fn ensure_classifier_affect_areas(
-    state: &ApiState,
-    classifier: &feagi_structures::genomic::classifiers::Classifier,
-) -> ApiResult<(String, String, String, String)> {
-    let (pain_area_id, pain_instance_id) = ensure_classifier_reward_instance(
-        state,
-        &classifier.name,
-        classifier.pain_area_id.as_deref(),
-        "pain",
-        -100.0,
-    )
-    .await?;
-    let (pleasure_area_id, pleasure_instance_id) = ensure_classifier_reward_instance(
-        state,
-        &classifier.name,
-        classifier.pleasure_area_id.as_deref(),
-        "pleasure",
-        100.0,
-    )
-    .await?;
-    Ok((
-        pain_area_id,
-        pleasure_area_id,
-        pain_instance_id,
-        pleasure_instance_id,
-    ))
-}
-
-/// Reuse a Reward driver that already exists, otherwise create the instance.
-async fn ensure_classifier_reward_instance(
-    state: &ApiState,
-    classifier_name: &str,
-    existing_area_id: Option<&str>,
-    role: &str,
-    magnitude_percent: f32,
-) -> ApiResult<(String, String)> {
-    if let Some(area_id) = existing_area_id {
-        if let Some(instance_id) = reward_instance_for_driver(state, area_id).await? {
-            return Ok((area_id.to_string(), instance_id));
-        }
-    }
-    let instance_id = classifier_reward_instance_id(classifier_name, role);
-    let write = feagi_evolutionary::ModulatorWrite {
-        kind: "synaptic.reward".to_string(),
-        magnitude_percent,
-        effect_duration_bursts: 1,
-        rest_bursts: 0,
-        graded: false,
-        full_scale_potential: None,
-    };
-    let created = match state
-        .genome_service
-        .create_modulator(instance_id.clone(), write)
-        .await
-    {
-        Ok(created) => created,
-        Err(feagi_services::types::errors::ServiceError::Conflict(_)) => state
-            .genome_service
-            .get_modulator(&instance_id)
-            .await
-            .map_err(|err| {
-                ApiError::internal(format!(
-                    "Failed to read existing classifier reward instance: {err}"
-                ))
-            })?,
-        Err(err) => {
-            return Err(ApiError::internal(format!(
-                "Failed to create classifier reward instance: {err}"
-            )));
-        }
-    };
-    let driver = created
-        .get("driver_cortical_id")
-        .and_then(|value| value.as_str())
-        .ok_or_else(|| {
-            ApiError::internal("Classifier reward instance did not return a driver".to_string())
-        })?;
-    Ok((driver.to_string(), instance_id))
-}
-
-async fn reward_instance_for_driver(
-    state: &ApiState,
-    driver_cortical_id: &str,
-) -> ApiResult<Option<String>> {
-    let modulators = state
-        .genome_service
-        .list_modulators()
-        .await
-        .map_err(|err| ApiError::internal(format!("Failed to list modulators: {err}")))?;
-    let Some(object) = modulators.as_object() else {
-        return Ok(None);
-    };
-    for (instance_id, body) in object {
-        let matches_driver = body
-            .get("driver_cortical_id")
-            .and_then(|value| value.as_str())
-            == Some(driver_cortical_id);
-        let is_reward =
-            body.get("type").and_then(|value| value.as_str()) == Some("synaptic.reward");
-        if matches_driver && is_reward {
-            return Ok(Some(instance_id.clone()));
-        }
-    }
-    Ok(None)
-}
-
 async fn sync_classifier_reward_mapping(
     state: &ApiState,
     classifier: &feagi_structures::genomic::classifiers::Classifier,
     associative_window: u32,
-    reward_instances: Option<(&str, &str)>,
 ) -> ApiResult<()> {
     let kernel_area = state
         .connectome_service
@@ -2613,14 +3033,14 @@ async fn sync_classifier_reward_mapping(
         .map_err(|e| ApiError::internal(format!("Classifier kernel memory is missing: {}", e)))?;
     let existing = existing_associative_rule(&kernel_area.properties, &classifier.class_memory_id);
     let rule = if classifier.reward_training {
-        let (pleasure_instance, pain_instance) = reward_instances.ok_or_else(|| {
-            ApiError::internal("Classifier reward instances are missing".to_string())
-        })?;
+        let answer_delay = classifier_answer_delay_bursts(state, classifier).await;
         classifier_reward_mapping_rule(
             associative_window,
             &existing,
-            pleasure_instance,
-            pain_instance,
+            &classifier.reward_modulator_ids,
+            feagi_structures::genomic::classifiers::classifier_reward_eligibility_bursts(
+                answer_delay,
+            ),
         )
     } else {
         classifier_plain_associative_rule(associative_window, &existing)
@@ -2633,13 +3053,58 @@ async fn sync_classifier_reward_mapping(
             vec![rule],
         )
         .await
-        .map_err(|e| {
-            ApiError::internal(format!(
+        .map_err(|e| match e {
+            feagi_services::types::errors::ServiceError::InvalidInput(message) => {
+                ApiError::invalid_input(format!(
+                    "Classifier associative mapping rejected: {message}"
+                ))
+            }
+            other => ApiError::internal(format!(
                 "Failed to update classifier associative mapping: {}",
-                e
-            ))
+                other
+            )),
         })?;
     Ok(())
+}
+
+/// Creates the classifier's correct area and its "correct answer" (+) and "error" (-) Reward
+/// modulators when missing, and returns their ids. Idempotent; upgrades classifiers made
+/// before these existed.
+#[utoipa::path(
+    post,
+    path = "/v1/cortical_area/classifier/{classifier_id}/answer_modulators",
+    tag = "cortical_area"
+)]
+pub async fn post_classifier_answer_modulators(
+    State(state): State<ApiState>,
+    Path(classifier_id): Path<String>,
+) -> ApiResult<Json<HashMap<String, String>>> {
+    let existing = state
+        .connectome_service
+        .get_classifier(&classifier_id)
+        .await
+        .map_err(|e| match e {
+            feagi_services::types::errors::ServiceError::NotFound { resource, id } => {
+                ApiError::not_found(&resource, &id)
+            }
+            other => ApiError::internal(format!("Failed to get classifier: {}", other)),
+        })?;
+    let mut classifier = classifier_from_info(existing);
+    let had_answer_areas =
+        !classifier.correct_area_id.is_empty() && !classifier.error_area_id.is_empty();
+    let [correct, error] = ensure_classifier_answer_modulators(&state, &mut classifier).await?;
+    if !had_answer_areas {
+        state
+            .connectome_service
+            .upsert_classifier(classifier.clone())
+            .await
+            .map_err(|e| ApiError::internal(format!("Failed to update classifier: {}", e)))?;
+    }
+    Ok(Json(HashMap::from([
+        ("correct_answer".to_string(), correct),
+        ("error".to_string(), error),
+        ("correct_area_id".to_string(), classifier.correct_area_id),
+    ])))
 }
 
 #[utoipa::path(
@@ -2762,21 +3227,37 @@ pub async fn update_classifier(
                 .to_string(),
         )
     })?;
-    if request.reward_training.is_some() {
-        let reward_instances = if classifier.reward_training {
-            let (pain_area_id, pleasure_area_id, pain_instance_id, pleasure_instance_id) =
-                ensure_classifier_affect_areas(&state, &classifier).await?;
-            classifier.pain_area_id = Some(pain_area_id);
-            classifier.pleasure_area_id = Some(pleasure_area_id);
-            Some((pleasure_instance_id, pain_instance_id))
-        } else {
-            None
-        };
-        let reward_refs = reward_instances
-            .as_ref()
-            .map(|(pleasure, pain)| (pleasure.as_str(), pain.as_str()));
-        sync_classifier_reward_mapping(&state, &classifier, associative_window, reward_refs)
-            .await?;
+    // Validate before creating anything, so a rejected request leaves nothing behind.
+    let requested_sources = match request.reward_modulator_ids.clone() {
+        Some(ids) => Some(validated_reward_modulator_ids(&state, ids).await?),
+        None => None,
+    };
+    let answer_areas_before = (
+        classifier.error_area_id.clone(),
+        classifier.correct_area_id.clone(),
+    );
+    let answer_modulators = ensure_classifier_answer_modulators(&state, &mut classifier).await?;
+    if answer_areas_before
+        != (
+            classifier.error_area_id.clone(),
+            classifier.correct_area_id.clone(),
+        )
+    {
+        // Record the new owned areas now; a later failure must not orphan them.
+        state
+            .connectome_service
+            .upsert_classifier(classifier.clone())
+            .await
+            .map_err(|e| ApiError::internal(format!("Failed to update classifier: {}", e)))?;
+    }
+    let mut sources_changed = requested_sources.is_some();
+    if let Some(ids) = requested_sources {
+        classifier.reward_modulator_ids = ids;
+    }
+    // R-STDP needs at least one reward source; an empty selection means the classifier's own.
+    if classifier.reward_training && classifier.reward_modulator_ids.is_empty() {
+        classifier.reward_modulator_ids = answer_modulators.to_vec();
+        sources_changed = true;
     }
     state
         .connectome_service
@@ -2807,6 +3288,11 @@ pub async fn update_classifier(
                 ))
             })?;
     }
+    // Area updates run first. The associative rule is written last, so a name or
+    // position save that also carries the reward list cannot leave that list off the mapping.
+    if request.reward_training.is_some() || sources_changed {
+        sync_classifier_reward_mapping(&state, &classifier, associative_window).await?;
+    }
     Ok(Json(feagi_services::types::ClassifierInfo::from(
         classifier,
     )))
@@ -2829,7 +3315,7 @@ pub async fn post_classifier_field(
 
 pub async fn delete_classifier_field(
     State(_state): State<ApiState>,
-    Path((_classifier_id, _field_area_id)): Path<(String, String)>,
+    Path(_classifier_id): Path<String>,
 ) -> ApiResult<Json<HashMap<String, String>>> {
     Err(ApiError::invalid_input(
         "Classifier fields are gone. Remove the classifier_sample or classifier_class mapping.",
@@ -3058,6 +3544,7 @@ pub async fn post_clone(
         refractory_period: Some(source_area.refractory_period),
         leak_coefficient: Some(source_area.leak_coefficient),
         leak_variability: Some(source_area.leak_variability),
+        neuron_constant_leak: Some(source_area.constant_leak),
         burst_engine_active: Some(source_area.burst_engine_active),
         properties: Some(cloned_properties),
     };
@@ -3186,6 +3673,66 @@ pub struct CloneCorticalAreaRequest {
     pub clone_cortical_mapping: bool,
 }
 
+/// Move IO cortical areas between group (unit) numbers, all or nothing.
+///
+/// Every source must exist and be an IO area, and every target id must be free once the batch's
+/// own sources are removed (so two areas may swap). Any failed check returns 409 and changes
+/// nothing. Neuron indices stay, so synapses, weights and learned state are kept; no synapse is
+/// regrown. Areas that a connected agent other than `requester_agent_id` feeds or reads are
+/// refused with 409.
+///
+/// FEAGI does not re-register agents. Sequence for a move: the agent stops sending, a checkpoint
+/// is taken, the areas move, the agent re-registers, the agent resumes.
+#[utoipa::path(
+    post,
+    path = "/v1/cortical_area/move_groups",
+    request_body = crate::v1::cortical_area_dtos::MoveGroupsRequest,
+    responses(
+        (status = 200, description = "Areas moved", body = crate::v1::cortical_area_dtos::MoveGroupsResponse),
+        (status = 400, description = "Malformed request"),
+        (status = 409, description = "A source is missing, a target is taken, or another connected agent uses an area; nothing changed")
+    ),
+    tag = "cortical_area"
+)]
+pub async fn post_move_groups(
+    State(state): State<ApiState>,
+    Json(request): Json<crate::v1::cortical_area_dtos::MoveGroupsRequest>,
+) -> ApiResult<Json<crate::v1::cortical_area_dtos::MoveGroupsResponse>> {
+    if request.moves.is_empty() {
+        return Err(ApiError::invalid_input("moves cannot be empty"));
+    }
+    let moved_ids: Vec<String> = request
+        .moves
+        .iter()
+        .map(|requested| requested.cortical_id.clone())
+        .collect();
+    crate::common::agent_registration::refuse_changes_to_assigned_io_areas(&state, &moved_ids)
+        .await?;
+    crate::common::agent_registration::refuse_moves_used_by_other_agents(
+        &state,
+        &moved_ids,
+        request.requester_agent_id.as_deref(),
+    )?;
+    let moves: Vec<feagi_services::types::IoGroupMove> = request
+        .moves
+        .into_iter()
+        .map(|entry| feagi_services::types::IoGroupMove {
+            cortical_id: entry.cortical_id,
+            group_id: entry.group_id,
+        })
+        .collect();
+    let renamed = state.genome_service.as_ref().move_io_groups(moves).await?;
+    Ok(Json(crate::v1::cortical_area_dtos::MoveGroupsResponse {
+        moved: renamed
+            .into_iter()
+            .map(|r| crate::v1::cortical_area_dtos::MovedGroupArea {
+                old_id: r.old_id,
+                new_id: r.new_id,
+            })
+            .collect(),
+    }))
+}
+
 /// Update properties of multiple cortical areas in a single request. (Not yet implemented)
 #[utoipa::path(
     put,
@@ -3220,6 +3767,9 @@ pub async fn put_multi_cortical_area(
 
     // Remove cortical_id_list from changes (it's not a property to update)
     request.remove("cortical_id_list");
+    let requester_agent_id = request
+        .remove("requester_agent_id")
+        .and_then(|v| v.as_str().map(String::from));
 
     // Build shared properties (applies to all unless overridden per-id)
     let mut shared_properties = request.clone();
@@ -3227,17 +3777,83 @@ pub async fn put_multi_cortical_area(
         shared_properties.remove(cortical_id);
     }
 
-    // Update each cortical area, using per-id properties when provided
+    // Resolve every area's effective properties first, so a `group_id` change can be pulled out
+    // and applied as one all-or-nothing batch before any other per-area update.
+    let mut per_area_properties: Vec<(String, HashMap<String, serde_json::Value>)> =
+        Vec::with_capacity(cortical_ids.len());
+    let mut group_moves: Vec<feagi_services::types::IoGroupMove> = Vec::new();
     for cortical_id in &cortical_ids {
-        tracing::debug!(target: "feagi-api", "PUT /v1/cortical_area/multi/cortical_area - updating area: {}", cortical_id);
         let mut properties = shared_properties.clone();
         if let Some(serde_json::Value::Object(per_id_map)) = request.get(cortical_id) {
             for (key, value) in per_id_map {
                 properties.insert(key.clone(), value.clone());
             }
         }
+        if let Some(raw) = properties.remove("group_id") {
+            let group_id = raw
+                .as_u64()
+                .or_else(|| {
+                    raw.as_f64()
+                        .filter(|v| v.fract() == 0.0 && *v >= 0.0)
+                        .map(|v| v as u64)
+                })
+                .or_else(|| {
+                    raw.as_str()
+                        .and_then(|text| text.trim().parse::<u64>().ok())
+                })
+                .and_then(|value| u16::try_from(value).ok())
+                .ok_or_else(|| {
+                    ApiError::invalid_input(format!(
+                        "group_id for {} must be an integer in 0..=65535",
+                        cortical_id
+                    ))
+                })?;
+            group_moves.push(feagi_services::types::IoGroupMove {
+                cortical_id: cortical_id.clone(),
+                group_id,
+            });
+        }
+        refuse_io_plate_id_write(&properties)?;
+        per_area_properties.push((cortical_id.clone(), properties));
+    }
+
+    let moved_ids: Vec<String> = group_moves.iter().map(|m| m.cortical_id.clone()).collect();
+    crate::common::agent_registration::refuse_changes_to_assigned_io_areas(&state, &moved_ids)
+        .await?;
+    crate::common::agent_registration::refuse_moves_used_by_other_agents(
+        &state,
+        &moved_ids,
+        requester_agent_id.as_deref(),
+    )?;
+
+    // A move changes the area id; later updates address the area under its new id.
+    let mut renamed_to: HashMap<String, String> = HashMap::new();
+    if !group_moves.is_empty() {
+        let renamed = genome_service
+            .move_io_groups(group_moves)
+            .await
+            .map_err(|e| {
+                tracing::error!(target: "feagi-api", "PUT /v1/cortical_area/multi/cortical_area - group move refused, nothing changed: {}", e);
+                ApiError::from(e)
+            })?;
+        for entry in renamed {
+            renamed_to.insert(entry.old_id, entry.new_id);
+        }
+    }
+
+    // Update each cortical area, using per-id properties when provided
+    for (cortical_id, properties) in per_area_properties {
+        if properties.is_empty() {
+            continue;
+        }
+        let target_id = renamed_to
+            .get(&cortical_id)
+            .cloned()
+            .unwrap_or_else(|| cortical_id.clone());
+        tracing::debug!(target: "feagi-api", "PUT /v1/cortical_area/multi/cortical_area - updating area: {}", target_id);
+        let cortical_id = &cortical_id;
         match genome_service
-            .update_cortical_area(cortical_id, properties)
+            .update_cortical_area(&target_id, properties)
             .await
         {
             Ok(_) => {
@@ -3286,6 +3902,8 @@ pub async fn delete_multi_cortical_area(
         request.len()
     );
 
+    crate::common::agent_registration::refuse_changes_to_assigned_io_areas(&state, &request)
+        .await?;
     for cortical_id in &request {
         match connectome_service.delete_cortical_area(cortical_id).await {
             Ok(_) => {
@@ -3427,6 +4045,42 @@ pub async fn put_reset(
         message: "ok".to_string(),
         results,
     }))
+}
+
+/// Reset learned synapse weights of every incoming mapping of the listed cortical areas to
+/// each mapping's initial weight, clearing eligibility traces. Genome and neuron state are
+/// unchanged (see `PUT /v1/cortical_area/reset` for membrane state).
+#[utoipa::path(
+    put,
+    path = "/v1/cortical_area/reset_weights",
+    tag = "cortical_area",
+    request_body = CorticalAreaResetRequest,
+    responses(
+        (status = 200, description = "Weights reset", body = CorticalAreaResetWeightsResponse),
+        (status = 404, description = "Cortical area not found"),
+    )
+)]
+pub async fn put_reset_weights(
+    State(state): State<ApiState>,
+    Json(request): Json<CorticalAreaResetRequest>,
+) -> ApiResult<Json<CorticalAreaResetWeightsResponse>> {
+    if request.area_list.is_empty() {
+        return Err(ApiError::invalid_input("area_list cannot be empty"));
+    }
+    let mut results = Vec::with_capacity(request.area_list.len());
+    for id in &request.area_list {
+        let info = state
+            .connectome_service
+            .reset_area_incoming_weights(id)
+            .await
+            .map_err(ApiError::from)?;
+        results.push(CorticalAreaResetWeightsItem {
+            cortical_id: id.clone(),
+            mappings_reset: info.mappings_reset,
+            synapses_reset: info.synapses_reset,
+        });
+    }
+    Ok(Json(CorticalAreaResetWeightsResponse { results }))
 }
 
 /// Check if visualization is enabled for the system.
@@ -3626,9 +4280,32 @@ pub async fn get_memory_cortical_area(
         .memory_cortical_area_runtime_info(cortical_idx)
         .ok_or_else(|| ApiError::internal("Plasticity service not initialized"))?;
 
-    let (memory_neuron_ids_u32, total_memory_neuron_ids) = ex
-        .paginated_memory_neuron_ids_in_area(cortical_idx, offset, page_size)
-        .unwrap_or((Vec::new(), 0));
+    // One array lock for both the ids and (with `detail`) their fields, so they agree.
+    let (memory_neuron_ids_u32, total_memory_neuron_ids, memory_neuron_details) = if params.detail {
+        let (details, total) = ex
+            .paginated_memory_neuron_details_in_area(cortical_idx, offset, page_size)
+            .unwrap_or((Vec::new(), 0));
+        let ids: Vec<u32> = details.iter().map(|d| d.neuron_id).collect();
+        let items: Vec<MemoryNeuronListItem> = details
+            .iter()
+            .map(|d| MemoryNeuronListItem {
+                neuron_id: d.neuron_id as u64,
+                creation_burst: d.creation_burst,
+                last_activation_burst: d.last_activation_burst,
+                activation_count: d.activation_count,
+                lifespan: d.lifespan_current,
+                is_long_term: d.is_longterm_memory,
+                kind: if d.is_episode() { "episode" } else { "state" }.to_string(),
+                episode_members: d.episode_members.iter().map(|id| *id as u64).collect(),
+            })
+            .collect();
+        (ids, total, Some(items))
+    } else {
+        let (ids, total) = ex
+            .paginated_memory_neuron_ids_in_area(cortical_idx, offset, page_size)
+            .unwrap_or((Vec::new(), 0));
+        (ids, total, None)
+    };
 
     let has_more = offset.saturating_add(memory_neuron_ids_u32.len()) < total_memory_neuron_ids;
 
@@ -3648,6 +4325,19 @@ pub async fn get_memory_cortical_area(
         // again from that bag substitutes MemoryAreaProperties defaults (9, 1, 100)
         // and hides the values that were written to the genome.
         memory_parameters: memory_parameters_from_reported_area(&area, &mem_props),
+        evicted_total: runtime.evicted_total,
+        creation_failed_total: runtime.creation_failed_total,
+        formation_suppressed_total: runtime.formation_suppressed_total,
+        reactivated_total: runtime.reactivated_total,
+        memory_pool: MemoryPoolResponse {
+            pool_capacity: runtime.memory_pool.pool_capacity,
+            pool_in_use: runtime.memory_pool.pool_in_use,
+            pool_ltm: runtime.memory_pool.pool_ltm,
+        },
+        episode_neuron_count: runtime.episode_neuron_count,
+        recording: runtime.recording,
+        replay_blocked_by_lockout: runtime.replay_blocked_by_lockout,
+        replay_blocked_by_recording: runtime.replay_blocked_by_recording,
         effective_mp_mode: runtime.effective_mp_mode,
         upstream_cortical_area_indices,
         upstream_cortical_area_count,
@@ -3658,6 +4348,7 @@ pub async fn get_memory_cortical_area(
         page: params.page,
         page_size: page_size_u32,
         memory_neuron_ids,
+        memory_neuron_details,
         has_more,
     }))
 }
@@ -3682,8 +4373,8 @@ pub async fn get_ipu_types(
         let id_ref = unit.get_cortical_id_unit_reference();
         let key = format!("i{}", std::str::from_utf8(&id_ref).unwrap_or("???"));
 
-        // All IPU types support both absolute and incremental encodings
-        let encodings = vec!["absolute".to_string(), "incremental".to_string()];
+        // Encodings the unit accepts (all when the template does not restrict them).
+        let encodings = encodings_for(unit.get_allowed_frame_change_handling());
 
         // Determine if formats are supported based on snake_case_name
         // Vision and SegmentedVision use CartesianPlane (no formats)
@@ -3747,6 +4438,24 @@ pub async fn get_ipu_types(
     Ok(Json(types))
 }
 
+/// Encoding names for an IO unit: the template's allowed frame-change handling, or both when
+/// the template does not restrict it.
+fn encodings_for(
+    allowed: Option<&[feagi_structures::genomic::cortical_area::io_cortical_area_configuration_flag::FrameChangeHandling]>,
+) -> Vec<String> {
+    use feagi_structures::genomic::cortical_area::io_cortical_area_configuration_flag::FrameChangeHandling;
+    match allowed {
+        Some(list) if !list.is_empty() => list
+            .iter()
+            .map(|h| match h {
+                FrameChangeHandling::Absolute => "absolute".to_string(),
+                FrameChangeHandling::Incremental => "incremental".to_string(),
+            })
+            .collect(),
+        _ => vec!["absolute".to_string(), "incremental".to_string()],
+    }
+}
+
 /// Get metadata for all available OPU types (motors, servos, etc.). Includes encodings, formats, units, and topology.
 #[utoipa::path(
     get,
@@ -3767,8 +4476,8 @@ pub async fn get_opu_types(
         let id_ref = unit.get_cortical_id_unit_reference();
         let key = format!("o{}", std::str::from_utf8(&id_ref).unwrap_or("???"));
 
-        // All OPU types support both absolute and incremental encodings
-        let encodings = vec!["absolute".to_string(), "incremental".to_string()];
+        // Encodings the unit accepts (all when the template does not restrict them).
+        let encodings = encodings_for(unit.get_allowed_frame_change_handling());
 
         // Determine if formats are supported based on snake_case_name
         // MiscData uses Misc (no formats)
@@ -4000,8 +4709,8 @@ mod voxel_neurons_dto_tests {
     #[test]
     fn synapse_details_matches_connectome_shape() {
         let mgr = feagi_brain_development::ConnectomeManager::new_for_testing();
-        let out_full = vec![(10, 2.0, 5.0, 1)];
-        let inc_full = vec![(3, 4.0, 6.0, 0)];
+        let out_full = vec![(10, 2.0, 5.0, 1, 1u8, 3u16)];
+        let inc_full = vec![(3, 4.0, 6.0, 0, 0u8, 0u16)];
         let (out, inc) = synapse_details_for_neuron(&mgr, 7, &out_full, &inc_full);
         let out_a = out.as_array().expect("outgoing array");
         assert_eq!(out_a[0]["source_neuron_id"], serde_json::json!(7));
@@ -4009,12 +4718,19 @@ mod voxel_neurons_dto_tests {
         assert_eq!(out_a[0]["weight"], serde_json::json!(2.0));
         assert_eq!(out_a[0]["postsynaptic_potential"], serde_json::json!(5.0));
         assert_eq!(out_a[0]["synapse_type"], serde_json::json!(1));
+        assert_eq!(out_a[0]["edge_flags"], serde_json::json!(1));
+        assert_eq!(
+            out_a[0]["edge_flag_names"],
+            serde_json::json!(["associative_memory"])
+        );
+        assert_eq!(out_a[0]["modulation_group"], serde_json::json!(3));
         assert!(out_a[0].get("target_cortical_id").is_some());
         assert!(out_a[0].get("target_cortical_name").is_some());
         assert!(out_a[0].get("target_x").is_some());
         let in_a = inc.as_array().expect("incoming array");
         assert_eq!(in_a[0]["source_neuron_id"], serde_json::json!(3));
         assert_eq!(in_a[0]["target_neuron_id"], serde_json::json!(7));
+        assert_eq!(in_a[0]["edge_flag_names"], serde_json::json!([]));
         assert!(in_a[0].get("source_cortical_id").is_some());
         assert!(in_a[0].get("source_cortical_name").is_some());
         assert!(in_a[0].get("source_x").is_some());
@@ -4055,6 +4771,36 @@ mod voxel_neurons_dto_tests {
 #[cfg(test)]
 mod classifier_mapping_rule_tests {
     use super::classifier_mapping_rule;
+
+    #[test]
+    fn reward_rule_is_standard_rstdp_over_the_sources() {
+        let existing = serde_json::json!({
+            "morphology_id": "associative_memory",
+            "plasticity_constant": 3,
+            "modulators": ["stale"],
+            "classifier_instance_reward": true,
+            "reward_source_area": "legacy",
+            "punishment_source_area": "legacy",
+        });
+        let sources = vec!["joy".to_string(), "ouch".to_string()];
+        let rule = super::classifier_reward_mapping_rule(4, &existing, &sources, 6);
+        assert_eq!(rule["plasticity_mode"], "rstdp");
+        assert_eq!(rule["plasticity_flag"], true);
+        assert_eq!(rule["modulators"], serde_json::json!(["joy", "ouch"]));
+        assert_eq!(rule["eligibility_decay_bursts"], 6);
+        assert_eq!(rule["plasticity_constant"], 3, "existing tuning is kept");
+        for gone in [
+            "classifier_instance_reward",
+            "reward_source_area",
+            "punishment_source_area",
+        ] {
+            assert!(rule.get(gone).is_none(), "{gone} must be dropped");
+        }
+        let plain = super::classifier_plain_associative_rule(4, &rule);
+        assert!(plain.get("modulators").is_none());
+        assert!(plain.get("plasticity_mode").is_none());
+        assert!(plain.get("eligibility_decay_bursts").is_none());
+    }
 
     #[test]
     fn classifier_associative_rule_uses_memory_temporal_depth() {
@@ -4158,6 +4904,29 @@ mod classifier_mapping_rule_tests {
     }
 
     #[test]
+    fn classifier_twin_and_answer_params_leave_leak_unset() {
+        use super::{classifier_answer_area_params, classifier_scan_twin_params};
+        let twin = classifier_scan_twin_params(
+            "twin0002".to_string(),
+            "twin".to_string(),
+            (1, 1, 1),
+            (0, 0, 0),
+            "region",
+            "field",
+            "kmem",
+        );
+        let answer = classifier_answer_area_params(
+            "answ0001".to_string(),
+            "answer".to_string(),
+            (0, 0, 0),
+            "region",
+            "error",
+        );
+        assert_eq!(twin.leak_coefficient, None);
+        assert_eq!(answer.leak_coefficient, None);
+    }
+
+    #[test]
     fn classifier_enable_burst_writes_burst_engine_active() {
         use super::classifier_enable_burst_changes;
         assert_eq!(
@@ -4216,7 +4985,7 @@ mod classifier_mapping_rule_tests {
             properties.get("mp_driven_psp"),
             Some(&serde_json::json!(false))
         );
-        assert_eq!(params.leak_coefficient, Some(1.0));
+        assert_eq!(params.leak_coefficient, None);
     }
 }
 
@@ -4267,6 +5036,7 @@ mod memory_parameters_response_tests {
             "neuron_refractory_period": 0,
             "neuron_leak_coefficient": 0.0,
             "neuron_leak_variability": 0.0,
+            "neuron_constant_leak": 0.0,
             "neuron_mp_charge_accumulation": false,
             "neuron_excitability": 1.0,
             "neuron_burst_engine_active": true,
@@ -4372,5 +5142,101 @@ mod classifier_area_id_tests {
             CorticalAreaType::Custom(_)
         ));
         assert!(classifier_owned_area_id(b'e', "C1", 10, 3).is_err());
+    }
+}
+
+/// PUT /v1/cortical_area/learning_frozen
+///
+/// Freeze (`frozen: true`) or resume (`false`) learning in one memory area: mappings into and
+/// out of it do not learn, and its memory neurons keep their snapshot (no creation, ageing,
+/// eviction or conversion). Brain-instance runtime state, saved with the connectome and never
+/// in the genome. A `memory.freeze` modulator has the same effect while it is active. A `memory.capture`
+/// modulator only marks the area as recording; it does not freeze learning. A `memory.forget`
+/// modulator fades unused short-term memory and demotes recently recalled long-term memory.
+///
+/// Body: `{"cortical_area": <base64>, "frozen": <bool>}`.
+/// Response: `{"cortical_area", "frozen"}`; 400 when the area is unknown or not a memory area.
+#[utoipa::path(
+    put,
+    path = "/v1/cortical_area/learning_frozen",
+    tag = "cortical_area",
+    responses(
+        (status = 200, description = "Learning freeze updated", body = HashMap<String, serde_json::Value>),
+        (status = 400, description = "Unknown area or not a memory area")
+    )
+)]
+pub async fn put_learning_frozen(
+    State(state): State<ApiState>,
+    Json(req): Json<HashMap<String, serde_json::Value>>,
+) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
+    let area = req
+        .get("cortical_area")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| ApiError::invalid_input("Missing cortical_area"))?;
+    let frozen = req
+        .get("frozen")
+        .and_then(|v| v.as_bool())
+        .ok_or_else(|| ApiError::invalid_input("Missing boolean field frozen"))?;
+
+    state
+        .connectome_service
+        .set_memory_area_learning_frozen(area, frozen)
+        .await?;
+
+    let mut response = HashMap::new();
+    response.insert("cortical_area".to_string(), serde_json::json!(area));
+    response.insert("frozen".to_string(), serde_json::json!(frozen));
+    Ok(Json(response))
+}
+
+#[cfg(test)]
+mod encodings_for_tests {
+    use super::encodings_for;
+    use feagi_structures::genomic::cortical_area::io_cortical_area_configuration_flag::FrameChangeHandling;
+    use feagi_structures::genomic::MotorCorticalUnit;
+
+    #[test]
+    fn restricted_unit_lists_only_its_encodings() {
+        assert_eq!(
+            encodings_for(Some(&[FrameChangeHandling::Absolute])),
+            vec!["absolute".to_string()]
+        );
+        assert_eq!(
+            encodings_for(None),
+            vec!["absolute".to_string(), "incremental".to_string()]
+        );
+    }
+
+    #[test]
+    fn muscle_is_absolute_only() {
+        let muscle = MotorCorticalUnit::list_all()
+            .iter()
+            .find(|u| u.get_snake_case_name() == "muscle")
+            .expect("muscle unit");
+        assert_eq!(
+            encodings_for(muscle.get_allowed_frame_change_handling()),
+            vec!["absolute".to_string()]
+        );
+    }
+}
+
+#[cfg(test)]
+mod pick_free_cortical_id_tests {
+    use super::pick_free_custom_cortical_id;
+
+    #[test]
+    fn picks_start_byte_when_free_and_probes_past_taken() {
+        let prefix = *b"cabcdef\0";
+        let free = pick_free_custom_cortical_id(prefix, 7, |_| false).unwrap();
+        assert_eq!(free[7], 7);
+        let probed = pick_free_custom_cortical_id(prefix, 7, |c| c[7] == 7 || c[7] == 8).unwrap();
+        assert_eq!(probed[7], 9);
+        let wrapped = pick_free_custom_cortical_id(prefix, 255, |c| c[7] == 255).unwrap();
+        assert_eq!(wrapped[7], 0);
+    }
+
+    #[test]
+    fn none_when_all_256_taken() {
+        assert!(pick_free_custom_cortical_id(*b"cabcdef\0", 3, |_| true).is_none());
     }
 }

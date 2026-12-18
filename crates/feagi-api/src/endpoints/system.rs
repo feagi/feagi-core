@@ -59,6 +59,10 @@ pub struct HealthCheckResponse {
     pub genome_timestamp: Option<i64>,
     pub simulation_timestep: Option<f64>,
     pub memory_area_stats: Option<HashMap<String, HashMap<String, serde_json::Value>>>,
+    /// Occupancy of the pool shared by all memory areas (`pool_capacity`, `pool_in_use`,
+    /// `pool_ltm`). Omitted when the plasticity service is not running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_pool: Option<crate::endpoints::cortical_area::MemoryPoolResponse>,
     pub amalgamation_pending: Option<HashMap<String, serde_json::Value>>,
     /// Hash of brain regions (hierarchy, membership, and properties)
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -95,6 +99,8 @@ pub struct HealthCheckResponse {
     /// Fatigue information (index, active state, and breakdown of contributing elements)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fatigue: Option<FatigueInfo>,
+    /// The genome transition holding the brain now (`kind`, `source`, `started_at`), or null.
+    pub genome_transition: Option<crate::common::genome_transition::GenomeTransitionHolder>,
 }
 
 // ============================================================================
@@ -173,8 +179,13 @@ pub async fn get_health_check(
             0.0
         }
     });
-    let simulation_timestep =
-        runtime_timestep.or_else(|| genome_info.as_ref().map(|info| info.simulation_timestep));
+    // The genome timestep is a placeholder when no genome is stored: never report it.
+    let simulation_timestep = runtime_timestep.or_else(|| {
+        genome_info
+            .as_ref()
+            .filter(|info| info.genome_loaded)
+            .map(|info| info.simulation_timestep)
+    });
     let genome_num = genome_info.as_ref().and_then(|info| info.genome_num);
     let genome_timestamp = genome_info.as_ref().and_then(|info| info.genome_timestamp);
 
@@ -196,6 +207,8 @@ pub async fn get_health_check(
     // Configuration values (should eventually come from config service)
     let influxdb_availability = false; // TODO: Get from monitoring service
     let latest_changes_saved_externally = false; // TODO: Get from state manager
+                                                 // Connectome has areas. Not the same as `genome_loaded` (`/v1/genome/properties`): a
+                                                 // stored genome that can be saved. The two can differ.
     let genome_availability = health.cortical_area_count > 0;
     // Real genome validity comes from the chain report, written by the
     // loader into core state. Falls back to `None` until a genome has
@@ -239,6 +252,22 @@ pub async fn get_health_check(
                         serde_json::json!(stats.deleted_total),
                     );
                     inner_map.insert(
+                        "evicted_total".to_string(),
+                        serde_json::json!(stats.evicted_total),
+                    );
+                    inner_map.insert(
+                        "creation_failed_total".to_string(),
+                        serde_json::json!(stats.creation_failed_total),
+                    );
+                    inner_map.insert(
+                        "formation_suppressed_total".to_string(),
+                        serde_json::json!(stats.formation_suppressed_total),
+                    );
+                    inner_map.insert(
+                        "reactivated_total".to_string(),
+                        serde_json::json!(stats.reactivated_total),
+                    );
+                    inner_map.insert(
                         "last_updated".to_string(),
                         serde_json::json!(stats.last_updated),
                     );
@@ -248,6 +277,21 @@ pub async fn get_health_check(
             (Some(per_area), Some(total))
         })
         .unwrap_or((None, None));
+
+    // Pool occupancy comes from counters the plasticity service publishes every burst, so
+    // this read never waits on the memory array.
+    #[cfg(feature = "services")]
+    let memory_pool = feagi_brain_development::ConnectomeManager::instance()
+        .read()
+        .get_plasticity_executor()
+        .and_then(|executor| executor.lock().ok()?.memory_pool_snapshot())
+        .map(|pool| crate::endpoints::cortical_area::MemoryPoolResponse {
+            pool_capacity: pool.pool_capacity,
+            pool_in_use: pool.pool_in_use,
+            pool_ltm: pool.pool_ltm,
+        });
+    #[cfg(not(feature = "services"))]
+    let memory_pool = None;
 
     // Prefer the plasticity cache-derived total to avoid discrepancies.
     let memory_neuron_count = memory_neuron_count_from_cache.or(memory_neuron_count);
@@ -374,6 +418,7 @@ pub async fn get_health_check(
         genome_timestamp,
         simulation_timestep,
         memory_area_stats,
+        memory_pool,
         amalgamation_pending,
         brain_regions_hash,
         cortical_areas_hash,
@@ -386,6 +431,7 @@ pub async fn get_health_check(
         brain_regions_root, // NEW: Root region ID for O(1) lookup
         genome_change_sequence,
         fatigue,
+        genome_transition: state.current_genome_transition(),
     }))
 }
 

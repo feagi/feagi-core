@@ -101,9 +101,29 @@ impl MotorCorticalUnitCache {
             pipeline_runner.set_channel_friendly_name(device_group.friendly_name.clone());
             pipeline_runner.set_channel_index_override(device_group.channel_index_override);
             pipeline_runner.set_json_device_properties(device_group.device_properties.clone());
+            pipeline_runner.set_physical_range(device_group.physical_range.clone());
         }
 
         Ok(motor_cortical_unit_cache)
+    }
+
+    /// Bakes the decoder again for `baked_index`, the unit index FEAGI assigned. The unit keeps
+    /// its local index everywhere else (declared JSON, cache key); only the cortical ids the
+    /// decoder reads change. Pipelines and channel values are kept.
+    pub fn rebake_decoder_for_unit_index(
+        &mut self,
+        motor_unit: &MotorCorticalUnit,
+        baked_index: CorticalUnitIndex,
+    ) -> Result<(), FeagiDataError> {
+        let cortical_ids = motor_unit
+            .get_cortical_id_vector_from_index_and_serde_io_configuration_flags(
+                baked_index,
+                self.io_configuration_flags.clone(),
+            )?;
+        let properties = self.neuron_decoder.get_as_properties();
+        self.neuron_decoder =
+            properties.to_box_decoder(self.number_of_channels(), &cortical_ids)?;
+        Ok(())
     }
 
     pub fn export_as_jsons(

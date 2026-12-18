@@ -27,6 +27,39 @@ pub struct IOCodingOptions {
 }
 
 // ============================================================================
+// MAPPING UPDATE DTOs
+// ============================================================================
+
+/// How a mapping update was applied to the live brain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MappingApplyMode {
+    /// Nothing was rebuilt: the rules were unchanged, or only plasticity settings changed and
+    /// were applied to the existing synapses (learned weights kept).
+    InPlace,
+    /// The mapping's synapses were pruned and regenerated from the new rules.
+    Rebuilt,
+}
+
+impl MappingApplyMode {
+    /// Wire name (`"in_place"` / `"rebuilt"`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::InPlace => "in_place",
+            Self::Rebuilt => "rebuilt",
+        }
+    }
+}
+
+/// Result of a cortical mapping update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MappingUpdateOutcome {
+    /// Synapses the mapping holds after the call.
+    pub synapse_count: usize,
+    pub apply_mode: MappingApplyMode,
+}
+
+// ============================================================================
 // NEURON DTOs
 // ============================================================================
 
@@ -51,6 +84,91 @@ pub struct CreateNeuronParams {
 // ============================================================================
 // CORTICAL AREA DTOs
 // ============================================================================
+
+/// Memory neurons removed from an area because its pattern shape changed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MemoryNeuronsRemoved {
+    /// Neurons removed (short-term plus long-term).
+    pub count: usize,
+    /// Of those, how many were long-term.
+    pub long_term: usize,
+    /// Why they no longer fit, as `reason key -> count`.
+    pub reasons: std::collections::BTreeMap<String, usize>,
+    /// One-line human-readable reason.
+    pub reason: String,
+}
+
+/// Memory neurons a connectome load skipped in one memory area because they no longer fit
+/// the area's pattern shape.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MemoryNeuronsSkipped {
+    /// Memory cortical area (base64 cortical ID).
+    pub cortical_id: String,
+    /// Rows skipped in this area.
+    pub count: usize,
+    /// Why they were skipped, as `reason key -> count`.
+    pub reasons: std::collections::BTreeMap<String, usize>,
+}
+
+/// Change-encoded long-term memory rows a load kept with their stored pattern hash because
+/// they have no usable change record: none was stored (saved before records existed), or its
+/// upstream neurons no longer resolve. Their hashes depend on neuron ids that a lite rebuild
+/// reassigns, so they may no longer match the pattern they were learned from.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MemoryNeuronsWithoutChangeRecord {
+    /// Memory cortical area (base64 cortical ID).
+    pub cortical_id: String,
+    /// Rows kept unchanged in this area.
+    pub count: usize,
+}
+
+/// Result of a connectome import.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConnectomeImportOutcome {
+    /// Long-term memory rows left out of the load, per memory area. Empty when none.
+    pub memory_neurons_skipped: Vec<MemoryNeuronsSkipped>,
+    /// Change-encoded long-term rows kept with their stored hash for lack of a usable change
+    /// record, per memory area. Empty when none.
+    #[serde(default)]
+    pub memory_neurons_without_change_record: Vec<MemoryNeuronsWithoutChangeRecord>,
+}
+
+impl ConnectomeImportOutcome {
+    /// Total memory rows skipped across areas.
+    pub fn total_memory_neurons_skipped(&self) -> usize {
+        self.memory_neurons_skipped.iter().map(|a| a.count).sum()
+    }
+
+    /// One-line summary for the API response and notices; `None` when nothing was skipped.
+    pub fn skipped_summary(&self) -> Option<String> {
+        let total = self.total_memory_neurons_skipped();
+        if total == 0 {
+            return None;
+        }
+        let areas: Vec<String> = self
+            .memory_neurons_skipped
+            .iter()
+            .map(|area| {
+                let reasons: Vec<String> = area
+                    .reasons
+                    .iter()
+                    .map(|(reason, n)| format!("{reason} x{n}"))
+                    .collect();
+                format!(
+                    "{}: {} ({})",
+                    area.cortical_id,
+                    area.count,
+                    reasons.join(", ")
+                )
+            })
+            .collect();
+        Some(format!(
+            "{total} memory neuron(s) no longer fit their area's temporal depth, upstream set or \
+             MP encoding and were left out: {}",
+            areas.join("; ")
+        ))
+    }
+}
 
 /// Information about a cortical area
 /// This structure matches the Python FEAGI API for full compatibility
@@ -113,6 +231,8 @@ pub struct CorticalAreaInfo {
     pub leak_coefficient: f64,
     #[serde(rename = "neuron_leak_variability")]
     pub leak_variability: f64,
+    #[serde(rename = "neuron_constant_leak")]
+    pub constant_leak: f64,
     #[serde(rename = "neuron_mp_charge_accumulation")]
     pub mp_charge_accumulation: bool,
     #[serde(rename = "neuron_excitability")]
@@ -152,6 +272,27 @@ pub struct CorticalAreaInfo {
         skip_serializing_if = "Option::is_none"
     )]
     pub mp_ratio_quantization: Option<f32>,
+    /// Most memory neurons (short-term plus long-term) this memory area may hold; `0` means
+    /// no per-area cap. Omitted for non-memory areas.
+    #[serde(rename = "memory_neuron_cap", skip_serializing_if = "Option::is_none")]
+    pub memory_neuron_cap: Option<u32>,
+    /// What the area does when its cap or the shared pool is full: "lru" or "none".
+    /// Omitted for non-memory areas.
+    #[serde(rename = "ltm_eviction", skip_serializing_if = "Option::is_none")]
+    pub ltm_eviction: Option<String>,
+    /// Which fires of a memory neuron replay its frames onto its twin: "any_fire" or
+    /// "recall_only". Omitted for non-memory areas.
+    #[serde(rename = "replay_trigger", skip_serializing_if = "Option::is_none")]
+    pub replay_trigger: Option<String>,
+    /// Optional cap on one `memory.capture` recording piece, in bursts; absent when unset.
+    /// Omitted for non-memory areas.
+    #[serde(rename = "capture_max_bursts", skip_serializing_if = "Option::is_none")]
+    pub capture_max_bursts: Option<u32>,
+    /// Set on an update response when the change altered the memory area's pattern shape
+    /// (temporal depth, episodic upstream set or MP encoding mode) and neurons that no longer
+    /// fit were removed. Absent on reads and on updates that removed nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_neurons_removed: Option<MemoryNeuronsRemoved>,
     pub properties: HashMap<String, serde_json::Value>,
 
     // IPU/OPU-specific decoded cortical ID fields (optional, only populated for IPU/OPU)
@@ -222,6 +363,34 @@ pub struct CorticalAreaInfo {
     /// Example: For 512×512×22 area, granularity might be (16, 16, 16) → 32×32×2 = 2,048 chunks
     /// Default is (1, 1, 1) - always serialized so BV knows the value
     pub visualization_voxel_granularity: Option<(u32, u32, u32)>,
+
+    /// Sensor cadence hold (input areas only). When `true`, the burst engine re-injects
+    /// this area's previous frame for exactly one burst when no new frame arrived; a
+    /// longer gap goes silent on the burst after. Without the hold an IPU that gets no
+    /// payload in a burst has no fire candidates that burst (sensory injection is
+    /// per-burst; membrane potential does not carry over for the gap). The value here is
+    /// the effective one: the stored `sensory_hold_last_frame` property, or the sensory
+    /// unit template default (true for scalar sensors such as IMU, encoder, proximity,
+    /// battery, analog; false for vision, audio, boolean/digital inputs). `None` for
+    /// non-input areas. Writable through `PUT /v1/cortical_area/cortical_area` as a
+    /// metadata change (no structural rebuild).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sensory_hold_last_frame: Option<bool>,
+}
+
+/// Effective `sensory_hold_last_frame` for a [`CorticalAreaInfo`]: `Some` for input areas
+/// (explicit property or sensory unit template default), `None` otherwise.
+pub fn sensory_hold_last_frame_for_info(
+    cortical_id: &feagi_structures::genomic::cortical_area::CorticalID,
+    properties: &HashMap<String, serde_json::Value>,
+) -> Option<bool> {
+    if cortical_id.as_bytes()[0] != b'i' {
+        return None;
+    }
+    Some(feagi_structures::genomic::resolve_sensory_hold_last_frame(
+        cortical_id,
+        properties,
+    ))
 }
 
 /// Parameters for creating a cortical area
@@ -246,8 +415,25 @@ pub struct CreateCorticalAreaParams {
     pub refractory_period: Option<u32>,
     pub leak_coefficient: Option<f64>,
     pub leak_variability: Option<f64>,
+    pub neuron_constant_leak: Option<f64>,
     pub burst_engine_active: Option<bool>,
     pub properties: Option<HashMap<String, serde_json::Value>>,
+}
+
+/// One IO area to move to another group (unit) number.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IoGroupMove {
+    /// Cortical id (base64) of the IO area to move.
+    pub cortical_id: String,
+    /// Group (unit) number the area takes.
+    pub group_id: u16,
+}
+
+/// The id change of one moved IO area.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IoGroupRename {
+    pub old_id: String,
+    pub new_id: String,
 }
 
 /// Parameters for updating a cortical area
@@ -288,6 +474,40 @@ pub struct BrainRegionInfo {
     pub properties: HashMap<String, serde_json::Value>,
 }
 
+/// Result of moving areas or regions between brain regions.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MembershipReport {
+    /// Plain-words notices (ports dropped, ports auto-designated).
+    pub notices: Vec<String>,
+    /// Board-rule violations that remain; all of them existed before the change.
+    pub violations: Vec<serde_json::Value>,
+}
+
+/// What unlocking an IO plate did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IoPlateUnlockResult {
+    /// Base64 ids of the areas that were on the plate (now Unassigned).
+    pub unlocked_area_ids: Vec<String>,
+    /// Mappings (src -> dst pairs) deleted when the areas were unwired.
+    pub removed_mapping_count: usize,
+}
+
+/// One IO plate: the IPU/OPU areas owned by one agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IoPlateInfo {
+    pub plate_id: String,
+    pub owner_agent_uuid: String,
+    pub label: String,
+    pub anchor: [i32; 3],
+    pub reservation_scope: Option<String>,
+    /// Base64 ids of the areas on the plate, sorted.
+    pub area_ids: Vec<String>,
+    /// The plate's index map: `"<input|output>/<unit>/<local index>"` to the unit index FEAGI
+    /// assigned on this plate (see `feagi_structures::genomic::io_plates::io_index_key`).
+    #[serde(default)]
+    pub index_map: std::collections::BTreeMap<String, u16>,
+}
+
 /// First-class genome classifier. Its areas live in the circuit region
 /// named by `parent_region_id`. That circuit may sit under root.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -305,10 +525,10 @@ pub struct ClassifierInfo {
     pub reward_training: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer_feedback_area_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pain_area_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pleasure_area_id: Option<String>,
+    #[serde(default)]
+    pub correct_area_id: String,
+    #[serde(default)]
+    pub reward_modulator_ids: Vec<String>,
     #[serde(default)]
     pub answer_latency_bursts: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -332,8 +552,8 @@ impl From<feagi_structures::genomic::classifiers::Classifier> for ClassifierInfo
             error_area_id: classifier.error_area_id,
             reward_training: classifier.reward_training,
             answer_feedback_area_id: classifier.answer_feedback_area_id,
-            pain_area_id: classifier.pain_area_id,
-            pleasure_area_id: classifier.pleasure_area_id,
+            correct_area_id: classifier.correct_area_id,
+            reward_modulator_ids: classifier.reward_modulator_ids,
             answer_latency_bursts: classifier.answer_latency_bursts,
             learn_area_id: classifier.learn_area_id,
             confidence_area_id: classifier.confidence_area_id,
@@ -376,9 +596,18 @@ pub struct GenomeInfo {
     pub version: String,
     pub cortical_area_count: usize,
     pub brain_region_count: usize,
-    pub simulation_timestep: f64, // Simulation timestep in seconds from physiology
-    pub genome_num: Option<i32>,  // Genome version/generation number
+    /// Simulation timestep in seconds from physiology. Meaningful only when
+    /// `genome_loaded` is true; with no stored genome it is a placeholder default.
+    pub simulation_timestep: f64,
+    pub genome_num: Option<i32>,       // Genome version/generation number
     pub genome_timestamp: Option<i64>, // Unix timestamp when genome was loaded/created
+    /// True when a `RuntimeGenome` is stored, so the genome can be saved.
+    ///
+    /// Not the same as `/v1/system/health_check`'s `genome_availability`, which is
+    /// `cortical_area_count > 0`: a connectome can hold areas with no stored genome
+    /// (and a stored genome can have zero areas).
+    #[serde(default)]
+    pub genome_loaded: bool,
 }
 
 /// Parameters for loading a genome
@@ -465,6 +694,44 @@ pub struct SystemHealth {
 // ============================================================================
 // RUNTIME DTOs
 // ============================================================================
+
+/// One neuron that fired in a burst, with its voxel when it is a dense (storage) neuron.
+/// Dynamic memory neurons have no voxel and report `None`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FiredNeuron {
+    pub neuron_id: u32,
+    pub voxel: Option<(u32, u32, u32)>,
+    /// Fire kind (`FIRE_KIND_*` in the burst engine): 0 = STDP-eligible (dense, or associative
+    /// memory fire), 1 = episodic memory (pattern-injection fire), 2 = chain recall (a step of a
+    /// `sequential_memory` chain replay). Stored per fired neuron in the Fire Ledger, exact for
+    /// every tracked area.
+    pub fire_kind: u8,
+}
+
+/// Every neuron of one area that fired in one burst (empty when the area was silent).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FireHistoryFrame {
+    pub burst: u64,
+    pub neurons: Vec<FiredNeuron>,
+}
+
+/// Burst-aligned firing history of one cortical area, oldest frame first.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FireHistoryArea {
+    pub cortical_idx: u32,
+    /// Ledger window currently kept for the area (may exceed the requested depth when
+    /// plasticity or memory needs more, or be less when the subscription could not grow it).
+    pub window: usize,
+    pub frames: Vec<FireHistoryFrame>,
+}
+
+/// Result of a fire-history read across several areas.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FireHistory {
+    /// Burst counter at the time of the read; the newest frame is at most this burst.
+    pub current_burst: u64,
+    pub areas: Vec<FireHistoryArea>,
+}
 
 /// Runtime status information
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -578,4 +845,20 @@ pub struct CapacityInfo {
     pub synapse_utilization_percent: f64,
     pub current_cortical_areas: usize,
     pub max_cortical_areas: usize,
+}
+
+/// Outcome of resetting one cortical mapping's learned synapse weights.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MappingWeightsResetInfo {
+    /// Number of synapses written back to the initial weight.
+    pub synapses_reset: usize,
+    /// Initial weight synaptogenesis assigns for the mapping (rule `postSynapticCurrent_multiplier`).
+    pub weight: f32,
+}
+
+/// Outcome of resetting every incoming mapping of one cortical area.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AreaIncomingWeightsResetInfo {
+    pub mappings_reset: usize,
+    pub synapses_reset: usize,
 }

@@ -154,6 +154,23 @@ impl AsyncPlasticityExecutor {
             .and_then(|s| s.memory_neuron_detail(neuron_id))
     }
 
+    /// Occupancy of the shared memory-neuron pool as of the last burst (lock-free read).
+    pub fn memory_pool_snapshot(&self) -> Option<crate::memory_stats_cache::MemoryPoolSnapshot> {
+        self.service
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|s| s.memory_pool_snapshot()))
+    }
+
+    /// True when the global id is an active memory neuron (no allocation).
+    pub fn is_active_memory_neuron(&self, neuron_id: u32) -> bool {
+        self.service
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|s| s.is_active_memory_neuron(neuron_id)))
+            .unwrap_or(false)
+    }
+
     /// Active long-term memory neurons only (STM is excluded).
     pub fn export_long_term_memory_neurons(&self) -> Result<Vec<MemoryNeuronDetail>, String> {
         let guard = self
@@ -179,6 +196,26 @@ impl AsyncPlasticityExecutor {
             .as_ref()
             .ok_or_else(|| "Plasticity service is not initialized".to_string())?;
         service.restore_long_term_memory_neurons(neurons)
+    }
+
+    /// Remove an area's memory neurons that no longer fit `new_shape`; call before re-registering
+    /// the area. See [`crate::PlasticityService::purge_neurons_outside_shape`].
+    pub fn purge_memory_neurons_outside_shape(
+        &self,
+        area_idx: u32,
+        new_shape: &crate::memory_shape::MemoryAreaShape,
+    ) -> crate::service::MemoryShapePurge {
+        let Ok(guard) = self.service.lock() else {
+            warn!(
+                "[PLASTICITY-EXEC] Failed to lock service while purging area_idx={}",
+                area_idx
+            );
+            return Default::default();
+        };
+        guard
+            .as_ref()
+            .map(|service| service.purge_neurons_outside_shape(area_idx, new_shape))
+            .unwrap_or_default()
     }
 
     /// Stop pattern detection for one cortical index and delete its memory neurons.
@@ -220,6 +257,21 @@ impl AsyncPlasticityExecutor {
             .as_ref()
             .ok_or_else(|| "Plasticity service is not initialized".to_string())?;
         Ok(service.reset_all_memory_state())
+    }
+
+    /// Full neuron detail for one page of an area, read under a single array lock:
+    /// `(details, total)`. Same order as [`Self::paginated_memory_neuron_ids_in_area`].
+    pub fn paginated_memory_neuron_details_in_area(
+        &self,
+        cortical_idx: u32,
+        offset: usize,
+        limit: usize,
+    ) -> Option<(Vec<MemoryNeuronDetail>, usize)> {
+        let guard = self.service.lock().ok()?;
+        let service = guard.as_ref()?;
+        let array_arc = service.get_memory_neuron_array();
+        let array = array_arc.lock().ok()?;
+        Some(array.paginated_neuron_details_in_area(cortical_idx, offset, limit))
     }
 
     /// Active memory neuron ids for a cortical area (sorted), paginated: `(page, total)`.
@@ -305,6 +357,19 @@ impl PlasticityExecutor for AsyncPlasticityExecutor {
                                 target: "plasticity",
                                 "[PLASTICITY-EXEC] ResetMemoryNeuronsInArea cortical_idx={}",
                                 cortical_idx
+                            );
+                        }
+                        PlasticityCommand::MemoryNeuronRemoved {
+                            neuron_id,
+                            area_idx,
+                            reason,
+                        } => {
+                            debug!(
+                                target: "plasticity",
+                                "[PLASTICITY-EXEC] MemoryNeuronRemoved area={} neuron_id={} reason={:?}",
+                                area_idx,
+                                neuron_id,
+                                reason
                             );
                         }
                     }

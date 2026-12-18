@@ -42,18 +42,20 @@ use crate::contracts::ir_sample::{Payload, TypedTarget};
 use crate::contracts::prediction_record::SCHEMA_VERSION as PREDICTION_RECORD_SCHEMA_VERSION;
 use crate::contracts::run_summary::SCHEMA_VERSION as RUN_SUMMARY_SCHEMA_VERSION;
 use crate::contracts::scorecard::SCHEMA_VERSION as SCORECARD_SCHEMA_VERSION;
-use crate::contracts::TypedPrediction;
 use crate::contracts::{
     BackendFingerprint, ContentHash, DatasetAssetId, IRSample, PredictionRecord, RunId, RunSpec,
     RunStatus, RunSummary, SampleId, Scorecard, ScorecardId, ScorecardSkip, ScorecardStatus,
     ScorecardVisibility, Split,
 };
+use crate::contracts::{ClassReadout, TypedPrediction};
 use crate::contracts::{MetricScope, RunEvent, RunEventKind};
 use crate::control::{CancelToken, NoopEventSink, RunEventSink};
 use crate::error::TrainerError;
 use crate::planned_samples::SampleVisit;
 use crate::plugins::{EpisodeOutcome, EpisodeTrajectory, EpisodicMetricPack};
 use crate::plugins::{MetricPackPlugin, MetricResult};
+use crate::resume::{PredictionState, ResumeExport, ResumeFrom};
+use crate::run_data::{ColumnSpec, EventTime, RunDataSink, RunDataValue, TableSpec};
 
 /// Tuning knobs for one rollout that are not part of the immutable [`RunSpec`] provenance.
 ///
@@ -110,6 +112,17 @@ pub(crate) fn class_breakdown_event(
     }
 }
 
+/// Sparse confusion matrix for a classification result. Other metric packs emit none.
+pub(crate) fn confusion_event(
+    result: &MetricResult,
+    targets: &[crate::contracts::TypedTarget],
+) -> Option<crate::contracts::ConfusionSummary> {
+    result
+        .confusion
+        .as_ref()
+        .map(|matrix| crate::metrics::classification::confusion_summary(matrix, targets))
+}
+
 /// Emits a non-fatal warning that no OPU detection frame arrived for `sample_id`.
 pub(crate) fn emit_no_detection_warning(
     events: &mut dyn RunEventSink,
@@ -124,10 +137,193 @@ pub(crate) fn emit_no_detection_warning(
     ));
 }
 
-/// Class id and per-class confidence from one decoded sample, when the decoder emitted a class.
-fn prediction_confidence(record: &PredictionRecord) -> (Option<u32>, Vec<f64>) {
+/// Name of the per-sample table written by the sample-wise runners.
+pub(crate) const SAMPLES_TABLE: &str = "samples";
+
+fn split_name(split: &Split) -> String {
+    match split {
+        Split::Train => "train".to_string(),
+        Split::Val => "val".to_string(),
+        Split::Test => "test".to_string(),
+        Split::Custom(name) => name.clone(),
+    }
+}
+
+fn join_numbers(values: &[f64]) -> String {
+    values
+        .iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+/// Compact text of a target: class id, class set, scalar or vector. Dense masks are summarised
+/// by their size.
+pub(crate) fn describe_target(target: &TypedTarget) -> String {
+    match target {
+        TypedTarget::Class { class_id, .. } => class_id.to_string(),
+        TypedTarget::ClassSet(ids) => ids.iter().map(u32::to_string).collect::<Vec<_>>().join(";"),
+        TypedTarget::SegmentationMask { width, height, .. } => format!("mask {width}x{height}"),
+        TypedTarget::Scalar(v) => v.to_string(),
+        TypedTarget::Vector(v) => join_numbers(v),
+    }
+}
+
+/// Compact text of a prediction, in the same form as [`describe_target`].
+pub(crate) fn describe_prediction(prediction: &TypedPrediction) -> String {
+    match prediction {
+        TypedPrediction::Class { readout, .. } => match readout {
+            ClassReadout::Class(id) => id.to_string(),
+            ClassReadout::NoAnswer => "no answer".to_string(),
+            ClassReadout::Tied => "tied".to_string(),
+        },
+        TypedPrediction::ClassSet(ids) => {
+            ids.iter().map(u32::to_string).collect::<Vec<_>>().join(";")
+        }
+        TypedPrediction::SegmentationMask { width, height, .. } => {
+            format!("mask {width}x{height}")
+        }
+        TypedPrediction::Scalar(v) => v.to_string(),
+        TypedPrediction::Vector(v) => join_numbers(v),
+    }
+}
+
+/// Whether a prediction equals its target, for the kinds where equality is defined.
+pub(crate) fn prediction_matches(
+    prediction: &TypedPrediction,
+    target: &TypedTarget,
+) -> Option<bool> {
+    match (prediction, target) {
+        (TypedPrediction::Class { readout, .. }, TypedTarget::Class { class_id: want, .. }) => {
+            Some(readout.class_id() == Some(*want))
+        }
+        (TypedPrediction::ClassSet(got), TypedTarget::ClassSet(want)) => Some(got == want),
+        _ => None,
+    }
+}
+
+/// Declaration of the `samples` table.
+pub(crate) fn samples_table_spec() -> TableSpec {
+    TableSpec {
+        name: SAMPLES_TABLE.to_string(),
+        description: "One row per visited sample.".to_string(),
+        columns: vec![
+            ColumnSpec::unitless("repeat", "Repeat index of the pass over the samples."),
+            ColumnSpec::unitless("split", "Split the sample belongs to."),
+            ColumnSpec::unitless("sample_index", "Position in the visit order."),
+            ColumnSpec::unitless("sample_id", "Stable sample id."),
+            ColumnSpec::unitless("target", "Target, when the sample is labeled."),
+            ColumnSpec::unitless("predicted", "Decoded prediction, when one was collected."),
+            ColumnSpec::unitless(
+                "correct",
+                "Whether the prediction equals the target, when defined.",
+            ),
+            ColumnSpec::unitless(
+                "scores",
+                "Per-class scores of the prediction, separated by semicolons.",
+            ),
+        ],
+    }
+}
+
+/// Writes the `samples` table and the split start/end events for one pass.
+pub(crate) struct SampleDataWriter<'a> {
+    sink: Option<&'a mut dyn RunDataSink>,
+    repeat: u64,
+    open_split: Option<String>,
+}
+
+impl<'a> SampleDataWriter<'a> {
+    pub(crate) fn new(sink: Option<&'a mut dyn RunDataSink>, repeat: u64) -> Self {
+        let mut writer = Self {
+            sink,
+            repeat,
+            open_split: None,
+        };
+        if let Some(sink) = writer.sink.as_deref_mut() {
+            sink.declare_table(&samples_table_spec());
+        }
+        writer
+    }
+
+    fn at(&self, index: u64) -> EventTime {
+        EventTime {
+            sim_time_s: None,
+            step: Some(index),
+            episode: Some(self.repeat),
+            feagi_burst: None,
+        }
+    }
+
+    /// Record one visited sample with the prediction collected for it, if any.
+    pub(crate) fn sample(
+        &mut self,
+        index: u64,
+        sample: &IRSample,
+        prediction: Option<&TypedPrediction>,
+    ) {
+        let name = split_name(&sample.split);
+        let at = self.at(index);
+        let repeat = self.repeat;
+        let changed = self.open_split.as_deref() != Some(name.as_str());
+        let previous = if changed {
+            self.open_split.replace(name.clone())
+        } else {
+            None
+        };
+        let Some(sink) = self.sink.as_deref_mut() else {
+            return;
+        };
+        if changed {
+            if let Some(previous) = previous {
+                sink.event(at, "split_end", &previous);
+            }
+            sink.event(at, "split_start", &name);
+        }
+        let correct = match (prediction, sample.target.as_ref()) {
+            (Some(p), Some(t)) => {
+                prediction_matches(p, t).map_or(RunDataValue::Null, RunDataValue::Bool)
+            }
+            _ => RunDataValue::Null,
+        };
+        let scores = match prediction {
+            Some(TypedPrediction::Class { scores, .. }) if !scores.is_empty() => {
+                RunDataValue::Text(join_numbers(scores))
+            }
+            _ => RunDataValue::Null,
+        };
+        sink.row(
+            SAMPLES_TABLE,
+            &[
+                RunDataValue::count(repeat),
+                RunDataValue::Text(name),
+                RunDataValue::count(index),
+                RunDataValue::Text(sample.sample_id.0.clone()),
+                sample.target.as_ref().map_or(RunDataValue::Null, |t| {
+                    RunDataValue::Text(describe_target(t))
+                }),
+                prediction.map_or(RunDataValue::Null, |p| {
+                    RunDataValue::Text(describe_prediction(p))
+                }),
+                correct,
+                scores,
+            ],
+        );
+    }
+
+    /// Close the open split after `visited` samples.
+    pub(crate) fn finish(&mut self, visited: u64) {
+        let at = self.at(visited);
+        if let (Some(sink), Some(open)) = (self.sink.as_deref_mut(), self.open_split.take()) {
+            sink.event(at, "split_end", &open);
+        }
+    }
+}
+
+/// Readout and per-class confidence from one decoded sample, when the decoder emitted a class.
+fn prediction_confidence(record: &PredictionRecord) -> (Option<ClassReadout>, Vec<f64>) {
     match &record.prediction {
-        TypedPrediction::Class { class_id, scores } => (Some(*class_id), scores.clone()),
+        TypedPrediction::Class { readout, scores } => (Some(*readout), scores.clone()),
         _ => (None, Vec::new()),
     }
 }
@@ -145,7 +341,11 @@ pub(crate) fn analog_sent_values(sample: &IRSample) -> Vec<f64> {
 
 type SegmentationProgressPreview = (Option<String>, Option<String>, Option<String>);
 
-/// Live run preview of the image + colorized mask just submitted to iimg/iseg.
+const PNG_SIGNATURE: [u8; 4] = [137, 80, 78, 71];
+
+/// Live run preview of the image just submitted to an image input, plus the colorized mask when
+/// the target is a segmentation mask. An image-input sample with any other target (a class label)
+/// previews the image alone; a byte payload that is not a PNG previews nothing.
 fn segmentation_progress_preview(
     sample: &IRSample,
     decoder_profile: &DecoderBindingProfile,
@@ -153,6 +353,11 @@ fn segmentation_progress_preview(
     let Payload::Bytes(image_png) = &sample.payload else {
         return Ok((None, None, None));
     };
+    if !image_png.starts_with(&PNG_SIGNATURE) {
+        return Ok((None, None, None));
+    }
+    let image_b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, image_png);
+    let name = Some(segmentation_preview_name(sample));
     let Some(TypedTarget::SegmentationMask {
         width,
         height,
@@ -160,7 +365,7 @@ fn segmentation_progress_preview(
         ignore_label,
     }) = &sample.target
     else {
-        return Ok((None, None, None));
+        return Ok((Some(image_b64), None, name));
     };
     let mask_png = colorize_mask_png(
         labels,
@@ -170,15 +375,12 @@ fn segmentation_progress_preview(
         *ignore_label,
     )?;
     Ok((
-        Some(base64::Engine::encode(
-            &base64::engine::general_purpose::STANDARD,
-            image_png,
-        )),
+        Some(image_b64),
         Some(base64::Engine::encode(
             &base64::engine::general_purpose::STANDARD,
             mask_png,
         )),
-        Some(segmentation_preview_name(sample)),
+        name,
     ))
 }
 
@@ -216,6 +418,8 @@ pub struct RolloutOutcome {
     pub predictions: Vec<PredictionRecord>,
     /// Aggregate metric-pack result over the labeled subset.
     pub metric_result: MetricResult,
+    /// Where the segment ended and the state to resume from (`partial` when it ended early).
+    pub resume: ResumeExport,
 }
 
 /// Explicit, caller-sourced provenance required to bind a [`Scorecard`] to exact dataset bytes
@@ -259,6 +463,9 @@ pub struct ScorecardProvenance {
 /// # Errors
 /// Returns the first [`TrainerError`] raised by any stage (encode/submit/step/collect/decode/
 /// reward/metric). The loop is fail-fast and deterministic: it does not partially score.
+///
+/// `repeat` is the zero-based index of this pass over the samples; it fills the `repeat` column
+/// of the `samples` table and the episode of its events.
 #[allow(clippy::too_many_arguments)]
 pub fn run_rollout<R, E, D, RP, M, S>(
     run_id: &RunId,
@@ -271,6 +478,8 @@ pub fn run_rollout<R, E, D, RP, M, S>(
     reward_policy: &RP,
     metric_pack: &M,
     config: &ExecutorConfig,
+    data: Option<&mut dyn RunDataSink>,
+    repeat: u64,
 ) -> Result<RolloutOutcome, TrainerError>
 where
     R: FeagiRuntime,
@@ -296,10 +505,66 @@ where
         config,
         &mut sink,
         &CancelToken::new(),
+        data,
+        repeat,
     )
 }
 
-/// Same closed-loop rollout as [`run_rollout`], but streams [`RunEvent`]s through `events` and
+/// [`run_rollout_with_events_from`] starting at sample 0 with no resume state.
+#[allow(clippy::too_many_arguments)]
+pub fn run_rollout_with_events<R, E, D, RP, M, S>(
+    run_id: &RunId,
+    samples: &S,
+    runtime: &mut R,
+    encoder: &mut E,
+    encoder_profile: &EncoderBindingProfile,
+    decoder: &mut D,
+    decoder_profile: &DecoderBindingProfile,
+    reward_policy: &RP,
+    metric_pack: &M,
+    config: &ExecutorConfig,
+    events: &mut dyn RunEventSink,
+    cancel: &CancelToken,
+    data: Option<&mut dyn RunDataSink>,
+    repeat: u64,
+) -> Result<RolloutOutcome, TrainerError>
+where
+    R: FeagiRuntime,
+    E: EncoderPlugin<Frame = R::SensoryFrame>,
+    D: DecoderPlugin<Frame = R::MotorFrame>,
+    RP: RewardPolicy,
+    M: MetricPackPlugin,
+    S: SampleVisit + ?Sized,
+{
+    run_rollout_with_events_from(
+        run_id,
+        samples,
+        runtime,
+        encoder,
+        encoder_profile,
+        decoder,
+        decoder_profile,
+        reward_policy,
+        metric_pack,
+        config,
+        events,
+        cancel,
+        data,
+        repeat,
+        &ResumeFrom::default(),
+    )
+}
+
+/// Same rollout as [`run_rollout_with_events`], continuing from `resume` ("pause and save,
+/// resume later").
+///
+/// The loop starts at sample `resume.first_index` of the (deterministic) sampler order. The
+/// predictions of the earlier segments come back through `resume.engine_state`, so the returned
+/// predictions, metrics and summary cover the whole run: a split run scores exactly like an
+/// unsplit one. A skip ends the segment at the sample boundary; `outcome.resume` then holds the
+/// next `first_index` and the state to pass back, with `partial` set. A silence gap in progress
+/// at the stop is not replayed on resume.
+/// Closed-loop rollout that streams [`RunEvent`]s through `events` and
 /// honours cooperative cancellation via `cancel` (ADR-011).
 ///
 /// A `Progress` event is emitted after each sample is recorded (`repeat_index = 0`,
@@ -315,7 +580,7 @@ where
 /// Returns the first [`TrainerError`] raised by any stage, or [`TrainerError::Cancelled`] if a
 /// stop was requested mid-rollout.
 #[allow(clippy::too_many_arguments)]
-pub fn run_rollout_with_events<R, E, D, RP, M, S>(
+pub fn run_rollout_with_events_from<R, E, D, RP, M, S>(
     run_id: &RunId,
     samples: &S,
     runtime: &mut R,
@@ -328,6 +593,9 @@ pub fn run_rollout_with_events<R, E, D, RP, M, S>(
     config: &ExecutorConfig,
     events: &mut dyn RunEventSink,
     cancel: &CancelToken,
+    data: Option<&mut dyn RunDataSink>,
+    repeat: u64,
+    resume: &ResumeFrom,
 ) -> Result<RolloutOutcome, TrainerError>
 where
     R: FeagiRuntime,
@@ -344,13 +612,17 @@ where
     }
 
     let total_samples = samples.visit_count() as u64;
-    let mut predictions: Vec<PredictionRecord> = Vec::with_capacity(samples.visit_count());
+    resume.check_within(total_samples, "sample")?;
+    let first_index = resume.first_index as usize;
+    // Records of the earlier segments come first, so the final metrics cover the whole run.
+    let mut predictions: Vec<PredictionRecord> = PredictionState::restore(resume)?;
+    predictions.reserve(samples.visit_count());
     // Labeled detections that produced a motor frame (aligned by construction).
-    let mut scored_predictions = Vec::new();
-    let mut scored_targets = Vec::new();
-    let mut processed_samples = 0u64;
+    let (mut scored_predictions, mut scored_targets) = PredictionState::scored(&predictions);
+    let mut processed_samples = resume.first_index;
+    let mut data = SampleDataWriter::new(data, repeat);
 
-    for index in 0..samples.visit_count() {
+    for index in first_index..samples.visit_count() {
         cancel.interrupt(format!("stopped after {index} of {total_samples} samples"))?;
         if cancel.is_skipped() {
             break;
@@ -361,10 +633,12 @@ where
         runtime.submit_sensory(frame)?;
         runtime.step(config.ticks_per_sample)?;
 
+        let mut collected: Option<TypedPrediction> = None;
         if observes_detection(&sample.split) {
             match runtime.collect_motor()? {
                 Some(motor) => {
                     let prediction = decoder.decode(motor, decoder_profile)?;
+                    collected = Some(prediction.clone());
                     if let Some(target) = &sample.target {
                         scored_predictions.push(prediction.clone());
                         scored_targets.push(target.clone());
@@ -382,13 +656,34 @@ where
                 }
                 None => {
                     emit_no_detection_warning(events, run_id, &sample.sample_id);
+                    // No motor frame is a scored no-answer, never an unscored sample.
+                    let prediction = TypedPrediction::Class {
+                        readout: ClassReadout::NoAnswer,
+                        scores: Vec::new(),
+                    };
+                    collected = Some(prediction.clone());
+                    if let Some(target) = &sample.target {
+                        scored_predictions.push(prediction.clone());
+                        scored_targets.push(target.clone());
+                    }
+                    predictions.push(PredictionRecord {
+                        schema_version: PREDICTION_RECORD_SCHEMA_VERSION,
+                        run_id: run_id.clone(),
+                        sample_id: sample.sample_id.clone(),
+                        output_type: sample.output_type,
+                        prediction,
+                        target: sample.target.clone(),
+                        timestamp: None,
+                        metadata: BTreeMap::new(),
+                    });
                 }
             }
         }
 
+        data.sample(index as u64, &sample, collected.as_ref());
         let (image_png_base64, mask_png_base64, preview_name) =
             segmentation_progress_preview(&sample, decoder_profile)?;
-        let (predicted_class, class_scores) = predictions
+        let (readout, class_scores) = predictions
             .last()
             .map(prediction_confidence)
             .unwrap_or((None, Vec::new()));
@@ -405,8 +700,9 @@ where
                 image_png_base64,
                 mask_png_base64,
                 preview_name,
-                predicted_class,
+                readout,
                 class_scores,
+                stand: None,
             },
         ));
 
@@ -426,6 +722,7 @@ where
         }
     }
 
+    data.finish(processed_samples);
     let metric_result = evaluate_or_empty(metric_pack, &scored_predictions, &scored_targets)?;
 
     events.emit(RunEvent::new(
@@ -433,6 +730,7 @@ where
         RunEventKind::MetricUpdate {
             scope: MetricScope::Aggregate,
             class_breakdown: class_breakdown_event(&metric_result, &scored_targets),
+            confusion: confusion_event(&metric_result, &scored_targets),
             metrics: metric_result.metrics.clone(),
         },
     ));
@@ -446,10 +744,12 @@ where
         cancel.is_skipped() && processed_samples < total_samples,
     );
 
+    let resume_export = PredictionState::export(processed_samples, total_samples, &predictions);
     Ok(RolloutOutcome {
         summary,
         predictions,
         metric_result,
+        resume: resume_export,
     })
 }
 
@@ -465,7 +765,7 @@ pub fn assemble_scorecard(
     metrics: &BTreeMap<String, f64>,
     provenance: ScorecardProvenance,
 ) -> Scorecard {
-    assemble_scorecard_inner(run_spec, metrics, None, None, provenance)
+    assemble_scorecard_inner(run_spec, metrics, None, None, provenance, Vec::new(), None)
 }
 
 /// Assembles a [`Scorecard`] for an N-seed repeated run.
@@ -480,7 +780,15 @@ pub fn assemble_scorecard_with_stats(
     metric_stats: BTreeMap<String, crate::contracts::MetricStat>,
     provenance: ScorecardProvenance,
 ) -> Scorecard {
-    assemble_scorecard_inner(run_spec, metrics, Some(metric_stats), None, provenance)
+    assemble_scorecard_inner(
+        run_spec,
+        metrics,
+        Some(metric_stats),
+        None,
+        provenance,
+        Vec::new(),
+        None,
+    )
 }
 
 /// Same as [`assemble_scorecard`] with skip facts when the operator ended the split early.
@@ -489,8 +797,18 @@ pub fn assemble_scorecard_with_skip(
     metrics: &BTreeMap<String, f64>,
     skip: Option<ScorecardSkip>,
     provenance: ScorecardProvenance,
+    class_breakdown: Vec<crate::contracts::ClassBreakdown>,
+    confusion: Option<crate::contracts::ConfusionSummary>,
 ) -> Scorecard {
-    assemble_scorecard_inner(run_spec, metrics, None, skip, provenance)
+    assemble_scorecard_inner(
+        run_spec,
+        metrics,
+        None,
+        skip,
+        provenance,
+        class_breakdown,
+        confusion,
+    )
 }
 
 /// Shared pure mapping for both the single-run and repeated-run scorecard assemblers.
@@ -500,6 +818,8 @@ fn assemble_scorecard_inner(
     metric_stats: Option<BTreeMap<String, crate::contracts::MetricStat>>,
     skip: Option<ScorecardSkip>,
     provenance: ScorecardProvenance,
+    class_breakdown: Vec<crate::contracts::ClassBreakdown>,
+    confusion: Option<crate::contracts::ConfusionSummary>,
 ) -> Scorecard {
     Scorecard {
         schema_version: SCORECARD_SCHEMA_VERSION,
@@ -515,12 +835,15 @@ fn assemble_scorecard_inner(
         split_id: run_spec.split_id.clone(),
         backend_fingerprint: provenance.backend_fingerprint,
         metrics: metrics.clone(),
+        class_breakdown,
+        confusion,
         metric_stats,
         status: provenance.status,
         visibility: provenance.visibility,
         skip,
         elapsed_ms: None,
         sample_draw_seed: provenance.sample_draw_seed,
+        verdict: None,
         metadata: BTreeMap::new(),
     }
 }
@@ -601,6 +924,50 @@ pub struct ControlRolloutOutcome {
     pub metric_result: MetricResult,
 }
 
+const CONTROL_STEPS_TABLE: &str = "steps";
+const CONTROL_EPISODES_TABLE: &str = "episodes";
+
+fn control_steps_spec(action_dim: usize, observation_dim: usize) -> TableSpec {
+    let mut columns = vec![
+        ColumnSpec::unitless("episode", "Episode index."),
+        ColumnSpec::unitless("step", "Control step within the episode."),
+        ColumnSpec::unitless("reward", "Environment reward of the step."),
+        ColumnSpec::unitless("terminated", "The step ended the episode in failure."),
+        ColumnSpec::unitless("truncated", "The step hit the step cap while healthy."),
+    ];
+    columns.extend((0..action_dim).map(|i| {
+        ColumnSpec::unitless(
+            &format!("action_{i}"),
+            "Applied action component, in actuator units.",
+        )
+    }));
+    columns.extend((0..observation_dim).map(|i| {
+        ColumnSpec::unitless(
+            &format!("observation_{i}"),
+            "Observation component after the step.",
+        )
+    }));
+    TableSpec {
+        name: CONTROL_STEPS_TABLE.to_string(),
+        description: "One row per control step.".to_string(),
+        columns,
+    }
+}
+
+fn control_episodes_spec() -> TableSpec {
+    TableSpec {
+        name: CONTROL_EPISODES_TABLE.to_string(),
+        description: "One row per episode.".to_string(),
+        columns: vec![
+            ColumnSpec::unitless("episode", "Episode index."),
+            ColumnSpec::unitless("seed", "Seed the environment was reset with."),
+            ColumnSpec::unitless("steps", "Control steps taken."),
+            ColumnSpec::unitless("total_reward", "Sum of the step rewards."),
+            ColumnSpec::unitless("outcome", "How the episode ended."),
+        ],
+    }
+}
+
 /// Scales a normalized action (each component in `[-1, 1]`) to the environment's per-dimension
 /// actuator bounds `(low, high)`, clamping defensively. Length mismatch is an explicit error.
 fn scale_action(
@@ -656,6 +1023,7 @@ pub fn run_control_rollout<Env, R, E, D, RP, M>(
     reward_policy: &RP,
     metric_pack: &M,
     config: &ControlConfig,
+    mut data: Option<&mut dyn RunDataSink>,
 ) -> Result<ControlRolloutOutcome, TrainerError>
 where
     Env: Environment,
@@ -683,13 +1051,31 @@ where
 
     let bounds = env.action_bounds();
     let mut episodes = Vec::with_capacity(config.episodes as usize);
+    let mut steps_declared = false;
+    if let Some(sink) = data.as_deref_mut() {
+        sink.declare_table(&control_episodes_spec());
+    }
 
     for episode_index in 0..config.episodes {
-        let mut observation = env.reset(config.seed.wrapping_add(episode_index as u64))?;
+        let episode_seed = config.seed.wrapping_add(episode_index as u64);
+        let mut observation = env.reset(episode_seed)?;
         let mut step_rewards = Vec::new();
         let mut terminated = false;
+        let episode = u64::from(episode_index);
+        if let Some(sink) = data.as_deref_mut() {
+            sink.event(
+                EventTime {
+                    sim_time_s: None,
+                    step: Some(0),
+                    episode: Some(episode),
+                    feagi_burst: None,
+                },
+                "episode_start",
+                &format!("seed {episode_seed}"),
+            );
+        }
 
-        for _ in 0..config.max_steps {
+        for step_index in 0..config.max_steps {
             let frame = encoder.encode_observation(&observation, encoder_profile)?;
             runtime.submit_sensory(frame)?;
             runtime.step(config.ticks_per_step)?;
@@ -714,6 +1100,25 @@ where
             let signals = reward_policy.reward(outcome.reward, outcome.terminated)?;
             runtime.submit_reward(&signals)?;
 
+            if let Some(sink) = data.as_deref_mut() {
+                if !steps_declared {
+                    sink.declare_table(&control_steps_spec(
+                        action.len(),
+                        outcome.observation.len(),
+                    ));
+                    steps_declared = true;
+                }
+                let mut row = vec![
+                    RunDataValue::count(episode),
+                    RunDataValue::count(u64::from(step_index)),
+                    RunDataValue::Float(outcome.reward),
+                    RunDataValue::Bool(outcome.terminated),
+                    RunDataValue::Bool(outcome.truncated),
+                ];
+                row.extend(action.iter().map(|v| RunDataValue::Float(*v)));
+                row.extend(outcome.observation.iter().map(|v| RunDataValue::Float(*v)));
+                sink.row(CONTROL_STEPS_TABLE, &row);
+            }
             step_rewards.push(outcome.reward);
             observation = outcome.observation;
 
@@ -726,6 +1131,33 @@ where
             }
         }
 
+        let outcome_name = if terminated {
+            "terminated"
+        } else {
+            "truncated"
+        };
+        if let Some(sink) = data.as_deref_mut() {
+            sink.row(
+                CONTROL_EPISODES_TABLE,
+                &[
+                    RunDataValue::count(episode),
+                    RunDataValue::count(episode_seed),
+                    RunDataValue::count(step_rewards.len() as u64),
+                    RunDataValue::Float(step_rewards.iter().sum()),
+                    RunDataValue::text(outcome_name),
+                ],
+            );
+            sink.event(
+                EventTime {
+                    sim_time_s: None,
+                    step: Some(step_rewards.len() as u64),
+                    episode: Some(episode),
+                    feagi_burst: None,
+                },
+                "episode_end",
+                outcome_name,
+            );
+        }
         episodes.push(EpisodeTrajectory {
             step_rewards,
             outcome: if terminated {
@@ -759,6 +1191,14 @@ where
         metric_result,
     })
 }
+
+/// Run controls this engine's loop honours (pause, skip and cancel; at the sample).
+pub const CONTROL: crate::control::EngineControl = crate::control::EngineControl {
+    pause: true,
+    skip: true,
+    cancel: true,
+    boundary: crate::control::ControlBoundary::Sample,
+};
 
 #[cfg(test)]
 mod tests {
@@ -833,7 +1273,7 @@ mod tests {
                 .map(|(idx, _)| idx as u32)
                 .ok_or_else(|| TrainerError::Runtime("empty motor frame".to_string()))?;
             Ok(TypedPrediction::Class {
-                class_id: argmax,
+                readout: ClassReadout::Class(argmax),
                 scores: motor,
             })
         }
@@ -972,6 +1412,44 @@ mod tests {
     }
 
     #[test]
+    fn progress_preview_emits_the_image_alone_for_a_non_mask_target() {
+        use crate::contracts::common::{DatasetVersionId, Modality, OutputType, SampleId, Split};
+        use crate::contracts::ir_sample::SCHEMA_VERSION;
+        use std::collections::BTreeMap;
+
+        let png = rgb_png(2, 2);
+        let mut sample = IRSample {
+            schema_version: SCHEMA_VERSION,
+            sample_id: SampleId("s-7".to_string()),
+            dataset_version_id: DatasetVersionId("d".to_string()),
+            split: Split::Train,
+            modality: Modality::Image,
+            payload: Payload::Bytes(png.clone()),
+            target: None,
+            output_type: OutputType::SegmentationMask,
+            coordinate_frame: None,
+            timestamp: None,
+            metadata: BTreeMap::new(),
+        };
+        let profile = decoder_profile();
+        let (image, mask, name) = segmentation_progress_preview(&sample, &profile).expect("p");
+        let bytes = base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            image.expect("image"),
+        )
+        .expect("b64");
+        assert_eq!(bytes, png);
+        assert!(mask.is_none(), "no mask without a mask target");
+        assert_eq!(name.as_deref(), Some("s-7"));
+        sample.payload = Payload::Bytes(vec![1, 2, 3, 4, 5]);
+        let (image, mask, _) = segmentation_progress_preview(&sample, &profile).expect("p");
+        assert!(
+            image.is_none() && mask.is_none(),
+            "non-PNG bytes preview nothing"
+        );
+    }
+
+    #[test]
     fn rollout_scores_all_correct_and_rewards_pleasure() {
         let samples = vec![
             one_hot_sample(0, 0, 3),
@@ -984,6 +1462,7 @@ mod tests {
         let reward = PainPleasureReward::new(0.8).unwrap();
         let metric = ClassificationMetricPack::new();
 
+        let mut data = crate::run_data::RecordingRunDataSink::default();
         let outcome = run_rollout(
             &RunId("run-0001".to_string()),
             &samples,
@@ -995,8 +1474,18 @@ mod tests {
             &reward,
             &metric,
             &config(),
+            Some(&mut data),
+            0,
         )
         .expect("rollout");
+
+        assert!(data.errors.is_empty(), "{:?}", data.errors);
+        let rows = data.rows_of("samples");
+        assert_eq!(rows.len(), 3);
+        let correct = data.column_index("samples", "correct").expect("correct");
+        assert!(rows.iter().all(|r| r[correct] == RunDataValue::Bool(true)));
+        assert_eq!(data.event_kinds(), vec!["split_start", "split_end"]);
+        assert_eq!(data.events[1].at.step, Some(3));
 
         assert_eq!(outcome.summary.status, RunStatus::Completed);
         assert_eq!(outcome.summary.total_samples, 3);
@@ -1042,6 +1531,8 @@ mod tests {
             &reward,
             &metric,
             &config(),
+            None,
+            0,
         )
         .expect("rollout");
 
@@ -1077,6 +1568,8 @@ mod tests {
             &reward,
             &metric,
             &config(),
+            None,
+            0,
         )
         .expect("rollout");
 
@@ -1108,6 +1601,8 @@ mod tests {
             &reward,
             &metric,
             &config(),
+            None,
+            0,
         )
         .expect("rollout");
 
@@ -1149,6 +1644,8 @@ mod tests {
             &reward,
             &metric,
             &gap,
+            None,
+            0,
         )
         .expect("rollout");
         // Three holds, and a gap only between samples (not after the last).
@@ -1166,13 +1663,15 @@ mod tests {
             &reward,
             &metric,
             &gap,
+            None,
+            0,
         )
         .expect("single sample");
         assert_eq!(single.burst_count(), 4);
     }
 
     #[test]
-    fn test_split_silent_motor_warns_and_completes() {
+    fn test_split_silent_motor_warns_and_scores_no_answer() {
         use crate::control::CollectingEventSink;
 
         let samples = vec![one_hot_sample(0, 0, 3)];
@@ -1196,12 +1695,25 @@ mod tests {
             &config(),
             &mut sink,
             &CancelToken::new(),
+            None,
+            0,
         )
         .expect("rollout");
 
         assert_eq!(outcome.summary.status, RunStatus::Completed);
-        assert_eq!(outcome.summary.evaluated_samples, 0);
-        assert!(outcome.predictions.is_empty());
+        // No motor frame is a scored no-answer, not an unscored sample.
+        assert_eq!(outcome.summary.evaluated_samples, 1);
+        assert_eq!(outcome.predictions.len(), 1);
+        assert!(matches!(
+            outcome.predictions[0].prediction,
+            TypedPrediction::Class {
+                readout: ClassReadout::NoAnswer,
+                ..
+            }
+        ));
+        assert_eq!(outcome.summary.metrics["accuracy"], 0.0);
+        let matrix = outcome.metric_result.confusion.as_ref().expect("confusion");
+        assert_eq!(matrix.no_answer.iter().sum::<u64>(), 1);
         assert_eq!(runtime.motor_collects(), 1);
         let warnings: Vec<_> = sink
             .events
@@ -1245,6 +1757,8 @@ mod tests {
             &config(),
             &mut sink,
             &CancelToken::new(),
+            None,
+            0,
         )
         .expect("rollout");
 
@@ -1264,6 +1778,7 @@ mod tests {
                 scope,
                 metrics,
                 class_breakdown,
+                ..
             }) => {
                 assert_eq!(*scope, MetricScope::Aggregate);
                 assert!((metrics["accuracy"] - 1.0).abs() < 1e-12);
@@ -1305,6 +1820,8 @@ mod tests {
             &config(),
             &mut sink,
             &cancel,
+            None,
+            0,
         );
 
         assert!(matches!(result, Err(TrainerError::Cancelled(_))));
@@ -1382,6 +1899,8 @@ mod tests {
             &config(),
             &mut sink,
             &cancel,
+            None,
+            0,
         )
         .expect("skip scores");
 
@@ -1426,6 +1945,8 @@ mod tests {
                 &config(),
                 &mut sink,
                 &waiter,
+                None,
+                0,
             )
         });
         cancel.resume();
@@ -1457,6 +1978,8 @@ mod tests {
                 ticks_per_sample: 0,
                 silence_bursts: 0,
             },
+            None,
+            0,
         );
         assert!(matches!(result, Err(TrainerError::Config(_))));
     }
@@ -1596,6 +2119,7 @@ mod tests {
             &reward,
             &metric,
             &control_config(3, 5),
+            None,
         )
         .expect("control rollout");
 
@@ -1614,6 +2138,113 @@ mod tests {
         assert!(rewards
             .iter()
             .all(|r| r.channel == crate::binding::AffectChannel::Pleasure));
+    }
+
+    #[test]
+    fn samples_table_marks_split_changes_and_leaves_train_predictions_null() {
+        let mut first = one_hot_sample(0, 0, 3);
+        first.split = Split::Train;
+        let samples = vec![first, one_hot_sample(1, 1, 3)];
+        let mut runtime = StubFeagiRuntime::identity();
+        let mut data = crate::run_data::RecordingRunDataSink::default();
+        run_rollout(
+            &RunId("run-split".to_string()),
+            &samples,
+            &mut runtime,
+            &mut PassthroughEncoder,
+            &encoder_profile(),
+            &mut ArgmaxDecoder,
+            &decoder_profile(),
+            &PainPleasureReward::new(0.8).unwrap(),
+            &ClassificationMetricPack::new(),
+            &config(),
+            Some(&mut data),
+            0,
+        )
+        .expect("rollout");
+        assert!(data.errors.is_empty(), "{:?}", data.errors);
+        let predicted = data
+            .column_index("samples", "predicted")
+            .expect("predicted");
+        let rows = data.rows_of("samples");
+        assert_eq!(rows[0][predicted], RunDataValue::Null);
+        assert_ne!(rows[1][predicted], RunDataValue::Null);
+        let labels: Vec<(&str, &str)> = data
+            .events
+            .iter()
+            .map(|e| (e.kind.as_str(), e.label.as_str()))
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                ("split_start", "train"),
+                ("split_end", "train"),
+                ("split_start", "test"),
+                ("split_end", "test"),
+            ]
+        );
+    }
+
+    #[test]
+    fn repeat_index_flows_into_sample_rows_and_events() {
+        let samples = vec![one_hot_sample(0, 0, 3), one_hot_sample(1, 1, 3)];
+        let mut runtime = StubFeagiRuntime::identity();
+        let mut data = crate::run_data::RecordingRunDataSink::default();
+        run_rollout(
+            &RunId("run-repeat".to_string()),
+            &samples,
+            &mut runtime,
+            &mut PassthroughEncoder,
+            &encoder_profile(),
+            &mut ArgmaxDecoder,
+            &decoder_profile(),
+            &PainPleasureReward::new(0.8).unwrap(),
+            &ClassificationMetricPack::new(),
+            &config(),
+            Some(&mut data),
+            3,
+        )
+        .expect("rollout");
+        let repeat = data.column_index("samples", "repeat").expect("repeat");
+        let rows = data.rows_of("samples");
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row[repeat] == RunDataValue::Int(3)));
+        assert!(data.events.iter().all(|e| e.at.episode == Some(3)));
+    }
+
+    #[test]
+    fn control_rollout_writes_steps_episodes_and_events() {
+        let mut env = StubEnvironment::new(10.0, 10_000, -1.0, 1.0).unwrap();
+        let mut runtime = StubFeagiRuntime::identity();
+        let mut data = crate::run_data::RecordingRunDataSink::default();
+        run_control_rollout(
+            &RunId("ctrl-data".to_string()),
+            &mut env,
+            &mut runtime,
+            &mut PassthroughObsEncoder,
+            &encoder_profile(),
+            &mut FixedActionDecoder(0.0),
+            &decoder_profile(),
+            &SurvivalReward::new(0.6, 0.9).unwrap(),
+            &EpisodicControlMetricPack::new(5).unwrap(),
+            &control_config(2, 3),
+            Some(&mut data),
+        )
+        .expect("control rollout");
+        assert!(data.errors.is_empty(), "{:?}", data.errors);
+        assert_eq!(data.rows_of("steps").len(), 6);
+        assert_eq!(data.rows_of("episodes").len(), 2);
+        assert!(data.column_index("steps", "action_0").is_some());
+        assert_eq!(
+            data.event_kinds(),
+            vec![
+                "episode_start",
+                "episode_end",
+                "episode_start",
+                "episode_end"
+            ]
+        );
+        assert_eq!(data.events[1].label, "truncated");
     }
 
     #[test]
@@ -1637,6 +2268,7 @@ mod tests {
             &reward,
             &metric,
             &control_config(2, 100),
+            None,
         )
         .expect("control rollout");
 
@@ -1671,6 +2303,7 @@ mod tests {
             &reward,
             &metric,
             &control_config(0, 5),
+            None,
         );
         assert!(matches!(result, Err(TrainerError::Config(_))));
     }
@@ -1742,8 +2375,166 @@ mod tests {
             samples_done: 8,
             evaluated_samples: 8,
         };
-        let card =
-            assemble_scorecard_with_skip(&run_spec, &metrics, Some(skip.clone()), provenance);
+        let rows = vec![crate::contracts::ClassBreakdown {
+            class_id: 0,
+            label: "setosa".to_string(),
+            correct: 2,
+            total: 4,
+            no_answer: 1,
+            tied: 0,
+        }];
+        let card = assemble_scorecard_with_skip(
+            &run_spec,
+            &metrics,
+            Some(skip.clone()),
+            provenance,
+            rows.clone(),
+            None,
+        );
         assert_eq!(card.skip, Some(skip));
+        assert_eq!(card.class_breakdown, rows);
+    }
+
+    /// Runtime wrapper that asks for a skip (the pause-stop) after `at` steps.
+    struct SkipAtStep {
+        inner: StubFeagiRuntime,
+        cancel: CancelToken,
+        at: u32,
+        steps: u32,
+    }
+
+    impl FeagiRuntime for SkipAtStep {
+        type SensoryFrame = Vec<f64>;
+        type MotorFrame = Vec<f64>;
+
+        fn submit_sensory(&mut self, frame: Self::SensoryFrame) -> Result<(), TrainerError> {
+            self.inner.submit_sensory(frame)
+        }
+
+        fn submit_reward(
+            &mut self,
+            signals: &[crate::binding::reward::RewardSignal],
+        ) -> Result<(), TrainerError> {
+            self.inner.submit_reward(signals)
+        }
+
+        fn step(&mut self, ticks: u32) -> Result<(), TrainerError> {
+            self.inner.step(ticks)?;
+            self.steps += 1;
+            if self.steps == self.at {
+                self.cancel.skip();
+            }
+            Ok(())
+        }
+
+        fn collect_motor(&mut self) -> Result<Option<Self::MotorFrame>, TrainerError> {
+            self.inner.collect_motor()
+        }
+    }
+
+    #[test]
+    fn dataset_split_run_equals_unsplit_run() {
+        use crate::control::CollectingEventSink;
+        use crate::resume::ResumeFrom;
+
+        let samples: Vec<_> = (0..6)
+            .map(|i| one_hot_sample(i, (i % 3) as u32, 3))
+            .collect();
+        let run = |from: &ResumeFrom, skip_at: Option<u32>| {
+            let cancel = CancelToken::new();
+            let mut runtime = SkipAtStep {
+                inner: StubFeagiRuntime::identity(),
+                cancel: cancel.clone(),
+                at: skip_at.unwrap_or(u32::MAX),
+                steps: 0,
+            };
+            let mut encoder = PassthroughEncoder;
+            let mut decoder = ArgmaxDecoder;
+            let reward = PainPleasureReward::new(0.8).unwrap();
+            let metric = ClassificationMetricPack::new();
+            let mut sink = CollectingEventSink::default();
+            run_rollout_with_events_from(
+                &RunId("run-split".to_string()),
+                &samples,
+                &mut runtime,
+                &mut encoder,
+                &encoder_profile(),
+                &mut decoder,
+                &decoder_profile(),
+                &reward,
+                &metric,
+                &config(),
+                &mut sink,
+                &cancel,
+                None,
+                0,
+                from,
+            )
+            .expect("rollout")
+        };
+        let unsplit = run(&ResumeFrom::default(), None);
+        assert_eq!(unsplit.summary.status, RunStatus::Completed);
+        assert!(!unsplit.resume.partial);
+
+        let first = run(&ResumeFrom::default(), Some(3));
+        assert_eq!(first.summary.status, RunStatus::Skipped);
+        assert!(
+            first.resume.partial,
+            "a pause-stop segment is marked partial"
+        );
+        assert_eq!(first.resume.units_done, 3);
+        assert_eq!(first.predictions.len(), 3);
+        // The state survives a JSON round trip, as it does through the saved cursor.
+        let saved = serde_json::to_string(&first.resume).unwrap();
+        let export: ResumeExport = serde_json::from_str(&saved).unwrap();
+        let second = run(&ResumeFrom::from_export(&export), None);
+
+        assert_eq!(second.summary.status, RunStatus::Completed);
+        assert!(!second.resume.partial);
+        assert_eq!(
+            second.summary.processed_samples,
+            unsplit.summary.processed_samples
+        );
+        assert_eq!(
+            second.summary.evaluated_samples,
+            unsplit.summary.evaluated_samples
+        );
+        assert_eq!(second.summary.total_samples, unsplit.summary.total_samples);
+        assert_eq!(second.predictions, unsplit.predictions);
+        assert_eq!(second.metric_result, unsplit.metric_result);
+        assert_eq!(second.summary.metrics, unsplit.summary.metrics);
+    }
+
+    #[test]
+    fn dataset_resume_past_the_last_sample_is_refused() {
+        use crate::resume::ResumeFrom;
+        let samples = vec![one_hot_sample(0, 0, 3)];
+        let mut runtime = StubFeagiRuntime::identity();
+        let mut encoder = PassthroughEncoder;
+        let mut decoder = ArgmaxDecoder;
+        let reward = PainPleasureReward::new(0.8).unwrap();
+        let metric = ClassificationMetricPack::new();
+        let mut sink = NoopEventSink;
+        let result = run_rollout_with_events_from(
+            &RunId("run-bad".to_string()),
+            &samples,
+            &mut runtime,
+            &mut encoder,
+            &encoder_profile(),
+            &mut decoder,
+            &decoder_profile(),
+            &reward,
+            &metric,
+            &config(),
+            &mut sink,
+            &CancelToken::new(),
+            None,
+            0,
+            &ResumeFrom {
+                first_index: 5,
+                ..ResumeFrom::default()
+            },
+        );
+        assert!(matches!(result, Err(TrainerError::Config(_))));
     }
 }

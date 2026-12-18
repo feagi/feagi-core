@@ -24,6 +24,14 @@ pub const FIRE_KIND_STDP_ELIGIBLE: u8 = 0;
 /// fire ledger like other memory fires; the episodic-only ledger is a subset view for
 /// pattern machinery that needs episodic-tagged activity alone.
 pub const FIRE_KIND_EPISODIC_MEMORY: u8 = 1;
+/// Memory neuron fired as a step of a chain replay (`sequential_memory` loop): the next state of
+/// an episode, reached through a flagged link from the current chain head. For STDP it behaves
+/// like any recall fire (existing links strengthen, none are created).
+pub const FIRE_KIND_CHAIN_RECALL: u8 = 2;
+/// Memory neuron fired by associative recall (sparse associative LIF), not a chain step and not
+/// an episodic pattern injection. Stored in the fire ledger only while some area subscribes to
+/// `memory.forget`; otherwise the fire stays [`FIRE_KIND_STDP_ELIGIBLE`] and adds no kind bitmap.
+pub const FIRE_KIND_ASSOCIATIVE_RECALL: u8 = 3;
 
 /// A single neuron that fired in the current burst
 #[derive(Debug, Clone)]
@@ -34,7 +42,8 @@ pub struct FiringNeuron {
     pub x: u32,
     pub y: u32,
     pub z: u32,
-    /// [`FIRE_KIND_STDP_ELIGIBLE`] vs [`FIRE_KIND_EPISODIC_MEMORY`] for memory-neuron semantics.
+    /// [`FIRE_KIND_STDP_ELIGIBLE`], [`FIRE_KIND_EPISODIC_MEMORY`], [`FIRE_KIND_CHAIN_RECALL`],
+    /// or [`FIRE_KIND_ASSOCIATIVE_RECALL`].
     pub fire_kind: u8,
 }
 

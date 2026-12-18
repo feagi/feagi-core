@@ -7,7 +7,7 @@
 use feagi_npu_burst_engine::backend::CPUBackend;
 use feagi_npu_burst_engine::fire_structures::FIRE_KIND_STDP_ELIGIBLE;
 use feagi_npu_burst_engine::modulator_engine::ModulatorBinding;
-use feagi_npu_burst_engine::npu::{PlasticityMode, StdpMappingParams};
+use feagi_npu_burst_engine::npu::{OneSidedFiring, PlasticityMode, StdpMappingParams};
 use feagi_npu_burst_engine::RustNPU;
 use feagi_npu_neural::types::{NeuronId, SynapticPsp, SynapticWeight};
 use feagi_npu_neural::SynapseType;
@@ -31,6 +31,7 @@ fn add_lif(npu: &mut RustNPU<StdRuntime, f32, CPUBackend>, area: u32, x: u32) ->
     npu.add_neuron(
         1.0,
         f32::MAX,
+        0.0,
         0.0,
         0.0,
         0,
@@ -57,14 +58,13 @@ fn stdp_params(mode: PlasticityMode, group: u16) -> StdpMappingParams {
         associative_memory_mapping: false,
         synapse_psp: 10.0,
         synapse_type: SynapseType::Excitatory,
+        synapse_delay_bursts: 1,
         plasticity_mode: mode,
         eligibility_decay_bursts: 0,
-        reward_source_area: None,
-        punishment_source_area: None,
         max_weight: 3.0,
         plasticity_eta: 1.0,
-        instance_reward: false,
         modulation_group: group,
+        one_sided_firing: OneSidedFiring::Decrement,
     }
 }
 
@@ -95,6 +95,18 @@ fn memory_to_custom_associative_stdp_creates_synapses() {
         "memory -> custom associative mapping must create one synapse"
     );
     assert_eq!(out[0].0, dst.0);
+
+    let area_id = CorticalID::try_from_bytes(b"mmem0001")
+        .unwrap()
+        .as_base_64();
+    let stats = feagi_state_manager::StateManager::instance()
+        .read()
+        .get_cortical_area_stats(&area_id)
+        .expect("source area synapse stats");
+    assert!(
+        stats.outgoing_synapse_count >= 1,
+        "learned associative synapses must count on the memory source area"
+    );
 }
 
 /// Item 3: a plastic mapping that subscribes to `synaptic.reward` must not potentiate
@@ -114,6 +126,8 @@ fn reward_subscribed_stdp_mapping_does_not_potentiate_without_reward() {
         graded: false,
         full_scale_potential: 1.0,
         driver_cortical_idx: 12,
+
+        recency_window_bursts: None,
     }]);
     let group = npu.allocate_modulation_group(&["pleasure".to_string()]);
     assert!(group > 0);
@@ -156,6 +170,8 @@ fn firing_probability_modulator_blocks_firing() {
         graded: false,
         full_scale_potential: 1.0,
         driver_cortical_idx: 12,
+
+        recency_window_bursts: None,
     }]);
     let mut subs = ahash::AHashMap::new();
     subs.insert(11u32, vec!["damp".to_string()]);
@@ -188,7 +204,23 @@ fn firing_probability_modulator_blocks_firing() {
 fn self_mapping_with_delay_one_fires_every_burst() {
     let mut npu = npu_with_areas();
     let n = npu
-        .add_neuron(0.1, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, true, 11, 0, 0, 0)
+        .add_neuron(
+            0.1,
+            f32::MAX,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            0,
+            1.0,
+            0,
+            0,
+            true,
+            11,
+            0,
+            0,
+            0,
+        )
         .unwrap();
     npu.add_synapse(
         n,
@@ -219,7 +251,23 @@ fn self_mapping_with_delay_one_fires_every_burst() {
 fn self_mapping_without_mp_accumulation_fires_every_burst() {
     let mut npu = npu_with_areas();
     let n = npu
-        .add_neuron(0.1, f32::MAX, 0.0, 0.0, 0, 0, 1.0, 0, 0, false, 11, 0, 0, 0)
+        .add_neuron(
+            0.1,
+            f32::MAX,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            0,
+            1.0,
+            0,
+            0,
+            false,
+            11,
+            0,
+            0,
+            0,
+        )
         .unwrap();
     npu.add_synapse(
         n,
@@ -265,4 +313,130 @@ fn memory_to_custom_associative_stdp_with_episodic_fires_creates_synapses() {
         1,
         "episodic-kind memory fires must still drive associative synthesis"
     );
+}
+
+fn potentiating_pair() -> (RustNPU<StdRuntime, f32, CPUBackend>, NeuronId, NeuronId) {
+    let mut npu = npu_with_areas();
+    let src = add_lif(&mut npu, 10, 0);
+    let dst = add_lif(&mut npu, 11, 0);
+    npu.configure_fire_ledger_window(10, 1).unwrap();
+    npu.configure_fire_ledger_window(11, 1).unwrap();
+    npu.add_synapse(
+        src,
+        dst,
+        SynapticWeight(1.0),
+        SynapticPsp(0.0),
+        SynapseType::Excitatory,
+        0,
+        1,
+    )
+    .unwrap();
+    npu.rebuild_synapse_index();
+    npu.register_stdp_mapping(10, 11, stdp_params(PlasticityMode::Stdp, 0))
+        .unwrap();
+    (npu, src, dst)
+}
+
+fn cofire(npu: &mut RustNPU<StdRuntime, f32, CPUBackend>, src: NeuronId, dst: NeuronId, n: usize) {
+    for _ in 0..n {
+        npu.inject_sensory_with_potentials(&[(src, 128.0), (dst, 128.0)]);
+        npu.process_burst().unwrap();
+    }
+}
+
+/// A frozen mapping commits no weight change while co-firing; unfreezing resumes learning
+/// from where it stopped and the registration itself is untouched.
+#[test]
+fn frozen_stdp_mapping_commits_no_weight_change() {
+    let (mut npu, src, dst) = potentiating_pair();
+    // One burst only: `stdp_params` caps the weight at 3.0 and each co-fire adds 1.0.
+    cofire(&mut npu, src, dst, 1);
+    let learned = npu.get_outgoing_synapses(src.0)[0].1;
+    assert!(
+        learned > 1.0,
+        "unfrozen mapping must potentiate (got {learned})"
+    );
+
+    assert!(npu.set_stdp_mapping_frozen(10, 11, true));
+    assert_eq!(npu.is_stdp_mapping_frozen(10, 11), Some(true));
+    cofire(&mut npu, src, dst, 3);
+    assert_eq!(
+        npu.get_outgoing_synapses(src.0)[0].1,
+        learned,
+        "frozen mapping must not move its weight"
+    );
+
+    assert!(npu.set_stdp_mapping_frozen(10, 11, false));
+    cofire(&mut npu, src, dst, 1);
+    assert!(
+        npu.get_outgoing_synapses(src.0)[0].1 > learned,
+        "unfreezing must resume potentiation"
+    );
+    assert!(
+        !npu.set_stdp_mapping_frozen(10, 12, true),
+        "unregistered pair"
+    );
+    assert_eq!(npu.is_stdp_mapping_frozen(10, 12), None);
+}
+
+/// 200 co-firing bursts: a frozen mapping keeps every weight and its synapse count, the
+/// unfrozen control of the same wiring learns, and the switch is NPU runtime state only.
+#[test]
+fn frozen_mapping_keeps_weights_and_synapse_count_over_200_bursts() {
+    let (mut frozen_npu, fsrc, _fdst) = potentiating_pair();
+    let (mut control_npu, csrc, cdst) = potentiating_pair();
+    assert!(frozen_npu.set_stdp_mapping_frozen(10, 11, true));
+    let before = frozen_npu.get_outgoing_synapses(fsrc.0);
+    let (src, dst) = (fsrc, _fdst);
+    cofire(&mut frozen_npu, src, dst, 200);
+    cofire(&mut control_npu, csrc, cdst, 200);
+    assert_eq!(
+        frozen_npu.get_outgoing_synapses(fsrc.0),
+        before,
+        "frozen: no weight or synapse change"
+    );
+    assert!(
+        control_npu.get_outgoing_synapses(csrc.0)[0].1 > before[0].1,
+        "unfrozen control must learn"
+    );
+}
+
+/// A memory area frozen by the switch stops learning on mappings into and out of it, the
+/// area reports frozen, and clearing the switch (or a new genome) resumes / empties it.
+#[test]
+fn area_learning_switch_blocks_mappings_in_and_out() {
+    for frozen_idx in [10u32, 11u32] {
+        let (mut npu, src, dst) = potentiating_pair();
+        cofire(&mut npu, src, dst, 1);
+        let learned = npu.get_outgoing_synapses(src.0)[0].1;
+        assert!(!npu.memory_area_learning_frozen(frozen_idx));
+        npu.set_area_learning_frozen(frozen_idx, true);
+        assert!(npu.memory_area_learning_frozen(frozen_idx));
+        cofire(&mut npu, src, dst, 5);
+        assert_eq!(
+            npu.get_outgoing_synapses(src.0)[0].1,
+            learned,
+            "mapping touching frozen area {frozen_idx} must not learn"
+        );
+        npu.set_area_learning_frozen(frozen_idx, false);
+        cofire(&mut npu, src, dst, 1);
+        assert!(npu.get_outgoing_synapses(src.0)[0].1 > learned);
+    }
+}
+
+/// `reset_for_new_genome` empties both switch sets; `clear_learning_frozen_for_area` drops
+/// the entries naming one area.
+#[test]
+fn learning_switches_clear_on_genome_reset_and_area_removal() {
+    let (mut npu, _src, _dst) = potentiating_pair();
+    assert!(npu.set_stdp_mapping_frozen(10, 11, true));
+    npu.set_area_learning_frozen(10, true);
+    npu.set_area_learning_frozen(12, true);
+    npu.clear_learning_frozen_for_area(10);
+    assert_eq!(npu.learning_frozen_area_switches(), vec![12]);
+    assert!(npu.learning_frozen_mapping_switches().is_empty());
+    assert!(npu.set_stdp_mapping_frozen(10, 11, true));
+    npu.reset_for_new_genome().unwrap();
+    assert!(npu.learning_frozen_area_switches().is_empty());
+    assert!(npu.learning_frozen_mapping_switches().is_empty());
 }

@@ -114,6 +114,7 @@ where
         threshold: f32,
         threshold_limit: f32,
         leak_coefficient: f32,
+        constant_leak: f32,
         resting_potential: f32,
         neuron_type: i32,
         refractory_period: u16,
@@ -131,6 +132,7 @@ where
                 threshold,
                 threshold_limit,
                 leak_coefficient,
+                constant_leak,
                 resting_potential,
                 neuron_type,
                 refractory_period,
@@ -148,6 +150,7 @@ where
                     INT8Value::split_charge(threshold).0,
                     INT8Value::from_f32(threshold_limit),
                     leak_coefficient,
+                    constant_leak,
                     INT8Value::from_f32(resting_potential),
                     neuron_type,
                     refractory_period,
@@ -172,6 +175,7 @@ where
         thresholds: Vec<f32>,
         threshold_limits: Vec<f32>,
         leak_coefficients: Vec<f32>,
+        constant_leaks: Vec<f32>,
         resting_potentials: Vec<f32>,
         neuron_types: Vec<i32>,
         refractory_periods: Vec<u16>,
@@ -192,6 +196,7 @@ where
                     thresholds,
                     threshold_limits,
                     leak_coefficients,
+                    constant_leaks,
                     resting_potentials,
                     neuron_types,
                     refractory_periods,
@@ -228,6 +233,7 @@ where
                     thresholds_int8,
                     threshold_limits_int8,
                     leak_coefficients,
+                    constant_leaks,
                     resting_int8,
                     neuron_types,
                     refractory_periods,
@@ -246,6 +252,32 @@ where
                 created
             }
         }
+    }
+
+    /// Batch add synapses (one storage write lock; `edge_flags` length must match the batch).
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_synapses_batch(
+        &mut self,
+        sources: Vec<NeuronId>,
+        targets: Vec<NeuronId>,
+        weights: Vec<SynapticWeight>,
+        postsynaptic_potentials: Vec<SynapticPsp>,
+        synapse_types: Vec<SynapseType>,
+        edge_flags: Option<Vec<u8>>,
+        delay_bursts: Vec<u8>,
+    ) -> Result<()> {
+        dispatch_mut!(
+            self,
+            add_synapses_batch(
+                sources,
+                targets,
+                weights,
+                postsynaptic_potentials,
+                synapse_types,
+                edge_flags,
+                delay_bursts
+            )
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -287,6 +319,23 @@ where
 
     pub fn get_synapse_count(&self) -> usize {
         dispatch!(self, get_synapse_count())
+    }
+
+    /// `(incoming, outgoing)` valid synapse counts for one cortical area, read from storage.
+    pub fn get_cortical_area_synapse_counts(&self, cortical_idx: u32) -> (usize, usize) {
+        dispatch!(self, get_cortical_area_synapse_counts(cortical_idx))
+    }
+
+    /// `(incoming, outgoing)` valid synapse counts for every registered cortical area,
+    /// computed in one pass over the synapse storage.
+    pub fn get_all_cortical_area_synapse_counts(&self) -> ahash::AHashMap<u32, (usize, usize)> {
+        dispatch!(self, get_all_cortical_area_synapse_counts())
+    }
+
+    /// Genome-expressed synapses with both ends in the given cortical areas; memory-neuron
+    /// synapses and synapses leaving the set are excluded.
+    pub fn count_genome_synapses_within_areas(&self, cortical_indices: &[u32]) -> usize {
+        dispatch!(self, count_genome_synapses_within_areas(cortical_indices))
     }
 
     pub fn count_synapses_with_edge_flag_bits(&self, mask: u8) -> usize {
@@ -410,6 +459,7 @@ where
         threshold_increment_z: f32,
         default_threshold_limit: f32,
         default_leak_coefficient: f32,
+        default_constant_leak: f32,
         default_resting_potential: f32,
         default_neuron_type: i32,
         default_refractory_period: u16,
@@ -431,6 +481,7 @@ where
             threshold_increment_z,
             default_threshold_limit,
             default_leak_coefficient,
+            default_constant_leak,
             default_resting_potential,
             default_neuron_type,
             default_refractory_period,
@@ -458,6 +509,7 @@ where
         threshold_increment_z: f32,
         default_threshold_limit: f32,
         default_leak_coefficient: f32,
+        default_constant_leak: f32,
         default_resting_potential: f32,
         default_neuron_type: i32,
         default_refractory_period: u16,
@@ -480,6 +532,7 @@ where
             threshold_increment_z,
             default_threshold_limit,
             default_leak_coefficient,
+            default_constant_leak,
             default_resting_potential,
             default_neuron_type,
             default_refractory_period,
@@ -509,6 +562,7 @@ where
         threshold_increment_z: f32,
         default_threshold_limit: f32,
         default_leak_coefficient: f32,
+        default_constant_leak: f32,
         default_resting_potential: f32,
         default_neuron_type: i32,
         default_refractory_period: u16,
@@ -532,6 +586,7 @@ where
                 threshold_increment_z,
                 default_threshold_limit,
                 default_leak_coefficient,
+                default_constant_leak,
                 default_resting_potential,
                 default_neuron_type,
                 default_refractory_period,
@@ -554,6 +609,7 @@ where
                 threshold_increment_z,
                 default_threshold_limit,
                 default_leak_coefficient,
+                default_constant_leak,
                 default_resting_potential,
                 default_neuron_type,
                 default_refractory_period,
@@ -626,6 +682,17 @@ where
         dispatch_mut!(self, update_cortical_area_leak(cortical_area, leak))
     }
 
+    pub fn update_cortical_area_constant_leak(
+        &mut self,
+        cortical_area: u32,
+        constant_leak: f32,
+    ) -> usize {
+        dispatch_mut!(
+            self,
+            update_cortical_area_constant_leak(cortical_area, constant_leak)
+        )
+    }
+
     /// See [`crate::rate_modulated_leak`].
     pub fn sync_rate_modulated_leak_from_cortical_property(
         &mut self,
@@ -648,6 +715,30 @@ where
     /// Remove a cortical area from the homeostat registry.
     pub fn remove_rate_modulated_leak(&mut self, cortical_idx: u32) {
         dispatch_mut!(self, remove_rate_modulated_leak(cortical_idx));
+    }
+
+    /// Whether a cortical area is registered with the homeostat.
+    pub fn has_rate_modulated_leak(&self, cortical_idx: u32) -> bool {
+        dispatch!(self, has_rate_modulated_leak(cortical_idx))
+    }
+
+    /// Bulk read of per-neuron runtime state for one cortical area.
+    pub fn read_neuron_state_columns(
+        &self,
+        cortical_idx: u32,
+        fields: &[crate::neuron_state::NeuronStateField],
+    ) -> crate::neuron_state::NeuronStateColumns {
+        dispatch!(self, read_neuron_state_columns(cortical_idx, fields))
+    }
+
+    /// Whether the modulator engine treats a cortical area as a homeostatic leak area.
+    pub fn is_homeostatic_leak_area(&self, cortical_idx: u32) -> bool {
+        dispatch!(self, is_homeostatic_leak_area(cortical_idx))
+    }
+
+    /// Clear the whole homeostat registry.
+    pub fn clear_rate_modulated_leak(&mut self) {
+        dispatch_mut!(self, clear_rate_modulated_leak());
     }
 
     pub fn update_cortical_area_excitability(
@@ -710,6 +801,14 @@ where
         dispatch_mut!(self, forget_dynamic_memory_neuron_mappings(cortical_idx))
     }
 
+    pub fn remove_memory_neuron_runtime_state(&mut self, removals: &[(u32, u32)]) -> usize {
+        dispatch_mut!(self, remove_memory_neuron_runtime_state(removals))
+    }
+
+    pub fn drain_reward_consolidated_memory_neurons(&self) -> Vec<u32> {
+        dispatch!(self, drain_reward_consolidated_memory_neurons())
+    }
+
     pub fn clear_memory_area_activation_records(&mut self, cortical_idx: u32, neuron_ids: &[u32]) {
         dispatch_mut!(
             self,
@@ -732,6 +831,10 @@ where
         )
     }
 
+    pub fn count_synapses_between_areas(&self, source_area: u32, target_area: u32) -> usize {
+        dispatch!(self, count_synapses_between_areas(source_area, target_area))
+    }
+
     pub fn remove_synapses_between(
         &mut self,
         sources: Vec<NeuronId>,
@@ -747,6 +850,15 @@ where
         new_weight: SynapticWeight,
     ) -> bool {
         dispatch_mut!(self, update_synapse_weight(source, target, new_weight))
+    }
+
+    pub fn get_synapse_eligibility_trace(&self, synapse_idx: usize) -> Option<f32> {
+        dispatch!(self, get_synapse_eligibility_trace(synapse_idx))
+    }
+
+    /// Set eligibility traces for the contiguous synapse indices `start..start + traces.len()`.
+    pub fn set_synapse_eligibility_traces_from(&mut self, start: usize, traces: &[f32]) -> bool {
+        dispatch_mut!(self, set_synapse_eligibility_traces_from(start, traces))
     }
 
     pub fn set_synapse_eligibility_trace(&mut self, synapse_idx: usize, trace: f32) -> bool {
@@ -768,8 +880,76 @@ where
         dispatch!(self, set_modulator_area_subscriptions(subscriptions))
     }
 
+    /// Restore and free modulator baselines that no longer have a subscription.
+    pub fn release_unused_modulator_baselines(&self) {
+        dispatch!(self, release_unused_modulator_baselines())
+    }
+
     pub fn set_spike_train_areas(&self, areas: ahash::AHashSet<u32>) {
         dispatch!(self, set_spike_train_areas(areas))
+    }
+
+    pub fn memory_formation_suppressed(&self, cortical_idx: u32) -> bool {
+        dispatch!(self, memory_formation_suppressed(cortical_idx))
+    }
+
+    pub fn memory_freeze_active(&self, cortical_idx: u32) -> bool {
+        dispatch!(self, memory_freeze_active(cortical_idx))
+    }
+
+    pub fn memory_forget_commit(
+        &self,
+        cortical_idx: u32,
+    ) -> Option<crate::modulator_engine::MemoryForgetCommit> {
+        dispatch!(self, memory_forget_commit(cortical_idx))
+    }
+
+    pub fn forget_recall_ids(
+        &self,
+        cortical_idx: u32,
+        timestep: u64,
+    ) -> std::result::Result<Vec<u32>, crate::fire_ledger::ForgetRecallRead> {
+        dispatch!(self, forget_recall_ids(cortical_idx, timestep))
+    }
+
+    /// Same mark reward-gated LTP writes, so a plasticity pass can promote the neuron.
+    pub fn mark_reward_consolidated_memory_neuron(&self, neuron_id: u32) {
+        dispatch!(self, mark_reward_consolidated_memory_neuron(neuron_id))
+    }
+
+    pub fn memory_capture_active(&self, cortical_idx: u32) -> bool {
+        dispatch!(self, memory_capture_active(cortical_idx))
+    }
+
+    pub fn memory_area_learning_frozen(&self, cortical_idx: u32) -> bool {
+        dispatch!(self, memory_area_learning_frozen(cortical_idx))
+    }
+
+    pub fn set_area_learning_frozen(&self, cortical_idx: u32, frozen: bool) {
+        dispatch!(self, set_area_learning_frozen(cortical_idx, frozen))
+    }
+
+    pub fn learning_frozen_area_switches(&self) -> Vec<u32> {
+        dispatch!(self, learning_frozen_area_switches())
+    }
+
+    pub fn learning_frozen_mapping_switches(&self) -> Vec<(u32, u32)> {
+        dispatch!(self, learning_frozen_mapping_switches())
+    }
+
+    pub fn restore_learning_frozen(&self, areas: Vec<u32>, mappings: Vec<(u32, u32)>) {
+        dispatch!(self, restore_learning_frozen(areas, mappings))
+    }
+
+    pub fn clear_learning_frozen_for_area(&self, cortical_idx: u32) {
+        dispatch!(self, clear_learning_frozen_for_area(cortical_idx))
+    }
+
+    pub fn clear_learning_frozen_for_mapping(&self, src_cortical_idx: u32, dst_cortical_idx: u32) {
+        dispatch!(
+            self,
+            clear_learning_frozen_for_mapping(src_cortical_idx, dst_cortical_idx)
+        )
     }
 
     pub fn modulator_area_subscriptions(&self, cortical_idx: u32) -> Vec<String> {
@@ -784,6 +964,22 @@ where
         dispatch!(self, allocate_modulation_group(instance_ids))
     }
 
+    pub fn rename_modulator_instance(&self, old_id: &str, new_id: &str) {
+        dispatch!(self, rename_modulator_instance(old_id, new_id))
+    }
+
+    pub fn remove_modulator_instance(&self, id: &str) {
+        dispatch!(self, remove_modulator_instance(id))
+    }
+
+    pub fn modulation_group_instance_ids(&self, group: u16) -> Vec<String> {
+        dispatch!(self, modulation_group_instance_ids(group))
+    }
+
+    pub fn modulator_ids_include_reward(&self, instance_ids: &[String]) -> bool {
+        dispatch!(self, modulator_ids_include_reward(instance_ids))
+    }
+
     pub fn authored_reward_signal(&self, driver_cortical_idx: u32) -> Option<f32> {
         dispatch!(self, authored_reward_signal(driver_cortical_idx))
     }
@@ -794,6 +990,97 @@ where
 
     pub fn synapse_count(&self) -> usize {
         dispatch!(self, synapse_count())
+    }
+
+    pub fn set_memory_capture_max_bursts(&self, area_idx: u32, max_bursts: Option<u32>) {
+        dispatch!(self, set_memory_capture_max_bursts(area_idx, max_bursts))
+    }
+
+    pub fn register_sequential_loop(
+        &self,
+        area_idx: u32,
+        params: crate::memory_capture::SequentialLoopParams,
+    ) {
+        dispatch!(self, register_sequential_loop(area_idx, params))
+    }
+
+    pub fn unregister_sequential_loop(&self, area_idx: u32) -> bool {
+        dispatch!(self, unregister_sequential_loop(area_idx))
+    }
+
+    pub fn sequential_loop_params(
+        &self,
+        area_idx: u32,
+    ) -> Option<crate::memory_capture::SequentialLoopParams> {
+        dispatch!(self, sequential_loop_params(area_idx))
+    }
+
+    pub fn memory_capture_recording(&self, area_idx: u32) -> bool {
+        dispatch!(self, memory_capture_recording(area_idx))
+    }
+
+    pub fn take_capture_work(&self) -> crate::memory_capture::CaptureWork {
+        dispatch!(self, take_capture_work())
+    }
+
+    pub fn add_sequential_links(&self, area_idx: u32, pairs: &[(u32, u32)]) -> usize {
+        dispatch!(self, add_sequential_links(area_idx, pairs))
+    }
+
+    pub fn add_sequential_links_inserted(
+        &self,
+        area_idx: u32,
+        pairs: &[(u32, u32)],
+    ) -> Vec<(u32, u32)> {
+        dispatch!(self, add_sequential_links_inserted(area_idx, pairs))
+    }
+
+    pub fn set_successor_order(&self, ranked: Vec<(u32, Vec<u32>)>) {
+        dispatch!(self, set_successor_order(ranked))
+    }
+
+    pub fn sequential_edges(&self, area_idx: u32) -> Vec<(u32, u32)> {
+        dispatch!(self, sequential_edges(area_idx))
+    }
+
+    pub fn set_episode_members(&self, upserts: Vec<(u32, Vec<u32>)>, removed: &[u32]) {
+        dispatch!(self, set_episode_members(upserts, removed))
+    }
+
+    pub fn episode_members_known(&self) -> Vec<(u32, Vec<u32>)> {
+        dispatch!(self, episode_members_known())
+    }
+
+    pub fn chain_replay_active(&self, area_idx: u32) -> bool {
+        dispatch!(self, chain_replay_active(area_idx))
+    }
+
+    pub fn memory_replay_blocked_counts(&self) -> (u64, u64) {
+        dispatch!(self, memory_replay_blocked_counts())
+    }
+
+    pub fn memory_replay_blocked_counts_for_area(&self, area_idx: u32) -> (u64, u64) {
+        dispatch!(self, memory_replay_blocked_counts_for_area(area_idx))
+    }
+
+    pub fn restamp_sequential_links(&self) -> usize {
+        dispatch!(self, restamp_sequential_links())
+    }
+
+    pub fn remove_sequential_links(&self, area_idx: u32) -> usize {
+        dispatch!(self, remove_sequential_links(area_idx))
+    }
+
+    pub fn remove_synapses_between_sparing(
+        &mut self,
+        sources: Vec<NeuronId>,
+        targets: Vec<NeuronId>,
+        spare_flags: u8,
+    ) -> usize {
+        dispatch_mut!(
+            self,
+            remove_synapses_between_sparing(sources, targets, spare_flags)
+        )
     }
 
     /// Rebuild power neuron cache (useful after major structural changes)
@@ -813,6 +1100,17 @@ where
         )
     }
 
+    pub fn stdp_mapping_params(
+        &self,
+        src_cortical_idx: u32,
+        dst_cortical_idx: u32,
+    ) -> Option<crate::npu::StdpMappingParams> {
+        dispatch!(
+            self,
+            stdp_mapping_params(src_cortical_idx, dst_cortical_idx)
+        )
+    }
+
     pub fn unregister_stdp_mapping(
         &mut self,
         src_cortical_idx: u32,
@@ -824,26 +1122,26 @@ where
         )
     }
 
-    pub fn register_gate_mapping(
+    pub fn set_stdp_mapping_frozen(
         &mut self,
         src_cortical_idx: u32,
         dst_cortical_idx: u32,
-        gate_cortical_idx: u32,
-    ) -> Result<()> {
-        dispatch_mut!(
-            self,
-            register_gate_mapping(src_cortical_idx, dst_cortical_idx, gate_cortical_idx)
-        )
-    }
-
-    pub fn unregister_gate_mapping(
-        &mut self,
-        src_cortical_idx: u32,
-        dst_cortical_idx: u32,
+        frozen: bool,
     ) -> bool {
         dispatch_mut!(
             self,
-            unregister_gate_mapping(src_cortical_idx, dst_cortical_idx)
+            set_stdp_mapping_frozen(src_cortical_idx, dst_cortical_idx, frozen)
+        )
+    }
+
+    pub fn is_stdp_mapping_frozen(
+        &self,
+        src_cortical_idx: u32,
+        dst_cortical_idx: u32,
+    ) -> Option<bool> {
+        dispatch!(
+            self,
+            is_stdp_mapping_frozen(src_cortical_idx, dst_cortical_idx)
         )
     }
 
@@ -909,6 +1207,27 @@ where
 
     pub fn get_outgoing_synapses(&self, _neuron_id: u32) -> Vec<(u32, f32, f32, u8)> {
         dispatch!(self, get_outgoing_synapses(_neuron_id))
+    }
+
+    pub fn get_incoming_synapses_detailed(
+        &self,
+        neuron_id: u32,
+    ) -> Vec<(u32, f32, f32, u8, u8, u16)> {
+        dispatch!(self, get_incoming_synapses_detailed(neuron_id))
+    }
+
+    pub fn get_incoming_synapses_detailed_batch(
+        &self,
+        neuron_ids: &[u32],
+    ) -> crate::npu::IncomingSynapsesByTarget {
+        dispatch!(self, get_incoming_synapses_detailed_batch(neuron_ids))
+    }
+
+    pub fn get_outgoing_synapses_detailed(
+        &self,
+        neuron_id: u32,
+    ) -> Vec<(u32, f32, f32, u8, u8, u16)> {
+        dispatch!(self, get_outgoing_synapses_detailed(neuron_id))
     }
 
     pub fn get_cortical_area_name(&self, area_id: u32) -> Option<String> {
@@ -1009,6 +1328,20 @@ where
     /// Clear FCL entries and reset membrane / refractory / consecutive-fire state for one cortical area.
     pub fn reset_cortical_area_runtime_state(&mut self, cortical_area: u32) -> usize {
         dispatch_mut!(self, reset_cortical_area_runtime_state(cortical_area))
+    }
+
+    /// Reset learned synapse weights of mapping `src -> dst` to `weight` and clear eligibility traces.
+    /// Returns the number of synapses reset.
+    pub fn reset_mapping_synapse_weights(
+        &mut self,
+        src_cortical_idx: u32,
+        dst_cortical_idx: u32,
+        weight: f32,
+    ) -> usize {
+        dispatch_mut!(
+            self,
+            reset_mapping_synapse_weights(src_cortical_idx, dst_cortical_idx, weight)
+        )
     }
 
     /// Remove pending delayed synaptic PSP and associative-memory schedule entries for these targets.
@@ -1259,6 +1592,14 @@ where
         }
     }
 
+    /// Answer delay (bursts) of each registered classifier error watch.
+    pub fn classifier_error_watch_answer_delays(&self) -> Vec<u32> {
+        match self {
+            DynamicNPUGeneric::F32(npu) => npu.classifier_error_watch_answer_delays(),
+            DynamicNPUGeneric::INT8(npu) => npu.classifier_error_watch_answer_delays(),
+        }
+    }
+
     /// Replace classifier error watches on the active NPU.
     pub fn set_classifier_error_watches(&self, watches: Vec<crate::npu::ClassifierErrorWatch>) {
         match self {
@@ -1341,6 +1682,21 @@ where
         }
     }
 
+    pub fn get_episodic_memory_fire_ledger_recent_frames(
+        &self,
+        cortical_idx: u32,
+        max_depth: usize,
+    ) -> Result<Vec<(u64, roaring::RoaringBitmap)>> {
+        match self {
+            DynamicNPUGeneric::F32(npu) => {
+                npu.get_episodic_memory_fire_ledger_recent_frames(cortical_idx, max_depth)
+            }
+            DynamicNPUGeneric::INT8(npu) => {
+                npu.get_episodic_memory_fire_ledger_recent_frames(cortical_idx, max_depth)
+            }
+        }
+    }
+
     pub fn get_episodic_memory_fire_ledger_window_size(&self, cortical_idx: u32) -> Result<usize> {
         match self {
             DynamicNPUGeneric::F32(npu) => {
@@ -1396,6 +1752,16 @@ where
         }
     }
 
+    pub fn get_memory_associative_lif_params(
+        &self,
+        cortical_idx: u32,
+    ) -> Option<crate::MemoryAssociativeLifParams> {
+        match self {
+            DynamicNPUGeneric::F32(npu) => npu.get_memory_associative_lif_params(cortical_idx),
+            DynamicNPUGeneric::INT8(npu) => npu.get_memory_associative_lif_params(cortical_idx),
+        }
+    }
+
     /// See [`crate::npu::RustNPU::fired_neuron_ids_if_queue_timestep`].
     pub fn fired_neuron_ids_if_queue_timestep(
         &self,
@@ -1410,6 +1776,37 @@ where
                 npu.fired_neuron_ids_if_queue_timestep(cortical_idx, timestep)
             }
         }
+    }
+
+    /// Most recent FireLedger frames of a tracked area (oldest first, at most `max_depth`).
+    pub fn get_fire_ledger_recent_frames(
+        &self,
+        cortical_idx: u32,
+        max_depth: usize,
+    ) -> Result<Vec<(u64, roaring::RoaringBitmap)>> {
+        dispatch!(self, get_fire_ledger_recent_frames(cortical_idx, max_depth))
+    }
+
+    /// Most recent FireLedger frames with each fired id's stored fire kind (oldest first).
+    pub fn get_fire_ledger_recent_frames_with_kinds(
+        &self,
+        cortical_idx: u32,
+        max_depth: usize,
+    ) -> Result<Vec<crate::fire_ledger::LedgerFrame>> {
+        dispatch!(
+            self,
+            get_fire_ledger_recent_frames_with_kinds(cortical_idx, max_depth)
+        )
+    }
+
+    /// Stop tracking a cortical area in the FireLedger. Returns whether it was tracked.
+    pub fn untrack_fire_ledger_area(&mut self, cortical_idx: u32) -> bool {
+        dispatch_mut!(self, untrack_fire_ledger_area(cortical_idx))
+    }
+
+    /// Tracked FireLedger window of one area; error when untracked.
+    pub fn get_fire_ledger_window_size(&self, cortical_idx: u32) -> Result<usize> {
+        dispatch!(self, get_fire_ledger_window_size(cortical_idx))
     }
 
     /// Get a dense, burst-aligned window of firing history as RoaringBitmaps.
@@ -1460,6 +1857,17 @@ where
 
     pub fn get_power_amount(&self) -> f32 {
         dispatch!(self, get_power_amount())
+    }
+
+    /// Rename cortical areas in place (see `RustNPU::rename_cortical_areas`).
+    pub fn rename_cortical_areas(
+        &mut self,
+        renames: &[(
+            feagi_structures::genomic::cortical_area::CorticalID,
+            feagi_structures::genomic::cortical_area::CorticalID,
+        )],
+    ) -> std::result::Result<(), String> {
+        dispatch_mut!(self, rename_cortical_areas(renames))
     }
 
     pub fn neuron_count(&self) -> usize {

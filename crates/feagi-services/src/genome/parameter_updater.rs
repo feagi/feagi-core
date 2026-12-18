@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use tracing::{error, info, warn};
 
 use crate::ServiceResult;
+use feagi_evolutionary::validator::CONSTANT_LEAK_MIN;
 
 /// Handles direct neuron parameter updates without full brain rebuild or synapse regeneration
 ///
@@ -115,6 +116,31 @@ impl CorticalParameterUpdater {
                             info!(
                                 "✓ Synced leak_coefficient={} to {} neurons in area {}",
                                 leak, count, cortical_id
+                            );
+                            count
+                        }
+                    } else {
+                        0
+                    }
+                }
+
+                // Constant leak
+                "neuron_constant_leak" => {
+                    if let Some(constant_leak) = value.as_f64() {
+                        if !constant_leak.is_finite() || constant_leak < CONSTANT_LEAK_MIN {
+                            error!(
+                                "Constant leak must be finite and >= {}, got {}",
+                                CONSTANT_LEAK_MIN, constant_leak
+                            );
+                            0
+                        } else {
+                            let count = npu.update_cortical_area_constant_leak(
+                                cortical_idx,
+                                constant_leak as f32,
+                            );
+                            info!(
+                                "✓ Synced neuron_constant_leak={} to {} neurons in area {}",
+                                constant_leak, count, cortical_id
                             );
                             count
                         }

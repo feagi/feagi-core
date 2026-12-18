@@ -97,7 +97,11 @@ pub mod neural_dynamics;
 pub mod tracing_mutex;
 // Neuron models moved to feagi-neural::models (Phase 2b)
 pub mod dynamic_npu;
+pub mod memory_capture;
+pub(crate) mod memory_chain;
 pub mod modulator_engine;
+/// Bulk read-only per-neuron runtime state for one cortical area.
+pub mod neuron_state;
 pub mod npu;
 pub mod output_rate_gate;
 pub mod parameter_update_queue;
@@ -105,9 +109,11 @@ pub mod parameter_update_queue;
 pub mod rate_modulated_leak;
 pub mod runtime_taps;
 pub mod sensory; // Rust sensory injection system
+pub mod sensory_hold; // Sensor cadence hold (re-inject last IPU frame for one burst)
 pub mod sequential_ingest;
-// Disabled - uses DynamicNPU
-// pub mod sleep; // Sleep manager for energy efficiency and memory optimization
+pub mod stimulus_schedule; // Burst-indexed multi-area stimulus schedules
+                           // Disabled - uses DynamicNPU
+                           // pub mod sleep; // Sleep manager for energy efficiency and memory optimization
 pub mod sparse_memory_lif;
 pub mod synaptic_arrival_schedule;
 pub mod synaptic_propagation;
@@ -127,8 +133,13 @@ pub use dynamic_npu::DynamicNPUGeneric;
 pub use fire_ledger::*;
 pub use fire_structures::*;
 pub use fq_sampler::*;
+pub use memory_capture::{
+    CaptureEvent, CaptureEventKind, CaptureWork, MemoryCaptureState, SequentialLoopParams,
+    DEFAULT_CAPTURE_PIECE_SECONDS,
+};
 pub use neural_dynamics::*;
 // Neuron models now in feagi-neural::models
+pub use neuron_state::{NeuronStateColumns, NeuronStateField};
 pub use npu::*;
 pub use parameter_update_queue::{
     increment_from_parameter_update, is_firing_threshold_increment_param,

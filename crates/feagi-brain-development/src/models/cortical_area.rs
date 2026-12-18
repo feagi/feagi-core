@@ -47,8 +47,17 @@ pub trait CorticalAreaExt {
     /// Get snooze_period from properties (defaults to 0)
     fn snooze_period(&self) -> u16;
 
-    /// Get leak_coefficient from properties (defaults to 0.0)
+    /// Get leak_coefficient from properties (defaults to 0.0).
+    ///
+    /// Per-burst fraction of membrane potential lost, `g` in `V_t = V_{t-1} * (1 - g) + I_t`.
+    /// The NPU applies it lazily: at the next input, `V = V * (1 - g)^(t - t_last)` before adding `I`.
     fn leak_coefficient(&self) -> f32;
+
+    /// Get neuron_constant_leak from properties (defaults to 0.0, which disables it).
+    ///
+    /// Charge removed from the membrane each burst, independent of its level, in the same
+    /// units as threshold and PSP. It never drives the membrane below 0.
+    fn constant_leak(&self) -> f32;
 
     /// Get firing_threshold from properties (defaults to 1.0)
     fn firing_threshold(&self) -> f32;
@@ -233,6 +242,10 @@ impl CorticalAreaExt for CorticalArea {
         self.get_f32_property("leak_coefficient", 0.0)
     }
 
+    fn constant_leak(&self) -> f32 {
+        self.get_f32_property("neuron_constant_leak", 0.0)
+    }
+
     fn firing_threshold(&self) -> f32 {
         self.get_f32_property("firing_threshold", 1.0)
     }
@@ -328,14 +341,12 @@ impl CorticalAreaExt for CorticalArea {
     }
 
     fn psp_uniform_distribution(&self) -> bool {
-        let default = matches!(
-            self.cortical_type,
-            feagi_structures::genomic::cortical_area::CorticalAreaType::Memory(_)
-                | feagi_structures::genomic::cortical_area::CorticalAreaType::Core(
-                    CoreCorticalType::Power
-                )
-        );
-        self.get_bool_property("psp_uniform_distribution", default)
+        self.get_bool_property(
+            feagi_structures::genomic::cortical_area::PSP_UNIFORM_DISTRIBUTION_KEY,
+            feagi_structures::genomic::cortical_area::default_psp_uniform_distribution(
+                &self.cortical_type,
+            ),
+        )
     }
 
     fn degeneration(&self) -> f32 {
@@ -375,7 +386,10 @@ impl CorticalAreaExt for CorticalArea {
     }
 
     fn neuron_excitability(&self) -> f32 {
-        self.get_f32_property("neuron_excitability", 100.0)
+        // Always the fraction 0..=1, also for an area that still holds a legacy percent.
+        feagi_evolutionary::units::excitability_fraction(f64::from(
+            self.get_f32_property("neuron_excitability", 1.0),
+        )) as f32
     }
 
     fn postsynaptic_current_max(&self) -> f32 {

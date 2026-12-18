@@ -16,9 +16,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::adapters::{
-    ImageFolderClassificationAdapter, ImageFolderClassificationConfig,
-    ImageFolderSegmentationAdapter, ImageFolderSegmentationConfig, TabularCsvAdapter,
-    TabularCsvConfig, TimeSeriesPackageAdapter, TimeSeriesPackageConfig,
+    HillenbrandVowelsAdapter, HillenbrandVowelsConfig, ImageFolderClassificationAdapter,
+    ImageFolderClassificationConfig, ImageFolderSegmentationAdapter, ImageFolderSegmentationConfig,
+    TabularCsvAdapter, TabularCsvConfig, TimeSeriesPackageAdapter, TimeSeriesPackageConfig,
 };
 use crate::binding::profile::{DecoderBindingProfile, EncoderBindingProfile};
 use crate::contracts::{
@@ -30,7 +30,7 @@ use crate::executor::{ExecutorConfig, ScorecardProvenance};
 use crate::metrics::{ClassificationMetricPack, SegmentationMetricPack};
 use crate::planned_samples::PlannedSamples;
 use crate::plugins::{AdapterPlugin, DatasetSource, SamplerPlugin};
-use crate::samplers::SequentialSampler;
+use crate::samplers::{SequentialSampler, ShuffledSampler};
 
 /// Reward-policy plugin id the CLI resolves to [`PainPleasureReward`](crate::binding::PainPleasureReward).
 pub const SUPPORTED_REWARD_ID: &str = "reward.pain_pleasure";
@@ -61,6 +61,8 @@ pub enum DatasetAdapterConfig {
     ImageClassification(ImageFolderClassificationConfig),
     /// Annotated analog time series (`source_kind` discriminates this variant).
     TimeSeries(TimeSeriesPackageConfig),
+    /// Hillenbrand vowel tokens (`speaker_groups` discriminates this variant).
+    Hillenbrand(HillenbrandVowelsConfig),
 }
 
 /// Where the dataset bytes come from and how the adapter parses them.
@@ -103,11 +105,26 @@ pub struct RunConfig {
     /// Trainer-injected affect magnitude in `[0.0, 1.0]`. Absent on labeled dataset runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reward_magnitude: Option<f64>,
+    /// `synaptic.reward` modulator instance ids that receive trainer reward. The sign of each
+    /// modulator's magnitude decides its channel: Pleasure stimulates the drivers of positive
+    /// ones, Pain the drivers of negative ones (resolved with
+    /// [`RewardTargets::resolve`](crate::binding::RewardTargets::resolve) at run start). Empty
+    /// keeps the core Pain/Pleasure areas. Labeled dataset runs must leave it empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reward_modulator_ids: Vec<String>,
     /// Mean-IoU threshold for segmentation overlap reward in `[0.0, 1.0]`.
     #[serde(default)]
     pub segmentation_iou_threshold: Option<f64>,
     /// Locally-unknowable scorecard provenance fields.
     pub scorecard: ScorecardInput,
+    /// Audio-imitation phase, reward, and spectral score. Required for the Hillenbrand
+    /// adapter and rejected for every other adapter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_imitation: Option<crate::audio_imitation_session::AudioImitationSession>,
+    /// Optional pass bar for the unassisted test phase: `{behavior_id, bar}`. Absent: balance
+    /// tasks use their own settings, other tasks emit no verdict.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<crate::contracts::VerdictRequest>,
 }
 
 impl RunConfig {
@@ -115,6 +132,23 @@ impl RunConfig {
     pub fn from_json(json: &str) -> Result<Self, TrainerError> {
         serde_json::from_str(json)
             .map_err(|e| TrainerError::Config(format!("invalid run config json: {e}")))
+    }
+
+    /// Labeled runs teach with the label; the trainer injects no reward there.
+    fn reject_trainer_reward(&self) -> Result<(), TrainerError> {
+        if self.reward_magnitude.is_some() {
+            return Err(TrainerError::Config(
+                "labeled runs must not set reward_magnitude; trainer does not inject Pain/Pleasure"
+                    .to_string(),
+            ));
+        }
+        if !self.reward_modulator_ids.is_empty() {
+            return Err(TrainerError::Config(
+                "labeled runs must not set reward_modulator_ids; trainer does not inject reward"
+                    .to_string(),
+            ));
+        }
+        Ok(())
     }
 
     /// Verifies every selector named by the run spec is supported by the CLI's built-in plugin
@@ -133,11 +167,14 @@ impl RunConfig {
             Ok(())
         };
 
-        check(
-            "sampler",
-            &spec.sampler.plugin.id.0,
-            SequentialSampler::PLUGIN_ID,
-        )?;
+        self.sampler_order_check()?;
+        if self.audio_imitation.is_some()
+            && spec.adapter.id.0 != HillenbrandVowelsAdapter::PLUGIN_ID
+        {
+            return Err(TrainerError::Config(
+                "audio_imitation is only valid when the adapter is hillenbrand_vowels".to_string(),
+            ));
+        }
 
         match spec.adapter.id.0.as_str() {
             TabularCsvAdapter::PLUGIN_ID => {
@@ -151,12 +188,7 @@ impl RunConfig {
                     &spec.reward_policy.plugin.id.0,
                     SUPPORTED_NONE_REWARD_ID,
                 )?;
-                if self.reward_magnitude.is_some() {
-                    return Err(TrainerError::Config(
-                        "labeled runs must not set reward_magnitude; trainer does not inject Pain/Pleasure"
-                            .to_string(),
-                    ));
-                }
+                self.reject_trainer_reward()?;
                 check(
                     "encoder coder",
                     &spec.binding.encoder.coder_id,
@@ -179,12 +211,7 @@ impl RunConfig {
                     &spec.reward_policy.plugin.id.0,
                     SUPPORTED_NONE_REWARD_ID,
                 )?;
-                if self.reward_magnitude.is_some() {
-                    return Err(TrainerError::Config(
-                        "labeled runs must not set reward_magnitude; trainer does not inject Pain/Pleasure"
-                            .to_string(),
-                    ));
-                }
+                self.reject_trainer_reward()?;
                 check(
                     "encoder coder",
                     &spec.binding.encoder.coder_id,
@@ -224,12 +251,7 @@ impl RunConfig {
                     &spec.reward_policy.plugin.id.0,
                     SUPPORTED_NONE_REWARD_ID,
                 )?;
-                if self.reward_magnitude.is_some() {
-                    return Err(TrainerError::Config(
-                        "labeled runs must not set reward_magnitude; trainer does not inject Pain/Pleasure"
-                            .to_string(),
-                    ));
-                }
+                self.reject_trainer_reward()?;
                 check(
                     "encoder coder",
                     &spec.binding.encoder.coder_id,
@@ -264,12 +286,7 @@ impl RunConfig {
                     &spec.reward_policy.plugin.id.0,
                     SUPPORTED_NONE_REWARD_ID,
                 )?;
-                if self.reward_magnitude.is_some() {
-                    return Err(TrainerError::Config(
-                        "labeled runs must not set reward_magnitude; trainer does not inject Pain/Pleasure"
-                            .to_string(),
-                    ));
-                }
+                self.reject_trainer_reward()?;
                 if self.encoder_profile.stream.is_some() {
                     check(
                         "encoder coder",
@@ -316,11 +333,14 @@ impl RunConfig {
                         &spec.binding.encoder.coder_id,
                         SUPPORTED_ENCODER_CODER_ID,
                     )?;
-                    check(
-                        "decoder coder",
-                        &spec.binding.decoder.coder_id,
-                        SUPPORTED_DECODER_CODER_ID,
-                    )?;
+                    let decoder_id = spec.binding.decoder.coder_id.as_str();
+                    if decoder_id != SUPPORTED_DECODER_CODER_ID
+                        && decoder_id != SUPPORTED_MISC_CLASS_DECODER_CODER_ID
+                    {
+                        return Err(TrainerError::Config(format!(
+                            "unsupported decoder coder '{decoder_id}' for snapshot presentation (the CLI supports only '{SUPPORTED_DECODER_CODER_ID}' or '{SUPPORTED_MISC_CLASS_DECODER_CODER_ID}')"
+                        )));
+                    }
                     let teacher = self.encoder_profile.teacher.as_ref().ok_or_else(|| {
                         TrainerError::Config(
                             "ECG snapshot requires encoder_profile.teacher so the class IPU is created and written"
@@ -347,6 +367,64 @@ impl RunConfig {
                             ));
                         }
                     }
+                }
+            }
+            HillenbrandVowelsAdapter::PLUGIN_ID => {
+                let DatasetAdapterConfig::Hillenbrand(vowels) = &self.dataset.adapter else {
+                    return Err(TrainerError::Config(
+                        "hillenbrand_vowels requires a Hillenbrand dataset adapter".to_string(),
+                    ));
+                };
+                vowels.validate().map_err(TrainerError::Config)?;
+                let task = self.audio_imitation.as_ref().ok_or_else(|| {
+                    TrainerError::Config(
+                        "hillenbrand_vowels requires audio_imitation (schedule, reward, score, body_source_id)"
+                            .to_string(),
+                    )
+                })?;
+                task.reward.validate()?;
+                if task.body_source_id.trim().is_empty() {
+                    return Err(TrainerError::Config(
+                        "audio_imitation.body_source_id must be non-empty".to_string(),
+                    ));
+                }
+                for (label, seconds) in [
+                    ("target_s", task.schedule.target_s),
+                    ("gap_s", task.schedule.gap_s),
+                    ("attempt_s", task.schedule.attempt_s),
+                    ("rest_s", task.schedule.rest_s),
+                ] {
+                    if !seconds.is_finite() || seconds <= 0.0 {
+                        return Err(TrainerError::Config(format!(
+                            "audio_imitation.schedule.{label} must be a finite value > 0"
+                        )));
+                    }
+                }
+                check(
+                    "metric pack",
+                    &spec.metric_pack.id.0,
+                    crate::audio_imitation_session::AUDIO_IMITATION_METRIC_PACK_ID,
+                )?;
+                check(
+                    "reward policy",
+                    &spec.reward_policy.plugin.id.0,
+                    SUPPORTED_NONE_REWARD_ID,
+                )?;
+                self.reject_trainer_reward()?;
+                check(
+                    "encoder coder",
+                    &spec.binding.encoder.coder_id,
+                    SUPPORTED_MISC_STREAM_ENCODER_CODER_ID,
+                )?;
+                check(
+                    "decoder coder",
+                    &spec.binding.decoder.coder_id,
+                    SUPPORTED_MISC_CLASS_DECODER_CODER_ID,
+                )?;
+                if self.segmentation_iou_threshold.is_some() {
+                    return Err(TrainerError::Config(
+                        "audio imitation must not set segmentation_iou_threshold".to_string(),
+                    ));
                 }
             }
             other => {
@@ -386,10 +464,7 @@ impl RunConfig {
                 let (manifest, samples) =
                     Self::plan_with_adapter(&adapter, source, &self.run_spec.split_id)?;
                 progress("Ordering samples", None, None);
-                Ok((
-                    manifest,
-                    Self::order_memory_samples(samples, self.run_spec.sampler.seed),
-                ))
+                Ok((manifest, self.order_memory_samples(samples)))
             }
             DatasetAdapterConfig::ImageClassification(config) => {
                 progress("Scanning classified images", None, None);
@@ -403,7 +478,7 @@ impl RunConfig {
                     )));
                 }
                 progress("Ordering samples", None, None);
-                let order = SequentialSampler::new().plan(images.len(), self.run_spec.sampler.seed);
+                let order = self.sampler_plan(images.len());
                 let version_id = manifest.dataset_version_id.clone();
                 Ok((
                     manifest,
@@ -428,7 +503,7 @@ impl RunConfig {
                     Some(pair_count),
                 );
                 progress("Ordering samples", None, None);
-                let order = SequentialSampler::new().plan(pairs.len(), self.run_spec.sampler.seed);
+                let order = self.sampler_plan(pairs.len());
                 let version_id = manifest.dataset_version_id.clone();
                 Ok((
                     manifest,
@@ -441,16 +516,44 @@ impl RunConfig {
                 let (manifest, samples) =
                     Self::plan_with_adapter(&adapter, source, &self.run_spec.split_id)?;
                 progress("Ordering samples", None, None);
-                Ok((
-                    manifest,
-                    Self::order_memory_samples(samples, self.run_spec.sampler.seed),
-                ))
+                Ok((manifest, self.order_memory_samples(samples)))
+            }
+            DatasetAdapterConfig::Hillenbrand(config) => {
+                progress("Loading vowel tokens", None, None);
+                let adapter = HillenbrandVowelsAdapter::new(config.clone());
+                let (manifest, samples) =
+                    Self::plan_with_adapter(&adapter, source, &self.run_spec.split_id)?;
+                progress("Ordering samples", None, None);
+                Ok((manifest, self.order_memory_samples(samples)))
             }
         }
     }
 
-    fn order_memory_samples(samples: Vec<IRSample>, seed: u64) -> PlannedSamples {
-        let order = SequentialSampler::new().plan(samples.len(), seed);
+    /// Rejects a sampler id the CLI does not ship.
+    fn sampler_order_check(&self) -> Result<(), TrainerError> {
+        match self.run_spec.sampler.plugin.id.0.as_str() {
+            SequentialSampler::PLUGIN_ID | ShuffledSampler::PLUGIN_ID => Ok(()),
+            other => Err(TrainerError::Config(format!(
+                "unsupported sampler '{other}' (the CLI supports '{}' and '{}')",
+                SequentialSampler::PLUGIN_ID,
+                ShuffledSampler::PLUGIN_ID
+            ))),
+        }
+    }
+
+    /// Visiting order for `count` samples, from the run spec's sampler plugin and seed.
+    /// `validate_supported` has already rejected unknown ids; an unknown id falls back to file
+    /// order so planning never panics.
+    fn sampler_plan(&self, count: usize) -> Vec<usize> {
+        let seed = self.run_spec.sampler.seed;
+        match self.run_spec.sampler.plugin.id.0.as_str() {
+            ShuffledSampler::PLUGIN_ID => ShuffledSampler::new().plan(count, seed),
+            _ => SequentialSampler::new().plan(count, seed),
+        }
+    }
+
+    fn order_memory_samples(&self, samples: Vec<IRSample>) -> PlannedSamples {
+        let order = self.sampler_plan(samples.len());
         let ordered = order.iter().map(|&i| samples[i].clone()).collect();
         PlannedSamples::from_ordered(ordered)
     }
@@ -497,8 +600,8 @@ impl RunConfig {
         }
     }
 
-    /// Seed of the capped split's random subset. `None` when the split is uncapped, keeps its
-    /// first samples, or the adapter has no cap (segmentation).
+    /// Seed of the capped split's random subset. `None` when the split is uncapped, or keeps its
+    /// first samples.
     pub fn sample_draw_seed(&self) -> Option<u64> {
         let (max_samples, seed) = match &self.dataset.adapter {
             DatasetAdapterConfig::Tabular(config) => (config.max_samples, config.sample_draw_seed),
@@ -508,7 +611,10 @@ impl RunConfig {
             DatasetAdapterConfig::TimeSeries(config) => {
                 (config.max_samples, config.sample_draw_seed)
             }
-            DatasetAdapterConfig::ImageFolder(_) => (None, None),
+            DatasetAdapterConfig::ImageFolder(config) => {
+                (config.max_samples, config.sample_draw_seed)
+            }
+            DatasetAdapterConfig::Hillenbrand(_) => (None, None),
         };
         max_samples.and(seed)
     }
@@ -608,6 +714,70 @@ impl RunConfig {
         events: &mut dyn crate::control::RunEventSink,
         cancel: &crate::control::CancelToken,
     ) -> Result<(crate::contracts::RunSummary, crate::contracts::Scorecard), TrainerError> {
+        self.execute_remote_with_data(
+            manifest, samples, connection, identity, events, cancel, None, 0,
+        )
+    }
+
+    /// Same as [`Self::execute_remote_with_events`], and also writes the run's tables and
+    /// events to `data` when one is given. `repeat` is the zero-based index of this pass over
+    /// the samples; it fills the `repeat` column of the `samples` table.
+    ///
+    /// # Errors
+    /// Same as [`Self::execute_remote_with_events`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute_remote_with_data(
+        &self,
+        manifest: &DatasetManifest,
+        samples: &PlannedSamples,
+        connection: &RemoteConnection,
+        identity: &AgentIdentity,
+        events: &mut dyn crate::control::RunEventSink,
+        cancel: &crate::control::CancelToken,
+        data: Option<&mut dyn crate::run_data::RunDataSink>,
+        repeat: u64,
+    ) -> Result<(crate::contracts::RunSummary, crate::contracts::Scorecard), TrainerError> {
+        self.execute_remote_with_data_from(
+            manifest,
+            samples,
+            connection,
+            identity,
+            events,
+            cancel,
+            data,
+            repeat,
+            &crate::resume::ResumeFrom::default(),
+        )
+        .map(|(summary, scorecard, _)| (summary, scorecard))
+    }
+
+    /// [`Self::execute_remote_with_data`] continuing from `resume` ("pause and save, resume
+    /// later"). Also returns where the segment ended: `partial` when a skip stopped it before
+    /// every sample (or batch / hold) ran. The summary, metrics and scorecard cover the earlier
+    /// segments' predictions too, so a split run scores like an unsplit one.
+    ///
+    /// # Errors
+    /// Same as [`Self::execute_remote_with_events`], plus a resume point past the last unit.
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute_remote_with_data_from(
+        &self,
+        manifest: &DatasetManifest,
+        samples: &PlannedSamples,
+        connection: &RemoteConnection,
+        identity: &AgentIdentity,
+        events: &mut dyn crate::control::RunEventSink,
+        cancel: &crate::control::CancelToken,
+        data: Option<&mut dyn crate::run_data::RunDataSink>,
+        repeat: u64,
+        resume: &crate::resume::ResumeFrom,
+    ) -> Result<
+        (
+            crate::contracts::RunSummary,
+            crate::contracts::Scorecard,
+            crate::resume::ResumeExport,
+        ),
+        TrainerError,
+    > {
         use crate::adapters::{ImageFolderSegmentationAdapter, TimeSeriesPackageAdapter};
         use crate::binding::{
             ClassDecoder, ImageFrameEncoder, MiscClassDecoder, MiscStreamEncoder, NoAffectReward,
@@ -615,9 +785,9 @@ impl RunConfig {
         };
         use crate::contracts::ExecutionMode;
         use crate::executor::{
-            assemble_scorecard_with_skip, run_rollout_with_events, scorecard_skip_from_summary,
+            assemble_scorecard_with_skip, run_rollout_with_events_from, scorecard_skip_from_summary,
         };
-        use crate::executor_stream::run_stream_rollout_with_events;
+        use crate::executor_stream::run_stream_rollout_with_events_from;
         use std::time::Duration;
 
         if self.run_spec.execution_mode != ExecutionMode::Remote {
@@ -657,7 +827,7 @@ impl RunConfig {
                 let mut decoder = ClassDecoder::new();
                 let reward = NoAffectReward;
                 let metric = ClassificationMetricPack::new();
-                run_rollout_with_events(
+                run_rollout_with_events_from(
                     &self.run_spec.run_id,
                     samples,
                     &mut runtime,
@@ -670,6 +840,9 @@ impl RunConfig {
                     &self.executor,
                     events,
                     cancel,
+                    data,
+                    repeat,
+                    resume,
                 )
             }
             TimeSeriesPackageAdapter::PLUGIN_ID => {
@@ -678,7 +851,7 @@ impl RunConfig {
                 if self.encoder_profile.stream.is_some() {
                     let mut encoder = MiscStreamEncoder::new();
                     let mut decoder = MiscClassDecoder::new();
-                    run_stream_rollout_with_events(
+                    run_stream_rollout_with_events_from(
                         &self.run_spec.run_id,
                         samples.as_ordered_slice()?,
                         &mut runtime,
@@ -691,11 +864,15 @@ impl RunConfig {
                         &self.executor,
                         events,
                         cancel,
+                        data,
+                        resume,
                     )
-                } else {
+                } else if self.run_spec.binding.decoder.coder_id
+                    == SUPPORTED_MISC_CLASS_DECODER_CODER_ID
+                {
                     let mut encoder = PopulationEncoder::new();
-                    let mut decoder = ClassDecoder::new();
-                    run_rollout_with_events(
+                    let mut decoder = MiscClassDecoder::new();
+                    run_rollout_with_events_from(
                         &self.run_spec.run_id,
                         samples,
                         &mut runtime,
@@ -708,6 +885,29 @@ impl RunConfig {
                         &self.executor,
                         events,
                         cancel,
+                        data,
+                        repeat,
+                        resume,
+                    )
+                } else {
+                    let mut encoder = PopulationEncoder::new();
+                    let mut decoder = ClassDecoder::new();
+                    run_rollout_with_events_from(
+                        &self.run_spec.run_id,
+                        samples,
+                        &mut runtime,
+                        &mut encoder,
+                        &self.encoder_profile,
+                        &mut decoder,
+                        &self.decoder_profile,
+                        &reward,
+                        &metric,
+                        &self.executor,
+                        events,
+                        cancel,
+                        data,
+                        repeat,
+                        resume,
                     )
                 }
             }
@@ -716,7 +916,7 @@ impl RunConfig {
                 let mut decoder = MiscClassDecoder::new();
                 let reward = NoAffectReward;
                 let metric = ClassificationMetricPack::new();
-                run_rollout_with_events(
+                run_rollout_with_events_from(
                     &self.run_spec.run_id,
                     samples,
                     &mut runtime,
@@ -729,6 +929,9 @@ impl RunConfig {
                     &self.executor,
                     events,
                     cancel,
+                    data,
+                    repeat,
+                    resume,
                 )
             }
             ImageFolderSegmentationAdapter::PLUGIN_ID => {
@@ -741,7 +944,7 @@ impl RunConfig {
                 })?;
                 let reward = NoAffectReward;
                 let metric = SegmentationMetricPack::new();
-                run_rollout_with_events(
+                run_rollout_with_events_from(
                     &self.run_spec.run_id,
                     samples,
                     &mut runtime,
@@ -754,6 +957,9 @@ impl RunConfig {
                     &self.executor,
                     events,
                     cancel,
+                    data,
+                    repeat,
+                    resume,
                 )
             }
             other => {
@@ -770,17 +976,27 @@ impl RunConfig {
 
         let provenance = self.scorecard_provenance(manifest);
         let scorecard_id = provenance.scorecard_id.clone();
+        let scored_targets: Vec<_> = outcome
+            .predictions
+            .iter()
+            .filter_map(|record| record.target.clone())
+            .collect();
+        let class_breakdown =
+            crate::executor::class_breakdown_event(&outcome.metric_result, &scored_targets);
+        let confusion = crate::executor::confusion_event(&outcome.metric_result, &scored_targets);
         let scorecard = assemble_scorecard_with_skip(
             &self.run_spec,
             &outcome.summary.metrics,
             scorecard_skip_from_summary(&outcome.summary),
             provenance,
+            class_breakdown,
+            confusion,
         );
 
         let mut summary = outcome.summary;
         summary.scorecard_id = Some(scorecard_id);
 
-        Ok((summary, scorecard))
+        Ok((summary, scorecard, outcome.resume))
     }
 }
 
@@ -906,12 +1122,15 @@ mod tests {
                 silence_bursts: 0,
             },
             reward_magnitude: None,
+            reward_modulator_ids: Vec::new(),
             segmentation_iou_threshold: None,
             scorecard: ScorecardInput {
                 scorecard_id: ScorecardId("sc-cfg-0001".to_string()),
                 backend_descriptor: "stub-cpu".to_string(),
                 feagi_core_version: "0.0.12".to_string(),
             },
+            audio_imitation: None,
+            verdict: None,
         }
     }
 
@@ -940,6 +1159,21 @@ mod tests {
         config.reward_magnitude = Some(0.8);
         let err = config.validate_supported().unwrap_err();
         assert!(err.to_string().contains("reward_magnitude"));
+        config = run_config();
+        config.reward_modulator_ids = vec!["reward_a".to_string()];
+        let err = config.validate_supported().unwrap_err();
+        assert!(err.to_string().contains("reward_modulator_ids"));
+    }
+
+    #[test]
+    fn reward_modulator_ids_default_to_empty_and_stay_out_of_json() {
+        let config = run_config();
+        let serialized = serde_json::to_string(&config).expect("serialize");
+        assert!(!serialized.contains("reward_modulator_ids"));
+        assert!(RunConfig::from_json(&serialized)
+            .expect("deserialize")
+            .reward_modulator_ids
+            .is_empty());
     }
 
     #[test]
@@ -1031,6 +1265,75 @@ mod tests {
         assert!(err.to_string().contains("min_max_dataset"));
     }
 
+    fn snapshot_time_series_config(decoder_coder_id: &str) -> RunConfig {
+        use crate::adapters::{
+            IncompleteWindowPolicy, TimeSeriesPackageConfig, TimeSeriesPresentation,
+            TimeSeriesSourceKind, TimeSeriesWindowConfig, UnknownLabelPolicy,
+        };
+        use crate::binding::ClassTeacherBinding;
+
+        let mut config = run_config();
+        config.run_spec.adapter.id = PluginId(TimeSeriesPackageAdapter::PLUGIN_ID.to_string());
+        config.run_spec.binding.decoder.coder_id = decoder_coder_id.to_string();
+        config.dataset.adapter = DatasetAdapterConfig::TimeSeries(TimeSeriesPackageConfig {
+            dataset_name: "series".to_string(),
+            source_kind: TimeSeriesSourceKind::Package,
+            window: TimeSeriesWindowConfig {
+                pre_samples: 1,
+                post_samples: 1,
+                stream_ids: vec!["lead_0".to_string()],
+                feature_count: 3,
+            },
+            class_labels: vec!["N".to_string()],
+            split: Split::Train,
+            split_id: SplitId("train".to_string()),
+            normalize: crate::adapters::TimeSeriesNormalize::MinMaxDataset,
+            incomplete_window_policy: IncompleteWindowPolicy::Exclude,
+            unknown_label_policy: UnknownLabelPolicy::Exclude,
+            annotation_suffix: None,
+            channel_map: None,
+            presentation: TimeSeriesPresentation::Snapshot,
+            amplitude_offset: 0.0,
+            class_keep_percents: std::collections::BTreeMap::new(),
+            max_samples: None,
+            sample_draw_seed: None,
+            dataset_unit_range: None,
+        });
+        config.encoder_profile.stream = None;
+        config.encoder_profile.teacher = Some(ClassTeacherBinding {
+            unit: 1,
+            cortical_area_id: "misc_input_teacher".to_string(),
+            cortical_name: None,
+            class_count: 1,
+        });
+        config.decoder_profile.class_count = 1;
+        config
+    }
+
+    #[test]
+    fn snapshot_time_series_accepts_percentage_decoder() {
+        let config = snapshot_time_series_config(SUPPORTED_DECODER_CODER_ID);
+        config
+            .validate_supported()
+            .expect("snapshot config validates");
+    }
+
+    #[test]
+    fn snapshot_time_series_accepts_misc_class_decoder() {
+        let config = snapshot_time_series_config(SUPPORTED_MISC_CLASS_DECODER_CODER_ID);
+        config
+            .validate_supported()
+            .expect("snapshot config validates");
+    }
+
+    #[test]
+    fn snapshot_time_series_rejects_other_decoder() {
+        let config = snapshot_time_series_config("regression_decoder");
+        let err = config.validate_supported().unwrap_err().to_string();
+        assert!(err.contains(SUPPORTED_DECODER_CODER_ID));
+        assert!(err.contains(SUPPORTED_MISC_CLASS_DECODER_CODER_ID));
+    }
+
     #[test]
     fn validate_supported_rejects_unknown_coder() {
         let mut config = run_config();
@@ -1039,6 +1342,36 @@ mod tests {
             config.validate_supported(),
             Err(TrainerError::Config(_))
         ));
+    }
+
+    #[test]
+    fn sampler_defaults_to_file_order_and_shuffled_is_selectable() {
+        let mut config = run_config();
+        assert_eq!(config.sampler_plan(6), vec![0, 1, 2, 3, 4, 5]);
+        config.run_spec.sampler.plugin.id = PluginId(ShuffledSampler::PLUGIN_ID.to_string());
+        assert!(config.validate_supported().is_ok());
+        let order = config.sampler_plan(6);
+        assert_ne!(order, vec![0, 1, 2, 3, 4, 5]);
+        let mut sorted = order.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, vec![0, 1, 2, 3, 4, 5]);
+        assert_eq!(order, ShuffledSampler::new().plan(6, 42));
+    }
+
+    #[test]
+    fn unknown_sampler_plugin_is_a_clear_error() {
+        let mut config = run_config();
+        config.run_spec.sampler.plugin.id = PluginId("bogus".to_string());
+        let err = config.validate_supported().unwrap_err().to_string();
+        assert!(err.contains("unsupported sampler 'bogus'"), "{err}");
+    }
+
+    #[test]
+    fn sequential_sampler_json_parses_unchanged() {
+        let json = serde_json::to_string(&run_config()).expect("serialize");
+        assert!(json.contains("\"sequential\""));
+        let restored = RunConfig::from_json(&json).expect("parse");
+        assert_eq!(restored.sampler_plan(3), vec![0, 1, 2]);
     }
 
     #[test]
@@ -1087,6 +1420,8 @@ mod tests {
                 images_subdir: Some("images".to_string()),
                 labels_subdir: Some("labels".to_string()),
                 train_id_remap: None,
+                max_samples: None,
+                sample_draw_seed: None,
             }),
         };
         let source = DatasetSource {

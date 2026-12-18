@@ -292,6 +292,87 @@ fn registration_carries_the_audio_tunables_and_round_trips() {
 }
 
 #[test]
+fn logarithmic_narrow_columns_encode_a_tone_and_every_noise_column() {
+    let tone_properties =
+        AudioSpectrumProperties::new_logarithmic(48_000, 1024, 512, 64, 8, 80, 8000, -80, 0)
+            .unwrap();
+    let tone_column = {
+        let position = (200.0f64 / 80.0).ln() / (8000.0f64 / 80.0).ln();
+        (position * 64.0) as u32
+    };
+    let tone_samples: Vec<f32> = (0..8192)
+        .map(|n| 0.5 * (2.0 * std::f32::consts::PI * 200.0 * n as f32 / 48_000.0).sin())
+        .collect();
+    let mut analyzer = AudioSpectrumAnalyzer::new(tone_properties).unwrap();
+    let frame = analyzer.push_samples(&tone_samples).unwrap().pop().unwrap();
+
+    let mut sensors = SensorDeviceCache::new();
+    sensors
+        .audio_input_register(
+            unit(0),
+            one_channel(),
+            FrameChangeHandling::Absolute,
+            tone_properties,
+        )
+        .unwrap();
+    sensors
+        .audio_input_write(unit(0), channel(), frame.into())
+        .unwrap();
+    sensors
+        .encode_all_sensors_to_neurons(Instant::now())
+        .unwrap();
+    let tone_xs: Vec<u32> = sensors
+        .get_neurons()
+        .get_neurons_of(&input_id(0))
+        .unwrap()
+        .iter()
+        .map(|neuron| neuron.neuron_voxel_coordinate.x)
+        .collect();
+    assert!(
+        tone_xs.contains(&tone_column),
+        "column {tone_column} around 200 Hz was not encoded; xs {tone_xs:?}"
+    );
+
+    let noise_properties =
+        AudioSpectrumProperties::new_logarithmic(48_000, 1024, 512, 64, 8, 80, 8000, -160, 0)
+            .unwrap();
+    let mut state = 0x00C0_FFEEu32;
+    let noise: Vec<f32> = (0..8192)
+        .map(|_| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            ((state >> 8) as f32 / (1u32 << 24) as f32) * 2.0 - 1.0
+        })
+        .collect();
+    let mut analyzer = AudioSpectrumAnalyzer::new(noise_properties).unwrap();
+    let frame = analyzer.push_samples(&noise).unwrap().pop().unwrap();
+    let mut sensors = SensorDeviceCache::new();
+    sensors
+        .audio_input_register(
+            unit(0),
+            one_channel(),
+            FrameChangeHandling::Absolute,
+            noise_properties,
+        )
+        .unwrap();
+    sensors
+        .audio_input_write(unit(0), channel(), frame.into())
+        .unwrap();
+    sensors
+        .encode_all_sensors_to_neurons(Instant::now())
+        .unwrap();
+    let mut noise_xs: Vec<u32> = sensors
+        .get_neurons()
+        .get_neurons_of(&input_id(0))
+        .unwrap()
+        .iter()
+        .map(|neuron| neuron.neuron_voxel_coordinate.x)
+        .collect();
+    noise_xs.sort_unstable();
+    noise_xs.dedup();
+    assert_eq!(noise_xs, (0..64).collect::<Vec<_>>());
+}
+
+#[test]
 fn registration_rejects_properties_that_cannot_round_trip() {
     let mut p = properties(16);
     p.hop_size = p.window_size;

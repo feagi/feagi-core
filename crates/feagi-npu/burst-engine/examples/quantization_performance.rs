@@ -156,6 +156,7 @@ fn create_test_npu_f32(
         0.0,                    // threshold_increment_z
         0.0,                    // default_threshold_limit
         0.97,                   // default_leak_coefficient
+        0.0,                    // constant leak
         0.0,                    // default_resting_potential
         0,                      // default_neuron_type
         3,                      // default_refractory_period
@@ -188,6 +189,7 @@ fn create_test_npu_int8(
         0.0,                    // threshold_increment_z
         0.0,                    // default_threshold_limit
         0.97,                   // default_leak_coefficient
+        0.0,                    // constant leak
         0.0,                    // default_resting_potential
         0,                      // default_neuron_type
         3,                      // default_refractory_period

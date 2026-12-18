@@ -24,6 +24,8 @@ use super::common::{
     GenomeVersionId, MetadataMap, PluginRef, QuantizationFingerprint, ScorecardId, SplitId,
 };
 use super::metric_stats::MetricStat;
+use super::run_event::{ClassBreakdown, ConfusionSummary};
+use super::verdict::Verdict;
 
 /// Wire/format version of the `Scorecard` contract.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -120,6 +122,17 @@ pub struct Scorecard {
     /// Computed metric values (deterministically ordered). For a multi-seed run these are the
     /// per-metric means (the point estimates); for a single run they are that run's values.
     pub metrics: BTreeMap<String, f64>,
+    /// Per-class correct counts for a single-label classification score.
+    ///
+    /// Empty for every other task. Older scorecards omit the field and load as empty
+    /// (additive, ADR-006). The results table reads this; it is not part of the
+    /// verification identity.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub class_breakdown: Vec<ClassBreakdown>,
+    /// Sparse confusion matrix of a single-label classification score. Older scorecards omit
+    /// it and load without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confusion: Option<ConfusionSummary>,
     /// Per-metric distribution across N-seed repeats (mean/stddev/confidence interval).
     ///
     /// Present only for multi-seed runs; omitted (and absent from the wire form) for single
@@ -147,6 +160,11 @@ pub struct Scorecard {
     /// the same cap scores the same samples (ADR-003).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample_draw_seed: Option<u64>,
+    /// Pass verdict of the unassisted test phase against a stated bar. Absent when no bar was
+    /// given, the phase is not a test phase, or too few attempts ran (unmeasured). Older
+    /// scorecards omit it (ADR-006).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<Verdict>,
     /// Free-form, deterministically ordered metadata.
     pub metadata: MetadataMap,
 }
@@ -182,14 +200,26 @@ mod tests {
                 feagi_core_version: "0.0.12".to_string(),
             },
             metrics,
+            class_breakdown: Vec::new(),
+            confusion: None,
             metric_stats: None,
             status: ScorecardStatus::SelfReported,
             visibility: ScorecardVisibility::Local,
             skip: None,
             elapsed_ms: None,
             sample_draw_seed: None,
+            verdict: None,
             metadata: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn scorecard_json_without_verdict_deserializes() {
+        let card = iris_scorecard();
+        let json = serde_json::to_string(&card).expect("serialize");
+        assert!(!json.contains("verdict"));
+        let restored: Scorecard = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(restored.verdict, None);
     }
 
     #[test]
@@ -270,6 +300,50 @@ mod tests {
         assert!(json.contains("\"sample_draw_seed\":4000000007"));
         let restored: Scorecard = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(restored.sample_draw_seed, Some(4_000_000_007));
+    }
+
+    #[test]
+    fn class_breakdown_is_omitted_when_empty_and_round_trips_when_present() {
+        let card = iris_scorecard();
+        let json = serde_json::to_string(&card).expect("serialize");
+        assert!(!json.contains("class_breakdown"));
+        let restored: Scorecard = serde_json::from_str(&json).expect("deserialize");
+        assert!(restored.class_breakdown.is_empty());
+
+        let mut counted = card;
+        counted.class_breakdown = vec![ClassBreakdown {
+            class_id: 3,
+            label: "3".to_string(),
+            correct: 8,
+            total: 10,
+            no_answer: 2,
+            tied: 1,
+        }];
+        let counted_json = serde_json::to_string(&counted).expect("serialize");
+        assert!(counted_json.contains("\"class_breakdown\""));
+        let restored: Scorecard = serde_json::from_str(&counted_json).expect("deserialize");
+        assert_eq!(restored.class_breakdown, counted.class_breakdown);
+
+        // A scorecard written before the confusion matrix existed loads without one.
+        assert!(!json.contains("confusion"));
+        assert!(restored.confusion.is_none());
+        let mut with_matrix = counted.clone();
+        with_matrix.confusion = Some(ConfusionSummary {
+            class_ids: vec![3],
+            labels: vec!["3".to_string()],
+            cells: vec![[0, 0, 8]],
+            no_answer: vec![1],
+            tied: vec![1],
+        });
+        let matrix_json = serde_json::to_string(&with_matrix).expect("serialize");
+        let back: Scorecard = serde_json::from_str(&matrix_json).expect("deserialize");
+        assert_eq!(back.confusion, with_matrix.confusion);
+
+        // A breakdown row written before `no_answer` existed still loads, with zero.
+        let old: ClassBreakdown =
+            serde_json::from_str(r#"{"class_id":1,"label":"1","correct":3,"total":4}"#)
+                .expect("deserialize old row");
+        assert_eq!(old.no_answer, 0);
     }
 
     #[test]

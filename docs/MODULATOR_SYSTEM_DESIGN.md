@@ -81,10 +81,98 @@ effect of a magnitude is unambiguous.
 |---|---|---|---|
 | Neuromodulator | Firing threshold | Neuron firing threshold | threshold x (1 + m) |
 | Neuromodulator | Leak | Neuron leak coefficient | leak x (1 + m), clamped to [0, 1] |
+| Neuromodulator | Constant leak (`neuro.constant_leak`) | Neuron constant leak (charge removed per burst) | constant leak x (1 + m), never below 0, no upper clamp |
 | Neuromodulator | Firing probability | Neuron excitability (probabilistic firing) | excitability x (1 + m), clamped to [0, 1] |
 | Synaptic | Transmission gain | PSP of the mapping's synapses | psp x (1 + m) |
 | Synaptic | Reward | R-STDP reward signal of the mapping | contributes `m x strength` to R(t) |
 | Synaptic | Learning rate | STDP / R-STDP eta of the mapping | eta x (1 + m) |
+| Synaptic | Gate | Transmission of the mapping's synapses | 0 unless the driver signal is active, then the factor is the signal `m x strength` |
+| Memory | Memory freeze (`memory.freeze`) | Whole lifecycle of a subscribed memory area | frozen while the summed signal is above 0; magnitude must be above 0 |
+| Memory | Memory capture (`memory.capture`) | Recording of episodes in a subscribed memory area | recording while the summed signal is above 0; magnitude must be 1..100 |
+| Memory | Memory formation (`memory.formation`) | New-memory-neuron creation in a subscribed memory area | factor `clamp(1 + m x strength, 0, 1)`; at 0 the area forms no new memory neurons |
+| Memory | Memory forget (`memory.forget`) | Short-term ageing and recent long-term recall in a subscribed memory area | summed signal `s = m/100 x strength` in `1..=100`; STM loss `ceil(s x lifespan)`; LTM recalled within `recency_window_bursts` (default: the area `initial_lifespan`) is demoted |
+
+### Memory formation (`memory.formation`)
+
+Subscribes on a memory cortical area, like the `neuro.*` kinds (combined by multiplication
+across instances). The engine commits one factor per subscribed area at the end of each
+burst. When it is 0 (a driver at -100% active), plasticity skips creating new memory
+neurons for that area. Pattern detection still runs, so known patterns still reactivate;
+firing of existing memory neurons, STM aging, LTM conversion and eviction are unchanged.
+A skipped creation is not a failure: it is counted in the per-area
+`formation_suppressed_total` (next to `created_total`), not in `creation_failed_total`,
+and logs no capacity warning. No subscription means no effect. Subscribing a non-memory
+area is rejected by the area update. The plasticity service reads the suppressed set once
+per burst under a single NPU lock.
+
+### Memory freeze (`memory.freeze`)
+
+Subscribes on a memory cortical area only (any other area is rejected by the area update);
+the instance itself is rejected at creation when `magnitude_percent <= 0`. The area is
+frozen while the summed signal of its subscribed instances is above 0 (the engine commits
+one flag per subscribed area at the end of each burst). A frozen area is a full snapshot:
+no new memory neurons (skipped creations are counted in `formation_suppressed_total`), no
+ageing or expiry, no lifespan growth or activation bookkeeping on reactivation, no long-term
+conversion and no reward consolidation. Pattern detection still runs and existing memory
+neurons still fire on reactivation. The plasticity service reads the frozen set once per
+burst through `is_memory_area_learning_frozen`.
+
+### Memory capture (`memory.capture`)
+
+Subscribes on a memory cortical area only (any other area is rejected by the area update).
+Magnitude is 1..100 (0 or less is rejected at creation). Several instances on one area are
+combined by summing their signals, not by multiplying (unlike the `neuro.*` kinds); the area
+is **recording** while the sum is above 0. The engine commits one flag per subscribed area at
+the end of each burst, and the plasticity service reads it once per burst.
+
+While recording, the area stores the ordered states it encodes from live input as episode
+links and, at the end of each piece, creates one episode neuron for the ordered member list.
+Magnitude scales the one-time lifespan boost given to each state and to the episode neuron;
+100 makes a state long-term at once. Recall and replay fires are never recorded.
+
+Precedence when several memory modulators subscribe to the same area: `memory.freeze`
+(nothing is recorded) over `memory.formation` at -100 (only known states are recorded) over
+`memory.capture`.
+
+Episode links live on a `sequential_memory` mapping from the memory area to itself (at most
+one per area); without it the area still boosts and creates episode neurons but cannot replay
+them. A recording session is cut into pieces of at most `capture_max_bursts` bursts, a
+per-area key on the memory area (a burst count, so rescale it when the FEAGI refresh rate
+changes). When the key is unset, the cap defaults to 5 seconds converted to bursts from the
+current refresh rate. See the memory area properties and `sequential_memory` mapping docs for
+the full rules.
+
+
+### Memory forget (`memory.forget`)
+
+Subscribes on a memory cortical area only. Magnitude is 1..=100. Instances on one area sum.
+The signal is committed at the end of the burst and applied by the plasticity pass for that
+burst. `s <= 0` ages short-term memory by 1 and demotes nothing.
+
+While `s > 0`, an eligible short-term neuron loses `ceil(s x lifespan_current)` bursts
+(at least 1, at most its whole lifespan). Long-term neurons recalled within the last N
+bursts (`current - last_recall_burst <= N`, and a recall burst of 0 means never recalled)
+are demoted: lifespan becomes `ceil((1 - min(s, 1)) x lifespan_initial)`, or 1 when `s >= 1`,
+and they expire on a later burst. N is the max `recency_window_bursts` among firing instances;
+an omitted window is the area `initial_lifespan` (already in bursts; the refresh rate is not
+read). Frozen areas, neurons matched this burst, open capture-piece members, episodes created
+this burst and their members, and neurons promoted this burst are spared.
+
+Recall stamps come from the fire ledger kinds `chain_recall` and `associative_recall` on that
+same burst. `associative_recall` is written only while some area subscribes, so the ledger
+does not store kind bitmaps for ordinary associative fires when forget is unused.
+`ensure_forget_recall_ledger` gives each subscribed area a window of at least one frame
+before the burst is archived. `AreaNotTracked` on the read is a logged error.
+
+Demotion counts in `memory_neurons_demoted` and marks the area dirty the way promotion does.
+A member that then expires deletes every episode that lists it, including a long-term episode.
+
+### Learning rate at 0
+
+A `synaptic.learning_rate` factor at or below 0 on a plastic mapping's modulation group is a
+full stop, like `plasticity_frozen`: no eligibility-trace update (traces are kept, not
+cleared or decayed), no weight commit and no associative synapse synthesis. Factors above 0
+scale eta as before.
 
 The "Reward" type replaces `reward_source_area` and `punishment_source_area`:
 pleasure is a Reward instance with positive magnitude, pain one with negative
@@ -241,6 +329,28 @@ leak modulator scales the baseline.
   synapses (including the embedded `SynapseArray<N>`).
 - Per burst, a small table maps group ID to the combined factor or reward signal.
 
+### Gate (`synaptic.gate`)
+
+A mapping rule whose `modulators` list a gate instance passes nothing until that
+instance's driver area fires. Per modulation group the engine computes
+`gate = max(signal_k)` over the group's gate instances (open if any is open, never
+below 0) and multiplies it with the transmission-gain factor. A group without a gate
+instance is unaffected. A gated group starts closed, before any signal exists.
+
+Timing is the same as every other synaptic modulator: the driver signal is committed
+at the end of burst t and applies from burst t+1. There is no same-burst path, so a
+gate driven by the source area opens one burst after the source fires. With
+`magnitude_percent` 100 and `graded` false the factor is 1.0 when open. A graded gate
+scales by `membrane_potential / full_scale_potential` (capped at 1).
+
+`gate_source_area` (a per-mapping field open when any neuron of the named area fired in
+the same burst) is removed in schema v7. The v6 to v7 migrator creates one gate
+instance `gate_<source name>` per distinct source (magnitude 100, duration 1, rest 0,
+not graded) with a 1x1x1 driver wired from the source by a projector, as v3 to v4 does
+for reward. It lists the instance on every rule of each (source, destination) pair that
+had the field, since the old gate was per pair, and deletes `gate_source_area`. The v7
+validator and the mapping write path reject `gate_source_area`.
+
 ### R-STDP migration
 
 Today: `R(t) = density(reward_source_area) - density(punishment_source_area)`.
@@ -250,6 +360,11 @@ Pleasure and pain become Reward instances with positive and negative magnitude.
 Graded reward is preserved through `graded = true`. Learning behavior will differ
 from today's density-based reward and must be re-baselined in
 `test_rstdp_plasticity.rs`.
+
+Weight commit sign rule: `w += eta * R * e` can raise a weight only when `R > 0`,
+`e > 0` and `ltp_multiplier * plasticity_constant > 0`. Punishment (`R < 0`) never
+potentiates, even against a negative (one-sided firing) trace, and `ltp_multiplier: 0`
+disables potentiation. Depression is unchanged.
 
 `reward_source_area` and `punishment_source_area` are replaced by subscriptions.
 A genome schema migrator converts existing genomes: each referenced reward or
@@ -299,7 +414,8 @@ Follows the morphology model:
 - New area properties: `modulators` (subscription list) and `spike_train`.
 - New field in mapping rule objects: `modulators`.
 - `CURRENT_SCHEMA_VERSION` bump with a `vN -> vN+1` migrator that converts R-STDP
-  reward and punishment areas, per `GENOME_SCHEMA_VERSIONING.md`.
+  reward and punishment areas, per `GENOME_SCHEMA_VERSIONING.md`. v7 does the same for
+  `gate_source_area` (see Gate).
 
 ## API and tooling
 

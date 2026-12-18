@@ -38,17 +38,18 @@
 //! - Python: ~165ms for 12K neurons
 //! - Rust Target: <3ms (50-100x speedup)
 
-use ahash::{AHashMap, AHashSet};
+use ahash::AHashMap;
 use feagi_npu_neural::types::*;
 use feagi_npu_runtime::SynapseStorage;
-use feagi_structures::genomic::cortical_area::CorticalID;
+use feagi_structures::genomic::cortical_area::{CoreCorticalType, CorticalID};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Once, OnceLock};
 
 // Use platform-agnostic synaptic algorithms (now in feagi-neural)
 use feagi_npu_neural::synapse::{
-    compute_synaptic_contribution, SynapseType as FeagiSynapseType, SYNAPSE_EDGE_ASSOCIATIVE_MEMORY,
+    compute_synaptic_contribution, SynapseType as FeagiSynapseType,
+    SYNAPSE_EDGE_ASSOCIATIVE_MEMORY, SYNAPSE_EDGE_SEQUENTIAL_MEMORY,
 };
 use tracing::debug;
 
@@ -169,6 +170,12 @@ pub struct DelayedPropagationResult {
     pub fcl_by_delay: AHashMap<u32, PropagationResult>,
     /// `delay_bursts` → memory-neuron id → associative PSP sum.
     pub memory_associative_by_delay: AHashMap<u32, AHashMap<u32, f32>>,
+    /// `delay_bursts` → memory-neuron id → chain-replay PSP (flagged episode links of the
+    /// current chain step only), already scaled by the link's modulation group. Summed apart
+    /// from `memory_associative_by_delay`; never mixed into `fcl_by_delay`.
+    pub chain_by_delay: AHashMap<u32, AHashMap<u32, f32>>,
+    /// Chain heads whose step produced a contribution (a closed gate or zero gain produces none).
+    pub chain_driven: Vec<u32>,
 }
 
 fn fold_contributions_by_delay(
@@ -204,15 +211,15 @@ pub struct SynapticPropagationEngine {
     /// Cortical Area -> degeneration coefficient (PSP decrement per source fire)
     /// Values <= 0 are treated as disabled and removed from the map.
     pub area_degeneration: AHashMap<CorticalID, f32>,
-    /// Conditional gate mappings: (src_area, dst_area) -> gate_area CorticalID.
-    /// Synapses belonging to a gated mapping produce zero contribution when the
-    /// gate area has no firing activity in the current burst (transistor semantics).
-    gate_mappings: AHashMap<(CorticalID, CorticalID), CorticalID>,
-    /// Set of (src_area, dst_area) pairs whose gate is currently closed (no activity
-    /// in the gate area this burst). Updated before each propagation call by the NPU.
-    closed_gates: AHashSet<(CorticalID, CorticalID)>,
     /// Transmission-gain factors indexed by modulation group. Empty means every factor is 1.
     transmission_factors: Vec<f32>,
+    /// Some area has a `sequential_memory` loop, so memory-neuron sources may carry flagged
+    /// episode links. False (the default) skips every flag check: a brain with no loop pays
+    /// nothing.
+    pub sequential_links_possible: bool,
+    /// Chain replay: the one successor each current chain head may drive, by flagged link
+    /// (head id → chosen successor id). Set by the NPU each burst; empty when no chain steps.
+    chain_steps: AHashMap<u32, u32>,
     /// Performance stats
     total_propagations: u64,
     total_synapses_processed: u64,
@@ -247,9 +254,9 @@ impl SynapticPropagationEngine {
             area_psp_uniform_distribution: AHashMap::new(),
             area_postsynaptic_current: AHashMap::new(),
             area_degeneration: AHashMap::new(),
-            gate_mappings: AHashMap::new(),
-            closed_gates: AHashSet::new(),
             transmission_factors: Vec::new(),
+            sequential_links_possible: false,
+            chain_steps: AHashMap::new(),
             total_propagations: 0,
             total_synapses_processed: 0,
             last_profile: None,
@@ -259,6 +266,67 @@ impl SynapticPropagationEngine {
     /// Replace the transmission-gain table used by the next propagation.
     pub fn set_transmission_factors(&mut self, factors: Vec<f32>) {
         self.transmission_factors = factors;
+    }
+
+    /// Replace the chain steps of this burst (head id → the successor it may drive).
+    pub fn set_chain_steps(&mut self, steps: AHashMap<u32, u32>) {
+        self.chain_steps = steps;
+    }
+
+    /// Flagged links of the chain steps this burst, as PSP by arrival delay. A head whose gate is
+    /// closed (or whose gain is 0) contributes nothing and is left out of the second return.
+    fn chain_contributions<S: SynapseStorage>(
+        &self,
+        synapse_storage: &S,
+    ) -> (AHashMap<u32, AHashMap<u32, f32>>, Vec<u32>) {
+        let mut by_delay: AHashMap<u32, AHashMap<u32, f32>> = AHashMap::new();
+        let mut driven = Vec::new();
+        for (&source, &target) in &self.chain_steps {
+            let Some(indices) = self.synapse_index.get(&NeuronId(source)) else {
+                continue;
+            };
+            for &i in indices {
+                if i >= synapse_storage.count()
+                    || !synapse_storage.valid_mask()[i]
+                    || synapse_storage.edge_flags()[i] & SYNAPSE_EDGE_SEQUENTIAL_MEMORY == 0
+                    || synapse_storage.target_neurons()[i] != target
+                {
+                    continue;
+                }
+                let synapse_type = match synapse_storage.types()[i] {
+                    0 => FeagiSynapseType::Excitatory,
+                    _ => FeagiSynapseType::Inhibitory,
+                };
+                let contribution = compute_synaptic_contribution(
+                    synapse_storage.weights()[i],
+                    synapse_storage.postsynaptic_potentials()[i],
+                    synapse_type,
+                );
+                let scaled = self.scale_transmission(synapse_storage, i, contribution);
+                if scaled > 0.0 {
+                    let delay = synapse_storage.delay_bursts()[i].max(1) as u32;
+                    *by_delay
+                        .entry(delay)
+                        .or_default()
+                        .entry(target)
+                        .or_insert(0.0) += scaled;
+                    driven.push(source);
+                }
+                break;
+            }
+        }
+        (by_delay, driven)
+    }
+
+    /// Transmission factor of a modulation group (gate and gain): 1.0 for no group or no factor.
+    pub fn transmission_scale_of_group(&self, group: u16) -> f32 {
+        if group == 0 || self.transmission_factors.is_empty() {
+            return 1.0;
+        }
+        self.transmission_factors
+            .get(group as usize)
+            .copied()
+            .unwrap_or(1.0)
     }
 
     /// Clear transmission scaling so every synapse contributes its unscaled PSP.
@@ -318,6 +386,33 @@ impl SynapticPropagationEngine {
         self.neuron_to_area = mapping;
     }
 
+    /// Re-key every area-id keyed table as one simultaneous step (`old id -> new id`): the
+    /// neuron-to-area map and the four per-area flag maps. Entries of areas that are not renamed
+    /// are untouched, and ids may swap.
+    pub fn rename_cortical_areas(&mut self, remap: &AHashMap<CorticalID, CorticalID>) {
+        if remap.is_empty() {
+            return;
+        }
+        for area in self.neuron_to_area.values_mut() {
+            if let Some(new_id) = remap.get(area) {
+                *area = *new_id;
+            }
+        }
+        fn rekey<V>(map: &mut AHashMap<CorticalID, V>, remap: &AHashMap<CorticalID, CorticalID>) {
+            let taken: Vec<(CorticalID, V)> = remap
+                .iter()
+                .filter_map(|(old_id, new_id)| map.remove(old_id).map(|v| (*new_id, v)))
+                .collect();
+            for (new_id, value) in taken {
+                map.insert(new_id, value);
+            }
+        }
+        rekey(&mut self.area_mp_driven_psp, remap);
+        rekey(&mut self.area_psp_uniform_distribution, remap);
+        rekey(&mut self.area_postsynaptic_current, remap);
+        rekey(&mut self.area_degeneration, remap);
+    }
+
     /// Set the mp_driven_psp flags for cortical areas
     /// When enabled for an area, PSP will be dynamically set from source neuron's membrane potential
     pub fn set_mp_driven_psp_flags(&mut self, flags: AHashMap<CorticalID, bool>) {
@@ -361,55 +456,25 @@ impl SynapticPropagationEngine {
 
     /// Set degeneration coefficients for cortical areas.
     ///
-    /// Coefficients <= 0 disable degeneration for that area and are omitted.
+    /// Coefficients <= 0 disable degeneration for that area and are omitted. The Power area never
+    /// degenerates (see [`Self::set_degeneration_flag`]).
     pub fn set_degeneration_flags(&mut self, mut flags: AHashMap<CorticalID, f32>) {
-        flags.retain(|_, v| *v > 0.0);
+        let power = CoreCorticalType::Power.to_cortical_id();
+        flags.retain(|id, v| *v > 0.0 && *id != power);
         self.area_degeneration = flags;
     }
 
     /// Set degeneration coefficient for a single cortical area (in-place).
     ///
-    /// Coefficients <= 0 disable degeneration for that area.
+    /// Coefficients <= 0 disable degeneration for that area. The Power area ignores any
+    /// coefficient: it is the brain's unconditional driver, and every genome that seeds a tonic
+    /// circuit from it would otherwise lose that drive as the synapse PSP decays to zero.
     pub fn set_degeneration_flag(&mut self, cortical_id: CorticalID, degeneration: f32) {
-        if degeneration > 0.0 {
+        if degeneration > 0.0 && cortical_id != CoreCorticalType::Power.to_cortical_id() {
             self.area_degeneration.insert(cortical_id, degeneration);
         } else {
             self.area_degeneration.remove(&cortical_id);
         }
-    }
-
-    /// Register a conditional gate on a mapping: synapses from `src_area` to `dst_area`
-    /// will produce zero contribution unless `gate_area` has firing activity in the
-    /// current burst.
-    pub fn register_gate_mapping(
-        &mut self,
-        src_area: CorticalID,
-        dst_area: CorticalID,
-        gate_area: CorticalID,
-    ) {
-        self.gate_mappings.insert((src_area, dst_area), gate_area);
-    }
-
-    /// Remove the conditional gate from a mapping.
-    pub fn unregister_gate_mapping(&mut self, src_area: CorticalID, dst_area: CorticalID) {
-        self.gate_mappings.remove(&(src_area, dst_area));
-    }
-
-    /// Returns true if any gate mappings are registered.
-    pub fn has_gate_mappings(&self) -> bool {
-        !self.gate_mappings.is_empty()
-    }
-
-    /// Returns a reference to the gate mappings for external gate-state computation.
-    pub fn gate_mappings(&self) -> &AHashMap<(CorticalID, CorticalID), CorticalID> {
-        &self.gate_mappings
-    }
-
-    /// Update the set of closed gates for the current burst. Called by the NPU before
-    /// each propagation pass with the set of (src, dst) pairs whose gate area had no
-    /// firing activity.
-    pub fn set_closed_gates(&mut self, closed: AHashSet<(CorticalID, CorticalID)>) {
-        self.closed_gates = closed;
     }
 
     /// Compute synaptic propagation for a set of fired neurons
@@ -465,12 +530,28 @@ impl SynapticPropagationEngine {
 
         // PHASE 1: GATHER - Collect all synapse indices for fired neurons (parallel)
         let gather_start = profile_enabled.then(std::time::Instant::now);
+        // Flagged episode links (`sequential_memory`) never drive a target as ordinary synapses:
+        // only the current chain step does, through `chain_contributions`. The flag is read only
+        // for memory-neuron sources, and only when some area has a loop.
+        let check_flagged = self.sequential_links_possible;
+        let edge_flags = synapse_storage.edge_flags();
         let synapse_indices: Vec<usize> = fired_neurons
             .par_iter()
-            .filter_map(|&neuron_id| self.synapse_index.get(&neuron_id))
-            .flatten()
-            .copied()
+            .flat_map_iter(|&neuron_id| {
+                let check = check_flagged && neuron_id.0 >= MEMORY_NEURON_ID_START;
+                self.synapse_index
+                    .get(&neuron_id)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(move |&i| !check || edge_flags[i] & SYNAPSE_EDGE_SEQUENTIAL_MEMORY == 0)
+            })
             .collect();
+        let (chain_by_delay, chain_driven) = if self.chain_steps.is_empty() {
+            (AHashMap::new(), Vec::new())
+        } else {
+            self.chain_contributions(synapse_storage)
+        };
         let gather_ms = gather_start
             .map(|start| start.elapsed().as_secs_f64() * 1000.0)
             .unwrap_or(0.0);
@@ -490,7 +571,11 @@ impl SynapticPropagationEngine {
                     .unwrap_or(0.0),
                 rayon_threads: rayon::current_num_threads(),
             });
-            return Ok(DelayedPropagationResult::default());
+            return Ok(DelayedPropagationResult {
+                chain_by_delay,
+                chain_driven,
+                ..Default::default()
+            });
         }
 
         let total_synapses = synapse_indices.len();
@@ -498,7 +583,7 @@ impl SynapticPropagationEngine {
 
         let use_fast_path = self.area_mp_driven_psp.is_empty()
             && self.area_psp_uniform_distribution.is_empty()
-            && self.closed_gates.is_empty()
+            && self.transmission_factors.is_empty()
             && !trace_cfg.enabled;
 
         if use_fast_path {
@@ -604,6 +689,8 @@ impl SynapticPropagationEngine {
             return Ok(DelayedPropagationResult {
                 fcl_by_delay,
                 memory_associative_by_delay: assoc_by_delay,
+                chain_by_delay,
+                chain_driven,
             });
         }
 
@@ -700,12 +787,6 @@ impl SynapticPropagationEngine {
 
                 // Get pre-computed source neuron metadata (eliminates 4 HashMap lookups per synapse!)
                 let source_meta = source_metadata.get(&source_neuron)?;
-
-                // Conditional gate check: if this (src_area, dst_area) pair has a closed
-                // gate, the synapse contributes nothing (transistor OFF state).
-                if self.closed_gates.contains(&(source_meta.area, cortical_area)) {
-                    return None;
-                }
 
                 // Logging: exclude power sources unless tracing a destination cortical area (then
                 // power→area drive is often relevant).
@@ -819,14 +900,10 @@ impl SynapticPropagationEngine {
                 if (synapse_storage.edge_flags()[syn_idx] & SYNAPSE_EDGE_ASSOCIATIVE_MEMORY) == 0 {
                     return None;
                 }
-                let target_area = self.neuron_to_area.get(&target_neuron)?;
+                self.neuron_to_area.get(&target_neuron)?;
                 let delay_bursts = synapse_storage.delay_bursts()[syn_idx].max(1) as u32;
                 let source_neuron = NeuronId(synapse_storage.source_neurons()[syn_idx]);
                 let source_meta = source_metadata.get(&source_neuron)?;
-
-                if self.closed_gates.contains(&(source_meta.area, *target_area)) {
-                    return None;
-                }
 
                 let base_psp = if source_meta.mp_driven {
                     *neuron_membrane_potentials.get(&source_neuron).unwrap_or_else(|| {
@@ -919,6 +996,8 @@ impl SynapticPropagationEngine {
         Ok(DelayedPropagationResult {
             fcl_by_delay,
             memory_associative_by_delay: assoc_by_delay,
+            chain_by_delay,
+            chain_driven,
         })
     }
 
@@ -983,6 +1062,7 @@ mod tests {
             modulation_groups: Vec::new(),
             modulation_groups_allocated: false,
             source_index: ahash::AHashMap::new(),
+            memory_target_index: ahash::AHashMap::new(),
         };
 
         // Build source index
@@ -996,6 +1076,103 @@ mod tests {
         }
 
         synapse_storage
+    }
+
+    /// Memory neuron 50_000_001 with two episode links (flagged) and one plain synapse.
+    fn episode_link_synapses() -> StdSynapseArray {
+        let mut synapses = StdSynapseArray {
+            count: 3,
+            source_neurons: vec![50_000_001, 50_000_001, 50_000_001],
+            target_neurons: vec![50_000_002, 50_000_003, 10],
+            weights: vec![255.0, 255.0, 255.0],
+            postsynaptic_potentials: vec![100.0, 100.0, 50.0],
+            types: vec![0, 0, 0],
+            edge_flags: vec![
+                SYNAPSE_EDGE_SEQUENTIAL_MEMORY,
+                SYNAPSE_EDGE_SEQUENTIAL_MEMORY,
+                0,
+            ],
+            delay_bursts: vec![1, 2, 1],
+            valid_mask: vec![true, true, true],
+            eligibility_traces: vec![0.0; 3],
+            modulation_groups: Vec::new(),
+            modulation_groups_allocated: false,
+            source_index: ahash::AHashMap::new(),
+            memory_target_index: ahash::AHashMap::new(),
+        };
+        for i in 0..synapses.count() {
+            let source = synapses.source_neurons()[i];
+            synapses.source_index.entry(source).or_default().push(i);
+        }
+        synapses
+    }
+
+    fn episode_link_engine(synapses: &StdSynapseArray) -> SynapticPropagationEngine {
+        let mut engine = SynapticPropagationEngine::new();
+        engine.build_synapse_index(synapses);
+        let area = CoreCorticalType::Power.to_cortical_id();
+        let mut mapping = AHashMap::new();
+        for id in [50_000_001u32, 50_000_002, 50_000_003, 10] {
+            mapping.insert(NeuronId(id), area);
+        }
+        engine.set_neuron_mapping(mapping);
+        engine
+    }
+
+    #[test]
+    fn episode_links_drive_nothing_but_the_chosen_chain_step() {
+        let synapses = episode_link_synapses();
+        let fired = vec![NeuronId(50_000_001)];
+        let mps = AHashMap::new();
+
+        // No loop in the brain: the flag check is off and nothing is filtered.
+        let mut engine = episode_link_engine(&synapses);
+        let plain = engine.propagate_delayed(&fired, &synapses, &mps).unwrap();
+        let fcl_targets: usize = plain
+            .fcl_by_delay
+            .values()
+            .flat_map(|areas| areas.values())
+            .map(Vec::len)
+            .sum();
+        assert_eq!(fcl_targets, 3);
+
+        // A loop exists, no chain step: only the plain synapse drives its target.
+        let mut engine = episode_link_engine(&synapses);
+        engine.sequential_links_possible = true;
+        let result = engine.propagate_delayed(&fired, &synapses, &mps).unwrap();
+        let fcl_targets: Vec<NeuronId> = result
+            .fcl_by_delay
+            .values()
+            .flat_map(|areas| areas.values())
+            .flatten()
+            .map(|(id, _)| *id)
+            .collect();
+        assert_eq!(fcl_targets, vec![NeuronId(10)]);
+        assert!(result.chain_by_delay.is_empty() && result.chain_driven.is_empty());
+
+        // The chain step picks one link: its PSP goes to the chain map, at the link's delay,
+        // never to the ordinary FCL.
+        engine.set_chain_steps([(50_000_001u32, 50_000_003u32)].into_iter().collect());
+        let result = engine.propagate_delayed(&fired, &synapses, &mps).unwrap();
+        assert_eq!(result.chain_driven, vec![50_000_001]);
+        assert_eq!(result.chain_by_delay.len(), 1);
+        assert!(result.chain_by_delay[&2][&50_000_003] > 0.0);
+        let fcl_targets: Vec<NeuronId> = result
+            .fcl_by_delay
+            .values()
+            .flat_map(|areas| areas.values())
+            .flatten()
+            .map(|(id, _)| *id)
+            .collect();
+        assert_eq!(fcl_targets, vec![NeuronId(10)]);
+
+        // A closed gate (factor 0) leaves the head undriven and schedules nothing.
+        let mut synapses = synapses;
+        synapses.modulation_groups = vec![0, 1, 0];
+        synapses.modulation_groups_allocated = true;
+        engine.set_transmission_factors(vec![1.0, 0.0]);
+        let result = engine.propagate_delayed(&fired, &synapses, &mps).unwrap();
+        assert!(result.chain_by_delay.is_empty() && result.chain_driven.is_empty());
     }
 
     #[test]
@@ -1032,6 +1209,25 @@ mod tests {
         let targets: Vec<_> = area1_contributions.iter().map(|(n, _)| *n).collect();
         assert!(targets.contains(&NeuronId(10)));
         assert!(targets.contains(&NeuronId(11)));
+    }
+
+    #[test]
+    fn power_area_never_degenerates_but_other_areas_do() {
+        let power = CoreCorticalType::Power.to_cortical_id();
+        let death = CoreCorticalType::Death.to_cortical_id();
+        let mut engine = SynapticPropagationEngine::new();
+
+        engine.set_degeneration_flag(power, 0.01);
+        engine.set_degeneration_flag(death, 0.01);
+        assert!(!engine.area_degeneration.contains_key(&power));
+        assert_eq!(engine.area_degeneration.get(&death), Some(&0.01));
+
+        let mut flags = AHashMap::new();
+        flags.insert(power, 0.5_f32);
+        flags.insert(death, 0.25_f32);
+        engine.set_degeneration_flags(flags);
+        assert!(!engine.area_degeneration.contains_key(&power));
+        assert_eq!(engine.area_degeneration.get(&death), Some(&0.25));
     }
 
     #[test]

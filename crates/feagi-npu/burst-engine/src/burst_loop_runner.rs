@@ -21,10 +21,16 @@
 
 use crate::parameter_update_queue::{increment_from_parameter_update, ParameterUpdateQueue};
 use crate::sensory::AgentManager;
+use crate::sensory_hold::SensoryHold;
+use crate::stimulus_schedule::StimulusScheduleStore;
 use crate::update_sim_timestep_from_hz;
 #[cfg(feature = "std")]
 use crate::{tracing_mutex::TracingMutex, DynamicNPU};
 use feagi_npu_neural::types::NeuronId;
+use feagi_structures::genomic::cortical_area::CorticalID;
+use feagi_structures::neuron_voxels::xyzp::merge::{
+    io_merge_mode_for_cortical_id, merge_area_voxels, IoMergeMode,
+};
 use parking_lot::RwLock as ParkingLotRwLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -32,6 +38,17 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Type alias for fire queue sample data structure
 type FireQueueSample = ahash::AHashMap<u32, (Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>, Vec<f32>)>;
+
+/// The fire-queue sample of one burst, stored together with that burst's number.
+///
+/// Both are written in a single assignment under one lock, so a reader that clones this
+/// value always gets a sample and the burst it belongs to. `sample` is `None` when the
+/// burst fired nothing; `burst` still names that burst.
+#[derive(Clone)]
+struct CachedFireQueue {
+    burst: u64,
+    sample: Option<Arc<FireQueueSample>>,
+}
 
 /// Decoded sensory data: list of (cortical ID, XYZP list per cortical area)
 type SensoryXyzpDecoded = Vec<(
@@ -109,6 +126,39 @@ pub trait SensoryIntake: Send {
     fn poll_sensory_data(&mut self) -> Result<Option<SensoryIngressPayload>, String>;
 }
 
+/// Step bookkeeping shared between `BurstLoopRunner::step` and the burst loop.
+///
+/// `pending` is the number of bursts still to run while held; `completed` counts every
+/// stepped burst finished since the runner was created. The loop signals `cv` after each
+/// stepped burst's motor publish.
+#[derive(Default)]
+struct StepGate {
+    state: Mutex<StepProgress>,
+    cv: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct StepProgress {
+    pending: u64,
+    completed: u64,
+}
+
+impl StepGate {
+    fn has_pending(&self) -> bool {
+        self.state.lock().unwrap().pending > 0
+    }
+
+    /// Mark one stepped burst finished and wake the waiting `step` caller.
+    fn finish_one(&self) {
+        let mut st = self.state.lock().unwrap();
+        if st.pending > 0 {
+            st.pending -= 1;
+            st.completed += 1;
+        }
+        self.cv.notify_all();
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SensoryIngressPayload {
     pub bytes: Vec<u8>,
@@ -129,6 +179,11 @@ pub struct BurstLoopRunner {
     frequency_hz: Arc<Mutex<f64>>,
     /// Running flag (atomic for thread-safe stop)
     running: Arc<AtomicBool>,
+    /// Paused flag: while set (and running), the burst loop performs no bursts but keeps
+    /// draining the parameter queue so property edits still land.
+    paused: Arc<AtomicBool>,
+    /// Pending/completed stepped bursts (see `step`).
+    step_gate: Arc<StepGate>,
     /// Thread handle (for graceful shutdown)
     thread_handle: Option<thread::JoinHandle<()>>,
     /// Sensory agent manager (per-agent injection threads - SHM-based agents)
@@ -167,7 +222,7 @@ pub struct BurstLoopRunner {
     cached_burst_count: Arc<std::sync::atomic::AtomicU64>,
     /// Cached fire queue from last burst (for API queries)
     /// Stored as Arc to avoid cloning when sharing between viz and motor
-    cached_fire_queue: Arc<Mutex<Option<Arc<FireQueueSample>>>>,
+    cached_fire_queue: Arc<Mutex<Option<CachedFireQueue>>>,
     /// Parameter update queue (asynchronous, non-blocking)
     /// API pushes updates here, burst loop consumes between bursts
     pub parameter_queue: ParameterUpdateQueue,
@@ -187,6 +242,11 @@ pub struct BurstLoopRunner {
     /// Cached cortical_idx -> visualization_voxel_granularity mappings (from ConnectomeManager)
     /// Used to determine when to apply aggregated rendering for large areas
     cached_visualization_granularities: Arc<Mutex<VisualizationGranularityCache>>,
+    /// Input areas with `sensory_hold_last_frame` on (from ConnectomeManager). The loop
+    /// re-injects their previous frame for one burst when no new frame arrived.
+    cached_sensory_hold_areas: Arc<Mutex<ahash::AHashSet<CorticalID>>>,
+    /// Burst-indexed stimulus schedules, drained by the burst loop (force-fire injection).
+    stimulus_schedules: Arc<StimulusScheduleStore>,
 }
 
 type VisualizationGranularity = (u32, u32, u32);
@@ -377,6 +437,8 @@ impl BurstLoopRunner {
             npu,
             frequency_hz: Arc::new(Mutex::new(frequency_hz)), // Shared with burst thread for dynamic updates
             running: Arc::new(AtomicBool::new(false)),
+            paused: Arc::new(AtomicBool::new(false)),
+            step_gate: Arc::new(StepGate::default()),
             thread_handle: None,
             sensory_manager: Arc::new(Mutex::new(sensory_manager)),
             sensory_intake: None, // Can be set later via set_sensory_intake()
@@ -384,6 +446,8 @@ impl BurstLoopRunner {
             cached_cortical_id_mappings: Arc::new(Mutex::new(ahash::AHashMap::new())),
             last_cortical_id_refresh: Arc::new(Mutex::new(0)),
             cached_visualization_granularities: Arc::new(Mutex::new(ahash::AHashMap::new())),
+            cached_sensory_hold_areas: Arc::new(Mutex::new(ahash::AHashSet::new())),
+            stimulus_schedules: Arc::new(StimulusScheduleStore::new()),
             viz_shm_writer: Arc::new(Mutex::new(None)), // Initialized later via attach_viz_shm_writer
             motor_shm_writer: Arc::new(Mutex::new(None)), // Initialized later via attach_motor_shm_writer
             viz_publisher: viz_publisher_trait, // Trait object for visualization (NO PYTHON CALLBACKS!)
@@ -641,8 +705,19 @@ impl BurstLoopRunner {
     // PNS is now passed directly in constructor for pure Rust-to-Rust communication
 
     /// Set burst frequency (can be called while running - thread-safe)
+    ///
+    /// Agents whose motor output rate was following the old burst frequency (registration
+    /// sets it to the burst rate) follow the new one; a rate set below the burst rate stays.
     pub fn set_frequency(&mut self, frequency_hz: f64) {
-        *self.frequency_hz.lock().unwrap() = frequency_hz;
+        let old_frequency_hz =
+            std::mem::replace(&mut *self.frequency_hz.lock().unwrap(), frequency_hz);
+        if frequency_hz.is_finite() && frequency_hz > 0.0 {
+            for rate in self.motor_output_rates_hz.write().values_mut() {
+                if (*rate - old_frequency_hz).abs() <= 1e-9 * old_frequency_hz.abs().max(1.0) {
+                    *rate = frequency_hz;
+                }
+            }
+        }
         info!("[BURST-RUNNER] Frequency set to {:.2} Hz", frequency_hz);
     }
 
@@ -658,11 +733,14 @@ impl BurstLoopRunner {
         info!("[BURST-RUNNER] Starting burst loop at {:.2} Hz (power neurons auto-discovered from cortical_idx=1)",
                  current_freq);
 
+        self.paused.store(false, Ordering::Release);
         self.running.store(true, Ordering::Release);
 
         let npu = self.npu.clone();
         let frequency = self.frequency_hz.clone(); // Clone Arc for thread
         let running = self.running.clone();
+        let paused = self.paused.clone();
+        let step_gate = self.step_gate.clone();
         let viz_writer = self.viz_shm_writer.clone();
         let motor_writer = self.motor_shm_writer.clone();
         let viz_publisher = self.viz_publisher.clone(); // Direct Rust-to-Rust trait reference (NO PYTHON CALLBACKS!)
@@ -681,6 +759,8 @@ impl BurstLoopRunner {
         let cached_cortical_id_mappings = self.cached_cortical_id_mappings.clone();
         let last_cortical_id_refresh = self.last_cortical_id_refresh.clone();
         let cached_visualization_granularities = self.cached_visualization_granularities.clone();
+        let cached_sensory_hold_areas = self.cached_sensory_hold_areas.clone();
+        let stimulus_schedules = self.stimulus_schedules.clone();
         let sensory_intake = self.sensory_intake.clone();
         let sequential_ingest = self
             .sequential_ingest_max_frames
@@ -695,6 +775,8 @@ impl BurstLoopRunner {
                         npu,
                         frequency,
                         running,
+                        paused,
+                        step_gate,
                         viz_writer,
                         motor_writer,
                         viz_publisher,
@@ -713,6 +795,8 @@ impl BurstLoopRunner {
                         cached_cortical_id_mappings,
                         last_cortical_id_refresh,
                         cached_visualization_granularities,
+                        cached_sensory_hold_areas,
+                        stimulus_schedules,
                         sensory_intake,
                         sequential_ingest,
                     );
@@ -735,6 +819,11 @@ impl BurstLoopRunner {
 
         info!("[BURST-RUNNER] Stopping burst loop...");
         self.running.store(false, Ordering::Release);
+        self.paused.store(false, Ordering::Release);
+
+        // Scheduled stimuli are indexed by burst of this run; none survives an engine stop.
+        // Cleared before the join so a loop that is slow to exit cannot fire stale entries.
+        self.stimulus_schedules.clear_all();
 
         if let Some(handle) = self.thread_handle.take() {
             // Use a timeout to prevent blocking indefinitely
@@ -793,6 +882,65 @@ impl BurstLoopRunner {
         self.running.load(Ordering::Acquire)
     }
 
+    /// Pause the burst loop: no bursts run (no neural step, burst counter, publishes or
+    /// stimulus-schedule drain) until `resume()`. Queued parameter updates keep being applied.
+    /// Errors when the loop is not running.
+    pub fn pause(&self) -> Result<(), String> {
+        if !self.running.load(Ordering::Acquire) {
+            return Err("Burst loop is not running".to_string());
+        }
+        self.paused.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// Resume a paused burst loop. The pause gap is not counted and no catch-up bursts run.
+    pub fn resume(&self) {
+        self.paused.store(false, Ordering::Release);
+    }
+
+    /// Run `n` bursts while held and return the burst counter after burst `n`.
+    ///
+    /// Valid only while the loop is running and paused (held); errors otherwise. The bursts
+    /// run back to back with no pacing sleep and no resume wait. Returns after burst `n`'s
+    /// motor publish. The newest sensory frame received while held is injected in the first
+    /// stepped burst (see `burst_loop`). Errors if the loop stops or is resumed mid-step.
+    pub fn step(&self, n: u32) -> Result<u64, String> {
+        if n == 0 {
+            return Err("step count must be at least 1".to_string());
+        }
+        if !self.is_paused() {
+            return Err("Burst engine is not held".to_string());
+        }
+        let mut st = self.step_gate.state.lock().unwrap();
+        if st.pending > 0 {
+            return Err("A step is already in progress".to_string());
+        }
+        st.pending = u64::from(n);
+        let target = st.completed + u64::from(n);
+        while st.completed < target {
+            let (guard, _) = self
+                .step_gate
+                .cv
+                .wait_timeout(st, Duration::from_millis(50))
+                .unwrap();
+            st = guard;
+            if st.completed >= target {
+                break;
+            }
+            if !self.is_paused() {
+                st.pending = 0;
+                return Err("Burst engine stopped or resumed during step".to_string());
+            }
+        }
+        drop(st);
+        Ok(self.get_burst_count())
+    }
+
+    /// True while the loop is running and paused.
+    pub fn is_paused(&self) -> bool {
+        self.running.load(Ordering::Acquire) && self.paused.load(Ordering::Acquire)
+    }
+
     /// Get current burst count (lock-free atomic read)
     ///
     /// Reads from cached value that's updated by the burst loop.
@@ -849,7 +997,12 @@ impl BurstLoopRunner {
     /// Get current fire queue for monitoring
     /// Returns the last cached fire queue data from previous burst
     pub fn get_fire_queue_sample(&mut self) -> Option<FireQueueSample> {
-        let cached = self.cached_fire_queue.lock().unwrap().clone();
+        let cached = self
+            .cached_fire_queue
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|c| c.sample.clone());
         if let Some(ref sample_arc) = cached {
             debug!(
                 "[BURST-LOOP-RUNNER] Returning cached fire queue: {} areas",
@@ -860,6 +1013,36 @@ impl BurstLoopRunner {
         }
         // Unwrap Arc to return the actual data (API needs owned data)
         cached.map(|arc| (*arc).clone())
+    }
+
+    /// Last cached fire-queue sample together with the burst it was taken from.
+    ///
+    /// The burst number and the sample come from one lock acquisition, so they always
+    /// belong together. An empty map means that burst fired nothing. `None` means no
+    /// burst is cached (before the first burst, or after the cache was cleared).
+    pub fn get_fire_queue_sample_with_burst(&self) -> Option<(u64, FireQueueSample)> {
+        let cached = self.cached_fire_queue.lock().unwrap().clone()?;
+        let sample = cached.sample.map(|arc| (*arc).clone()).unwrap_or_default();
+        Some((cached.burst, sample))
+    }
+
+    /// Fired-neuron count per cortical area in the last cached burst.
+    /// Reads lengths from the shared sample; no neuron data is copied.
+    pub fn get_fire_queue_counts(&self) -> Option<Vec<(u32, u32)>> {
+        let cached = self
+            .cached_fire_queue
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|c| c.sample.clone());
+        cached.map(|sample| {
+            sample
+                .iter()
+                .map(|(cortical_idx, (neuron_ids, _, _, _, _))| {
+                    (*cortical_idx, neuron_ids.len() as u32)
+                })
+                .collect()
+        })
     }
 
     /// Get Fire Ledger window configurations for all cortical areas
@@ -968,6 +1151,25 @@ impl BurstLoopRunner {
                 .len()
         );
     }
+
+    /// Refresh the set of input areas with `sensory_hold_last_frame` on (from ConnectomeManager).
+    /// Called from the same places as `refresh_visualization_granularities`
+    /// (genome load, cortical area create/update/delete).
+    pub fn refresh_sensory_hold_areas(&self, areas: ahash::AHashSet<CorticalID>) {
+        let count = areas.len();
+        *self.cached_sensory_hold_areas.lock().unwrap() = areas;
+        debug!("[BURST-LOOP] Refreshed sensory hold areas: {} areas", count);
+    }
+
+    /// Store of burst-indexed stimulus schedules (drained by the burst loop).
+    pub fn stimulus_schedules(&self) -> Arc<StimulusScheduleStore> {
+        self.stimulus_schedules.clone()
+    }
+
+    /// Input areas currently configured to hold their last frame for one burst.
+    pub fn sensory_hold_areas(&self) -> ahash::AHashSet<CorticalID> {
+        self.cached_sensory_hold_areas.lock().unwrap().clone()
+    }
 }
 
 impl Drop for BurstLoopRunner {
@@ -1060,9 +1262,16 @@ fn aggregate_into_visualization_chunks(
 /// This eliminates ~1 MB allocation per burst @ 10 Hz = ~10 MB/sec saved
 ///
 /// Filter by cortical_id strings (e.g., "omot00"), matching sensory stream pattern
+///
+/// `burst_id` is written to the container header's 16-bit increment counter (low 16 bits of
+/// the burst number, wrapping). When no neuron survived the filter this returns an empty
+/// `Vec` unless `emit_empty_frame` is set, in which case it returns a valid container holding
+/// one XYZP struct with zero cortical areas ("no motor change" for the receiver).
 fn encode_fire_data_to_xyzp(
     fire_data: RawFireQueueSnapshot,
     cortical_id_filter: Option<&ahash::AHashSet<String>>,
+    burst_id: u16,
+    emit_empty_frame: bool,
 ) -> Result<Vec<u8>, String> {
     use feagi_structures::genomic::cortical_area::CorticalID;
     use feagi_structures::neuron_voxels::xyzp::{
@@ -1166,7 +1375,7 @@ fn encode_fire_data_to_xyzp(
     }
 
     // Check if we have any data to send
-    if cortical_mapped.mappings.is_empty() {
+    if cortical_mapped.mappings.is_empty() && !emit_empty_frame {
         // No neurons fired in any subscribed area - return empty buffer
         return Ok(Vec::new());
     }
@@ -1181,7 +1390,7 @@ fn encode_fire_data_to_xyzp(
 
     let mut byte_container = FeagiByteContainer::new_empty();
     byte_container
-        .overwrite_byte_data_with_single_struct_data(&cortical_mapped, 0)
+        .overwrite_byte_data_with_single_struct_data(&cortical_mapped, burst_id)
         .map_err(|e| format!("Failed to encode into FeagiByteContainer: {:?}", e))?;
 
     // Extract bytes from container
@@ -1194,6 +1403,86 @@ fn encode_fire_data_to_xyzp(
     );
 
     Ok(buffer)
+}
+
+/// Merge mode for a motor area from its base64 cortical id; the rule lives in
+/// `feagi_structures::neuron_voxels::xyzp::merge`. Unparseable ids use `Latest`.
+fn motor_merge_mode_for_cortical_id(cortical_id_base64: &str) -> IoMergeMode {
+    match feagi_structures::genomic::cortical_area::CorticalID::try_from_base_64(cortical_id_base64)
+    {
+        Ok(id) => io_merge_mode_for_cortical_id(&id),
+        Err(_) => IoMergeMode::Latest,
+    }
+}
+
+/// Fold one burst's firing for an area (`new`) into the firing already pending for it.
+fn merge_motor_area_firing(
+    pending: &mut RawFireQueueData,
+    new: RawFireQueueData,
+    mode: IoMergeMode,
+) {
+    if mode == IoMergeMode::Latest {
+        *pending = new;
+        return;
+    }
+    let RawFireQueueData {
+        neuron_ids,
+        coords_x,
+        coords_y,
+        coords_z,
+        potentials,
+        ..
+    } = pending;
+    merge_area_voxels(
+        (coords_x, coords_y, coords_z, potentials),
+        (&new.coords_x, &new.coords_y, &new.coords_z, &new.potentials),
+        mode,
+        |i| neuron_ids.push(new.neuron_ids.get(i).copied().unwrap_or(0)),
+    );
+}
+
+/// Per-agent motor publish state for event-based output.
+#[derive(Default)]
+struct MotorAgentState {
+    /// Firing collected since the last publish, per area (merged across skipped bursts).
+    pending: RawFireQueueSnapshot,
+    /// True when the last published frame carried firing (an empty frame is owed on silence).
+    last_published_firing: bool,
+}
+
+impl MotorAgentState {
+    /// Fold this burst's firing in. Areas merge by their IO data flag.
+    fn absorb(&mut self, fired: RawFireQueueSnapshot) {
+        for (area_idx, data) in fired {
+            match self.pending.get_mut(&area_idx) {
+                Some(existing) => {
+                    let mode = motor_merge_mode_for_cortical_id(&data.cortical_id);
+                    merge_motor_area_firing(existing, data, mode);
+                }
+                None => {
+                    self.pending.insert(area_idx, data);
+                }
+            }
+        }
+    }
+
+    /// What to send now: `Some(true)` a frame with firing, `Some(false)` the single trailing
+    /// empty frame, `None` nothing (silent and already told the receiver).
+    fn frame_to_send(&self) -> Option<bool> {
+        if !self.pending.is_empty() {
+            Some(true)
+        } else if self.last_published_firing {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// Record a successful publish of the frame `frame_to_send` described.
+    fn mark_published(&mut self, carried_firing: bool) {
+        self.pending.clear();
+        self.last_published_firing = carried_firing;
+    }
 }
 
 /// Helper to get timestamp string with millisecond precision
@@ -1286,181 +1575,556 @@ fn decode_sensory_bytes(bytes: &[u8]) -> Result<SensoryXyzpDecoded, String> {
     Ok(out)
 }
 
+/// Keep every payload that met the burst deadline, in arrival order; drop stale ones.
+///
+/// Returns the fresh payloads and the number dropped as stale. Several frames from one
+/// source are all kept: they are merged per cortical area by encoding
+/// (`merge_decoded_sensory`), so a brief event in an earlier frame is not lost.
+#[cfg(test)]
 fn select_fresh_payloads_for_burst(
     burst_start: Instant,
     max_age: Duration,
     payloads: Vec<SensoryIngressPayload>,
-) -> (Vec<SensoryIngressPayload>, usize, usize) {
-    let mut dropped_stale_payloads: usize = 0;
-    let mut dropped_collapsed_payloads: usize = 0;
-    let mut latest_by_source: ahash::AHashMap<String, SensoryIngressPayload> =
-        ahash::AHashMap::new();
-    let mut latest_source_less_payload: Option<SensoryIngressPayload> = None;
+) -> (Vec<SensoryIngressPayload>, usize) {
+    let (fresh, stale_sources) =
+        select_fresh_payloads_with_stale_sources(burst_start, max_age, payloads);
+    (fresh, stale_sources.len())
+}
 
+/// Tally slot for `source` (`None` goes under the unknown bucket); clones the id only when new.
+fn tally_source<'a>(
+    tallies: &'a mut ahash::AHashMap<String, crate::runtime_taps::BurstSourceTally>,
+    source: Option<&str>,
+) -> &'a mut crate::runtime_taps::BurstSourceTally {
+    let id = source.unwrap_or(crate::runtime_taps::UNKNOWN_SOURCE);
+    if !tallies.contains_key(id) {
+        tallies.insert(id.to_string(), Default::default());
+    }
+    tallies.get_mut(id).expect("just inserted")
+}
+
+/// Same selection as [`select_fresh_payloads_for_burst`], but returns the source id of each
+/// stale payload (allocates only for the rare stale payload) for per-source frame stats.
+fn select_fresh_payloads_with_stale_sources(
+    burst_start: Instant,
+    max_age: Duration,
+    payloads: Vec<SensoryIngressPayload>,
+) -> (Vec<SensoryIngressPayload>, Vec<Option<String>>) {
+    let mut stale_sources: Vec<Option<String>> = Vec::new();
+    let mut fresh: Vec<SensoryIngressPayload> = Vec::with_capacity(payloads.len());
     for payload in payloads {
         let age = burst_start.saturating_duration_since(payload.received_at);
         if age > max_age {
-            dropped_stale_payloads = dropped_stale_payloads.saturating_add(1);
-            continue;
-        }
-
-        if let Some(source_id) = payload.source_id.clone() {
-            latest_by_source.insert(source_id, payload);
-        } else if latest_source_less_payload.replace(payload).is_some() {
-            dropped_collapsed_payloads = dropped_collapsed_payloads.saturating_add(1);
+            stale_sources.push(payload.source_id);
+        } else {
+            fresh.push(payload);
         }
     }
+    (fresh, stale_sources)
+}
 
-    let mut selected_payloads: Vec<SensoryIngressPayload> =
-        latest_by_source.into_values().collect();
-    if let Some(payload) = latest_source_less_payload {
-        selected_payloads.push(payload);
+/// Merge decoded frames (in arrival order) into one frame per cortical area, by the area's
+/// IO encoding: absolute or no flag keeps the latest frame's voxels, incremental sums
+/// potentials per voxel, boolean/event unions voxels. Areas in one frame pass through.
+fn merge_decoded_sensory(mut frames: Vec<SensoryXyzpDecoded>) -> SensoryXyzpDecoded {
+    if frames.len() <= 1 {
+        return frames.pop().unwrap_or_default();
     }
-    (
-        selected_payloads,
-        dropped_stale_payloads,
-        dropped_collapsed_payloads,
-    )
+    let mut merged: SensoryXyzpDecoded = Vec::new();
+    let mut at: ahash::AHashMap<feagi_structures::genomic::cortical_area::CorticalID, usize> =
+        ahash::AHashMap::new();
+    for frame in frames {
+        for (cortical_id, xyzp) in frame {
+            match at.get(&cortical_id) {
+                None => {
+                    at.insert(cortical_id, merged.len());
+                    merged.push((cortical_id, xyzp));
+                }
+                Some(&idx) => {
+                    let mode = io_merge_mode_for_cortical_id(&cortical_id);
+                    let pending = &mut merged[idx].1;
+                    if mode == IoMergeMode::Latest {
+                        *pending = xyzp;
+                        continue;
+                    }
+                    let mut px: Vec<u32> = pending.iter().map(|v| v.0).collect();
+                    let mut py: Vec<u32> = pending.iter().map(|v| v.1).collect();
+                    let mut pz: Vec<u32> = pending.iter().map(|v| v.2).collect();
+                    let mut pp: Vec<f32> = pending.iter().map(|v| v.3).collect();
+                    let nx: Vec<u32> = xyzp.iter().map(|v| v.0).collect();
+                    let ny: Vec<u32> = xyzp.iter().map(|v| v.1).collect();
+                    let nz: Vec<u32> = xyzp.iter().map(|v| v.2).collect();
+                    let np: Vec<f32> = xyzp.iter().map(|v| v.3).collect();
+                    merge_area_voxels(
+                        (&mut px, &mut py, &mut pz, &mut pp),
+                        (&nx, &ny, &nz, &np),
+                        mode,
+                        |_| {},
+                    );
+                    *pending = (0..px.len())
+                        .map(|i| (px[i], py[i], pz[i], pp[i]))
+                        .collect();
+                }
+            }
+        }
+    }
+    merged
 }
 
 #[cfg(test)]
 mod sensory_ingest_tests {
-    use super::{select_fresh_payloads_for_burst, SensoryIngressPayload};
+    use super::{
+        decode_sensory_bytes, merge_decoded_sensory, select_fresh_payloads_for_burst,
+        SensoryIngressPayload, SensoryXyzpDecoded,
+    };
+    use feagi_structures::genomic::cortical_area::io_cortical_area_configuration_flag::{
+        FrameChangeHandling, PercentageNeuronPositioning,
+    };
+    use feagi_structures::genomic::cortical_area::{CorticalID, IOCorticalAreaConfigurationFlag};
+    use feagi_structures::neuron_voxels::xyzp::{
+        CorticalMappedXYZPNeuronVoxels, NeuronVoxelXYZPArrays,
+    };
     use std::time::{Duration, Instant};
 
+    fn payload(b: u8, source: Option<&str>, received_at: Instant) -> SensoryIngressPayload {
+        SensoryIngressPayload {
+            bytes: vec![b],
+            source_id: source.map(str::to_string),
+            received_at,
+        }
+    }
+
+    fn io_id(flag: IOCorticalAreaConfigurationFlag) -> CorticalID {
+        flag.as_io_cortical_id(true, *b"tst", 0u16.into(), 0u8.into())
+    }
+
+    fn boolean_id() -> CorticalID {
+        io_id(IOCorticalAreaConfigurationFlag::Boolean)
+    }
+
+    fn percentage_id(frame: FrameChangeHandling) -> CorticalID {
+        io_id(IOCorticalAreaConfigurationFlag::Percentage(
+            frame,
+            PercentageNeuronPositioning::Linear,
+        ))
+    }
+
+    /// Encode one frame (single area) the way an agent sends it.
+    fn encode_frame(id: CorticalID, voxels: &[(u32, u32, u32, f32)]) -> Vec<u8> {
+        let mut arrays = NeuronVoxelXYZPArrays::new();
+        for (x, y, z, p) in voxels {
+            arrays.push_raw(*x, *y, *z, *p);
+        }
+        let mut mapped = CorticalMappedXYZPNeuronVoxels::new();
+        mapped.insert(id, arrays);
+        let mut container = feagi_serialization::FeagiByteContainer::new_empty();
+        container
+            .overwrite_byte_data_with_single_struct_data(&mapped, 0)
+            .unwrap();
+        container.get_byte_ref().to_vec()
+    }
+
+    fn sorted(frame: &SensoryXyzpDecoded, id: &CorticalID) -> Vec<(u32, u32, u32, f32)> {
+        let mut v = frame
+            .iter()
+            .find(|(i, _)| i == id)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default();
+        v.sort_by_key(|a| (a.0, a.1, a.2));
+        v
+    }
+
     #[test]
-    fn keeps_only_latest_payload_per_source() {
+    fn keeps_every_fresh_payload_in_arrival_order() {
         let now = Instant::now();
         let payloads = vec![
-            SensoryIngressPayload {
-                bytes: vec![1],
-                source_id: Some("agent-a".to_string()),
-                received_at: now - Duration::from_millis(2),
-            },
-            SensoryIngressPayload {
-                bytes: vec![2],
-                source_id: Some("agent-a".to_string()),
-                received_at: now - Duration::from_millis(1),
-            },
-            SensoryIngressPayload {
-                bytes: vec![3],
-                source_id: Some("agent-b".to_string()),
-                received_at: now - Duration::from_millis(1),
-            },
+            payload(1, Some("agent-a"), now - Duration::from_millis(2)),
+            payload(2, Some("agent-a"), now - Duration::from_millis(1)),
+            payload(3, Some("agent-b"), now - Duration::from_millis(1)),
         ];
-
-        let (selected, dropped, collapsed) =
+        let (selected, dropped) =
             select_fresh_payloads_for_burst(now, Duration::from_millis(10), payloads);
         assert_eq!(dropped, 0);
-        assert_eq!(collapsed, 0);
-        assert_eq!(selected.len(), 2);
-
-        let mut by_source = std::collections::HashMap::new();
-        for payload in selected {
-            by_source.insert(payload.source_id.unwrap_or_default(), payload.bytes[0]);
-        }
-        assert_eq!(by_source.get("agent-a"), Some(&2));
-        assert_eq!(by_source.get("agent-b"), Some(&3));
+        let order: Vec<u8> = selected.iter().map(|p| p.bytes[0]).collect();
+        assert_eq!(order, vec![1, 2, 3]);
     }
 
     #[test]
     fn drops_stale_payloads_by_burst_deadline() {
         let now = Instant::now();
         let payloads = vec![
-            SensoryIngressPayload {
-                bytes: vec![1],
-                source_id: Some("agent-a".to_string()),
-                received_at: now - Duration::from_millis(50),
-            },
-            SensoryIngressPayload {
-                bytes: vec![2],
-                source_id: Some("agent-b".to_string()),
-                received_at: now - Duration::from_millis(2),
-            },
+            payload(1, Some("agent-a"), now - Duration::from_millis(50)),
+            payload(2, Some("agent-b"), now - Duration::from_millis(2)),
         ];
-
-        let (selected, dropped, collapsed) =
+        let (selected, dropped) =
             select_fresh_payloads_for_burst(now, Duration::from_millis(10), payloads);
         assert_eq!(dropped, 1);
-        assert_eq!(collapsed, 0);
         assert_eq!(selected.len(), 1);
         assert_eq!(selected[0].source_id.as_deref(), Some("agent-b"));
         assert_eq!(selected[0].bytes, vec![2]);
     }
 
     #[test]
-    fn interleaved_agents_remain_isolated_in_same_burst() {
+    fn source_less_payloads_are_all_kept() {
         let now = Instant::now();
         let payloads = vec![
-            SensoryIngressPayload {
-                bytes: vec![10],
-                source_id: Some("agent-a".to_string()),
-                received_at: now - Duration::from_millis(6),
-            },
-            SensoryIngressPayload {
-                bytes: vec![20],
-                source_id: Some("agent-b".to_string()),
-                received_at: now - Duration::from_millis(5),
-            },
-            SensoryIngressPayload {
-                bytes: vec![11],
-                source_id: Some("agent-a".to_string()),
-                received_at: now - Duration::from_millis(3),
-            },
-            SensoryIngressPayload {
-                bytes: vec![21],
-                source_id: Some("agent-b".to_string()),
-                received_at: now - Duration::from_millis(2),
-            },
-            SensoryIngressPayload {
-                bytes: vec![12],
-                source_id: Some("agent-a".to_string()),
-                received_at: now - Duration::from_millis(1),
-            },
+            payload(1, None, now - Duration::from_millis(3)),
+            payload(2, None, now - Duration::from_millis(2)),
+            payload(3, None, now - Duration::from_millis(1)),
         ];
-
-        let (selected, dropped, collapsed) =
+        let (selected, dropped) =
             select_fresh_payloads_for_burst(now, Duration::from_millis(10), payloads);
         assert_eq!(dropped, 0);
-        assert_eq!(collapsed, 0);
-        assert_eq!(selected.len(), 2);
-
-        let mut by_source = std::collections::HashMap::new();
-        for payload in selected {
-            by_source.insert(payload.source_id.unwrap_or_default(), payload.bytes[0]);
-        }
-        assert_eq!(by_source.get("agent-a"), Some(&12));
-        assert_eq!(by_source.get("agent-b"), Some(&21));
+        assert_eq!(selected.len(), 3);
     }
 
     #[test]
-    fn source_less_payloads_are_coalesced_to_latest_only() {
-        let now = Instant::now();
-        let payloads = vec![
-            SensoryIngressPayload {
-                bytes: vec![1],
-                source_id: None,
-                received_at: now - Duration::from_millis(3),
-            },
-            SensoryIngressPayload {
-                bytes: vec![2],
-                source_id: None,
-                received_at: now - Duration::from_millis(2),
-            },
-            SensoryIngressPayload {
-                bytes: vec![3],
-                source_id: None,
-                received_at: now - Duration::from_millis(1),
-            },
-        ];
+    fn merge_single_frame_passes_through() {
+        let id = boolean_id();
+        let frame: SensoryXyzpDecoded = vec![(id, vec![(1, 2, 3, 4.0)])];
+        let out = merge_decoded_sensory(vec![frame.clone()]);
+        assert_eq!(out, frame);
+    }
 
-        let (selected, dropped, collapsed) =
+    #[test]
+    fn merge_absolute_keeps_latest_frame() {
+        let id = percentage_id(FrameChangeHandling::Absolute);
+        let out = merge_decoded_sensory(vec![
+            vec![(id, vec![(0, 0, 0, 1.0)])],
+            vec![(id, vec![(1, 0, 0, 2.0)])],
+        ]);
+        assert_eq!(sorted(&out, &id), vec![(1, 0, 0, 2.0)]);
+    }
+
+    #[test]
+    fn merge_incremental_sums_potentials() {
+        let id = percentage_id(FrameChangeHandling::Incremental);
+        let out = merge_decoded_sensory(vec![
+            vec![(id, vec![(0, 0, 0, 1.0)])],
+            vec![(id, vec![(0, 0, 0, 2.0), (1, 0, 0, 5.0)])],
+        ]);
+        assert_eq!(sorted(&out, &id), vec![(0, 0, 0, 3.0), (1, 0, 0, 5.0)]);
+    }
+
+    #[test]
+    fn merge_boolean_unions_and_other_areas_pass_through() {
+        let b = boolean_id();
+        let a = percentage_id(FrameChangeHandling::Absolute);
+        let out = merge_decoded_sensory(vec![
+            vec![(b, vec![(0, 0, 0, 1.0)]), (a, vec![(9, 9, 9, 9.0)])],
+            vec![(b, vec![(1, 0, 0, 1.0)])],
+        ]);
+        assert_eq!(sorted(&out, &b), vec![(0, 0, 0, 1.0), (1, 0, 0, 1.0)]);
+        assert_eq!(sorted(&out, &a), vec![(9, 9, 9, 9.0)]);
+    }
+
+    #[test]
+    fn brief_event_in_first_of_two_payloads_is_still_injected() {
+        // Two frames in one burst; only the first carries the boolean event.
+        let id = boolean_id();
+        let now = Instant::now();
+        let mk = |bytes: Vec<u8>, ms: u64| SensoryIngressPayload {
+            bytes,
+            source_id: Some("agent-a".to_string()),
+            received_at: now - Duration::from_millis(ms),
+        };
+        let payloads = vec![
+            mk(encode_frame(id, &[(4, 0, 0, 1.0)]), 2),
+            mk(encode_frame(id, &[]), 1),
+        ];
+        let (fresh, dropped) =
             select_fresh_payloads_for_burst(now, Duration::from_millis(10), payloads);
         assert_eq!(dropped, 0);
-        assert_eq!(collapsed, 2);
-        assert_eq!(selected.len(), 1);
-        assert_eq!(selected[0].source_id, None);
-        assert_eq!(selected[0].bytes, vec![3]);
+        let frames: Vec<SensoryXyzpDecoded> = fresh
+            .iter()
+            .filter_map(|p| decode_sensory_bytes(&p.bytes).ok())
+            .filter(|d| !d.is_empty())
+            .collect();
+        let merged = merge_decoded_sensory(frames);
+        assert_eq!(sorted(&merged, &id), vec![(4, 0, 0, 1.0)]);
+    }
+}
+
+/// Apply queued parameter updates to the NPU (shared by the burst path and the paused path).
+fn apply_parameter_updates(
+    npu_lock: &mut DynamicNPU,
+    pending_updates: Vec<crate::parameter_update_queue::ParameterUpdate>,
+) {
+    if !pending_updates.is_empty() {
+        let update_start = Instant::now();
+        let mut applied_count = 0;
+
+        info!(
+            "[PARAM-QUEUE] Processing {} queued updates",
+            pending_updates.len()
+        );
+
+        for update in pending_updates {
+            let count = match update.parameter_name.as_str() {
+                "neuron_fire_threshold" | "firing_threshold" => {
+                    if let Some(threshold) = update.value.as_f64() {
+                        npu_lock
+                            .update_cortical_area_threshold(update.cortical_idx, threshold as f32)
+                    } else {
+                        0
+                    }
+                }
+                // One-shot rewrite of stored per-neuron thresholds. Increment is
+                // not consulted during fire; only thresholds[] is used after this.
+                "neuron_fire_threshold_increment" | "firing_threshold_increment" => {
+                    match increment_from_parameter_update(&update) {
+                        Some((base_threshold, [inc_x, inc_y, inc_z])) => {
+                            let count = npu_lock.update_cortical_area_threshold_with_gradient(
+                                update.cortical_idx,
+                                base_threshold,
+                                inc_x,
+                                inc_y,
+                                inc_z,
+                            );
+                            if count == 0 {
+                                warn!(
+                                    "[PARAM-QUEUE] firing_threshold_increment applied to 0 neurons (cortical_idx={}, cortical_id={}, value={})",
+                                    update.cortical_idx,
+                                    update.cortical_id,
+                                    update.value
+                                );
+                            }
+                            count
+                        }
+                        None => {
+                            warn!(
+                                "[PARAM-QUEUE] firing_threshold_increment skipped: need numeric [x,y,z]/{{x,y,z}}/scalar plus base_threshold (cortical_id={}, value={:?}, base_threshold={:?})",
+                                update.cortical_id,
+                                update.value,
+                                update.base_threshold
+                            );
+                            0
+                        }
+                    }
+                }
+                "firing_threshold_increment_x"
+                | "firing_threshold_increment_y"
+                | "firing_threshold_increment_z" => {
+                    warn!(
+                        "[PARAM-QUEUE] per-axis increment {} must be merged into [x,y,z] before queue; skipping (cortical_id={})",
+                        update.parameter_name, update.cortical_id
+                    );
+                    0
+                }
+                // IMPORTANT: firing_threshold_limit is NOT the firing threshold.
+                // Previously this was (incorrectly) routed into update_cortical_area_threshold(),
+                // which could set threshold=0 and make downstream neurons fire trivially.
+                "neuron_firing_threshold_limit" | "firing_threshold_limit" => {
+                    if let Some(limit) = update.value.as_f64() {
+                        npu_lock
+                            .update_cortical_area_threshold_limit(update.cortical_idx, limit as f32)
+                    } else {
+                        0
+                    }
+                }
+                "neuron_refractory_period" | "refractory_period" | "refrac" => {
+                    if let Some(period) = update.value.as_u64() {
+                        npu_lock.update_cortical_area_refractory_period(
+                            update.cortical_idx,
+                            period as u16,
+                        )
+                    } else {
+                        0
+                    }
+                }
+                "leak" | "leak_coefficient" | "neuron_leak_coefficient" => {
+                    if let Some(leak) = update.value.as_f64() {
+                        if (0.0..=1.0).contains(&leak) {
+                            npu_lock.update_cortical_area_leak(update.cortical_idx, leak as f32)
+                        } else {
+                            0
+                        }
+                    } else {
+                        0
+                    }
+                }
+                "neuron_constant_leak" => {
+                    if let Some(constant_leak) = update.value.as_f64() {
+                        if constant_leak.is_finite() && constant_leak >= 0.0 {
+                            npu_lock.update_cortical_area_constant_leak(
+                                update.cortical_idx,
+                                constant_leak as f32,
+                            )
+                        } else {
+                            0
+                        }
+                    } else {
+                        0
+                    }
+                }
+                "consecutive_fire_cnt_max"
+                | "neuron_consecutive_fire_count"
+                | "consecutive_fire_count" => {
+                    if let Some(limit) = update.value.as_u64() {
+                        npu_lock.update_cortical_area_consecutive_fire_limit(
+                            update.cortical_idx,
+                            limit as u16,
+                        )
+                    } else {
+                        0
+                    }
+                }
+                "snooze_length" | "neuron_snooze_period" | "snooze_period" => {
+                    if let Some(snooze) = update.value.as_u64() {
+                        npu_lock
+                            .update_cortical_area_snooze_period(update.cortical_idx, snooze as u16)
+                    } else {
+                        0
+                    }
+                }
+                "neuron_excitability" => {
+                    if let Some(excitability) = update.value.as_f64() {
+                        if (0.0..=1.0).contains(&excitability) {
+                            npu_lock.update_cortical_area_excitability(
+                                update.cortical_idx,
+                                excitability as f32,
+                            )
+                        } else {
+                            0
+                        }
+                    } else {
+                        0
+                    }
+                }
+                "neuron_mp_charge_accumulation" | "mp_charge_accumulation" => {
+                    if let Some(accumulation) = update.value.as_bool() {
+                        let n = npu_lock.update_cortical_area_mp_charge_accumulation(
+                            update.cortical_idx,
+                            accumulation,
+                        );
+                        if n == 0 {
+                            tracing::warn!(
+                                target: "feagi-burst-engine",
+                                "mp_charge_accumulation update applied to 0 neurons (cortical_idx={}, cortical_id={}); check area index",
+                                update.cortical_idx,
+                                update.cortical_id
+                            );
+                        }
+                        n
+                    } else {
+                        tracing::warn!(
+                            target: "feagi-burst-engine",
+                            "mp_charge_accumulation ignored: JSON value must be boolean, got {:?} (cortical_id={})",
+                            update.value,
+                            update.cortical_id
+                        );
+                        0
+                    }
+                }
+                "postsynaptic_current" | "neuron_post_synaptic_potential" => {
+                    if let Some(psp) = update.value.as_f64() {
+                        let psp_f32 = psp as f32;
+                        let synapses_updated = npu_lock.update_cortical_area_postsynaptic_current(
+                            update.cortical_idx,
+                            psp_f32,
+                        );
+                        let mappings_updated = npu_lock
+                            .update_stdp_mapping_psp_for_source(update.cortical_idx, psp_f32);
+                        if let Ok(cortical_id) =
+                            feagi_structures::genomic::cortical_area::CorticalID::try_from_base_64(
+                                &update.cortical_id,
+                            )
+                        {
+                            npu_lock.set_postsynaptic_current_flag(cortical_id, psp_f32);
+                        }
+                        info!(
+                            target: "feagi-burst-engine",
+                            "Applied PSP update area={} psp={} synapses_updated={} stdp_mappings_updated={}",
+                            update.cortical_id,
+                            psp_f32,
+                            synapses_updated,
+                            mappings_updated
+                        );
+                        synapses_updated
+                    } else {
+                        0
+                    }
+                }
+                "mp_driven_psp" | "neuron_mp_driven_psp" => {
+                    if let Some(enabled) = update.value.as_bool() {
+                        match feagi_structures::genomic::cortical_area::CorticalID::try_from_base_64(
+                            &update.cortical_id,
+                        ) {
+                            Ok(cortical_id) => {
+                                npu_lock.set_mp_driven_psp_flag(cortical_id, enabled);
+                                1
+                            }
+                            Err(_) => 0,
+                        }
+                    } else {
+                        0
+                    }
+                }
+                "psp_uniform_distribution" | "neuron_psp_uniform_distribution" => {
+                    if let Some(enabled) = update.value.as_bool() {
+                        match feagi_structures::genomic::cortical_area::CorticalID::try_from_base_64(
+                            &update.cortical_id,
+                        ) {
+                            Ok(cortical_id) => {
+                                npu_lock.set_psp_uniform_distribution_flag(cortical_id, enabled);
+                                1
+                            }
+                            Err(_) => 0,
+                        }
+                    } else {
+                        0
+                    }
+                }
+                "degeneration" | "neuron_degeneracy_coefficient" => {
+                    if let Some(degeneration) = update.value.as_f64() {
+                        if degeneration < 0.0 {
+                            0
+                        } else {
+                            match feagi_structures::genomic::cortical_area::CorticalID::try_from_base_64(
+                                &update.cortical_id,
+                            ) {
+                                Ok(cortical_id) => {
+                                    npu_lock.set_degeneration_flag(
+                                        cortical_id,
+                                        degeneration as f32,
+                                    );
+                                    1
+                                }
+                                Err(_) => 0,
+                            }
+                        }
+                    } else {
+                        0
+                    }
+                }
+                _ => 0,
+            };
+
+            if count > 0 {
+                applied_count += 1;
+                if update.parameter_name == "postsynaptic_current"
+                    || update.parameter_name == "neuron_post_synaptic_potential"
+                {
+                    debug!(
+                        "[PARAM-QUEUE] Applied {}={} to {} synapses in area {}",
+                        update.parameter_name, update.value, count, update.cortical_id
+                    );
+                } else {
+                    debug!(
+                        "[PARAM-QUEUE] Applied {}={} to {} neurons in area {}",
+                        update.parameter_name, update.value, count, update.cortical_id
+                    );
+                }
+            }
+        }
+
+        if applied_count > 0 {
+            let update_duration = update_start.elapsed();
+            info!(
+                "[PARAM-QUEUE] ✓ Applied {} parameter updates in {:?}",
+                applied_count, update_duration
+            );
+        }
     }
 }
 
@@ -1474,6 +2138,8 @@ fn burst_loop(
     npu: Arc<TracingMutex<DynamicNPU>>,
     frequency_hz: Arc<Mutex<f64>>, // Shared frequency - can be updated while running
     running: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
+    step_gate: Arc<StepGate>,
     viz_shm_writer: Arc<Mutex<Option<crate::viz_shm_writer::VizSHMWriter>>>,
     motor_shm_writer: Arc<Mutex<Option<crate::motor_shm_writer::MotorSHMWriter>>>,
     viz_publisher: Option<Arc<dyn VisualizationPublisher>>, // Trait object for visualization (NO PYTHON CALLBACKS!)
@@ -1485,16 +2151,19 @@ fn burst_loop(
     visualization_output_rates_hz: Arc<ParkingLotRwLock<ahash::AHashMap<String, f64>>>,
     visualization_last_publish_time: Arc<ParkingLotRwLock<ahash::AHashMap<String, Instant>>>,
     cached_burst_count: Arc<std::sync::atomic::AtomicU64>, // For lock-free burst count reads
-    cached_fire_queue: Arc<Mutex<Option<Arc<FireQueueSample>>>>, // For caching fire queue data (Arc-wrapped to avoid cloning)
-    parameter_queue: ParameterUpdateQueue, // Asynchronous parameter update queue
+    cached_fire_queue: Arc<Mutex<Option<CachedFireQueue>>>, // For caching fire queue data (Arc-wrapped to avoid cloning)
+    parameter_queue: ParameterUpdateQueue,                  // Asynchronous parameter update queue
     plasticity_notify: Option<Arc<dyn Fn(u64) + Send + Sync>>, // Plasticity notification callback
     post_burst_callback: Option<Arc<dyn Fn(u64) + Send + Sync>>, // Post-burst callback
     cached_cortical_id_mappings: Arc<Mutex<ahash::AHashMap<u32, String>>>, // Cached cortical_idx -> cortical_id
     _last_cortical_id_refresh: Arc<Mutex<u64>>, // Burst count when mappings were last refreshed
     cached_visualization_granularities: Arc<Mutex<VisualizationGranularityCache>>, // Cached cortical_idx -> visualization_granularity
+    cached_sensory_hold_areas: Arc<Mutex<ahash::AHashSet<CorticalID>>>, // Input areas with sensory_hold_last_frame on
+    stimulus_schedules: Arc<StimulusScheduleStore>, // Burst-indexed stimulus schedules
     sensory_intake: Option<Arc<Mutex<dyn SensoryIntake>>>, // Transport-agnostic (feagi-io)
     mut sequential_ingest: Option<crate::sequential_ingest::SequentialIngest>,
 ) {
+    let mut sensory_hold = SensoryHold::new();
     let timestamp = get_timestamp();
     let initial_freq = *frequency_hz.lock().unwrap();
     update_sim_timestep_from_hz(initial_freq);
@@ -1518,8 +2187,75 @@ fn burst_loop(
     // This avoids log spam during reconnect races while preserving automatic retry behavior.
     let mut missing_viz_agent_logged: ahash::AHashSet<String> = ahash::AHashSet::new();
     let mut missing_motor_agent_logged: ahash::AHashSet<String> = ahash::AHashSet::new();
+    // Event-based motor output state per agent (pending merged firing, trailing-frame flag).
+    let mut motor_agent_state: ahash::AHashMap<String, MotorAgentState> = ahash::AHashMap::new();
+
+    // Gap-tracking statics (hoisted so a pause gap can be cleared on resume).
+    static LAST_ITERATION_END: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    static LAST_LOCK_RELEASE: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    // Wait granularity while paused: keeps stop/resume/param edits responsive (<= 50 ms).
+    const PAUSED_POLL: Duration = Duration::from_millis(10);
+    let mut was_paused = false;
+    // Newest sensory payload per source received while held; injected in the first stepped
+    // burst and dropped on resume.
+    let mut held_payloads: Vec<SensoryIngressPayload> = Vec::new();
 
     while running.load(Ordering::Acquire) {
+        // A stepped burst runs while held: no pacing sleep, no resume wait.
+        let stepping = paused.load(Ordering::Acquire) && step_gate.has_pending();
+        if paused.load(Ordering::Acquire) && !stepping {
+            was_paused = true;
+            // Keep (do not drop) the newest sensory payload per source while held, so a
+            // frame written while held is the observation of the first stepped burst.
+            if let Some(intake) = sensory_intake.as_ref() {
+                if let Ok(mut guard) = intake.lock() {
+                    while let Ok(Some(payload)) = guard.poll_sensory_data() {
+                        if let Some(slot) = held_payloads
+                            .iter_mut()
+                            .find(|held| held.source_id == payload.source_id)
+                        {
+                            *slot = payload;
+                        } else {
+                            held_payloads.push(payload);
+                        }
+                    }
+                }
+            }
+            // Parameter edits keep landing while paused.
+            let pending_updates = parameter_queue.drain_all();
+            if !pending_updates.is_empty() {
+                let mut npu_lock = npu.lock().unwrap();
+                apply_parameter_updates(&mut npu_lock, pending_updates);
+            }
+            thread::sleep(PAUSED_POLL);
+            continue;
+        }
+        if was_paused && !stepping {
+            was_paused = false;
+            held_payloads.clear();
+            // Do not count the pause gap and do not catch up: reset timing trackers and
+            // wait one interval before the first burst after resume.
+            last_burst_time = None;
+            burst_times.clear();
+            *LAST_ITERATION_END.lock().unwrap() = None;
+            if let Ok(mut last_release) = LAST_LOCK_RELEASE.lock() {
+                *last_release = None;
+            }
+            let hz = *frequency_hz.lock().unwrap();
+            let interval = if hz > 0.0 {
+                Duration::from_secs_f64(1.0 / hz)
+            } else {
+                Duration::from_millis(100)
+            };
+            let resume_at = Instant::now() + interval;
+            while Instant::now() < resume_at
+                && running.load(Ordering::Acquire)
+                && !paused.load(Ordering::Acquire)
+            {
+                thread::sleep(PAUSED_POLL.min(resume_at.saturating_duration_since(Instant::now())));
+            }
+            continue;
+        }
         let iteration_start = Instant::now();
         let burst_start = Instant::now();
         // Keep simulation timestep snapshot aligned with runtime frequency.
@@ -1530,7 +2266,6 @@ fn burst_loop(
         // Per-burst heartbeat removed (was every 100 bursts)
 
         // Track time since last burst (to detect blocking)
-        static LAST_ITERATION_END: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
         {
             let mut last_end = LAST_ITERATION_END.lock().unwrap();
             if let Some(last) = *last_end {
@@ -1572,13 +2307,18 @@ fn burst_loop(
         }
 
         // Poll transport-agnostic sensory intake (feagi-io) before acquiring NPU lock.
-        // Drain all currently available payloads, keep only the newest packet per source,
+        // Drain all currently available payloads, merge fresh ones per area by encoding,
         // and drop stale packets that missed the realtime burst deadline.
         let mut sensory_xyzp_batches: Vec<SensoryXyzpDecoded> = Vec::new();
         let mut dropped_stale_payloads: usize = 0;
-        let mut collapsed_payloads: usize = 0;
         let mut sequential_queue_dropped: usize = 0;
-        let burst_max_sensory_age = if current_frequency_hz > 0.0 {
+        // Per-source frame tallies for the sensor tap (id cloned only for a new source).
+        let mut frame_tallies: ahash::AHashMap<String, crate::runtime_taps::BurstSourceTally> =
+            ahash::AHashMap::new();
+        let burst_max_sensory_age = if stepping {
+            // Stepped bursts are not wall-clock paced: nothing is stale by age.
+            Duration::MAX
+        } else if current_frequency_hz > 0.0 {
             Duration::from_secs_f64(1.0 / current_frequency_hz)
         } else {
             Duration::from_millis(100)
@@ -1586,6 +2326,8 @@ fn burst_loop(
         if let Some(intake) = sensory_intake.as_ref() {
             if let Ok(mut guard) = intake.lock() {
                 let mut drained_payloads: Vec<SensoryIngressPayload> = Vec::new();
+                // Held frame first (oldest), then anything that arrived since.
+                drained_payloads.append(&mut held_payloads);
                 while let Ok(Some(payload)) = guard.poll_sensory_data() {
                     drained_payloads.push(payload);
                 }
@@ -1601,6 +2343,10 @@ fn burst_loop(
                             ingest.carries_ordered_areas(payload.source_id.as_deref())
                         });
                     drained_payloads = others;
+                    for payload in &ordered {
+                        tally_source(&mut frame_tallies, payload.source_id.as_deref())
+                            .sequential += 1;
+                    }
                     for payload in ordered {
                         match decode_sensory_bytes(&payload.bytes) {
                             Ok(mut decoded) => {
@@ -1623,15 +2369,22 @@ fn burst_loop(
                     }
                 }
 
-                let (selected_payloads, dropped_count, collapsed_count) =
-                    select_fresh_payloads_for_burst(
-                        burst_start,
-                        burst_max_sensory_age,
-                        drained_payloads,
-                    );
-                dropped_stale_payloads = dropped_stale_payloads.saturating_add(dropped_count);
-                collapsed_payloads = collapsed_payloads.saturating_add(collapsed_count);
+                let (selected_payloads, stale_sources) = select_fresh_payloads_with_stale_sources(
+                    burst_start,
+                    burst_max_sensory_age,
+                    drained_payloads,
+                );
+                dropped_stale_payloads = dropped_stale_payloads.saturating_add(stale_sources.len());
+                for source in &stale_sources {
+                    tally_source(&mut frame_tallies, source.as_deref()).stale += 1;
+                }
+                for payload in &selected_payloads {
+                    tally_source(&mut frame_tallies, payload.source_id.as_deref()).fresh += 1;
+                }
 
+                // Decode every fresh payload, then merge per area by encoding so a brief
+                // event in an earlier frame is not replaced by a later one.
+                let mut decoded_frames: Vec<SensoryXyzpDecoded> = Vec::new();
                 for payload in selected_payloads {
                     match decode_sensory_bytes(&payload.bytes) {
                         Ok(mut decoded) => {
@@ -1642,7 +2395,7 @@ fn burst_loop(
                                 );
                             }
                             if !decoded.is_empty() {
-                                sensory_xyzp_batches.push(decoded);
+                                decoded_frames.push(decoded);
                             }
                         }
                         Err(e) => {
@@ -1654,8 +2407,18 @@ fn burst_loop(
                         }
                     }
                 }
+                let merged_frame = merge_decoded_sensory(decoded_frames);
+                if !merged_frame.is_empty() {
+                    sensory_xyzp_batches.push(merged_frame);
+                }
                 sensory_xyzp_batches.extend(ordered_remainders.into_values());
             }
+        }
+        if sensory_intake.is_some() {
+            crate::runtime_taps::BurstTaps::instance()
+                .sensor
+                .write()
+                .record_burst_frames(&frame_tallies);
         }
         // One frame per ordered (source, area) stream this burst, oldest first.
         if let Some(ingest) = sequential_ingest.as_mut() {
@@ -1663,6 +2426,19 @@ fn burst_loop(
             if !ordered_frames.is_empty() {
                 sensory_xyzp_batches.push(ordered_frames);
             }
+        }
+        // Sensor cadence hold: for input areas with `sensory_hold_last_frame` on, re-inject
+        // the previous burst's frame when no new frame arrived this burst (one burst only).
+        // The enabled set is refreshed from the services layer; swap it in when it changed.
+        {
+            if let Ok(enabled) = cached_sensory_hold_areas.try_lock() {
+                let differs = enabled.len() != sensory_hold.enabled_len()
+                    || enabled.iter().any(|id| !sensory_hold.is_enabled(id));
+                if differs {
+                    sensory_hold.set_enabled(enabled.clone());
+                }
+            }
+            sensory_hold.apply(burst_num, &mut sensory_xyzp_batches);
         }
         if sequential_queue_dropped > 0 && burst_num % 120 == 0 {
             warn!(
@@ -1675,12 +2451,6 @@ fn burst_loop(
                 "[SENSORY-INGEST] Dropped {} stale payloads (max_age={:.3}ms)",
                 dropped_stale_payloads,
                 burst_max_sensory_age.as_secs_f64() * 1000.0
-            );
-        }
-        if collapsed_payloads > 0 && burst_num % 120 == 0 {
-            warn!(
-                "[SENSORY-INGEST] Coalesced {} payloads to latest frame(s) in burst window",
-                collapsed_payloads
             );
         }
 
@@ -1722,7 +2492,6 @@ fn burst_loop(
         }
 
         // Track time since last lock release to detect if something held it
-        static LAST_LOCK_RELEASE: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
         #[allow(dead_code)]
         static LAST_BURST_END: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
         static POST_BURST_MISSING_LOGGED: std::sync::atomic::AtomicBool =
@@ -1820,281 +2589,14 @@ fn burst_loop(
                 // APPLY QUEUED PARAMETER UPDATES (before burst processing)
                 // This ensures updates take effect immediately in this burst
                 let pending_updates = parameter_queue.drain_all();
-                if !pending_updates.is_empty() {
-                    let update_start = Instant::now();
-                    let mut applied_count = 0;
+                apply_parameter_updates(&mut npu_lock, pending_updates);
 
-                    info!(
-                        "[PARAM-QUEUE] Processing {} queued updates",
-                        pending_updates.len()
-                    );
-
-                    for update in pending_updates {
-                        let count = match update.parameter_name.as_str() {
-                            "neuron_fire_threshold" | "firing_threshold" => {
-                                if let Some(threshold) = update.value.as_f64() {
-                                    npu_lock.update_cortical_area_threshold(
-                                        update.cortical_idx,
-                                        threshold as f32,
-                                    )
-                                } else {
-                                    0
-                                }
-                            }
-                            // One-shot rewrite of stored per-neuron thresholds. Increment is
-                            // not consulted during fire; only thresholds[] is used after this.
-                            "neuron_fire_threshold_increment" | "firing_threshold_increment" => {
-                                match increment_from_parameter_update(&update) {
-                                    Some((base_threshold, [inc_x, inc_y, inc_z])) => {
-                                        let count = npu_lock
-                                            .update_cortical_area_threshold_with_gradient(
-                                                update.cortical_idx,
-                                                base_threshold,
-                                                inc_x,
-                                                inc_y,
-                                                inc_z,
-                                            );
-                                        if count == 0 {
-                                            warn!(
-                                                "[PARAM-QUEUE] firing_threshold_increment applied to 0 neurons (cortical_idx={}, cortical_id={}, value={})",
-                                                update.cortical_idx,
-                                                update.cortical_id,
-                                                update.value
-                                            );
-                                        }
-                                        count
-                                    }
-                                    None => {
-                                        warn!(
-                                            "[PARAM-QUEUE] firing_threshold_increment skipped: need numeric [x,y,z]/{{x,y,z}}/scalar plus base_threshold (cortical_id={}, value={:?}, base_threshold={:?})",
-                                            update.cortical_id,
-                                            update.value,
-                                            update.base_threshold
-                                        );
-                                        0
-                                    }
-                                }
-                            }
-                            "firing_threshold_increment_x"
-                            | "firing_threshold_increment_y"
-                            | "firing_threshold_increment_z" => {
-                                warn!(
-                                    "[PARAM-QUEUE] per-axis increment {} must be merged into [x,y,z] before queue; skipping (cortical_id={})",
-                                    update.parameter_name, update.cortical_id
-                                );
-                                0
-                            }
-                            // IMPORTANT: firing_threshold_limit is NOT the firing threshold.
-                            // Previously this was (incorrectly) routed into update_cortical_area_threshold(),
-                            // which could set threshold=0 and make downstream neurons fire trivially.
-                            "neuron_firing_threshold_limit" | "firing_threshold_limit" => {
-                                if let Some(limit) = update.value.as_f64() {
-                                    npu_lock.update_cortical_area_threshold_limit(
-                                        update.cortical_idx,
-                                        limit as f32,
-                                    )
-                                } else {
-                                    0
-                                }
-                            }
-                            "neuron_refractory_period" | "refractory_period" | "refrac" => {
-                                if let Some(period) = update.value.as_u64() {
-                                    npu_lock.update_cortical_area_refractory_period(
-                                        update.cortical_idx,
-                                        period as u16,
-                                    )
-                                } else {
-                                    0
-                                }
-                            }
-                            "leak" | "leak_coefficient" | "neuron_leak_coefficient" => {
-                                if let Some(leak) = update.value.as_f64() {
-                                    if (0.0..=1.0).contains(&leak) {
-                                        npu_lock.update_cortical_area_leak(
-                                            update.cortical_idx,
-                                            leak as f32,
-                                        )
-                                    } else {
-                                        0
-                                    }
-                                } else {
-                                    0
-                                }
-                            }
-                            "consecutive_fire_cnt_max"
-                            | "neuron_consecutive_fire_count"
-                            | "consecutive_fire_count" => {
-                                if let Some(limit) = update.value.as_u64() {
-                                    npu_lock.update_cortical_area_consecutive_fire_limit(
-                                        update.cortical_idx,
-                                        limit as u16,
-                                    )
-                                } else {
-                                    0
-                                }
-                            }
-                            "snooze_length" | "neuron_snooze_period" | "snooze_period" => {
-                                if let Some(snooze) = update.value.as_u64() {
-                                    npu_lock.update_cortical_area_snooze_period(
-                                        update.cortical_idx,
-                                        snooze as u16,
-                                    )
-                                } else {
-                                    0
-                                }
-                            }
-                            "neuron_excitability" => {
-                                if let Some(excitability) = update.value.as_f64() {
-                                    if (0.0..=1.0).contains(&excitability) {
-                                        npu_lock.update_cortical_area_excitability(
-                                            update.cortical_idx,
-                                            excitability as f32,
-                                        )
-                                    } else {
-                                        0
-                                    }
-                                } else {
-                                    0
-                                }
-                            }
-                            "neuron_mp_charge_accumulation" | "mp_charge_accumulation" => {
-                                if let Some(accumulation) = update.value.as_bool() {
-                                    let n = npu_lock.update_cortical_area_mp_charge_accumulation(
-                                        update.cortical_idx,
-                                        accumulation,
-                                    );
-                                    if n == 0 {
-                                        tracing::warn!(
-                                            target: "feagi-burst-engine",
-                                            "mp_charge_accumulation update applied to 0 neurons (cortical_idx={}, cortical_id={}); check area index",
-                                            update.cortical_idx,
-                                            update.cortical_id
-                                        );
-                                    }
-                                    n
-                                } else {
-                                    tracing::warn!(
-                                        target: "feagi-burst-engine",
-                                        "mp_charge_accumulation ignored: JSON value must be boolean, got {:?} (cortical_id={})",
-                                        update.value,
-                                        update.cortical_id
-                                    );
-                                    0
-                                }
-                            }
-                            "postsynaptic_current" | "neuron_post_synaptic_potential" => {
-                                if let Some(psp) = update.value.as_f64() {
-                                    let psp_f32 = psp as f32;
-                                    let synapses_updated = npu_lock
-                                        .update_cortical_area_postsynaptic_current(
-                                            update.cortical_idx,
-                                            psp_f32,
-                                        );
-                                    let mappings_updated = npu_lock
-                                        .update_stdp_mapping_psp_for_source(
-                                            update.cortical_idx,
-                                            psp_f32,
-                                        );
-                                    if let Ok(cortical_id) = feagi_structures::genomic::cortical_area::CorticalID::try_from_base_64(
-                                        &update.cortical_id,
-                                    ) {
-                                        npu_lock.set_postsynaptic_current_flag(cortical_id, psp_f32);
-                                    }
-                                    info!(
-                                        target: "feagi-burst-engine",
-                                        "Applied PSP update area={} psp={} synapses_updated={} stdp_mappings_updated={}",
-                                        update.cortical_id,
-                                        psp_f32,
-                                        synapses_updated,
-                                        mappings_updated
-                                    );
-                                    synapses_updated
-                                } else {
-                                    0
-                                }
-                            }
-                            "mp_driven_psp" | "neuron_mp_driven_psp" => {
-                                if let Some(enabled) = update.value.as_bool() {
-                                    match feagi_structures::genomic::cortical_area::CorticalID::try_from_base_64(
-                                        &update.cortical_id,
-                                    ) {
-                                        Ok(cortical_id) => {
-                                            npu_lock.set_mp_driven_psp_flag(cortical_id, enabled);
-                                            1
-                                        }
-                                        Err(_) => 0,
-                                    }
-                                } else {
-                                    0
-                                }
-                            }
-                            "psp_uniform_distribution" | "neuron_psp_uniform_distribution" => {
-                                if let Some(enabled) = update.value.as_bool() {
-                                    match feagi_structures::genomic::cortical_area::CorticalID::try_from_base_64(
-                                        &update.cortical_id,
-                                    ) {
-                                        Ok(cortical_id) => {
-                                            npu_lock.set_psp_uniform_distribution_flag(
-                                                cortical_id,
-                                                enabled,
-                                            );
-                                            1
-                                        }
-                                        Err(_) => 0,
-                                    }
-                                } else {
-                                    0
-                                }
-                            }
-                            "degeneration" | "neuron_degeneracy_coefficient" => {
-                                if let Some(degeneration) = update.value.as_f64() {
-                                    if degeneration < 0.0 {
-                                        0
-                                    } else {
-                                        match feagi_structures::genomic::cortical_area::CorticalID::try_from_base_64(
-                                            &update.cortical_id,
-                                        ) {
-                                            Ok(cortical_id) => {
-                                                npu_lock.set_degeneration_flag(
-                                                    cortical_id,
-                                                    degeneration as f32,
-                                                );
-                                                1
-                                            }
-                                            Err(_) => 0,
-                                        }
-                                    }
-                                } else {
-                                    0
-                                }
-                            }
-                            _ => 0,
-                        };
-
-                        if count > 0 {
-                            applied_count += 1;
-                            if update.parameter_name == "postsynaptic_current"
-                                || update.parameter_name == "neuron_post_synaptic_potential"
-                            {
-                                debug!(
-                                    "[PARAM-QUEUE] Applied {}={} to {} synapses in area {}",
-                                    update.parameter_name, update.value, count, update.cortical_id
-                                );
-                            } else {
-                                debug!(
-                                    "[PARAM-QUEUE] Applied {}={} to {} neurons in area {}",
-                                    update.parameter_name, update.value, count, update.cortical_id
-                                );
-                            }
-                        }
-                    }
-
-                    if applied_count > 0 {
-                        let update_duration = update_start.elapsed();
-                        info!(
-                            "[PARAM-QUEUE] ✓ Applied {} parameter updates in {:?}",
-                            applied_count, update_duration
-                        );
+                // Scheduled stimuli due on this burst index (the burst about to run is
+                // count + 1). Same force-fire path as manual stimulation, so every area of
+                // one entry lands on the same burst.
+                for due in stimulus_schedules.take_due(npu_lock.get_burst_count() + 1) {
+                    for (cortical_id, voxels) in &due.areas {
+                        npu_lock.inject_force_fire_by_coordinates(cortical_id, voxels);
                     }
                 }
 
@@ -2175,7 +2677,10 @@ fn burst_loop(
                         }
                         // Store as Arc to share without cloning
                         let cache_store_start = Instant::now();
-                        *cached_fire_queue.lock().unwrap() = fq_sample.map(Arc::new);
+                        *cached_fire_queue.lock().unwrap() = Some(CachedFireQueue {
+                            burst: result.burst,
+                            sample: fq_sample.map(Arc::new),
+                        });
                         let cache_store_duration = cache_store_start.elapsed();
                         if cache_store_duration.as_millis() > 5 {
                             warn!(
@@ -2504,7 +3009,11 @@ fn burst_loop(
             // This is stored in cached_fire_queue which was set right after process_burst()
             // CRITICAL PERFORMANCE: Already stored as Arc, so we can clone the Arc (cheap) instead of the data
             let sample_start = Instant::now();
-            let fire_data_arc_opt = cached_fire_queue.lock().unwrap().clone(); // Clone Arc, not data!
+            let fire_data_arc_opt = cached_fire_queue
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|c| c.sample.clone()); // Clone Arc, not data!
             let sample_duration = sample_start.elapsed();
             // Lower threshold to catch smaller slowdowns (5ms instead of 10ms)
             if sample_duration.as_millis() > 5 {
@@ -2774,7 +3283,7 @@ fn burst_loop(
                     // If SHM is attached, we write to SHM and skip publisher handoff to avoid doing
                     // two independent serialization paths (maintenance + performance nightmare).
                     if has_shm_writer {
-                        match encode_fire_data_to_xyzp(raw_snapshot, None) {
+                        match encode_fire_data_to_xyzp(raw_snapshot, None, 0, false) {
                             Ok(buffer) => {
                                 let mut viz_writer_lock = viz_shm_writer.lock().unwrap();
                                 if let Some(writer) = viz_writer_lock.as_mut() {
@@ -2860,8 +3369,11 @@ fn burst_loop(
         if needs_motor {
             debug!("[BURST-LOOP] 🎮 MOTOR: Starting motor output generation (shared_fire_data available={})", shared_fire_data_opt.is_some());
 
-            // Use shared fire data from above (Arc - zero cost!)
-            if let Some(ref fire_data_arc) = shared_fire_data_opt {
+            // Use shared fire data from above (Arc - zero cost!). A burst in which nothing fired has
+            // no fire queue sample. Motor output is event-based: see `MotorAgentState`.
+            {
+                let empty_fire_data: Arc<FireQueueSample> = Arc::new(ahash::AHashMap::new());
+                let fire_data_arc = shared_fire_data_opt.as_ref().unwrap_or(&empty_fire_data);
                 // Read subscriptions first so logs reflect whether motor output is actually in use.
                 let subscriptions = motor_subscriptions.read();
                 let has_motor_subscriptions = !subscriptions.is_empty();
@@ -3040,6 +3552,8 @@ fn burst_loop(
                     // Note: We clone motor_snapshot for each agent (acceptable overhead for typical 1-2 agents)
                     let burst_hz = *frequency_hz.lock().unwrap();
 
+                    motor_agent_state.retain(|id, _| subscriptions.contains_key(id));
+
                     for (agent_id, subscribed_cortical_ids) in subscriptions.iter() {
                         let rate_hz = motor_output_rates_hz
                             .read()
@@ -3049,8 +3563,9 @@ fn burst_loop(
 
                         // Gate on burst count: wall-clock gating dropped bursts that finished
                         // a little faster than the previous one when rate == burst rate.
+                        let previous_credit = motor_publish_credit.read().get(agent_id).copied();
                         let Some(credit) = crate::output_rate_gate::accrue_output_credit(
-                            motor_publish_credit.read().get(agent_id).copied(),
+                            previous_credit,
                             rate_hz,
                             burst_hz,
                         ) else {
@@ -3060,6 +3575,32 @@ fn burst_loop(
                             );
                             continue;
                         };
+
+                        let state = motor_agent_state.entry(agent_id.clone()).or_default();
+                        if previous_credit.is_none() {
+                            // Fresh registration: no history with this receiver.
+                            *state = MotorAgentState::default();
+                        }
+
+                        // Event-based output: collect what fired in this agent's subscribed areas.
+                        // Firing from bursts skipped by the rate cap stays pending and is merged.
+                        let fired: RawFireQueueSnapshot = motor_snapshot
+                            .iter()
+                            .filter(|(_, d)| subscribed_cortical_ids.contains(&d.cortical_id))
+                            .map(|(idx, d)| (*idx, d.clone()))
+                            .collect();
+                        state.absorb(fired);
+
+                        // Nothing to say (silent, receiver already told): publish nothing and
+                        // spend no credit; the credit stays capped at one whole output.
+                        let Some(carries_firing) = state.frame_to_send() else {
+                            motor_publish_credit.write().insert(
+                                agent_id.clone(),
+                                crate::output_rate_gate::remaining_output_credit(credit, false),
+                            );
+                            continue;
+                        };
+
                         if !crate::output_rate_gate::is_output_due(credit) {
                             motor_publish_credit
                                 .write()
@@ -3092,17 +3633,24 @@ fn burst_loop(
                         let mut tap_last_error: String = String::new();
 
                         let encode_start = Instant::now();
-                        // Clone for each agent (minimal overhead, and allows zero-copy within encode function)
-                        match encode_fire_data_to_xyzp(motor_snapshot.clone(), cortical_id_filter) {
+                        // Encode the pending firing, or the single trailing empty frame that
+                        // tells the receiver the output ended (`carries_firing == false`).
+                        let motor_burst_id = (burst_num & 0xFFFF) as u16;
+                        match encode_fire_data_to_xyzp(
+                            state.pending.clone(),
+                            cortical_id_filter,
+                            motor_burst_id,
+                            !carries_firing,
+                        ) {
                             Ok(motor_bytes) => {
                                 debug!(
                                     "[BURST-LOOP] 🎮 MOTOR: Encoded {} bytes for agent '{}'",
                                     motor_bytes.len(),
                                     agent_id
                                 );
-                                // Skip if no data (no neurons fired in subscribed areas)
                                 if motor_bytes.is_empty() {
-                                    debug!("[BURST-LOOP] 🎮 MOTOR: Skipping agent '{}' - no matching neurons", agent_id);
+                                    debug!("[BURST-LOOP] 🎮 MOTOR: Skipping agent '{}' - encoder returned no bytes", agent_id);
+                                    state.pending.clear();
                                     continue;
                                 }
 
@@ -3167,6 +3715,7 @@ fn burst_loop(
                                 }
 
                                 if published {
+                                    state.mark_published(carries_firing);
                                     missing_motor_agent_logged.remove(agent_id);
                                     motor_publish_credit.write().insert(
                                         agent_id.clone(),
@@ -3190,20 +3739,28 @@ fn burst_loop(
                         // Commit per-agent stats to the runtime motor tap. We do this even on
                         // failure so external tooling can see the byte count, error message,
                         // and timestamp of the last attempt.
-                        tap_per_agent.insert(
-                            agent_id.clone(),
-                            crate::runtime_taps::AgentPublishStats {
-                                burst_num,
-                                timestamp_ms: crate::runtime_taps::now_unix_ms(),
-                                byte_count: tap_byte_count,
-                                published: tap_published,
-                                last_error: tap_last_error,
-                                subscribed_cortical_ids: subscribed_cortical_ids
-                                    .iter()
-                                    .cloned()
-                                    .collect(),
-                            },
-                        );
+                        let mut agent_stats = crate::runtime_taps::AgentPublishStats {
+                            burst_num,
+                            timestamp_ms: crate::runtime_taps::now_unix_ms(),
+                            byte_count: tap_byte_count,
+                            published: tap_published,
+                            last_error: tap_last_error,
+                            subscribed_cortical_ids: subscribed_cortical_ids
+                                .iter()
+                                .cloned()
+                                .collect(),
+                            frames_published: 0,
+                            trailing_empty_frames: 0,
+                        };
+                        {
+                            let tap = crate::runtime_taps::BurstTaps::instance().motor.read();
+                            agent_stats.carry_counters_from(
+                                tap.per_agent.get(agent_id),
+                                tap_published,
+                                !carries_firing,
+                            );
+                        }
+                        tap_per_agent.insert(agent_id.clone(), agent_stats);
                     }
                     drop(subscriptions);
                 }
@@ -3221,14 +3778,6 @@ fn burst_loop(
                     for (agent_id, stats) in tap_per_agent {
                         tap.per_agent.insert(agent_id, stats);
                     }
-                }
-            } else {
-                // No fire data available
-                static MOTOR_NO_DATA_LOGGED: std::sync::atomic::AtomicBool =
-                    std::sync::atomic::AtomicBool::new(false);
-                if !MOTOR_NO_DATA_LOGGED.load(std::sync::atomic::Ordering::Relaxed) {
-                    info!("[BURST-LOOP] 🎮 MOTOR: No fire data available (shared_fire_data_opt is None)");
-                    MOTOR_NO_DATA_LOGGED.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
             }
         } else {
@@ -3323,6 +3872,12 @@ fn burst_loop(
         {
             let mut last_end = LAST_ITERATION_END.lock().unwrap();
             *last_end = Some(Instant::now());
+        }
+
+        // Stepped burst done (after the motor publish): wake the `step` caller and skip pacing.
+        if stepping {
+            step_gate.finish_one();
+            continue;
         }
 
         // Adaptive sleep (RTOS-friendly timing)
@@ -3446,9 +4001,27 @@ mod tests {
 
         let mut sample = ahash::AHashMap::new();
         sample.insert(7, (vec![1], vec![0], vec![0], vec![0], vec![1.0]));
-        *runner.cached_fire_queue.lock().unwrap() = Some(Arc::new(sample));
+        *runner.cached_fire_queue.lock().unwrap() = Some(CachedFireQueue {
+            burst: 42,
+            sample: Some(Arc::new(sample)),
+        });
         assert!(runner.get_fire_queue_sample().is_some());
+        // The sample is labelled with the burst it was stored with.
+        let (burst, labelled) = runner.get_fire_queue_sample_with_burst().unwrap();
+        assert_eq!(burst, 42);
+        assert_eq!(labelled.len(), 1);
+        // A burst that fired nothing keeps its own number and reports an empty sample.
+        *runner.cached_fire_queue.lock().unwrap() = Some(CachedFireQueue {
+            burst: 43,
+            sample: None,
+        });
+        let (burst, labelled) = runner.get_fire_queue_sample_with_burst().unwrap();
+        assert_eq!(burst, 43);
+        assert!(labelled.is_empty());
+        assert!(runner.get_fire_queue_sample().is_none());
+        assert!(runner.get_fire_queue_counts().is_none());
         runner.clear_cached_fire_queue();
+        assert!(runner.get_fire_queue_sample_with_burst().is_none());
         assert!(runner.get_fire_queue_sample().is_none());
 
         assert!(!runner.is_running());
@@ -3466,6 +4039,292 @@ mod tests {
 
         runner.stop();
         assert!(!runner.is_running());
+    }
+
+    struct PauseNoViz;
+    impl VisualizationPublisher for PauseNoViz {
+        fn publish_raw_fire_queue_for_agent(
+            &self,
+            _agent_id: &str,
+            _fire_data: RawFireQueueSnapshot,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    struct PauseNoMotor;
+    impl MotorPublisher for PauseNoMotor {
+        fn publish_motor(&self, _agent_id: &str, _data: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    fn pause_test_runner(hz: f64) -> BurstLoopRunner {
+        let rust_npu = <crate::RustNPU<
+            feagi_npu_runtime::StdRuntime,
+            f32,
+            crate::backend::CPUBackend,
+        >>::new_cpu_only(1000, 10000, 20);
+        let npu = Arc::new(TracingMutex::new(DynamicNPU::F32(rust_npu), "TestNPU"));
+        BurstLoopRunner::new::<PauseNoViz, PauseNoMotor>(npu, None, None, hz)
+    }
+
+    #[test]
+    fn test_pause_halts_bursts_and_resume_continues() {
+        let mut runner = pause_test_runner(200.0);
+        assert!(runner.pause().is_err(), "pause requires a running loop");
+        runner.start().unwrap();
+        thread::sleep(Duration::from_millis(150));
+        assert!(runner.get_burst_count() >= 1);
+
+        runner.pause().unwrap();
+        assert!(runner.is_paused());
+        // Let an in-flight burst finish, then the counter must stay frozen.
+        thread::sleep(Duration::from_millis(60));
+        let frozen = runner.get_burst_count();
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(runner.get_burst_count(), frozen, "no bursts while paused");
+
+        runner.resume();
+        assert!(!runner.is_paused());
+        thread::sleep(Duration::from_millis(300));
+        assert!(
+            runner.get_burst_count() > frozen,
+            "bursts continue after resume"
+        );
+        runner.stop();
+    }
+
+    #[test]
+    fn test_step_rejected_unless_held() {
+        let mut runner = pause_test_runner(200.0);
+        assert!(runner.step(1).is_err(), "not running");
+        runner.start().unwrap();
+        for _ in 0..10 {
+            assert!(runner.step(1).is_err(), "running, not held");
+        }
+        runner.pause().unwrap();
+        assert!(runner.step(0).is_err(), "n must be >= 1");
+        runner.stop();
+    }
+
+    /// Collects every published motor frame.
+    struct StepProbeMotor(Arc<Mutex<Vec<Vec<u8>>>>);
+    impl MotorPublisher for StepProbeMotor {
+        fn publish_motor(&self, _agent_id: &str, data: &[u8]) -> Result<(), String> {
+            self.0.lock().unwrap().push(data.to_vec());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn test_step_counter_delta_and_no_pacing() {
+        // 1 Hz would make 1000 paced steps take 1000 s; stepping must not wait.
+        let mut runner = pause_test_runner(1.0);
+        runner.start().unwrap();
+        runner.pause().unwrap();
+        thread::sleep(Duration::from_millis(100));
+        let started = Instant::now();
+        let mut expected = runner.get_burst_count();
+        for i in 0..1000u32 {
+            let k = 1 + (i % 3);
+            let after = runner.step(k).unwrap();
+            expected += u64::from(k);
+            assert_eq!(after, expected, "step {i}: counter delta must equal k");
+        }
+        assert!(runner.is_paused(), "engine stays held after step");
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "stepping is unpaced: {:?}",
+            started.elapsed()
+        );
+        runner.stop();
+    }
+
+    #[test]
+    fn test_step_publishes_motor_frame_with_burst_id_start_plus_k() {
+        use feagi_npu_runtime::StdRuntime;
+        use feagi_serialization::FeagiByteContainer;
+
+        let mut rust_npu =
+            <crate::RustNPU<StdRuntime, f32, crate::backend::CPUBackend>>::new_cpu_only(
+                100, 1000, 10,
+            );
+        let motor_id = feagi_structures::genomic::cortical_area::CoreCorticalType::Death
+            .to_cortical_id()
+            .as_base_64();
+        rust_npu.register_cortical_area(3, motor_id.clone());
+        let neuron = rust_npu
+            .add_neuron(
+                1.0,
+                f32::MAX,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                true,
+                3,
+                0,
+                0,
+                0,
+            )
+            .unwrap();
+        let npu = Arc::new(TracingMutex::new(DynamicNPU::F32(rust_npu), "TestNPU"));
+        let frames = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let motor = Arc::new(Mutex::new(StepProbeMotor(frames.clone())));
+        let mut runner =
+            BurstLoopRunner::new::<PauseNoViz, StepProbeMotor>(npu.clone(), None, Some(motor), 1.0);
+        let mut mappings = ahash::AHashMap::new();
+        mappings.insert(3u32, motor_id.clone());
+        runner.refresh_cortical_id_mappings(mappings);
+        let mut ids = ahash::AHashSet::new();
+        ids.insert(motor_id);
+        runner.register_motor_subscriptions("agent-a".to_string(), ids);
+        runner.start().unwrap();
+        runner.pause().unwrap();
+        thread::sleep(Duration::from_millis(100));
+
+        let mut matched = 0;
+        for i in 0..1000u32 {
+            let k = 1 + (i % 2);
+            let start = runner.get_burst_count();
+            frames.lock().unwrap().clear();
+            // Fires on burst 1 of the step; with k = 2 burst 2 sends the trailing empty frame.
+            if let DynamicNPU::F32(n) = &mut *npu.lock().unwrap() {
+                n.inject_sensory_with_potentials(&[(neuron, 128.0)]);
+            }
+            let after = runner.step(k).unwrap();
+            assert_eq!(after, start + u64::from(k), "step {i}: counter delta");
+            let last = frames
+                .lock()
+                .unwrap()
+                .last()
+                .cloned()
+                .unwrap_or_else(|| panic!("step {i}: no motor frame published by return"));
+            let mut container = FeagiByteContainer::new_empty();
+            container.try_write_data_by_copy_and_verify(&last).unwrap();
+            let id = container.get_increment_counter().unwrap();
+            assert_eq!(
+                u64::from(id),
+                (start + u64::from(k)) & 0xFFFF,
+                "step {i}: motor frame carries burst id start+k"
+            );
+            matched += 1;
+        }
+        runner.stop();
+        assert_eq!(matched, 1000);
+    }
+
+    /// Sensory source that hands out queued payloads.
+    struct QueueIntake(Arc<Mutex<std::collections::VecDeque<SensoryIngressPayload>>>);
+    impl SensoryIntake for QueueIntake {
+        fn poll_sensory_data(&mut self) -> Result<Option<SensoryIngressPayload>, String> {
+            Ok(self.0.lock().unwrap().pop_front())
+        }
+    }
+
+    #[test]
+    fn test_step_injects_frame_written_while_held_in_burst_one() {
+        // The sensor tap is process-wide. Other lib tests write it.
+        let _shared_taps = crate::runtime_taps::lock_shared_taps();
+        use feagi_structures::genomic::cortical_area::io_cortical_area_configuration_flag::{
+            FrameChangeHandling, PercentageNeuronPositioning,
+        };
+        use feagi_structures::genomic::cortical_area::IOCorticalAreaConfigurationFlag;
+        use feagi_structures::neuron_voxels::xyzp::{
+            CorticalMappedXYZPNeuronVoxels, NeuronVoxelXYZPArrays,
+        };
+
+        let area = IOCorticalAreaConfigurationFlag::Percentage(
+            FrameChangeHandling::Absolute,
+            PercentageNeuronPositioning::Linear,
+        )
+        .as_io_cortical_id(true, *b"stp", 0u16.into(), 0u8.into());
+        let encode = |x: u32, p: f32| -> Vec<u8> {
+            let mut arrays = NeuronVoxelXYZPArrays::new();
+            arrays.push_raw(x, 0, 0, p);
+            let mut mapped = CorticalMappedXYZPNeuronVoxels::new();
+            mapped.insert(area, arrays);
+            let mut container = feagi_serialization::FeagiByteContainer::new_empty();
+            container
+                .overwrite_byte_data_with_single_struct_data(&mapped, 0)
+                .unwrap();
+            container.get_byte_ref().to_vec()
+        };
+
+        let queue = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+        let mut runner = pause_test_runner(1.0);
+        runner.set_sensory_intake(Arc::new(Mutex::new(QueueIntake(queue.clone()))));
+        runner.start().unwrap();
+        runner.pause().unwrap();
+        thread::sleep(Duration::from_millis(100));
+
+        let tap = || crate::runtime_taps::BurstTaps::instance().sensor_snapshot();
+        let marker_in_tap = |x: u32, p: f32| {
+            let snap = tap();
+            snap.areas.iter().any(|a| {
+                a.cortical_id == area.as_base_64()
+                    && a.samples.iter().any(|s| s.x == x && s.potential == p)
+            })
+        };
+
+        let mut in_burst_one = 0;
+        let mut not_reinjected = 0;
+        for i in 0..1000u32 {
+            let (x, p) = (i % 50, 0.001 + i as f32 * 0.001);
+            // Even steps: the frame is drained while held (10 ms poll). Odd steps: it is
+            // still queued in the intake when the step starts, and is older than one
+            // burst interval at 1 Hz.
+            let received_at = if i % 2 == 0 {
+                Instant::now()
+            } else {
+                Instant::now()
+                    .checked_sub(Duration::from_secs(5))
+                    .unwrap_or_else(Instant::now)
+            };
+            queue.lock().unwrap().push_back(SensoryIngressPayload {
+                bytes: encode(x, p),
+                source_id: Some("src".to_string()),
+                received_at,
+            });
+            if i % 2 == 0 {
+                thread::sleep(Duration::from_millis(25));
+            }
+            runner.step(1).unwrap();
+            if marker_in_tap(x, p) {
+                in_burst_one += 1;
+            }
+            // The frame is used once: a second step does not re-inject it.
+            let burst_after_first = tap().burst_num;
+            runner.step(1).unwrap();
+            if tap().burst_num == burst_after_first {
+                not_reinjected += 1;
+            }
+        }
+        runner.stop();
+        assert_eq!(in_burst_one, 1000, "marker in burst 1 on 1000/1000 steps");
+        assert_eq!(not_reinjected, 1000, "held frame injected once");
+    }
+
+    #[test]
+    fn test_stop_returns_promptly_while_paused() {
+        let mut runner = pause_test_runner(10.0);
+        runner.start().unwrap();
+        thread::sleep(Duration::from_millis(50));
+        runner.pause().unwrap();
+        thread::sleep(Duration::from_millis(100));
+        let t = Instant::now();
+        runner.stop_strict().unwrap();
+        assert!(
+            t.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            t.elapsed()
+        );
+        assert!(!runner.is_running());
+        assert!(!runner.is_paused());
     }
 
     #[test]
@@ -3514,6 +4373,7 @@ mod tests {
                 1.0,      // threshold
                 f32::MAX, // threshold_limit (MAX = no limit, SIMD-friendly encoding)
                 0.0,      // leak_coefficient
+                0.0,      // constant leak
                 0.0,      // resting_potential
                 0,        // neuron_type
                 0,        // refractory_period
@@ -3558,6 +4418,245 @@ mod tests {
             "Expected neuron {} to appear in cached fire queue for cortical_idx=3",
             neuron.0
         );
+    }
+
+    fn motor_area(cortical_id: &str, voxels: &[(u32, u32, u32, f32)]) -> RawFireQueueData {
+        RawFireQueueData {
+            cortical_area_idx: 1,
+            cortical_id: cortical_id.to_string(),
+            neuron_ids: (0..voxels.len() as u32).collect(),
+            coords_x: voxels.iter().map(|v| v.0).collect(),
+            coords_y: voxels.iter().map(|v| v.1).collect(),
+            coords_z: voxels.iter().map(|v| v.2).collect(),
+            potentials: voxels.iter().map(|v| v.3).collect(),
+        }
+    }
+
+    fn sorted_voxels(d: &RawFireQueueData) -> Vec<(u32, u32, u32, f32)> {
+        let mut v: Vec<_> = (0..d.coords_x.len())
+            .map(|i| (d.coords_x[i], d.coords_y[i], d.coords_z[i], d.potentials[i]))
+            .collect();
+        v.sort_by_key(|a| (a.0, a.1, a.2));
+        v
+    }
+
+    #[test]
+    fn test_motor_merge_absolute_keeps_latest() {
+        let mut pending = motor_area("x", &[(0, 0, 0, 1.0), (1, 0, 0, 2.0)]);
+        merge_motor_area_firing(
+            &mut pending,
+            motor_area("x", &[(2, 0, 0, 5.0)]),
+            IoMergeMode::Latest,
+        );
+        assert_eq!(sorted_voxels(&pending), vec![(2, 0, 0, 5.0)]);
+    }
+
+    #[test]
+    fn test_motor_merge_incremental_sums_per_voxel() {
+        let mut pending = motor_area("x", &[(0, 0, 0, 1.0), (1, 0, 0, 2.0)]);
+        merge_motor_area_firing(
+            &mut pending,
+            motor_area("x", &[(1, 0, 0, 3.0), (2, 0, 0, 4.0)]),
+            IoMergeMode::Sum,
+        );
+        assert_eq!(
+            sorted_voxels(&pending),
+            vec![(0, 0, 0, 1.0), (1, 0, 0, 5.0), (2, 0, 0, 4.0)]
+        );
+    }
+
+    #[test]
+    fn test_motor_merge_boolean_unions_with_max_potential() {
+        let mut pending = motor_area("x", &[(0, 0, 0, 1.0), (1, 0, 0, 9.0)]);
+        merge_motor_area_firing(
+            &mut pending,
+            motor_area("x", &[(1, 0, 0, 3.0), (2, 0, 0, 4.0)]),
+            IoMergeMode::Union,
+        );
+        assert_eq!(
+            sorted_voxels(&pending),
+            vec![(0, 0, 0, 1.0), (1, 0, 0, 9.0), (2, 0, 0, 4.0)]
+        );
+    }
+
+    #[test]
+    fn test_motor_merge_mode_without_io_flag_is_latest() {
+        assert_eq!(
+            motor_merge_mode_for_cortical_id("not-a-cortical-id"),
+            IoMergeMode::Latest
+        );
+    }
+
+    #[test]
+    fn test_motor_state_no_fire_publishes_nothing() {
+        let mut state = MotorAgentState::default();
+        for _ in 0..5 {
+            state.absorb(RawFireQueueSnapshot::new());
+            assert_eq!(state.frame_to_send(), None);
+        }
+    }
+
+    #[test]
+    fn test_motor_state_fire_then_silence_sends_one_trailing_empty_frame() {
+        let mut state = MotorAgentState::default();
+        let mut fired = RawFireQueueSnapshot::new();
+        fired.insert(1, motor_area("x", &[(0, 0, 0, 1.0)]));
+        state.absorb(fired);
+        assert_eq!(state.frame_to_send(), Some(true));
+        state.mark_published(true);
+
+        state.absorb(RawFireQueueSnapshot::new());
+        assert_eq!(state.frame_to_send(), Some(false));
+        state.mark_published(false);
+
+        for _ in 0..5 {
+            state.absorb(RawFireQueueSnapshot::new());
+            assert_eq!(state.frame_to_send(), None);
+        }
+    }
+
+    #[test]
+    fn test_motor_state_rate_capped_bursts_merge_until_published() {
+        let mut state = MotorAgentState::default();
+        for p in [1.0, 2.0] {
+            let mut fired = RawFireQueueSnapshot::new();
+            // No IO flag on this id: latest wins.
+            fired.insert(1, motor_area("x", &[(0, 0, 0, p)]));
+            state.absorb(fired);
+        }
+        assert_eq!(state.frame_to_send(), Some(true));
+        assert_eq!(sorted_voxels(&state.pending[&1]), vec![(0, 0, 0, 2.0)]);
+        // A silent burst before the due slot must not drop the pending firing.
+        state.absorb(RawFireQueueSnapshot::new());
+        assert_eq!(state.frame_to_send(), Some(true));
+    }
+
+    #[test]
+    fn test_empty_motor_frame_is_valid_empty_xyzp_with_burst_id() {
+        use feagi_serialization::{FeagiByteContainer, FeagiByteStructureType};
+        use feagi_structures::genomic::cortical_area::CoreCorticalType;
+        use feagi_structures::neuron_voxels::xyzp::CorticalMappedXYZPNeuronVoxels;
+
+        let mut filter = ahash::AHashSet::new();
+        filter.insert("omot00".to_string());
+        // The trailing "output ended" frame is an empty XYZP container.
+        let bytes =
+            encode_fire_data_to_xyzp(RawFireQueueSnapshot::new(), Some(&filter), 0x1234, true)
+                .unwrap();
+        assert!(!bytes.is_empty());
+
+        // Without the emit flag nothing is produced (viz path, and silent motor bursts).
+        assert!(
+            encode_fire_data_to_xyzp(RawFireQueueSnapshot::new(), Some(&filter), 7, false)
+                .unwrap()
+                .is_empty()
+        );
+
+        let mut container = FeagiByteContainer::new_empty();
+        container.try_write_data_by_copy_and_verify(&bytes).unwrap();
+        assert_eq!(container.get_increment_counter().unwrap(), 0x1234);
+        assert_eq!(
+            container.get_contained_struct_types(),
+            vec![FeagiByteStructureType::NeuronCategoricalXYZP]
+        );
+
+        // Decoding an empty frame into a populated receiver clears it (no stale replay).
+        let mut receiver = CorticalMappedXYZPNeuronVoxels::new();
+        let id = CoreCorticalType::Death.to_cortical_id();
+        receiver
+            .ensure_clear_and_borrow_mut(&id)
+            .push_raw(0, 0, 0, 1.0);
+        assert_eq!(receiver.mappings.len(), 1);
+        assert!(container
+            .try_update_struct_from_first_found_struct_of_type(&mut receiver)
+            .unwrap());
+        assert!(receiver.mappings.values().all(|a| a.is_empty()));
+    }
+
+    #[test]
+    fn test_motor_no_frame_published_when_nothing_fires() {
+        struct NoViz;
+        impl VisualizationPublisher for NoViz {
+            fn publish_raw_fire_queue_for_agent(
+                &self,
+                _agent_id: &str,
+                _fire_data: RawFireQueueSnapshot,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        struct CountingMotor(Arc<Mutex<Vec<Vec<u8>>>>);
+        impl MotorPublisher for CountingMotor {
+            fn publish_motor(&self, _agent_id: &str, data: &[u8]) -> Result<(), String> {
+                self.0.lock().unwrap().push(data.to_vec());
+                Ok(())
+            }
+        }
+
+        let rust_npu = <crate::RustNPU<
+            feagi_npu_runtime::StdRuntime,
+            f32,
+            crate::backend::CPUBackend,
+        >>::new_cpu_only(1000, 10000, 20);
+        let npu = Arc::new(TracingMutex::new(DynamicNPU::F32(rust_npu), "TestNPU"));
+        let frames = Arc::new(Mutex::new(Vec::new()));
+        let motor = Arc::new(Mutex::new(CountingMotor(frames.clone())));
+        let mut runner =
+            BurstLoopRunner::new::<NoViz, CountingMotor>(npu, None, Some(motor), 100.0);
+        let mut ids = ahash::AHashSet::new();
+        ids.insert("omot00".to_string());
+        runner.register_motor_subscriptions("agent-a".to_string(), ids);
+
+        runner.start().unwrap();
+        thread::sleep(Duration::from_millis(400));
+        runner.stop();
+
+        let bursts = runner.get_burst_count();
+        assert!(bursts >= 10, "expected >= 10 bursts, got {bursts}");
+        assert_eq!(
+            frames.lock().unwrap().len(),
+            0,
+            "no motor frame may be published while nothing fires"
+        );
+    }
+
+    #[test]
+    fn test_motor_rate_following_burst_rate_tracks_frequency_changes() {
+        struct NoViz;
+        impl VisualizationPublisher for NoViz {
+            fn publish_raw_fire_queue_for_agent(
+                &self,
+                _agent_id: &str,
+                _fire_data: RawFireQueueSnapshot,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        struct NoMotor;
+        impl MotorPublisher for NoMotor {
+            fn publish_motor(&self, _agent_id: &str, _data: &[u8]) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        let rust_npu = <crate::RustNPU<
+            feagi_npu_runtime::StdRuntime,
+            f32,
+            crate::backend::CPUBackend,
+        >>::new_cpu_only(1000, 10000, 20);
+        let npu = Arc::new(TracingMutex::new(DynamicNPU::F32(rust_npu), "TestNPU"));
+        let mut runner = BurstLoopRunner::new::<NoViz, NoMotor>(npu, None, None, 10.0);
+        let ids: ahash::AHashSet<String> = ["omot00".to_string()].into_iter().collect();
+        runner
+            .register_motor_subscriptions_with_rate("follows".to_string(), ids.clone(), 10.0)
+            .unwrap();
+        runner
+            .register_motor_subscriptions_with_rate("slow".to_string(), ids, 5.0)
+            .unwrap();
+        runner.set_frequency(200.0);
+        let rates = runner.motor_output_rates_hz.read();
+        assert_eq!(rates.get("follows").copied(), Some(200.0));
+        assert_eq!(rates.get("slow").copied(), Some(5.0));
     }
 
     #[test]

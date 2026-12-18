@@ -37,11 +37,15 @@
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(feature = "std")]
+pub mod io_plate_scope;
+#[cfg(feature = "std")]
 pub mod loader;
 
 pub mod types;
 pub mod validation;
 
+#[cfg(feature = "std")]
+pub use io_plate_scope::{resolve_io_plate_reservation_scope, INSTALLATION_ID_FILE};
 #[cfg(feature = "std")]
 pub use loader::{apply_cli_overrides, apply_environment_overrides, find_config_file, load_config};
 

@@ -97,8 +97,6 @@ fn derive_capabilities_from_visualization_capability(
     Ok(vec![RegistrationCapabilities::ReceiveNeuronVisualizations])
 }
 
-#[cfg(feature = "feagi-agent")]
-#[allow(dead_code)]
 fn parse_capability_rate_hz(
     capabilities: &HashMap<String, serde_json::Value>,
     capability_key: &str,
@@ -274,6 +272,7 @@ async fn auto_create_cortical_areas_from_device_registrations(
     request_body = AgentRegistrationRequest,
     responses(
         (status = 200, description = "Agent registered successfully", body = AgentRegistrationResponse),
+        (status = 409, description = "Declared dimensions differ from an existing area (error_code registration_depth_conflict)", body = ApiError),
         (status = 500, description = "Registration failed", body = String)
     ),
     tag = "agent"
@@ -287,6 +286,38 @@ pub async fn register_agent(
         request.agent_id, request.agent_type
     );
 
+    // Validate requested publish rates against the runtime burst frequency before
+    // registering anything.
+    let runtime_status = state
+        .runtime_service
+        .get_status()
+        .await
+        .map_err(|e| ApiError::internal(format!("Failed to read runtime status: {}", e)))?;
+    let burst_frequency_hz = runtime_status.frequency_hz;
+    if burst_frequency_hz <= 0.0 {
+        return Err(ApiError::internal(
+            "Invalid burst frequency reported by runtime service".to_string(),
+        ));
+    }
+    let motor_rate_hz = parse_capability_rate_hz(&request.capabilities, "motor")?;
+    if let Some(rate) = motor_rate_hz {
+        if rate > burst_frequency_hz {
+            return Err(ApiError::invalid_input(format!(
+                "motor rate_hz {} exceeds burst frequency {}",
+                rate, burst_frequency_hz
+            )));
+        }
+    }
+    let visualization_rate_hz = parse_capability_rate_hz(&request.capabilities, "visualization")?;
+    if let Some(rate) = visualization_rate_hz {
+        if rate > burst_frequency_hz {
+            return Err(ApiError::invalid_input(format!(
+                "visualization rate_hz {} exceeds burst frequency {}",
+                rate, burst_frequency_hz
+            )));
+        }
+    }
+
     // Extract device_registrations from capabilities
     let device_registrations_opt = request
         .capabilities
@@ -295,6 +326,19 @@ pub async fn register_agent(
 
     // Clone device_regs before async operations to avoid borrow issues
     let device_regs_for_autocreate = device_registrations_opt.clone();
+
+    // Registration never resizes an existing area: refuse before storing or creating anything.
+    #[cfg(feature = "feagi-agent")]
+    if let Some(device_regs) = &device_registrations_opt {
+        let conflicts = crate::common::agent_registration::registration_dimension_conflicts(
+            &state,
+            device_regs,
+        )
+        .await;
+        if !conflicts.is_empty() {
+            return Err(crate::common::agent_registration::registration_conflict_error(&conflicts));
+        }
+    }
 
     // Store device registrations in handler if provided (no await here)
     let handler_available = if let Some(device_regs) = &device_registrations_opt {
@@ -321,30 +365,43 @@ pub async fn register_agent(
         auto_create_cortical_areas_from_device_registrations(&state, &device_regs).await;
     }
 
-    // Register visualization subscription if visualization capability is present
-    if let Some(viz) = request.capabilities.get("visualization") {
-        if let Some(rate_hz) = viz.get("rate_hz").and_then(|v| v.as_f64()) {
-            if rate_hz > 0.0 {
-                match state
-                    .runtime_service
-                    .register_visualization_subscriptions(&request.agent_id, rate_hz)
-                    .await
-                {
-                    Ok(_) => {
-                        info!(
-                            "✅ [API] Registered visualization subscription for agent '{}' at {}Hz",
-                            request.agent_id, rate_hz
-                        );
-                    }
-                    Err(e) => {
-                        warn!(
-                            "⚠️  [API] Failed to register visualization subscription for agent '{}': {}",
-                            request.agent_id, e
-                        );
-                    }
-                }
-            }
+    // Register motor subscriptions when output units are declared
+    if let Some(device_regs) = &device_registrations_opt {
+        let output_units_present = device_regs
+            .get("output_units_and_decoder_properties")
+            .and_then(|v| v.as_object())
+            .map(|v| !v.is_empty())
+            .unwrap_or(false);
+        if output_units_present {
+            let cortical_ids =
+                crate::common::agent_registration::derive_motor_cortical_ids_from_device_registrations(
+                    device_regs,
+                )
+                .map_err(ApiError::invalid_input)?;
+            state
+                .runtime_service
+                .register_motor_subscriptions(
+                    &request.agent_id,
+                    cortical_ids.into_iter().collect(),
+                    motor_rate_hz.unwrap_or(burst_frequency_hz),
+                )
+                .await
+                .map_err(ApiError::from)?;
         }
+    }
+
+    // Register visualization subscription if visualization capability is present
+    if request.capabilities.contains_key("visualization") {
+        let rate_hz = visualization_rate_hz.unwrap_or(burst_frequency_hz);
+        state
+            .runtime_service
+            .register_visualization_subscriptions(&request.agent_id, rate_hz)
+            .await
+            .map_err(ApiError::from)?;
+        info!(
+            "✅ [API] Registered visualization subscription for agent '{}' at {}Hz",
+            request.agent_id, rate_hz
+        );
     }
 
     // Get available endpoints from handler and build TransportConfig objects
@@ -602,6 +659,7 @@ pub async fn deregister_agent(
     request_body = ManualStimulationRequest,
     responses(
         (status = 200, description = "Manual stimulation result", body = ManualStimulationResponse),
+        (status = 400, description = "Invalid stimulation mode or potential"),
         (status = 500, description = "Stimulation failed")
     ),
     tag = "agent"
@@ -610,6 +668,12 @@ pub async fn manual_stimulation(
     State(state): State<ApiState>,
     Json(request): Json<ManualStimulationRequest>,
 ) -> ApiResult<Json<ManualStimulationResponse>> {
+    let potential = feagi_services::traits::agent_service::resolve_stimulation_potential(
+        request.potential,
+        "potential",
+    )
+    .map_err(ApiError::invalid_input)?;
+
     let agent_service = state
         .agent_service
         .as_ref()
@@ -631,7 +695,7 @@ pub async fn manual_stimulation(
     };
 
     match agent_service
-        .manual_stimulation(request.stimulation_payload, mode)
+        .manual_stimulation(request.stimulation_payload, mode, potential)
         .await
     {
         Ok(result) => {
@@ -673,6 +737,11 @@ pub async fn manual_stimulation(
                         .collect()
                 })
                 .unwrap_or_default();
+            let applied_potential = result
+                .get("applied_potential")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(potential);
             let error = result
                 .get("error")
                 .and_then(|v| v.as_str())
@@ -687,6 +756,7 @@ pub async fn manual_stimulation(
                 mode,
                 successful_areas,
                 failed_areas,
+                applied_potential,
                 error,
             }))
         }
@@ -1318,6 +1388,7 @@ pub async fn export_device_registrations(
         (status = 200, description = "Device registrations imported successfully", body = DeviceRegistrationImportResponse),
         (status = 400, description = "Invalid device registration configuration"),
         (status = 404, description = "Agent not found"),
+        (status = 409, description = "Declared dimensions differ from an existing area (error_code registration_depth_conflict)", body = ApiError),
         (status = 500, description = "Failed to import device registrations")
     ),
     tag = "agent"
@@ -1365,6 +1436,14 @@ pub async fn import_device_registrations(
     // Store device registrations in agent_handler
     #[cfg(feature = "feagi-agent")]
     {
+        let conflicts = crate::common::agent_registration::registration_dimension_conflicts(
+            &state,
+            &request.device_registrations,
+        )
+        .await;
+        if !conflicts.is_empty() {
+            return Err(crate::common::agent_registration::registration_conflict_error(&conflicts));
+        }
         let parsed_agent_id = parse_agent_id_base64(&agent_id)?;
         if let Some(handler) = &state.agent_handler {
             let mut handler_guard = handler.lock().unwrap();
@@ -1417,5 +1496,79 @@ pub async fn import_device_registrations(
             ),
             agent_id,
         }))
+    }
+}
+
+/// `GET /v1/agent/registration_diff?agent_id=<base64>`
+///
+/// Declared vs live geometry for every cortical area an agent's stored device
+/// registrations resolve to. Without `agent_id`, every agent with stored
+/// registrations is listed; with it, only that agent (empty list when it has none).
+///
+/// Response: `{ "agents": [ { "agent_id", "areas": [ { "cortical_id" (base64),
+/// "name", "direction" ("ipu" | "opu"), "declared_dimensions" [x,y,z],
+/// "declared_per_device_dimensions" [x,y,z], "declared_device_count",
+/// "live_dimensions" [x,y,z] | null, "live_per_device_dimensions" [x,y,z] | null,
+/// "live_device_count" | null, "matches" } ] } ] }`.
+///
+/// "declared" is derived exactly as auto-create derives the area it would build
+/// (encoder widths, grouped scalar strips, device counts); "live" is the connectome's
+/// current area (null when it does not exist). `matches` is false whenever any of
+/// dimensions, per-device dimensions or device count differ, including a live area
+/// the user widened beyond its registration (re-registration keeps that width).
+#[utoipa::path(
+    get,
+    path = "/v1/agent/registration_diff",
+    params(
+        ("agent_id" = Option<String>, Query, description = "Base64 agent ID; all agents when absent")
+    ),
+    responses(
+        (status = 200, description = "Declared vs live area geometry per agent", body = RegistrationDiffResponse),
+        (status = 400, description = "Invalid agent_id"),
+        (status = 500, description = "agent_handler is not configured")
+    ),
+    tag = "agent"
+)]
+pub async fn get_registration_diff(
+    State(state): State<ApiState>,
+    Query(query): Query<RegistrationDiffQuery>,
+) -> ApiResult<Json<RegistrationDiffResponse>> {
+    #[cfg(feature = "feagi-agent")]
+    {
+        use crate::common::agent_registration::diff_device_registrations;
+
+        let agent_filter = match query.agent_id.as_deref().map(str::trim) {
+            Some(id) if !id.is_empty() => Some(parse_agent_id_base64(id)?),
+            _ => None,
+        };
+        let handler = state
+            .agent_handler
+            .as_ref()
+            .ok_or_else(|| ApiError::internal("agent_handler is not configured"))?;
+        // Clone the registrations out so the std mutex is not held across awaits.
+        let registrations: Vec<(String, serde_json::Value)> = {
+            let handler_guard = handler.lock().unwrap();
+            let mut rows: Vec<(String, serde_json::Value)> = handler_guard
+                .get_device_registrations_by_agent_store()
+                .iter()
+                .filter(|(agent_id, _)| agent_filter.is_none_or(|wanted| **agent_id == wanted))
+                .map(|(agent_id, regs)| (agent_id.to_base64(), regs.clone()))
+                .collect();
+            rows.sort_by(|a, b| a.0.cmp(&b.0));
+            rows
+        };
+
+        let mut agents = Vec::with_capacity(registrations.len());
+        for (agent_id, regs) in registrations {
+            let areas = diff_device_registrations(&state, &regs).await;
+            agents.push(RegistrationDiffAgent { agent_id, areas });
+        }
+        Ok(Json(RegistrationDiffResponse { agents }))
+    }
+
+    #[cfg(not(feature = "feagi-agent"))]
+    {
+        let _ = (state, query);
+        Ok(Json(RegistrationDiffResponse { agents: Vec::new() }))
     }
 }

@@ -5,7 +5,7 @@ use crate::data_types::descriptors::PercentageChannelDimensionality;
 use crate::data_types::descriptors::{
     ImageFrameProperties, MiscDataDimensions, SegmentedImageFrameProperties,
 };
-use crate::data_types::{AudioSpectrumFrame, AudioSpectrumProperties};
+use crate::data_types::{AudioSpectrumFrame, AudioSpectrumProperties, MidiFrame, MidiProperties};
 // Several of these symbols are referenced only from inside the
 // `sensor_unit_functions!` macro after `@generate_similar_functions`
 // expansion; the compiler sees them as required only when at least one
@@ -15,7 +15,7 @@ use crate::data_types::{AudioSpectrumFrame, AudioSpectrumProperties};
 // type" error inside the macro expansion, not at this `use` line.
 use crate::data_types::{
     GazeProperties, ImageFrame, MiscData, Percentage, Percentage3D, RawIMU, SegmentedImageFrame,
-    SignedPercentage3D, SignedPercentage4D, RAW_IMU_SUBUNIT_COUNT,
+    SignedPercentage, SignedPercentage3D, SignedPercentage4D, RAW_IMU_SUBUNIT_COUNT,
 };
 use crate::neuron_voxel_coding::xyzp::encoders::*;
 use crate::neuron_voxel_coding::xyzp::NeuronVoxelXYZPEncoder;
@@ -53,6 +53,7 @@ macro_rules! sensor_unit_functions {
                     $(default_firing_threshold: $default_firing_threshold:expr,)?
                     $(default_firing_threshold_increment: [$default_firing_threshold_increment_x:expr, $default_firing_threshold_increment_y:expr, $default_firing_threshold_increment_z:expr],)?
                     $(default_mp_charge_accumulation: $default_mp_charge_accumulation:expr,)?
+                    $(default_sensory_hold_last_frame: $default_sensory_hold_last_frame:expr,)?
                     cortical_type_parameters: {
                         $($param_name:ident: $param_type:ty),* $(,)?
                     },
@@ -304,6 +305,50 @@ macro_rules! sensor_unit_functions {
         }
 
         sensor_unit_functions!(@generate_similar_functions $sensory_unit, Percentage3D);
+    };
+
+    // Arm for WrappedIOType::SignedPercentage (scalar, signed in [-1, 1])
+    //
+    // Sign encoding comes from the shared percentage encoder: Linear positioning uses one X
+    // column per channel with sign along Z (z = 0 is +1.0, z = depth - 1 is -1.0); Fractional
+    // positioning uses two X columns per channel (positive lobe, negative lobe).
+    (@generate_functions
+        $sensory_unit:ident,
+        SignedPercentage
+    ) => {
+        ::paste::paste! {
+            pub fn [<$sensory_unit:snake _register>](
+                &mut self,
+                unit: CorticalUnitIndex,
+                number_channels: CorticalChannelCount,
+                frame_change_handling: FrameChangeHandling,
+                z_neuron_resolution: NeuronDepth,
+                percentage_neuron_positioning: PercentageNeuronPositioning
+                ) -> Result<(), FeagiDataError>
+            {
+                let cortical_id: CorticalID = SensoryCorticalUnit::[<get_cortical_ids_array_for_ $sensory_unit:snake _with_parameters>](frame_change_handling, percentage_neuron_positioning, unit)[0];
+                let encoder: Box<dyn NeuronVoxelXYZPEncoder + Sync + Send> = PercentageNeuronVoxelXYZPEncoder::new_box(
+                    cortical_id,
+                    z_neuron_resolution,
+                    number_channels,
+                    percentage_neuron_positioning,
+                    true,
+                    PercentageChannelDimensionality::D1
+                )?;
+
+                let io_props: serde_json::Map<String, serde_json::Value> = json!({
+                    "frame_change_handling": frame_change_handling,
+                    "percentage_neuron_positioning": percentage_neuron_positioning
+                }).as_object().unwrap().clone();
+
+                // The cache slot must wrap SignedPercentage so later _write calls pass the type guard.
+                let initial_val: WrappedIOData = WrappedIOType::SignedPercentage.create_blank_data_of_type()?;
+                self.register(SensoryCorticalUnit::$sensory_unit, unit, encoder, io_props, number_channels, initial_val)?;
+                Ok(())
+            }
+        }
+
+        sensor_unit_functions!(@generate_similar_functions $sensory_unit, SignedPercentage);
     };
 
     // Arm for WrappedIOType::SignedPercentage_4D
@@ -621,6 +666,43 @@ macro_rules! sensor_unit_functions {
 
         sensor_unit_functions!(@generate_similar_functions $sensory_unit, AudioSpectrumFrame);
     };
+
+    // Arm for WrappedIOType::MidiFrame: two areas (Notes, Expression) written by one encoder.
+    (@generate_functions
+        $sensory_unit:ident,
+        MidiFrame
+    ) => {
+        ::paste::paste! {
+            pub fn [<$sensory_unit:snake _register>](
+                &mut self,
+                unit: CorticalUnitIndex,
+                number_channels: CorticalChannelCount,
+                frame_change_handling: FrameChangeHandling,
+                midi_properties: MidiProperties,
+                percentage_neuron_positioning: PercentageNeuronPositioning,
+                ) -> Result<(), FeagiDataError>
+            {
+                let cortical_ids = SensoryCorticalUnit::[<get_cortical_ids_array_for_ $sensory_unit:snake _with_parameters>](frame_change_handling, percentage_neuron_positioning, unit);
+                let encoder: Box<dyn NeuronVoxelXYZPEncoder + Sync + Send> = MidiInputNeuronVoxelXYZPEncoder::new_box(
+                    cortical_ids[0],
+                    cortical_ids[1],
+                    midi_properties,
+                    percentage_neuron_positioning,
+                    number_channels)?;
+
+                let io_props: serde_json::Map<String, serde_json::Value> = json!({
+                    "frame_change_handling": frame_change_handling,
+                    "percentage_neuron_positioning": percentage_neuron_positioning
+                }).as_object().unwrap().clone();
+
+                let initial_val: WrappedIOData = WrappedIOType::MidiFrame(Some(midi_properties)).create_blank_data_of_type()?;
+                self.register(SensoryCorticalUnit::$sensory_unit, unit, encoder, io_props, number_channels, initial_val)?;
+                Ok(())
+            }
+        }
+
+        sensor_unit_functions!(@generate_similar_functions $sensory_unit, MidiFrame);
+    };
 }
 
 pub struct SensorDeviceCache {
@@ -631,6 +713,9 @@ pub struct SensorDeviceCache {
     previous_burst: Instant,
     neurons_encoded_signal: FeagiSignal<CorticalMappedXYZPNeuronVoxels>,
     bytes_encoded_signal: FeagiSignal<FeagiByteContainer>,
+    /// Local unit index -> unit index FEAGI assigned. Applied when encoders are baked; kept
+    /// across [`Self::reset`] because it belongs to the session, not to the devices.
+    unit_index_overrides: HashMap<(SensoryCorticalUnit, CorticalUnitIndex), CorticalUnitIndex>,
 }
 
 impl fmt::Debug for SensorDeviceCache {
@@ -663,7 +748,39 @@ impl SensorDeviceCache {
             previous_burst: Instant::now(),
             neurons_encoded_signal: FeagiSignal::new(),
             bytes_encoded_signal: FeagiSignal::new(),
+            unit_index_overrides: HashMap::new(),
         }
+    }
+
+    /// Replaces the assigned unit indexes and bakes every registered encoder again with them
+    /// (`local index -> assigned index`; units without an entry use their local index). Devices
+    /// registered or imported later are baked with the overrides too. Call before data flows.
+    pub fn set_unit_index_overrides(
+        &mut self,
+        overrides: HashMap<(SensoryCorticalUnit, CorticalUnitIndex), CorticalUnitIndex>,
+    ) -> Result<(), FeagiDataError> {
+        self.unit_index_overrides = overrides;
+        for ((sensory_unit, local_index), cache) in self.sensor_cortical_unit_caches.iter_mut() {
+            let baked = self
+                .unit_index_overrides
+                .get(&(*sensory_unit, *local_index))
+                .copied()
+                .unwrap_or(*local_index);
+            cache.rebake_encoder_for_unit_index(sensory_unit, baked)?;
+        }
+        Ok(())
+    }
+
+    /// The unit index the encoder of `(sensory_unit, local_index)` is baked with.
+    pub fn baked_unit_index(
+        &self,
+        sensory_unit: SensoryCorticalUnit,
+        local_index: CorticalUnitIndex,
+    ) -> CorticalUnitIndex {
+        self.unit_index_overrides
+            .get(&(sensory_unit, local_index))
+            .copied()
+            .unwrap_or(local_index)
     }
 
     // Clears all registered devices and cache, to allow setting up again
@@ -805,10 +922,14 @@ impl SensorDeviceCache {
                     unit_definition,
                     encoder_definition,
                 )?;
-                self.sensor_cortical_unit_caches.insert(
-                    (*sensory_unit, unit_definition.cortical_unit_index),
-                    new_unit,
-                );
+                let mut new_unit = new_unit;
+                let local_index = unit_definition.cortical_unit_index;
+                let baked = self.baked_unit_index(*sensory_unit, local_index);
+                if baked != local_index {
+                    new_unit.rebake_encoder_for_unit_index(sensory_unit, baked)?;
+                }
+                self.sensor_cortical_unit_caches
+                    .insert((*sensory_unit, local_index), new_unit);
             }
         }
         Ok(())
@@ -857,15 +978,18 @@ impl SensorDeviceCache {
             )));
         }
 
-        self.sensor_cortical_unit_caches.insert(
-            (sensor_type, unit_index),
-            SensoryCorticalUnitCache::new(
-                neuron_encoder,
-                io_configuration_flags,
-                number_channels,
-                initial_cached_value,
-            )?,
-        );
+        let mut new_unit = SensoryCorticalUnitCache::new(
+            neuron_encoder,
+            io_configuration_flags,
+            number_channels,
+            initial_cached_value,
+        )?;
+        let baked = self.baked_unit_index(sensor_type, unit_index);
+        if baked != unit_index {
+            new_unit.rebake_encoder_for_unit_index(&sensor_type, baked)?;
+        }
+        self.sensor_cortical_unit_caches
+            .insert((sensor_type, unit_index), new_unit);
 
         Ok(())
     }
@@ -920,8 +1044,8 @@ impl SensorDeviceCache {
 
     //region Metadata
 
-    #[allow(dead_code)]
-    fn get_unit_friendly_name(
+    /// Friendly name (label) of a registered sensor unit, if one was set.
+    pub fn get_unit_friendly_name(
         &self,
         sensor_type: SensoryCorticalUnit,
         unit_index: CorticalUnitIndex,
@@ -931,8 +1055,9 @@ impl SensorDeviceCache {
         Ok(sensor_stream_caches.get_friendly_name())
     }
 
-    #[allow(dead_code)]
-    fn set_unit_friendly_name(
+    /// Sets the friendly name (label) of a registered sensor unit, any type. It is exported
+    /// as the unit's `friendly_name` in the registration JSON; `None` clears it.
+    pub fn set_unit_friendly_name(
         &mut self,
         sensor_type: SensoryCorticalUnit,
         unit_index: CorticalUnitIndex,
@@ -940,8 +1065,7 @@ impl SensorDeviceCache {
     ) -> Result<(), FeagiDataError> {
         let sensor_stream_caches =
             self.try_get_sensory_channel_stream_caches_mut(sensor_type, unit_index)?;
-        sensor_stream_caches.set_friendly_name(friendly_name);
-        Ok(())
+        sensor_stream_caches.set_friendly_name(friendly_name)
     }
 
     //endregion
@@ -1093,5 +1217,52 @@ impl SensorDeviceCache {
 impl fmt::Display for SensorDeviceCache {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> std::fmt::Result {
         Ok(writeln!(f, "Motor Device Cache:")?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A unit label set on the cache is exported as the unit's `friendly_name`.
+    #[test]
+    fn midi_input_unit_label_round_trips_into_registration_json() {
+        let unit0 = CorticalUnitIndex::from(0u16);
+        let mut cache = SensorDeviceCache::new();
+        cache
+            .midi_input_register(
+                unit0,
+                CorticalChannelCount::new(1).unwrap(),
+                FrameChangeHandling::Absolute,
+                MidiProperties::new(128, 10).unwrap(),
+                PercentageNeuronPositioning::Linear,
+            )
+            .unwrap();
+        assert_eq!(
+            cache
+                .get_unit_friendly_name(SensoryCorticalUnit::MidiInput, unit0)
+                .unwrap(),
+            &None
+        );
+        cache
+            .set_unit_friendly_name(
+                SensoryCorticalUnit::MidiInput,
+                unit0,
+                Some("Lead".to_string()),
+            )
+            .unwrap();
+        assert!(cache
+            .set_unit_friendly_name(
+                SensoryCorticalUnit::MidiInput,
+                CorticalUnitIndex::from(9u16),
+                None
+            )
+            .is_err());
+
+        let mut definition = JSONInputOutputDefinition::new();
+        cache.export_to_input_definition(&mut definition).unwrap();
+        let exported = definition.get_input_units_and_encoder_properties();
+        let units = exported.get(&SensoryCorticalUnit::MidiInput).unwrap();
+        assert_eq!(units[0].0.friendly_name.as_deref(), Some("Lead"));
     }
 }

@@ -46,8 +46,15 @@ Licensed under the Apache License, Version 2.0
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 // Core modules
+mod amalgamation_fit;
+mod amalgamation_modulators;
 mod amalgamation_remap;
+pub mod area_property_table;
+#[cfg(feature = "connectome-artifact")]
+pub mod brain_artifact;
 pub mod circuit;
+#[cfg(feature = "connectome-artifact")]
+pub mod connectome;
 pub mod converter_flat;
 pub mod converter_flat_full;
 pub mod converter_hierarchical_to_flat;
@@ -57,15 +64,29 @@ pub mod genome;
 pub mod modulators;
 pub mod plasticity_detector;
 pub mod random;
+pub mod randomizer_seed;
 pub mod runtime;
 pub mod storage;
 pub mod templates;
 pub mod types;
+pub mod units;
 pub mod validator;
 
 // Re-export commonly used types
+pub use amalgamation_fit::{
+    fit_areas, plan_host_lookup_ids, validate_plan, AdapterArea, AdapterPlan, AreaFit, FitPlan,
+    FitPlanError, PatternBounds, PlanContext, PlanMapping, PlanMorphology,
+};
+pub use amalgamation_modulators::{
+    apply_modulator_name_map, plan_amalgamation_classifiers, plan_amalgamation_modulators,
+    AmalgamationModulatorPlan, HostModulator, ModulatorCollisionPolicy, PlannedAdoptedModulator,
+    PlannedOwnedModulator,
+};
 pub use amalgamation_remap::{
-    designated_io_lists_for_cloned_circuit, remap_guest_custom_memory_cortical_ids_for_amalgamation,
+    apply_driver_remap, designated_io_lists_for_cloned_circuit, plan_amalgamation_regions,
+    remap_classifier_area_fields, remap_guest_custom_memory_cortical_ids_for_amalgamation,
+    remap_region_io_lists, rename_runtime_genome_areas, rewrite_area_properties,
+    AmalgamationRegionPlan, AmalgamationRegionSpec,
 };
 pub use converter_flat::convert_flat_to_hierarchical;
 pub use converter_flat_full::convert_flat_to_hierarchical_full;
@@ -83,11 +104,11 @@ pub use genome::{
     load_genome_from_json, load_genome_value_with_report, load_genome_with_report,
     load_genome_with_report_from_file, migrate_genome, migrate_genome_json_to_current,
     migrate_genome_value_to_current, peek_quantization_precision, save_genome_to_file,
-    save_genome_to_json, subset_runtime_genome_for_region_branch,
-    validate_genome_artifact_file_name, wrap_parentless_regions_under_named_root, ChainResult,
-    GenomeArtifactCodec, GenomeArtifactEncoding, GenomeParser, GenomeSaver,
-    JsonGenomeArtifactCodec, MigrationResult, ParsedGenome, GENOME_ARTIFACT_EXTENSION,
-    GENOME_ARTIFACT_MEDIA_TYPE,
+    save_genome_to_json, strip_io_reservations_for_sharing,
+    subset_runtime_genome_for_region_branch, validate_genome_artifact_file_name,
+    wrap_parentless_regions_under_named_root, ChainResult, GenomeArtifactCodec,
+    GenomeArtifactEncoding, GenomeParser, GenomeSaver, JsonGenomeArtifactCodec, MigrationResult,
+    ParsedGenome, GENOME_ARTIFACT_EXTENSION, GENOME_ARTIFACT_MEDIA_TYPE,
 };
 pub use modulators::{
     driver_locked_properties, driver_locked_property_names, parse_modulator_registry,
@@ -95,8 +116,15 @@ pub use modulators::{
 };
 pub use plasticity_detector::{
     extract_memory_properties, genome_has_plasticity, validate_memory_mp_properties,
-    MemoryAreaProperties, MpChangeMode, MP_CHANGE_MODE_KEY, MP_DELTA_QUANTIZATION_KEY,
-    MP_LEARNING_ENABLED_KEY, MP_RATIO_QUANTIZATION_KEY,
+    LtmEvictionMode, MemoryAreaProperties, MpChangeMode, ReplayTrigger, CAPTURE_MAX_BURSTS_KEY,
+    DEFAULT_MEMORY_FIRING_THRESHOLD, LTM_EVICTION_KEY, MEMORY_NEURON_CAP_KEY, MP_CHANGE_MODE_KEY,
+    MP_DELTA_QUANTIZATION_KEY, MP_LEARNING_ENABLED_KEY, MP_RATIO_QUANTIZATION_KEY,
+    REPLAY_TRIGGER_KEY,
+};
+pub use randomizer_seed::{
+    ensure_randomizer_seed, ensure_randomizer_seeds_in_genome, ensure_randomizer_seeds_in_rules,
+    generate_rule_seed, is_randomizer_rule, rule_seed, MAX_GENERATED_RULE_SEED,
+    RANDOMIZER_MORPHOLOGY_ID, RULE_SEED_KEY,
 };
 pub use runtime::{
     GenomeMetadata, GenomeSignatures, GenomeStats, Morphology, MorphologyParameters,

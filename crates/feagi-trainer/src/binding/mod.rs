@@ -36,12 +36,13 @@ pub mod profile;
 #[cfg(feature = "remote-runtime")]
 pub mod remote_runtime;
 pub mod reward;
+pub mod reward_targets;
 pub mod runtime;
 pub mod segmentation_mask_decoder;
 pub mod stub_runtime;
 
 pub use class_decoder::ClassDecoder;
-pub use decoder::{DecoderPlugin, SlotDecoder};
+pub use decoder::{class_from_scores, DecoderPlugin, SlotDecoder};
 pub use encoder::{EncoderPlugin, ObservationEncoder, TickEncoder};
 pub use encoding_scheme::{BinSpacing, EncodingScheme, ResolvedEncodingScheme};
 pub use environment::{Action, Environment, Observation, StepOutcome, StubEnvironment};
@@ -60,6 +61,7 @@ pub use reward::{
     AffectChannel, EnvironmentRewardPolicy, NoAffectReward, PainPleasureReward, RewardPolicy,
     RewardSignal, SegmentationOverlapReward, SurvivalReward,
 };
+pub use reward_targets::{RewardModulatorTarget, RewardTargets, REWARD_MODULATOR_TYPE};
 pub use runtime::FeagiRuntime;
 pub use segmentation_mask_decoder::SegmentationMaskDecoder;
 pub use stub_runtime::StubFeagiRuntime;

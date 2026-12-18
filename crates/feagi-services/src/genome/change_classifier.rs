@@ -100,6 +100,8 @@ impl CorticalChangeClassifier {
             // burst engine by `sync_modulators_from_genome`; no neuron or synapse rebuild.
             "modulators",
             "spike_train",
+            // Sensor cadence hold: read by the burst loop from a cache refreshed on update.
+            "sensory_hold_last_frame",
             // IO coding updates (cortical ID remap)
             "coding_signage",
             "coding_behavior",
@@ -136,6 +138,8 @@ impl CorticalChangeClassifier {
             "leak_coefficient",
             "neuron_leak_coefficient",
             "leak",
+            // Constant leak: applied in place to the area's neurons, no rebuild
+            "neuron_constant_leak",
             // NOTE: leak_variability is in special_parameters() - requires rebuild
             // Consecutive fire parameters
             "consecutive_fire_cnt_max",
@@ -147,6 +151,7 @@ impl CorticalChangeClassifier {
             "snooze_period",
             // Excitability
             "neuron_excitability",
+            "excitability",
             // Degeneration
             "degeneration",
             "neuron_degeneracy_coefficient",
@@ -168,6 +173,11 @@ impl CorticalChangeClassifier {
             "mp_change_mode",
             "mp_delta_quantization",
             "mp_ratio_quantization",
+            // Memory neuron cap and eviction policy (applied live, neurons are kept)
+            "memory_neuron_cap",
+            "ltm_eviction",
+            "replay_trigger",
+            "capture_max_bursts",
             // Membrane potential
             "mp_charge_accumulation",
             "neuron_mp_charge_accumulation",
@@ -179,6 +189,7 @@ impl CorticalChangeClassifier {
             "neuron_psp_uniform_distribution",
             // Plasticity
             "plasticity_constant",
+            "neuron_plasticity_constant",
             // Burst engine
             "burst_engine_active",
             // Opt-in LIF homeostatic leak (JSON object; no synapse rebuild)

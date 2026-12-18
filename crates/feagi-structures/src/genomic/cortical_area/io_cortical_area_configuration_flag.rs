@@ -218,6 +218,142 @@ impl IOCorticalAreaConfigurationFlag {
     }
 }
 
+/// The port-describing fields an IO flag defines (see
+/// [`IOCorticalAreaConfigurationFlag::port_encoding_fields`]). `None` means the flag does not define it.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub struct PortEncodingFields {
+    /// Variant name, e.g. `"SignedPercentage3D"`.
+    pub kind: &'static str,
+    pub signed: Option<bool>,
+    pub frame: Option<FrameChangeHandling>,
+    pub positioning: Option<PercentageNeuronPositioning>,
+}
+
+impl IOCorticalAreaConfigurationFlag {
+    /// The fields this flag defines for describing a port (kind, signed, frame, positioning).
+    ///
+    /// * `Boolean`: kind and `signed = false` (it has no frame handling or positioning).
+    /// * `Percentage*` and `SignedPercentage*`: all four (`signed` is true for `SignedPercentage*`).
+    /// * `CartesianPlane`, `Misc`, `PoseEstimation`: kind and frame only; the flag defines no signedness.
+    ///
+    /// `tests/io-flag-fixture.json` is the table shared with Composer and feagi-mcp, which decode the
+    /// same flags in Python; this method is the truth they are checked against.
+    pub const fn port_encoding_fields(&self) -> PortEncodingFields {
+        match self {
+            Self::Boolean => PortEncodingFields {
+                kind: "Boolean",
+                signed: Some(false),
+                frame: None,
+                positioning: None,
+            },
+            Self::Percentage(f, p) => Self::percentage_fields("Percentage", false, *f, *p),
+            Self::Percentage2D(f, p) => Self::percentage_fields("Percentage2D", false, *f, *p),
+            Self::Percentage3D(f, p) => Self::percentage_fields("Percentage3D", false, *f, *p),
+            Self::Percentage4D(f, p) => Self::percentage_fields("Percentage4D", false, *f, *p),
+            Self::SignedPercentage(f, p) => {
+                Self::percentage_fields("SignedPercentage", true, *f, *p)
+            }
+            Self::SignedPercentage2D(f, p) => {
+                Self::percentage_fields("SignedPercentage2D", true, *f, *p)
+            }
+            Self::SignedPercentage3D(f, p) => {
+                Self::percentage_fields("SignedPercentage3D", true, *f, *p)
+            }
+            Self::SignedPercentage4D(f, p) => {
+                Self::percentage_fields("SignedPercentage4D", true, *f, *p)
+            }
+            Self::CartesianPlane(f) => Self::frame_only_fields("CartesianPlane", *f),
+            Self::Misc(f) => Self::frame_only_fields("Misc", *f),
+            Self::PoseEstimation(f, _) => Self::frame_only_fields("PoseEstimation", *f),
+        }
+    }
+
+    const fn percentage_fields(
+        kind: &'static str,
+        signed: bool,
+        frame: FrameChangeHandling,
+        positioning: PercentageNeuronPositioning,
+    ) -> PortEncodingFields {
+        PortEncodingFields {
+            kind,
+            signed: Some(signed),
+            frame: Some(frame),
+            positioning: Some(positioning),
+        }
+    }
+
+    const fn frame_only_fields(
+        kind: &'static str,
+        frame: FrameChangeHandling,
+    ) -> PortEncodingFields {
+        PortEncodingFields {
+            kind,
+            signed: None,
+            frame: Some(frame),
+            positioning: None,
+        }
+    }
+}
+
+/// Label text for an area that has no value for a flag-derived field.
+pub const NOT_APPLICABLE_LABEL: &str = "Not Applicable";
+
+impl IOCorticalAreaConfigurationFlag {
+    /// Signedness label shown for the flag (for example `"Percentage Signed"`).
+    pub const fn signage_label(&self) -> &'static str {
+        match self {
+            Self::SignedPercentage(..)
+            | Self::SignedPercentage2D(..)
+            | Self::SignedPercentage3D(..)
+            | Self::SignedPercentage4D(..) => "Percentage Signed",
+            Self::Percentage(..)
+            | Self::Percentage2D(..)
+            | Self::Percentage3D(..)
+            | Self::Percentage4D(..) => "Percentage Unsigned",
+            Self::CartesianPlane(..) => "Cartesian Plane",
+            Self::Misc(..) => "Misc",
+            Self::PoseEstimation(..) => "Pose Estimation",
+            Self::Boolean => "Boolean",
+        }
+    }
+
+    /// Frame-handling ("behavior") label for the flag; `"Not Applicable"` for `Boolean`.
+    pub const fn behavior_label(&self) -> &'static str {
+        match self {
+            Self::Boolean => NOT_APPLICABLE_LABEL,
+            Self::CartesianPlane(frame)
+            | Self::Misc(frame)
+            | Self::PoseEstimation(frame, _)
+            | Self::Percentage(frame, _)
+            | Self::Percentage2D(frame, _)
+            | Self::Percentage3D(frame, _)
+            | Self::Percentage4D(frame, _)
+            | Self::SignedPercentage(frame, _)
+            | Self::SignedPercentage2D(frame, _)
+            | Self::SignedPercentage3D(frame, _)
+            | Self::SignedPercentage4D(frame, _) => frame.label(),
+        }
+    }
+
+    /// Neuron-positioning ("coding type") label for the flag; `"Not Applicable"` for variants
+    /// that carry no positioning.
+    pub const fn coding_type_label(&self) -> &'static str {
+        match self {
+            Self::Percentage(_, positioning)
+            | Self::Percentage2D(_, positioning)
+            | Self::Percentage3D(_, positioning)
+            | Self::Percentage4D(_, positioning)
+            | Self::SignedPercentage(_, positioning)
+            | Self::SignedPercentage2D(_, positioning)
+            | Self::SignedPercentage3D(_, positioning)
+            | Self::SignedPercentage4D(_, positioning) => positioning.label(),
+            Self::CartesianPlane(_) | Self::Misc(_) | Self::PoseEstimation(..) | Self::Boolean => {
+                NOT_APPLICABLE_LABEL
+            }
+        }
+    }
+}
+
 impl From<&IOCorticalAreaConfigurationFlag> for IOCorticalAreaConfigurationFlagBitmask {
     fn from(data_type: &IOCorticalAreaConfigurationFlag) -> Self {
         data_type.to_data_type_configuration_flag()
@@ -286,6 +422,14 @@ pub enum PercentageNeuronPositioning {
 }
 
 impl PercentageNeuronPositioning {
+    /// Wire/display label (`"Linear"` or `"Fractional"`), the same text as `Display`.
+    pub const fn label(self) -> &'static str {
+        match self {
+            PercentageNeuronPositioning::Linear => "Linear",
+            PercentageNeuronPositioning::Fractional => "Fractional",
+        }
+    }
+
     pub fn try_from_serde_map(
         map: &serde_json::Map<String, serde_json::Value>,
     ) -> Result<PercentageNeuronPositioning, FeagiDataError> {
@@ -365,6 +509,14 @@ pub enum FrameChangeHandling {
 }
 
 impl FrameChangeHandling {
+    /// Wire/display label (`"Absolute"` or `"Incremental"`), the same text as `Display`.
+    pub const fn label(self) -> &'static str {
+        match self {
+            FrameChangeHandling::Absolute => "Absolute",
+            FrameChangeHandling::Incremental => "Incremental",
+        }
+    }
+
     pub fn try_from_serde_map(
         map: &serde_json::Map<String, serde_json::Value>,
     ) -> Result<FrameChangeHandling, FeagiDataError> {

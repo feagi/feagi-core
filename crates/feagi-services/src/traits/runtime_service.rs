@@ -23,6 +23,112 @@ pub enum ManualStimulationMode {
     ForceFire,
 }
 
+/// Idle time after which a fire-history subscription is dropped on the next read.
+pub const FIRE_HISTORY_SUBSCRIPTION_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Per-area fire-queue sample: `(neuron_ids, x, y, z, membrane_potentials)`.
+pub type FireQueueAreaSample = (Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>, Vec<f32>);
+
+/// A fire-queue sample together with the burst it was taken from.
+///
+/// `areas` is empty when that burst fired nothing; `burst` still names it.
+#[derive(Debug, Clone, Default)]
+pub struct FireQueueSnapshot {
+    /// Burst number the sample belongs to.
+    pub burst: u64,
+    /// Fired neurons per cortical index.
+    pub areas: std::collections::HashMap<u32, FireQueueAreaSample>,
+}
+
+/// Force-fire voxels of one area: `(x, y, z, potential)`.
+pub type StimulusVoxels = Vec<(u32, u32, u32, f32)>;
+
+/// One scheduled force-fire injection: all `areas` fire on the same burst.
+#[derive(Debug, Clone)]
+pub struct StimulusScheduleEntry {
+    /// Burst offset from the next burst (0 = next burst).
+    pub burst_offset: u64,
+    /// `(base64 cortical id, [(x, y, z, potential)])` per area.
+    pub areas: Vec<(String, StimulusVoxels)>,
+}
+
+/// How a repeating stimulus schedule ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StimulusRepeatEnd {
+    /// Last burst a replay may fire on (absolute, inclusive).
+    UntilBurst(u64),
+    /// Window of `n` bursts starting at the first entry's burst (a period-1 single-entry
+    /// schedule fires exactly `n` bursts).
+    ForBursts(u64),
+}
+
+/// Caps applied to a new stimulus schedule; the caller reads them from the central config.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StimulusScheduleLimits {
+    /// Most schedules active at once.
+    pub max_schedules: usize,
+    /// Most voxels one schedule may carry, summed over its entries and areas.
+    pub max_voxels_per_schedule: usize,
+}
+
+/// A stimulus schedule to register.
+#[derive(Debug, Clone)]
+pub struct StimulusScheduleRequest {
+    pub entries: Vec<StimulusScheduleEntry>,
+    /// Replay period in bursts; must be greater than the span of the offsets (last minus first
+    /// `burst_offset`).
+    pub repeat_period_bursts: Option<u64>,
+    /// End of the repeat; `None` repeats until cancelled. Requires `repeat_period_bursts`.
+    pub repeat_end: Option<StimulusRepeatEnd>,
+    /// Optional label (trimmed, 1..=64 characters).
+    pub label: Option<String>,
+    pub limits: StimulusScheduleLimits,
+}
+
+/// Receipt for an accepted stimulus schedule (absolute burst indexes).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StimulusScheduleReceipt {
+    pub schedule_id: u64,
+    pub start_burst: u64,
+    /// Last burst the schedule can fire on; `None` for a repeat that runs until cancelled.
+    pub end_burst: Option<u64>,
+    /// Inclusive repeat end; `None` unless the repeat is bounded.
+    pub repeat_until_burst: Option<u64>,
+    pub label: Option<String>,
+}
+
+/// An active stimulus schedule with its not-yet-fired entries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StimulusScheduleStatus {
+    pub schedule_id: u64,
+    pub start_burst: u64,
+    /// Last burst the schedule can fire on; `None` for a repeat that runs until cancelled.
+    pub end_burst: Option<u64>,
+    pub remaining_entries: usize,
+    /// Absolute burst of the next entry still to fire.
+    pub next_burst: Option<u64>,
+    /// Replay period in bursts when the schedule repeats.
+    pub repeat_period_bursts: Option<u64>,
+    /// Inclusive repeat end; `None` unless the repeat is bounded.
+    pub repeat_until_burst: Option<u64>,
+    pub label: Option<String>,
+}
+
+/// Which stimulus schedules a renew applies to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StimulusRenewTarget {
+    Id(u64),
+    Label(String),
+}
+
+/// Renew outcome for one schedule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StimulusRenewResult {
+    pub schedule_id: u64,
+    /// `Ok(new inclusive end burst)`, or why this schedule was not renewed.
+    pub outcome: Result<u64, String>,
+}
+
 /// Runtime control service (transport-agnostic)
 #[async_trait]
 pub trait RuntimeService: Send + Sync {
@@ -65,16 +171,20 @@ pub trait RuntimeService: Send + Sync {
     ///
     async fn resume(&self) -> ServiceResult<()>;
 
-    /// Execute a single burst step
+    /// Run `n` bursts while the engine is held (paused), then stay held.
     ///
-    /// Executes one burst cycle and then pauses.
-    /// Useful for debugging and step-by-step execution.
+    /// The bursts run back to back with no pacing sleep. The newest sensory frame received
+    /// while held is injected in the first stepped burst. Returns after burst `n`'s motor
+    /// publish, with the burst counter.
+    ///
+    /// # Returns
+    /// * `u64` - The burst counter after burst `n`
     ///
     /// # Errors
-    /// * `ServiceError::InvalidState` - Already running in continuous mode
-    /// * `ServiceError::Backend` - Failed to execute step
+    /// * `ServiceError::InvalidState` - Engine is not held, `n` is 0, or the step was
+    ///   interrupted (resume or stop)
     ///
-    async fn step(&self) -> ServiceResult<()>;
+    async fn step(&self, n: u32) -> ServiceResult<u64>;
 
     /// Get runtime status
     ///
@@ -144,6 +254,33 @@ pub trait RuntimeService: Send + Sync {
         std::collections::HashMap<u32, (Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>, Vec<f32>)>,
     >;
 
+    /// Fire Queue sample labelled with the burst it came from.
+    ///
+    /// Returns `None` when no burst is cached (before the first burst, or after a genome
+    /// load cleared the cache). An empty `areas` map means that burst fired nothing.
+    ///
+    /// The default pairs `get_fire_queue_sample` with a separate `get_burst_count` read, so
+    /// the label can be off by a burst. Implementations that own the cache must override
+    /// it and return the number stored with the sample.
+    async fn get_fire_queue_snapshot(&self) -> ServiceResult<Option<FireQueueSnapshot>> {
+        let areas = self.get_fire_queue_sample().await?;
+        let burst = self.get_burst_count().await?;
+        Ok(Some(FireQueueSnapshot { burst, areas }))
+    }
+
+    /// Fired-neuron count per cortical area in the last burst, as
+    /// `(cortical_idx, fired_count)` pairs. For monitors that need counts only.
+    /// The default derives them from `get_fire_queue_sample`; implementations
+    /// should override it to avoid copying neuron data.
+    async fn get_fire_queue_counts(&self) -> ServiceResult<Vec<(u32, u32)>> {
+        Ok(self
+            .get_fire_queue_sample()
+            .await?
+            .into_iter()
+            .map(|(cortical_idx, (neuron_ids, _, _, _, _))| (cortical_idx, neuron_ids.len() as u32))
+            .collect())
+    }
+
     /// Get Fire Ledger window configurations for all cortical areas
     ///
     /// # Returns
@@ -168,6 +305,38 @@ pub trait RuntimeService: Send + Sync {
     /// # Returns
     /// * `(f64, u32)` - (frequency_hz, consumer_type) where consumer: 1=viz, 2=motor, 3=both
     ///
+    /// Subscribe to burst-aligned fire history for `areas` (cortical indices), keeping at
+    /// least `bursts` frames per area in the Fire Ledger. Ledger tracking that exists for
+    /// plasticity or memory is only ever grown, never shrunk. Idempotent; refreshes the
+    /// subscription's idle timer. Returns `(cortical_idx, window_now)` per area.
+    async fn subscribe_fire_history(
+        &self,
+        _areas: &[u32],
+        _bursts: usize,
+    ) -> ServiceResult<Vec<(u32, usize)>> {
+        Err(ServiceError::NotImplemented(
+            "fire history is not available on this transport".to_string(),
+        ))
+    }
+
+    /// Drop fire-history subscriptions for `areas`, restoring the ledger window each area had
+    /// before (untracking areas that were not tracked). Returns how many were dropped.
+    async fn unsubscribe_fire_history(&self, _areas: &[u32]) -> ServiceResult<usize> {
+        Err(ServiceError::NotImplemented(
+            "fire history is not available on this transport".to_string(),
+        ))
+    }
+
+    /// The last `bursts` frames of each area in `areas`. Subscribes the areas first (see
+    /// [`Self::subscribe_fire_history`]), so the first read after a subscription returns
+    /// only the frames recorded since. Subscriptions idle for longer than the service's
+    /// TTL are dropped on the next read.
+    async fn get_fire_history(&self, _areas: &[u32], _bursts: usize) -> ServiceResult<FireHistory> {
+        Err(ServiceError::NotImplemented(
+            "fire history is not available on this transport".to_string(),
+        ))
+    }
+
     async fn get_fcl_sampler_config(&self) -> ServiceResult<(f64, u32)>;
 
     /// Set FCL/FQ sampler configuration
@@ -223,7 +392,63 @@ pub trait RuntimeService: Send + Sync {
         mode: ManualStimulationMode,
     ) -> ServiceResult<usize>;
 
+    /// Schedule force-fire injections at burst offsets, resolved to absolute burst indexes now
+    /// (offset 0 = next burst). Injection reuses the manual-stimulation force-fire path.
+    /// With `repeat_period_bursts` the entries replay every period (greater than the span of the
+    /// `burst_offset` values, last minus first) until cancelled, or until `repeat_end` when one is given.
+    ///
+    /// # Errors
+    /// * `ServiceError::InvalidInput` - invalid schedule, label or repeat end, or a cap in
+    ///   `limits` would be exceeded
+    async fn schedule_stimulus(
+        &self,
+        _request: StimulusScheduleRequest,
+    ) -> ServiceResult<StimulusScheduleReceipt> {
+        Err(ServiceError::NotImplemented(
+            "stimulus schedules are not supported by this runtime service".to_string(),
+        ))
+    }
+
+    /// Cancel a stimulus schedule; returns whether it was active.
+    async fn cancel_stimulus_schedule(&self, _schedule_id: u64) -> ServiceResult<bool> {
+        Err(ServiceError::NotImplemented(
+            "stimulus schedules are not supported by this runtime service".to_string(),
+        ))
+    }
+
+    /// Cancel every stimulus schedule with `label`; returns the cancelled ids (empty when none
+    /// matched).
+    async fn cancel_stimulus_schedules_by_label(&self, _label: &str) -> ServiceResult<Vec<u64>> {
+        Err(ServiceError::NotImplemented(
+            "stimulus schedules are not supported by this runtime service".to_string(),
+        ))
+    }
+
+    /// Move the end of bounded repeating schedules to the current burst plus `bursts`
+    /// (inclusive). One result per matching schedule; a schedule that cannot be renewed
+    /// reports an error entry instead of failing the call. Empty when nothing matched.
+    async fn renew_stimulus_schedules(
+        &self,
+        _target: StimulusRenewTarget,
+        _bursts: u64,
+    ) -> ServiceResult<Vec<StimulusRenewResult>> {
+        Err(ServiceError::NotImplemented(
+            "stimulus schedules are not supported by this runtime service".to_string(),
+        ))
+    }
+
+    /// List active stimulus schedules.
+    async fn list_stimulus_schedules(&self) -> ServiceResult<Vec<StimulusScheduleStatus>> {
+        Err(ServiceError::NotImplemented(
+            "stimulus schedules are not supported by this runtime service".to_string(),
+        ))
+    }
+
     /// Register motor subscriptions with per-agent rate limits.
+    ///
+    /// Output is event-based: the agent gets a frame only when a subscribed area fired, plus one
+    /// trailing empty frame when firing stops. `rate_hz` caps frames per second; firing in skipped
+    /// bursts is merged into the next frame.
     ///
     /// # Arguments
     /// * `agent_id` - Unique agent identifier
@@ -270,6 +495,24 @@ pub trait RuntimeService: Send + Sync {
         &self,
         cortical_indices: &[u32],
     ) -> ServiceResult<Vec<(u32, usize)>>;
+
+    /// Delete specific memory neurons of one memory area by global neuron id.
+    ///
+    /// Every id must be an active memory neuron of `cortical_idx`, otherwise nothing is
+    /// deleted and the error names the offending ids. Removes the neurons' synapses, replay
+    /// frames and runtime state; other neurons of the area are untouched.
+    ///
+    /// # Returns
+    /// Number of memory neurons deleted.
+    async fn delete_memory_neurons(
+        &self,
+        _cortical_idx: u32,
+        _neuron_ids: &[u32],
+    ) -> ServiceResult<usize> {
+        Err(ServiceError::NotImplemented(
+            "delete_memory_neurons is not supported by this runtime service".to_string(),
+        ))
+    }
 
     /// Remove all motor subscriptions.
     ///

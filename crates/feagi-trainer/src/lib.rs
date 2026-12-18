@@ -11,18 +11,33 @@
 //! selectors and run execution (behind a runtime abstraction, remote/ZMQ first) land next.
 
 pub mod adapters;
+pub mod arrangement_copy;
+pub mod attempt_loop;
+pub mod audio_imitation;
+pub mod audio_imitation_session;
 pub mod balance_feet;
+pub mod balance_recovery;
 pub mod binding;
 pub mod contracts;
 pub mod control;
+pub mod cued_recall;
 pub mod error;
 pub mod executor;
 pub mod executor_stream;
+pub mod genome_changes;
+pub mod grasp_hold;
+pub mod memory_counters;
 pub mod metrics;
 pub mod planned_samples;
+pub mod plasticity_freeze;
 pub mod plugins;
 pub mod pole_balance;
+pub mod push_tracker;
 pub mod reach_hold;
+pub mod resume;
+pub mod run_actions;
 pub mod run_config;
+pub mod run_data;
 pub mod samplers;
 pub mod stats;
+pub mod vibration_tracker;

@@ -33,6 +33,10 @@ pub struct NeuronArray<T: NeuralValue> {
     /// Leftover membrane charge below one stored level, in `[0, 1)`.
     pub membrane_fractions: Vec<f32>,
 
+    /// Burst index of the last membrane update; the leak since then is applied lazily
+    /// (`V * (1 - leak) ^ (burst - last_update_burst)`) when the neuron next gets input.
+    pub last_update_bursts: Vec<u64>,
+
     /// Firing thresholds (quantized to T) - minimum MP to fire
     pub thresholds: Vec<T>,
 
@@ -44,6 +48,13 @@ pub struct NeuronArray<T: NeuralValue> {
 
     /// Leak coefficients (kept as f32 for precision)
     pub leak_coefficients: Vec<f32>,
+
+    /// Constant leak per burst (0 disables; never drives the membrane below 0)
+    pub constant_leaks: Vec<f32>,
+
+    /// Homeostat-driven leak current per burst (>= 0), added to `constant_leaks` in the LIF step.
+    /// Separate slot so modulators and edits of the constant leak never see it. Not persisted.
+    pub homeostatic_leak_currents: Vec<f32>,
 
     /// Resting potentials
     pub resting_potentials: Vec<T>,
@@ -107,10 +118,13 @@ impl<T: NeuralValue> NeuronArray<T> {
             count: 0,
             membrane_potentials: Vec::with_capacity(capacity),
             membrane_fractions: Vec::with_capacity(capacity),
+            last_update_bursts: Vec::with_capacity(capacity),
             thresholds: Vec::with_capacity(capacity),
             threshold_fractions: Vec::with_capacity(capacity),
             threshold_limits: Vec::with_capacity(capacity),
             leak_coefficients: Vec::with_capacity(capacity),
+            constant_leaks: Vec::with_capacity(capacity),
+            homeostatic_leak_currents: Vec::with_capacity(capacity),
             resting_potentials: Vec::with_capacity(capacity),
             neuron_types: Vec::with_capacity(capacity),
             refractory_periods: Vec::with_capacity(capacity),
@@ -129,10 +143,13 @@ impl<T: NeuralValue> NeuronArray<T> {
         // Resize to capacity with default values
         result.membrane_potentials.resize(capacity, T::zero());
         result.membrane_fractions.resize(capacity, 0.0);
+        result.last_update_bursts.resize(capacity, 0);
         result.thresholds.resize(capacity, T::from_f32(1.0));
         result.threshold_fractions.resize(capacity, 0.0);
         result.threshold_limits.resize(capacity, T::max_value()); // MAX = no limit (SIMD-friendly encoding)
         result.leak_coefficients.resize(capacity, 0.1);
+        result.constant_leaks.resize(capacity, 0.0);
+        result.homeostatic_leak_currents.resize(capacity, 0.0);
         result.resting_potentials.resize(capacity, T::zero());
         result.neuron_types.resize(capacity, 0);
         result.refractory_periods.resize(capacity, 0);
@@ -162,6 +179,7 @@ impl<T: NeuralValue> NeuronArray<T> {
             threshold,
             T::max_value(), // threshold_limit (MAX = no limit, SIMD-friendly encoding)
             leak,
+            0.0,
             T::zero(), // resting potential
             0,         // neuron type (excitatory)
             refractory_period,
@@ -187,7 +205,7 @@ impl<T: NeuralValue> NeuronArray<T> {
     pub fn process_burst_parallel(
         &mut self,
         candidate_potentials: &[T],
-        _burst_count: u64,
+        burst_count: u64,
     ) -> Vec<usize> {
         // Phase 1: Compute in parallel (read-only)
         let results: Vec<_> = (0..self.count)
@@ -212,8 +230,10 @@ impl<T: NeuralValue> NeuronArray<T> {
                     self.thresholds[idx],
                     self.threshold_fractions[idx],
                     self.leak_coefficients[idx],
+                    self.constant_leaks[idx] + self.homeostatic_leak_currents[idx],
                     T::zero(),
                     input.to_f32(),
+                    burst_count.saturating_sub(self.last_update_bursts[idx]),
                 );
 
                 (idx, fired, potential, fraction)
@@ -232,6 +252,7 @@ impl<T: NeuralValue> NeuronArray<T> {
             // Apply potential update
             self.membrane_potentials[idx] = new_potential;
             self.membrane_fractions[idx] = new_fraction;
+            self.last_update_bursts[idx] = burst_count;
 
             if fired {
                 self.refractory_countdowns[idx] = self.refractory_periods[idx];
@@ -246,7 +267,7 @@ impl<T: NeuralValue> NeuronArray<T> {
     pub fn process_burst_sequential(
         &mut self,
         candidate_potentials: &[T],
-        _burst_count: u64,
+        burst_count: u64,
     ) -> Vec<usize> {
         let mut fired_indices = Vec::new();
 
@@ -266,9 +287,12 @@ impl<T: NeuralValue> NeuronArray<T> {
                 self.thresholds[idx],
                 self.threshold_fractions[idx],
                 self.leak_coefficients[idx],
+                self.constant_leaks[idx] + self.homeostatic_leak_currents[idx],
                 T::zero(),
                 input.to_f32(),
+                burst_count.saturating_sub(self.last_update_bursts[idx]),
             );
+            self.last_update_bursts[idx] = burst_count;
 
             if fired {
                 self.refractory_countdowns[idx] = self.refractory_periods[idx];
@@ -322,6 +346,10 @@ impl<T: NeuralValue> NeuronStorage for NeuronArray<T> {
         &self.membrane_fractions[..self.count]
     }
 
+    fn last_update_bursts(&self) -> &[u64] {
+        &self.last_update_bursts[..self.count]
+    }
+
     fn thresholds(&self) -> &[Self::Value] {
         &self.thresholds[..self.count]
     }
@@ -336,6 +364,14 @@ impl<T: NeuralValue> NeuronStorage for NeuronArray<T> {
 
     fn leak_coefficients(&self) -> &[f32] {
         &self.leak_coefficients[..self.count]
+    }
+
+    fn constant_leaks(&self) -> &[f32] {
+        &self.constant_leaks[..self.count]
+    }
+
+    fn homeostatic_leak_currents(&self) -> &[f32] {
+        &self.homeostatic_leak_currents[..self.count]
     }
 
     fn resting_potentials(&self) -> &[Self::Value] {
@@ -397,6 +433,11 @@ impl<T: NeuralValue> NeuronStorage for NeuronArray<T> {
         &mut self.membrane_fractions[..count]
     }
 
+    fn last_update_bursts_mut(&mut self) -> &mut [u64] {
+        let count = self.count;
+        &mut self.last_update_bursts[..count]
+    }
+
     fn threshold_fractions_mut(&mut self) -> &mut [f32] {
         let count = self.count;
         &mut self.threshold_fractions[..count]
@@ -415,6 +456,16 @@ impl<T: NeuralValue> NeuronStorage for NeuronArray<T> {
     fn leak_coefficients_mut(&mut self) -> &mut [f32] {
         let count = self.count;
         &mut self.leak_coefficients[..count]
+    }
+
+    fn constant_leaks_mut(&mut self) -> &mut [f32] {
+        let count = self.count;
+        &mut self.constant_leaks[..count]
+    }
+
+    fn homeostatic_leak_currents_mut(&mut self) -> &mut [f32] {
+        let count = self.count;
+        &mut self.homeostatic_leak_currents[..count]
     }
 
     fn resting_potentials_mut(&mut self) -> &mut [Self::Value] {
@@ -495,6 +546,7 @@ impl<T: NeuralValue> NeuronStorage for NeuronArray<T> {
         threshold: Self::Value,
         threshold_limit: Self::Value,
         leak: f32,
+        constant_leak: f32,
         resting: Self::Value,
         neuron_type: i32,
         refractory_period: u16,
@@ -513,10 +565,13 @@ impl<T: NeuralValue> NeuronStorage for NeuronArray<T> {
         if idx >= self.membrane_potentials.len() {
             self.membrane_potentials.push(T::zero());
             self.membrane_fractions.push(0.0);
+            self.last_update_bursts.push(0);
             self.thresholds.push(threshold);
             self.threshold_fractions.push(0.0);
             self.threshold_limits.push(threshold_limit);
             self.leak_coefficients.push(leak);
+            self.constant_leaks.push(constant_leak);
+            self.homeostatic_leak_currents.push(0.0);
             self.resting_potentials.push(resting);
             self.neuron_types.push(neuron_type);
             self.refractory_periods.push(refractory_period);
@@ -533,10 +588,13 @@ impl<T: NeuralValue> NeuronStorage for NeuronArray<T> {
             self.valid_mask.push(true);
         } else {
             self.membrane_fractions[idx] = 0.0;
+            self.last_update_bursts[idx] = 0;
             self.thresholds[idx] = threshold;
             self.threshold_fractions[idx] = 0.0;
             self.threshold_limits[idx] = threshold_limit;
             self.leak_coefficients[idx] = leak;
+            self.constant_leaks[idx] = constant_leak;
+            self.homeostatic_leak_currents[idx] = 0.0;
             self.resting_potentials[idx] = resting;
             self.neuron_types[idx] = neuron_type;
             self.refractory_periods[idx] = refractory_period;
@@ -567,6 +625,7 @@ impl<T: NeuralValue> NeuronStorage for NeuronArray<T> {
         thresholds: &[Self::Value],
         threshold_limits: &[Self::Value],
         leak_coefficients: &[f32],
+        constant_leaks: &[f32],
         resting_potentials: &[Self::Value],
         neuron_types: &[i32],
         refractory_periods: &[u16],
@@ -584,6 +643,7 @@ impl<T: NeuralValue> NeuronStorage for NeuronArray<T> {
         // Validate all slices are same length
         if threshold_limits.len() != n
             || leak_coefficients.len() != n
+            || constant_leaks.len() != n
             || resting_potentials.len() != n
             || neuron_types.len() != n
             || refractory_periods.len() != n
@@ -610,6 +670,7 @@ impl<T: NeuralValue> NeuronStorage for NeuronArray<T> {
                 thresholds[i],
                 threshold_limits[i],
                 leak_coefficients[i],
+                constant_leaks[i],
                 resting_potentials[i],
                 neuron_types[i],
                 refractory_periods[i],

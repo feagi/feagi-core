@@ -5,6 +5,7 @@
 
 // Removed - using crate::common::State instead
 use crate::amalgamation;
+use crate::common::genome_transition::{run_genome_transition, GenomeTransitionKind};
 use crate::common::ApiState;
 use crate::common::{ApiError, ApiResult, Json, Query, State};
 use feagi_evolutionary::{
@@ -13,8 +14,6 @@ use feagi_evolutionary::{
 };
 use feagi_services::types::{GenomeInfo, LoadGenomeParams};
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
-use std::sync::Arc;
 use tracing::info;
 use uuid::Uuid;
 
@@ -59,9 +58,101 @@ pub struct GenomeFileUploadForm {
     pub file: String,
 }
 
-fn queue_amalgamation_from_genome_json_str(
+/// The host data a plan's wiring is validated against.
+pub(crate) struct PlanHost {
+    /// Size of each id the plan names that exists on the host (mapping ends and adapter ids).
+    pub(crate) areas: HashMap<String, [u32; 3]>,
+    pub(crate) morphologies: std::collections::HashSet<String>,
+}
+
+pub(crate) async fn read_plan_host(
+    state: &ApiState,
+    plan: &feagi_evolutionary::FitPlan,
+    fitted_guest_areas: &HashMap<
+        feagi_structures::genomic::cortical_area::CorticalID,
+        feagi_structures::genomic::cortical_area::CorticalArea,
+    >,
+) -> Result<PlanHost, ApiError> {
+    let connectome = state.connectome_service.as_ref();
+    let mut areas: HashMap<String, [u32; 3]> = HashMap::new();
+    for id in feagi_evolutionary::plan_host_lookup_ids(fitted_guest_areas, plan) {
+        match connectome.get_cortical_area(&id).await {
+            Ok(info) => {
+                let (x, y, z) = info.dimensions;
+                areas.insert(id, [x as u32, y as u32, z as u32]);
+            }
+            Err(e) if is_not_found(&e) => {}
+            Err(e) => {
+                return Err(ApiError::internal(format!(
+                    "Failed to read host area {}: {}",
+                    id, e
+                )))
+            }
+        }
+    }
+    let morphologies = connectome
+        .get_morphologies()
+        .await
+        .map_err(|e| ApiError::internal(format!("Failed to list host morphologies: {}", e)))?
+        .into_keys()
+        .collect();
+    Ok(PlanHost {
+        areas,
+        morphologies,
+    })
+}
+
+/// Validate the plan's wiring against `host` (pure; see `feagi_evolutionary::validate_plan`) and
+/// check that every morphology its rules name, but the plan does not define, exists on the host
+/// or in the guest genome.
+pub(crate) fn check_plan_wiring(
+    plan: &feagi_evolutionary::FitPlan,
+    fitted_guest_areas: &HashMap<
+        feagi_structures::genomic::cortical_area::CorticalID,
+        feagi_structures::genomic::cortical_area::CorticalArea,
+    >,
+    guest_morphologies: &std::collections::HashSet<String>,
+    host: &PlanHost,
+) -> Result<(), ApiError> {
+    feagi_evolutionary::validate_plan(
+        &feagi_evolutionary::PlanContext {
+            guest_areas: fitted_guest_areas,
+            guest_morphologies,
+            host_areas: &host.areas,
+            host_morphologies: &host.morphologies,
+        },
+        plan,
+    )
+    .map_err(|e| ApiError::invalid_input(format!("Invalid fit_plan: {}", e)))?;
+    let defined: std::collections::HashSet<&str> =
+        plan.morphologies.iter().map(|m| m.name.as_str()).collect();
+    for mapping in &plan.mappings {
+        for rule in &mapping.rules {
+            let name = rule
+                .get("morphology_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            if !defined.contains(name)
+                && !host.morphologies.contains(name)
+                && !guest_morphologies.contains(name)
+            {
+                return Err(ApiError::invalid_input(format!(
+                    "Invalid fit_plan: mapping {} -> {} uses morphology '{}', which is not in the \
+                     plan, the guest genome or the host",
+                    mapping.src, mapping.dst, name
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn queue_amalgamation_from_genome_json_str(
     state: &ApiState,
     genome_json: String,
+    fit_plan: Option<feagi_evolutionary::FitPlan>,
+    source_release_id: Option<String>,
+    source_catalog: Option<String>,
 ) -> Result<String, ApiError> {
     // Only one pending amalgamation is supported per FEAGI session (matches BV workflow).
     {
@@ -73,8 +164,25 @@ fn queue_amalgamation_from_genome_json_str(
         }
     }
 
-    let genome = feagi_evolutionary::load_genome_from_json(&genome_json)
+    let mut genome = feagi_evolutionary::load_genome_from_json(&genome_json)
         .map_err(|e| ApiError::invalid_input(format!("Invalid genome payload: {}", e)))?;
+
+    // Validate the fit plan now so a bad plan is refused at queue time with nothing pending, and
+    // size the placement preview from the fitted areas (the footprint that will be created).
+    // The host ends the wiring names are read now and kept: confirmation refuses when their
+    // size changed in between.
+    let mut fit_host_ends: HashMap<String, [u32; 3]> = HashMap::new();
+    if let Some(plan) = &fit_plan {
+        genome.cortical_areas = feagi_evolutionary::fit_areas(&genome.cortical_areas, plan)
+            .map_err(|e| ApiError::invalid_input(format!("Invalid fit_plan: {}", e)))?;
+        if plan.has_wiring() {
+            let guest_morphologies: std::collections::HashSet<String> =
+                genome.morphologies.morphology_ids().into_iter().collect();
+            let host = read_plan_host(state, plan, &genome.cortical_areas).await?;
+            check_plan_wiring(plan, &genome.cortical_areas, &guest_morphologies, &host)?;
+            fit_host_ends = host.areas;
+        }
+    }
 
     let circuit_size = amalgamation::compute_circuit_size_from_runtime_genome(&genome);
 
@@ -89,7 +197,12 @@ fn queue_amalgamation_from_genome_json_str(
 
     let pending = amalgamation::AmalgamationPending {
         summary: summary.clone(),
+        source: amalgamation::AmalgamationSource::ExternalGenome,
         genome_json,
+        fit_plan,
+        fit_host_ends,
+        source_release_id,
+        source_catalog,
     };
 
     {
@@ -120,31 +233,37 @@ fn queue_amalgamation_from_genome_json_str(
     Ok(amalgamation_id)
 }
 
-struct GenomeTransitionFlagGuard {
-    in_progress: Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl Drop for GenomeTransitionFlagGuard {
-    fn drop(&mut self) {
-        self.in_progress.store(false, Ordering::SeqCst);
-    }
-}
-
 /// Mirrors prioritized genome transition in [feagi_state_manager::GenomeState] for health_check.
 /// - [Self::enter][]: Loading
 /// - [Self::succeed][]: Loaded (call when transition fully finished, including post-load agent IO)
 /// - Drop without succeed: Error (failed or aborted transition)
-struct GenomeTransitionStateLifecycle;
+struct GenomeTransitionStateLifecycle {
+    /// The state before the transition began, put back when the transition was rolled back.
+    #[cfg(feature = "services")]
+    previous: feagi_state_manager::GenomeState,
+}
 
 impl GenomeTransitionStateLifecycle {
     fn enter() -> Self {
         #[cfg(feature = "services")]
         {
-            feagi_state_manager::StateManager::instance()
-                .read()
-                .set_genome_state(feagi_state_manager::GenomeState::Loading);
+            let state = feagi_state_manager::StateManager::instance();
+            let state = state.read();
+            let previous = state.get_genome_state();
+            state.set_genome_state(feagi_state_manager::GenomeState::Loading);
+            Self { previous }
         }
-        Self
+        #[cfg(not(feature = "services"))]
+        Self {}
+    }
+
+    /// The transition failed but the previous brain is live again: its state stands.
+    #[cfg(feature = "services")]
+    fn restore_previous(self) {
+        feagi_state_manager::StateManager::instance()
+            .read()
+            .set_genome_state(self.previous);
+        std::mem::forget(self);
     }
 
     fn succeed(self) {
@@ -169,6 +288,45 @@ impl Drop for GenomeTransitionStateLifecycle {
     }
 }
 
+// Production imports use `with_rollback_aware_genome_state_lifecycle`; this generic form
+// stays for the lifecycle tests.
+#[cfg(test)]
+/// Runs a brain transition that is not a genome upload (a connectome import) under the
+/// same health_check genome_state lifecycle, so a brain restored from a connectome reports
+/// `loaded` like one loaded from a genome. Clients gate autosave on that state.
+pub(crate) async fn with_genome_state_lifecycle<T, E>(
+    transition: impl std::future::Future<Output = Result<T, E>>,
+) -> Result<T, E> {
+    let lifecycle = GenomeTransitionStateLifecycle::enter();
+    let result = transition.await;
+    if result.is_ok() {
+        lifecycle.succeed();
+    }
+    result
+}
+
+/// Like [`with_genome_state_lifecycle`] for a service call that can roll back. A
+/// `ServiceError::RolledBack` leaves the previous brain live, so the genome state returns to
+/// what it was before the call (not `Error`) and the original error is returned.
+#[cfg(feature = "services")]
+pub(crate) async fn with_rollback_aware_genome_state_lifecycle<T>(
+    transition: impl std::future::Future<Output = Result<T, feagi_services::ServiceError>>,
+) -> Result<T, feagi_services::ServiceError> {
+    let lifecycle = GenomeTransitionStateLifecycle::enter();
+    match transition.await {
+        Ok(value) => {
+            lifecycle.succeed();
+            Ok(value)
+        }
+        Err(feagi_services::ServiceError::RolledBack(original)) => {
+            lifecycle.restore_previous();
+            Err(*original)
+        }
+        // Dropping the lifecycle records Error.
+        Err(error) => Err(error),
+    }
+}
+
 /// Execute a genome load with strict priority over concurrent operations.
 ///
 /// Guarantees:
@@ -180,18 +338,22 @@ async fn load_genome_with_priority(
     state: &ApiState,
     params: LoadGenomeParams,
     source: &str,
+    kind: GenomeTransitionKind,
 ) -> ApiResult<GenomeInfo> {
-    let _transition_lock = state.genome_transition_lock.try_lock().map_err(|_| {
-        ApiError::conflict(
-            "Another genome transition is already in progress; wait for it to finish",
-        )
-    })?;
-    state
-        .genome_transition_in_progress
-        .store(true, Ordering::SeqCst);
-    let _guard = GenomeTransitionFlagGuard {
-        in_progress: Arc::clone(&state.genome_transition_in_progress),
-    };
+    let source_owned = source.to_string();
+    run_genome_transition(state, kind, source, move |state| async move {
+        load_genome_transition_body(&state, params, &source_owned).await
+    })
+    .await
+}
+
+/// The whole load transition. Runs inside the task that owns the transition lock, so it
+/// continues if the requesting client disconnects.
+async fn load_genome_transition_body(
+    state: &ApiState,
+    params: LoadGenomeParams,
+    source: &str,
+) -> ApiResult<GenomeInfo> {
     let genome_sm_lifecycle = GenomeTransitionStateLifecycle::enter();
 
     tracing::info!(
@@ -283,66 +445,11 @@ async fn load_genome_with_priority(
     // Deterministic: create missing IO areas for any registered agents immediately after genome load.
     // Fixes nondeterministic behavior where areas were missing on first run but appeared on restart.
     #[cfg(feature = "feagi-agent")]
-    if let Some(handler) = &state.agent_handler {
-        let device_regs_list: Vec<serde_json::Value> = {
-            let guard = handler.lock().unwrap();
-            guard
-                .get_all_registered_agents()
-                .keys()
-                .filter_map(|sid| guard.get_device_registrations_by_agent(*sid).cloned())
-                .collect()
-        };
-        for device_regs in device_regs_list {
-            crate::common::agent_registration::auto_create_cortical_areas_from_device_registrations(
-                state,
-                &device_regs,
-            )
-            .await;
-        }
-    }
+    crate::common::agent_registration::reapply_device_registrations_for_connected_agents(state)
+        .await;
 
     genome_sm_lifecycle.succeed();
     Ok(genome_info)
-}
-
-/// Inject the current runtime simulation timestep (seconds) into a genome JSON value.
-///
-/// Rationale: the burst engine timestep can be updated at runtime, but `GenomeService::save_genome()`
-/// serializes the stored `RuntimeGenome` (which may still have the older physiology value).
-/// This keeps exported/saved genomes consistent with the *current* FEAGI simulation state.
-fn inject_simulation_timestep_into_genome(
-    mut genome: serde_json::Value,
-    simulation_timestep_s: f64,
-) -> Result<serde_json::Value, ApiError> {
-    let physiology = genome
-        .get_mut("physiology")
-        .and_then(|v| v.as_object_mut())
-        .ok_or_else(|| {
-            ApiError::internal(
-                "Genome JSON missing required object key 'physiology' while saving".to_string(),
-            )
-        })?;
-
-    physiology.insert(
-        "simulation_timestep".to_string(),
-        serde_json::Value::from(simulation_timestep_s),
-    );
-    Ok(genome)
-}
-
-async fn get_current_runtime_simulation_timestep_s(state: &ApiState) -> Result<f64, ApiError> {
-    let runtime_service = state.runtime_service.as_ref();
-    let status = runtime_service
-        .get_status()
-        .await
-        .map_err(|e| ApiError::internal(format!("Failed to get runtime status: {}", e)))?;
-
-    // Convert frequency (Hz) to timestep (seconds).
-    Ok(if status.frequency_hz > 0.0 {
-        1.0 / status.frequency_hz
-    } else {
-        0.0
-    })
 }
 
 /// Get the current genome file name.
@@ -410,7 +517,7 @@ pub async fn post_amalgamation_destination(
         .ok_or_else(|| ApiError::invalid_input("brain_region_id required"))?
         .to_string();
 
-    // Resolve and consume the pending request.
+    // Resolve the pending request.
     let pending = {
         let lock = state.amalgamation_state.write();
         let Some(p) = lock.pending.as_ref() else {
@@ -425,11 +532,432 @@ pub async fn post_amalgamation_destination(
         p.clone()
     };
 
-    // 1) Create a new brain region to host the imported circuit.
-    // Note: ConnectomeServiceImpl shares the same RuntimeGenome Arc with GenomeServiceImpl, so
-    // persisting the region into the RuntimeGenome is required for subsequent cortical-area creation.
+    let request = AmalgamationRequest {
+        amalgamation_id,
+        origin: (origin_x, origin_y, origin_z),
+        rewire_mode,
+        parent_region_id,
+    };
+    // One genome-changing operation at a time (as genome load and reset). The whole body,
+    // rollback included, runs in the task that owns the transition lock.
+    run_genome_transition(
+        &state,
+        GenomeTransitionKind::Amalgamation,
+        "amalgamation_destination",
+        move |state| async move {
+            let mut created = AmalgamationCreated::default();
+            match apply_amalgamation(&state, &pending, &request, &mut created).await {
+                Ok(response) => Ok(Json(response)),
+                Err(mut error) => {
+                    let failures = rollback_amalgamation(&state, &created).await;
+                    if !failures.is_empty() {
+                        error.message.push_str(&format!(
+                            " Rollback could not remove: {}.",
+                            failures.join("; ")
+                        ));
+                    }
+                    // The request cannot be retried as it stands: clear it so the caller queues it again.
+                    {
+                        let mut lock = state.amalgamation_state.write();
+                        let now_ms = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis() as i64)
+                            .unwrap_or(0);
+                        lock.history.push(amalgamation::AmalgamationHistoryEntry {
+                            amalgamation_id: pending.summary.amalgamation_id.clone(),
+                            genome_title: pending.summary.genome_title.clone(),
+                            circuit_size: pending.summary.circuit_size,
+                            status: "cancelled".to_string(),
+                            timestamp_ms: now_ms,
+                        });
+                        lock.pending = None;
+                    }
+                    Err(error)
+                }
+            }
+        },
+    )
+    .await
+}
+
+/// Confirmed destination of a pending amalgamation.
+struct AmalgamationRequest {
+    amalgamation_id: String,
+    origin: (i32, i32, i32),
+    rewire_mode: String,
+    parent_region_id: String,
+}
+
+/// What an amalgamation created, in creation order, so a failure can undo exactly that.
+#[derive(Default)]
+struct AmalgamationCreated {
+    regions: Vec<String>,
+    owned_modulators: Vec<String>,
+    areas: Vec<String>,
+    adopted_modulators: Vec<String>,
+    morphologies: Vec<String>,
+    classifiers: Vec<String>,
+    /// `(src, dst)` of every mapping a fit plan created, so a failure removes exactly those
+    /// (including ones whose source is an existing host area).
+    plan_mappings: Vec<(String, String)>,
+}
+
+pub(crate) fn is_not_found(error: &feagi_services::ServiceError) -> bool {
+    matches!(error, feagi_services::ServiceError::NotFound { .. })
+}
+
+/// Undo `created` in reverse order. An item that is already gone (a classifier delete removes its
+/// areas and circuit region) counts as removed. Returns one line per item that could not be
+/// removed; each is also logged.
+async fn rollback_amalgamation(state: &ApiState, created: &AmalgamationCreated) -> Vec<String> {
+    let connectome = state.connectome_service.as_ref();
+    let genome = state.genome_service.as_ref();
+    let mut failures: Vec<String> = Vec::new();
+    let mut note = |what: String, error: feagi_services::ServiceError| {
+        if is_not_found(&error) {
+            return;
+        }
+        tracing::error!(
+            target: "feagi-api",
+            "🧬 [AMALGAMATION] Rollback could not remove {}: {}",
+            what,
+            error
+        );
+        failures.push(format!("{what} ({error})"));
+    };
+    for (src, dst) in created.plan_mappings.iter().rev() {
+        if let Err(e) = connectome
+            .update_cortical_mapping(src.clone(), dst.clone(), Vec::new())
+            .await
+        {
+            note(format!("mapping {src} -> {dst}"), e);
+        }
+    }
+    for id in created.classifiers.iter().rev() {
+        if let Err(e) = connectome.delete_classifier(id).await {
+            note(format!("classifier {id}"), e);
+        }
+    }
+    for name in created.adopted_modulators.iter().rev() {
+        if let Err(e) = genome.delete_modulator(name, true).await {
+            note(format!("modulator '{name}'"), e);
+        }
+    }
+    for id in created.areas.iter().rev() {
+        if let Err(e) = connectome.delete_cortical_area(id).await {
+            note(format!("cortical area {id}"), e);
+        }
+    }
+    for id in created.morphologies.iter().rev() {
+        if let Err(e) = connectome.delete_morphology(id).await {
+            note(format!("morphology '{id}'"), e);
+        }
+    }
+    for name in created.owned_modulators.iter().rev() {
+        if let Err(e) = genome.delete_modulator(name, true).await {
+            note(format!("modulator '{name}'"), e);
+        }
+    }
+    for id in created.regions.iter().rev() {
+        if let Err(e) = connectome.delete_brain_region(id).await {
+            note(format!("brain region {id}"), e);
+        }
+    }
+    if !created.regions.is_empty() || !created.areas.is_empty() {
+        tracing::warn!(
+            target: "feagi-api",
+            "🧬 [AMALGAMATION] Rolled back after a failure: {} plan mappings, {} classifiers, {} areas, {} modulators, {} morphologies, {} regions",
+            created.plan_mappings.len(),
+            created.classifiers.len(),
+            created.areas.len(),
+            created.owned_modulators.len() + created.adopted_modulators.len(),
+            created.morphologies.len(),
+            created.regions.len()
+        );
+    }
+    failures
+}
+
+/// Import the pending guest genome into the brain. Records everything it creates in `created`.
+async fn apply_amalgamation(
+    state: &ApiState,
+    pending: &amalgamation::AmalgamationPending,
+    request: &AmalgamationRequest,
+    created: &mut AmalgamationCreated,
+) -> Result<HashMap<String, serde_json::Value>, ApiError> {
+    let amalgamation_id = request.amalgamation_id.clone();
+    let (origin_x, origin_y, origin_z) = request.origin;
+    let rewire_mode = request.rewire_mode.clone();
+    let parent_region_id = request.parent_region_id.clone();
     let connectome_service = state.connectome_service.as_ref();
 
+    // 2) Import cortical areas into that region.
+    //
+    // - Guest **Custom** and **Memory** cortical IDs are remapped to fresh IDs that do not
+    //   collide with the host (or with each other), and `cortical_mapping_dst` keys / brain
+    //   region membership are updated accordingly. This preserves the full guest circuit instead
+    //   of skipping shared template custom areas.
+    // - **Core** (`___death`, `___power`, `___fatig`) and **IPU/OPU** IDs are left canonical;
+    //   they are not duplicated if they already exist on the host (`skipped_existing_areas`).
+    // - We place areas at an offset relative to the chosen origin and set `parent_region_id`.
+    let mut imported_genome = feagi_evolutionary::load_genome_from_json(&pending.genome_json)
+        .map_err(|e| {
+            ApiError::invalid_input(format!(
+                "Pending genome payload can no longer be parsed as a genome: {}",
+                e
+            ))
+        })?;
+
+    // Fit before any area is created (a later resize would rebuild the area). The plan was
+    // validated and stored when the amalgamation was queued; it names guest ids as published, so
+    // this runs before the Custom/Memory id remap below.
+    if let Some(plan) = &pending.fit_plan {
+        imported_genome.cortical_areas =
+            feagi_evolutionary::fit_areas(&imported_genome.cortical_areas, plan)
+                .map_err(|e| ApiError::invalid_input(format!("Invalid fit_plan: {}", e)))?;
+    }
+
+    // The plan's wiring was validated against the host when it was queued. The host may have
+    // changed since: read it again and refuse (nothing is created yet) when a host area the
+    // wiring ends on is gone or has another size, or when anything else no longer holds.
+    let wiring = pending.fit_plan.as_ref().filter(|plan| plan.has_wiring());
+    if let Some(plan) = wiring {
+        let guest_morphologies: std::collections::HashSet<String> = imported_genome
+            .morphologies
+            .morphology_ids()
+            .into_iter()
+            .collect();
+        let host_now = read_plan_host(state, plan, &imported_genome.cortical_areas).await?;
+        for (id, expected) in &pending.fit_host_ends {
+            match host_now.areas.get(id) {
+                Some(now) if now == expected => {}
+                Some(now) => {
+                    return Err(ApiError::invalid_input(format!(
+                        "Host area {} changed size since the plan was queued ({:?} -> {:?}); \
+                         queue the block again",
+                        id, expected, now
+                    )))
+                }
+                None => {
+                    return Err(ApiError::invalid_input(format!(
+                        "Host area {} no longer exists; queue the block again",
+                        id
+                    )))
+                }
+            }
+        }
+        check_plan_wiring(
+            plan,
+            &imported_genome.cortical_areas,
+            &guest_morphologies,
+            &host_now,
+        )?;
+        // A mapping out of an existing host area replaces any rule already there, which a
+        // rollback could not restore: refuse it.
+        let guest_ids: std::collections::HashSet<String> = imported_genome
+            .cortical_areas
+            .keys()
+            .map(|id| id.as_base_64())
+            .collect();
+        for mapping in &plan.mappings {
+            if guest_ids.contains(&mapping.src) || !host_now.areas.contains_key(&mapping.src) {
+                continue;
+            }
+            let properties = connectome_service
+                .get_cortical_area_properties(&mapping.src)
+                .await
+                .map_err(|e| {
+                    ApiError::internal(format!("Failed to read area {}: {}", mapping.src, e))
+                })?;
+            let wired = properties
+                .get("cortical_mapping_dst")
+                .and_then(|v| v.as_object())
+                .is_some_and(|dsts| dsts.contains_key(&mapping.dst));
+            if wired {
+                return Err(ApiError::invalid_input(format!(
+                    "Invalid fit_plan: host mapping {} -> {} already exists",
+                    mapping.src, mapping.dst
+                )));
+            }
+        }
+    }
+
+    let host_cortical_ids: std::collections::HashSet<String> = connectome_service
+        .get_cortical_area_ids()
+        .await
+        .map_err(|e| ApiError::internal(format!("Failed to list cortical area IDs: {}", e)))?
+        .into_iter()
+        .collect();
+
+    // Adapter ids are not in the genome, so the remap must be told to keep clear of them.
+    let mut remap_reserved_ids = host_cortical_ids.clone();
+    if let Some(adapter) = wiring.and_then(|plan| plan.adapter.as_ref()) {
+        remap_reserved_ids.extend(adapter.areas.iter().map(|a| a.cortical_id.clone()));
+    }
+    let remapped_guest_custom_memory_ids =
+        feagi_evolutionary::remap_guest_custom_memory_cortical_ids_for_amalgamation(
+            &mut imported_genome,
+            &remap_reserved_ids,
+        )
+        .map_err(|e| {
+            ApiError::internal(format!(
+                "Amalgamation guest cortical ID remapping failed: {}",
+                e
+            ))
+        })?;
+    let guest_custom_memory_id_remap_count = remapped_guest_custom_memory_ids.len();
+
+    if guest_custom_memory_id_remap_count > 0 {
+        tracing::info!(
+            target: "feagi-api",
+            "🧬 [AMALGAMATION] Remapped {} guest Custom/Memory cortical IDs before import",
+            guest_custom_memory_id_remap_count
+        );
+    }
+
+    let genome_service = state.genome_service.as_ref();
+
+    // Plan the guest modulators before anything is created: names, renames and reuse, and the
+    // validation that an adopted driver is free. A failure here leaves nothing to undo.
+    let host_modulators: HashMap<String, feagi_evolutionary::HostModulator> = genome_service
+        .list_modulators()
+        .await
+        .map_err(|e| ApiError::internal(format!("Failed to list modulators: {}", e)))?
+        .as_object()
+        .map(|object| {
+            object
+                .iter()
+                .filter_map(|(name, body)| {
+                    let kind = feagi_structures::genomic::ModulatorKind::parse(
+                        body.get("type")?.as_str()?,
+                    )
+                    .ok()?;
+                    Some((
+                        name.clone(),
+                        feagi_evolutionary::HostModulator {
+                            kind,
+                            driver_cortical_id: body
+                                .get("driver_cortical_id")?
+                                .as_str()?
+                                .to_string(),
+                        },
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let collision_policy = match pending.source {
+        amalgamation::AmalgamationSource::SameBrainClone => {
+            feagi_evolutionary::ModulatorCollisionPolicy::ReuseHost
+        }
+        amalgamation::AmalgamationSource::ExternalGenome => {
+            feagi_evolutionary::ModulatorCollisionPolicy::RenameGuest {
+                block_title: pending.summary.genome_title.clone(),
+            }
+        }
+    };
+    let modulator_plan = feagi_evolutionary::plan_amalgamation_modulators(
+        &imported_genome,
+        &host_modulators,
+        &host_cortical_ids,
+        &collision_policy,
+    )
+    .map_err(|e| {
+        ApiError::invalid_input(format!("Cannot import the circuit's modulators: {}", e))
+    })?;
+    feagi_evolutionary::apply_modulator_name_map(&mut imported_genome, &modulator_plan.name_map);
+    for notice in &modulator_plan.notices {
+        tracing::info!(target: "feagi-api", "🧬 [AMALGAMATION] {}", notice);
+    }
+    for orphan in &modulator_plan.orphan_driver_ids {
+        tracing::warn!(
+            target: "feagi-api",
+            "🧬 [AMALGAMATION] Skipping modulator driver area {}: the imported circuit has no modulator for it",
+            orphan
+        );
+    }
+
+    let mut to_create: Vec<feagi_services::types::CreateCorticalAreaParams> = Vec::new();
+    let mut skipped_existing: Vec<String> = Vec::new();
+
+    // Amalgamation never imports IO ownership: the guest's plates are discarded and its areas
+    // arrive Unassigned. A guest area id that already exists on the host is skipped below, so
+    // the host's plate membership wins.
+    feagi_structures::genomic::io_plates::strip_io_plate_ownership(
+        &mut imported_genome.io_plates,
+        &mut imported_genome.cortical_areas,
+    );
+
+    // Get root region ID for IPU/OPU areas
+    let root_region_id = connectome_service
+        .get_root_region_id()
+        .await
+        .map_err(|e| ApiError::internal(format!("Failed to get root region ID: {}", e)))?;
+
+    // Pre-pass: which guest areas already exist on the host, and which may live inside the
+    // amalgamation region tree. IPU/OPU areas go to root. Modulator driver areas are never
+    // created here: the service creates an owned driver together with its modulator, and a
+    // reused modulator already has its driver.
+    let mut existing_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut tree_member_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for area in imported_genome.cortical_areas.values() {
+        let cortical_id = area.cortical_id.as_base_64();
+        if area.cortical_id.is_modulator_driver() {
+            // A driver id can equal a host driver id (ids are serials), so test the type first.
+            continue;
+        }
+        let exists = connectome_service
+            .cortical_area_exists(&cortical_id)
+            .await
+            .map_err(|e| {
+                ApiError::internal(format!(
+                    "Failed to check existing cortical area {}: {}",
+                    cortical_id, e
+                ))
+            })?;
+        if exists {
+            existing_ids.insert(cortical_id);
+            continue;
+        }
+        match area.cortical_id.as_cortical_type().map_err(|e| {
+            ApiError::internal(format!(
+                "Failed to get cortical area type for {}: {}",
+                cortical_id, e
+            ))
+        })? {
+            feagi_structures::genomic::cortical_area::CorticalAreaType::BrainInput(_)
+            | feagi_structures::genomic::cortical_area::CorticalAreaType::BrainOutput(_) => {}
+            feagi_structures::genomic::cortical_area::CorticalAreaType::Modulator => {}
+            _ => {
+                tree_member_ids.insert(cortical_id);
+            }
+        }
+    }
+
+    // Plan the guest region tree and create sub-regions (parent before child) before any area
+    // is created, so each area's `parent_region_id` already exists.
+    let region_plan = feagi_evolutionary::plan_amalgamation_regions(
+        &imported_genome,
+        &amalgamation_id,
+        (origin_x, origin_y, origin_z),
+        &tree_member_ids,
+    );
+    // Up-front validation of the classifiers (nothing is created yet). The final plan is made
+    // after the modulator drivers have their ids.
+    feagi_evolutionary::plan_amalgamation_classifiers(
+        &imported_genome,
+        &HashMap::new(),
+        &modulator_plan.name_map,
+        &region_plan.region_map,
+        &amalgamation_id,
+    )
+    .map_err(|e| {
+        ApiError::invalid_input(format!("Cannot import the circuit's classifiers: {}", e))
+    })?;
+
+    // 1) Create a new brain region to host the imported circuit. Nothing above changed the brain.
+    // Note: ConnectomeServiceImpl shares the same RuntimeGenome Arc with GenomeServiceImpl, so
+    // persisting the region into the RuntimeGenome is required for subsequent cortical-area creation.
     let mut region_properties: HashMap<String, serde_json::Value> = HashMap::new();
     region_properties.insert(
         "coordinate_3d".to_string(),
@@ -457,77 +985,129 @@ pub async fn post_amalgamation_destination(
         .map_err(|e| {
             ApiError::internal(format!("Failed to create amalgamation brain region: {}", e))
         })?;
+    created.regions.push(amalgamation_id.clone());
 
-    // 2) Import cortical areas into that region.
-    //
-    // - Guest **Custom** and **Memory** cortical IDs are remapped to fresh IDs that do not
-    //   collide with the host (or with each other), and `cortical_mapping_dst` keys / brain
-    //   region membership are updated accordingly. This preserves the full guest circuit instead
-    //   of skipping shared template custom areas.
-    // - **Core** (`___death`, `___power`, `___fatig`) and **IPU/OPU** IDs are left canonical;
-    //   they are not duplicated if they already exist on the host (`skipped_existing_areas`).
-    // - We place areas at an offset relative to the chosen origin and set `parent_region_id`.
-    let mut imported_genome = feagi_evolutionary::load_genome_from_json(&pending.genome_json)
-        .map_err(|e| {
-            ApiError::invalid_input(format!(
-                "Pending genome payload can no longer be parsed as a genome: {}",
-                e
-            ))
-        })?;
-
-    let host_cortical_ids: std::collections::HashSet<String> = connectome_service
-        .get_cortical_area_ids()
-        .await
-        .map_err(|e| ApiError::internal(format!("Failed to list cortical area IDs: {}", e)))?
-        .into_iter()
-        .collect();
-
-    let remapped_guest_custom_memory_ids =
-        feagi_evolutionary::remap_guest_custom_memory_cortical_ids_for_amalgamation(
-            &mut imported_genome,
-            &host_cortical_ids,
-        )
-        .map_err(|e| {
-            ApiError::internal(format!(
-                "Amalgamation guest cortical ID remapping failed: {}",
-                e
-            ))
-        })?;
-    let guest_custom_memory_id_remap_count = remapped_guest_custom_memory_ids.len();
-
-    if guest_custom_memory_id_remap_count > 0 {
-        tracing::info!(
-            target: "feagi-api",
-            "🧬 [AMALGAMATION] Remapped {} guest Custom/Memory cortical IDs before import",
-            guest_custom_memory_id_remap_count
-        );
-    }
-
-    let genome_service = state.genome_service.as_ref();
-    let mut to_create: Vec<feagi_services::types::CreateCorticalAreaParams> = Vec::new();
-    let mut skipped_existing: Vec<String> = Vec::new();
-    let mut cloned_region_member_ids: std::collections::HashSet<String> =
-        std::collections::HashSet::new();
-
-    // Get root region ID for IPU/OPU areas
-    let root_region_id = connectome_service
-        .get_root_region_id()
-        .await
-        .map_err(|e| ApiError::internal(format!("Failed to get root region ID: {}", e)))?;
-
-    for area in imported_genome.cortical_areas.values() {
-        let cortical_id = area.cortical_id.as_base_64();
-        let exists = connectome_service
-            .cortical_area_exists(&cortical_id)
+    for spec in &region_plan.sub_regions {
+        connectome_service
+            .create_brain_region(feagi_services::types::CreateBrainRegionParams {
+                region_id: spec.region_id.clone(),
+                name: spec.name.clone(),
+                region_type: "Custom".to_string(),
+                parent_id: Some(spec.parent_region_id.clone()),
+                properties: Some(spec.properties.clone()),
+            })
             .await
             .map_err(|e| {
                 ApiError::internal(format!(
-                    "Failed to check existing cortical area {}: {}",
-                    cortical_id, e
+                    "Failed to create amalgamation sub-region '{}': {}",
+                    spec.name, e
                 ))
             })?;
-        if exists {
+        created.regions.push(spec.region_id.clone());
+    }
+    let created_sub_region_count = region_plan.sub_regions.len();
+    tracing::info!(
+        target: "feagi-api",
+        "🧬 [AMALGAMATION] Created {} guest sub-regions under region {}",
+        created_sub_region_count,
+        amalgamation_id
+    );
+
+    // The plan's adapter gets its own region next to the block's (never inside it), so the block
+    // can be packaged without it. Its areas are created right after the guest areas below.
+    let adapter_plan = wiring.and_then(|plan| plan.adapter.as_ref());
+    let mut adapter_region_id: Option<String> = None;
+    if let Some(adapter) = adapter_plan {
+        let region_id = Uuid::new_v4().to_string();
+        let mut properties: HashMap<String, serde_json::Value> = HashMap::new();
+        properties.insert(
+            "coordinate_3d".to_string(),
+            serde_json::json!([
+                origin_x
+                    .saturating_add(pending.summary.circuit_size[0])
+                    .saturating_add(4),
+                origin_y,
+                origin_z
+            ]),
+        );
+        properties.insert(
+            "amalgamation_id".to_string(),
+            serde_json::json!(pending.summary.amalgamation_id),
+        );
+        connectome_service
+            .create_brain_region(feagi_services::types::CreateBrainRegionParams {
+                region_id: region_id.clone(),
+                name: adapter
+                    .region_name
+                    .clone()
+                    .unwrap_or_else(|| format!("{} adapter", pending.summary.genome_title)),
+                region_type: "Custom".to_string(),
+                parent_id: Some(parent_region_id.clone()),
+                properties: Some(properties),
+            })
+            .await
+            .map_err(|e| {
+                ApiError::internal(format!("Failed to create adapter brain region: {}", e))
+            })?;
+        created.regions.push(region_id.clone());
+        adapter_region_id = Some(region_id);
+    }
+
+    // Own modulators: created through the service, which allocates each driver id (a guest
+    // driver id is a serial that can collide with a host one). Then every reference to a guest
+    // driver is rewritten through the resulting table.
+    let mut driver_remap: HashMap<String, String> = modulator_plan.reused_driver_remap.clone();
+    for owned in &modulator_plan.owned {
+        let body = genome_service
+            .create_modulator(owned.host_name.clone(), owned.write.clone())
+            .await
+            .map_err(|e| {
+                ApiError::internal(format!(
+                    "Failed to create modulator '{}': {}",
+                    owned.host_name, e
+                ))
+            })?;
+        created.owned_modulators.push(owned.host_name.clone());
+        let new_driver = body
+            .get("driver_cortical_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| {
+                ApiError::internal(format!(
+                    "Modulator '{}' was created without a driver area id",
+                    owned.host_name
+                ))
+            })?
+            .to_string();
+        // The service creates a driver with default tuning; carry the guest's.
+        if !owned.driver_tuning.is_empty() {
+            if let Err(e) = genome_service
+                .update_cortical_area(&new_driver, owned.driver_tuning.clone())
+                .await
+            {
+                tracing::warn!(
+                    target: "feagi-api",
+                    "🧬 [AMALGAMATION] Modulator '{}' driver tuning was not copied: {}",
+                    owned.host_name,
+                    e
+                );
+            }
+        }
+        driver_remap.insert(owned.guest_driver_id.clone(), new_driver);
+    }
+    feagi_evolutionary::apply_driver_remap(&mut imported_genome, &driver_remap).map_err(|e| {
+        ApiError::internal(format!(
+            "Amalgamation modulator driver remapping failed: {}",
+            e
+        ))
+    })?;
+
+    for area in imported_genome.cortical_areas.values() {
+        let cortical_id = area.cortical_id.as_base_64();
+        if existing_ids.contains(&cortical_id) {
             skipped_existing.push(cortical_id);
+            continue;
+        }
+        if area.cortical_id.is_modulator_driver() {
             continue;
         }
 
@@ -570,8 +1150,13 @@ pub async fn post_amalgamation_destination(
                 }
             }
             _ => {
-                // Custom, Memory, Core areas go to amalgamation region
-                amalgamation_id.clone()
+                // Custom, Memory, Core areas go to their planned guest sub-region, or to the
+                // amalgamation region when the guest lists them in no region.
+                region_plan
+                    .area_region
+                    .get(&cortical_id)
+                    .cloned()
+                    .unwrap_or_else(|| amalgamation_id.clone())
             }
         };
 
@@ -583,9 +1168,6 @@ pub async fn post_amalgamation_destination(
             "amalgamation_source".to_string(),
             serde_json::json!("amalgamation_by_payload"),
         );
-        if target_parent_region_id == amalgamation_id {
-            cloned_region_member_ids.insert(cortical_id.clone());
-        }
 
         to_create.push(feagi_services::types::CreateCorticalAreaParams {
             cortical_id,
@@ -649,6 +1231,10 @@ pub async fn post_amalgamation_destination(
                 .properties
                 .get("leak_variability")
                 .and_then(|v| v.as_f64()),
+            neuron_constant_leak: area
+                .properties
+                .get("neuron_constant_leak")
+                .and_then(|v| v.as_f64()),
             burst_engine_active: area
                 .properties
                 .get("burst_engine_active")
@@ -658,12 +1244,112 @@ pub async fn post_amalgamation_destination(
     }
 
     let imported_new_area_count = to_create.len();
+    // Area subscriptions (`modulators`) are stored with the area but only reach the burst engine
+    // through a modulator sync, which area creation does not run. Re-apply them below, once every
+    // modulator exists.
+    let area_subscriptions: Vec<(String, Vec<serde_json::Value>)> = to_create
+        .iter()
+        .filter_map(|params| {
+            let list = params
+                .properties
+                .as_ref()?
+                .get("modulators")?
+                .as_array()?
+                .clone();
+            (!list.is_empty()).then(|| (params.cortical_id.clone(), list))
+        })
+        .collect();
+    created
+        .areas
+        .extend(to_create.iter().map(|params| params.cortical_id.clone()));
     if !to_create.is_empty() {
         genome_service
             .create_cortical_areas(to_create)
             .await
             .map_err(|e| ApiError::internal(format!("Failed to import cortical areas: {}", e)))?;
     }
+
+    // Adapter areas, in the adapter region, at their planned sizes. Plain defaults; the plan
+    // names no neuron settings.
+    let mut adapter_area_count = 0_usize;
+    if let (Some(adapter), Some(region_id)) = (adapter_plan, adapter_region_id.as_ref()) {
+        let mut x_offset = origin_x
+            .saturating_add(pending.summary.circuit_size[0])
+            .saturating_add(4);
+        let mut params: Vec<feagi_services::types::CreateCorticalAreaParams> = Vec::new();
+        for area in &adapter.areas {
+            let [w, h, d] = area.dimensions;
+            params.push(feagi_services::types::CreateCorticalAreaParams {
+                cortical_id: area.cortical_id.clone(),
+                name: area.name.clone(),
+                dimensions: (w as usize, h as usize, d as usize),
+                position: (x_offset, origin_y, origin_z),
+                area_type: "Custom".to_string(),
+                visible: Some(true),
+                sub_group: None,
+                neurons_per_voxel: None,
+                postsynaptic_current: None,
+                plasticity_constant: None,
+                degeneration: None,
+                psp_uniform_distribution: None,
+                firing_threshold_increment: None,
+                firing_threshold_limit: None,
+                consecutive_fire_count: None,
+                snooze_period: None,
+                refractory_period: None,
+                leak_coefficient: None,
+                leak_variability: None,
+                neuron_constant_leak: None,
+                burst_engine_active: None,
+                properties: Some(HashMap::from([
+                    ("parent_region_id".to_string(), serde_json::json!(region_id)),
+                    (
+                        "amalgamation_source".to_string(),
+                        serde_json::json!("amalgamation_by_payload"),
+                    ),
+                ])),
+            });
+            x_offset = x_offset.saturating_add(w as i32).saturating_add(2);
+        }
+        adapter_area_count = params.len();
+        created
+            .areas
+            .extend(params.iter().map(|p| p.cortical_id.clone()));
+        genome_service
+            .create_cortical_areas(params)
+            .await
+            .map_err(|e| ApiError::internal(format!("Failed to create adapter areas: {}", e)))?;
+    }
+
+    // Adopting modulators: their driver areas exist now.
+    for adopted in &modulator_plan.adopted {
+        genome_service
+            .create_modulator(adopted.host_name.clone(), adopted.write.clone())
+            .await
+            .map_err(|e| {
+                ApiError::internal(format!(
+                    "Failed to create modulator '{}' on area {}: {}",
+                    adopted.host_name, adopted.driver_cortical_id, e
+                ))
+            })?;
+        created.adopted_modulators.push(adopted.host_name.clone());
+    }
+    for (area_id, list) in area_subscriptions {
+        genome_service
+            .update_cortical_area(
+                &area_id,
+                HashMap::from([("modulators".to_string(), serde_json::Value::Array(list))]),
+            )
+            .await
+            .map_err(|e| {
+                ApiError::internal(format!(
+                    "Failed to subscribe imported area {} to its modulators: {}",
+                    area_id, e
+                ))
+            })?;
+    }
+    let imported_modulator_count =
+        created.owned_modulators.len() + created.adopted_modulators.len();
 
     // 3) Import morphologies used by the imported areas' cortical mappings.
     //
@@ -672,6 +1358,7 @@ pub async fn post_amalgamation_destination(
     let imported_area_ids: std::collections::HashSet<String> = imported_genome
         .cortical_areas
         .keys()
+        .filter(|id| !id.is_modulator_driver())
         .map(|id| id.as_base_64())
         .filter(|id| !skipped_existing.contains(id))
         .collect();
@@ -714,6 +1401,19 @@ pub async fn post_amalgamation_destination(
         }
     }
 
+    // Plan rules may use a guest morphology the guest's own mappings do not.
+    if let Some(plan) = wiring {
+        let defined: std::collections::HashSet<&str> =
+            plan.morphologies.iter().map(|m| m.name.as_str()).collect();
+        for rule in plan.mappings.iter().flat_map(|m| m.rules.iter()) {
+            if let Some(name) = rule.get("morphology_id").and_then(|v| v.as_str()) {
+                if !defined.contains(name) {
+                    required_morphologies.insert(name.to_string());
+                }
+            }
+        }
+    }
+
     // Import each required morphology if it doesn't already exist
     let mut imported_morphology_count = 0;
     let mut skipped_morphology_count = 0;
@@ -750,6 +1450,7 @@ pub async fn post_amalgamation_destination(
                     "🧬 [AMALGAMATION] Imported morphology '{}'",
                     morphology_id
                 );
+                created.morphologies.push(morphology_id.clone());
                 imported_morphology_count += 1;
             }
             Err(e) => {
@@ -824,7 +1525,7 @@ pub async fn post_amalgamation_destination(
 
             // Import the cortical mapping
             match connectome_service
-                .update_cortical_mapping(
+                .update_cortical_mapping_for_import(
                     src_area_id.clone(),
                     dst_area_id.clone(),
                     mapping_array.clone(),
@@ -903,12 +1604,87 @@ pub async fn post_amalgamation_destination(
         );
     }
 
+    // 4a) The plan's morphologies and mappings. Unlike the guest's own wiring above, a failure
+    // here fails the whole import (rolled back by the caller): the block is only usable with it.
+    let mut plan_morphology_count = 0_usize;
+    let mut plan_mapping_reports: Vec<serde_json::Value> = Vec::new();
+    if let Some(plan) = wiring {
+        for morphology in &plan.morphologies {
+            connectome_service
+                .create_morphology(morphology.name.clone(), morphology.to_morphology())
+                .await
+                .map_err(|e| {
+                    ApiError::internal(format!(
+                        "Failed to create plan morphology '{}': {}",
+                        morphology.name, e
+                    ))
+                })?;
+            created.morphologies.push(morphology.name.clone());
+            plan_morphology_count += 1;
+        }
+        // Guest ids in the plan are as published; the import renamed its custom and memory areas.
+        let live_id = |id: &str| {
+            remapped_guest_custom_memory_ids
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| id.to_string())
+        };
+        for mapping in &plan.mappings {
+            let (src, dst) = (live_id(&mapping.src), live_id(&mapping.dst));
+            let port_notices = crate::endpoints::block_wiring::designate_wiring_ports(
+                connectome_service,
+                &src,
+                &dst,
+            )
+            .await?;
+            let synapse_count = connectome_service
+                .update_cortical_mapping(src.clone(), dst.clone(), mapping.rules.clone())
+                .await
+                .map_err(|e| {
+                    ApiError::internal(format!("Failed to create plan mapping {src} -> {dst}: {e}"))
+                })?;
+            created.plan_mappings.push((src.clone(), dst.clone()));
+            plan_mapping_reports.push(serde_json::json!({
+                "src": src,
+                "dst": dst,
+                "synapse_count": synapse_count,
+                "auto_designated_ports": port_notices,
+            }));
+        }
+    }
+
+    // 4b) Classifiers last: their areas, reward modulators and mappings exist now. Each gets a
+    // fresh id (the service overwrites a record with the same id). Area ids are already final in
+    // the guest genome, so no further area remap is passed.
+    let planned_classifiers = feagi_evolutionary::plan_amalgamation_classifiers(
+        &imported_genome,
+        &HashMap::new(),
+        &modulator_plan.name_map,
+        &region_plan.region_map,
+        &amalgamation_id,
+    )
+    .map_err(|e| ApiError::internal(format!("Cannot import the circuit's classifiers: {}", e)))?;
+    let imported_classifier_count = planned_classifiers.len();
+    for classifier in planned_classifiers {
+        let classifier_id = classifier.classifier_id.clone();
+        let classifier_name = classifier.name.clone();
+        connectome_service
+            .upsert_classifier(classifier)
+            .await
+            .map_err(|e| {
+                ApiError::internal(format!(
+                    "Failed to import classifier '{}': {}",
+                    classifier_name, e
+                ))
+            })?;
+        created.classifiers.push(classifier_id);
+    }
+
     // Copy the source circuit's declared input/output roles onto the new region.
     // Cross-region edges are stripped on export, so connectivity alone does not restore them.
-    let (mut designated_inputs, mut designated_outputs) =
-        feagi_evolutionary::designated_io_lists_for_cloned_circuit(&imported_genome);
-    designated_inputs.retain(|id| cloned_region_member_ids.contains(id));
-    designated_outputs.retain(|id| cloned_region_member_ids.contains(id));
+    let designated_inputs = region_plan.host_designated_inputs.clone();
+    let designated_outputs = region_plan.host_designated_outputs.clone();
+    let port_encoding = region_plan.host_port_encoding.clone();
     if !designated_inputs.is_empty() || !designated_outputs.is_empty() {
         let mut io_properties: HashMap<String, serde_json::Value> = HashMap::new();
         io_properties.insert(
@@ -929,7 +1705,45 @@ pub async fn post_amalgamation_destination(
                 amalgamation_id,
                 error
             );
+        } else if !port_encoding.is_empty() {
+            // Internal import path: entries keep their source (`wiring` stays `wiring`, `author`
+            // stays `author`). The public region update would store every entry as `author`.
+            if let Err(error) = connectome_service
+                .import_region_port_encoding(&amalgamation_id, port_encoding)
+                .await
+            {
+                tracing::warn!(
+                    target: "feagi-api",
+                    "Amalgamation created region {} but could not copy its port encoding: {}",
+                    amalgamation_id,
+                    error
+                );
+            }
         }
+    }
+
+    // Record how the block's published area ids map to the live ones (and the Hub release it came
+    // from, when the caller named one) so later wiring can find the block's areas by their
+    // published ids. Stored on the block region, so it is saved with the genome.
+    if !remapped_guest_custom_memory_ids.is_empty()
+        || pending.source_release_id.is_some()
+        || pending.source_catalog.is_some()
+    {
+        let mut stamp: HashMap<String, serde_json::Value> = HashMap::new();
+        stamp.insert(
+            "published_to_live".to_string(),
+            serde_json::json!(remapped_guest_custom_memory_ids),
+        );
+        if let Some(release) = &pending.source_release_id {
+            stamp.insert("source_release_id".to_string(), serde_json::json!(release));
+        }
+        if let Some(catalog) = &pending.source_catalog {
+            stamp.insert("source_catalog".to_string(), serde_json::json!(catalog));
+        }
+        connectome_service
+            .update_brain_region(&amalgamation_id, stamp)
+            .await
+            .map_err(|e| ApiError::internal(format!("Failed to stamp the block region: {}", e)))?;
     }
 
     // 5) Invalidate all relevant health_check hashes to force BV cache refresh.
@@ -953,11 +1767,11 @@ pub async fn post_amalgamation_destination(
             .set_cortical_areas_hash(state_manager.get_cortical_areas_hash().wrapping_add(1));
         state_manager
             .set_brain_geometry_hash(state_manager.get_brain_geometry_hash().wrapping_add(1));
-        if imported_morphology_count > 0 {
+        if imported_morphology_count > 0 || plan_morphology_count > 0 {
             state_manager
                 .set_morphologies_hash(state_manager.get_morphologies_hash().wrapping_add(1));
         }
-        if imported_mapping_count > 0 {
+        if imported_mapping_count > 0 || !plan_mapping_reports.is_empty() {
             state_manager.set_cortical_mappings_hash(
                 state_manager.get_cortical_mappings_hash().wrapping_add(1),
             );
@@ -1035,6 +1849,7 @@ pub async fn post_amalgamation_destination(
             "outputs": region.properties.get("outputs").cloned().unwrap_or_else(|| serde_json::json!([])),
             "designated_inputs": region.properties.get("designated_inputs").cloned().unwrap_or_else(|| serde_json::json!([])),
             "designated_outputs": region.properties.get("designated_outputs").cloned().unwrap_or_else(|| serde_json::json!([])),
+            "port_encoding": crate::endpoints::region::port_encoding_json(&region.properties, &region.cortical_areas),
         }));
     }
 
@@ -1059,7 +1874,7 @@ pub async fn post_amalgamation_destination(
         post_merge_cortical_area_total,
     );
 
-    Ok(Json(HashMap::from([
+    let mut response = HashMap::from([
         (
             "message".to_string(),
             serde_json::Value::String("Amalgamation confirmed".to_string()),
@@ -1101,6 +1916,22 @@ pub async fn post_amalgamation_destination(
             serde_json::json!(skipped_morphology_count),
         ),
         (
+            "created_sub_region_count".to_string(),
+            serde_json::json!(created_sub_region_count),
+        ),
+        (
+            "modulator_notices".to_string(),
+            serde_json::json!(modulator_plan.notices),
+        ),
+        (
+            "imported_modulator_count".to_string(),
+            serde_json::json!(imported_modulator_count),
+        ),
+        (
+            "imported_classifier_count".to_string(),
+            serde_json::json!(imported_classifier_count),
+        ),
+        (
             "post_merge_brain_region_count".to_string(),
             serde_json::json!(post_merge_brain_region_count),
         ),
@@ -1108,7 +1939,33 @@ pub async fn post_amalgamation_destination(
             "post_merge_cortical_area_total".to_string(),
             serde_json::json!(post_merge_cortical_area_total),
         ),
-    ])))
+    ]);
+    // Plan wiring is reported only when the plan had any, so a plain import answers as before.
+    if wiring.is_some() {
+        response.insert(
+            "plan_adapter_area_count".to_string(),
+            serde_json::json!(adapter_area_count),
+        );
+        response.insert(
+            "plan_morphology_count".to_string(),
+            serde_json::json!(plan_morphology_count),
+        );
+        response.insert(
+            "plan_mapping_count".to_string(),
+            serde_json::json!(plan_mapping_reports.len()),
+        );
+        response.insert(
+            "plan_mappings".to_string(),
+            serde_json::Value::Array(plan_mapping_reports),
+        );
+        if let Some(region_id) = adapter_region_id {
+            response.insert(
+                "plan_adapter_region_id".to_string(),
+                serde_json::json!(region_id),
+            );
+        }
+    }
+    Ok(response)
 }
 
 /// Cancel a pending genome amalgamation operation.
@@ -1225,7 +2082,13 @@ async fn load_default_genome(
     };
 
     tracing::info!(target: "feagi-api","Calling prioritized genome transition loader...");
-    let genome_info = load_genome_with_priority(&state, params, "default_genome_endpoint").await?;
+    let genome_info = load_genome_with_priority(
+        &state,
+        params,
+        "default_genome_endpoint",
+        GenomeTransitionKind::Load,
+    )
+    .await?;
 
     tracing::info!(target: "feagi-api","Successfully loaded {} genome: {} cortical areas, {} brain regions",
                genome_name, genome_info.cortical_area_count, genome_info.brain_region_count);
@@ -1263,13 +2126,17 @@ async fn load_default_genome(
     path = "/v1/genome/name",
     tag = "genome",
     responses(
-        (status = 200, description = "Genome name", body = String)
+        (status = 200, description = "Genome title, or null when no genome is stored", body = Option<String>)
     )
 )]
-pub async fn get_name(State(_state): State<ApiState>) -> ApiResult<Json<String>> {
-    // Get genome metadata to extract name
-    // TODO: Implement proper genome name retrieval from genome service
-    Ok(Json("default_genome".to_string()))
+pub async fn get_name(State(state): State<ApiState>) -> ApiResult<Json<Option<String>>> {
+    // Always 200 (it doubles as a reachability probe); null means no genome is stored.
+    let info = state
+        .genome_service
+        .get_genome_info()
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(info.genome_loaded.then_some(info.genome_title)))
 }
 
 /// Get the genome creation or modification timestamp.
@@ -1292,7 +2159,8 @@ pub async fn get_timestamp(State(_state): State<ApiState>) -> ApiResult<Json<i64
     path = "/v1/genome/save",
     tag = "genome",
     responses(
-        (status = 200, description = "Genome saved", body = HashMap<String, String>)
+        (status = 200, description = "Genome saved", body = HashMap<String, String>),
+        (status = 409, description = "No genome is stored, so there is nothing to save")
     )
 )]
 pub async fn post_save(
@@ -1320,13 +2188,12 @@ pub async fn post_save(
     let genome_json = genome_service
         .save_genome(params)
         .await
-        .map_err(|e| ApiError::internal(format!("Failed to save genome: {}", e)))?;
+        .map_err(ApiError::from)?;
 
-    // Ensure physiology.simulation_timestep reflects the *current* runtime timestep at save time.
-    let simulation_timestep_s = get_current_runtime_simulation_timestep_s(&state).await?;
+    // The stored genome physiology is the artifact. The live runner period is not
+    // written over simulation_timestep; a connectome restore applies the stored value.
     let genome_value: serde_json::Value = serde_json::from_str(&genome_json)
         .map_err(|e| ApiError::internal(format!("Failed to parse genome JSON: {}", e)))?;
-    let genome_value = inject_simulation_timestep_into_genome(genome_value, simulation_timestep_s)?;
     let genome_artifact = encode_genome_artifact(&genome_value)
         .map_err(|e| ApiError::internal(format!("Failed to encode genome artifact: {}", e)))?;
 
@@ -1394,7 +2261,8 @@ pub async fn post_load(
         json_str: format!("{{\"genome_title\": \"{}\"}}", genome_name),
     };
 
-    let genome_info = load_genome_with_priority(&state, params, "post_load").await?;
+    let genome_info =
+        load_genome_with_priority(&state, params, "post_load", GenomeTransitionKind::Load).await?;
 
     let mut response = HashMap::new();
     response.insert(
@@ -1427,7 +2295,9 @@ pub async fn post_upload(
         .map_err(|e| ApiError::invalid_input(format!("Invalid JSON: {}", e)))?;
 
     let params = LoadGenomeParams { json_str };
-    let genome_info = load_genome_with_priority(&state, params, "post_upload").await?;
+    let genome_info =
+        load_genome_with_priority(&state, params, "post_upload", GenomeTransitionKind::Upload)
+            .await?;
 
     let mut response = HashMap::new();
     response.insert("success".to_string(), serde_json::json!(true));
@@ -1447,6 +2317,9 @@ pub async fn post_upload(
     Ok(Json(response))
 }
 
+/// Stable `error_code` of the 409 that `GET /v1/genome/download` returns when no genome is loaded.
+pub const NO_GENOME_LOADED_CODE: &str = "no_genome_loaded";
+
 /// Download the current genome as an encoded `.genome` artifact.
 #[utoipa::path(
     get,
@@ -1458,6 +2331,11 @@ pub async fn post_upload(
             description = "Genome artifact",
             body = HashMap<String, serde_json::Value>,
             content_type = "application/vnd.feagi.genome+json"
+        ),
+        (
+            status = 409,
+            description = "No genome is loaded (error_code `no_genome_loaded`); load a genome, then retry",
+            body = ApiError
         )
     )
 )]
@@ -1472,18 +2350,23 @@ pub async fn get_download(State(state): State<ApiState>) -> ApiResult<(HeaderMap
             genome_title: None,
         })
         .await
-        .map_err(|e| {
-            tracing::error!("Failed to export genome: {}", e);
-            ApiError::internal(format!("Failed to export genome: {}", e))
+        .map_err(|e| match e {
+            // No genome loaded is a state, not a server fault: typed 409 with a stable code.
+            feagi_services::ServiceError::InvalidState(msg) => {
+                info!("Genome download refused: {}", msg);
+                ApiError::from(feagi_services::ServiceError::InvalidState(msg))
+                    .with_error_code(NO_GENOME_LOADED_CODE)
+            }
+            other => {
+                tracing::error!("Failed to export genome: {}", other);
+                ApiError::internal(format!("Failed to export genome: {}", other))
+            }
         })?;
 
     // Parse to Value for JSON response
     let genome_value: serde_json::Value = serde_json::from_str(&genome_json_str)
         .map_err(|e| ApiError::internal(format!("Failed to parse genome JSON: {}", e)))?;
 
-    // Ensure physiology.simulation_timestep reflects the *current* runtime timestep at download time.
-    let simulation_timestep_s = get_current_runtime_simulation_timestep_s(&state).await?;
-    let genome_value = inject_simulation_timestep_into_genome(genome_value, simulation_timestep_s)?;
     let genome_artifact = encode_genome_artifact(&genome_value)
         .map_err(|e| ApiError::internal(format!("Failed to encode genome artifact: {}", e)))?;
 
@@ -1500,7 +2383,78 @@ pub async fn get_download(State(state): State<ApiState>) -> ApiResult<(HeaderMap
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+
+    /// Both lifecycle tests write the process-wide genome state.
+    static LIFECYCLE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    #[cfg(feature = "http")]
+    #[tokio::test]
+    async fn connectome_transition_reports_loaded_then_error_on_failure() {
+        use feagi_state_manager::{GenomeState, StateManager};
+        let _lock = LIFECYCLE_TEST_LOCK.lock().await;
+        let state = || StateManager::instance().read().get_genome_state();
+
+        StateManager::instance()
+            .read()
+            .set_genome_state(GenomeState::Missing);
+        let loaded: Result<(), ()> = with_genome_state_lifecycle(async {
+            assert_eq!(
+                state(),
+                GenomeState::Loading,
+                "loading while the import runs"
+            );
+            Ok(())
+        })
+        .await;
+        assert!(loaded.is_ok());
+        assert_eq!(
+            state(),
+            GenomeState::Loaded,
+            "a restored connectome is a loaded genome"
+        );
+
+        let failed: Result<(), &str> =
+            with_genome_state_lifecycle(async { Err("bad artifact") }).await;
+        assert!(failed.is_err());
+        assert_eq!(state(), GenomeState::Error);
+    }
+
+    #[cfg(feature = "http")]
+    #[tokio::test]
+    async fn rolled_back_transition_restores_previous_state_and_returns_the_original_error() {
+        use feagi_services::ServiceError;
+        use feagi_state_manager::{GenomeState, StateManager};
+        let _lock = LIFECYCLE_TEST_LOCK.lock().await;
+        let state = || StateManager::instance().read().get_genome_state();
+
+        StateManager::instance()
+            .read()
+            .set_genome_state(GenomeState::Loaded);
+        let rolled_back: Result<(), ServiceError> =
+            with_rollback_aware_genome_state_lifecycle(async {
+                assert_eq!(state(), GenomeState::Loading);
+                Err(ServiceError::RolledBack(Box::new(ServiceError::Backend(
+                    "rebind failed".to_string(),
+                ))))
+            })
+            .await;
+        match rolled_back {
+            Err(ServiceError::Backend(message)) => assert_eq!(message, "rebind failed"),
+            other => panic!("the original error must come back, got {other:?}"),
+        }
+        assert_eq!(state(), GenomeState::Loaded, "the previous brain is live");
+
+        let failed: Result<(), ServiceError> = with_rollback_aware_genome_state_lifecycle(async {
+            Err(ServiceError::Backend("no rollback".to_string()))
+        })
+        .await;
+        assert!(failed.is_err());
+        assert_eq!(
+            state(),
+            GenomeState::Error,
+            "an unrestored failure is an Error"
+        );
+    }
 
     #[test]
     fn genome_artifact_file_name_requires_genome_extension() {
@@ -1525,44 +2479,56 @@ mod tests {
             "attachment; filename=\"feagi_genome.genome\""
         );
     }
-
-    #[test]
-    fn test_inject_simulation_timestep_into_genome_updates_physio_key() {
-        let genome = json!({
-            "version": "3.0",
-            "physiology": {
-                "simulation_timestep": 0.025,
-                "max_age": 10000000
-            }
-        });
-
-        let updated = inject_simulation_timestep_into_genome(genome, 0.05).unwrap();
-        assert_eq!(updated["physiology"]["simulation_timestep"], json!(0.05));
-        assert_eq!(updated["physiology"]["max_age"], json!(10000000));
-    }
-
-    #[test]
-    fn test_inject_simulation_timestep_into_genome_errors_when_missing_physio() {
-        let genome = json!({ "version": "3.0" });
-        let err = inject_simulation_timestep_into_genome(genome, 0.05).unwrap_err();
-        assert!(format!("{err:?}").contains("physiology"));
-    }
 }
 
-/// Get genome properties including metadata, size, and configuration details.
+/// Get genome properties: id, title, whether a genome is stored, and its counts.
+///
+/// `genome_loaded` is true when a genome is stored and can be saved. It differs from
+/// `/v1/system/health_check`'s `genome_availability` (the connectome has areas).
+/// `simulation_timestep` is null when no genome is stored.
 #[utoipa::path(
     get,
     path = "/v1/genome/properties",
     tag = "genome",
     responses(
-        (status = 200, description = "Genome properties", body = HashMap<String, serde_json::Value>)
+        (status = 200, description = "Genome properties: genome_id, genome_title, genome_loaded, cortical_area_count, brain_region_count, simulation_timestep (null when no genome is stored)", body = HashMap<String, serde_json::Value>)
     )
 )]
 pub async fn get_properties(
-    State(_state): State<ApiState>,
+    State(state): State<ApiState>,
 ) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
-    // TODO: Implement proper metadata retrieval from genome service
-    Ok(Json(HashMap::new()))
+    let info = state
+        .genome_service
+        .get_genome_info()
+        .await
+        .map_err(ApiError::from)?;
+    let mut props = HashMap::new();
+    props.insert("genome_id".to_string(), serde_json::json!(info.genome_id));
+    props.insert(
+        "genome_title".to_string(),
+        serde_json::json!(info.genome_title),
+    );
+    props.insert(
+        "genome_loaded".to_string(),
+        serde_json::json!(info.genome_loaded),
+    );
+    props.insert(
+        "cortical_area_count".to_string(),
+        serde_json::json!(info.cortical_area_count),
+    );
+    props.insert(
+        "brain_region_count".to_string(),
+        serde_json::json!(info.brain_region_count),
+    );
+    props.insert(
+        "simulation_timestep".to_string(),
+        if info.genome_loaded {
+            serde_json::json!(info.simulation_timestep)
+        } else {
+            serde_json::Value::Null
+        },
+    );
+    Ok(Json(props))
 }
 
 /// Validate a genome structure for correctness and completeness.
@@ -1575,14 +2541,46 @@ pub async fn get_properties(
     )
 )]
 pub async fn post_validate(
-    State(_state): State<ApiState>,
-    Json(_genome): Json<serde_json::Value>,
+    State(state): State<ApiState>,
+    body: Option<Json<serde_json::Value>>,
 ) -> ApiResult<Json<HashMap<String, serde_json::Value>>> {
-    // TODO: Implement genome validation
+    /// Most warnings listed in the reply; `warnings_total` carries the full count.
+    const MAX_REPLY_WARNINGS: usize = 50;
+
+    // An empty body or `{}` validates the live genome; anything else is the genome to check.
+    let supplied = body
+        .map(|Json(v)| v)
+        .filter(|v| !v.as_object().is_some_and(|o| o.is_empty()) && !v.is_null());
+    let genome_json = match supplied {
+        Some(value) => value.to_string(),
+        None => state
+            .genome_service
+            .as_ref()
+            .save_genome(feagi_services::types::SaveGenomeParams {
+                genome_id: None,
+                genome_title: None,
+            })
+            .await
+            .map_err(ApiError::from)?,
+    };
+    let genome = feagi_evolutionary::load_genome_from_json(&genome_json)
+        .map_err(|e| ApiError::invalid_input(format!("Failed to parse genome: {}", e)))?;
+    let result = feagi_evolutionary::validate_genome(&genome);
+
+    let warnings_total = result.warnings.len();
+    let warnings: Vec<String> = result
+        .warnings
+        .into_iter()
+        .take(MAX_REPLY_WARNINGS)
+        .collect();
     let mut response = HashMap::new();
-    response.insert("valid".to_string(), serde_json::json!(true));
-    response.insert("errors".to_string(), serde_json::json!([]));
-    response.insert("warnings".to_string(), serde_json::json!([]));
+    response.insert("valid".to_string(), serde_json::json!(result.valid));
+    response.insert("errors".to_string(), serde_json::json!(result.errors));
+    response.insert("warnings".to_string(), serde_json::json!(warnings));
+    response.insert(
+        "warnings_total".to_string(),
+        serde_json::json!(warnings_total),
+    );
 
     Ok(Json(response))
 }
@@ -1643,21 +2641,26 @@ pub async fn post_clone(
     )
 )]
 pub async fn post_reset(State(state): State<ApiState>) -> ApiResult<Json<HashMap<String, String>>> {
-    let _lock = state.genome_transition_lock.try_lock().map_err(|_| {
-        ApiError::conflict("Another genome transition is in progress; wait for it to finish")
-    })?;
+    run_genome_transition(
+        &state,
+        GenomeTransitionKind::Reset,
+        "post_reset",
+        move |state| async move {
+            let genome_service = state.genome_service.as_ref();
+            genome_service.reset_connectome().await.map_err(|e| {
+                tracing::error!(target: "feagi-api", "Genome reset failed: {}", e);
+                ApiError::internal(format!("Genome reset failed: {}", e))
+            })?;
 
-    let genome_service = state.genome_service.as_ref();
-    genome_service.reset_connectome().await.map_err(|e| {
-        tracing::error!(target: "feagi-api", "Genome reset failed: {}", e);
-        ApiError::internal(format!("Genome reset failed: {}", e))
-    })?;
-
-    info!(target: "feagi-api", "Genome reset complete - connectome cleared");
-    Ok(Json(HashMap::from([(
-        "message".to_string(),
-        "Genome reset complete. Connectome cleared. Load a new genome to continue.".to_string(),
-    )])))
+            info!(target: "feagi-api", "Genome reset complete - connectome cleared");
+            Ok(Json(HashMap::from([(
+                "message".to_string(),
+                "Genome reset complete. Connectome cleared. Load a new genome to continue."
+                    .to_string(),
+            )])))
+        },
+    )
+    .await
 }
 
 /// Get genome metadata (alternative endpoint to properties).
@@ -2185,7 +3188,8 @@ pub async fn post_amalgamation_by_filename(
         }
     };
 
-    let amalgamation_id = queue_amalgamation_from_genome_json_str(&state, genome_json)?;
+    let amalgamation_id =
+        queue_amalgamation_from_genome_json_str(&state, genome_json, None, None, None).await?;
 
     Ok(Json(HashMap::from([
         ("message".to_string(), "Amalgamation queued".to_string()),
@@ -2201,7 +3205,70 @@ pub async fn post_amalgamation_by_payload(
 ) -> ApiResult<Json<HashMap<String, String>>> {
     let json_str = serde_json::to_string(&req)
         .map_err(|e| ApiError::invalid_input(format!("Invalid JSON: {}", e)))?;
-    let amalgamation_id = queue_amalgamation_from_genome_json_str(&state, json_str)?;
+    let amalgamation_id =
+        queue_amalgamation_from_genome_json_str(&state, json_str, None, None, None).await?;
+
+    Ok(Json(HashMap::from([
+        ("message".to_string(), "Amalgamation queued".to_string()),
+        ("amalgamation_id".to_string(), amalgamation_id),
+    ])))
+}
+
+/// Queue a genome payload together with a fit plan (the dimensions to create its areas at).
+///
+/// Body: `{ "genome": <full genome document>, "fit_plan": { "areas": [...], "adapter": {...},
+/// "morphologies": [...], "mappings": [...] } }` (all plan fields optional). Behaves as
+/// `/v1/genome/amalgamation_by_payload` (which keeps the whole body as the genome), plus the plan
+/// is validated now (including the host areas its mappings end on) and applied when the
+/// amalgamation is confirmed: areas at their fitted size, then the adapter region and areas, the
+/// morphologies and the mappings, all or nothing. An invalid plan returns 400 and queues nothing.
+/// A plan with no guest areas (an empty genome) wires existing host areas later: the same path.
+#[utoipa::path(
+    post,
+    path = "/v1/genome/amalgamation_by_payload_with_fit",
+    tag = "genome"
+)]
+pub async fn post_amalgamation_by_payload_with_fit(
+    State(state): State<ApiState>,
+    Json(req): Json<serde_json::Value>,
+) -> ApiResult<Json<HashMap<String, String>>> {
+    let genome = req
+        .get("genome")
+        .filter(|value| !value.is_null())
+        .ok_or_else(|| ApiError::invalid_input("Body must contain a 'genome' object"))?;
+    let fit_plan = match req.get("fit_plan") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => Some(
+            serde_json::from_value::<feagi_evolutionary::FitPlan>(value.clone())
+                .map_err(|e| ApiError::invalid_input(format!("Invalid fit_plan: {}", e)))?,
+        ),
+    };
+    let source_release_id = req
+        .get("source_release_id")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let source_catalog = match req.get("source_catalog") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => {
+            let catalog = value.as_str().map(str::trim).unwrap_or_default();
+            if catalog.is_empty() || catalog.len() > 128 {
+                return Err(ApiError::invalid_input(
+                    "source_catalog must be a non-empty string of at most 128 characters",
+                ));
+            }
+            Some(catalog.to_string())
+        }
+    };
+    let json_str = serde_json::to_string(genome)
+        .map_err(|e| ApiError::invalid_input(format!("Invalid JSON: {}", e)))?;
+    let amalgamation_id = queue_amalgamation_from_genome_json_str(
+        &state,
+        json_str,
+        fit_plan,
+        source_release_id,
+        source_catalog,
+    )
+    .await?;
 
     Ok(Json(HashMap::from([
         ("message".to_string(), "Amalgamation queued".to_string()),
@@ -2246,7 +3313,8 @@ pub async fn post_amalgamation_by_upload(
 
     let json_str =
         genome_json.ok_or_else(|| ApiError::invalid_input("Missing multipart field 'file'"))?;
-    let amalgamation_id = queue_amalgamation_from_genome_json_str(&state, json_str)?;
+    let amalgamation_id =
+        queue_amalgamation_from_genome_json_str(&state, json_str, None, None, None).await?;
 
     Ok(Json(HashMap::from([
         ("message".to_string(), "Amalgamation queued".to_string()),
@@ -2313,9 +3381,13 @@ pub async fn post_upload_file(
     let json_str =
         genome_json.ok_or_else(|| ApiError::invalid_input("Missing multipart field 'file'"))?;
 
-    let genome_info =
-        load_genome_with_priority(&state, LoadGenomeParams { json_str }, "post_upload_file")
-            .await?;
+    let genome_info = load_genome_with_priority(
+        &state,
+        LoadGenomeParams { json_str },
+        "post_upload_file",
+        GenomeTransitionKind::Upload,
+    )
+    .await?;
 
     let mut response = HashMap::new();
     response.insert("success".to_string(), serde_json::json!(true));

@@ -67,6 +67,9 @@ pub async fn get_modulator(
 }
 
 /// Create a modulator instance and its driver area.
+///
+/// `recency_window_bursts` (optional integer >= 1) is valid only on `memory.forget`.
+/// Omitted, the window is the subscribed area's `initial_lifespan` at apply time.
 #[utoipa::path(post, path = "/v1/modulator/modulator", tag = "modulator")]
 pub async fn post_modulator(
     State(state): State<ApiState>,
@@ -82,6 +85,8 @@ pub async fn post_modulator(
 }
 
 /// Update a modulator instance and its driver locked fields.
+///
+/// Accepts optional `recency_window_bursts` on `memory.forget`.
 #[utoipa::path(put, path = "/v1/modulator/modulator", tag = "modulator")]
 pub async fn put_modulator(
     State(state): State<ApiState>,

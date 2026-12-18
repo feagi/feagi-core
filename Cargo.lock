@@ -1841,7 +1841,7 @@ dependencies = [
 
 [[package]]
 name = "feagi"
-version = "0.0.47"
+version = "0.0.72"
 dependencies = [
  "ahash",
  "feagi-agent",
@@ -1866,7 +1866,7 @@ dependencies = [
 
 [[package]]
 name = "feagi-agent"
-version = "0.0.47"
+version = "0.0.72"
 dependencies = [
  "base64 0.22.1",
  "feagi-io",
@@ -1878,11 +1878,12 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
 name = "feagi-api"
-version = "0.0.47"
+version = "0.0.72"
 dependencies = [
  "argon2",
  "assert-json-diff",
@@ -1934,7 +1935,7 @@ dependencies = [
 
 [[package]]
 name = "feagi-brain-development"
-version = "0.0.47"
+version = "0.0.72"
 dependencies = [
  "ahash",
  "chrono",
@@ -1964,18 +1965,19 @@ dependencies = [
 
 [[package]]
 name = "feagi-config"
-version = "0.0.47"
+version = "0.0.72"
 dependencies = [
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 1.0.69",
  "toml",
+ "uuid",
 ]
 
 [[package]]
 name = "feagi-dataset-contracts"
-version = "0.0.47"
+version = "0.0.72"
 dependencies = [
  "serde",
  "serde_json",
@@ -1983,8 +1985,10 @@ dependencies = [
 
 [[package]]
 name = "feagi-evolutionary"
-version = "0.0.47"
+version = "0.0.72"
 dependencies = [
+ "ahash",
+ "bincode",
  "chrono",
  "env_logger",
  "feagi-dataset-contracts",
@@ -1992,6 +1996,7 @@ dependencies = [
  "feagi-observability",
  "feagi-structures",
  "js-sys",
+ "lz4",
  "rand 0.8.5",
  "serde",
  "serde_json",
@@ -2000,13 +2005,14 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tracing",
+ "uuid",
  "wasm-bindgen",
  "web-sys",
 ]
 
 [[package]]
 name = "feagi-hal"
-version = "0.0.47"
+version = "0.0.72"
 dependencies = [
  "anyhow",
  "cortex-m",
@@ -2027,7 +2033,7 @@ dependencies = [
 
 [[package]]
 name = "feagi-io"
-version = "0.0.47"
+version = "0.0.72"
 dependencies = [
  "base64 0.22.1",
  "feagi-serialization",
@@ -2041,7 +2047,7 @@ dependencies = [
 
 [[package]]
 name = "feagi-npu-burst-engine"
-version = "0.0.47"
+version = "0.0.72"
 dependencies = [
  "ahash",
  "base64 0.22.1",
@@ -2071,7 +2077,7 @@ dependencies = [
 
 [[package]]
 name = "feagi-npu-neural"
-version = "0.0.47"
+version = "0.0.72"
 dependencies = [
  "ahash",
  "serde",
@@ -2081,9 +2087,10 @@ dependencies = [
 
 [[package]]
 name = "feagi-npu-plasticity"
-version = "0.0.47"
+version = "0.0.72"
 dependencies = [
  "ahash",
+ "criterion",
  "feagi-npu-burst-engine",
  "feagi-npu-neural",
  "feagi-npu-runtime",
@@ -2094,6 +2101,7 @@ dependencies = [
  "rayon",
  "roaring",
  "serde",
+ "serde_json",
  "thiserror 1.0.69",
  "tracing",
  "xxhash-rust",
@@ -2101,7 +2109,7 @@ dependencies = [
 
 [[package]]
 name = "feagi-npu-runtime"
-version = "0.0.47"
+version = "0.0.72"
 dependencies = [
  "ahash",
  "feagi-npu-neural",
@@ -2112,7 +2120,7 @@ dependencies = [
 
 [[package]]
 name = "feagi-observability"
-version = "0.0.47"
+version = "0.0.72"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2134,7 +2142,7 @@ dependencies = [
 
 [[package]]
 name = "feagi-sensorimotor"
-version = "0.0.47"
+version = "0.0.72"
 dependencies = [
  "clap",
  "feagi-serialization",
@@ -2150,7 +2158,7 @@ dependencies = [
 
 [[package]]
 name = "feagi-serialization"
-version = "0.0.47"
+version = "0.0.72"
 dependencies = [
  "byteorder",
  "feagi-structures",
@@ -2160,7 +2168,7 @@ dependencies = [
 
 [[package]]
 name = "feagi-services"
-version = "0.0.47"
+version = "0.0.72"
 dependencies = [
  "ahash",
  "async-trait",
@@ -2189,7 +2197,7 @@ dependencies = [
 
 [[package]]
 name = "feagi-state-manager"
-version = "0.0.47"
+version = "0.0.72"
 dependencies = [
  "ahash",
  "atomic-polyfill",
@@ -2210,7 +2218,7 @@ dependencies = [
 
 [[package]]
 name = "feagi-structures"
-version = "0.0.47"
+version = "0.0.72"
 dependencies = [
  "base64 0.22.1",
  "futures-channel",
@@ -2232,7 +2240,7 @@ dependencies = [
 
 [[package]]
 name = "feagi-trainer"
-version = "0.0.47"
+version = "0.0.72"
 dependencies = [
  "base64 0.22.1",
  "distrs",

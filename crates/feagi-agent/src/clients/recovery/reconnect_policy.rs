@@ -2,6 +2,18 @@
 //!
 //! Pure logic. Given a stream of [`RecoveryTrigger`] inputs and the current
 //! time/last-attempt state, the policy returns a [`ReconnectDecision`].
+//!
+//! Two kinds of trigger feed the policy. Health transitions and
+//! [`RecoveryTrigger::TransportSendFailed`] are edge-triggered: the call that
+//! observes one consumes it, so a later call with no new trigger returns
+//! [`ReconnectDecision::Skip`], except that a trigger which arrived during the
+//! cooldown is kept as one pending retry (further triggers coalesce into it)
+//! and fires on the first `decide` call after the cooldown ends.
+//! [`RecoveryTrigger::NotRegistered`] is
+//! level-triggered: the driver raises it on every tick while the client is not
+//! registered, so a failed or deferred attempt is asked about again on the next
+//! tick and the cooldown and max-failure rules below decide when it runs.
+//!
 //! There are no defaults: every threshold is supplied via
 //! [`ReconnectPolicyConfig`] by the caller, so the same logic applies
 //! identically across the Rust SDK, the PyO3 binding, and any future Java
@@ -18,10 +30,16 @@ use serde::{Deserialize, Serialize};
 /// The [`Self::TransportSendFailed`] trigger is supplied by the IO loop
 /// when a publish/heartbeat operation fails in a way that is not transient
 /// backpressure.
+///
+/// [`Self::NotRegistered`] is a level trigger: the driver supplies it on every
+/// tick while the client reports that it is not registered with FEAGI. It is
+/// always enabled (there is no configuration flag), because a client that is
+/// not registered has no session to keep and the only recovery is a rebuild.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RecoveryTrigger {
     Health(HealthEvent),
     TransportSendFailed,
+    NotRegistered,
 }
 
 /// Caller-supplied configuration for [`ReconnectPolicy`].
@@ -80,6 +98,8 @@ pub struct ReconnectPolicy {
     config: ReconnectPolicyConfig,
     last_attempt_at_ms: Option<u64>,
     consecutive_failures: u32,
+    /// Reason of a trigger that arrived during the cooldown and has not fired yet.
+    pending_reason: Option<String>,
 }
 
 impl ReconnectPolicy {
@@ -88,6 +108,7 @@ impl ReconnectPolicy {
             config,
             last_attempt_at_ms: None,
             consecutive_failures: 0,
+            pending_reason: None,
         }
     }
 
@@ -118,6 +139,9 @@ impl ReconnectPolicy {
                     if self.config.trigger_on_transport_send_failed {
                         return Some("transport send failed".to_string());
                     }
+                }
+                RecoveryTrigger::NotRegistered => {
+                    return Some("client not registered".to_string());
                 }
             }
         }
@@ -150,13 +174,18 @@ impl ReconnectPolicy {
             };
         }
 
-        let Some(reason) = self.first_matching_trigger(triggers) else {
+        // A new trigger replaces the kept one (they coalesce into one retry).
+        let Some(reason) = self
+            .first_matching_trigger(triggers)
+            .or_else(|| self.pending_reason.clone())
+        else {
             return ReconnectDecision::Skip;
         };
 
         if let Some(last) = self.last_attempt_at_ms {
             let elapsed = now_ms.saturating_sub(last);
             if elapsed < self.config.cooldown_ms {
+                self.pending_reason = Some(reason.clone());
                 return ReconnectDecision::RetryAfter {
                     wait_ms: self.config.cooldown_ms - elapsed,
                     reason,
@@ -164,6 +193,7 @@ impl ReconnectPolicy {
             }
         }
 
+        self.pending_reason = None;
         self.last_attempt_at_ms = Some(now_ms);
         ReconnectDecision::AttemptNow { reason }
     }
@@ -183,6 +213,7 @@ impl ReconnectPolicy {
     pub fn reset(&mut self) {
         self.last_attempt_at_ms = None;
         self.consecutive_failures = 0;
+        self.pending_reason = None;
     }
 }
 
@@ -319,6 +350,106 @@ mod tests {
         assert!(matches!(decision, ReconnectDecision::AttemptNow { .. }));
     }
 
+    /// Drive the policy the way a level-triggered driver does: `NotRegistered`
+    /// is presented on every tick until an attempt succeeds. Returns the tick
+    /// times at which an attempt was started.
+    fn run_level_triggered(
+        p: &mut ReconnectPolicy,
+        tick_ms: &[u64],
+        attempt_outcomes: &mut Vec<bool>,
+    ) -> (Vec<u64>, Option<ReconnectDecision>) {
+        let mut attempts = Vec::new();
+        for &now in tick_ms {
+            match p.decide(&[RecoveryTrigger::NotRegistered], now) {
+                ReconnectDecision::AttemptNow { .. } => {
+                    attempts.push(now);
+                    if attempt_outcomes.remove(0) {
+                        p.record_attempt_succeeded();
+                        return (attempts, None);
+                    }
+                    p.record_attempt_failed();
+                }
+                give_up @ ReconnectDecision::GiveUp { .. } => return (attempts, Some(give_up)),
+                ReconnectDecision::Skip | ReconnectDecision::RetryAfter { .. } => {}
+            }
+        }
+        (attempts, None)
+    }
+
+    #[test]
+    fn not_registered_attempts_now_on_first_tick() {
+        let mut p = ReconnectPolicy::new(cfg());
+        let decision = p.decide(&[RecoveryTrigger::NotRegistered], 0);
+        assert_eq!(
+            decision,
+            ReconnectDecision::AttemptNow {
+                reason: "client not registered".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn not_registered_is_deferred_inside_cooldown_and_retried_after_it() {
+        let mut p = ReconnectPolicy::new(cfg());
+        assert!(matches!(
+            p.decide(&[RecoveryTrigger::NotRegistered], 0),
+            ReconnectDecision::AttemptNow { .. }
+        ));
+        p.record_attempt_failed();
+        match p.decide(&[RecoveryTrigger::NotRegistered], 400) {
+            ReconnectDecision::RetryAfter { wait_ms, .. } => assert_eq!(wait_ms, 600),
+            other => panic!("expected RetryAfter inside cooldown, got {:?}", other),
+        }
+        // Nothing consumed the level: the next tick past the cooldown attempts again.
+        assert!(matches!(
+            p.decide(&[RecoveryTrigger::NotRegistered], 1_000),
+            ReconnectDecision::AttemptNow { .. }
+        ));
+    }
+
+    #[test]
+    fn not_registered_keeps_attempting_after_each_cooldown_until_success() {
+        let mut p = ReconnectPolicy::new(cfg());
+        let ticks: Vec<u64> = (0..=10).map(|i| i * 500).collect();
+        // Attempts fail twice, then the third succeeds.
+        let mut outcomes = vec![false, false, true, true, true];
+        let (attempts, give_up) = run_level_triggered(&mut p, &ticks, &mut outcomes);
+        assert_eq!(attempts, vec![0, 1_000, 2_000]);
+        assert_eq!(give_up, None);
+        assert_eq!(p.consecutive_failures(), 0);
+    }
+
+    #[test]
+    fn not_registered_gives_up_at_max_consecutive_failures() {
+        let mut p = ReconnectPolicy::new(cfg());
+        let ticks: Vec<u64> = (0..=20).map(|i| i * 1_000).collect();
+        let mut outcomes = vec![false; 20];
+        let (attempts, give_up) = run_level_triggered(&mut p, &ticks, &mut outcomes);
+        // max_consecutive_failures is 5 in cfg(): five attempts, then GiveUp.
+        assert_eq!(attempts.len(), 5);
+        assert_eq!(
+            give_up,
+            Some(ReconnectDecision::GiveUp {
+                consecutive_failures: 5
+            })
+        );
+    }
+
+    #[test]
+    fn not_registered_is_not_gated_by_edge_trigger_flags() {
+        let mut config = cfg();
+        config.trigger_on_transport_send_failed = false;
+        config.trigger_on_session_changed = false;
+        config.trigger_on_genome_changed = false;
+        config.trigger_on_genome_load_completed = false;
+        config.trigger_on_back_online = false;
+        let mut p = ReconnectPolicy::new(config);
+        assert!(matches!(
+            p.decide(&[RecoveryTrigger::NotRegistered], 0),
+            ReconnectDecision::AttemptNow { .. }
+        ));
+    }
+
     #[test]
     fn transport_send_failed_can_be_disabled() {
         let mut config = cfg();
@@ -326,5 +457,73 @@ mod tests {
         let mut p = ReconnectPolicy::new(config);
         let decision = p.decide(&[RecoveryTrigger::TransportSendFailed], 0);
         assert_eq!(decision, ReconnectDecision::Skip);
+    }
+    #[test]
+    fn edge_trigger_during_cooldown_is_kept_and_fires_when_cooldown_ends() {
+        let mut p = ReconnectPolicy::new(cfg());
+        assert!(matches!(
+            p.decide(&[RecoveryTrigger::TransportSendFailed], 0),
+            ReconnectDecision::AttemptNow { .. }
+        ));
+        // The edge trigger arrives inside the cooldown and is reported once.
+        assert!(matches!(
+            p.decide(&[RecoveryTrigger::TransportSendFailed], 400),
+            ReconnectDecision::RetryAfter { wait_ms: 600, .. }
+        ));
+        // Still inside the cooldown, nothing new: the kept retry is not lost.
+        assert!(matches!(
+            p.decide(&[], 700),
+            ReconnectDecision::RetryAfter { wait_ms: 300, .. }
+        ));
+        // Cooldown over, still no new trigger: the kept retry fires.
+        assert_eq!(
+            p.decide(&[], 1_000),
+            ReconnectDecision::AttemptNow {
+                reason: "transport send failed".to_string()
+            }
+        );
+        // Consumed: one retry only, however many triggers were coalesced.
+        assert_eq!(p.decide(&[], 3_000), ReconnectDecision::Skip);
+    }
+
+    #[test]
+    fn several_triggers_during_cooldown_coalesce_into_one_retry() {
+        let mut p = ReconnectPolicy::new(cfg());
+        let _ = p.decide(&[RecoveryTrigger::TransportSendFailed], 0);
+        let _ = p.decide(&[RecoveryTrigger::TransportSendFailed], 100);
+        let _ = p.decide(
+            &[RecoveryTrigger::Health(HealthEvent::GenomeLoadCompleted)],
+            200,
+        );
+        assert!(matches!(
+            p.decide(&[], 1_000),
+            ReconnectDecision::AttemptNow { .. }
+        ));
+        assert_eq!(p.decide(&[], 2_500), ReconnectDecision::Skip);
+    }
+
+    #[test]
+    fn pending_retry_still_obeys_give_up() {
+        let mut p = ReconnectPolicy::new(cfg());
+        let _ = p.decide(&[RecoveryTrigger::TransportSendFailed], 0);
+        let _ = p.decide(&[RecoveryTrigger::TransportSendFailed], 100);
+        for _ in 0..5 {
+            p.record_attempt_failed();
+        }
+        assert_eq!(
+            p.decide(&[], 5_000),
+            ReconnectDecision::GiveUp {
+                consecutive_failures: 5
+            }
+        );
+    }
+
+    #[test]
+    fn reset_clears_the_pending_retry() {
+        let mut p = ReconnectPolicy::new(cfg());
+        let _ = p.decide(&[RecoveryTrigger::TransportSendFailed], 0);
+        let _ = p.decide(&[RecoveryTrigger::TransportSendFailed], 100);
+        p.reset();
+        assert_eq!(p.decide(&[], 5_000), ReconnectDecision::Skip);
     }
 }

@@ -105,6 +105,22 @@ pub trait GenomeService: Send + Sync {
         changes: std::collections::HashMap<String, serde_json::Value>,
     ) -> ServiceResult<CorticalAreaInfo>;
 
+    /// Move IO cortical areas to new group (unit) numbers as one atomic batch.
+    ///
+    /// Every source must exist and be an IO area, and every new id must be free once the
+    /// batch's own sources are removed (a swap is allowed). Any failed check changes nothing.
+    /// Neuron indices stay, so synapses, weights and learned state are kept. Returns the id
+    /// change of each area that moved. Agents that feed or read a moved area must re-register.
+    ///
+    /// # Errors
+    /// * `ServiceError::Conflict` - a source is missing or not an IO area, or a target is taken
+    /// * `ServiceError::InvalidInput` - a cortical id is malformed
+    async fn move_io_groups(&self, _moves: Vec<IoGroupMove>) -> ServiceResult<Vec<IoGroupRename>> {
+        Err(crate::types::ServiceError::NotImplemented(
+            "move_io_groups".to_string(),
+        ))
+    }
+
     /// Create new cortical areas and add them to the genome
     ///
     /// ARCHITECTURE: This is the proper entry point for creating new cortical areas.
@@ -145,6 +161,22 @@ pub trait GenomeService: Send + Sync {
         write: feagi_evolutionary::ModulatorWrite,
     ) -> ServiceResult<serde_json::Value>;
 
+    /// Like `create_modulator` for a new driver, but the driver area gets `driver_cortical_id`
+    /// (used by replay so the id matches the recorded one).
+    ///
+    /// # Errors
+    /// * `ServiceError::Conflict` - the id is already taken on this instance
+    async fn create_modulator_with_driver(
+        &self,
+        _id: String,
+        _write: feagi_evolutionary::ModulatorWrite,
+        _driver_cortical_id: &str,
+    ) -> ServiceResult<serde_json::Value> {
+        Err(ServiceError::NotImplemented(
+            "create_modulator_with_driver".to_string(),
+        ))
+    }
+
     /// Rewrite an instance and the locked fields of its driver.
     /// Changing type is rejected while subscribers exist.
     async fn update_modulator(
@@ -161,4 +193,12 @@ pub trait GenomeService: Send + Sync {
 
     /// Delete the instance and its driver. Without `force`, subscribers reject the delete.
     async fn delete_modulator(&self, id: &str, force: bool) -> ServiceResult<()>;
+
+    /// Write `physiology.simulation_timestep` (seconds) into the stored in-memory genome so a
+    /// later save, download or connectome export carries it. Does not touch the running burst
+    /// engine; the caller applies the rate. Returns the stored value.
+    ///
+    /// # Errors
+    /// * `ServiceError::InvalidInput` - not finite, not > 0, or no genome is loaded
+    async fn set_simulation_timestep(&self, timestep_s: f64) -> ServiceResult<f64>;
 }

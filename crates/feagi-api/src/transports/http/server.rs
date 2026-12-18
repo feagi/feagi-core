@@ -75,9 +75,12 @@ pub struct ApiState {
     /// In-memory amalgamation state (pending request + history), surfaced via health_check.
     pub amalgamation_state: amalgamation::SharedAmalgamationState,
     /// Exclusive lock for genome transition operations (load/upload/reload).
-    pub genome_transition_lock: Arc<tokio::sync::Mutex<()>>,
+    pub genome_transition_lock: Arc<tokio::sync::RwLock<()>>,
     /// Indicates whether a prioritized genome transition is currently in progress.
     pub genome_transition_in_progress: Arc<AtomicBool>,
+    /// The genome transition holding the lock now (kind, source, start time), for 409 text and
+    /// health_check. Set and cleared only by `run_genome_transition`.
+    pub genome_transition_holder: crate::common::genome_transition::GenomeTransitionHolderSlot,
     /// Most recent failed mutating HTTP request (POST/PUT/PATCH/DELETE with status >= 400).
     ///
     /// Surfaced by `GET /v1/system/last_failed_mutation` so agents can diagnose
@@ -201,9 +204,9 @@ impl ApiState {
     }
 
     /// Initialize synchronization primitives for strict genome transitions.
-    pub fn init_genome_transition_controls() -> (Arc<tokio::sync::Mutex<()>>, Arc<AtomicBool>) {
+    pub fn init_genome_transition_controls() -> (Arc<tokio::sync::RwLock<()>>, Arc<AtomicBool>) {
         (
-            Arc::new(tokio::sync::Mutex::new(())),
+            Arc::new(tokio::sync::RwLock::new(())),
             Arc::new(AtomicBool::new(false)),
         )
     }
@@ -356,7 +359,7 @@ async fn reject_during_genome_transition(
     let method = request.method();
 
     if *method == Method::GET && !is_transition_allowed_route(path, method) {
-        let _read_guard = state.genome_transition_lock.lock().await;
+        let _read_guard = state.genome_transition_lock.read().await;
         return next.run(request).await;
     }
 
@@ -442,6 +445,10 @@ fn create_v1_router() -> Router<ApiState> {
         .route(
             "/agent/device_registration_store",
             get(agent::get_device_registration_store),
+        )
+        .route(
+            "/agent/registration_diff",
+            get(agent::get_registration_diff),
         )
         .route("/agent/info/:agent_id", get(agent::get_agent_info))
         .route(
@@ -574,6 +581,10 @@ fn create_v1_router() -> Router<ApiState> {
             axum::routing::post(cortical_area::post_cortical_name_location),
         )
         .route(
+            "/cortical_area/parameter_schema",
+            get(cortical_area::get_cortical_area_parameter_schema),
+        )
+        .route(
             "/cortical_area/cortical_area_properties",
             axum::routing::post(cortical_area::post_cortical_area_properties),
         )
@@ -605,6 +616,10 @@ fn create_v1_router() -> Router<ApiState> {
                 .delete(cortical_area::delete_classifier_field),
         )
         .route(
+            "/cortical_area/classifier/:classifier_id/answer_modulators",
+            axum::routing::post(cortical_area::post_classifier_answer_modulators),
+        )
+        .route(
             "/cortical_area/classifier/:classifier_id",
             axum::routing::get(cortical_area::get_classifier)
                 .put(cortical_area::update_classifier)
@@ -613,6 +628,10 @@ fn create_v1_router() -> Router<ApiState> {
         .route(
             "/cortical_area/clone",
             axum::routing::post(cortical_area::post_clone),
+        )
+        .route(
+            "/cortical_area/move_groups",
+            axum::routing::post(cortical_area::post_move_groups),
         )
         .route(
             "/cortical_area/multi/cortical_area",
@@ -625,6 +644,10 @@ fn create_v1_router() -> Router<ApiState> {
             put(cortical_area::put_suppress_cortical_visibility),
         )
         .route("/cortical_area/reset", put(cortical_area::put_reset))
+        .route(
+            "/cortical_area/reset_weights",
+            put(cortical_area::put_reset_weights),
+        )
         .route(
             "/cortical_area/visualization",
             get(cortical_area::get_visualization),
@@ -658,6 +681,10 @@ fn create_v1_router() -> Router<ApiState> {
         .route(
             "/cortical_area/memory",
             get(cortical_area::get_memory_cortical_area),
+        )
+        .route(
+            "/cortical_area/learning_frozen",
+            put(cortical_area::put_learning_frozen),
         )
         .route(
             "/cortical_area/cortical_area_index_list",
@@ -806,6 +833,10 @@ fn create_v1_router() -> Router<ApiState> {
             get(cortical_mapping::get_mapping_list),
         )
         .route(
+            "/cortical_mapping/rule_schema",
+            get(cortical_mapping::get_rule_schema),
+        )
+        .route(
             "/cortical_mapping/twin_diagnostic",
             get(cortical_mapping::get_twin_diagnostic),
         )
@@ -814,8 +845,17 @@ fn create_v1_router() -> Router<ApiState> {
             axum::routing::post(cortical_mapping::post_batch_update),
         )
         .route(
+            "/cortical_mapping/plasticity_frozen",
+            get(cortical_mapping::get_plasticity_frozen)
+                .put(cortical_mapping::put_plasticity_frozen),
+        )
+        .route(
             "/cortical_mapping/mapping",
             axum::routing::post(cortical_mapping::post_mapping).put(cortical_mapping::put_mapping),
+        )
+        .route(
+            "/cortical_mapping/reset_weights",
+            put(cortical_mapping::put_reset_weights),
         )
         // ===== CONNECTOME MODULE (21 endpoints) =====
         .route(
@@ -831,7 +871,24 @@ fn create_v1_router() -> Router<ApiState> {
             get(connectome::get_properties_mappings),
         )
         .route("/connectome/snapshot", get(connectome::get_snapshot))
+        .route(
+            "/connectome/learning_frozen",
+            get(connectome::get_learning_frozen),
+        )
         .route("/connectome/stats", get(connectome::get_stats))
+        .route("/connectome/io_plates", get(connectome::get_io_plates))
+        .route(
+            "/connectome/io_plate_scope",
+            get(connectome::get_io_plate_scope).put(connectome::put_io_plate_scope),
+        )
+        .route(
+            "/connectome/io_plates/unlock",
+            axum::routing::post(connectome::post_io_plates_unlock),
+        )
+        .route(
+            "/connectome/io_plates/move",
+            axum::routing::put(connectome::put_io_plates_move),
+        )
         .route(
             "/connectome/batch_neuron_operations",
             axum::routing::post(connectome::post_batch_neuron_operations),
@@ -901,6 +958,10 @@ fn create_v1_router() -> Router<ApiState> {
             get(connectome::get_cortical_area_neurons),
         )
         .route(
+            "/connectome/cortical_area/:cortical_id/neuron_state",
+            get(connectome::get_cortical_area_neuron_state),
+        )
+        .route(
             "/connectome/:cortical_area_id/synapses/incoming",
             get(connectome::get_area_synapses_incoming),
         )
@@ -930,7 +991,7 @@ fn create_v1_router() -> Router<ApiState> {
         )
         .route(
             "/connectome/memory_neuron",
-            get(connectome::get_memory_neuron),
+            get(connectome::get_memory_neuron).delete(connectome::delete_memory_neurons),
         )
         .route(
             "/connectome/area_neurons",
@@ -1005,6 +1066,10 @@ fn create_v1_router() -> Router<ApiState> {
             get(burst_engine::get_fire_queue_detailed),
         )
         .route(
+            "/burst_engine/fire_queue/counts",
+            get(burst_engine::get_fire_queue_counts),
+        )
+        .route(
             "/burst_engine/fire_queue/neuron",
             get(burst_engine::get_fire_queue_neuron),
         )
@@ -1031,6 +1096,10 @@ fn create_v1_router() -> Router<ApiState> {
                 .put(burst_engine::put_fire_ledger_default_window_size),
         )
         .route(
+            "/burst_engine/fire_history",
+            get(burst_engine::get_fire_history).delete(burst_engine::delete_fire_history),
+        )
+        .route(
             "/burst_engine/fire_ledger/areas_window_config",
             get(burst_engine::get_fire_ledger_areas_window_config),
         )
@@ -1055,6 +1124,10 @@ fn create_v1_router() -> Router<ApiState> {
         .route(
             "/burst_engine/hold",
             axum::routing::post(burst_engine::post_hold),
+        )
+        .route(
+            "/burst_engine/step",
+            axum::routing::post(burst_engine::post_step),
         )
         .route(
             "/burst_engine/resume",
@@ -1169,6 +1242,19 @@ fn create_v1_router() -> Router<ApiState> {
             axum::routing::post(genome::post_amalgamation_by_payload)
                 .layer(DefaultBodyLimit::disable()),
         )
+        .route(
+            "/genome/block_wiring",
+            axum::routing::post(crate::endpoints::block_wiring::post_block_wiring),
+        )
+        .route(
+            "/genome/block_wiring_removal",
+            axum::routing::post(crate::endpoints::block_wiring::post_block_wiring_removal),
+        )
+        .route(
+            "/genome/amalgamation_by_payload_with_fit",
+            axum::routing::post(genome::post_amalgamation_by_payload_with_fit)
+                .layer(DefaultBodyLimit::disable()),
+        )
         // Genome multipart / large JSON uploads exceed Axum's default 2 MiB body
         // limit. Size policy stays with genome validation, not HTTP framing.
         .route(
@@ -1277,6 +1363,24 @@ fn create_v1_router() -> Router<ApiState> {
         .route(
             "/simulation/config",
             axum::routing::post(simulation::post_config),
+        )
+        .route(
+            "/simulation/stimulus_schedule",
+            get(simulation::get_stimulus_schedules)
+                .post(simulation::post_stimulus_schedule)
+                .delete(simulation::delete_stimulus_schedules_by_label),
+        )
+        .route(
+            "/simulation/stimulus_schedule/:schedule_id",
+            axum::routing::delete(simulation::delete_stimulus_schedule),
+        )
+        .route(
+            "/simulation/stimulus_schedule/renew",
+            axum::routing::post(simulation::post_stimulus_schedule_renew_by_label),
+        )
+        .route(
+            "/simulation/stimulus_schedule/:schedule_id/renew",
+            axum::routing::post(simulation::post_stimulus_schedule_renew),
         )
         // ===== TRAINING MODULE (25 endpoints) =====
         .route("/training/shock", axum::routing::post(training::post_shock))
@@ -1466,6 +1570,7 @@ async fn attribute_genome_changes(
     let context = ChangeContext {
         agent_id,
         group_id: Some(uuid::Uuid::now_v7().to_string()),
+        source: Default::default(),
         replay: None,
     };
     with_change_context(context, next.run(request)).await
