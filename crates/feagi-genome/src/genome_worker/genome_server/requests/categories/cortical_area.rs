@@ -3,6 +3,7 @@
 //!
 //! Converted (for reference only) from the old `cortical_area` REST endpoints.
 
+use super::cortical_mapping::MappingRule;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
@@ -198,21 +199,6 @@ pub(crate) struct CorticalTypeMetadata {
     pub unit_default_topology: HashMap<u32, CorticalUnitTopology>,
 }
 
-/// Element of the cortical map details, effectively the BV interpretation of a single cortical mapping entry
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalMapDetailedElement {
-    pub ltd_multiplier: f32,
-    pub ltp_multiplier: f32,
-    pub morphology_id: (), // String type
-    pub morphology_scalar: (), // vec of 3 ints, should be 1,1,1 most of the time, is set to be scrapped
-    pub plasticity_constant: f32, // multiplier
-    pub plasticity_flag: bool, // is plasticity on
-    pub plasticity_window: u32,
-    pub postSynapticCurrent_multiplier: f32,
-    pub synaptic_delay_bursts: u32
-}
-
-
 /// Genome memory parameters of a memory cortical area
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct MemoryCorticalAreaParameters {
@@ -307,7 +293,7 @@ define_request_message_category! {
             alloc_only: true,
             flatten: true,
             response: {
-                mappings: HashMap<CorticalIdentifierBase64, HashMap<CorticalIdentifierBase64, CorticalMapDetailedElement>>, "Source area ID to its cortical_mapping_dst object (destination ID to list of mapping rules)",
+                mappings: HashMap<CorticalIdentifierBase64, HashMap<CorticalIdentifierBase64, Vec<MappingRule>>>, "Source area ID to its cortical_mapping_dst object (destination ID to list of mapping rules)",
             },
         },
         "CorticalLocations2d": {

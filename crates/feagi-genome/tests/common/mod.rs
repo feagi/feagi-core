@@ -9,6 +9,8 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connecti
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{
     SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierQuantEnum, V2VMultiplier,
 };
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::storage::{
     VoxelToVoxelSynapseInternalStorage, VoxelToVoxelSynaptogenesisStorage, VoxelToVoxelSynaptogenesisStorageParameters,
 };
@@ -42,6 +44,20 @@ pub fn builder_with_stored_mapping() -> (GenomeBuilder<FIQ>, CorticalMappingVoxe
         )
         .unwrap();
 
+    let entry_id = builder
+        .add_cortical_mapping_entry_voxel_to_voxel(
+            power_id,
+            power_id,
+            ConnectivityRuleIdentifier::AllToAll,
+            stored_synaptogenesis(),
+            None,
+        )
+        .unwrap();
+    (builder, CorticalMappingVoxelToVoxelIdentifier { source: power_id, destination: power_id }, entry_id)
+}
+
+/// Stored synapses of an all to all mapping between 2 areas of a single neuron
+pub fn stored_synaptogenesis() -> SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>> {
     let layout = || {
         NeuronLayoutVoxel::<FIQ>::new_with_writer::<SpatialIndexerWriterIncrementing>(
             DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([1, 1, 1, 1]),
@@ -57,14 +73,5 @@ pub fn builder_with_stored_mapping() -> (GenomeBuilder<FIQ>, CorticalMappingVoxe
             axon_bundle_variance: (),
         },
     );
-    let entry_id = builder
-        .add_cortical_mapping_entry_voxel_to_voxel(
-            power_id,
-            power_id,
-            ConnectivityRuleIdentifier::AllToAll,
-            SMV2VMultiplierQuantEnum::Float32(VoxelToVoxelSynaptogenesisStorageOrGenerator::Storage(storage)).into(),
-            None,
-        )
-        .unwrap();
-    (builder, CorticalMappingVoxelToVoxelIdentifier { source: power_id, destination: power_id }, entry_id)
+    SMV2VMultiplierQuantEnum::Float32(VoxelToVoxelSynaptogenesisStorageOrGenerator::Storage(storage)).into()
 }

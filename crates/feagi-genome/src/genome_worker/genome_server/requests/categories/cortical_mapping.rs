@@ -14,7 +14,7 @@ pub struct MappingRule {
     pub morphology_scalar: [i32; 3],
     /// Multiplier on the post synaptic current
     #[serde(rename = "postSynapticCurrent_multiplier")]
-    pub post_synaptic_current_multiplier: i64,
+    pub post_synaptic_current_multiplier: f32,
     /// Whether plasticity is enabled (superseded by `plasticity_mode`)
     pub plasticity_flag: bool,
     /// Plasticity constant
@@ -70,6 +70,7 @@ define_request_message_category! {
             },
             error: {
                 CorticalAreaNotFound: "The source cortical area does not exist",
+                InvalidStoredRule: "A stored rule is malformed",
             },
         },
         "MappingList": {
@@ -102,16 +103,28 @@ define_request_message_category! {
             path: "afferents",
             description: "Get the cortical areas mapping into a cortical area",
             alloc_only: true,
+            payload: {
+                cortical_area: CorticalIdentifierBase64, "ID of the cortical area to get the afferents of",
+            },
             response: {
                 cortical_areas: Vec<CorticalIdentifierBase64>, "Cortical area IDs",
+            },
+            error: {
+                CorticalAreaNotFound: "The cortical area does not exist",
             },
         },
         "Efferents": {
             path: "efferents",
             description: "Get the cortical areas a cortical area maps to",
             alloc_only: true,
+            payload: {
+                cortical_area: CorticalIdentifierBase64, "ID of the cortical area to get the efferents of",
+            },
             response: {
                 cortical_areas: Vec<CorticalIdentifierBase64>, "Cortical area IDs",
+            },
+            error: {
+                CorticalAreaNotFound: "The cortical area does not exist",
             },
         },
         "BatchUpdate": {
@@ -198,8 +211,8 @@ define_request_message_category! {
 // edit MappingProperties: old code also accepted rules in positional array form; only object form is modelled.
 // delete Mapping: src/dst were URL query params in the old DELETE; now payload fields.
 // synapse_count typed u64 (old type was usize).
-// POST afferents: unimplemented stub, payload unknown; old response was a bare Vec<String>, wrapped in `cortical_areas`.
-// POST efferents: unimplemented stub, payload unknown; old response was a bare Vec<String>, wrapped in `cortical_areas`.
+// POST afferents: was an unimplemented stub with an unknown payload, so `cortical_area` is new; old response was a bare Vec<String>, wrapped in `cortical_areas`.
+// POST efferents: was an unimplemented stub with an unknown payload, so `cortical_area` is new; old response was a bare Vec<String>, wrapped in `cortical_areas`.
 // POST batch_update: unimplemented stub; old payload was a bare array of string maps, wrapped in `updates`.
 // POST mapping: unimplemented stub, payload unknown; response only had `message`.
 // PUT mapping: unimplemented stub, payload unknown; response only had `message`.
