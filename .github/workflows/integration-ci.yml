@@ -25,8 +25,9 @@ permissions:
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
-  # Pinned so that a new Rust release cannot break the branch or change the lint counts.
-  RUST_VERSION: "1.99.1"
+  # Same version as rust-toolchain.toml and `rust-version` in Cargo.toml. Testing on a newer
+  # one could let in code that does not build on the version the core is developed with.
+  RUST_VERSION: "1.99"
 
 jobs:
   test:
