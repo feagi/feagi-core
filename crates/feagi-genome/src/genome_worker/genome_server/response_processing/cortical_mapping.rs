@@ -96,7 +96,7 @@ pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
 
 /// The ID of the cortical area in the genome with the given base64 text. Compares text instead of
 /// parsing it, as the ID of power cannot be parsed back yet
-fn find_cortical_id<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, id: &CorticalIdentifierBase64) -> Option<CorticalIdentifier> {
+pub(super) fn find_cortical_id<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, id: &CorticalIdentifierBase64) -> Option<CorticalIdentifier> {
     graph.get_cortical_areas().keys().find(|area_id| area_id.to_base_64() == *id).copied()
 }
 

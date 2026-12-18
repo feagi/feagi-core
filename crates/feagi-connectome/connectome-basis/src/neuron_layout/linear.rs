@@ -42,6 +42,10 @@ impl<FIQ: FeagiIndexQuantization> NeuronLayoutParameters<FIQ> for NeuronLayoutLi
         NeuronLayoutEnum::Linear(self)
     }
 
+    fn ref_from_enum(layout: &NeuronLayoutEnum<FIQ>) -> Option<&Self> {
+        layout.as_linear()
+    }
+
     fn copy_cortical_layout_context_as_enum(&self) -> CorticalLayoutContextEnum<FIQ> {
         CorticalLayoutContextEnum::Linear(self.get_cortical_layout_context())
     }

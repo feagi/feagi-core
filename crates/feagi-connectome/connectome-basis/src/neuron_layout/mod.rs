@@ -49,6 +49,9 @@ pub trait NeuronLayoutParameters<FIQ: FeagiIndexQuantization, >: Clone + Debug +
 
     fn into_enum(self) -> NeuronLayoutEnum<FIQ>;
 
+    /// The layout held by an enum, if it is of this type
+    fn ref_from_enum(layout: &NeuronLayoutEnum<FIQ>) -> Option<&Self>;
+
     /// Wraps a cortical level context of this layout as an enum
     fn copy_cortical_layout_context_as_enum(&self) -> CorticalLayoutContextEnum<FIQ>;
 }

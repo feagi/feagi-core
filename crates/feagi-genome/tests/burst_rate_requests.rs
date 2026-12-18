@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{stand_in_connectome, FIQ};
+use common::{stand_in_connectome, ConnectomeAsked, FIQ};
 use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
@@ -11,6 +11,9 @@ use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_imp
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
 use feagi_connectome::connectome_burst::worker_commands::ConnectomeRequester;
+use feagi_genome::data::containers::GenomeObjectMetadata;
+use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
+use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
 
@@ -19,9 +22,8 @@ const GENOME_RATE: f64 = 30.0;
 
 type Requester = FeagiCategoryRequester<BurstEngineRequestCategory, FeagiRequestResponseChannelsAllocBackend>;
 
-/// Starts a worker with the essentials genome on the given connectome, runs `requests`, then stops it
-fn with_worker_on(connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>, requests: impl FnOnce(&mut Requester)) {
-    let builder = GenomeManagerWorkerBuilder::<FIQ>::default();
+/// Starts a worker with the given builder on the given connectome, runs `requests`, then stops it
+fn with_worker_on(builder: GenomeManagerWorkerBuilder<FIQ>, connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>, requests: impl FnOnce(&mut Requester)) {
     let (mut requesters, responders) = builder.spawn_related_channel_pairs();
     let (mut worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, (responders, connectome)).unwrap();
     requests(&mut requesters.burst_engine);
@@ -32,8 +34,16 @@ fn with_worker_on(connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>, re
 /// Every burst rate the connectome was set to by loading the genome and running `requests`
 fn burst_rates_set_by(requests: impl FnOnce(&mut Requester)) -> Vec<TargetFrequency> {
     let (requester, connectome) = stand_in_connectome();
-    with_worker_on(requester, requests);
-    connectome.join().unwrap()
+    with_worker_on(Default::default(), requester, requests);
+    connectome
+        .join()
+        .unwrap()
+        .into_iter()
+        .filter_map(|asked| match asked {
+            ConnectomeAsked::BurstRate(rate) => Some(rate),
+            _ => None,
+        })
+        .collect()
 }
 
 fn hz(frequency: f64) -> TargetFrequency {
@@ -97,7 +107,10 @@ fn invalid_burst_rates_change_nothing() {
 fn genome_keeps_its_burst_rate_if_the_connectome_is_gone() {
     let (connectome, responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(1);
     drop(responder);
-    with_worker_on(connectome, |requester| {
+    // Without cortical areas, as those can't be loaded without a connectome
+    let genome = GenomeBuilder::init_void(GenomeObjectMetadata::new("Void".to_string(), String::new()), hz(GENOME_RATE), BrainRegionIDBuilder::default());
+    let builder = GenomeManagerWorkerBuilder::with_genome(GenomeStorageLiteOrFull::Lite(genome.export_as_storage_genome_lite()));
+    with_worker_on(builder, connectome, |requester| {
         let before = read_timestep(requester);
         assert!(matches!(set_timestep(requester, 0.1), Err(CreateSimulationTimestepFeagiRequestMessageError::ConnectomeNotResponding)));
         assert!(matches!(edit_config(requester, Some(50.0)), Err(EditConfigFeagiRequestMessageError::ConnectomeNotResponding)));

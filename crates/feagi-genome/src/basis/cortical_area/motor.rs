@@ -500,6 +500,11 @@ pub mod binary_emitter {
                         postsynaptic_current: CorticalAreaNeuronPotential::QUANT_ZERO,
                         postsynaptic_current_max: CorticalAreaNeuronPotential::QUANT_ZERO,
                         degeneration: CorticalAreaNeuronPotential::QUANT_ZERO,
+                        firing_threshold_limit: CorticalAreaNeuronPotential::QUANT_ZERO,
+                        excitability: CorticalAreaNeuronPotential::QUANT_ONE,
+                        consecutive_fire_count_max: 0,
+                        snooze_period: Period::QUANT_ZERO,
+                        is_accumulating_charge: true,
                     },
                     cortical_internal: Default::default(),
                     cortical_variance: NMFeagiLegacyDataCorticalVariance {

@@ -72,6 +72,7 @@ pub(crate) struct CorticalAreaInfo {
     pub cortical_name: String,
     pub cortical_dimensions: [u32; 3],
     pub coordinates_3d: [i32; 3],
+    pub coordinates_2d: [i32; 2],
     /// "Sensory", "Motor", "Memory", "Custom"
     pub area_type: String,
     /// "IPU", "OPU", "CORE", "CUSTOM", "MEMORY"
@@ -406,6 +407,9 @@ define_request_message_category! {
             response: {
                 properties: CorticalAreaInfo, "Full properties of the area",
             },
+            error: {
+                CorticalAreaNotFound: "The cortical area does not exist",
+            },
         },
         "MultiCorticalAreaProperties": {
             path: "multi/cortical_area_properties",
@@ -452,6 +456,7 @@ define_request_message_category! {
                 cortical_name: String, "Name of the new area",
                 cortical_dimensions: [u32; 3], "Dimensions [x, y, z]",
                 coordinates_3d: [i32; 3], "Position [x, y, z]",
+                coordinates_2d: Option<[Option<i32>; 2]>, "Position [x, y] in the circuit builder. Nulls (which the Brain Visualizer sends if undefined) are as if not given, placing it at [0, 0]",
                 brain_region_id: String, "Brain region the area belongs to (required)",
                 cortical_sub_group: Option<String>, "Optional sub group name",
                 sub_group_id: Option<String>, "'MEMORY' to create a memory area instead of a custom one",
@@ -463,7 +468,10 @@ define_request_message_category! {
                 cortical_name: String,
             },
             error: {
-                InvalidInput: "A required field is missing or malformed",
+                InvalidInput: "A required field is missing or malformed, a dimension is zero, or there are too many neurons",
+                RegionNotFound: "The brain region does not exist",
+                RegionNotAllowed: "Custom cortical areas can't be placed in the root brain region",
+                CreationFailed: "The cortical area could not be added to the connectome",
             },
         },
         "Clone": {
@@ -527,16 +535,39 @@ define_request_message_category! {
     edit: {
         "CorticalArea": {
             path: "cortical_area",
-            description: "Update properties of a cortical area (position, dimensions, neural parameters, ...); the area ID may change",
+            description: "Update properties of a cortical area (name, position, neural parameters). Only what is given changes, and either all of it does or none. Dimensions and neurons per voxel can't be changed yet, and are ignored",
             alloc_only: true,
             payload: {
                 cortical_id: CorticalIdentifierBase64, "Base64 ID of the area to update",
-                changes: HashMap<String, serde_json::Value>, "Property name to new value",
+                cortical_name: Option<String>,
+                coordinates_3d: Option<[i32; 3]>, "Position [x, y, z]",
+                coordinates_2d: Option<[Option<i32>; 2]>, "Position [x, y] in the circuit builder. Ignored if either is null",
+                neuron_fire_threshold: Option<f64>,
+                neuron_fire_threshold_increment: Option<[f64; 3]>, "Added to the threshold per voxel along [x, y, z]",
+                neuron_firing_threshold_limit: Option<f64>, "0 for no limit",
+                neuron_refractory_period: Option<u32>, "In bursts",
+                neuron_leak_coefficient: Option<f64>, "0 to 1",
+                neuron_leak_variability: Option<f64>, "0 to 1",
+                neuron_consecutive_fire_count: Option<u32>, "0 for no limit",
+                neuron_snooze_period: Option<u32>, "In bursts",
+                neuron_mp_charge_accumulation: Option<bool>,
+                neuron_excitability: Option<f64>, "0 to 1",
+                neuron_post_synaptic_potential: Option<f64>,
+                neuron_post_synaptic_potential_max: Option<f64>,
+                neuron_degeneracy_coefficient: Option<f64>,
+                neuron_psp_uniform_distribution: Option<bool>,
+                neuron_mp_driven_psp: Option<bool>,
             },
             response: {
                 message: String,
                 cortical_id: CorticalIdentifierBase64, "ID after the update",
                 previous_cortical_id: String, "ID before the update",
+            },
+            error: {
+                CorticalAreaNotFound: "The cortical area does not exist",
+                InvalidInput: "A value can't be represented by the neuron model",
+                UnsupportedNeuronModel: "Neural parameters can only be changed on Feagi Legacy areas for now",
+                ConnectomeEditFailed: "The connectome could not apply the change",
             },
         },
         "MultiCorticalArea": {
@@ -634,7 +665,7 @@ define_request_message_category! {
 // - CorticalAreaInfo mirrors feagi-services' serialized CorticalAreaInfo; usize fields mapped to u32/u64.
 // - cortical_map_detailed values and voxel neuron snapshots stay serde_json::Value (shape not fixed in old code).
 // - geometry coordinates_2d came from free-form properties (default [0, 0]); typed as [i32; 2] by guess.
-// - PUT cortical_area took a flat body of arbitrary property keys; moved into `changes` map (old was flat).
+// - PUT cortical_area took a flat body of arbitrary property keys; now a flat body of the supported keys, any other is ignored.
 // - PUT multi/cortical_area mixed shared keys and per-ID objects in one flat body; split into shared_changes / per_area_changes.
 // - DELETE multi/cortical_area took a bare ID array; wrapped as cortical_ids.
 // - POST cortical_area: `cortical_id` is actually the IPU/OPU type key, not an area ID.

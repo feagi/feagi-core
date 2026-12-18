@@ -2,6 +2,7 @@ use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
@@ -17,6 +18,9 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptog
     VoxelToVoxelSynapseInternalStorage, VoxelToVoxelSynaptogenesisStorage, VoxelToVoxelSynaptogenesisStorageParameters,
 };
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesisStorageOrGenerator;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantCorticalAreaProperties};
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepEnum};
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
 use feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
 use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
@@ -28,26 +32,56 @@ use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBu
 
 pub type FIQ = FeagiIndexQuantizationStandard;
 
+#[allow(dead_code)] // Not every test file uses these
 pub const ROOT_NAME: &str = "Mapped Genome";
+#[allow(dead_code)]
 pub const MULTIPLIER: f32 = 2.5;
 
-/// Stands in for the connectome worker a genome worker needs. Only the burst rate can be set. Its
-/// thread ends once the genome worker drops the requester, giving every burst rate it was set to
+/// What a stand in connectome was asked to do
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ConnectomeAsked {
+    BurstRate(TargetFrequency),
+    AddCorticalArea,
+    EditCorticalProperties,
+    Resume,
+}
+
+/// Stands in for the connectome worker a genome worker needs. Its thread ends once the genome worker
+/// drops the requester, giving everything it was asked to do, in order
 #[allow(dead_code)] // Not every test file starts a worker
-pub fn stand_in_connectome() -> (ConnectomeRequester<FIQ, SingleEngineIndexing>, std::thread::JoinHandle<Vec<TargetFrequency>>) {
+pub fn stand_in_connectome() -> (ConnectomeRequester<FIQ, SingleEngineIndexing>, std::thread::JoinHandle<Vec<ConnectomeAsked>>) {
     let (requester, responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(1);
     let connectome = std::thread::spawn(move || {
-        let mut rates = Vec::new();
+        let mut asked = Vec::new();
+        let mut number_areas = 0;
         while block_on_thread(responder.async_process_next(async |request| match request {
             NeuralProcessingUnitRequest::BurstRate(rate) => {
-                rates.push(rate);
+                asked.push(ConnectomeAsked::BurstRate(rate));
                 NeuralProcessingUnitResultant::BurstRate
             }
-            _ => panic!("only the burst rate can be set"),
+            NeuralProcessingUnitRequest::Resume => {
+                asked.push(ConnectomeAsked::Resume);
+                NeuralProcessingUnitResultant::Resumed
+            }
+            NeuralProcessingUnitRequest::ConnectomeEdit(engine, ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaAdd(_))) => {
+                asked.push(ConnectomeAsked::AddCorticalArea);
+                let added = ConnectomeReshapeResultantCorticalAreaAdd {
+                    new_cortical_index: EngineCorticalIndex::quant_from_usize_unchecked(number_areas),
+                    visualization_start_index: Default::default(),
+                };
+                number_areas += 1;
+                NeuralProcessingUnitResultant::ConnectomeEdit(engine, Ok(added.into()))
+            }
+            NeuralProcessingUnitRequest::ConnectomeEdit(engine, ConnectomeEditEnum::CorticalAreaProperties(edit)) => {
+                asked.push(ConnectomeAsked::EditCorticalProperties);
+                let edited = ConnectomeEditResultantCorticalAreaProperties { engine_cortical_index: edit.engine_cortical_index };
+                NeuralProcessingUnitResultant::ConnectomeEdit(engine, Ok(edited.into()))
+            }
+            _ => panic!("the stand in connectome can't do this"),
         }))
         .is_ok()
         {}
-        rates
+        asked
     });
     (requester, connectome)
 }

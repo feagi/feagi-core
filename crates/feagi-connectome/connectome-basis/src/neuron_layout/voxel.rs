@@ -75,6 +75,10 @@ impl<FIQ: FeagiIndexQuantization> NeuronLayoutParameters<FIQ> for NeuronLayoutVo
         NeuronLayoutEnum::Voxel(self)
     }
 
+    fn ref_from_enum(layout: &NeuronLayoutEnum<FIQ>) -> Option<&Self> {
+        layout.as_voxel()
+    }
+
     fn copy_cortical_layout_context_as_enum(&self) -> CorticalLayoutContextEnum<FIQ> {
         CorticalLayoutContextEnum::Voxel(self.get_cortical_layout_context())
     }

@@ -19,6 +19,9 @@ use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis
 use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind, NMNeurogenesisTagType};
+use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisByGenerator;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
 use serde::{Deserialize, Serialize};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriter;
@@ -26,7 +29,7 @@ use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutOf, NeuronLayoutParameters, NeuronLayoutTag};
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag, NMPayloadTag};
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag, NMPayloadTag};
 use crate::basis::cortical_unit::CorticalUnitChannelCount;
 // TODO for IDs, we should probably use a seperate enum of const for setting byte indexing
 
@@ -707,6 +710,16 @@ impl<P: NMPayloadTag> CorticalTypedEnum<CSTNeurogenesisTag<P>> {
         self.map_ref(CSTMapCopyAsGenerator)
     }
 
+    /// Holds the neurogenesis as a storage or generator, without converting it. For any
+    /// neurogenesis source: a generator, a storage, or either
+    #[cfg(feature = "alloc")]
+    pub fn into_storage_or_generator<FIQ: FeagiIndexQuantization>(self) -> CorticalTypedStorageOrGenerator<FIQ>
+    where
+        P: NMNeurogenesisTagType<FIQ>,
+    {
+        self.map(CSTMapIntoStorageOrGenerator)
+    }
+
     pub fn get_layout_cortical_context<FIQ: FeagiIndexQuantization>(&self) -> CorticalLayoutContextEnum<FIQ>
     where
         P: NMNeurogenesisTagType<FIQ>,
@@ -755,6 +768,83 @@ impl<CST: CorticalSubType, FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType
 {
     fn map<NM: CorticalSubTypeNM<CST>>(self, data: P::Of<NM>) -> NeurogenesisStorageOrGenerator<FIQ, NM> {
         <P as NMNeurogenesisTagType<FIQ>>::neurogenesis_to_storage_or_generator::<NM>(data)
+    }
+}
+
+/// Holds the neurogenesis of any subtype as a storage or generator
+#[cfg(feature = "alloc")]
+struct CSTMapIntoStorageOrGenerator;
+
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType<FIQ>>
+    CSTMap<CSTNeurogenesisTag<P>, CSTNeurogenesisTag<NMNeurogenesisStorageOrGeneratorTag<FIQ>>> for CSTMapIntoStorageOrGenerator
+{
+    fn map<CST: CorticalSubType>(self, data: CST::SubTypeNMEnum<P>) -> CST::SubTypeNMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>> {
+        CST::into_storage_or_generator::<FIQ, P>(data)
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> CorticalTypedGenerator<FIQ> {
+    /// Copies everything that can be edited at the cortical level
+    pub fn copy_editable_cortical_properties(&self) -> NMEnum<NMCorticalPropertiesTag> {
+        self.map_ref(CSTMapCopyCorticalProperties(PhantomData::<FIQ>)).into()
+    }
+
+    /// A copy with everything that can be edited at the cortical level replaced. None if the
+    /// properties are of another neuron model or quantization
+    pub fn with_editable_cortical_properties(&self, properties: NMEnum<NMCorticalPropertiesTag>) -> Option<Self> {
+        if self.copy_editable_cortical_properties().kind() != properties.kind() {
+            return None;
+        }
+        Some(self.map_ref(CSTMapSetCorticalProperties(properties)))
+    }
+}
+
+/// Copies the editable cortical properties of the generator of any subtype and neuron model
+struct CSTMapCopyCorticalProperties<FIQ>(PhantomData<FIQ>);
+
+impl<FIQ: FeagiIndexQuantization> CSTMapRef<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>, CSTNeurogenesisTag<NMCorticalPropertiesTag>>
+    for CSTMapCopyCorticalProperties<FIQ>
+{
+    fn map_ref<CST: CorticalSubType>(self, data: &CST::SubTypeNMEnum<NMNeurogenesisGeneratorTag<FIQ>>) -> CST::SubTypeNMEnum<NMCorticalPropertiesTag> {
+        CST::map_nm_payload_ref::<NMNeurogenesisGeneratorTag<FIQ>, NMCorticalPropertiesTag, _>(data, self)
+    }
+}
+
+impl<CST: CorticalSubType, FIQ: FeagiIndexQuantization> CSTNMMapRef<CST, NMNeurogenesisGeneratorTag<FIQ>, NMCorticalPropertiesTag>
+    for CSTMapCopyCorticalProperties<FIQ>
+{
+    fn map_ref<NM: CorticalSubTypeNM<CST>>(self, data: &NM::NeurogenesisByGenerator<FIQ>) -> NeuronModelEditableCorticalProperties<NM> {
+        data.copy_editable_cortical_properties()
+    }
+}
+
+/// Copies the generator of any subtype and neuron model, with the properties held
+struct CSTMapSetCorticalProperties(NMEnum<NMCorticalPropertiesTag>);
+
+impl<FIQ: FeagiIndexQuantization> CSTMapRef<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>, CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>>
+    for CSTMapSetCorticalProperties
+{
+    fn map_ref<CST: CorticalSubType>(
+        self,
+        data: &CST::SubTypeNMEnum<NMNeurogenesisGeneratorTag<FIQ>>,
+    ) -> CST::SubTypeNMEnum<NMNeurogenesisGeneratorTag<FIQ>> {
+        CST::map_nm_payload_ref::<NMNeurogenesisGeneratorTag<FIQ>, NMNeurogenesisGeneratorTag<FIQ>, _>(data, self)
+    }
+}
+
+impl<CST: CorticalSubType, FIQ: FeagiIndexQuantization> CSTNMMapRef<CST, NMNeurogenesisGeneratorTag<FIQ>, NMNeurogenesisGeneratorTag<FIQ>>
+    for CSTMapSetCorticalProperties
+{
+    fn map_ref<NM: CorticalSubTypeNM<CST>>(self, data: &NM::NeurogenesisByGenerator<FIQ>) -> NM::NeurogenesisByGenerator<FIQ> {
+        let mut generator = data.clone();
+        let properties = NM::QuantEnum::<NMCorticalPropertiesTag>::try_from(self.0)
+            .ok()
+            .and_then(|properties| NM::try_unwrap::<NMCorticalPropertiesTag>(properties).ok())
+            .expect("The neuron model was already checked to match");
+        generator.set_editable_cortical_properties(properties);
+        generator
     }
 }
 

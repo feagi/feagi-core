@@ -34,6 +34,22 @@ pub struct NMFeagiLegacyDataCorticalProperties<NM: NMFeagiLegacyTrait> {
 
     #[doc = " neuron degeneration TODO shouldnt this be in memory?"]
     pub degeneration: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
+
+    // TODO nothing below is used by the neuron dynamics yet
+    #[doc = " Membrane potential above which a neuron can no longer fire. 0 means no limit"]
+    pub firing_threshold_limit: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
+
+    #[doc = " Chance (0 to 1) of a neuron above its threshold firing"]
+    pub excitability: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
+
+    #[doc = " How many times in a row a neuron can fire before it must snooze. 0 means no limit"]
+    pub consecutive_fire_count_max: u32,
+
+    #[doc = " How long a neuron snoozes after reaching the consecutive fire limit"]
+    pub snooze_period: wrapped::Period<NM::Period>,
+
+    #[doc = " If a neuron keeps its membrane potential between bursts"]
+    pub is_accumulating_charge: bool,
 }
 
 impl<NM: NMFeagiLegacyTrait> NMFeagiLegacyDataCorticalProperties<NM> {
@@ -51,6 +67,11 @@ impl<NM: NMFeagiLegacyTrait> NMFeagiLegacyDataCorticalProperties<NM> {
             postsynaptic_current: QuantizedDecimalTrait::try_to_quantization(self.postsynaptic_current)?,
             postsynaptic_current_max: QuantizedDecimalTrait::try_to_quantization(self.postsynaptic_current_max)?,
             degeneration: QuantizedDecimalTrait::try_to_quantization(self.degeneration)?,
+            firing_threshold_limit: QuantizedDecimalTrait::try_to_quantization(self.firing_threshold_limit)?,
+            excitability: QuantizedDecimalTrait::try_to_quantization(self.excitability)?,
+            consecutive_fire_count_max: self.consecutive_fire_count_max,
+            snooze_period: QuantizedDecimalTrait::try_to_quantization(self.snooze_period)?,
+            is_accumulating_charge: self.is_accumulating_charge,
         })
     }
 }
