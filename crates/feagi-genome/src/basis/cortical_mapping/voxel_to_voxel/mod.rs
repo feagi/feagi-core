@@ -1,10 +1,18 @@
-use serde::{Deserialize, Serialize};
+use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use feagi_basis::feagi_id::feagi_id;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SynaptogenesisTag};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SynaptogenesisTag;
+use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "alloc")]
 pub mod connectivity_rule;
+
+/// Defines a directional mapping between 2 dimensional cortical areas (or to itself)
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, ::serde::Serialize, ::serde::Deserialize)]
+pub struct CorticalMappingVoxelToVoxelIdentifier {
+    pub source: CorticalIdentifier,
+    pub destination: CorticalIdentifier,
+}
 
 feagi_id! {
     /// Defines a specific mapping entry within the mapping between 2 cortical areas
@@ -15,27 +23,25 @@ feagi_id! {
 
 #[cfg(feature = "std")]
 pub mod container {
-    use std::collections::HashMap;
-    use serde::{Deserialize, Serialize};
+    use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
+    use crate::basis::cortical_mapping::voxel_to_voxel::MappingEntryID;
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
     use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
     use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SynaptogenesisTag;
-    use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
-    use crate::basis::cortical_mapping::voxel_to_voxel::MappingEntryID;
+    use serde::{Deserialize, Serialize};
+    use std::collections::HashMap;
 
     /// Stores cortical mappings between dimensional voxel areas. Generic'd by SYN to control what
     /// synaptogenesis (generator, storage, or either)
     #[derive(Serialize, Deserialize)]
-    #[serde(bound(
-        serialize = "SMV2VData<SYN>: Serialize",
-        deserialize = "SMV2VData<SYN>: Deserialize<'de>"
-    ))]
+    #[serde(bound(serialize = "SMV2VData<SYN>: Serialize", deserialize = "SMV2VData<SYN>: Deserialize<'de>"))]
     pub struct CorticalMappingVoxelToVoxelContainer<FIQ: FeagiIndexQuantization, SYN: SynaptogenesisTag<FIQ>> {
-        mappings: HashMap<MappingEntryID, CorticalMappingEntryContainer<FIQ, SYN>>
+        mappings: HashMap<MappingEntryID, CorticalMappingEntryContainer<FIQ, SYN>>,
     }
 
     impl<FIQ: FeagiIndexQuantization, SYN: SynaptogenesisTag<FIQ>> CorticalMappingVoxelToVoxelContainer<FIQ, SYN> {
         pub fn new(mappings: HashMap<MappingEntryID, CorticalMappingEntryContainer<FIQ, SYN>>) -> Self {
+            // TODO enforce no empty
             Self { mappings }
         }
 
@@ -43,12 +49,36 @@ pub mod container {
             &self.mappings
         }
 
-        pub fn get_mappings_mut(&mut self) -> &mut HashMap<MappingEntryID, CorticalMappingEntryContainer<FIQ, SYN>> {
+        pub(crate) fn get_mappings_mut(&mut self) -> &mut HashMap<MappingEntryID, CorticalMappingEntryContainer<FIQ, SYN>> {
             &mut self.mappings
+        }
+
+        pub fn contains(&self, mapping: &MappingEntryID) -> bool {
+            self.mappings.contains_key(mapping)
         }
 
         pub fn is_empty(&self) -> bool {
             self.mappings.is_empty()
+        }
+
+        pub(crate) fn new_empty() -> Self {
+            Self { mappings: HashMap::new() }
+        }
+
+        /// Converts the synaptogenesis of every mapping entry, keeping their IDs and connectivity rules
+        pub(crate) fn convert_synaptogenesis<To: SynaptogenesisTag<FIQ>>(
+            self,
+            convert: impl Fn(SMV2VData<SYN>) -> SMV2VData<To>,
+        ) -> CorticalMappingVoxelToVoxelContainer<FIQ, To> {
+            CorticalMappingVoxelToVoxelContainer {
+                mappings: self
+                    .mappings
+                    .into_iter()
+                    .map(|(id, entry)| {
+                        (id, CorticalMappingEntryContainer::new(entry.connectivity_rule_id, convert(entry.synapse_model_parameters)))
+                    })
+                    .collect(),
+            }
         }
     }
 
@@ -57,7 +87,9 @@ pub mod container {
         SMV2VData<SYN>: Clone,
     {
         fn clone(&self) -> Self {
-            Self { mappings: self.mappings.clone() }
+            Self {
+                mappings: self.mappings.clone(),
+            }
         }
     }
 
@@ -72,19 +104,41 @@ pub mod container {
         }
     }
 
+    // TODO make this hashable for comparisons, this is a legacy requirement only!
 
     /// A singular entry of `CorticalMappingVoxelToVoxel`
     #[derive(Serialize, Deserialize)] // TODO PartialEq / hash (needed to update mappings)
-    #[serde(bound(
-        serialize = "SMV2VData<SYN>: Serialize",
-        deserialize = "SMV2VData<SYN>: Deserialize<'de>"
-    ))]
+    #[serde(bound(serialize = "SMV2VData<SYN>: Serialize", deserialize = "SMV2VData<SYN>: Deserialize<'de>"))]
     pub struct CorticalMappingEntryContainer<FIQ: FeagiIndexQuantization, SYN: SynaptogenesisTag<FIQ>> {
         connectivity_rule_id: ConnectivityRuleIdentifier,
         synapse_model_parameters: SMV2VData<SYN>,
         #[serde(skip)]
-        _p: core::marker::PhantomData<FIQ>
+        _p: core::marker::PhantomData<FIQ>,
     }
+
+
+    impl<FIQ: FeagiIndexQuantization, SYN: SynaptogenesisTag<FIQ>> CorticalMappingEntryContainer<FIQ, SYN> {
+        pub fn new(
+            connectivity_rule_id: ConnectivityRuleIdentifier,
+            synapse_model_parameters: SMV2VData<SYN>,
+        ) -> Self {
+            Self {
+                connectivity_rule_id,
+                synapse_model_parameters,
+                _p: Default::default()
+            }
+        }
+
+        pub fn connectivity_rule_id(&self) -> ConnectivityRuleIdentifier {
+            self.connectivity_rule_id
+        }
+
+        pub fn synapse_model_parameters(&self) -> &SMV2VData<SYN> {
+            &self.synapse_model_parameters
+        }
+    }
+
+    impl<FIQ: FeagiIndexQuantization, SYN: SynaptogenesisTag<FIQ>> CorticalMappingEntryContainer<FIQ, SYN> {}
 
     impl<FIQ: FeagiIndexQuantization, SYN: SynaptogenesisTag<FIQ>> Clone for CorticalMappingEntryContainer<FIQ, SYN>
     where
@@ -111,14 +165,3 @@ pub mod container {
         }
     }
 }
-
-
-
-
-
-
-
-
-
-
-

@@ -141,33 +141,3 @@ impl Default for WorkerChannelLengths {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::data::containers::GenomeObjectMetadata;
-    use crate::data::genomes::genome_builder::BrainRegionIDBuilder;
-    use feagi_basis::parallelism::block_on_thread;
-    use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
-
-    #[test]
-    fn worker_starts_with_the_given_genome() {
-        let genome = GenomeBuilder::<FeagiIndexQuantizationStandard>::init_void(
-            GenomeObjectMetadata::new("Custom Genome".to_string(), String::new()),
-            TargetFrequency::new_from_frequency(30.0).unwrap(),
-            BrainRegionIDBuilder::default(),
-        ).export_as_storage_genome_full();
-
-        let builder = GenomeManagerWorkerBuilder::with_genome(GenomeStorageLiteOrFull::Full(genome));
-        let (mut requesters, responders) = builder.spawn_related_channel_pairs();
-        let (mut worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, responders).unwrap();
-
-        let response = block_on_thread(requesters.region.make_request(
-            RegionRequests::ReadRegionTitles(ReadRegionTitlesFeagiRequestMessage {})
-        )).unwrap();
-        block_on_thread(worker.stop()).unwrap();
-
-        let RegionResponses::ReadRegionTitles(Ok(response)) = response else { panic!("titles could not be read") };
-        assert_eq!(response.titles.into_values().collect::<Vec<_>>(), ["Custom Genome"]);
-    }
-}

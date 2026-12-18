@@ -1,7 +1,9 @@
 //! Cortical Mappings describe how neurons of one cortical area connect to another. 
 pub mod voxel_to_voxel;
 
+use std::collections::HashSet;
 use std::fmt::Debug;
+use std::hash::{Hash, Hasher};
 use serde::{Deserialize, Serialize};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 
@@ -10,12 +12,27 @@ use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 // NOTE: Due to the extreme differences between cortical mapping types, do not consolidate them
 // via shared traits accessors
 
-/// Defines a directional mapping between 2 cortical areas (or to itself)
-#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, ::serde::Serialize, ::serde::Deserialize)]
-pub struct CorticalMappingID {
-    pub source: CorticalIdentifier,
-    pub destination: CorticalIdentifier,
+/*
+
+/// Defines a mapping where multiple cortical areas feed into a single one
+#[derive(Debug, Clone, PartialEq, Eq, ::serde::Serialize, ::serde::Deserialize)]
+pub struct CorticalMappingConsolidatingID {
+    pub sources: HashSet<CorticalIdentifier>,
+    pub destination: CorticalIdentifier
 }
+
+impl Hash for CorticalMappingConsolidatingID {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        todo!()
+    }
+}
+
+
+ */
+
+
+// I dont think this actually makes sense to have???
+/*
 
 #[cfg(feature = "std")]
 pub mod container {
@@ -57,3 +74,5 @@ pub mod container {
     }
 }
 
+
+ */

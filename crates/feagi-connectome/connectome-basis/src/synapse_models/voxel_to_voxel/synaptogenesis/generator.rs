@@ -9,6 +9,7 @@ use crate::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRule
 use crate::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use crate::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseCount;
 
+#[derive(Debug)]
 pub struct VoxelToVoxelSynaptogenesisGeneratorParameters<SM>
 where
     SM: SynapseV2VModelDefinition,
@@ -20,6 +21,7 @@ where
 }
 
 
+#[derive(Debug)]
 pub struct VoxelToVoxelSynaptogenesisGenerator<FIQ, SM>
 where
     FIQ: FeagiIndexQuantization,

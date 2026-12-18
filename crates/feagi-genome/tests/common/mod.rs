@@ -1,0 +1,70 @@
+use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
+use feagi_basis::target_frequency::TargetFrequency;
+use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{
+    SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierQuantEnum, V2VMultiplier,
+};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::storage::{
+    VoxelToVoxelSynapseInternalStorage, VoxelToVoxelSynaptogenesisStorage, VoxelToVoxelSynaptogenesisStorageParameters,
+};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesisStorageOrGenerator;
+use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
+use feagi_genome::basis::cortical_area::CorticalSubType;
+use feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
+use feagi_genome::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
+use feagi_genome::data::containers::GenomeObjectMetadata;
+use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
+
+pub type FIQ = FeagiIndexQuantizationStandard;
+
+pub const ROOT_NAME: &str = "Mapped Genome";
+pub const MULTIPLIER: f32 = 2.5;
+
+/// A genome with only power, mapped to itself by stored synapses
+pub fn builder_with_stored_mapping() -> (GenomeBuilder<FIQ>, CorticalMappingVoxelToVoxelIdentifier, MappingEntryID) {
+    let mut builder = GenomeBuilder::<FIQ>::init_void(
+        GenomeObjectMetadata::new(ROOT_NAME.to_string(), String::new()),
+        TargetFrequency::new_from_frequency(30.0).unwrap(),
+        BrainRegionIDBuilder::default(),
+    );
+    let root_id = builder.get_root_region_id().clone();
+    let power_id = builder
+        .add_cortical_area_with_spawning_request(
+            GenomeObjectMetadata::new("Power".to_string(), String::new()),
+            Default::default(),
+            root_id,
+            CSTFoundationPower::new_default_spawning_request_for::<FIQ, NMExclusivePowerQuantFloat32>(()),
+        )
+        .unwrap();
+
+    let layout = || {
+        NeuronLayoutVoxel::<FIQ>::new_with_writer::<SpatialIndexerWriterIncrementing>(
+            DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([1, 1, 1, 1]),
+        )
+    };
+    let storage = VoxelToVoxelSynaptogenesisStorage::new(
+        ConnectivityRuleMapperAllToAll::init_generator(layout(), layout(), ()).unwrap().into_enum(),
+        VoxelToVoxelSynaptogenesisStorageParameters {
+            synapse_internal_data: VoxelToVoxelSynapseInternalStorage(vec![()]),
+            axon_bundle_properties: SMV2VMultiplierDataAxonBundleProperties { multiplier: V2VMultiplier::new(MULTIPLIER) },
+            axon_bundle_internal: (),
+            axon_bundle_scratch: (),
+            axon_bundle_variance: (),
+        },
+    );
+    let entry_id = builder
+        .add_cortical_mapping_entry_voxel_to_voxel(
+            power_id,
+            power_id,
+            ConnectivityRuleIdentifier::AllToAll,
+            SMV2VMultiplierQuantEnum::Float32(VoxelToVoxelSynaptogenesisStorageOrGenerator::Storage(storage)).into(),
+            None,
+        )
+        .unwrap();
+    (builder, CorticalMappingVoxelToVoxelIdentifier { source: power_id, destination: power_id }, entry_id)
+}

@@ -10,6 +10,9 @@ use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizatio
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleMappingContainerEnum, ConnectivityRuleIdentifier};
+use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingVoxelToVoxelContainer;
+use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
 use crate::data::genomes::storage::{GenomeStorage, GenomeStorageLiteOrFull};
 use crate::data::genomes::storage::sealed::GenesisDensity;
 
@@ -19,7 +22,8 @@ pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     pub root_brain_region: (BrainRegionContainer<BrainRegionHierarchyContextRoot>, BrainRegionDesignerContext),
     pub inner_brain_regions: HashMap<BrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, BrainRegionDesignerContext)>,
     pub cortical_areas: HashMap<CorticalIdentifier, (CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>, CorticalAreaDesignerContext<FIQ>)>,
-    pub connectivity_rules:  HashMap<ConnectivityRuleIdentifier, (ConnectivityRuleMappingContainerEnum<FIQ>, ConnectivityRulesDesignerContext)>
+    pub connectivity_rules:  HashMap<ConnectivityRuleIdentifier, (ConnectivityRuleMappingContainerEnum<FIQ>, ConnectivityRulesDesignerContext)>,
+    pub mappings_voxel_to_voxel: HashMap<CorticalMappingVoxelToVoxelIdentifier, CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>>,
 }
 
 
@@ -48,6 +52,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             inner_brain_regions: HashMap::new(),
             cortical_areas: HashMap::new(),
             connectivity_rules: HashMap::new(),
+            mappings_voxel_to_voxel: HashMap::new(),
         };
 
         //TODO for connectivity_rule in storage.
@@ -86,6 +91,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 )
             ).await
 
+        }
+
+        // Must be after the cortical areas and connectivity rules, as mappings refer to them
+        for (mapping_id, mapping) in storage.mappings_voxel_to_voxel {
+            // TODO use synaptogenesis on connectome. Until then, any stored per synapse data (from a
+            // full storage genome) is lost here, as the designer only keeps the generator
+            let mapping = mapping.convert_synaptogenesis(Density::synaptogenesis_into_generator);
+            designer.insert_mapping_voxel_to_voxel(mapping_id, mapping);
         }
 
         designer
@@ -141,6 +154,40 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     }
 
+    // TODO add checks
+    /// Inserts a mapping, updating the contexts of the cortical areas and connectivity rules it uses
+    pub(crate) fn insert_mapping_voxel_to_voxel(
+        &mut self,
+        this_id: CorticalMappingVoxelToVoxelIdentifier,
+        new_mapping: CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
+    ) {
+
+        // TODO confirm no collisions
+
+        for entry in new_mapping.get_mappings().values() {
+            self.connectivity_rules
+                .get_mut(&entry.connectivity_rule_id())
+                .expect("Tried to insert mapping with invalid connectivity rule")
+                .1
+                .number_uses += 1;
+        }
+
+        self.cortical_areas
+            .get_mut(&this_id.source)
+            .expect("Tried to insert mapping with invalid source area")
+            .1
+            .outgoing_mappings
+            .insert(this_id.destination);
+        self.cortical_areas
+            .get_mut(&this_id.destination)
+            .expect("Tried to insert mapping with invalid destination area")
+            .1
+            .incoming_mappings
+            .insert(this_id.source);
+
+        self.mappings_voxel_to_voxel.insert(this_id, new_mapping);
+    }
+
     //endregion
 }
 
@@ -160,6 +207,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     pub fn get_connectivity_rules(&self) -> &HashMap<ConnectivityRuleIdentifier, (ConnectivityRuleMappingContainerEnum<FIQ>, ConnectivityRulesDesignerContext)> {
         &self.connectivity_rules
+    }
+
+    pub fn get_mappings_voxel_to_voxel(&self) -> &HashMap<CorticalMappingVoxelToVoxelIdentifier, CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>> {
+        &self.mappings_voxel_to_voxel
     }
 
     //region Defined
@@ -261,7 +312,3 @@ pub enum DesignerGenomeState {
     WaitingOnNPU,
     Running
 }
-
-
-
-

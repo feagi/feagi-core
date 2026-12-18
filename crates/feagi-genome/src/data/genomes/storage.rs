@@ -9,6 +9,8 @@ use std::collections::HashMap;
 use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleMappingContainerEnum, ConnectivityRuleIdentifier};
+use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingVoxelToVoxelContainer;
+use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
 // TODO naming disagreements with team, settle this asap!
 
 //region External Types
@@ -36,7 +38,8 @@ pub struct GenomeStorage<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDe
     pub(super) root_brain_region: BrainRegionContainer<BrainRegionHierarchyContextRoot>,
     pub(super) inner_brain_regions: HashMap<BrainRegionID, BrainRegionContainer<BrainRegionHierarchyContextInner>>,
     pub(super) cortical_areas: HashMap<CorticalIdentifier, CorticalAreaContainer<FIQ, Density::NeurogenesisTag<FIQ>>>,
-    pub(super) connectivity_rules: HashMap<ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<FIQ>>
+    pub(super) connectivity_rules: HashMap<ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<FIQ>>,
+    pub(super) mappings_voxel_to_voxel: HashMap<CorticalMappingVoxelToVoxelIdentifier, CorticalMappingVoxelToVoxelContainer<FIQ, Density::SynaptogenesisTag<FIQ>>>
 }
 
 impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage<FIQ, Density> {
@@ -54,6 +57,10 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
 
     pub fn get_connectivity_rules(&self) -> &HashMap<ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<FIQ>> {
         &self.connectivity_rules
+    }
+
+    pub fn get_mappings_voxel_to_voxel(&self) -> &HashMap<CorticalMappingVoxelToVoxelIdentifier, CorticalMappingVoxelToVoxelContainer<FIQ, Density::SynaptogenesisTag<FIQ>>> {
+        &self.mappings_voxel_to_voxel
     }
 
     //region Defined
@@ -121,15 +128,30 @@ pub(crate) mod sealed {
     use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag};
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMNeurogenesisTagType;
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag, SynaptogenesisTag};
 
     /// Defines the forms of neurogenesis allowed, as the tag selecting them
     pub trait GenesisDensity {
         type NeurogenesisTag<FIQ: FeagiIndexQuantization>: NMNeurogenesisTagType<FIQ>;
-
+        type SynaptogenesisTag<FIQ: FeagiIndexQuantization>: SynaptogenesisTag<FIQ>;
+        
+        
         /// Converts neurogenesis to the form this density holds. May drop per neuron data
         fn convert_neurogenesis<FIQ: FeagiIndexQuantization>(
             neurogenesis: CorticalTypedStorageOrGenerator<FIQ>,
         ) -> CorticalTypedEnum<CSTNeurogenesisTag<Self::NeurogenesisTag<FIQ>>>;
+
+        /// Converts synaptogenesis to the form this density holds. May drop per synapse data
+        fn convert_synaptogenesis<FIQ: FeagiIndexQuantization>(
+            synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
+        ) -> SMV2VData<Self::SynaptogenesisTag<FIQ>>;
+
+        /// Converts synaptogenesis from the form this density holds to a generator. May drop per
+        /// synapse data
+        fn synaptogenesis_into_generator<FIQ: FeagiIndexQuantization>(
+            synaptogenesis: SMV2VData<Self::SynaptogenesisTag<FIQ>>,
+        ) -> SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>;
     }
     
     /// Allows the use of storage or generator types (storage being a full replica but very large in memory)
@@ -137,9 +159,22 @@ pub(crate) mod sealed {
     
     impl GenesisDensity for GenesisDensityStorageOrGenerator {
         type NeurogenesisTag<FIQ: FeagiIndexQuantization> = NMNeurogenesisStorageOrGeneratorTag<FIQ>;
+        type SynaptogenesisTag<FIQ: FeagiIndexQuantization> = SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>;
 
         fn convert_neurogenesis<FIQ: FeagiIndexQuantization>(neurogenesis: CorticalTypedStorageOrGenerator<FIQ>) -> CorticalTypedStorageOrGenerator<FIQ> {
             neurogenesis
+        }
+
+        fn convert_synaptogenesis<FIQ: FeagiIndexQuantization>(
+            synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
+        ) -> SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>> {
+            synaptogenesis
+        }
+
+        fn synaptogenesis_into_generator<FIQ: FeagiIndexQuantization>(
+            synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
+        ) -> SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>> {
+            synaptogenesis.into_generator()
         }
     }
 
@@ -149,9 +184,22 @@ pub(crate) mod sealed {
 
     impl GenesisDensity for GenesisDensityGeneratorOnly {
         type NeurogenesisTag<FIQ: FeagiIndexQuantization> = NMNeurogenesisGeneratorTag<FIQ>;
+        type SynaptogenesisTag<FIQ: FeagiIndexQuantization> = SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>;
 
         fn convert_neurogenesis<FIQ: FeagiIndexQuantization>(neurogenesis: CorticalTypedStorageOrGenerator<FIQ>) -> CorticalTypedGenerator<FIQ> {
             neurogenesis.copy_neurogenesis_as_generator()
+        }
+
+        fn convert_synaptogenesis<FIQ: FeagiIndexQuantization>(
+            synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
+        ) -> SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>> {
+            synaptogenesis.into_generator()
+        }
+
+        fn synaptogenesis_into_generator<FIQ: FeagiIndexQuantization>(
+            synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
+        ) -> SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>> {
+            synaptogenesis
         }
     }
 }

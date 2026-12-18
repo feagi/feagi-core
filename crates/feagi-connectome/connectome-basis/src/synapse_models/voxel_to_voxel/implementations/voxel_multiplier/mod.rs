@@ -98,6 +98,16 @@ impl<FIQ: FeagiIndexQuantization> From<SMV2VMultiplierQuantEnum<SMVoxelToVoxelSy
     }
 }
 
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> SMV2VMultiplierQuantEnum<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>> {
+    /// Converts to a generator. Any stored per synapse data is dropped
+    pub fn into_generator(self) -> SMV2VMultiplierQuantEnum<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>> {
+        match self {
+            Self::Float32(v) => SMV2VMultiplierQuantEnum::Float32(v.into_generator()),
+        }
+    }
+}
+
 impl<P: SMV2VDataTag> From<SMV2VMultiplierQuantEnum<P>> for SMV2VData<P> {
     fn from(value: SMV2VMultiplierQuantEnum<P>) -> Self {
         SMV2VData::Multiplier(value)

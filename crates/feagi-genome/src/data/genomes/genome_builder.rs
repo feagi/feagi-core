@@ -19,10 +19,12 @@ use feagi_basis::collections::spatial::integer_signed::SignedIntegerSpatial;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMNeurogenesisTagType;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
 use std::collections::HashMap;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
+use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
+use crate::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
 
 /// This struct builds genomes. Useful for defining standard launch genomes in code
 /// or as an endpoint for a genome migration tool. Start here
@@ -33,9 +35,13 @@ pub struct GenomeBuilder<FIQ: FeagiIndexQuantization> {
     inner_regions: HashMap<BrainRegionID, BrainRegionContainer<BrainRegionHierarchyContextInner>>,
     cortical_areas: HashMap<CorticalIdentifier, CorticalAreaContainer<FIQ, NMNeurogenesisStorageOrGeneratorTag<FIQ>>>,
     connectivity_rules: HashMap<ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<FIQ>>,
+    mappings_voxel_to_voxel: HashMap<CorticalMappingVoxelToVoxelIdentifier, CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>>
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
+    
+    //region Inits
+    
     /// inits with absolutely nothing but the root brain region and the built-in connectivity rules
     pub fn init_void(
         genome_object_metadata: GenomeObjectMetadata, // root region metadata
@@ -56,6 +62,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
             inner_regions: HashMap::new(),
             cortical_areas: HashMap::new(),
             connectivity_rules,
+            mappings_voxel_to_voxel: HashMap::new()
         }
     }
 
@@ -104,15 +111,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         builder
     }
 
-    // TODO inits with other starting points (essential genome)
-
-    pub fn get_root_region_id(&self) -> &BrainRegionID {
-        self.root_region.get_root_id()
-    }
-
-    pub fn get_root_ancestry_region_id(&self) -> &BrainRegionAncestryID {
-        self.root_region.get_ancestor_id()
-    }
+    // TODO inits with other starting points
+    
+    //endregion
+    
+    //region Add
 
     /// Adds a brain region, returning an error if some property is invalid, and if successful, returns the brain region ID generated / given
     pub fn add_brain_region(
@@ -132,6 +135,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         Ok(id)
     }
 
+    //region Cortical Area
+    
     /// Adds a cortical area using a spawning request (same system used by systems like BV).
     /// Depending on the request type, may not be possible to define an explicit cortical ID to spawn
     pub fn add_cortical_area_with_spawning_request(
@@ -195,9 +200,60 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         let request = CST::new_spawning_request(neurogenesis, cortical_id_parameters);
         self.add_cortical_area_with_spawning_request(metadata, positioning, parent_region, request)
     }
+    
+    // TODO other ways to add cortical area
 
-    // TODO other ways to add cortical area (particuarly one with an explicit ID)
+    //endregion
+    
+    //region Mappings
+    
+    //region Voxel To Voxel
+    
+    pub fn add_cortical_mapping_entry_voxel_to_voxel(
+        &mut self,
+        source_id: CorticalIdentifier,
+        destination_id: CorticalIdentifier,
+        connectivity_rule_id: ConnectivityRuleIdentifier,
+        synaptogenesis_enum: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
+        mapping_entry_id: Option<MappingEntryID>
+    ) -> Result<MappingEntryID, GenomeBuilderError> {
+        self.verify_cortical_id_exists(&source_id)?;
+        self.verify_cortical_id_exists(&destination_id)?;
 
+        // TODO verify cortical ID types is of dimensional type
+        
+        self.verify_connectivity_id_exists(&connectivity_rule_id)?;
+        
+        let mapping_entry_id = mapping_entry_id.unwrap_or(MappingEntryID::new_random());
+        
+        let cortical_mapping_id = CorticalMappingVoxelToVoxelIdentifier {
+            source: source_id.clone(),
+            destination: destination_id.clone(),
+        };
+        
+        if !self.mappings_voxel_to_voxel.contains_key(&cortical_mapping_id) {
+            self.mappings_voxel_to_voxel.insert(
+                cortical_mapping_id.clone(),
+                CorticalMappingVoxelToVoxelContainer::new_empty()
+            );
+        }
+        let container = self.mappings_voxel_to_voxel.get_mut(&cortical_mapping_id).unwrap();
+        
+        if container.contains(&mapping_entry_id) {
+            return Err(GenomeBuilderError::CorticalMappingAlreadyContainsMappingEntryID(mapping_entry_id))
+        }
+        _ = container.get_mappings_mut().insert(
+            mapping_entry_id,
+            CorticalMappingEntryContainer::new(
+                connectivity_rule_id,
+                synaptogenesis_enum
+            )
+        );
+        
+        Ok(mapping_entry_id)
+    }
+    
+    
     /// Adds a connectivity rule for voxel -> voxel mapping entries. If no identifier is given, a random one is generated. Disallows existing names
     pub fn add_mapping_entry_with_typed_parameters<CRM>(
         &mut self,
@@ -228,6 +284,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
 
     // TODO maybe allow a non typed version by taking a container directly? We would need to validate its not built-in and that the types match
 
+    //endregion
+    
+
+    //endregion
+    
+    //endregion
+    
     /// Exports as a genome holding only generators. Any stored per neuron data is dropped
     pub fn export_as_storage_genome_lite(self) -> GenomeStorage<FIQ, GenesisDensityGeneratorOnly> {
         Self::export_as_storage_genome::<GenesisDensityGeneratorOnly>(self)
@@ -239,6 +302,16 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         Self::export_as_storage_genome::<GenesisDensityStorageOrGenerator>(self)
     }
 
+    pub fn get_root_region_id(&self) -> &BrainRegionID {
+        self.root_region.get_root_id()
+    }
+
+    pub fn get_root_ancestry_region_id(&self) -> &BrainRegionAncestryID {
+        self.root_region.get_ancestor_id()
+    }
+
+    //region Internal
+    
     fn export_as_storage_genome<Density: GenesisDensity>(self) -> GenomeStorage<FIQ, Density> {
         let mut cortical_areas = HashMap::new();
         for (cortical_id, area) in self.cortical_areas {
@@ -252,17 +325,24 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
             cortical_areas.insert(cortical_id, container);
         }
 
+        let mappings_voxel_to_voxel = self
+            .mappings_voxel_to_voxel
+            .into_iter()
+            .map(|(id, container)| (id, container.convert_synaptogenesis(Density::convert_synaptogenesis)))
+            .collect();
+
         GenomeStorage {
             target_frequency: self.initial_burst_frequency,
             root_brain_region: self.root_region,
             inner_brain_regions: self.inner_regions,
             cortical_areas,
             connectivity_rules: self.connectivity_rules,
+            mappings_voxel_to_voxel,
         }
     }
 
-    //region Internal
-
+    //region Verifies
+    
     fn verify_parent_id_exists(&self, id: &BrainRegionID) -> Result<(), GenomeBuilderError> {
         if self.root_region.get_root_id() == id {
             return Ok(());
@@ -273,7 +353,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         }
         Err(GenomeBuilderError::NonexistentParentBrainRegionID(id.clone()))
     }
-
+    
     /// Checks a cortical area may be placed in the given region, which must already exist
     fn verify_region_is_allowed(&self, id: &BrainRegionID, allowed: CorticalAllowedRegions) -> Result<(), GenomeBuilderError> {
         let is_allowed = if self.root_region.get_root_id() == id {
@@ -298,6 +378,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         Ok(())
     }
 
+    fn verify_cortical_id_exists(&self, id: &CorticalIdentifier) -> Result<(), GenomeBuilderError> {
+        if self.cortical_areas.contains_key(id) {
+            return Ok(())
+            
+        }
+        Err(GenomeBuilderError::MissingCorticalID(id.clone()))
+    }
+    
     fn verify_cortical_id_not_already_used(&self, id: &CorticalIdentifier) -> Result<(), GenomeBuilderError> {
         if self.cortical_areas.contains_key(id) {
             return Err(GenomeBuilderError::CollidingCorticalID(id.clone()));
@@ -305,13 +393,22 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         Ok(())
     }
 
+    fn verify_connectivity_id_exists(&self, id: &ConnectivityRuleIdentifier) -> Result<(), GenomeBuilderError> {
+        if self.connectivity_rules.contains_key(id) {
+            return Ok(())
+        }
+        Err(GenomeBuilderError::MissingConnectivityRuleID(id.clone()))
+    }
+    
     fn verify_connectivity_id_not_already_used(&self, id: &ConnectivityRuleIdentifier) -> Result<(), GenomeBuilderError> {
         if self.connectivity_rules.contains_key(id) {
             return Err(GenomeBuilderError::CollidingConnectivityRuleID(id.clone()));
         }
         Ok(())
     }
-
+    
+    //endregion
+    
     //endregion
 }
 
@@ -327,12 +424,18 @@ pub enum GenomeBuilderError {
     CollidingCorticalID(CorticalIdentifier),
     #[error("Cortical ID {0} is not of the same cortical type and subtype as the given neurogenesis!")]
     MismatchedCorticalIDType(CorticalIdentifier),
+    #[error("Cortical ID {0} doesn not exist to be mapped to!!")]
+    MissingCorticalID(CorticalIdentifier),
     #[error("Cortical area cannot be placed in Brain Region ID {0} as its type is restricted to {1:?}!")]
     DisallowedRegionForCorticalArea(BrainRegionID, CorticalAllowedRegions),
     #[error("Connectivity Rule ID {0} already exists and cannot be added again!")]
     CollidingConnectivityRuleID(ConnectivityRuleIdentifier),
     #[error("Connectivity Rule Name {0} already exists and cannot be allowed again due to legacy constraints!!")]
     CollidingConnectivityRuleName(String),
+    #[error("Connectivity Rule ID {0} does not exist to be used!")]
+    MissingConnectivityRuleID(ConnectivityRuleIdentifier),
+    #[error("Cortical Voxel To Voxel Mapping already contains a Mapping Entry ID of {0}!")]
+    CorticalMappingAlreadyContainsMappingEntryID(MappingEntryID),
 }
 
 // TODO move this?

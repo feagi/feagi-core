@@ -1,5 +1,7 @@
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
+#[cfg(feature = "alloc")]
+use crate::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag};
 use crate::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use voxel_multiplier::{SMV2VMultiplierQuantDefinition, SMV2VMultiplierQuantEnum};
 
@@ -39,6 +41,16 @@ where
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Multiplier(v) => f.debug_tuple("Multiplier").field(v).finish(),
+        }
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>> {
+    /// Converts to a generator. Any stored per synapse data is dropped
+    pub fn into_generator(self) -> SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>> {
+        match self {
+            Self::Multiplier(v) => SMV2VData::Multiplier(v.into_generator()),
         }
     }
 }

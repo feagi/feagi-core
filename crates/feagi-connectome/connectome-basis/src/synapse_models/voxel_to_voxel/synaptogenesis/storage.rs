@@ -1,12 +1,14 @@
 use serde::{Deserialize, Serialize};
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::{VoxelToVoxelSynaptogenesis, VoxelToVoxelSynaptogenesisStorageOrGenerator, VoxelToVoxelSynaptogenesisValidationError};
+use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::{VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters};
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::synapse_functions::{VoxelToVoxelSynapseScratchGeneration, VoxelToVoxelSynapseVarianceGeneration};
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapperEnum, VoxelToVoxelGeneratedSynapseMapping};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::synapse_models::voxel_to_voxel::{SynapseV2VModelDefinition, SynapseV2VModelParameter};
 use crate::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseCount;
 
+#[derive(Debug)]
 pub struct VoxelToVoxelSynaptogenesisStorageParameters<SM: SynapseV2VModelDefinition> {
     pub synapse_internal_data: VoxelToVoxelSynapseInternalStorage<SM>,
     pub axon_bundle_properties: SM::AxonBundleDataProperties,
@@ -16,6 +18,7 @@ pub struct VoxelToVoxelSynaptogenesisStorageParameters<SM: SynapseV2VModelDefini
 }
 
 /// The minimum needed to rebuild a voxel mapping entry directly as it was.
+#[derive(Debug)]
 pub struct VoxelToVoxelSynaptogenesisStorage<FIQ: FeagiIndexQuantization, SM: SynapseV2VModelDefinition> {
     connectivity_rule_generator: ConnectivityRuleMapperEnum<FIQ>,
     parameters: VoxelToVoxelSynaptogenesisStorageParameters<SM>
@@ -32,6 +35,20 @@ impl<FIQ: FeagiIndexQuantization, SM: SynapseV2VModelDefinition> VoxelToVoxelSyn
             connectivity_rule_generator,
             parameters
         }
+    }
+
+    /// Converts to a generator with the same connectivity rule and axon bundle data. The stored
+    /// per synapse data is dropped
+    pub fn into_generator(self) -> VoxelToVoxelSynaptogenesisGenerator<FIQ, SM> {
+        VoxelToVoxelSynaptogenesisGenerator::new(
+            self.connectivity_rule_generator,
+            VoxelToVoxelSynaptogenesisGeneratorParameters {
+                axon_bundle_properties: self.parameters.axon_bundle_properties,
+                axon_bundle_internal: self.parameters.axon_bundle_internal,
+                axon_bundle_scratch: self.parameters.axon_bundle_scratch,
+                axon_bundle_variance: self.parameters.axon_bundle_variance,
+            },
+        )
     }
 }
 

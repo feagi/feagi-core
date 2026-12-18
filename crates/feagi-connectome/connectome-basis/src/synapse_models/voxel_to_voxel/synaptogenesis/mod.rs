@@ -52,6 +52,7 @@ where
 }
 
 #[cfg(feature = "alloc")]
+#[derive(Debug)]
 pub enum VoxelToVoxelSynaptogenesisStorageOrGenerator<FIQ, SM>
 where
     FIQ: FeagiIndexQuantization,
@@ -59,6 +60,21 @@ where
 {
     Generator(VoxelToVoxelSynaptogenesisGenerator<FIQ, SM>),
     Storage(VoxelToVoxelSynaptogenesisStorage<FIQ, SM>)
+}
+
+#[cfg(feature = "alloc")]
+impl<FIQ, SM> VoxelToVoxelSynaptogenesisStorageOrGenerator<FIQ, SM>
+where
+    FIQ: FeagiIndexQuantization,
+    SM: SynapseV2VModelDefinition,
+{
+    /// Converts to a generator. Any stored per synapse data is dropped
+    pub fn into_generator(self) -> VoxelToVoxelSynaptogenesisGenerator<FIQ, SM> {
+        match self {
+            Self::Generator(generator) => generator,
+            Self::Storage(storage) => storage.into_generator(),
+        }
+    }
 }
 
 #[cfg(feature = "alloc")]
