@@ -1,6 +1,6 @@
 use crate::data::containers::GenomeObjectMetadata;
 use crate::data::genomes::designer::GenomeDesigner;
-use crate::data::genomes::genome_builder::GenomeBuilder;
+use crate::data::genomes::storage::GenomeStorageLiteOrFull;
 use crate::genome_worker::genome_server::requests::category_structs::GenomeManagerResponders;
 use crate::genome_worker::genome_server::response_processing::burst_engine::burst_engine_response;
 use crate::genome_worker::genome_server::response_processing::cortical_area::cortical_area_response;
@@ -13,7 +13,6 @@ use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::
 use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
 use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
 use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
-use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 /// How long the genome manager sleeps when no command or request is waiting. Bounds how late a
@@ -32,24 +31,14 @@ impl FeagiWorkerCommandProcessor for GenomeManagerCommandHandler {
 }
 
 /// The actual genome manager loop. Listens for various requests on the state of the genome, or
-/// for edits, and then acts upon them
+/// for edits, and then acts upon them. Starts from `initial_genome`
 pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
     responder: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
-    genome_request_responders: GenomeManagerResponders<FeagiRequestResponseChannelsAllocBackend>
+    genome_request_responders: GenomeManagerResponders<FeagiRequestResponseChannelsAllocBackend>,
+    initial_genome: GenomeStorageLiteOrFull<FIQ>,
 )
 {
-
-    // TODO take starting genome externally
-
-
-
-    let default_speed = TargetFrequency::new_from_frequency(30.0).unwrap();
-
-    let storage = GenomeBuilder::init_essentials_genome(
-        default_speed
-    ).export_as_storage_genome_lite();
-
-    let mut designer_genome: GenomeDesigner<FIQ> = GenomeDesigner::new_from_storage(storage).await;
+    let mut designer_genome = GenomeDesigner::new_from_lite_or_full(initial_genome).await;
 
     let mut commands = FeagiWorkerCommandRouter::new(GenomeManagerCommandHandler, responder);
     let GenomeManagerResponders { burst_engine, connectome, cortical_area, cortical_mapping, genome, morphology, region } = genome_request_responders;

@@ -10,7 +10,7 @@ use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizatio
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleMappingContainerEnum, ConnectivityRuleIdentifier};
-use crate::data::genomes::storage::GenomeStorage;
+use crate::data::genomes::storage::{GenomeStorage, GenomeStorageLiteOrFull};
 use crate::data::genomes::storage::sealed::GenesisDensity;
 
 pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
@@ -25,6 +25,14 @@ pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     
+    /// [`Self::new_from_storage`], for either kind of storage genome
+    pub async fn new_from_lite_or_full(storage: GenomeStorageLiteOrFull<FIQ>) -> Self {
+        match storage {
+            GenomeStorageLiteOrFull::Lite(genome) => Self::new_from_storage(genome).await,
+            GenomeStorageLiteOrFull::Full(genome) => Self::new_from_storage(genome).await,
+        }
+    }
+
     pub async fn new_from_storage<Density: GenesisDensity>(storage: GenomeStorage<FIQ, Density>, ) -> Self {
 
         // NOTE: Assuming Genome Storage is valid, as it is to be validated on all build methods
@@ -58,7 +66,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
             let generator = area.neurogenesis.copy_neurogenesis_as_generator();
 
-            // TODO use neurogenesis on connectome
+            // TODO use neurogenesis on connectome. Until then, any stored per neuron data (from a
+            // full storage genome) is lost here, as the designer only keeps the generator
 
             // TODO proper index retrieval (get data from connectome)
             let context = CorticalAreaDesignerContext {

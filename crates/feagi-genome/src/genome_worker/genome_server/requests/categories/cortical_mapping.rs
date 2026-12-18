@@ -76,7 +76,6 @@ define_request_message_category! {
             path: "mapping_list",
             description: "Get every mapped [source, destination] cortical area pair",
             alloc_only: true,
-            flatten: true,
             response: {
                 mappings: Vec<[CorticalIdentifierBase64; 2]>, "[source area ID, destination area ID] pairs",
             },

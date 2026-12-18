@@ -19,6 +19,7 @@ use feagi_connectome::connectome_burst::burst_basis::visualization::{AllocVisual
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
 use feagi_connectome::connectome_burst::npu_workers::std_single_engine::{NeuronProcessorSingleEngineWorkerBuilder, NeuronProcessorSingleEngineWorkerBuilderError};
 use feagi_connectome::connectome_burst::worker_commands::{NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
+use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_genome::genome_worker::genome_server::requests::category_structs::{GenomeManagerConfigurables, GenomeManagerRequesters};
 use feagi_genome::genome_worker::genome_server::worker_builder::{GenomeManagerWorkerBuilder, GenomeManagerWorkerBuilderError};
 use feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
@@ -77,6 +78,8 @@ const INITIAL_VISUALIZATION_FREQUENCY_HZ: f64 = 20.0;
 pub struct DesignerBrainServerWorkerBuilder {
     pub rest_server_socket: core::net::SocketAddr,
     pub zenoh_configuration: ZenohConfiguration,
+    /// The genome the genome manager starts with
+    pub initial_genome: GenomeStorageLiteOrFull<FIQ>,
 }
 
 /// The brain server worker. Stopping it stops the zenoh worker, the REST server, the neural
@@ -93,7 +96,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
 
     fn build_worker(self, spawner: &FeagiStdThreadSpawner, _inputs: Self::BuildInputs) -> Result<(DesignerBrainServerWorker, Self::BuildOutputs), WorkerStartError<Self::WorkerStartError>> {
         // The genome manager makes the request channels of its categories, and keeps the responders
-        let genome_manager_builder = GenomeManagerWorkerBuilder::<FIQ>::default();
+        let genome_manager_builder = GenomeManagerWorkerBuilder::with_genome(self.initial_genome);
         let (genome_manager_requesters, genome_manager_responders) = genome_manager_builder.spawn_related_channel_pairs();
         let (genome_manager, ()) = genome_manager_builder
             .build_worker(spawner, genome_manager_responders)

@@ -17,7 +17,7 @@ use crate::data::genomes::storage::sealed::{GenesisDensity, GenesisDensityGenera
 use crate::data::genomes::storage::GenomeStorage;
 use feagi_basis::collections::spatial::integer_signed::SignedIntegerSpatial;
 use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag};
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMNeurogenesisTagType;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -228,22 +228,25 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
 
     // TODO maybe allow a non typed version by taking a container directly? We would need to validate its not built-in and that the types match
 
+    /// Exports as a genome holding only generators. Any stored per neuron data is dropped
     pub fn export_as_storage_genome_lite(self) -> GenomeStorage<FIQ, GenesisDensityGeneratorOnly> {
         Self::export_as_storage_genome::<GenesisDensityGeneratorOnly>(self)
     }
 
+    /// Exports as a genome holding every cortical area as it was added, keeping any stored per
+    /// neuron data
     pub fn export_as_storage_genome_full(self) -> GenomeStorage<FIQ, GenesisDensityStorageOrGenerator> {
         Self::export_as_storage_genome::<GenesisDensityStorageOrGenerator>(self)
     }
-    
-    pub fn export_as_storage_genome<Density: GenesisDensity>(self) -> GenomeStorage<FIQ, Density> {
-        let mut cortical_areas: HashMap<CorticalIdentifier, CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>> = HashMap::new();
+
+    fn export_as_storage_genome<Density: GenesisDensity>(self) -> GenomeStorage<FIQ, Density> {
+        let mut cortical_areas = HashMap::new();
         for (cortical_id, area) in self.cortical_areas {
             let container = CorticalAreaContainer::new(
                 area.metadata,
                 area.positioning,
                 area.parent_region,
-                area.neurogenesis.copy_neurogenesis_as_generator(), // enforce converting the neurogenesis into a lite type
+                Density::convert_neurogenesis(area.neurogenesis),
             );
 
             cortical_areas.insert(cortical_id, container);

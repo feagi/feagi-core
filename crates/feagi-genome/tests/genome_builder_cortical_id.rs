@@ -3,6 +3,11 @@
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::wrapped::Period;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::NMFeagiSimpleDataNeuronInternal;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
 use feagi_genome::basis::brain_region::BrainRegionID;
 use feagi_genome::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
@@ -10,7 +15,7 @@ use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
 use feagi_genome::basis::cortical_area::motor::binary_emitter::CSTMotorBinaryEmitter;
 use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use feagi_genome::basis::cortical_area::sensor::image::CSTSensorImage;
-use feagi_genome::basis::cortical_area::{CorticalSubType, CorticalTypedSpawningRequest};
+use feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedSpawningRequest};
 use feagi_genome::data::containers::GenomeObjectMetadata;
 use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder, GenomeBuilderError};
 
@@ -125,4 +130,41 @@ fn essentials_genome_holds_only_power() {
     let power_id = power.roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD).unwrap();
     assert_eq!(genome.get_cortical_areas().len(), 1);
     assert!(genome.contains_cortical_area_id(&power_id));
+}
+
+#[test]
+fn only_a_full_export_keeps_stored_neuron_data() {
+    type NM = NMFeagiSimpleQuantStandard32Bit;
+    type CST = CSTProcessingInterconnect;
+
+    // A builder with an area whose stored neurons differ from each other
+    let builder = || {
+        let defaults = <NM as CorticalSubTypeNM<CST>>::spawn_neurogenesis_generator::<FIQ, <CST as CorticalSubType>::NeuronLayoutDefault<FIQ>>();
+        let storage = NeurogenesisByStorage::<FIQ, NM>::new(
+            defaults.neuron_layout,
+            defaults.universal_properties,
+            defaults.cortical_properties,
+            defaults.cortical_internal,
+            defaults.cortical_variance,
+            [Period::QUANT_ZERO, Period::QUANT_ONE].map(|refractory_countdown| NMFeagiSimpleDataNeuronInternal { refractory_countdown }).to_vec(),
+        );
+        let stored_text = format!("{storage:?}");
+        let (mut builder, _, inner_id) = builder_with_regions();
+        let cortical_id = builder.add_cortical_area_with_typed_parameters::<CST>(
+            GenomeObjectMetadata::new("Area".to_string(), String::new()),
+            Default::default(),
+            inner_id,
+            (),
+            <NM as CorticalSubTypeNM<CST>>::wrap_for_subtype::<NMNeurogenesisStorageOrGeneratorTag<FIQ>>(NeurogenesisStorageOrGenerator::Storage(storage)),
+        ).unwrap();
+        (builder, cortical_id, stored_text)
+    };
+
+    let (full, cortical_id, stored_text) = builder();
+    let full = full.export_as_storage_genome_full();
+    assert!(format!("{:?}", full.get_cortical_area(&cortical_id).unwrap()).contains(&stored_text));
+
+    let (lite, cortical_id, _) = builder();
+    let lite = lite.export_as_storage_genome_lite();
+    assert!(!format!("{:?}", lite.get_cortical_area(&cortical_id).unwrap()).contains("NeurogenesisByStorage"));
 }

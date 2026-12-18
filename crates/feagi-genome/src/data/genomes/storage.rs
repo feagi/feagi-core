@@ -117,6 +117,7 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
 
 // TODO this seems redudant?
 pub(crate) mod sealed {
+    use crate::basis::cortical_area::{CSTNeurogenesisTag, CorticalTypedEnum, CorticalTypedGenerator, CorticalTypedStorageOrGenerator};
     use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag};
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMNeurogenesisTagType;
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -124,6 +125,11 @@ pub(crate) mod sealed {
     /// Defines the forms of neurogenesis allowed, as the tag selecting them
     pub trait GenesisDensity {
         type NeurogenesisTag<FIQ: FeagiIndexQuantization>: NMNeurogenesisTagType<FIQ>;
+
+        /// Converts neurogenesis to the form this density holds. May drop per neuron data
+        fn convert_neurogenesis<FIQ: FeagiIndexQuantization>(
+            neurogenesis: CorticalTypedStorageOrGenerator<FIQ>,
+        ) -> CorticalTypedEnum<CSTNeurogenesisTag<Self::NeurogenesisTag<FIQ>>>;
     }
     
     /// Allows the use of storage or generator types (storage being a full replica but very large in memory)
@@ -131,6 +137,10 @@ pub(crate) mod sealed {
     
     impl GenesisDensity for GenesisDensityStorageOrGenerator {
         type NeurogenesisTag<FIQ: FeagiIndexQuantization> = NMNeurogenesisStorageOrGeneratorTag<FIQ>;
+
+        fn convert_neurogenesis<FIQ: FeagiIndexQuantization>(neurogenesis: CorticalTypedStorageOrGenerator<FIQ>) -> CorticalTypedStorageOrGenerator<FIQ> {
+            neurogenesis
+        }
     }
 
     /// Allows only the use of generator representations, which recreates data from parameters but
@@ -139,6 +149,10 @@ pub(crate) mod sealed {
 
     impl GenesisDensity for GenesisDensityGeneratorOnly {
         type NeurogenesisTag<FIQ: FeagiIndexQuantization> = NMNeurogenesisGeneratorTag<FIQ>;
+
+        fn convert_neurogenesis<FIQ: FeagiIndexQuantization>(neurogenesis: CorticalTypedStorageOrGenerator<FIQ>) -> CorticalTypedGenerator<FIQ> {
+            neurogenesis.copy_neurogenesis_as_generator()
+        }
     }
 }
 

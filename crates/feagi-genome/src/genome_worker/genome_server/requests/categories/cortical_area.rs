@@ -239,7 +239,6 @@ define_request_message_category! {
             path: "ipu",
             description: "List the IDs of all IPU (sensory) cortical areas",
             alloc_only: true,
-            flatten: true,
             response: {
                 cortical_ids: Vec<CorticalIdentifierBase64>, "IDs of all IPU cortical areas",
             },
@@ -248,7 +247,6 @@ define_request_message_category! {
             path: "opu",
             description: "List the IDs of all OPU (motor) cortical areas",
             alloc_only: true,
-            flatten: true,
             response: {
                 cortical_ids: Vec<CorticalIdentifierBase64>, "IDs of all OPU cortical areas",
             },

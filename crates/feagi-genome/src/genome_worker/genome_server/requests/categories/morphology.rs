@@ -40,7 +40,6 @@ define_request_message_category! {
             path: "morphology_list",
             description: "Get all morphology names in alphabetical order",
             alloc_only: true,
-            flatten: true,
             response: {
                 morphology_list: Vec<String>,
             },
@@ -49,7 +48,6 @@ define_request_message_category! {
             path: "morphology_types",
             description: "Get the available morphology types",
             alloc_only: true,
-            flatten: true,
             response: {
                 types: Vec<String>,
             },
