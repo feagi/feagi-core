@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{builder_with_stored_mapping, FIQ, ROOT_NAME};
+use common::{builder_with_stored_mapping, stand_in_connectome, FIQ, ROOT_NAME};
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
@@ -17,7 +17,8 @@ use feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWor
 fn region_titles_of_worker_with(genome: GenomeStorageLiteOrFull<FIQ>) -> Vec<String> {
     let builder = GenomeManagerWorkerBuilder::with_genome(genome);
     let (mut requesters, responders) = builder.spawn_related_channel_pairs();
-    let (mut worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, responders).unwrap();
+    let (connectome_requester, _connectome) = stand_in_connectome();
+    let (mut worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, (responders, connectome_requester)).unwrap();
 
     let response = block_on_thread(requesters.region.make_request(
         RegionRequests::ReadRegionTitles(ReadRegionTitlesFeagiRequestMessage {})

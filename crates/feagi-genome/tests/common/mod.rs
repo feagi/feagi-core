@@ -1,5 +1,7 @@
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
+use feagi_basis::parallelism::block_on_thread;
+use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
@@ -15,6 +17,8 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptog
     VoxelToVoxelSynapseInternalStorage, VoxelToVoxelSynaptogenesisStorage, VoxelToVoxelSynaptogenesisStorageParameters,
 };
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesisStorageOrGenerator;
+use feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
+use feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
 use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
 use feagi_genome::basis::cortical_area::CorticalSubType;
 use feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
@@ -26,6 +30,27 @@ pub type FIQ = FeagiIndexQuantizationStandard;
 
 pub const ROOT_NAME: &str = "Mapped Genome";
 pub const MULTIPLIER: f32 = 2.5;
+
+/// Stands in for the connectome worker a genome worker needs. Only the burst rate can be set. Its
+/// thread ends once the genome worker drops the requester, giving every burst rate it was set to
+#[allow(dead_code)] // Not every test file starts a worker
+pub fn stand_in_connectome() -> (ConnectomeRequester<FIQ, SingleEngineIndexing>, std::thread::JoinHandle<Vec<TargetFrequency>>) {
+    let (requester, responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(1);
+    let connectome = std::thread::spawn(move || {
+        let mut rates = Vec::new();
+        while block_on_thread(responder.async_process_next(async |request| match request {
+            NeuralProcessingUnitRequest::BurstRate(rate) => {
+                rates.push(rate);
+                NeuralProcessingUnitResultant::BurstRate
+            }
+            _ => panic!("only the burst rate can be set"),
+        }))
+        .is_ok()
+        {}
+        rates
+    });
+    (requester, connectome)
+}
 
 /// A genome with only power, mapped to itself by stored synapses
 pub fn builder_with_stored_mapping() -> (GenomeBuilder<FIQ>, CorticalMappingVoxelToVoxelIdentifier, MappingEntryID) {

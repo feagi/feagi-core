@@ -1,19 +1,32 @@
 use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
 use burst_basis::multi_engine::{EngineIndexingType};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
+#[cfg(feature = "alloc")]
+use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequesterAlloc, FeagiResponderAlloc};
 use feagi_basis::target_frequency::TargetFrequency;
 
 
 
-///  (Custom) Commands for a NPU
+/// Makes requests of a NPU. Held by whatever edits the connectome
+#[cfg(feature = "alloc")]
+pub type ConnectomeRequester<FIQ, BEI> = FeagiRequesterAlloc<NeuralProcessingUnitRequest<FIQ, BEI>, NeuralProcessingUnitResultant<FIQ, BEI>>;
+
+/// Answers the requests of `ConnectomeRequester`s. Held by the NPU worker
+#[cfg(feature = "alloc")]
+pub type ConnectomeResponder<FIQ, BEI> = FeagiResponderAlloc<NeuralProcessingUnitRequest<FIQ, BEI>, NeuralProcessingUnitResultant<FIQ, BEI>>;
+
+/// Requests for a NPU. Sent over its connectome channel, not its worker command channel
 pub enum NeuralProcessingUnitRequest<FIQ: FeagiIndexQuantization, BEI: EngineIndexingType> {
+    /// Do nothing, no effect. Also the value of an unused channel slot
+    Nothing,
     /// Set the rate the burst loop ticks at. Applies from the next tick
     BurstRate(TargetFrequency),
     /// Set the rate bursts send visualization at. Bursts never run faster than the burst rate, so
     /// a visualization rate above it means every burst sends visualization
     VisualizationRate(TargetFrequency),
-    /// Stop bursting until resumed. While paused the worker only waits for and handles commands,
-    /// so its caller can edit the connectome and update its own state before bursting continues
+    /// Stop bursting until resumed. While paused the worker only waits for and handles requests,
+    /// so its requester can edit the connectome and update its own state before bursting continues
     Pause,
     /// Continue bursting after a pause
     Resume,
@@ -28,8 +41,10 @@ pub enum NeuralProcessingUnitRequest<FIQ: FeagiIndexQuantization, BEI: EngineInd
      */
 }
 
-/// (Custom) Responses for a NPU
+/// Responses of a NPU
 pub enum NeuralProcessingUnitResultant<FIQ: FeagiIndexQuantization, BEI: EngineIndexingType> {
+    /// Nothing was done. Also the value of an unused channel slot
+    Nothing,
     /// The burst rate was set
     BurstRate,
     /// The visualization rate was set
@@ -49,14 +64,22 @@ pub enum NeuralProcessingUnitResultant<FIQ: FeagiIndexQuantization, BEI: EngineI
      */
 }
 
+impl<FIQ: FeagiIndexQuantization, BEI: EngineIndexingType> Recyclable for NeuralProcessingUnitRequest<FIQ, BEI> {
+    fn new_for_recycler() -> Self {
+        Self::Nothing
+    }
 
+    fn recycle_self(&mut self) {
+        *self = Self::Nothing;
+    }
+}
 
+impl<FIQ: FeagiIndexQuantization, BEI: EngineIndexingType> Recyclable for NeuralProcessingUnitResultant<FIQ, BEI> {
+    fn new_for_recycler() -> Self {
+        Self::Nothing
+    }
 
-
-
-
-
-
-
-
-
+    fn recycle_self(&mut self) {
+        *self = Self::Nothing;
+    }
+}

@@ -2,7 +2,7 @@
 //! no point taking the performance hit the divide the two.
 
 use crate::timing::std_impls::NPUTimings;
-use crate::worker_commands::{NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
+use crate::worker_commands::{ConnectomeRequester, ConnectomeResponder, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
 use burst_basis::connectome_editing::ConnectomeEditError;
 use burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
 use burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationSupport};
@@ -11,7 +11,7 @@ use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
 use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
 use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
-use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
+use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::{FeagiWorkerCommandRouter, FeagiWorkerExit};
 use feagi_basis::target_frequency::TargetFrequency;
 use std::marker::PhantomData;
 use std::ops::ControlFlow;
@@ -21,7 +21,14 @@ use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBu
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 
 /// How many commands can be in queue on this worker at one time
-const COMMAND_QUEUE_LENGTH: usize = 8;
+const COMMAND_QUEUE_LENGTH: usize = 2;
+
+/// How many connectome requests can be in queue on this worker at one time
+const CONNECTOME_REQUEST_QUEUE_LENGTH: usize = 8;
+
+/// How long the worker sleeps while paused when no command or connectome request is waiting.
+/// Bounds how late one is handled while paused
+const PAUSED_POLL_INTERVAL: core::time::Duration = core::time::Duration::from_millis(1);
 
 /// How many visualizations the visualization channel holds. One for the listener to read while the
 /// engine writes the other
@@ -50,13 +57,15 @@ where
     Engine: BurstEngine<FIQ, VIS>
 {
     type ChannelBackend = FeagiRequestResponseChannelsAllocBackend;
-    /// The visualization transmitter from `spawn_related_channel_pairs`, handed to the engine
-    type BuildInputs = VIS::VisualizationTransmitter;
+    /// From `spawn_related_channel_pairs`, the visualization transmitter, handed to the engine, and
+    /// the connectome responder, answered by the worker
+    type BuildInputs = (VIS::VisualizationTransmitter, ConnectomeResponder<FIQ, SingleEngineIndexing>);
     type BuildOutputs = ();
-    /// The visualization channel. The receiver goes to whatever listens to visualization
+    /// The visualization channel, whose receiver goes to whatever listens to visualization, and the
+    /// connectome channel, whose requester goes to whatever controls and edits the connectome
     type RequiredChannelPairs = (
-        AllocVisualizationTransmitter<FIQ>,
-        AllocVisualizationReceiver<FIQ>,
+        (AllocVisualizationTransmitter<FIQ>, AllocVisualizationReceiver<FIQ>),
+        (ConnectomeRequester<FIQ, SingleEngineIndexing>, ConnectomeResponder<FIQ, SingleEngineIndexing>),
     );
     type WorkerCommandHandler = SingleEngineWorkerProcessor<FIQ, VIS, Engine>;
     type WorkerStartError = NeuronProcessorSingleEngineWorkerBuilderError<Engine::InitError>;
@@ -75,6 +84,7 @@ where
         ),
         WorkerStartError<Self::WorkerStartError>>
     {
+        let (visualization_transmitter, connectome_responder) = inputs;
         let (cmd_requester, cmd_responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(COMMAND_QUEUE_LENGTH);
         let (init_result_sender, init_result_receiver) = std::sync::mpsc::sync_channel(1);
         let Self {
@@ -85,7 +95,7 @@ where
 
         let handle = spawner.spawn_worker(move || async move {
             // Index will always be zero
-            let engine = match Engine::init_burst_engine(engine_init_parameters, BurstEngineIndex(0), inputs).await {
+            let engine = match Engine::init_burst_engine(engine_init_parameters, BurstEngineIndex(0), visualization_transmitter).await {
                 Ok(engine) => {
                     // The builder only stops waiting by receiving, so this cannot fail
                     let _ = init_result_sender.send(Ok(()));
@@ -101,7 +111,7 @@ where
                 initial_target_frequency,
                 initial_visualization_frequency,
                 false);
-            burst_loop(cmd_responder, handler).await
+            burst_loop(cmd_responder, connectome_responder, handler).await
         })?;
 
         match init_result_receiver.recv() {
@@ -117,7 +127,10 @@ where
     }
 
     fn spawn_related_channel_pairs(&self) -> Self::RequiredChannelPairs {
-        FeagiChannelAllocBuilder::create_channels(VISUALIZATION_CHANNEL_SLOTS)
+        (
+            FeagiChannelAllocBuilder::create_channels(VISUALIZATION_CHANNEL_SLOTS),
+            FeagiRequestResponseChannelsAllocBackend::create_channels(CONNECTOME_REQUEST_QUEUE_LENGTH),
+        )
     }
 }
 
@@ -126,7 +139,7 @@ where
 
 //region Processor
 
-/// The state of the single engine NPU that its commands act upon. Holds only settings; the burst
+/// The state of the single engine NPU that its connectome requests act upon. Holds only settings; the burst
 /// loop owns the schedule and reads these each tick
 pub struct SingleEngineWorkerProcessor<FIQ, VIS, Engine>
 where
@@ -136,7 +149,7 @@ where
 {
     burst_frequency: TargetFrequency,
     visualization_frequency: TargetFrequency,
-    /// While paused, no bursts run and the worker only waits for commands
+    /// While paused, no bursts run and the worker only waits for commands and connectome requests
     paused: bool,
     burst_engine: Engine,
     _types: PhantomData<fn() -> (FIQ, VIS)>,
@@ -157,20 +170,15 @@ where
             _types: PhantomData,
         }
     }
-}
 
-impl<FIQ, VIS, Engine> FeagiWorkerCommandProcessor for SingleEngineWorkerProcessor<FIQ, VIS, Engine>
-where
-    FIQ: FeagiIndexQuantization,
-    VIS: BurstEngineVisualizationSupport,
-    Engine: BurstEngine<FIQ, VIS>,
-{
-    type CustomRequest = NeuralProcessingUnitRequest<FIQ, SingleEngineIndexing>;
-    type CustomResponse = NeuralProcessingUnitResultant<FIQ, SingleEngineIndexing>;
-
-    /// The burst loop reads both rates each tick, so a rate set here applies from the next tick
-    async fn on_custom(&mut self, request: Self::CustomRequest) -> Self::CustomResponse {
+    /// Acts upon a connectome request. The burst loop reads both rates each tick, so a rate set
+    /// here applies from the next tick
+    async fn handle_connectome_request(
+        &mut self,
+        request: NeuralProcessingUnitRequest<FIQ, SingleEngineIndexing>,
+    ) -> NeuralProcessingUnitResultant<FIQ, SingleEngineIndexing> {
         match request {
+            NeuralProcessingUnitRequest::Nothing => NeuralProcessingUnitResultant::Nothing,
             NeuralProcessingUnitRequest::BurstRate(burst_rate) => {
                 self.burst_frequency = burst_rate;
                 NeuralProcessingUnitResultant::BurstRate
@@ -219,6 +227,19 @@ where
     }
 }
 
+/// Only the universal commands. Everything else comes through the connectome channel
+impl<FIQ, VIS, Engine> FeagiWorkerCommandProcessor for SingleEngineWorkerProcessor<FIQ, VIS, Engine>
+where
+    FIQ: FeagiIndexQuantization,
+    VIS: BurstEngineVisualizationSupport,
+    Engine: BurstEngine<FIQ, VIS>,
+{
+    type CustomRequest = ();
+    type CustomResponse = ();
+
+    async fn on_custom(&mut self, _request: Self::CustomRequest) -> Self::CustomResponse {}
+}
+
 //endregion
 
 /// Why the single engine neuron processor failed to start
@@ -233,17 +254,15 @@ pub enum NeuronProcessorSingleEngineWorkerBuilderError<InitError: core::error::E
 /// The burst loop of a single engine NPU. Since theres only 1 engine, we just reuse the thread
 /// of the NPU anyways. STD is required for this npu, so can be assumed for all engines.
 async fn burst_loop<FIQ, VIS, Engine>(
-    responder: FeagiResponderAlloc<
-        FeagiWorkerRequest<NeuralProcessingUnitRequest<FIQ, SingleEngineIndexing>>,
-        FeagiWorkerResponse<NeuralProcessingUnitResultant<FIQ, SingleEngineIndexing>>,
-    >,
+    command_responder: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
+    connectome_responder: ConnectomeResponder<FIQ, SingleEngineIndexing>,
     handler: SingleEngineWorkerProcessor<FIQ, VIS, Engine>,
 ) where
     FIQ: FeagiIndexQuantization,
     VIS: BurstEngineVisualizationSupport,
     Engine: BurstEngine<FIQ, VIS>,
 {
-    let mut command_router = FeagiWorkerCommandRouter::new(handler, responder);
+    let mut command_router = FeagiWorkerCommandRouter::new(handler, command_responder);
     let mut timings = NPUTimings::new();
 
     loop {
@@ -252,19 +271,21 @@ async fn burst_loop<FIQ, VIS, Engine>(
         timings.schedule_next_burst(burst_frequency);
 
         loop {
-            match command_router.try_handle_next().await {
-                ControlFlow::Continue(true) => continue, // still more commands in queue, process immediately
-                ControlFlow::Continue(false) => break,   // no more commands in queue
-                ControlFlow::Break(_) => return,         // channel killed
+            match try_handle_next(&mut command_router, &connectome_responder).await {
+                ControlFlow::Continue(true) => continue, // may be more in queue, process immediately
+                ControlFlow::Continue(false) => break,   // nothing in queue
+                ControlFlow::Break(_) => return,         // stopped or command channel killed
             }
         }
 
-        // While paused, nothing runs on the timer. The worker waits for commands and handles each
-        // one as it arrives, without spending time between them
+        // While paused, nothing runs on the timer. The worker only handles commands and connectome
+        // requests as they arrive
         if command_router.processor_mut().paused {
             while command_router.processor_mut().paused {
-                if command_router.await_handle_next().await.is_break() {
-                    return;
+                match try_handle_next(&mut command_router, &connectome_responder).await {
+                    ControlFlow::Continue(true) => {}
+                    ControlFlow::Continue(false) => std::thread::sleep(PAUSED_POLL_INTERVAL),
+                    ControlFlow::Break(_) => return,
                 }
             }
             // Resumed. Burst now, and schedule the next tick from now rather than catching up
@@ -279,4 +300,28 @@ async fn burst_loop<FIQ, VIS, Engine>(
 
         timings.wait_for_next_burst().await;
     }
+}
+
+/// Handles up to one command and one connectome request, never waits. Continues with whether
+/// either was handled, or breaks with why the worker should exit
+async fn try_handle_next<FIQ, VIS, Engine>(
+    command_router: &mut FeagiWorkerCommandRouter<FeagiRequestResponseChannelsAllocBackend, SingleEngineWorkerProcessor<FIQ, VIS, Engine>>,
+    connectome_responder: &ConnectomeResponder<FIQ, SingleEngineIndexing>,
+) -> ControlFlow<FeagiWorkerExit, bool>
+where
+    FIQ: FeagiIndexQuantization,
+    VIS: BurstEngineVisualizationSupport,
+    Engine: BurstEngine<FIQ, VIS>,
+{
+    let handled_command = command_router.try_handle_next().await?;
+
+    // An empty channel has nothing to answer. Neither does a closed one, as only the command
+    // channel decides when the worker exits
+    let processor = command_router.processor_mut();
+    let handled_request = connectome_responder
+        .try_process_next(async |request| processor.handle_connectome_request(request).await)
+        .await
+        .is_ok();
+
+    ControlFlow::Continue(handled_command || handled_request)
 }

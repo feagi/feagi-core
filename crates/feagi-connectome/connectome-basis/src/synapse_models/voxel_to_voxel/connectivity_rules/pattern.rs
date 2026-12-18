@@ -7,6 +7,13 @@ use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
 
+/// The values per dimension axis for an entry in a pattern connectivity rule
+pub enum PatternElementValue {
+    Number(i32), // I am making the assumption that no user will want to connect a voxel more than 2b in any direction
+    Wildcard, // *
+    Any, // ?
+}
+
 // TODO placeholder: a real pattern is not implemented yet, this only connects a single neuron pair
 
 /// Connectivity Generator (Voxel to Voxel) that will connect neurons by a pattern. For now a
@@ -109,3 +116,5 @@ fn pair_fits_layouts<FIQ: FeagiIndexQuantization>(
 }
 
 //endregion
+
+

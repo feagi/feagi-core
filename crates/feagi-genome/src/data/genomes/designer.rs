@@ -2,12 +2,14 @@ use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
 use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
 use crate::data::containers::cortical_area::{CorticalAreaContainer};
+use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::{HashMap, HashSet};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, NeuronVisualizationVoxelByteIndex};
-use feagi_connectome::connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
+use feagi_connectome::connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
+use feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleMappingContainerEnum, ConnectivityRuleIdentifier};
 use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingVoxelToVoxelContainer;
@@ -17,8 +19,10 @@ use crate::data::genomes::storage::{GenomeStorage, GenomeStorageLiteOrFull};
 use crate::data::genomes::storage::sealed::GenesisDensity;
 
 pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
+    connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
     pub state: DesignerGenomeState,
-    pub target_frequency: TargetFrequency,
+    /// The burst rate. Private as the connectome must be told of changes, see `set_target_frequency`
+    target_frequency: TargetFrequency,
     pub root_brain_region: (BrainRegionContainer<BrainRegionHierarchyContextRoot>, BrainRegionDesignerContext),
     pub inner_brain_regions: HashMap<BrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, BrainRegionDesignerContext)>,
     pub cortical_areas: HashMap<CorticalIdentifier, (CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>, CorticalAreaDesignerContext<FIQ>)>,
@@ -30,18 +34,19 @@ pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     
     /// [`Self::new_from_storage`], for either kind of storage genome
-    pub async fn new_from_lite_or_full(storage: GenomeStorageLiteOrFull<FIQ>) -> Self {
+    pub async fn new_from_lite_or_full(storage: GenomeStorageLiteOrFull<FIQ>, connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>) -> Self {
         match storage {
-            GenomeStorageLiteOrFull::Lite(genome) => Self::new_from_storage(genome).await,
-            GenomeStorageLiteOrFull::Full(genome) => Self::new_from_storage(genome).await,
+            GenomeStorageLiteOrFull::Lite(genome) => Self::new_from_storage(genome, connectome).await,
+            GenomeStorageLiteOrFull::Full(genome) => Self::new_from_storage(genome, connectome).await,
         }
     }
 
-    pub async fn new_from_storage<Density: GenesisDensity>(storage: GenomeStorage<FIQ, Density>, ) -> Self {
+    pub async fn new_from_storage<Density: GenesisDensity>(storage: GenomeStorage<FIQ, Density>, connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>) -> Self {
 
         // NOTE: Assuming Genome Storage is valid, as it is to be validated on all build methods
 
         let mut designer = Self {
+            connectome,
             state: DesignerGenomeState::WaitingOnNPU,
             target_frequency: storage.target_frequency,
             root_brain_region: (
@@ -54,6 +59,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             connectivity_rules: HashMap::new(),
             mappings_voxel_to_voxel: HashMap::new(),
         };
+
+        // The connectome starts at a rate of its own, so set the genome's. If the connectome is gone
+        // the genome still loads, and later requests that need the connectome report it
+        let _ = designer.set_target_frequency(designer.target_frequency).await;
 
         //TODO for connectivity_rule in storage.
 
@@ -110,6 +119,21 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     //region Dynamic Edits
+
+    /// Sets the burst rate of the genome, then of the connectome. If the connectome doesn't
+    /// confirm it, the genome goes back to its previous rate
+    pub(crate) async fn set_target_frequency(&mut self, target_frequency: TargetFrequency) -> Result<(), FeagiRequestResponseError> {
+        let previous = core::mem::replace(&mut self.target_frequency, target_frequency);
+        let result = match self.connectome.make_request(NeuralProcessingUnitRequest::BurstRate(target_frequency)).await {
+            Ok(NeuralProcessingUnitResultant::BurstRate) => Ok(()),
+            Ok(_) => Err(FeagiRequestResponseError::UnexpectedResponse),
+            Err(error) => Err(error),
+        };
+        if result.is_err() {
+            self.target_frequency = previous;
+        }
+        result
+    }
 
     // TODO add checks
     pub(crate) fn insert_inner_brain_region(&mut self, this_id: BrainRegionID, new_region: BrainRegionContainer<BrainRegionHierarchyContextInner>) {
@@ -193,6 +217,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
+    /// The burst rate, as last set. Doesn't ask the connectome
+    pub fn get_target_frequency(&self) -> TargetFrequency {
+        self.target_frequency
+    }
+
     pub fn get_root_brain_region(&self) -> &(BrainRegionContainer<BrainRegionHierarchyContextRoot>, BrainRegionDesignerContext) {
         &self.root_brain_region
     }
