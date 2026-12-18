@@ -12,7 +12,7 @@ use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBun
 /// every neuron of a single destination voxel. If either voxel does not fit its area, every
 /// neuron pair is skipped and nothing is generated
 #[derive(Clone, Debug)]
-pub struct ConnectivityRuleSingleVoxelMap<FIQ: FeagiIndexQuantization> {
+pub struct ConnectivityRuleMapperSingleVoxelMap<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
     destination_layout: NeuronLayoutVoxel<FIQ>,
     source: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>,
@@ -28,7 +28,7 @@ pub struct ConnectivityRuleSingleVoxelMapParameters<FIQ: FeagiIndexQuantization>
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperInitParameters<FIQ> for ConnectivityRuleSingleVoxelMapParameters<FIQ> {}
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleSingleVoxelMap<FIQ> {
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperSingleVoxelMap<FIQ> {
     /// Validates that the number of neuron pairs fits the synapse index quantization
     fn new(
         source_layout: NeuronLayoutVoxel<FIQ>,
@@ -54,13 +54,13 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleSingleVoxelMap<FIQ> {
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> From<ConnectivityRuleSingleVoxelMap<FIQ>> for ConnectivityRuleMapperEnum<FIQ> {
-    fn from(value: ConnectivityRuleSingleVoxelMap<FIQ>) -> Self {
+impl<FIQ: FeagiIndexQuantization> From<ConnectivityRuleMapperSingleVoxelMap<FIQ>> for ConnectivityRuleMapperEnum<FIQ> {
+    fn from(value: ConnectivityRuleMapperSingleVoxelMap<FIQ>) -> Self {
         ConnectivityRuleMapperEnum::SingleVoxelMap(value)
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRuleSingleVoxelMap<FIQ> {
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRuleMapperSingleVoxelMap<FIQ> {
     type InitParameters = ConnectivityRuleSingleVoxelMapParameters<FIQ>;
 
     fn init_generator(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>, parameters: Self::InitParameters) -> Result<Self, ConnectivityRuleMapperInitError> {
@@ -115,4 +115,4 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined for ConnectivityRuleSingleVoxelMap<FIQ> {}
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined for ConnectivityRuleMapperSingleVoxelMap<FIQ> {}

@@ -10,7 +10,7 @@ use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBun
 
 /// Connectivity Generator that connects source voxels to a destination voxels by a delta
 #[derive(Debug, Clone)]
-pub struct ConnectivityRuleVector<FIQ: FeagiIndexQuantization> {
+pub struct ConnectivityRuleMapperVector<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
     destination_layout: NeuronLayoutVoxel<FIQ>,
     number_pairs: AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>,
@@ -26,7 +26,7 @@ pub struct ConnectivityRuleVectorParameters<FIQ: FeagiIndexQuantization>(
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperInitParameters<FIQ> for ConnectivityRuleVectorParameters<FIQ> {}
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleVector<FIQ> {
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperVector<FIQ> {
     /// Counts the voxel pairs each offset keeps within both layouts (the rest are skipped), and
     /// validates that the resulting number of neuron pairs fits the synapse index quantization
     fn new(
@@ -75,13 +75,13 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleVector<FIQ> {
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> From<ConnectivityRuleVector<FIQ>> for ConnectivityRuleMapperEnum<FIQ> {
-    fn from(value: ConnectivityRuleVector<FIQ>) -> Self {
+impl<FIQ: FeagiIndexQuantization> From<ConnectivityRuleMapperVector<FIQ>> for ConnectivityRuleMapperEnum<FIQ> {
+    fn from(value: ConnectivityRuleMapperVector<FIQ>) -> Self {
         ConnectivityRuleMapperEnum::Vector(value)
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRuleVector<FIQ> {
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRuleMapperVector<FIQ> {
     type InitParameters = ConnectivityRuleVectorParameters<FIQ>;
 
     fn init_generator(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>, parameters: Self::InitParameters) -> Result<Self, ConnectivityRuleMapperInitError> {
@@ -165,7 +165,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined for ConnectivityRuleVector<FIQ> {}
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined for ConnectivityRuleMapperVector<FIQ> {}
 
 //region Internal
 

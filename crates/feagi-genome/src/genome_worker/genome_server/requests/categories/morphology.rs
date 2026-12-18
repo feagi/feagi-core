@@ -106,6 +106,7 @@ define_request_message_category! {
             error: {
                 UnknownMorphologyType: "morphology_type is not a known type",
                 InvalidParameters: "morphology_parameters do not match the type",
+                MorphologyNameTaken: "A morphology with that name already exists",
             },
         },
         "MorphologyProperties": {

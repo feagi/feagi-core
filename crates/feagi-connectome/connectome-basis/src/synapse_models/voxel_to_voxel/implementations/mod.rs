@@ -21,6 +21,28 @@ pub enum SMV2VData<P: SMV2VDataTag> {
     Multiplier(SMV2VMultiplierQuantEnum<P>)
 }
 
+impl<P: SMV2VDataTag> Clone for SMV2VData<P>
+where
+    SMV2VMultiplierQuantEnum<P>: Clone,
+{
+    fn clone(&self) -> Self {
+        match self {
+            Self::Multiplier(v) => Self::Multiplier(v.clone()),
+        }
+    }
+}
+
+impl<P: SMV2VDataTag> core::fmt::Debug for SMV2VData<P>
+where
+    SMV2VMultiplierQuantEnum<P>: core::fmt::Debug,
+{
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Multiplier(v) => f.debug_tuple("Multiplier").field(v).finish(),
+        }
+    }
+}
+
 /// This marker trait is used to implement per synapse model dynamics per burst engine
 /// backend. It is to be extended with a synapse subtype trait due to the radical difference
 /// in synapse models

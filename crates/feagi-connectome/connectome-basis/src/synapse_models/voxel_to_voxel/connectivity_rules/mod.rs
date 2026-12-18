@@ -17,12 +17,12 @@ use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::ConnectivityRuleAllToVoxel;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::pattern::ConnectivityRulePattern;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::known_list::ConnectivityRuleKnownList;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::ConnectivityRuleSingleVoxelMap;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::vector::ConnectivityRuleVector;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::ConnectivityRuleVoxelToAll;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::ConnectivityRuleMapperAllToVoxel;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::pattern::ConnectivityRuleMapperPattern;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::known_list::ConnectivityRuleMapperKnownList;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::ConnectivityRuleMapperSingleVoxelMap;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::vector::ConnectivityRuleMapperVector;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::ConnectivityRuleMapperVoxelToAll;
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
 
 /// Connectivity Mapper that connects a voxel layout area to a voxel layout area.
@@ -95,13 +95,13 @@ pub trait ConnectivityRuleMapperUserDefined {}
 
 #[derive(Clone, Debug)]
 pub enum ConnectivityRuleMapperEnum<FIQ: FeagiIndexQuantization> {
-    KnownList(ConnectivityRuleKnownList<FIQ>),
+    KnownList(ConnectivityRuleMapperKnownList<FIQ>),
     AllToAll(ConnectivityRuleMapperAllToAll<FIQ>),
-    AllToVoxel(ConnectivityRuleAllToVoxel<FIQ>),
-    Pattern(ConnectivityRulePattern<FIQ>),
-    SingleVoxelMap(ConnectivityRuleSingleVoxelMap<FIQ>),
-    VoxelToAll(ConnectivityRuleVoxelToAll<FIQ>),
-    Vector(ConnectivityRuleVector<FIQ>)
+    AllToVoxel(ConnectivityRuleMapperAllToVoxel<FIQ>),
+    Pattern(ConnectivityRuleMapperPattern<FIQ>),
+    SingleVoxelMap(ConnectivityRuleMapperSingleVoxelMap<FIQ>),
+    VoxelToAll(ConnectivityRuleMapperVoxelToAll<FIQ>),
+    Vector(ConnectivityRuleMapperVector<FIQ>)
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {

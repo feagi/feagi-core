@@ -3,10 +3,12 @@ use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiC
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use std::collections::HashMap;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleContainerEnum;
-use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleContainerVoxelToVoxelEnum;
+use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleContainerEnum, ConnectivityRuleIdentifier, ConnectivityRuleMappingUserContainer, UserDefinedConnectivityRuleID};
+use crate::data::containers::GenomeObjectMetadata;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::voxels::CorticalAreaVoxelLinearIndex;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::{ConnectivityRuleVectorElement, ConnectivityRuleVectorParameters};
 use crate::data::genomes::designer::GenomeDesigner;
-use crate::data::genomes::Genome;
 
 pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<MorphologyRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
@@ -22,8 +24,8 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                 MorphologyRequests::ReadMorphologyList(_) => {
 
                     let mut morphology_names: Vec<String> = graph.get_connectivity_rules().values().map(
-                        |(container, context) | {
-                            container.get_metadata().name.clone()
+                        |(container, _context) | {
+                            container.get_name().to_string()
                         }
                     ).collect();
                     morphology_names.sort(); // Expected in alphabetical order
@@ -93,8 +95,38 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                         None => MorphologyResponses::ReadInfo(Err(ReadInfoFeagiRequestMessageError::MorphologyNotFound)),
                     }
                 }
-                MorphologyRequests::CreateMorphology(_) => {
-                    MorphologyRequestCategory::not_implemented_response(&request)
+                MorphologyRequests::CreateMorphology(m) => {
+
+                    if find_morphology_definition(graph, &m.morphology_name).is_some() {
+                        return MorphologyResponses::CreateMorphology(Err(CreateMorphologyFeagiRequestMessageError::MorphologyNameTaken));
+                    }
+
+                    match m.morphology_type.as_str() {
+                        "vectors" => {
+                            let Some(parameters) = parse_vector_parameters::<FIQ>(&m.morphology_parameters) else {
+                                return MorphologyResponses::CreateMorphology(Err(CreateMorphologyFeagiRequestMessageError::InvalidParameters));
+                            };
+
+                            let container = ConnectivityRuleContainerEnum::Vector(ConnectivityRuleMappingUserContainer::new(
+                                parameters,
+                                GenomeObjectMetadata {
+                                    name: m.morphology_name.clone(),
+                                    description: String::new(),
+                                },
+                            ));
+
+                            let identifier = new_unused_identifier(graph, ConnectivityRuleIdentifier::Vector);
+                            graph.connectivity_rules.insert(identifier, (container, Default::default()));
+
+                            MorphologyResponses::CreateMorphology(Ok(CreateMorphologyFeagiRequestMessageResponse {
+                                status: "success".to_string(),
+                            }))
+                        }
+                        // TODO patterns and composite once the Pattern rule exists
+                        "patterns" | "composite" => MorphologyRequestCategory::not_implemented_response(&request),
+                        // Functions are innate and cannot be created
+                        _ => MorphologyResponses::CreateMorphology(Err(CreateMorphologyFeagiRequestMessageError::UnknownMorphologyType)),
+                    }
                 }
                 MorphologyRequests::CreateMorphologyProperties(m) => {
 
@@ -132,73 +164,72 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
 
 /// How BV sees a connectivity rule, as one of its morphologies
 fn morphology_definition<FIQ: FeagiIndexQuantization>(rule: &ConnectivityRuleContainerEnum<FIQ>) -> MorphologyDefinition {
-    match rule {
-        ConnectivityRuleContainerEnum::VoxelToVoxel(voxel) => {
-            match voxel {
-                ConnectivityRuleContainerVoxelToVoxelEnum::AllToAll(r) => {
-                    MorphologyDefinition {
-                        name: r.get_metadata().name.clone(),
-                        morphology_type: "functions".to_string(),
-                        class: "core".to_string(),
-                        parameters: MorphologyDefinitionParameters::Functions(),
-                        source: "genome".to_string(),
-                    }
-                }
-                ConnectivityRuleContainerVoxelToVoxelEnum::AllToVoxel(r) => {
-                    MorphologyDefinition {
-                        name: r.get_metadata().name.clone(),
-                        morphology_type: "functions".to_string(),
-                        class: "core".to_string(),
-                        parameters: MorphologyDefinitionParameters::Functions(),
-                        source: "genome".to_string(),
-                    }
-                }
-                ConnectivityRuleContainerVoxelToVoxelEnum::SingleVoxel(r) => {
-                    MorphologyDefinition {
-                        name: r.get_metadata().name.clone(),
-                        morphology_type: "functions".to_string(),
-                        class: "core".to_string(),
-                        parameters: MorphologyDefinitionParameters::Functions(),
-                        source: "genome".to_string(),
-                    }
-                }
-                ConnectivityRuleContainerVoxelToVoxelEnum::VoxelToAll(r) => {
-                    MorphologyDefinition {
-                        name: r.get_metadata().name.clone(),
-                        morphology_type: "functions".to_string(),
-                        class: "core".to_string(),
-                        parameters: MorphologyDefinitionParameters::Functions(),
-                        source: "genome".to_string(),
-                    }
-                }
-                ConnectivityRuleContainerVoxelToVoxelEnum::Vector(r) => {
-                    MorphologyDefinition {
-                        name: r.get_metadata().name.clone(),
-                        morphology_type: "vector".to_string(),
-                        class: "core".to_string(),
-                        parameters: MorphologyDefinitionParameters::Functions(),
-                        source: "genome".to_string(),
-                    }
-                }
-                ConnectivityRuleContainerVoxelToVoxelEnum::Pattern(r) => {
-                    MorphologyDefinition {
-                        name: r.get_metadata().name.clone(),
-                        morphology_type: "pattern".to_string(),
-                        class: "core".to_string(),
-                        parameters: MorphologyDefinitionParameters::Functions(),
-                        source: "genome".to_string(),
-                    }
-                }
-                ConnectivityRuleContainerVoxelToVoxelEnum::KnownList(r) => {
-                    MorphologyDefinition {
-                        name: r.get_metadata().name.clone(),
-                        morphology_type: "functions".to_string(),
-                        class: "core".to_string(),
-                        parameters: MorphologyDefinitionParameters::Functions(),
-                        source: "genome".to_string(),
-                    }
-                }
-            }
+    // TODO proper parameters per rule
+    let morphology_type = match rule {
+        ConnectivityRuleContainerEnum::Vector(_) => "vector",
+        ConnectivityRuleContainerEnum::Pattern(_) => "pattern",
+        ConnectivityRuleContainerEnum::AllToAll(_)
+        | ConnectivityRuleContainerEnum::AllToVoxel(_)
+        | ConnectivityRuleContainerEnum::SingleVoxelMap(_)
+        | ConnectivityRuleContainerEnum::VoxelToAll(_)
+        | ConnectivityRuleContainerEnum::KnownList(_) => "functions",
+    };
+
+    let parameters = match rule {
+        ConnectivityRuleContainerEnum::Vector(v) => MorphologyDefinitionParameters::Vectors(
+            v.get_parameters().0.iter().map(vector_element_to_legacy::<FIQ>).collect()
+        ),
+        _ => MorphologyDefinitionParameters::Functions(),
+    };
+
+    MorphologyDefinition {
+        name: rule.get_name().to_string(),
+        morphology_type: morphology_type.to_string(),
+        class: "core".to_string(),
+        parameters,
+        source: "genome".to_string(),
+    }
+}
+
+/// Parses legacy vector parameters, either `{"vectors": [[x, y, z], ...]}` or a bare
+/// `[[x, y, z], ...]`. None if the shape is wrong or an offset does not fit the quantization
+fn parse_vector_parameters<FIQ: FeagiIndexQuantization>(value: &serde_json::Value) -> Option<ConnectivityRuleVectorParameters<FIQ>> {
+    let vectors = value.get("vectors").unwrap_or(value);
+    let offsets: Vec<[i64; 3]> = serde_json::from_value(vectors.clone()).ok()?;
+
+    let to_axis = |offset: i64| -> Option<(bool, CorticalAreaVoxelLinearIndex<FIQ::NeuronIndexCountQuant>)> {
+        let magnitude = usize::try_from(offset.unsigned_abs()).ok()?;
+        Some((offset >= 0, CorticalAreaVoxelLinearIndex::quant_try_from_usize(magnitude).ok()?))
+    };
+
+    offsets.into_iter()
+        .map(|[x, y, z]| Some(ConnectivityRuleVectorElement {
+            x: to_axis(x)?,
+            y: to_axis(y)?,
+            z: to_axis(z)?,
+        }))
+        .collect::<Option<Vec<_>>>()
+        .map(ConnectivityRuleVectorParameters)
+}
+
+/// A vector offset as BV expects it
+fn vector_element_to_legacy<FIQ: FeagiIndexQuantization>(element: &ConnectivityRuleVectorElement<FIQ>) -> [i32; 3] {
+    let from_axis = |(positive, magnitude): &(bool, CorticalAreaVoxelLinearIndex<FIQ::NeuronIndexCountQuant>)| -> i32 {
+        let magnitude = i32::try_from(magnitude.quant_to_usize()).unwrap_or(i32::MAX);
+        if *positive { magnitude } else { -magnitude }
+    };
+    [from_axis(&element.x), from_axis(&element.y), from_axis(&element.z)]
+}
+
+/// Rolls user defined connectivity rule IDs until one is not already in use
+fn new_unused_identifier<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    variant: fn(UserDefinedConnectivityRuleID) -> ConnectivityRuleIdentifier,
+) -> ConnectivityRuleIdentifier {
+    loop {
+        let identifier = variant(UserDefinedConnectivityRuleID::new_random());
+        if !graph.connectivity_rules.contains_key(&identifier) {
+            return identifier;
         }
     }
 }
@@ -206,6 +237,6 @@ fn morphology_definition<FIQ: FeagiIndexQuantization>(rule: &ConnectivityRuleCon
 /// The definition of the morphology of the given name, if there is one
 fn find_morphology_definition<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, morphology_name: &str) -> Option<MorphologyDefinition> {
     graph.connectivity_rules.values()
-        .find(|(rule, _)| rule.get_metadata().name == morphology_name)
+        .find(|(rule, _)| rule.get_name() == morphology_name)
         .map(|(rule, _)| morphology_definition(rule))
 }

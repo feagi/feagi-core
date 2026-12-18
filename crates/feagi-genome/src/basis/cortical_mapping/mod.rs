@@ -2,14 +2,11 @@
 pub mod voxel_to_voxel;
 
 use std::fmt::Debug;
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use feagi_basis::feagi_basis_proc_common::feagi_id;
-use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutTag;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_area::CorticalSubType;
-use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelContainer;
+
+
+
 // NOTE: Due to the extreme differences between cortical mapping types, do not consolidate them
 // via shared traits accessors
 
@@ -20,58 +17,43 @@ pub struct CorticalMappingID {
     pub destination: CorticalIdentifier,
 }
 
-#[derive(Debug, Clone, ::serde::Serialize, ::serde::Deserialize)]
-pub enum CorticalMappingContainerEnum<FIQ: FeagiIndexQuantization> {
-    VoxelToVoxel(CorticalMappingVoxelToVoxelContainer<FIQ>)
-}
+#[cfg(feature = "std")]
+pub mod container {
+    use serde::{Deserialize, Serialize};
+    use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SynaptogenesisTag;
+    use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingVoxelToVoxelContainer;
 
-
-/*
-
-//region Identifiers
-
-
-feagi_id! {
-    /// Defines a specific mapping entry within the mapping between 2 cortical areas
-    pub MappingEntryID: 8,
-    random,
-    base64 = Base64EncodedMappingEntryID,
-}
-
-
-
-impl CorticalMappingID {
-    pub const fn new(source: CorticalIdentifier, destination: CorticalIdentifier) -> Self {
-        Self { source, destination }
+    #[derive(Serialize, Deserialize)]
+    #[serde(bound(
+        serialize = "SMV2VData<SYN>: Serialize",
+        deserialize = "SMV2VData<SYN>: Deserialize<'de>"
+    ))]
+    pub enum CorticalMappingContainerEnum<FIQ: FeagiIndexQuantization, SYN: SynaptogenesisTag<FIQ>> {
+        VoxelToVoxel(CorticalMappingVoxelToVoxelContainer<FIQ, SYN>)
     }
 
-    pub fn get_source(&self) -> &CorticalIdentifier {
-        &self.source
+    impl<FIQ: FeagiIndexQuantization, SYN: SynaptogenesisTag<FIQ>> Clone for CorticalMappingContainerEnum<FIQ, SYN>
+    where
+        SMV2VData<SYN>: Clone,
+    {
+        fn clone(&self) -> Self {
+            match self {
+                Self::VoxelToVoxel(v) => Self::VoxelToVoxel(v.clone()),
+            }
+        }
     }
 
-    pub fn get_destination(&self) -> &CorticalIdentifier {
-        &self.destination
-    }
-
-    /// If the mapping points to itself
-    pub fn is_circular(&self) -> bool {
-        self.source == self.destination
+    impl<FIQ: FeagiIndexQuantization, SYN: SynaptogenesisTag<FIQ>> core::fmt::Debug for CorticalMappingContainerEnum<FIQ, SYN>
+    where
+        SMV2VData<SYN>: core::fmt::Debug,
+    {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            match self {
+                Self::VoxelToVoxel(v) => f.debug_tuple("VoxelToVoxel").field(v).finish(),
+            }
+        }
     }
 }
 
-//endregion
-
-pub trait CorticalMapping<FIQ: FeagiIndexQuantization>: Clone + Debug
-+ DeserializeOwned + Serialize + Sized {
-
-    /// What neuron layout is supported for the source(s)
-    type SupportedSourceNeuronLayout: NeuronLayoutTag;
-
-    /// What neuron layout is supported for the destination(s)
-    type SupportedDestinationNeuronLayout: NeuronLayoutTag;
-    
-}
-
-
-
- */

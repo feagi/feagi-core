@@ -2,7 +2,6 @@ use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
 use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
 use crate::data::containers::cortical_area::{CorticalAreaContainer};
-use crate::data::genomes::Genome;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::{HashMap, HashSet};
@@ -16,12 +15,12 @@ use crate::data::genomes::storage::GenomeStorage;
 use crate::data::genomes::storage::sealed::GenesisDensity;
 
 pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
-    pub(crate) state: DesignerGenomeState,
-    pub(crate) target_frequency: TargetFrequency,
-    pub(crate) root_brain_region: ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextRoot>, BrainRegionDesignerContext>,
-    pub(crate) inner_brain_regions: HashMap<BrainRegionID, ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextInner>, BrainRegionDesignerContext>>,
-    pub(crate) cortical_areas: HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>, CorticalAreaDesignerContext<FIQ>>>,
-    pub(crate) connectivity_rules:  HashMap<ConnectivityRuleIdentifier, (ConnectivityRuleContainerEnum<FIQ>, ConnectivityRulesDesignerContext)>
+    pub state: DesignerGenomeState,
+    pub target_frequency: TargetFrequency,
+    pub root_brain_region: ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextRoot>, BrainRegionDesignerContext>,
+    pub inner_brain_regions: HashMap<BrainRegionID, ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextInner>, BrainRegionDesignerContext>>,
+    pub cortical_areas: HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>, CorticalAreaDesignerContext<FIQ>>>,
+    pub connectivity_rules:  HashMap<ConnectivityRuleIdentifier, (ConnectivityRuleContainerEnum<FIQ>, ConnectivityRulesDesignerContext)>
 }
 
 
@@ -137,27 +136,79 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 }
 
 
-impl<FIQ: FeagiIndexQuantization> Genome<FIQ> for GenomeDesigner<FIQ> {
-    type BrainRegionContext = BrainRegionDesignerContext;
-    type ConnectivityRuleContext = ConnectivityRulesDesignerContext;
-    type CorticalAreaContext = CorticalAreaDesignerContext<FIQ>;
-    type NeurogenesisTag = NMNeurogenesisGeneratorTag<FIQ>;
-
-    fn get_root_brain_region(&self) -> &ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextRoot>, Self::BrainRegionContext> {
+impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
+    pub fn get_root_brain_region(&self) -> &ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextRoot>, BrainRegionDesignerContext> {
         &self.root_brain_region
     }
 
-    fn get_inner_brain_regions(&self) -> &HashMap<BrainRegionID, ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextInner>, Self::BrainRegionContext>> {
+    pub fn get_inner_brain_regions(&self) -> &HashMap<BrainRegionID, ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextInner>, BrainRegionDesignerContext>> {
         &self.inner_brain_regions
     }
 
-    fn get_cortical_areas(&self) -> &HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, Self::NeurogenesisTag>, Self::CorticalAreaContext>> {
+    pub fn get_cortical_areas(&self) -> &HashMap<CorticalIdentifier, ContainerWithContext<CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>, CorticalAreaDesignerContext<FIQ>>> {
         &self.cortical_areas
     }
 
-    fn get_connectivity_rules(&self) -> &HashMap<ConnectivityRuleIdentifier, (ConnectivityRuleContainerEnum<FIQ>, Self::ConnectivityRuleContext)> {
+    pub fn get_connectivity_rules(&self) -> &HashMap<ConnectivityRuleIdentifier, (ConnectivityRuleContainerEnum<FIQ>, ConnectivityRulesDesignerContext)> {
         &self.connectivity_rules
     }
+
+    //region Defined
+
+    /// Returns the ID of the root brain region
+    pub fn get_root_brain_region_id(&self) -> &BrainRegionID {
+        &self.root_brain_region.base_data.hierarchy.root_id
+    }
+
+    /// Returns None if the brain region is not found at all. Returns true if the id is of the
+    /// root, otherwise returns false
+    pub fn is_root_region_id(&self, region_id: &BrainRegionID) -> Option<bool> {
+        if self.root_brain_region.base_data.get_root_id() == region_id {
+            Some(true)
+        } else if self.inner_brain_regions.contains_key(region_id) {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// Returns the brain region ref for an inner region by id
+    pub fn get_inner_brain_region(
+        &self,
+        region_id: &BrainRegionID,
+    ) -> Option<&ContainerWithContext<BrainRegionContainer<BrainRegionHierarchyContextInner>, BrainRegionDesignerContext>> {
+        self.inner_brain_regions.get(region_id)
+    }
+
+    // TODO redudant by is_root_region_id
+    /// Returns true if the given brain region ID is contained by the genome (root or inner)
+    pub fn contains_brain_region_id(&self, region_id: &BrainRegionID) -> bool {
+        if self.root_brain_region.base_data.get_root_id() == region_id {
+            true
+        } else {
+            self.inner_brain_regions.contains_key(region_id)
+        }
+    }
+
+    /// Returns the number of brain regions, which is the number of inner regions plus the 1 root region
+    pub fn total_brain_region_count(&self) -> usize { // Not quantized
+        1 + self.inner_brain_regions.len()
+    }
+
+    /// Gets the cortical area by identifier if it exists
+    pub fn get_cortical_area(
+        &self,
+        cortical_identifier: &CorticalIdentifier,
+    ) -> Option<&ContainerWithContext<CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>, CorticalAreaDesignerContext<FIQ>>> {
+        self.cortical_areas.get(cortical_identifier)
+    }
+
+    /// Returns true if the given cortical identifier has a cortical area
+    pub fn contains_cortical_area_id(&self, cortical_identifier: &CorticalIdentifier) -> bool {
+        self.cortical_areas.contains_key(cortical_identifier)
+    }
+
+    //endregion
 }
 
 

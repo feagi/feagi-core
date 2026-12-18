@@ -10,7 +10,7 @@ use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBun
 /// Connectivity Generator (Voxel to Voxel) that connects an explicitly given list of neuron pairs,
 /// in the given order. Pairs with a neuron outside its area are skipped and generate nothing
 #[derive(Debug, Clone)]
-pub struct ConnectivityRuleKnownList<FIQ: FeagiIndexQuantization> {
+pub struct ConnectivityRuleMapperKnownList<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
     destination_layout: NeuronLayoutVoxel<FIQ>,
     /// Only the pairs that fit both layouts, so iterating never needs to check
@@ -26,7 +26,7 @@ pub struct ConnectivityRuleKnownListParameters<FIQ: FeagiIndexQuantization>(
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperInitParameters<FIQ> for ConnectivityRuleKnownListParameters<FIQ> {}
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleKnownList<FIQ> {
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperKnownList<FIQ> {
     /// Drops the pairs with a neuron outside its layout (counting them as skipped), and validates
     /// that the number of remaining neuron pairs fits the synapse index quantization
     fn new(
@@ -54,13 +54,13 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleKnownList<FIQ> {
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> From<ConnectivityRuleKnownList<FIQ>> for ConnectivityRuleMapperEnum<FIQ> {
-    fn from(value: ConnectivityRuleKnownList<FIQ>) -> Self {
+impl<FIQ: FeagiIndexQuantization> From<ConnectivityRuleMapperKnownList<FIQ>> for ConnectivityRuleMapperEnum<FIQ> {
+    fn from(value: ConnectivityRuleMapperKnownList<FIQ>) -> Self {
         ConnectivityRuleMapperEnum::KnownList(value)
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRuleKnownList<FIQ> {
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRuleMapperKnownList<FIQ> {
     type InitParameters = ConnectivityRuleKnownListParameters<FIQ>;
 
     fn init_generator(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>, parameters: Self::InitParameters) -> Result<Self, ConnectivityRuleMapperInitError> {
@@ -96,4 +96,4 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined for ConnectivityRuleKnownList<FIQ> {}
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined for ConnectivityRuleMapperKnownList<FIQ> {}

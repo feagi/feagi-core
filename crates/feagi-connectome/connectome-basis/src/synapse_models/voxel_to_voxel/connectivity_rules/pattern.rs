@@ -13,7 +13,7 @@ use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBun
 /// placeholder holding a single neuron pair. If either neuron does not fit its area, the pair is
 /// skipped and nothing is generated
 #[derive(Debug, Clone)]
-pub struct ConnectivityRulePattern<FIQ: FeagiIndexQuantization> {
+pub struct ConnectivityRuleMapperPattern<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
     destination_layout: NeuronLayoutVoxel<FIQ>,
     pair: (CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>, CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>),
@@ -27,7 +27,7 @@ pub struct ConnectivityRulePatternParameters<FIQ: FeagiIndexQuantization>(
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperInitParameters<FIQ> for ConnectivityRulePatternParameters<FIQ> {}
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRulePattern<FIQ> {
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperPattern<FIQ> {
     /// Validates that the number of neuron pairs fits the synapse index quantization
     fn new(
         source_layout: NeuronLayoutVoxel<FIQ>,
@@ -47,13 +47,13 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRulePattern<FIQ> {
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> From<ConnectivityRulePattern<FIQ>> for ConnectivityRuleMapperEnum<FIQ> {
-    fn from(value: ConnectivityRulePattern<FIQ>) -> Self {
+impl<FIQ: FeagiIndexQuantization> From<ConnectivityRuleMapperPattern<FIQ>> for ConnectivityRuleMapperEnum<FIQ> {
+    fn from(value: ConnectivityRuleMapperPattern<FIQ>) -> Self {
         ConnectivityRuleMapperEnum::Pattern(value)
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRulePattern<FIQ> {
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRuleMapperPattern<FIQ> {
     type InitParameters = ConnectivityRulePatternParameters<FIQ>;
 
     fn init_generator(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>, parameters: Self::InitParameters) -> Result<Self, ConnectivityRuleMapperInitError> {
@@ -95,7 +95,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined for ConnectivityRulePattern<FIQ> {}
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined for ConnectivityRuleMapperPattern<FIQ> {}
 
 //region Internal
 
