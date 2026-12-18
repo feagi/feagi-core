@@ -78,7 +78,7 @@ impl<D: QuantizedDecimalTrait> QuantizedSignedPercentageTrait for PercentageSign
     }
 
     fn new_clamped(value: D) -> Self {
-        Self(value.quant_clamp(D::QUANT_ZERO, D::QUANT_ONE))
+        Self(value.quant_clamp(D::QUANT_NEGATIVE_ONE, D::QUANT_ONE))
     }
 
     fn new_unchecked(value: D) -> Self {
