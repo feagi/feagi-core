@@ -17,12 +17,11 @@ description = "Burst engines for running FEAGI connectomes on various hardware"
 std = [
     "alloc",
     "feagi-basis/std", "connectome-basis/std", "burst-basis/std",
-    "burst-cpu?/std",
 ]
 
 alloc = [
     "feagi-basis/alloc", "connectome-basis/alloc", "burst-basis/alloc",
-    "burst-cpu?/alloc", "burst-esp32?/alloc",
+    "burst-esp32?/alloc",
 ]
 
 # Must reach every engine as well as burst-basis: once burst-basis has it, every engine has to
