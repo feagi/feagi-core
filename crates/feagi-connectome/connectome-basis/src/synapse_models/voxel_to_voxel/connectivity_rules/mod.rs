@@ -90,9 +90,6 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperInitParameters<FIQ> for 
     const IS_INNATE: bool = true;
 }
 
-/// Marker Trait just to easily label which connectivity rules have user parameters
-pub trait ConnectivityRuleMapperUserDefined {}
-
 #[derive(Clone, Debug)]
 pub enum ConnectivityRuleMapperEnum<FIQ: FeagiIndexQuantization> {
     KnownList(ConnectivityRuleMapperKnownList<FIQ>),

@@ -34,6 +34,24 @@ pub mod container {
         mappings: HashMap<MappingEntryID, CorticalMappingEntryContainer<FIQ, SYN>>
     }
 
+    impl<FIQ: FeagiIndexQuantization, SYN: SynaptogenesisTag<FIQ>> CorticalMappingVoxelToVoxelContainer<FIQ, SYN> {
+        pub fn new(mappings: HashMap<MappingEntryID, CorticalMappingEntryContainer<FIQ, SYN>>) -> Self {
+            Self { mappings }
+        }
+
+        pub fn get_mappings(&self) -> &HashMap<MappingEntryID, CorticalMappingEntryContainer<FIQ, SYN>> {
+            &self.mappings
+        }
+
+        pub fn get_mappings_mut(&mut self) -> &mut HashMap<MappingEntryID, CorticalMappingEntryContainer<FIQ, SYN>> {
+            &mut self.mappings
+        }
+
+        pub fn is_empty(&self) -> bool {
+            self.mappings.is_empty()
+        }
+    }
+
     impl<FIQ: FeagiIndexQuantization, SYN: SynaptogenesisTag<FIQ>> Clone for CorticalMappingVoxelToVoxelContainer<FIQ, SYN>
     where
         SMV2VData<SYN>: Clone,
@@ -55,9 +73,8 @@ pub mod container {
     }
 
 
-
     /// A singular entry of `CorticalMappingVoxelToVoxel`
-    #[derive(Serialize, Deserialize)]
+    #[derive(Serialize, Deserialize)] // TODO PartialEq / hash (needed to update mappings)
     #[serde(bound(
         serialize = "SMV2VData<SYN>: Serialize",
         deserialize = "SMV2VData<SYN>: Deserialize<'de>"
@@ -94,7 +111,6 @@ pub mod container {
         }
     }
 }
-
 
 
 

@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use feagi_basis::feagi_basis_proc_common::feagi_id;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError, ConnectivityRuleMapperInitParameters, ConnectivityRuleMapperUserDefined};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError, ConnectivityRuleMapperInitParameters};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::ConnectivityRuleMapperAllToVoxel;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::ConnectivityRuleMapperKnownList;
@@ -40,6 +40,16 @@ feagi_id! {
     base64 = Base64UserDefinedConnectivityRuleID,
 }
 
+impl ConnectivityRuleIdentifier {
+    /// If true, the connectivity rule is built in
+    pub fn is_built_in_connectivity_rule(&self) -> bool {
+        match &self {
+            ConnectivityRuleIdentifier::AllToAll => true,
+            _ => false
+        }
+    }
+}
+
 //endregion
 
 
@@ -48,7 +58,7 @@ feagi_id! {
 /// Every connectivity rule a genome can hold, innate or user defined
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(bound = "")]
-pub enum ConnectivityRuleContainerEnum<FIQ: FeagiIndexQuantization> {
+pub enum ConnectivityRuleMappingContainerEnum<FIQ: FeagiIndexQuantization> {
     /// Innate, has no parameters
     AllToAll(ConnectivityRuleMappingInnateAllToAll),
     AllToVoxel(ConnectivityRuleMappingUserContainer<FIQ, ConnectivityRuleMapperAllToVoxel<FIQ>>),
@@ -59,44 +69,44 @@ pub enum ConnectivityRuleContainerEnum<FIQ: FeagiIndexQuantization> {
     Vector(ConnectivityRuleMappingUserContainer<FIQ, ConnectivityRuleMapperVector<FIQ>>),
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectivityRuleContainerEnum<FIQ> {
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMappingContainerEnum<FIQ> {
 
     /// Get the name of this connectivity rule
     pub fn get_name(&self) -> &str {
         match &self {
-            ConnectivityRuleContainerEnum::AllToAll(a) => {<ConnectivityRuleMappingInnateAllToAll as ConnectivityRuleContainer<FIQ>>::get_name(a)}
-            ConnectivityRuleContainerEnum::AllToVoxel(a) => {a.get_name()}
-            ConnectivityRuleContainerEnum::Pattern(a) => {a.get_name()}
-            ConnectivityRuleContainerEnum::KnownList(a) => {a.get_name()}
-            ConnectivityRuleContainerEnum::SingleVoxelMap(a) => {a.get_name()}
-            ConnectivityRuleContainerEnum::VoxelToAll(a) => {a.get_name()}
-            ConnectivityRuleContainerEnum::Vector(a) => {a.get_name()}
+            ConnectivityRuleMappingContainerEnum::AllToAll(a) => {<ConnectivityRuleMappingInnateAllToAll as ConnectivityRuleContainer<FIQ>>::get_name(a)}
+            ConnectivityRuleMappingContainerEnum::AllToVoxel(a) => {a.get_name()}
+            ConnectivityRuleMappingContainerEnum::Pattern(a) => {a.get_name()}
+            ConnectivityRuleMappingContainerEnum::KnownList(a) => {a.get_name()}
+            ConnectivityRuleMappingContainerEnum::SingleVoxelMap(a) => {a.get_name()}
+            ConnectivityRuleMappingContainerEnum::VoxelToAll(a) => {a.get_name()}
+            ConnectivityRuleMappingContainerEnum::Vector(a) => {a.get_name()}
         }
     }
 
     /// Get the description of this connectivity rule
     pub fn get_description(&self) -> &str {
         match &self {
-            ConnectivityRuleContainerEnum::AllToAll(a) => {<ConnectivityRuleMappingInnateAllToAll as ConnectivityRuleContainer<FIQ>>::get_description(a)}
-            ConnectivityRuleContainerEnum::AllToVoxel(a) => {a.get_description()}
-            ConnectivityRuleContainerEnum::Pattern(a) => {a.get_description()}
-            ConnectivityRuleContainerEnum::KnownList(a) => {a.get_description()}
-            ConnectivityRuleContainerEnum::SingleVoxelMap(a) => {a.get_description()}
-            ConnectivityRuleContainerEnum::VoxelToAll(a) => {a.get_description()}
-            ConnectivityRuleContainerEnum::Vector(a) => {a.get_description()}
+            ConnectivityRuleMappingContainerEnum::AllToAll(a) => {<ConnectivityRuleMappingInnateAllToAll as ConnectivityRuleContainer<FIQ>>::get_description(a)}
+            ConnectivityRuleMappingContainerEnum::AllToVoxel(a) => {a.get_description()}
+            ConnectivityRuleMappingContainerEnum::Pattern(a) => {a.get_description()}
+            ConnectivityRuleMappingContainerEnum::KnownList(a) => {a.get_description()}
+            ConnectivityRuleMappingContainerEnum::SingleVoxelMap(a) => {a.get_description()}
+            ConnectivityRuleMappingContainerEnum::VoxelToAll(a) => {a.get_description()}
+            ConnectivityRuleMappingContainerEnum::Vector(a) => {a.get_description()}
         }
     }
 
     /// if true, this rule can be stored in the genome, otherwise it cannot (as it is innate)
     pub fn can_be_stored_in_genome(&self) -> bool {
         match &self {
-            ConnectivityRuleContainerEnum::AllToAll(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
-            ConnectivityRuleContainerEnum::AllToVoxel(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
-            ConnectivityRuleContainerEnum::Pattern(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
-            ConnectivityRuleContainerEnum::KnownList(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
-            ConnectivityRuleContainerEnum::SingleVoxelMap(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
-            ConnectivityRuleContainerEnum::VoxelToAll(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
-            ConnectivityRuleContainerEnum::Vector(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
+            ConnectivityRuleMappingContainerEnum::AllToAll(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
+            ConnectivityRuleMappingContainerEnum::AllToVoxel(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
+            ConnectivityRuleMappingContainerEnum::Pattern(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
+            ConnectivityRuleMappingContainerEnum::KnownList(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
+            ConnectivityRuleMappingContainerEnum::SingleVoxelMap(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
+            ConnectivityRuleMappingContainerEnum::VoxelToAll(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
+            ConnectivityRuleMappingContainerEnum::Vector(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
         }
     }
 
@@ -108,25 +118,25 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleContainerEnum<FIQ> {
         destination_layout: NeuronLayoutVoxel<FIQ>,
     ) -> Result<ConnectivityRuleMapperEnum<FIQ>, ConnectivityRuleMapperInitError> {
         match &self {
-            ConnectivityRuleContainerEnum::AllToAll(_) => {
+            ConnectivityRuleMappingContainerEnum::AllToAll(_) => {
                 <ConnectivityRuleMappingInnateAllToAll as ConnectivityRuleContainer<FIQ>>::spawn_mapper(source_layout, destination_layout, ()).map(Into::into)
             }
-            ConnectivityRuleContainerEnum::AllToVoxel(a) => {
+            ConnectivityRuleMappingContainerEnum::AllToVoxel(a) => {
                 a.spawn_own_mapper(source_layout, destination_layout).map(Into::into)
             }
-            ConnectivityRuleContainerEnum::Pattern(a) => {
+            ConnectivityRuleMappingContainerEnum::Pattern(a) => {
                 a.spawn_own_mapper(source_layout, destination_layout).map(Into::into)
             }
-            ConnectivityRuleContainerEnum::KnownList(a) => {
+            ConnectivityRuleMappingContainerEnum::KnownList(a) => {
                 a.spawn_own_mapper(source_layout, destination_layout).map(Into::into)
             }
-            ConnectivityRuleContainerEnum::SingleVoxelMap(a) => {
+            ConnectivityRuleMappingContainerEnum::SingleVoxelMap(a) => {
                 a.spawn_own_mapper(source_layout, destination_layout).map(Into::into)
             }
-            ConnectivityRuleContainerEnum::VoxelToAll(a) => {
+            ConnectivityRuleMappingContainerEnum::VoxelToAll(a) => {
                 a.spawn_own_mapper(source_layout, destination_layout).map(Into::into)
             }
-            ConnectivityRuleContainerEnum::Vector(a) => {
+            ConnectivityRuleMappingContainerEnum::Vector(a) => {
                 a.spawn_own_mapper(source_layout, destination_layout).map(Into::into)
             }
         }
@@ -135,13 +145,13 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleContainerEnum<FIQ> {
     /// The metadata of this connectivity rule, if it has any (innate rules have none)
     pub fn edit_metadata(&mut self) -> Option<&mut GenomeObjectMetadata> {
         match self {
-            ConnectivityRuleContainerEnum::AllToAll(_) => {None}
-            ConnectivityRuleContainerEnum::AllToVoxel(a) => {Some(a.edit_metadata())}
-            ConnectivityRuleContainerEnum::Pattern(a) => {Some(a.edit_metadata())}
-            ConnectivityRuleContainerEnum::KnownList(a) => {Some(a.edit_metadata())}
-            ConnectivityRuleContainerEnum::SingleVoxelMap(a) => {Some(a.edit_metadata())}
-            ConnectivityRuleContainerEnum::VoxelToAll(a) => {Some(a.edit_metadata())}
-            ConnectivityRuleContainerEnum::Vector(a) => {Some(a.edit_metadata())}
+            ConnectivityRuleMappingContainerEnum::AllToAll(_) => {None}
+            ConnectivityRuleMappingContainerEnum::AllToVoxel(a) => {Some(a.edit_metadata())}
+            ConnectivityRuleMappingContainerEnum::Pattern(a) => {Some(a.edit_metadata())}
+            ConnectivityRuleMappingContainerEnum::KnownList(a) => {Some(a.edit_metadata())}
+            ConnectivityRuleMappingContainerEnum::SingleVoxelMap(a) => {Some(a.edit_metadata())}
+            ConnectivityRuleMappingContainerEnum::VoxelToAll(a) => {Some(a.edit_metadata())}
+            ConnectivityRuleMappingContainerEnum::Vector(a) => {Some(a.edit_metadata())}
         }
     }
 }
@@ -210,6 +220,50 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleContainer<FIQ> for Connectivit
 //endregion
 
 //region User Defined Connectivity Rules
+
+/// Marker Trait just to easily label which connectivity rules have user parameters
+pub trait ConnectivityRuleMapperUserDefined<FIQ: FeagiIndexQuantization>: ConnectivityRuleMapper<FIQ> {
+    fn custom_id_to_enum(id: UserDefinedConnectivityRuleID) -> ConnectivityRuleIdentifier;
+    
+    fn parameters_into_container_enum(metadata: GenomeObjectMetadata, parameters: Self::InitParameters) -> ConnectivityRuleMappingContainerEnum<FIQ>;
+    
+    fn parameters_into_container(metadata: GenomeObjectMetadata, parameters: Self::InitParameters) -> ConnectivityRuleMappingUserContainer<FIQ, Self> {
+        ConnectivityRuleMappingUserContainer::new(parameters, metadata)
+    }
+    
+    
+}
+
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined<FIQ> for ConnectivityRuleMapperAllToVoxel<FIQ> {
+    fn custom_id_to_enum(id: UserDefinedConnectivityRuleID) -> ConnectivityRuleIdentifier {
+        ConnectivityRuleIdentifier::AllToVoxel(id)
+    }
+}
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined<FIQ> for ConnectivityRuleMapperPattern<FIQ> {
+    fn custom_id_to_enum(id: UserDefinedConnectivityRuleID) -> ConnectivityRuleIdentifier {
+        ConnectivityRuleIdentifier::Pattern(id)
+    }
+}
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined<FIQ> for ConnectivityRuleMapperKnownList<FIQ> {
+    fn custom_id_to_enum(id: UserDefinedConnectivityRuleID) -> ConnectivityRuleIdentifier {
+        ConnectivityRuleIdentifier::KnownList(id)
+    }
+}
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined<FIQ> for ConnectivityRuleMapperSingleVoxelMap<FIQ> {
+    fn custom_id_to_enum(id: UserDefinedConnectivityRuleID) -> ConnectivityRuleIdentifier {
+        ConnectivityRuleIdentifier::SingleVoxel(id)
+    }
+}
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined<FIQ> for ConnectivityRuleMapperVoxelToAll<FIQ> {
+    fn custom_id_to_enum(id: UserDefinedConnectivityRuleID) -> ConnectivityRuleIdentifier {
+        ConnectivityRuleIdentifier::VoxelToAll(id)
+    }
+}
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined<FIQ> for ConnectivityRuleMapperVector<FIQ> {
+    fn custom_id_to_enum(id: UserDefinedConnectivityRuleID) -> ConnectivityRuleIdentifier {
+        ConnectivityRuleIdentifier::Vector(id)
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(bound = "")]
@@ -290,12 +344,11 @@ where
 
 //endregion
 
-
 /// Adds innate rules
 pub(crate) fn add_innate_connectivity_rules<FIQ, F>(mut func: F)
 where
     FIQ: FeagiIndexQuantization,
-    F: FnMut((ConnectivityRuleIdentifier, ConnectivityRuleContainerEnum<FIQ>))
+    F: FnMut((ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<FIQ>))
 {
-    func((ConnectivityRuleIdentifier::AllToAll, ConnectivityRuleContainerEnum::AllToAll(ConnectivityRuleMappingInnateAllToAll)));
+    func((ConnectivityRuleIdentifier::AllToAll, ConnectivityRuleMappingContainerEnum::AllToAll(ConnectivityRuleMappingInnateAllToAll)));
 }

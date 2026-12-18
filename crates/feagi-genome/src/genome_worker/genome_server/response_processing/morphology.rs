@@ -3,7 +3,7 @@ use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiC
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use std::collections::HashMap;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleContainerEnum, ConnectivityRuleIdentifier, ConnectivityRuleMappingUserContainer, UserDefinedConnectivityRuleID};
+use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleMappingContainerEnum, ConnectivityRuleIdentifier, ConnectivityRuleMappingUserContainer, UserDefinedConnectivityRuleID};
 use crate::data::containers::GenomeObjectMetadata;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::CorticalAreaVoxelLinearIndex;
@@ -107,7 +107,7 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                                 return MorphologyResponses::CreateMorphology(Err(CreateMorphologyFeagiRequestMessageError::InvalidParameters));
                             };
 
-                            let container = ConnectivityRuleContainerEnum::Vector(ConnectivityRuleMappingUserContainer::new(
+                            let container = ConnectivityRuleMappingContainerEnum::Vector(ConnectivityRuleMappingUserContainer::new(
                                 parameters,
                                 GenomeObjectMetadata {
                                     name: m.morphology_name.clone(),
@@ -163,20 +163,20 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
 }
 
 /// How BV sees a connectivity rule, as one of its morphologies
-fn morphology_definition<FIQ: FeagiIndexQuantization>(rule: &ConnectivityRuleContainerEnum<FIQ>) -> MorphologyDefinition {
+fn morphology_definition<FIQ: FeagiIndexQuantization>(rule: &ConnectivityRuleMappingContainerEnum<FIQ>) -> MorphologyDefinition {
     // TODO proper parameters per rule
     let morphology_type = match rule {
-        ConnectivityRuleContainerEnum::Vector(_) => "vector",
-        ConnectivityRuleContainerEnum::Pattern(_) => "pattern",
-        ConnectivityRuleContainerEnum::AllToAll(_)
-        | ConnectivityRuleContainerEnum::AllToVoxel(_)
-        | ConnectivityRuleContainerEnum::SingleVoxelMap(_)
-        | ConnectivityRuleContainerEnum::VoxelToAll(_)
-        | ConnectivityRuleContainerEnum::KnownList(_) => "functions",
+        ConnectivityRuleMappingContainerEnum::Vector(_) => "vector",
+        ConnectivityRuleMappingContainerEnum::Pattern(_) => "pattern",
+        ConnectivityRuleMappingContainerEnum::AllToAll(_)
+        | ConnectivityRuleMappingContainerEnum::AllToVoxel(_)
+        | ConnectivityRuleMappingContainerEnum::SingleVoxelMap(_)
+        | ConnectivityRuleMappingContainerEnum::VoxelToAll(_)
+        | ConnectivityRuleMappingContainerEnum::KnownList(_) => "functions",
     };
 
     let parameters = match rule {
-        ConnectivityRuleContainerEnum::Vector(v) => MorphologyDefinitionParameters::Vectors(
+        ConnectivityRuleMappingContainerEnum::Vector(v) => MorphologyDefinitionParameters::Vectors(
             v.get_parameters().0.iter().map(vector_element_to_legacy::<FIQ>).collect()
         ),
         _ => MorphologyDefinitionParameters::Functions(),
