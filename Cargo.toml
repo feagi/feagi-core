@@ -50,10 +50,18 @@ alloc = [
 ### Runtimes are default implementations ###
 
 runtime_feagi_design_server = [
-    "rest_swagger_ui", "zenoh_ws"
+    "rest_swagger_ui", "zenoh_ws", "log-tracing"
 ]
 
 ### Extensions of functionality ###
+
+log-tracing = [
+    "std", "feagi-basis/log-tracing"
+]
+
+log-defmt = [
+    "feagi-basis/log-defmt"
+]
 
 rest_server = [
     "feagi-interop/transport_rest"
@@ -71,6 +79,12 @@ rest_swagger_ui = [
 
 zenoh_ws = [
     "feagi-interop/transport_ws"
+]
+
+# Reads genomes of the old FEAGI and converts them (the `migrate_genome` example)
+legacy-genomes = [
+    "std",
+    "feagi-migrator/legacy-genomes"
 ]
 
 # TODO
@@ -95,10 +109,20 @@ serde = {workspace = true, default-features = false}
 serde_json = {workspace = true, optional = true, default-features = false}
 
 [dev-dependencies]
+flate2 = "1.1.10"
 
 [[example]]
 name = "designer_brain_server"
 required-features = ["runtime_feagi_design_server"]
+
+[[example]]
+name = "migrate_genome"
+required-features = ["legacy-genomes"]
+
+# Plays the recorded input of the old core on converted genomes, and compares every fire
+[[test]]
+name = "replay_recordings"
+required-features = ["legacy-genomes", "runtime_feagi_design_server"]
 
 
 # ============================================================================
@@ -135,7 +159,7 @@ members = [
 [workspace.package]
 version = "0.1.1"
 edition = "2021"
-rust-version = "1.98"
+rust-version = "1.99"
 authors = ["Neuraville Inc. <feagi@neuraville.com>"]
 license = "Apache-2.0"
 repository = "https://github.com/feagi/feagi-core"
@@ -169,7 +193,7 @@ zenoh = {version = "1.10.1", default-features = false}
 delegate = {version = "0.13.5"}
 
 # Optional Feature Gated Crates
-tracing = "0.1"  # Structured logging and diagnostics
+tracing = { version = "0.1", default-features = false }  # Structured logging and diagnostics
 log = {version = "0.4.34"}
 defmt = {version = "1.1.1"}
 serde_json = { version = "1.0.151", default-features = false}

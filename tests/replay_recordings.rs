@@ -1,0 +1,465 @@
+//! Plays the input recorded from the old core on the new core, with the converted genome the old
+//! core ran, and compares every fire of every burst, both ways.
+//!
+//! Two kinds of replay. The small made-up circuit in `replay_recordings/circuit/` is in the
+//! repository and always runs, with controls that must find a difference. The four reference
+//! genomes are not in the repository: `FEAGI_REFERENCE_SET` names the folder that holds them,
+//! `genomes/`, and a folder of `recordings/` for every replay below.
+
+// The helpers sit in a folder of the test's name, so cargo does not take them for tests
+#[path = "replay_recordings/brain.rs"]
+mod brain;
+#[path = "replay_recordings/player.rs"]
+mod player;
+#[path = "replay_recordings/recording.rs"]
+mod recording;
+
+use brain::Brain;
+use feagi_basis::parallelism::block_on_thread;
+use feagi_connectome::connectome_burst::burst_basis::burst_engine::BurstEngine;
+use feagi_migrator::{migrate_genome, Migrated};
+use recording::{genome_path, RecordedFire, RecordedInput, Recording};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+/// The recordings to replay, by the name of their folder in `recordings/`
+const RECORDINGS: [&str; 4] = ["and", "colour", "pose", "dist"];
+
+/// How many times each genome is loaded afresh and replayed. The genome manager loads its areas in
+/// no fixed order, and the order an input sums in must not change what fires
+const RUNS: usize = 10;
+
+/// The id the old core gives its Power area, which is the base 64 text of its name
+const OLD_POWER_ID: &str = "X19fcG93ZXI=";
+
+/// What a replay without a difference found. Power is compared, but not counted
+#[derive(Debug)]
+struct Totals {
+    stimulated_fires: usize,
+    driven_fires: usize,
+}
+
+/// The first place the two cores differ
+#[derive(Debug)]
+struct Difference {
+    first_burst: usize,
+    old_area: String,
+    area_name: String,
+    /// In the old core's burst and area, up to 10 voxels each way
+    missing_voxels: Vec<[usize; 3]>,
+    extra_voxels: Vec<[usize; 3]>,
+    /// Over all bursts and areas
+    missing: usize,
+    extra: usize,
+}
+
+impl Difference {
+    fn message(&self, name: &str) -> String {
+        format!(
+            "{name}: the cores first differ in burst {} in area {}. missing from the new core (up to 10): {:?}. extra in the new core (up to 10): {:?}. In all: {} missing, {} extra",
+            self.first_burst, self.area_name, self.missing_voxels, self.extra_voxels, self.missing, self.extra
+        )
+    }
+}
+
+/// Fails on what the replay cannot stand behind: parts of the genome that did not convert but matter
+/// to the recording, and areas the recording cannot be compared in
+fn check_conversion(name: &str, migrated: &Migrated, recording: &Recording, power_left_out: Option<&str>) {
+    let skipped_connections: Vec<String> = migrated
+        .report
+        .connections
+        .iter()
+        .filter(|connection| !connection.converted)
+        .map(|connection| {
+            format!(
+                "{} -> {} ({})",
+                connection.source,
+                connection.destination,
+                connection.skip_reason.as_deref().unwrap_or("no reason given")
+            )
+        })
+        .collect();
+    assert!(
+        skipped_connections.is_empty(),
+        "{name}: the conversion skipped connections: {skipped_connections:?}"
+    );
+
+    let fired_areas: BTreeSet<&str> = recording.fires.iter().map(|fire| fire.old_area.as_str()).collect();
+    for area in migrated.report.areas.iter().filter(|area| !area.converted) {
+        let left_out = power_left_out == Some(area.old_id.as_str());
+        assert!(
+            left_out || !fired_areas.contains(area.old_id.as_str()),
+            "{name}: area {} was skipped ({}), but it fires in the recording",
+            area.name,
+            area.skip_reason.as_deref().unwrap_or("no reason given")
+        );
+    }
+    let converted: BTreeSet<&str> = migrated.areas.iter().map(|area| area.old_id.as_str()).collect();
+    for old_area in &fired_areas {
+        assert!(
+            converted.contains(old_area) || power_left_out == Some(*old_area),
+            "{name}: area {old_area} fires in the recording and is not in the converted genome"
+        );
+    }
+
+    for area in &migrated.areas {
+        assert!(
+            area.neurons_per_voxel <= 1,
+            "{name}: area {} has {} neurons per voxel, and the recording is per voxel",
+            area.name,
+            area.neurons_per_voxel
+        );
+        let recorded = recording
+            .areas
+            .get(&area.old_id)
+            .unwrap_or_else(|| panic!("{name}: area {} ({}) is not in the recording's areas", area.name, area.old_id));
+        assert_eq!(
+            area.dimensions, recorded.dimensions,
+            "{name}: area {} has other dimensions than the old core's",
+            area.name
+        );
+        assert_eq!(
+            area.neurons_per_voxel, recorded.neurons_per_voxel,
+            "{name}: area {} has other neurons per voxel than the old core's",
+            area.name
+        );
+    }
+}
+
+/// Runs every burst of the recording, reading one frame of fires after each
+fn run_bursts(name: &str, brain: &mut Brain, compared: &BTreeSet<String>, last_burst: usize, expected_change_counter: u16) -> BTreeSet<RecordedFire> {
+    let mut fires = BTreeSet::new();
+    for burst in 0..=last_burst {
+        block_on_thread(brain.engine.run_burst(true));
+        let frame = brain
+            .receiver
+            .try_recv()
+            .unwrap_or_else(|_| panic!("{name}: no frame of fires after burst {burst}"));
+        assert!(
+            brain.receiver.try_recv().is_err(),
+            "{name}: more than one frame of fires after burst {burst}"
+        );
+        assert_eq!(
+            frame.change_counter.0, expected_change_counter,
+            "{name}: the change counter of the frame after burst {burst}"
+        );
+        let bytes = frame.bit_data.store();
+        for (old_area, area) in brain.areas.iter().filter(|(old_area, _)| compared.contains(*old_area)) {
+            for (neuron, voxel) in area.voxel_of_neuron.iter().enumerate() {
+                if bytes[area.start_byte + neuron / 8] >> (neuron % 8) & 1 == 1 {
+                    fires.insert(RecordedFire {
+                        burst,
+                        old_area: old_area.clone(),
+                        voxel: *voxel,
+                    });
+                }
+            }
+        }
+    }
+    fires
+}
+
+/// Finds the first burst the cores differ in, with the area and up to 10 voxels each way
+fn find_difference(recording: &Recording, missing: &BTreeSet<RecordedFire>, extra: &BTreeSet<RecordedFire>) -> Difference {
+    let first = missing.iter().chain(extra.iter()).min().expect("a difference");
+    let voxels = |fires: &BTreeSet<RecordedFire>| -> Vec<[usize; 3]> {
+        fires
+            .iter()
+            .filter(|fire| fire.burst == first.burst && fire.old_area == first.old_area)
+            .take(10)
+            .map(|fire| fire.voxel)
+            .collect()
+    };
+    Difference {
+        first_burst: first.burst,
+        old_area: first.old_area.clone(),
+        area_name: recording.areas[&first.old_area].name.clone(),
+        missing_voxels: voxels(missing),
+        extra_voxels: voxels(extra),
+        missing: missing.len(),
+        extra: extra.len(),
+    }
+}
+
+/// Loads the converted genome afresh, plays `inputs` on it, and gives the fires of the `compared`
+/// areas in bursts 0 to `last_burst`
+fn play(name: &str, migrated: Migrated, inputs: &[RecordedInput], compared: &BTreeSet<String>, last_burst: usize) -> BTreeSet<RecordedFire> {
+    let mut brain = brain::load(migrated).unwrap_or_else(|error| panic!("{name}: loading failed: {error}"));
+    let areas_in_genome = brain.change_counter as usize;
+    player::add_player(&mut brain.engine, inputs, &brain.areas, areas_in_genome).unwrap_or_else(|error| panic!("{name}: {error}"));
+    let expected_change_counter = if inputs.is_empty() {
+        areas_in_genome
+    } else {
+        areas_in_genome + player::PLAYER_AREAS
+    };
+    run_bursts(name, &mut brain, compared, last_burst, expected_change_counter as u16)
+}
+
+/// Converts the genome, loads it afresh, plays the recorded input, and compares every fire
+fn replay_once(genome: &[u8], name: &str, recording: &Recording, say: bool) -> Result<Totals, Difference> {
+    let migrated = migrate_genome(genome).unwrap_or_else(|error| panic!("{name}: cannot convert the genome: {error}"));
+
+    // Power of the old genome with a fire limit stops firing for a while, which is not the Power of
+    // the new core. A genome with no Power gets one from the old core that drives nothing. Both are
+    // left out of the comparison
+    let in_genome = migrated.report.areas.iter().any(|area| area.old_id == OLD_POWER_ID);
+    let power_left_out = if !in_genome {
+        if say {
+            println!("{name}: Power left out, the genome has none and the old core made its own");
+        }
+        Some(OLD_POWER_ID.to_string())
+    } else {
+        let limit = recording.areas.get(OLD_POWER_ID).map_or(0, |area| area.consecutive_fire_limit);
+        if limit > 0 && say {
+            println!("{name}: Power left out, the old genome gives it a fire limit of {limit}");
+        }
+        (limit > 0).then(|| OLD_POWER_ID.to_string())
+    };
+    check_conversion(name, &migrated, recording, power_left_out.as_deref());
+
+    let power_kind: BTreeSet<String> = migrated
+        .areas
+        .iter()
+        .filter(|area| area.kind == "power")
+        .map(|area| area.old_id.clone())
+        .chain(std::iter::once(OLD_POWER_ID.to_string()))
+        .collect();
+    let compared: BTreeSet<String> = migrated
+        .areas
+        .iter()
+        .map(|area| area.old_id.clone())
+        .filter(|old_id| Some(old_id) != power_left_out.as_ref())
+        .collect();
+
+    let actual = play(name, migrated, &recording.inputs, &compared, recording.last_burst);
+    let expected: BTreeSet<RecordedFire> = recording.fires.iter().filter(|fire| compared.contains(&fire.old_area)).cloned().collect();
+    assert!(!expected.is_empty(), "{name}: the recording has no fires to compare");
+
+    let missing: BTreeSet<RecordedFire> = expected.difference(&actual).cloned().collect();
+    let extra: BTreeSet<RecordedFire> = actual.difference(&expected).cloned().collect();
+    if !missing.is_empty() || !extra.is_empty() {
+        return Err(find_difference(recording, &missing, &extra));
+    }
+
+    let stimulated: BTreeSet<&str> = recording.inputs.iter().map(|input| input.old_area.as_str()).collect();
+    let counted = expected.iter().filter(|fire| !power_kind.contains(&fire.old_area));
+    let (stimulated_fires, driven_fires) = counted.fold((0, 0), |(stimulated_fires, driven_fires), fire| {
+        if stimulated.contains(fire.old_area.as_str()) {
+            (stimulated_fires + 1, driven_fires)
+        } else {
+            (stimulated_fires, driven_fires + 1)
+        }
+    });
+    Ok(Totals {
+        stimulated_fires,
+        driven_fires,
+    })
+}
+
+fn replay(set: &Path, name: &str) {
+    let recording = Recording::read(&set.join("recordings").join(name)).unwrap_or_else(|error| panic!("{name}: {error}"));
+    let path = genome_path(set, &recording);
+    let genome = std::fs::read(&path).unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+    let started = Instant::now();
+    let mut totals = None;
+    for run_number in 0..RUNS {
+        totals = Some(replay_once(&genome, name, &recording, run_number == 0).unwrap_or_else(|difference| panic!("{}", difference.message(name))));
+    }
+    let totals = totals.expect("at least one run");
+    println!(
+        "{name} ({}): fires compared in stimulated areas {}, in areas driven by connections {}; missing 0, extra 0, over {RUNS} runs of {:.1}s each",
+        recording.genome_file,
+        totals.stimulated_fires,
+        totals.driven_fires,
+        started.elapsed().as_secs_f32() / RUNS as f32
+    );
+}
+
+#[test]
+#[ignore = "needs the reference set, a folder outside the repository: set FEAGI_REFERENCE_SET to it"]
+fn reference_genomes_fire_as_recorded() {
+    let set = std::env::var("FEAGI_REFERENCE_SET").expect("FEAGI_REFERENCE_SET must name the folder of the reference set");
+    let started = Instant::now();
+    for name in RECORDINGS {
+        replay(Path::new(&set), name);
+    }
+    println!("all {} genomes took {:.1}s", RECORDINGS.len(), started.elapsed().as_secs_f32());
+}
+
+//region The made-up circuit
+
+// The old ids of the circuit's areas, which are the base 64 text of their names
+const EVERY_SECOND: &str = "Y0V2ZXJ5Ml8=";
+const EVERY_THIRD: &str = "Y0V2ZXJ5M18=";
+const BOTH: &str = "Y0JvdGhfX18=";
+const HELD_BACK: &str = "Y0hlbGRCa18=";
+
+/// The fires of the circuit worked out by hand from the old rules, by the name of the area. Power
+/// fires every burst, from 0 to 200
+const HAND_WORKED_FIRES: [(&str, usize); 5] = [
+    ("Every second burst", 600),
+    ("Every third burst", 67),
+    ("Both", 34),
+    ("Held back", 566),
+    ("Brain_Power", 201),
+];
+
+fn circuit_folder() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/replay_recordings/circuit")
+}
+
+fn read_circuit() -> (String, Recording) {
+    let folder = circuit_folder();
+    let recording = Recording::read(&folder).unwrap_or_else(|error| panic!("circuit: {error}"));
+    let genome =
+        std::fs::read_to_string(folder.join(&recording.genome_file)).unwrap_or_else(|error| panic!("circuit: cannot read the genome: {error}"));
+    (genome, recording)
+}
+
+/// Changes one exact piece of the genome text, which must be there exactly once
+fn change_once(genome: &str, from: &str, to: &str) -> String {
+    assert_eq!(
+        genome.matches(from).count(),
+        1,
+        "the piece of text to change must be in the genome exactly once: {from}"
+    );
+    genome.replace(from, to)
+}
+
+#[test]
+fn a_circuit_driven_by_power_fires_as_recorded() {
+    let (genome, recording) = read_circuit();
+    assert_eq!(recording.last_burst, 200);
+    assert!(recording.inputs.is_empty(), "nothing but Power drives the circuit");
+
+    // The old core's recording is the fires worked out by hand
+    for (name, fires) in HAND_WORKED_FIRES {
+        let recorded = recording.fires.iter().filter(|fire| recording.areas[&fire.old_area].name == name).count();
+        assert_eq!(recorded, fires, "the recorded fires of area {name}");
+    }
+    assert_eq!(
+        recording.fires.len(),
+        HAND_WORKED_FIRES.iter().map(|(_, fires)| fires).sum::<usize>(),
+        "an area fires that is not worked out by hand"
+    );
+
+    for run_number in 0..RUNS {
+        let totals = replay_once(genome.as_bytes(), "circuit", &recording, run_number == 0)
+            .unwrap_or_else(|difference| panic!("{}", difference.message("circuit")));
+        assert_eq!((totals.stimulated_fires, totals.driven_fires), (0, 1267), "fires compared outside Power");
+    }
+}
+
+/// Plays the recording on the genome after one change, which must make the cores differ
+fn control(from: &str, to: &str) -> Difference {
+    let (genome, recording) = read_circuit();
+    let changed = change_once(&genome, from, to);
+    replay_once(changed.as_bytes(), "control", &recording, false).expect_err("the change did not make the cores differ")
+}
+
+#[test]
+fn control_a_threshold_a_hundred_times_higher_loses_fires() {
+    let difference = control(
+        r#""_____10c-Y0JvdGhfX18=-nx-fire_t-f": 2.0"#,
+        r#""_____10c-Y0JvdGhfX18=-nx-fire_t-f": 200.0"#,
+    );
+    assert_eq!((difference.old_area.as_str(), difference.first_burst), (BOTH, 2));
+    // Both fires 34 times, and no fire is extra
+    assert_eq!((difference.missing, difference.extra), (34, 0));
+}
+
+#[test]
+fn control_no_strength_from_the_third_to_the_held_back_area_adds_fires() {
+    let difference = control(r#""postSynapticCurrent_multiplier": -1.0"#, r#""postSynapticCurrent_multiplier": 0.0"#);
+    assert_eq!((difference.old_area.as_str(), difference.first_burst), (HELD_BACK, 2));
+    // Voxel (0, 0, 0) of the area fires in the 34 bursts where the inhibition held it back
+    assert_eq!((difference.missing, difference.extra), (0, 34));
+    assert_eq!(difference.extra_voxels, vec![[0, 0, 0]]);
+}
+
+#[test]
+fn control_a_longer_refractory_period_changes_the_timing() {
+    let difference = control(r#""_____10c-Y0V2ZXJ5M18=-nx-refrac-i": 2"#, r#""_____10c-Y0V2ZXJ5M18=-nx-refrac-i": 3"#);
+    assert_eq!((difference.old_area.as_str(), difference.first_burst), (EVERY_THIRD, 4));
+    assert_eq!(difference.missing_voxels, vec![[0, 0, 0]]);
+    assert!(difference.missing > 0 && difference.extra > 0);
+}
+
+//endregion
+
+//region The player, without the reference set
+
+/// The circuit with Power's strength to both areas at 0, so nothing in it fires but Power
+fn quiet_circuit() -> Migrated {
+    let (genome, _) = read_circuit();
+    let genome = change_once(
+        &genome,
+        r#""postSynapticCurrent_multiplier": 2.0"#,
+        r#""postSynapticCurrent_multiplier": 0.0"#,
+    );
+    let genome = change_once(
+        &genome,
+        r#""postSynapticCurrent_multiplier": 0.5"#,
+        r#""postSynapticCurrent_multiplier": 0.0"#,
+    );
+    migrate_genome(genome.as_bytes()).unwrap_or_else(|error| panic!("player: cannot convert the quiet circuit: {error}"))
+}
+
+fn input(old_area: &str, burst: usize, voxel: [usize; 3]) -> RecordedInput {
+    RecordedInput {
+        old_area: old_area.to_string(),
+        burst,
+        voxel,
+        potential: 2.0,
+    }
+}
+
+fn fire(burst: usize, old_area: &str, voxel: [usize; 3]) -> RecordedFire {
+    RecordedFire {
+        burst,
+        old_area: old_area.to_string(),
+        voxel,
+    }
+}
+
+#[test]
+fn the_player_gives_input_in_the_burst_it_is_due() {
+    // The area needs 2 and gets 2. Each of its neurons has two connections, so the held back area
+    // gets 1 from it, which is its threshold, one burst later. The area of both needs 2 and gets 1
+    let migrated = quiet_circuit();
+    let compared: BTreeSet<String> = [EVERY_SECOND, BOTH, HELD_BACK].iter().map(|id| id.to_string()).collect();
+    let inputs = [
+        input(EVERY_SECOND, 2, [1, 0, 0]),
+        input(EVERY_SECOND, 5, [2, 1, 0]),
+        input(EVERY_SECOND, 5, [0, 1, 0]),
+    ];
+    let fires = play("player", migrated, &inputs, &compared, 8);
+    let expected: BTreeSet<RecordedFire> = [
+        fire(2, EVERY_SECOND, [1, 0, 0]),
+        fire(3, HELD_BACK, [1, 0, 0]),
+        fire(5, EVERY_SECOND, [2, 1, 0]),
+        fire(5, EVERY_SECOND, [0, 1, 0]),
+        fire(6, HELD_BACK, [2, 1, 0]),
+        fire(6, HELD_BACK, [0, 1, 0]),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(fires, expected);
+}
+
+#[test]
+fn the_player_refuses_input_before_burst_two() {
+    for burst in [0, 1] {
+        let mut brain = brain::load(quiet_circuit()).expect("the quiet circuit loads");
+        let areas_in_genome = brain.change_counter as usize;
+        let inputs = [input(EVERY_SECOND, 2, [0, 0, 0]), input(EVERY_SECOND, burst, [1, 0, 0])];
+        let refused = player::add_player(&mut brain.engine, &inputs, &brain.areas, areas_in_genome).expect_err("an input before burst 2 is refused");
+        assert!(
+            refused.contains(&format!("due in burst {burst}")) && refused.contains("burst 1 at the earliest"),
+            "the message says why: {refused}"
+        );
+    }
+}
+
+//endregion

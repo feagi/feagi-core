@@ -26,6 +26,7 @@ use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
 use feagi_interop::transport::rest::server::error::FeagiRestServerError;
 use feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilder;
 use feagi_interop::transport::rest::server::server_std::{StdRestServerBuilder, StdRestServerWorker};
+use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
 use feagi_interop::transport::zenoh::zenoh_published_stream::ZenohPublishedStream;
 use feagi_interop::transport::zenoh::zenoh_visualization_key::neuron_visualization_key;
@@ -78,6 +79,8 @@ const INITIAL_VISUALIZATION_FREQUENCY_HZ: f64 = 20.0;
 /// itself, and stops them when stopped
 pub struct DesignerBrainServerWorkerBuilder {
     pub rest_server_socket: core::net::SocketAddr,
+    /// Which web pages may use the REST server. Pages that are not allowed are refused
+    pub rest_web_page_access: WebPageAccess,
     pub zenoh_configuration: ZenohConfiguration,
     /// The genome the genome manager starts with
     pub initial_genome: GenomeStorageLiteOrFull<FIQ>,
@@ -129,6 +132,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         );
         #[allow(unused_mut)]
         let mut rest_server_builder = StdRestServerBuilder::<RestGroup>::new(self.rest_server_socket);
+        rest_server_builder.web_page_access = self.rest_web_page_access;
         #[cfg(feature = "rest_open_api")]
         {
             rest_server_builder.open_api_json = Some(OPEN_API_JSON);

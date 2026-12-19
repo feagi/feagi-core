@@ -22,6 +22,12 @@ alloc = [
     "migrator-legacy-v7/alloc"
 ]
 
+# Reads genomes of the old FEAGI and converts them to the current version
+legacy-genomes = [
+    "std",
+    "migrator-legacy-v7/legacy-genomes"
+]
+
 [dependencies]
 # Sub Crates
 migrator-legacy-v7 = {path = "migrator-legacy-v7" }

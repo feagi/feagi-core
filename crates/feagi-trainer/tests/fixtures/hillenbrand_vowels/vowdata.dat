@@ -1,0 +1,17 @@
+characters 4-5:  vowel (ae="had", ah="hod", aw="hawed", eh="head", er="heard",
+                        ei="haid", ih="hid", iy="heed", oa=/o/ as in "boat",
+                        oo="hood", uh="hud", uw="who'd")
+
+col2:  duration in msec
+
+m01ae 30
+m01iy 30
+m01eh 30
+m02ae 30
+m02iy 30
+m02uw 30
+w01ae 30
+w03iy 30
+b01ae 30
+b01iy 30
+g02ae 30

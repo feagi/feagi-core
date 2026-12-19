@@ -1,0 +1,386 @@
+//! Labels, scales, defaults and skip reasons of the 7 to 8 step. Each says where it comes from.
+//! The legacy index size and the neuron model are named here once, as `dev_notes.md` asks for
+//! everything outside the core.
+
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+
+//region Types named once
+
+/// Index quantization of every migrated genome (`dev_notes.md`, "set the Feagi Index Quantization
+/// to Feagi legacy")
+pub type Fiq = FeagiIndexQuantizationLegacy;
+
+/// Neuron model of every migrated processing area (`dev_notes.md`, same note)
+pub type ProcessingNeuronModel = NMFeagiLegacyQuantStandard32Bit;
+
+/// Neuron model of the Power area (`dev_notes.md`: "the power area has a unique Neuron Model")
+pub type PowerNeuronModel = NMExclusivePowerQuantFloat32;
+
+//endregion
+
+//region Schema
+
+/// The schema the chain of `feagi-evolutionary` ends at (`CURRENT_SCHEMA_VERSION` there)
+pub const SCHEMA_VERSION_IN: u32 = 7;
+
+/// The schema this step writes
+pub const SCHEMA_VERSION_OUT: u32 = 8;
+
+//endregion
+
+//region Old ids
+
+/// Bytes of an old cortical id (`feagi-structures` `CorticalID::CORTICAL_ID_LENGTH`)
+pub const OLD_ID_BYTES: usize = 8;
+
+/// First byte of the id of a custom area (old `CorticalType`)
+pub const OLD_KIND_CUSTOM: u8 = b'c';
+/// First byte of the id of a memory area
+pub const OLD_KIND_MEMORY: u8 = b'm';
+/// First byte of the id of a core area
+pub const OLD_KIND_CORE: u8 = b'_';
+/// First byte of the id of a sensor area
+pub const OLD_KIND_SENSOR: u8 = b'i';
+/// First byte of the id of a motor area
+pub const OLD_KIND_MOTOR: u8 = b'o';
+/// First byte of the id of a modulator area
+pub const OLD_KIND_MODULATOR: u8 = b'g';
+
+/// Inner id of the new Power area (`POWER_INNER_ID` in `feagi-genome` `foundation.rs`)
+pub const NEW_POWER_ID_BYTES: [u8; 6] = *b"___pwr";
+
+/// Old id of the Power area (`parser.rs`, `string_to_cortical_id`: `___power`)
+pub const OLD_POWER_ID: [u8; OLD_ID_BYTES] = *b"___power";
+
+//endregion
+
+//region Defaults of a missing area setting
+
+// Source of all of these: `get_default_neural_properties` in `feagi-evolutionary` `templates.rs`
+
+/// Neurons per voxel
+pub const DEFAULT_NEURONS_PER_VOXEL: f64 = 1.0;
+/// Post synaptic current of the area
+pub const DEFAULT_POSTSYNAPTIC_CURRENT: f64 = 500.0;
+/// Highest post synaptic current
+pub const DEFAULT_POSTSYNAPTIC_CURRENT_MAX: f64 = 10000.0;
+/// Firing threshold
+pub const DEFAULT_FIRING_THRESHOLD: f64 = 0.1;
+/// Refractory period, in bursts
+pub const DEFAULT_REFRACTORY_PERIOD: f64 = 0.0;
+/// Leak coefficient
+pub const DEFAULT_LEAK_COEFFICIENT: f64 = 0.0;
+/// Leak variability
+pub const DEFAULT_LEAK_VARIABILITY: f64 = 0.0;
+/// Degeneration
+pub const DEFAULT_DEGENERATION: f64 = 0.0;
+/// Consecutive fire limit
+pub const DEFAULT_CONSECUTIVE_FIRE_MAX: f64 = 0.0;
+/// Snooze length, in bursts
+pub const DEFAULT_SNOOZE_LENGTH: f64 = 0.0;
+/// Excitability (a fraction after `excitability_fraction`)
+pub const DEFAULT_EXCITABILITY: f64 = 1.0;
+/// Firing threshold limit (`NMFeagiLegacy` default, 0 is no limit)
+pub const DEFAULT_FIRING_THRESHOLD_LIMIT: f64 = 0.0;
+/// Firing threshold increment per axis
+pub const DEFAULT_FIRING_THRESHOLD_INCREMENT: f64 = 0.0;
+/// Uniform psp distribution
+pub const DEFAULT_PSP_UNIFORM: bool = true;
+/// Charge accumulation
+pub const DEFAULT_CHARGE_ACCUMULATION: bool = false;
+/// Psp driven by the membrane potential
+pub const DEFAULT_PSP_FROM_POTENTIAL: bool = false;
+/// Attractivity of a connection, in percent (`apply_single_morphology_rule`: `unwrap_or(100)`)
+pub const DEFAULT_SYNAPSE_ATTRACTIVITY: f64 = 100.0;
+/// Multiplier of a connection (`resolve_synapse_params_for_rule`: `unwrap_or(1.0)`)
+pub const DEFAULT_MULTIPLIER: f64 = 1.0;
+/// Delay of a connection, in bursts (`resolve_synapse_params_for_rule`: `unwrap_or(1)`)
+pub const DEFAULT_SYNAPTIC_DELAY: f64 = 1.0;
+/// Seconds per burst when a genome names none (`PhysiologyConfig::default`)
+pub const DEFAULT_SIMULATION_TIMESTEP: f64 = 0.025;
+
+/// Attractivity at which the old core always creates the synapse
+pub const FULL_ATTRACTIVITY: f64 = 100.0;
+/// Delay at which a synapse has no extra wait
+pub const NO_EXTRA_DELAY: f64 = 1.0;
+
+//endregion
+
+//region What the new type starts with
+
+/// A neuron can fire on its first burst, as before (the old core has no countdown at start)
+pub const START_REFRACTORY_COUNTDOWN: f32 = 0.0;
+
+/// Name of the region the areas in the root region or in no region are put into
+pub const ADDED_REGION_NAME: &str = "Migrated areas";
+/// Description of that region
+pub const ADDED_REGION_DESCRIPTION: &str = "Areas that were in the root region or in no region";
+/// Name of the root region when the genome has no title (the old files say "Untitled" or none)
+pub const DEFAULT_ROOT_NAME: &str = "Migrated genome";
+/// Description of a region that has none
+pub const EMPTY_DESCRIPTION: &str = "";
+
+/// Name of the Power area
+pub const POWER_NAME: &str = "Power";
+/// Description of the Power area
+pub const POWER_DESCRIPTION: &str = "Power every burst";
+
+//endregion
+
+//region Id labels
+
+/// Label of an area id
+pub const ID_LABEL_AREA: &str = "area";
+/// Label of a rule id
+pub const ID_LABEL_RULE: &str = "rule";
+/// Label of a mapping entry id
+pub const ID_LABEL_ENTRY: &str = "entry";
+/// Label of a region id that is not a version 7 UUID
+pub const ID_LABEL_REGION: &str = "region";
+/// Label of the root region made from nothing
+pub const ID_LABEL_ROOT: &str = "root";
+/// Label of the added region
+pub const ID_LABEL_ADDED: &str = "added";
+/// The part of a mapping entry (one old connection becomes one new entry)
+pub const ENTRY_PART_WHOLE: u32 = 0;
+/// Fixed time (unix millis) of a made up region id: 2026-01-01T00:00:00Z. It only has to be the
+/// same every run
+pub const MADE_UP_REGION_UNIX_MILLIS: u64 = 1_767_225_600_000;
+
+//endregion
+
+//region Labels of the report
+
+pub const KIND_CUSTOM: &str = "custom";
+pub const KIND_POWER: &str = "power";
+pub const KIND_OTHER_CORE: &str = "core";
+pub const KIND_MEMORY: &str = "memory";
+pub const KIND_SENSOR: &str = "sensor";
+pub const KIND_MOTOR: &str = "motor";
+pub const KIND_MODULATOR: &str = "modulator";
+pub const KIND_UNKNOWN: &str = "unknown";
+pub const KIND_BAD_ID: &str = "bad id";
+
+pub const FORM_ALL_TO_ALL: &str = "all to all";
+pub const FORM_ALL_TO_VOXEL: &str = "all to voxel";
+pub const FORM_VOXEL_TO_ALL: &str = "voxel to all";
+pub const FORM_SINGLE_VOXEL: &str = "single voxel";
+pub const FORM_VECTOR: &str = "vector";
+pub const FORM_ZERO_VECTOR: &str = "vector (zero)";
+pub const FORM_KNOWN_LIST: &str = "known list";
+
+pub const ROLE_ROOT: &str = "root";
+pub const ROLE_INNER: &str = "inner";
+pub const ROLE_ADDED: &str = "added";
+
+/// How a rule of the built in kind is named in the report
+pub const NAME_BUILT_IN_SUFFIX: &str = " (built in)";
+/// Joins the two sizes in the name of a known list
+pub const SIZES_JOINER: &str = " to ";
+
+//endregion
+
+//region Rule names
+
+/// Name of the rule that stands in for the old projector between equal sizes
+pub const NAME_ZERO_VECTOR: &str = "projector, equal sizes";
+/// Description of that rule
+pub const DESCRIPTION_ZERO_VECTOR: &str = "Same position in the destination (the old projector between equal sizes)";
+/// Old morphology id of the projector (`apply_function_morphology`)
+pub const OLD_PROJECTOR: &str = "projector";
+/// Old morphology type of the functions
+pub const OLD_TYPE_FUNCTIONS: &str = "functions";
+/// Old morphology type of the patterns
+pub const OLD_TYPE_PATTERNS: &str = "patterns";
+/// Old morphology type of the vectors
+pub const OLD_TYPE_VECTORS: &str = "vectors";
+/// Old morphology type of the composites
+pub const OLD_TYPE_COMPOSITE: &str = "composite";
+/// Name the new core has taken for the built in rule (`ConnectivityRuleMappingInnateAllToAll`)
+pub const NAME_BUILT_IN_ALL_TO_ALL: &str = "All to All";
+/// Added to a rule name that is already taken
+pub const NAME_TAKEN_SUFFIX: &str = " (migrated)";
+/// Description of a rule made from an old morphology
+pub const DESCRIPTION_FROM_MORPHOLOGY: &str = "Migrated from the old morphology of this name";
+/// Description of a known list
+pub const DESCRIPTION_KNOWN_LIST: &str = "Migrated from fixed points of the old morphology of this name, for these two sizes";
+
+//endregion
+
+//region Skip reasons (areas)
+
+pub const SKIP_AREA_MEMORY: &str = "memory areas are not in the new core yet";
+pub const SKIP_AREA_SENSOR: &str = "sensor areas are not in the new core yet";
+pub const SKIP_AREA_MOTOR: &str = "motor areas are not in the new core yet";
+pub const SKIP_AREA_MODULATOR: &str = "modulator areas are not in the new core yet";
+pub const SKIP_AREA_CORE: &str = "core areas other than Power are not in the new core yet";
+pub const SKIP_AREA_UNKNOWN_KIND: &str = "the id does not start with a known area kind";
+pub const SKIP_AREA_BAD_ID: &str = "the id is not 8 bytes of base64";
+pub const SKIP_AREA_MEMORY_FLAG: &str = "the area is marked as memory";
+pub const SKIP_AREA_NO_SIZE: &str = "block_boundaries is missing or not 3 positive whole numbers";
+pub const SKIP_AREA_TOO_BIG: &str = "the size does not fit the index size of the new core";
+pub const SKIP_AREA_DENSITY: &str = "per_voxel_neuron_cnt is not a positive whole number";
+pub const SKIP_AREA_SETTING: &str = "a setting is not a finite number in range";
+pub const SKIP_AREA_CONSTANT_LEAK: &str = "constant leak is not in the new neuron model yet";
+pub const SKIP_AREA_RATE_LEAK: &str = "rate modulated leak is not in the new neuron model yet";
+pub const SKIP_POWER_SIZE: &str = "Power is not 1x1x1 with one neuron";
+
+//endregion
+
+//region Skip reasons (connections)
+
+pub const SKIP_CONNECTION_SOURCE: &str = "the source area is not converted";
+pub const SKIP_CONNECTION_DESTINATION: &str = "the destination area is not converted";
+pub const SKIP_CONNECTION_DENSITY: &str = "the destination has several neurons per voxel, which the new core wires differently";
+pub const SKIP_CONNECTION_DELAY: &str = "delay above 1 burst is not in the new core yet";
+pub const SKIP_CONNECTION_MODULATORS: &str = "modulators on a connection are not in the new core yet";
+pub const SKIP_CONNECTION_ATTRACTIVITY: &str = "attractivity below 100 wires a random part, which the new core does not do";
+pub const SKIP_CONNECTION_LEGACY_FORM: &str = "the connection is in the old list form";
+pub const SKIP_CONNECTION_NO_MORPHOLOGY: &str = "the connection names no morphology";
+pub const SKIP_CONNECTION_UNKNOWN_MORPHOLOGY: &str = "the morphology is not in the genome";
+pub const SKIP_CONNECTION_MULTIPLIER: &str = "the multiplier is not a finite number";
+pub const SKIP_CONNECTION_FUNCTION: &str = "this function morphology has no equal in the new core yet";
+pub const SKIP_CONNECTION_PROJECTOR_SIZES: &str = "the projector between different sizes has no equal in the new core yet";
+pub const SKIP_CONNECTION_COMPOSITE: &str = "composite morphologies have no equal in the new core yet";
+pub const SKIP_CONNECTION_PATTERN: &str = "the pattern has no exact equal in the new core yet";
+pub const SKIP_CONNECTION_PATTERN_UNREADABLE: &str = "the pattern has a part the old core does not read either";
+pub const SKIP_CONNECTION_PATTERN_NEGATIVE: &str = "the pattern has a negative position";
+pub const SKIP_CONNECTION_VECTOR_EMPTY: &str = "the morphology has no vectors";
+pub const SKIP_CONNECTION_VECTOR_BAD: &str = "a vector is too long for the new core";
+pub const SKIP_CONNECTION_TYPE: &str = "the morphology type is not known";
+pub const SKIP_CONNECTION_TOO_MANY_SYNAPSES: &str = "the connection has more synapses than the index size allows";
+
+//endregion
+
+//region Notes
+
+/// Goes in the digest in place of a connection the built genome does not hold
+pub const DIGEST_NOT_BUILT: &str = "not in the built genome";
+pub const NOTE_PLASTIC: &str = "built at its starting strength; the new core does not learn yet";
+pub const NOTE_POSITIONS: &str = "positions are copied unchanged: the new type says relative to the parent region, the old one absolute";
+pub const NOTE_POWER_MOVED: &str = "Power moved into the root region, the only place it may be";
+pub const NOTE_POWER_PSP: &str = "Power keeps the post synaptic current of the file in cortical_level_psp";
+pub const NOTE_RULE_STAND_IN: &str = "a stand in rule: its id changes when the real type arrives";
+pub const NOTE_PERCENT_EXCITABILITY: &str = "excitability was a percent and is now a fraction";
+pub const NOTE_AREA_IN_ROOT: &str = "the area was in the root region or in no region and is in the added region";
+pub const NOTE_AREA_SEVERAL_REGIONS: &str = "the area is listed by several regions; the first by id keeps it";
+pub const NOTE_REGION_NO_PARENT: &str = "the region has no known parent and is under the root";
+pub const NOTE_SEVERAL_ROOTS: &str = "several regions have no parent; the first by id is the root";
+pub const NOTE_ROOT_MADE_UP: &str = "the genome has no root region; one was made";
+pub const NOTE_REPEATED_VECTORS: &str = "repeated vectors were removed";
+pub const NOTE_TIMESTEP_UNUSABLE: &str = "the burst time is not usable; the default was used";
+pub const NOTE_REGION_ID_DERIVED: &str = "the region id is not a version 7 UUID and was derived";
+
+//endregion
+
+//region Ignored keys: where, key, why (every key that is read is not listed here)
+
+pub const SCOPE_GENOME: &str = "genome";
+pub const SCOPE_AREA: &str = "area";
+pub const SCOPE_CONNECTION: &str = "connection";
+pub const SCOPE_REGION: &str = "region";
+pub const SCOPE_REGION_PROPERTIES: &str = "region properties";
+pub const SCOPE_MORPHOLOGY: &str = "morphology";
+pub const SCOPE_PHYSIOLOGY: &str = "physiology";
+
+const WHY_DERIVED: &str = "derived from the rest of the genome, written again on save";
+const WHY_CLASSIFIERS: &str = "classifiers are not in the new core yet";
+const WHY_MODULATORS: &str = "modulators are not in the new core yet";
+const WHY_PLATES: &str = "io plates are not in the new core yet";
+const WHY_HISTORY: &str = "change history is not in the new core yet";
+const WHY_HOSTS: &str = "hosts are not in the new core yet";
+const WHY_LABEL: &str = "a label of the old file format";
+const WHY_MEMORY: &str = "memory settings are not in the new core yet";
+const WHY_NOT_IN_MODEL: &str = "not in the new neuron model yet";
+const WHY_OLD_PLACEMENT: &str = "placement of the old core, not needed";
+const WHY_SAME_AS: &str = "says the same as a key that is read";
+const WHY_IO: &str = "belongs to sensors and motors, which are not in the new core yet";
+const WHY_PLASTICITY: &str = "plasticity is not in the new core yet";
+const WHY_OLD_IGNORES: &str = "the old core does not use it for the forms that are converted";
+const WHY_PORTS: &str = "ports are not in the new core yet";
+const WHY_RUN_SETTING: &str = "a setting of the old runtime, not in the new core yet";
+const WHY_MORPHOLOGY_UNUSED: &str = "only read for the forms that are converted";
+const WHY_DESCRIPTION_ORIGINAL: &str = "read from the original file";
+
+/// Keys the step does not carry: (scope, key, reason). A key that is neither read nor listed here
+/// is reported as unaccounted
+pub const IGNORED_KEYS: &[(&str, &str, &str)] = &[
+    (SCOPE_GENOME, "classifiers", WHY_CLASSIFIERS),
+    (SCOPE_GENOME, "modulators", WHY_MODULATORS),
+    (SCOPE_GENOME, "io_plates", WHY_PLATES),
+    (SCOPE_GENOME, "change_history", WHY_HISTORY),
+    (SCOPE_GENOME, "hosts", WHY_HOSTS),
+    (SCOPE_GENOME, "signatures", WHY_DERIVED),
+    (SCOPE_GENOME, "stats", WHY_DERIVED),
+    (SCOPE_GENOME, "timestamp", WHY_DERIVED),
+    (SCOPE_GENOME, "version", WHY_LABEL),
+    (SCOPE_GENOME, "genome_description", WHY_DESCRIPTION_ORIGINAL),
+    (SCOPE_GENOME, "visualization_voxel_granularity_overrides", WHY_RUN_SETTING),
+    (SCOPE_PHYSIOLOGY, "evolution_burst_count", WHY_RUN_SETTING),
+    (SCOPE_PHYSIOLOGY, "ipu_idle_threshold", WHY_RUN_SETTING),
+    (SCOPE_PHYSIOLOGY, "lifespan_mgmt_interval", WHY_RUN_SETTING),
+    (SCOPE_PHYSIOLOGY, "max_age", WHY_RUN_SETTING),
+    (SCOPE_PHYSIOLOGY, "plasticity_queue_depth", WHY_RUN_SETTING),
+    (SCOPE_PHYSIOLOGY, "quantization_precision", WHY_RUN_SETTING),
+    (SCOPE_PHYSIOLOGY, "sleep", WHY_RUN_SETTING),
+    (SCOPE_AREA, "cortical_group", WHY_SAME_AS),
+    (SCOPE_AREA, "group_id", WHY_SAME_AS),
+    (SCOPE_AREA, "sub_group_id", WHY_IO),
+    (SCOPE_AREA, "coordinates_3d", WHY_SAME_AS),
+    (SCOPE_AREA, "cortical_dimensions", WHY_SAME_AS),
+    (SCOPE_AREA, "location_generation_type", WHY_OLD_PLACEMENT),
+    (SCOPE_AREA, "visualization", WHY_OLD_PLACEMENT),
+    (SCOPE_AREA, "burst_engine_active", WHY_NOT_IN_MODEL),
+    (SCOPE_AREA, "lifespan_growth_rate", WHY_MEMORY),
+    (SCOPE_AREA, "init_lifespan", WHY_MEMORY),
+    (SCOPE_AREA, "longterm_mem_threshold", WHY_MEMORY),
+    (SCOPE_AREA, "spike_train", WHY_IO),
+    (SCOPE_AREA, "dev_count", WHY_IO),
+    (SCOPE_AREA, "sensory_hold_last_frame", WHY_IO),
+    (SCOPE_AREA, "io_plate_id", WHY_PLATES),
+    (SCOPE_AREA, "memory_twin_of", WHY_MEMORY),
+    (SCOPE_AREA, "modulators", WHY_MODULATORS),
+    (SCOPE_AREA, "synapse_attractivity", WHY_OLD_IGNORES),
+    (SCOPE_AREA, "mp_change_mode", WHY_MEMORY),
+    (SCOPE_AREA, "mp_delta_quantization", WHY_MEMORY),
+    (SCOPE_AREA, "mp_learning_enabled", WHY_MEMORY),
+    (SCOPE_AREA, "mp_ratio_quantization", WHY_MEMORY),
+    (SCOPE_AREA, "min_window_activity", WHY_MEMORY),
+    (SCOPE_AREA, "scan_skip_density", WHY_MEMORY),
+    (SCOPE_AREA, "ltm_eviction", WHY_MEMORY),
+    (SCOPE_AREA, "memory_neuron_cap", WHY_MEMORY),
+    (SCOPE_AREA, "temporal_depth", WHY_MEMORY),
+    (SCOPE_AREA, "capture_max_bursts", WHY_MEMORY),
+    (SCOPE_AREA, "replay_trigger", WHY_MEMORY),
+    (SCOPE_CONNECTION, "morphology_scalar", WHY_OLD_IGNORES),
+    (SCOPE_CONNECTION, "plasticity_mode", WHY_PLASTICITY),
+    (SCOPE_CONNECTION, "plasticity_window", WHY_PLASTICITY),
+    (SCOPE_CONNECTION, "plasticity_constant", WHY_PLASTICITY),
+    (SCOPE_CONNECTION, "ltp_multiplier", WHY_PLASTICITY),
+    (SCOPE_CONNECTION, "ltd_multiplier", WHY_PLASTICITY),
+    (SCOPE_CONNECTION, "eligibility_decay_bursts", WHY_PLASTICITY),
+    (SCOPE_CONNECTION, "plasticity_eta", WHY_PLASTICITY),
+    (SCOPE_CONNECTION, "max_weight", WHY_PLASTICITY),
+    (SCOPE_CONNECTION, "one_sided_firing", WHY_PLASTICITY),
+    (SCOPE_CONNECTION, "classifier_instance_reward", WHY_PLASTICITY),
+    (SCOPE_CONNECTION, "reward_source_area", WHY_PLASTICITY),
+    (SCOPE_CONNECTION, "punishment_source_area", WHY_PLASTICITY),
+    (SCOPE_REGION, "region_type", WHY_LABEL),
+    (SCOPE_REGION, "regions", WHY_SAME_AS),
+    (SCOPE_REGION, "signature", WHY_DERIVED),
+    (SCOPE_REGION_PROPERTIES, "inputs", WHY_PORTS),
+    (SCOPE_REGION_PROPERTIES, "outputs", WHY_PORTS),
+    (SCOPE_REGION_PROPERTIES, "designated_inputs", WHY_PORTS),
+    (SCOPE_REGION_PROPERTIES, "designated_outputs", WHY_PORTS),
+    (SCOPE_REGION_PROPERTIES, "port_encoding", WHY_PORTS),
+    (SCOPE_REGION_PROPERTIES, "classifier_circuit", WHY_CLASSIFIERS),
+    (SCOPE_MORPHOLOGY, "class", WHY_LABEL),
+    (SCOPE_MORPHOLOGY, "morphology_name", WHY_LABEL),
+    (SCOPE_MORPHOLOGY, "mapper_morphology", WHY_MORPHOLOGY_UNUSED),
+    (SCOPE_MORPHOLOGY, "src_pattern", WHY_MORPHOLOGY_UNUSED),
+    (SCOPE_MORPHOLOGY, "src_seed", WHY_MORPHOLOGY_UNUSED),
+];
+
+//endregion
