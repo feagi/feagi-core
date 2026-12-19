@@ -5,6 +5,10 @@
 // properly expose internals
 
 
+// The REST server's router type nests deeply (one level per route and layer), and the compiler needs
+// more than the default depth to lay out its async body
+#![recursion_limit = "256"]
+
 pub mod runtimes;
 pub extern crate feagi_basis;
 

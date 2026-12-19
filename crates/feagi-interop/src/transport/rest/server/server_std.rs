@@ -5,6 +5,7 @@
 use crate::transport::rest::server::error::FeagiRestServerError;
 use crate::transport::rest::server::server_basis::routing::RestCategoryRoutes;
 use crate::transport::rest::server::server_basis::{build_router_with_routes, GroupRestRoutes, RestServerWorkerBuilder, HTTP_BUFFER_LEN};
+use crate::transport::rest::server::web_page_access::{WebPageAccess, WebPageAccessLayer};
 use core::future::Future;
 use core::marker::PhantomData;
 use feagi_basis::feagi_message::request::feagi_request_message_grouping::FeagiRequestCategoryGroup;
@@ -46,6 +47,11 @@ pub struct StdRestServerBuilder<Group> {
     /// how late a new connection is accepted and how long a `stop` waits while no connection is
     /// open. Shorter intervals wake the thread more often while idle
     pub accept_poll_interval: core::time::Duration,
+    /// Which web pages may use the server. Allowed pages get the cross-origin headers a browser
+    /// needs to read answers, and every other page is refused with 403 before anything is
+    /// acted on. Requests with no `Origin` header (programs) are not affected. Defaults to
+    /// this computer only
+    pub web_page_access: WebPageAccess,
     /// The OpenAPI document served at `OPEN_API_JSON_PATH`, built at compile time with
     /// `feagi_open_api_json!` for the same group. Without one, that path is answered with 404
     #[cfg(feature = "open_api_endpoint")]
@@ -58,6 +64,7 @@ impl<Group> RestServerWorkerBuilder<FeagiRequestResponseChannelsAllocBackend> fo
         StdRestServerBuilder {
             socket_address,
             accept_poll_interval: DEFAULT_ACCEPT_POLL_INTERVAL,
+            web_page_access: WebPageAccess::default(),
             #[cfg(feature = "open_api_endpoint")]
             open_api_json: None,
             _group: PhantomData,
@@ -93,6 +100,7 @@ where
         let routes = group.into_nested_categories(configurables);
         let (requester, requests) = FeagiRequestResponseChannelsAllocBackend::create_channels(REQUEST_QUEUE_CAPACITY);
         let accept_poll_interval = self.accept_poll_interval;
+        let web_page_access = self.web_page_access;
         #[cfg(feature = "open_api_endpoint")]
         let open_api_json = self.open_api_json;
         let handle = spawner.spawn_worker(move || {
@@ -104,6 +112,9 @@ where
 
             // TODO delete me
             let router = route_brain_visualizer_startup(router);
+
+            // Last, so it covers every route, including the ones added just above
+            let router = router.layer(WebPageAccessLayer::new(web_page_access));
 
             run_rest_server(listener, requests, accept_poll_interval, router)
         })?;

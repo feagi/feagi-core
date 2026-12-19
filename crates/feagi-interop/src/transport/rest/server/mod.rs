@@ -5,6 +5,7 @@
 
 pub mod error;
 pub mod server_basis;
+pub mod web_page_access;
 
 #[cfg(feature = "open_api_endpoint")]
 pub mod open_api_builder;
