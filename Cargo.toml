@@ -73,6 +73,12 @@ zenoh_ws = [
     "feagi-interop/transport_ws"
 ]
 
+# Reads genomes of the old FEAGI and converts them (the `migrate_genome` example)
+legacy-genomes = [
+    "std",
+    "feagi-migrator/legacy-genomes"
+]
+
 # TODO
 
 
@@ -99,6 +105,10 @@ serde_json = {workspace = true, optional = true, default-features = false}
 [[example]]
 name = "designer_brain_server"
 required-features = ["runtime_feagi_design_server"]
+
+[[example]]
+name = "migrate_genome"
+required-features = ["legacy-genomes"]
 
 
 # ============================================================================
