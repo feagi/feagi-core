@@ -85,6 +85,9 @@ jobs:
           done <<'SETS'
           -p feagi-basis --no-default-features
           -p feagi-basis --no-default-features --features alloc
+          -p feagi-basis --no-default-features --features log-tracing
+          -p feagi-basis --no-default-features --features log-defmt
+          -p feagi-basis --no-default-features --features log-tracing,log-defmt
           -p feagi-interop --no-default-features
           -p feagi-interop --no-default-features --features alloc
           -p feagi-interop --features std,swagger_web_ui
@@ -101,6 +104,40 @@ jobs:
             exit 1
           fi
           echo "All feature sets build"
+
+  log-macros:
+    name: Logging macros
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Logging macros without a logger
+        run: cargo test -p feagi-basis --test log_macros --locked
+
+      - name: Logging macros with tracing
+        run: cargo test -p feagi-basis --test log_macros --features log-tracing --locked
+
+      # A build without a log feature must not pull in a logging crate.
+      - name: No logging crate by default
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo tree -p feagi-basis --no-default-features -e normal --locked > tree.log
+          if grep -E '(^|[^a-z_-])(tracing|defmt)( |$)' tree.log; then
+            echo "feagi-basis pulls in a logging crate without a log feature"
+            exit 1
+          fi
+          echo "No tracing or defmt in feagi-basis without a log feature"
 
   lint-report:
     name: Lint report
