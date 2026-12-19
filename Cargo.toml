@@ -109,6 +109,7 @@ serde = {workspace = true, default-features = false}
 serde_json = {workspace = true, optional = true, default-features = false}
 
 [dev-dependencies]
+flate2 = "1.1.10"
 
 [[example]]
 name = "designer_brain_server"
@@ -117,6 +118,11 @@ required-features = ["runtime_feagi_design_server"]
 [[example]]
 name = "migrate_genome"
 required-features = ["legacy-genomes"]
+
+# Plays the recorded input of the old core on converted genomes, and compares every fire
+[[test]]
+name = "replay_recordings"
+required-features = ["legacy-genomes", "runtime_feagi_design_server"]
 
 
 # ============================================================================

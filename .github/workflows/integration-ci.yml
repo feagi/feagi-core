@@ -52,6 +52,10 @@ jobs:
       - name: Run all tests
         run: cargo test --workspace --locked --no-fail-fast
 
+      # Needs the old crates, to read the circuit's genome, so it is not part of the tests above
+      - name: Compare firing with a recording of the old core
+        run: cargo test --locked --features legacy-genomes --test replay_recordings
+
   feature-sets:
     name: Feature sets
     runs-on: ubuntu-latest

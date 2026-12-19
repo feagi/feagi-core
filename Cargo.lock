@@ -923,6 +923,7 @@ dependencies = [
  "feagi-interop",
  "feagi-migrator",
  "feagi-pns",
+ "flate2",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
