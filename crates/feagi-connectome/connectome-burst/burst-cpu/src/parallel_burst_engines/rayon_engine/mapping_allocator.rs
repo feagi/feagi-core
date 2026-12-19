@@ -1,0 +1,338 @@
+//! Adding mappings to the connectome. Every synapse of an area's incoming axon bundles has an input slot
+//! of its own, with those entering the same neuron next to each other. So adding a mapping moves the
+//! slots of the whole destination area, and every synapse already entering it has to be pointed to its
+//! new one
+// TODO adding several mappings into the same area does this for each. They should be added together
+
+use crate::parallel_burst_engines::rayon_engine::allocator::{AxonBundleDetails, CorticalAreaDetails, RayonConnectomeAllocator};
+use crate::parallel_burst_engines::rayon_engine::connectome::{
+    with_neuron_model, RayonConnectome, RayonDataAxonBundleModelElement, RayonDataSynapseModelElement, RayonNeuronModel, RayonSynapseElement, RayonSynapseModel,
+    RayonTableAxonBundleElement,
+};
+use crate::shared_structs::{InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots};
+use burst_basis::connectome_reshaping::{
+    ConnectomeReshapeError, ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd, ConnectomeReshapeStep, ConnectomeReshapeStepHandler,
+    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
+};
+use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelNeuronQuantIndex};
+use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
+use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, EngineSynapseIndex, SynapseCount, SynapseV2VModelParameter};
+use core::ops::Range;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
+
+impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ>, RayonConnectome<FIQ>>
+    for RayonConnectomeAllocator<FIQ>
+{
+    async fn handle_reshape(
+        &mut self,
+        step: ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<<ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
+        let mapping_axon_index = match step.synaptogenesis {
+            SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(s)) => self.add_mapping_entry(step.source_index, step.destination_index, s, data),
+        }?;
+        Ok(ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd { mapping_axon_index })
+    }
+}
+
+/// Where the input slots of an area will be
+struct InputSlotsPlan {
+    level: DecimalQuantizationLevel,
+    /// Synapses entering each neuron of the area, by local index
+    inputs_per_neuron: Vec<usize>,
+    slots: Range<usize>,
+    /// How many slots must be added for `slots` to exist
+    additional_slots: usize,
+    /// The free slots of this quantization once `slots` is in use
+    free_after: Vec<Range<usize>>,
+}
+
+impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
+    /// Adds an axon bundle and its synapses. Everything that can fail is checked first, so an error
+    /// that isn't corruption changed nothing
+    // TODO check the layouts of the mapper are those of the areas
+    fn add_mapping_entry<SM: RayonSynapseModel>(
+        &mut self,
+        source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        synaptogenesis: impl VoxelToVoxelSynaptogenesis<FIQ, SM>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, ConnectomeReshapeError<FIQ>> {
+        synaptogenesis.check_against_rule().map_err(|_| ConnectomeReshapeError::InvalidSynaptogenesis)?;
+        let mapper = synaptogenesis.connectivity_rule().clone();
+        let source_neuron_start = self.area_details(&source_index)?.occupied_phase_2_engine_neuron_slots.0.quant_to_usize();
+
+        // The vectors per synapse model are never longer than these, so always fit too
+        let synapse_start = data.phase_5_synapse_dynamics.synapses.len();
+        let number_bundles = data.table_axon_bundle.axon_bundle_lookups.len();
+        if !fits::<FIQ::SynapseIndexCountQuant>(synapse_start, mapper.number_of_neuron_pairs().quant_to_usize())
+            || !fits::<FIQ::AxonBundleIndexCountQuant>(number_bundles, 1)
+        {
+            return Err(ConnectomeReshapeError::TooManySynapses);
+        }
+        let input_slots_plan = self.plan_input_slots(&destination_index, &mapper, data)?;
+
+        // Nothing below can fail unless the connectome is already corrupted
+        let engine_synapse_start = EngineSynapseIndex::quant_from_usize_unchecked(synapse_start);
+        let axon_bundle = EngineAxonBundleIndex::quant_from_usize_unchecked(number_bundles);
+
+        let mut is_stored = true;
+        mapper.for_each_synapse(|synapse| {
+            let source_neuron = EngineNeuronIndex::quant_from_usize_unchecked(source_neuron_start + synapse.source_neuron_index.quant_to_usize());
+            // The slot is set once the input slots are laid out
+            let element = RayonSynapseElement { axon_bundle, source_neuron, output_slot: NeuronInputSlotIndex::QUANT_ZERO };
+            is_stored &= data.phase_5_synapse_dynamics.synapses.push(element).is_ok();
+        });
+
+        let collections = SM::collections_mut(data);
+        let model_synapse_quant_start = QuantizedUnsignedIntegerTrait::quant_from_usize_unchecked(collections.synapses.len());
+        mapper.for_each_synapse(|synapse| {
+            let (internal, scratch, variance) = synaptogenesis.spawn_synapse_data_at(&synapse);
+            is_stored &= collections.synapses.push(RayonDataSynapseModelElement { internal, scratch, variance }).is_ok();
+        });
+        let (properties, internal, scratch, variance) = synaptogenesis.into_axon_bundle_data();
+        let model_axon_bundle_quant_start = collections
+            .axon_bundles
+            .push(RayonDataAxonBundleModelElement { properties, internal, scratch, variance })
+            .map_err(|_| ConnectomeReshapeError::UnknownFailure)?;
+
+        is_stored &= data
+            .table_axon_bundle
+            .axon_bundle_lookups
+            .push(RayonTableAxonBundleElement {
+                source_cortical_index: source_index,
+                destination_cortical_index: destination_index,
+                engine_synapse_start,
+                model_synapse_quant_start,
+                model_axon_bundle_quant_start,
+                synapse_model_quant_identifier: SM::DEFINITION,
+            })
+            .is_ok();
+        // Only bundles with data to change have dynamics to run
+        if !(<SM::AxonBundleDataInternal as SynapseV2VModelParameter<SM>>::CAN_SKIP && <SM::AxonBundleDataScratch as SynapseV2VModelParameter<SM>>::CAN_SKIP) {
+            is_stored &= data.phase_4_axon_bundle_dynamics.axon_bundle_indexes_dynamics.push(axon_bundle).is_ok();
+        }
+        if !is_stored {
+            return Err(ConnectomeReshapeError::UnknownFailure);
+        }
+
+        self.axon_bundles.push(Some(AxonBundleDetails { mapper, engine_synapse_start }));
+        self.area_details_mut(&source_index)?.outgoing_axon_bundles.push(axon_bundle);
+        self.area_details_mut(&destination_index)?.incoming_axon_bundles.push(axon_bundle);
+
+        self.lay_out_input_slots(&destination_index, input_slots_plan, data)?;
+        self.recount_outgoing_connections(&source_index, data)?;
+        Ok(axon_bundle)
+    }
+
+    /// Finds where the input slots of an area go once `new_mapper` enters it too. Changes nothing
+    fn plan_input_slots(
+        &self,
+        destination_index: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        new_mapper: &ConnectivityRuleMapperEnum<FIQ>,
+        data: &RayonConnectome<FIQ>,
+    ) -> Result<InputSlotsPlan, ConnectomeReshapeError<FIQ>> {
+        let details = self.area_details(destination_index)?;
+        let level = with_neuron_model!(
+            details.neuron_model,
+            NM => <NM as MembranePotentialQuantization>::MEMBRANE_POTENTIAL_QUANT_LEVEL,
+            _ => return Err(ConnectomeReshapeError::UnknownFailure)
+        );
+        let number_slots = data.neuron_input_slots.len_of(level).ok_or(ConnectomeReshapeError::UnknownFailure)?;
+
+        let mut inputs_per_neuron = vec![0; number_neurons(details)];
+        let mut count_inputs = |mapper: &ConnectivityRuleMapperEnum<FIQ>| {
+            mapper.for_each_synapse(|synapse| inputs_per_neuron[synapse.destination_neuron_index.quant_to_usize()] += 1);
+        };
+        for axon_bundle in &details.incoming_axon_bundles {
+            count_inputs(&self.bundle_details(axon_bundle)?.mapper);
+        }
+        count_inputs(new_mapper);
+        let needed: usize = inputs_per_neuron.iter().sum();
+
+        // What a slot holds only matters within a burst, so the new slots may overlap the current ones
+        let mut free_after = self.input_slots_free.iter().find(|(l, _)| *l == level).map(|(_, free)| free.clone()).unwrap_or_default();
+        give_back(&mut free_after, details.occupied_input_slots.clone());
+        let slots = take_first_fit_or_end(&mut free_after, needed, number_slots);
+        let additional_slots = slots.end.saturating_sub(number_slots);
+        if !fits::<FIQ::SynapseIndexCountQuant>(number_slots, additional_slots) {
+            return Err(ConnectomeReshapeError::TooManySynapses);
+        }
+        Ok(InputSlotsPlan { level, inputs_per_neuron, slots, additional_slots, free_after })
+    }
+
+    /// Gives every neuron of an area its input slots, and every synapse entering it one of those
+    fn lay_out_input_slots(
+        &mut self,
+        destination_index: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        plan: InputSlotsPlan,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<(), ConnectomeReshapeError<FIQ>> {
+        data.neuron_input_slots.grow(plan.level, plan.additional_slots);
+        match self.input_slots_free.iter_mut().find(|(level, _)| *level == plan.level) {
+            Some((_, free)) => *free = plan.free_after,
+            None => self.input_slots_free.push((plan.level, plan.free_after)),
+        }
+        let details = self.area_details_mut(destination_index)?;
+        details.occupied_input_slots = plan.slots.clone();
+        let engine_neuron_start = details.occupied_phase_2_engine_neuron_slots.0.quant_to_usize();
+
+        // Where the next synapse entering each neuron goes
+        let mut next_slots = Vec::with_capacity(plan.inputs_per_neuron.len());
+        let mut start = plan.slots.start;
+        for (neuron, count) in plan.inputs_per_neuron.iter().enumerate() {
+            let inputs = match count {
+                0 => NeuronInputSlots::NONE,
+                _ => NeuronInputSlots {
+                    start: NeuronInputSlotIndex::quant_from_usize_unchecked(start),
+                    count: SynapseCount::quant_from_usize_unchecked(*count),
+                },
+            };
+            data.phase_6_consolidator_dynamics
+                .neuron_inputs
+                .set(EngineNeuronIndex::quant_from_usize_unchecked(engine_neuron_start + neuron), inputs)
+                .ok_or(ConnectomeReshapeError::UnknownFailure)?;
+            next_slots.push(start);
+            start += count;
+        }
+
+        for axon_bundle in &self.area_details(destination_index)?.incoming_axon_bundles {
+            let bundle = self.bundle_details(axon_bundle)?;
+            let synapse_start = bundle.engine_synapse_start.quant_to_usize();
+            let mut is_stored = true;
+            bundle.mapper.for_each_synapse(|synapse| {
+                let next_slot = &mut next_slots[synapse.destination_neuron_index.quant_to_usize()];
+                let synapse_index = EngineSynapseIndex::quant_from_usize_unchecked(synapse_start + synapse.synapse_index.quant_to_usize());
+                match data.phase_5_synapse_dynamics.synapses.get_mut(synapse_index) {
+                    Some(element) => element.output_slot = NeuronInputSlotIndex::quant_from_usize_unchecked(*next_slot),
+                    None => is_stored = false,
+                }
+                *next_slot += 1;
+            });
+            if !is_stored {
+                return Err(ConnectomeReshapeError::UnknownFailure);
+            }
+        }
+        Ok(())
+    }
+
+    /// Sets how many synapses leave each neuron of an area, over all its outgoing axon bundles
+    fn recount_outgoing_connections(
+        &self,
+        source_index: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<(), ConnectomeReshapeError<FIQ>> {
+        let details = self.area_details(source_index)?;
+        let mut outputs_per_neuron = vec![0; number_neurons(details)];
+        for axon_bundle in &details.outgoing_axon_bundles {
+            self.bundle_details(axon_bundle)?
+                .mapper
+                .for_each_synapse(|synapse| outputs_per_neuron[synapse.source_neuron_index.quant_to_usize()] += 1);
+        }
+
+        let model_neuron_start = details.occupied_model_neuron_slots.0.quant_to_usize();
+        with_neuron_model!(
+            details.neuron_model,
+            NM => set_outgoing_connections::<FIQ, NM>(model_neuron_start, &outputs_per_neuron, data),
+            _ => Err(ConnectomeReshapeError::UnknownFailure)
+        )
+    }
+
+    fn area_details(
+        &self,
+        index: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    ) -> Result<&CorticalAreaDetails<FIQ>, ConnectomeReshapeError<FIQ>> {
+        self.cortical_areas
+            .get(index.quant_to_usize())
+            .and_then(Option::as_ref)
+            .ok_or(ConnectomeReshapeError::InvalidCorticalAreaIndex(*index))
+    }
+
+    fn area_details_mut(
+        &mut self,
+        index: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    ) -> Result<&mut CorticalAreaDetails<FIQ>, ConnectomeReshapeError<FIQ>> {
+        self.get_cortical_details_mut(index).ok_or(ConnectomeReshapeError::InvalidCorticalAreaIndex(*index))
+    }
+
+    /// Of an axon bundle of an existing area, so it missing means corruption
+    fn bundle_details(
+        &self,
+        index: &EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>,
+    ) -> Result<&AxonBundleDetails<FIQ>, ConnectomeReshapeError<FIQ>> {
+        self.axon_bundles.get(index.quant_to_usize()).and_then(Option::as_ref).ok_or(ConnectomeReshapeError::UnknownFailure)
+    }
+}
+
+/// [`RayonConnectomeAllocator::recount_outgoing_connections`], for the neuron model of the area
+fn set_outgoing_connections<FIQ: FeagiIndexQuantization, NM: RayonNeuronModel>(
+    model_neuron_start: usize,
+    outputs_per_neuron: &[usize],
+    data: &mut RayonConnectome<FIQ>,
+) -> Result<(), ConnectomeReshapeError<FIQ>> {
+    let neurons = NM::collections_mut(data).neurons;
+    for (neuron, count) in outputs_per_neuron.iter().enumerate() {
+        neurons
+            .get_mut(NeuronModelNeuronQuantIndex::quant_from_usize_unchecked(model_neuron_start + neuron))
+            .ok_or(ConnectomeReshapeError::UnknownFailure)?
+            .inversed_outgoing_connection_count =
+            InverseOutgoingConnectionCount::new_from_count::<FIQ>(FIQ::SynapseIndexCountQuant::quant_from_usize_unchecked(*count));
+    }
+    Ok(())
+}
+
+fn number_neurons<FIQ: FeagiIndexQuantization>(details: &CorticalAreaDetails<FIQ>) -> usize {
+    let (start, end) = details.occupied_phase_2_engine_neuron_slots;
+    end.quant_to_usize() - start.quant_to_usize()
+}
+
+/// If a vector indexed by `Q` can grow by `additional` elements
+fn fits<Q: QuantizedUnsignedIntegerTrait>(length: usize, additional: usize) -> bool {
+    length.checked_add(additional).is_some_and(|total| total <= Q::QUANT_MAX_USIZE)
+}
+
+/// Adds a range back to the free ranges, joining it with those it touches
+fn give_back(free: &mut Vec<Range<usize>>, range: Range<usize>) {
+    if range.is_empty() {
+        return;
+    }
+    let position = free.partition_point(|other| other.start < range.start);
+    free.insert(position, range);
+    free.dedup_by(|next, previous| {
+        let touches = previous.end == next.start;
+        if touches {
+            previous.end = next.end;
+        }
+        touches
+    });
+}
+
+/// Takes `count` from the first free range large enough. If there is none, the range returned is at
+/// the end, so goes past `length`
+fn take_first_fit_or_end(free: &mut Vec<Range<usize>>, count: usize, length: usize) -> Range<usize> {
+    if count == 0 {
+        return 0..0;
+    }
+    if let Some(position) = free.iter().position(|range| range.len() >= count) {
+        let start = free[position].start;
+        free[position].start += count;
+        if free[position].is_empty() {
+            free.remove(position);
+        }
+        return start..start + count;
+    }
+    let start = match free.last() {
+        Some(last) if last.end == length => {
+            let start = last.start;
+            free.pop();
+            start
+        }
+        _ => length,
+    };
+    start..start + count
+}

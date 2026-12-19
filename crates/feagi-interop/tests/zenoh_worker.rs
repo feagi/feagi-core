@@ -6,13 +6,18 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use feagi_basis::parallelism::block_on_thread;
+use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelTransmitter;
+use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
 use feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
 use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
 use feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfigurationBuilder, ZenohConfigurationError};
 use feagi_interop::transport::zenoh::zenoh_liveliness_path::{FeagiNodeLivelinessPath, FeagiNodeLivelinessPathConfigurables};
+use feagi_interop::transport::zenoh::zenoh_published_stream::ZenohPublishedStream;
+use feagi_interop::transport::zenoh::zenoh_visualization_key::neuron_visualization_key;
 use feagi_interop::transport::zenoh::zenoh_worker_builder::ZenohWorkerBuilder;
+use feagi_interop::transport::zenoh::zenoh_worker_requests::ZenohItem;
 use zenoh::Wait;
 
 /// A localhost address nothing is listening on
@@ -79,7 +84,7 @@ fn server_announces_itself_and_clients_can_reach_it() {
     server_configuration.set_ws_server_bind(address);
     let server_builder = ZenohWorkerBuilder::new(server_configuration.build().unwrap(), flags(FeagiRole::FeagiBrainDesignerMode));
     let server_id = server_builder.feagi_node_id();
-    let (mut server, ()) = server_builder.build_worker(&FeagiStdThreadSpawner, ()).expect("server worker starts");
+    let (mut server, ()) = server_builder.build_worker(&FeagiStdThreadSpawner, None).expect("server worker starts");
 
     // A plain client sees the server's token, with the flags it was built with
     let observer = plain_client(address);
@@ -94,7 +99,7 @@ fn server_announces_itself_and_clients_can_reach_it() {
     client_configuration.set_ws_client_target(address);
     let client_builder = ZenohWorkerBuilder::new(client_configuration.build().unwrap(), flags(FeagiRole::FeagiViewerEditor));
     let client_path = FeagiNodeLivelinessPathConfigurables::new(client_builder.feagi_node_id());
-    let (mut client, ()) = client_builder.build_worker(&FeagiStdThreadSpawner, ()).expect("client worker starts");
+    let (mut client, ()) = client_builder.build_worker(&FeagiStdThreadSpawner, None).expect("client worker starts");
     wait_for_liveliness_keys(&observer, |keys| {
         keys.iter().any(|key| FeagiNodeLivelinessPath::parse_key(&client_path, key).is_some())
     });
@@ -115,6 +120,50 @@ fn server_announces_itself_and_clients_can_reach_it() {
 fn client_without_a_server_fails_to_start() {
     let mut configuration = ZenohConfigurationBuilder::new();
     configuration.set_ws_client_target(free_address());
-    let result = ZenohWorkerBuilder::new(configuration.build().unwrap(), FeagiNodeFlags::new()).build_worker(&FeagiStdThreadSpawner, ());
+    let result = ZenohWorkerBuilder::new(configuration.build().unwrap(), FeagiNodeFlags::new()).build_worker(&FeagiStdThreadSpawner, None);
     assert!(result.is_err());
+}
+
+#[test]
+fn stream_is_published_until_the_worker_stops() {
+    let address = free_address();
+    let mut configuration = ZenohConfigurationBuilder::new();
+    configuration.set_ws_server_bind(address);
+    let builder = ZenohWorkerBuilder::new(configuration.build().unwrap(), flags(FeagiRole::FeagiBrainDesignerMode));
+    let key = neuron_visualization_key(builder.feagi_node_id());
+
+    let (transmitter, receiver) = FeagiChannelAllocBuilder::create_channels(2);
+    let stream = ZenohPublishedStream::new(key.as_str().to_string(), receiver, |item: &ZenohItem<u8>| vec![7, item.0.unwrap()]);
+    let (mut server, ()) = builder.build_worker(&FeagiStdThreadSpawner, Some(stream)).expect("server worker starts");
+
+    let client = plain_client(address);
+    let subscriber = client.declare_subscriber(key.as_str()).wait().expect("subscribed");
+    // The worker may take a moment to know of the subscriber, so the first ones can go nowhere
+    let mut received = None;
+    for item in 0..100u8 {
+        transmitter.try_send(ZenohItem(Some(item))).expect("the worker empties the channel");
+        if let Ok(Some(sample)) = subscriber.recv_timeout(std::time::Duration::from_millis(50)) {
+            received = Some((item, sample.payload().to_bytes().into_owned()));
+            break;
+        }
+    }
+    let (item, payload) = received.expect("a published item is received");
+    assert_eq!(payload, [7, item]);
+
+    // Commands are still answered, and stopping drops the receiver
+    block_on_thread(server.stop()).expect("server worker stops");
+    server.join().expect("server worker exits");
+    assert!(transmitter.try_send(ZenohItem(Some(0))).is_err());
+
+    // A stream nothing sends to anymore does not keep the worker busy or end it
+    let mut configuration = ZenohConfigurationBuilder::new();
+    configuration.set_ws_server_bind(free_address());
+    let (transmitter, receiver) = FeagiChannelAllocBuilder::create_channels(2);
+    drop(transmitter);
+    let stream = ZenohPublishedStream::new("feagi/test".to_string(), receiver, |item: &ZenohItem<u8>| vec![item.0.unwrap()]);
+    let (mut server, ()) = ZenohWorkerBuilder::new(configuration.build().unwrap(), FeagiNodeFlags::new())
+        .build_worker(&FeagiStdThreadSpawner, Some(stream))
+        .expect("server worker starts");
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    block_on_thread(server.stop()).expect("server worker still runs");
 }

@@ -64,6 +64,7 @@ define_request_message_category! {
             description: "Get comprehensive system health including burst engine status, neuron/synapse counts and genome availability",
             alloc_only: true,
             response: {
+                protocol: String, "Which protocol clients get data streams over: always zenoh. Servers of the legacy protocol don't have this field",
                 burst_engine: bool, "Whether the burst engine is running",
                 connected_agents: Option<i32>, "Number of connected agents",
                 influxdb_availability: bool, "Whether InfluxDB is available",

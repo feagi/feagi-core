@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{stand_in_connectome, ConnectomeAsked, FIQ};
+use common::{stand_in_connectome, ConnectomeAsked, FIQ, VISUALIZATION_BYTES_PER_AREA};
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
@@ -13,6 +13,7 @@ use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_genome::genome_worker::genome_server::requests::category_structs::GenomeManagerRequesters;
 use feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
+use std::collections::HashMap;
 
 type Requesters = GenomeManagerRequesters<FeagiRequestResponseChannelsAllocBackend>;
 type CreateResult = Result<CreateCustomCorticalAreaFeagiRequestMessageResponse, CreateCustomCorticalAreaFeagiRequestMessageError>;
@@ -23,7 +24,7 @@ fn asked_by(requests: impl FnOnce(&mut Requesters, String, String)) -> Vec<Conne
     let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(30.0).unwrap()).export_as_storage_genome_lite();
     let root = genome.get_root_brain_region_id().to_uuid_string();
     let inner = genome.get_inner_brain_regions().keys().next().unwrap().to_uuid_string();
-    let number_asked_on_load = genome.get_cortical_areas().len() + 2; // The burst rate and resuming
+    let number_asked_on_load = genome.get_cortical_areas().len() + 2 + 2; // Its mapping entries, the burst rate, and resuming
 
     let (connectome_requester, connectome) = stand_in_connectome();
     let builder = GenomeManagerWorkerBuilder::with_genome(GenomeStorageLiteOrFull::Lite(genome));
@@ -105,4 +106,31 @@ fn invalid_custom_areas_change_nothing() {
         assert!(!names.cortical_area_name_list.contains(&"Custom".to_string()));
     });
     assert!(asked.is_empty());
+}
+
+/// The change counter, and where the visualization of each area starts by its ID
+fn read_visualization_context(requesters: &mut Requesters) -> (usize, HashMap<String, usize>) {
+    let request = CorticalAreaRequests::ReadVisualizationContext(ReadVisualizationContextFeagiRequestMessage {});
+    let CorticalAreaResponses::ReadVisualizationContext(Ok(context)) = block_on_thread(requesters.cortical_area.make_request(request)).unwrap() else {
+        panic!("visualization context could not be read")
+    };
+    let starts = context.read_start_byte_indexes.iter().map(|(id, start)| (id.as_str().to_string(), *start as usize)).collect();
+    (context.change_counter as usize, starts)
+}
+
+#[test]
+fn visualization_context_follows_added_areas() {
+    asked_by(|requesters, _, inner| {
+        let (number_loaded, before) = read_visualization_context(requesters);
+        let mut starts: Vec<usize> = before.values().copied().collect();
+        starts.sort();
+        // In whichever order they were loaded
+        assert_eq!(starts, (0..number_loaded).map(|area| area * VISUALIZATION_BYTES_PER_AREA).collect::<Vec<_>>());
+
+        let created = create(requesters, inner, [3, 4, 5]).unwrap();
+        let (change_counter, mut after) = read_visualization_context(requesters);
+        assert_eq!(change_counter, number_loaded + 1);
+        assert_eq!(after.remove(created.cortical_id.as_str()), Some(number_loaded * VISUALIZATION_BYTES_PER_AREA));
+        assert_eq!(after, before);
+    });
 }

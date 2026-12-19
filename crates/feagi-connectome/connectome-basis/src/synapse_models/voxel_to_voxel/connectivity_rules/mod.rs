@@ -138,6 +138,20 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
         }
     }
 
+    /// Calls `f` with every synapse to generate, in the order of [`ConnectivityRuleMapper::iter`].
+    /// Takes a closure instead of returning an iterator, as each mapper has its own iterator type
+    pub fn for_each_synapse(&self, f: impl FnMut(VoxelToVoxelGeneratedSynapseMapping<FIQ>)) {
+        match &self {
+            ConnectivityRuleMapperEnum::KnownList(a) => {a.iter().for_each(f)}
+            ConnectivityRuleMapperEnum::AllToAll(a) => {a.iter().for_each(f)}
+            ConnectivityRuleMapperEnum::AllToVoxel(a) => {a.iter().for_each(f)}
+            ConnectivityRuleMapperEnum::Pattern(a) => {a.iter().for_each(f)}
+            ConnectivityRuleMapperEnum::SingleVoxelMap(a) => {a.iter().for_each(f)}
+            ConnectivityRuleMapperEnum::VoxelToAll(a) => {a.iter().for_each(f)}
+            ConnectivityRuleMapperEnum::Vector(a) => {a.iter().for_each(f)}
+        }
+    }
+
     pub fn number_skipped_neuron_pairs(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant> {
         match &self {
             ConnectivityRuleMapperEnum::KnownList(a) => {a.number_skipped_synapses()}

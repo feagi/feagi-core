@@ -147,11 +147,10 @@ pub(crate) mod sealed {
             synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
         ) -> SMV2VData<Self::SynaptogenesisTag<FIQ>>;
 
-        /// Converts synaptogenesis from the form this density holds to a generator. May drop per
-        /// synapse data
-        fn synaptogenesis_into_generator<FIQ: FeagiIndexQuantization>(
+        /// Holds synaptogenesis as a storage or generator, without converting it
+        fn synaptogenesis_into_storage_or_generator<FIQ: FeagiIndexQuantization>(
             synaptogenesis: SMV2VData<Self::SynaptogenesisTag<FIQ>>,
-        ) -> SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>;
+        ) -> SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>;
     }
     
     /// Allows the use of storage or generator types (storage being a full replica but very large in memory)
@@ -171,10 +170,10 @@ pub(crate) mod sealed {
             synaptogenesis
         }
 
-        fn synaptogenesis_into_generator<FIQ: FeagiIndexQuantization>(
+        fn synaptogenesis_into_storage_or_generator<FIQ: FeagiIndexQuantization>(
             synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
-        ) -> SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>> {
-            synaptogenesis.into_generator()
+        ) -> SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>> {
+            synaptogenesis
         }
     }
 
@@ -196,10 +195,10 @@ pub(crate) mod sealed {
             synaptogenesis.into_generator()
         }
 
-        fn synaptogenesis_into_generator<FIQ: FeagiIndexQuantization>(
+        fn synaptogenesis_into_storage_or_generator<FIQ: FeagiIndexQuantization>(
             synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
-        ) -> SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>> {
-            synaptogenesis
+        ) -> SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>> {
+            synaptogenesis.into()
         }
     }
 }

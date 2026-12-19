@@ -11,16 +11,18 @@ use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, N
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::{HashMap, HashSet};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, NeuronVisualizationVoxelByteIndex};
+use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, VisualizationStructureChangeCounter};
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditResultantEnum};
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum};
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
 use feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleMappingContainerEnum, ConnectivityRuleIdentifier};
-use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingVoxelToVoxelContainer;
-use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
+use crate::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
+use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
 use crate::data::genomes::storage::{GenomeStorage, GenomeStorageLiteOrFull};
 use crate::data::genomes::storage::sealed::GenesisDensity;
 
@@ -29,11 +31,13 @@ pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     pub state: DesignerGenomeState,
     /// The burst rate. Private as the connectome must be told of changes, see `set_target_frequency`
     target_frequency: TargetFrequency,
+    /// Which structure of the visualization feed the read start indexes of the cortical areas are for
+    visualization_change_counter: VisualizationStructureChangeCounter,
     pub root_brain_region: (BrainRegionContainer<BrainRegionHierarchyContextRoot>, BrainRegionDesignerContext),
     pub inner_brain_regions: HashMap<BrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, BrainRegionDesignerContext)>,
     pub cortical_areas: HashMap<CorticalIdentifier, (CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>, CorticalAreaDesignerContext<FIQ>)>,
     pub connectivity_rules:  HashMap<ConnectivityRuleIdentifier, (ConnectivityRuleMappingContainerEnum<FIQ>, ConnectivityRulesDesignerContext)>,
-    pub mappings_voxel_to_voxel: HashMap<CorticalMappingVoxelToVoxelIdentifier, CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>>,
+    pub mappings_voxel_to_voxel: HashMap<CorticalMappingVoxelToVoxelIdentifier, (CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>, CorticalMappingDesignerContext<FIQ>)>,
 }
 
 
@@ -55,6 +59,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             connectome,
             state: DesignerGenomeState::WaitingOnNPU,
             target_frequency: storage.target_frequency,
+            visualization_change_counter: VisualizationStructureChangeCounter(0),
             root_brain_region: (
                 storage.root_brain_region,
                 BrainRegionDesignerContext::default()
@@ -86,16 +91,16 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             // TODO actual error handling. A genome missing areas isn't usable, as mappings refer to them
             designer.insert_cortical_area(cortical_id, area).await.expect("Failed to add a cortical area of the genome to the connectome");
         }
-        if adds_cortical_areas {
-            designer.resume_connectome().await.expect("Failed to resume the connectome after adding cortical areas");
-        }
-
         // Must be after the cortical areas and connectivity rules, as mappings refer to them
         for (mapping_id, mapping) in storage.mappings_voxel_to_voxel {
-            // TODO use synaptogenesis on connectome. Until then, any stored per synapse data (from a
-            // full storage genome) is lost here, as the designer only keeps the generator
-            let mapping = mapping.convert_synaptogenesis(Density::synaptogenesis_into_generator);
-            designer.insert_mapping_voxel_to_voxel(mapping_id, mapping);
+            let mapping = mapping.convert_synaptogenesis(Density::synaptogenesis_into_storage_or_generator);
+            // TODO actual error handling
+            designer.insert_mapping_voxel_to_voxel(mapping_id, mapping).await.expect("Failed to add a mapping of the genome to the connectome");
+        }
+
+        // Every edit above pauses the connectome. Without areas there are no mappings either
+        if adds_cortical_areas {
+            designer.resume_connectome().await.expect("Failed to resume the connectome after loading the genome");
         }
 
         designer
@@ -207,15 +212,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
 
         let generator = new_area.neurogenesis.copy_neurogenesis_as_generator();
-        let cortical_area_index = self.add_cortical_area_to_connectome(new_area.neurogenesis.into_storage_or_generator()).await?;
+        let added = self.add_cortical_area_to_connectome(new_area.neurogenesis.into_storage_or_generator()).await?;
+        self.visualization_change_counter = added.visualization_change_counter;
 
         let parent_region_id = new_area.parent_region.clone();
         let context = CorticalAreaDesignerContext {
             incoming_mappings: Default::default(),
             outgoing_mappings: Default::default(),
-            cortical_area_index,
-            // TODO the connectome doesn't give this yet
-            visualization_array_read_start_index: CorticalAreaVisualizationContext::<FIQ>::DimensionalVoxelIndex(NeuronVisualizationVoxelByteIndex::QUANT_ZERO),
+            cortical_area_index: added.new_cortical_index,
+            visualization_array_read_start_index: CorticalAreaVisualizationContext::DimensionalVoxelIndex(added.visualization_start_index),
             engine_index: BurstEngineIndex(0),
         };
         self.cortical_areas.insert(
@@ -237,15 +242,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     }
 
-    /// Adds a cortical area to only the connectome, giving the index it is stored under there
+    /// Adds a cortical area to only the connectome, giving where it is stored there
     async fn add_cortical_area_to_connectome(
         &mut self,
         neurogenesis: CorticalTypedStorageOrGenerator<FIQ>,
-    ) -> Result<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, GenomeConnectomeEditError<FIQ>> {
+    ) -> Result<ConnectomeReshapeResultantCorticalAreaAdd<FIQ>, GenomeConnectomeEditError<FIQ>> {
         let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis.into() };
         match self.connectome.make_request(NeuralProcessingUnitRequest::ConnectomeEdit(SingleEngineIndexing, add.into())).await? {
             NeuralProcessingUnitResultant::ConnectomeEdit(_, result) => match result? {
-                ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => Ok(added.new_cortical_index),
+                ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => Ok(added),
                 _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
             },
             _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
@@ -296,14 +301,40 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     // TODO add checks
-    /// Inserts a mapping, updating the contexts of the cortical areas and connectivity rules it uses
-    pub(crate) fn insert_mapping_voxel_to_voxel(
+    // TODO if the connectome fails an entry, those before it stay in the connectome but not in the
+    //  genome. It can't remove mappings yet
+    /// Adds every entry of a mapping to the connectome, then the mapping to the genome, updating the
+    /// contexts of the cortical areas and connectivity rules it uses. The connectome gets the
+    /// synaptogenesis as is (so including any stored synapse data), while the genome only keeps it as a
+    /// generator
+    ///
+    /// This pauses the connectome, so call `resume_connectome` once done with all edits
+    pub(crate) async fn insert_mapping_voxel_to_voxel(
         &mut self,
         this_id: CorticalMappingVoxelToVoxelIdentifier,
-        new_mapping: CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
-    ) {
+        new_mapping: CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
+    ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
 
         // TODO confirm no collisions
+
+        let index_of = |id, error| self.cortical_areas.get(id).expect(error).1.cortical_area_index;
+        let source_index = index_of(&this_id.source, "Tried to insert mapping with invalid source area");
+        let destination_index = index_of(&this_id.destination, "Tried to insert mapping with invalid destination area");
+        for entry in new_mapping.get_mappings().values() {
+            assert!(self.connectivity_rules.contains_key(&entry.connectivity_rule_id()), "Tried to insert mapping with invalid connectivity rule");
+        }
+
+        let mut genome_entries = HashMap::new();
+        let mut context = CorticalMappingDesignerContext { axon_bundle_indexes: HashMap::new() };
+        for (entry_id, entry) in new_mapping.into_mappings() {
+            let connectivity_rule_id = entry.connectivity_rule_id();
+            let synaptogenesis = entry.into_synapse_model_parameters();
+            let generator = synaptogenesis.copy_as_generator();
+            let axon_bundle_index = self.add_mapping_entry_to_connectome(source_index, destination_index, synaptogenesis).await?;
+            context.axon_bundle_indexes.insert(entry_id.clone(), axon_bundle_index);
+            genome_entries.insert(entry_id, CorticalMappingEntryContainer::new(connectivity_rule_id, generator));
+        }
+        let new_mapping = CorticalMappingVoxelToVoxelContainer::new(genome_entries);
 
         for entry in new_mapping.get_mappings().values() {
             self.connectivity_rules
@@ -326,7 +357,25 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             .incoming_mappings
             .insert(this_id.source);
 
-        self.mappings_voxel_to_voxel.insert(this_id, new_mapping);
+        self.mappings_voxel_to_voxel.insert(this_id, (new_mapping, context));
+        Ok(())
+    }
+
+    /// Adds a mapping entry to only the connectome, giving the axon bundle index it is stored under there
+    async fn add_mapping_entry_to_connectome(
+        &mut self,
+        source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
+    ) -> Result<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, GenomeConnectomeEditError<FIQ>> {
+        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { source_index, destination_index, synaptogenesis };
+        match self.connectome.make_request(NeuralProcessingUnitRequest::ConnectomeEdit(SingleEngineIndexing, add.into())).await? {
+            NeuralProcessingUnitResultant::ConnectomeEdit(_, result) => match result? {
+                ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added)) => Ok(added.mapping_axon_index),
+                _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+            },
+            _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+        }
     }
 
     //endregion
@@ -337,6 +386,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// The burst rate, as last set. Doesn't ask the connectome
     pub fn get_target_frequency(&self) -> TargetFrequency {
         self.target_frequency
+    }
+
+    /// Which structure of the visualization feed the read start indexes of the cortical areas are for
+    pub fn get_visualization_change_counter(&self) -> VisualizationStructureChangeCounter {
+        self.visualization_change_counter
     }
 
     pub fn get_root_brain_region(&self) -> &(BrainRegionContainer<BrainRegionHierarchyContextRoot>, BrainRegionDesignerContext) {
@@ -355,7 +409,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         &self.connectivity_rules
     }
 
-    pub fn get_mappings_voxel_to_voxel(&self) -> &HashMap<CorticalMappingVoxelToVoxelIdentifier, CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>> {
+    pub fn get_mappings_voxel_to_voxel(&self) -> &HashMap<CorticalMappingVoxelToVoxelIdentifier, (CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>, CorticalMappingDesignerContext<FIQ>)> {
         &self.mappings_voxel_to_voxel
     }
 
@@ -471,6 +525,11 @@ impl BrainRegionDesignerContext {
 pub struct ConnectivityRulesDesignerContext {
     /// How many times a connectivity rule is used in the genome for a mapping entry
     pub number_uses: usize
+}
+
+pub struct CorticalMappingDesignerContext<FIQ: FeagiIndexQuantization> {
+    /// What index is each mapping entry saved under within the engine
+    pub axon_bundle_indexes: HashMap<MappingEntryID, EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>,
 }
 
 pub struct CorticalAreaDesignerContext<FIQ: FeagiIndexQuantization> {

@@ -28,8 +28,8 @@ where
     ); // no return type
 
     /// Called per synapse whose source neuron fired. Adds the contribution of the synapse to
-    /// `destination_potential`, which accumulates the incoming potential of the destination neuron
-    /// across all synapses targeting it
+    /// `destination_potential`, which starts at 0 and is for this synapse alone. The destination neuron
+    /// adds those of all its synapses together afterwards
     fn process_model_synapse_dynamics<
         SourceQuant: QuantizedDecimalUnwrappedTrait,
         DestinationQuant: QuantizedDecimalUnwrappedTrait,

@@ -6,8 +6,7 @@ pub mod storage;
 pub mod synapse_functions;
 
 use crate::quantization_levels::FeagiIndexQuantization;
-#[cfg(feature = "alloc")]
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
+use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::{VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters};
 #[cfg(feature = "alloc")]
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::storage::VoxelToVoxelSynaptogenesisStorage;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapperEnum, VoxelToVoxelGeneratedSynapseMapping};
@@ -43,6 +42,20 @@ where
         &self,
         synapse_mapping: &VoxelToVoxelGeneratedSynapseMapping<FIQ>,
     ) -> (SM::SynapseDataInternal, SM::SynapseDataScratch, SM::SynapseDataVariance);
+
+    /// Copies this as a generator with the same connectivity rule and axon bundle data. Any stored per
+    /// synapse data is left out
+    fn copy_as_generator(&self) -> VoxelToVoxelSynaptogenesisGenerator<FIQ, SM> {
+        VoxelToVoxelSynaptogenesisGenerator::new(
+            self.connectivity_rule().clone(),
+            VoxelToVoxelSynaptogenesisGeneratorParameters {
+                axon_bundle_properties: self.axon_bundle_properties().clone(),
+                axon_bundle_internal: self.axon_bundle_internal().clone(),
+                axon_bundle_scratch: self.axon_bundle_scratch().clone(),
+                axon_bundle_variance: self.axon_bundle_variance().clone(),
+            },
+        )
+    }
 
     /// Consumes this into its axon bundle level data
     fn into_axon_bundle_data(self) -> (SM::AxonBundleDataProperties, SM::AxonBundleDataInternal, SM::AxonBundleDataScratch, SM::AxonBundleDataVariance);

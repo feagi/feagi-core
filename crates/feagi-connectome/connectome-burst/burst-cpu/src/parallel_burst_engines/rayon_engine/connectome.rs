@@ -1,5 +1,6 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
-use crate::shared_structs::{CorticalAreaUbiquitousFlags, PerNeuronUbiquitousFlags};
+use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
+use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots, PerNeuronUbiquitousFlags};
 use burst_basis::connectome_editing::EngineConnectomeData;
 use connectome_basis::neuron_layout::NeuronLayoutEnum;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex};
@@ -21,17 +22,28 @@ use connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations:
 use connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantKind;
 use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
+use connectome_basis::visualization::{
+    BurstVisualizationData, NeuronVisualizationVoxelBitIndex, NeuronVisualizationVoxelByteIndex, VisualizationStructureChangeCounter, VoxelBitPacked,
+    VISUALIZATION_VERSION,
+};
+use feagi_basis::collections::bit_packed_bool::par_data::BitBatchParDataVector;
 use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::{BurstDelta, BurstIndex};
-use rayon::iter::{IndexedParallelIterator, ParallelIterator};
-use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, EngineSynapseIndex, SynapseModelAxonBundleQuantIndex, SynapseModelSynapseQuantIndex};
+use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
+use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
+use feagi_basis::BurstIndex;
+use rayon::iter::{IndexedParallelIterator, IntoParallelIterator, IntoParallelRefMutIterator, ParallelIterator};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantDefinition;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition;
+use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseIndex, EngineAxonBundleIndex, EngineSynapseIndex, SynapseModelAxonBundleQuantIndex, SynapseModelSynapseQuantIndex, SynapseV2VModelDefinition};
+use half::{bf16, f16};
 // TODO Macroize all this
 
 pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
     pub phase_1_cortical_dynamics: RayonPhase1CorticalDynamics<FIQ>,
     pub phase_2_neuron_dynamics: RayonPhase2NeuronDynamics<FIQ>,
+    pub phase_3_visualization: RayonPhase3Visualization<FIQ>,
     // TODO restore modulators
     pub phase_4_axon_bundle_dynamics: RayonPhase4AxonBundleDynamics<FIQ>,
     pub phase_5_synapse_dynamics: RayonPhase5SynapseDynamics<FIQ>,
@@ -43,8 +55,10 @@ pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
     pub cortical_model_data: RayonDataCorticalModelCollection<FIQ>,
     pub neuron_model_data: RayonDataNeuronModelCollection<FIQ>,
     pub neuron_potentials: RayonDataNeuronMembranePotentialsCollection<FIQ>,
+    pub neuron_input_slots: RayonDataNeuronInputSlotsCollection<FIQ>,
 
-    pub visualizer_arr: ()
+    pub axon_bundle_model_data: RayonDataAxonBundleModelCollection<FIQ>,
+    pub synapse_model_data: RayonDataSynapseModelCollection<FIQ>,
 }
 
 impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
@@ -52,9 +66,14 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
         Self {
             phase_1_cortical_dynamics: RayonPhase1CorticalDynamics { cortical_indexes_dynamics: QuantIndexedVector::default() },
             phase_2_neuron_dynamics: RayonPhase2NeuronDynamics { neuron_indexes_dynamics: QuantIndexedVector::default(), neuron_flags: QuantIndexedVector::default() },
+            phase_3_visualization: RayonPhase3Visualization {
+                areas: vec![],
+                number_bytes: 0,
+                change_counter: VisualizationStructureChangeCounter(0),
+            },
             phase_4_axon_bundle_dynamics: RayonPhase4AxonBundleDynamics { axon_bundle_indexes_dynamics: QuantIndexedVector::default() },
-            phase_5_synapse_dynamics: RayonPhase5SynapseDynamics { synapse_indexes_dynamics: QuantIndexedVector::default() },
-            phase_6_consolidator_dynamics: RayonPhase6Consolidator { consolidator: QuantIndexedVector::default() },
+            phase_5_synapse_dynamics: RayonPhase5SynapseDynamics { synapses: QuantIndexedVector::default() },
+            phase_6_consolidator_dynamics: RayonPhase6Consolidator { neuron_inputs: QuantIndexedVector::default() },
             table_cortical: RayonTableCorticalCollection { cortical_lookups: QuantIndexedVector::default() },
             table_axon_bundle: RayonTableAxonBundleCollection { axon_bundle_lookups: QuantIndexedVector::default() },
             cortical_model_data: Default::default(),
@@ -84,7 +103,14 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
                 feagi_advanced_32_bit: QuantIndexedVector::default(),
                 feagi_legacy_32_bit: QuantIndexedVector::default(),
             },
-            visualizer_arr: (),
+            neuron_input_slots: RayonDataNeuronInputSlotsCollection {
+                float_16: QuantIndexedVector::default(),
+                bfloat_16: QuantIndexedVector::default(),
+                float_32: QuantIndexedVector::default(),
+                float_64: QuantIndexedVector::default(),
+            },
+            axon_bundle_model_data: RayonDataAxonBundleModelCollection { voxel_multiplier_float_32: QuantIndexedVector::default() },
+            synapse_model_data: RayonDataSynapseModelCollection { voxel_multiplier_float_32: QuantIndexedVector::default() },
         }
     }
 }
@@ -116,7 +142,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         let neuron_model_data = &*neuron_model_data;
         let neuron_potentials = &*neuron_potentials;
 
-        let delta = BurstDelta::from_burst_indexes(current_burst, current_burst); // TODO
+        let neuron_flags = &phase_2_neuron_dynamics.neuron_flags;
 
         phase_2_neuron_dynamics.neuron_indexes_dynamics.rayon_iter().enumerate().for_each(|(neuron_index, cortical_index_of_neuron)| {
             let neuron_index = EngineNeuronIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(neuron_index);
@@ -128,7 +154,13 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
 
             // SAFETY: every engine neuron maps to its own `neuron_quant_index` (the
             // allocator must guarantee this), so no two iterations write the same element
-            
+            let this_neuron_flags = unsafe { neuron_flags.get_mut_par(neuron_index) };
+
+            // TODO neuron history. Each neuron should store the burst it last got input in (all of them
+            //  being shifted back when the burst index rolls over), and be skipped in bursts it gets
+            //  none. Until then every neuron runs every burst, so always with a delta of 0
+            let mut burst_index_of_last_firing = *current_burst;
+
             match neuron_quant_enum {
                 NMKind::ExclusivePower(NMExclusivePowerQuantKind::Float32(NMExclusivePowerQuantFloat32)) => {
                     let neuron_potential = unsafe { neuron_potentials.exclusive_power_float_32.get_mut_par(neuron_quant_index) };
@@ -139,15 +171,17 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                     let RayonDataNeuronModelElement {
                         internal: neuron_internal,
                         scratch: neuron_scratch,
-                        variance: neuron_variance
+                        variance: neuron_variance,
+                        inversed_outgoing_connection_count,
                     } = neuron_quant_data;
 
-                    let is_firing = <CPUParallelNeuronDynamics<FIQ, NMExclusivePowerQuantKind> // TODO use the process_neuron_dynamics_for_psp, this one is an inner! 
+                    <CPUParallelNeuronDynamics<FIQ, NMExclusivePowerQuantKind>
                     as NeuronCPUParallelDynamics<FIQ, NMExclusivePowerQuantFloat32>>
-                    ::process_model_neuron_dynamics
+                    ::process_neuron_dynamics_for_psp
                         ( 
                             neuron_potential,
-                            &delta,
+                            current_burst,
+                            &mut burst_index_of_last_firing,
                             layout_data,
                             &neuron_local_index,
                             &cortical_quant_data.properties,
@@ -155,7 +189,11 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.scratch,
                             neuron_internal,
                             neuron_scratch,
-                            neuron_variance
+                            neuron_variance,
+                            &this_cortical_area_table.cortical_flags,
+                            &cortical_quant_data.cortical_level_psp,
+                            inversed_outgoing_connection_count,
+                            this_neuron_flags,
                     );
                 }
                 NMKind::ExclusivePower(_) => {
@@ -170,15 +208,17 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                     let RayonDataNeuronModelElement {
                         internal: neuron_internal,
                         scratch: neuron_scratch,
-                        variance: neuron_variance
+                        variance: neuron_variance,
+                        inversed_outgoing_connection_count,
                     } = neuron_quant_data;
 
-                    let is_firing = <CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> // TODO use the process_neuron_dynamics_for_psp, this one is an inner!
+                    <CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind>
                     as NeuronCPUParallelDynamics<FIQ, NMFeagiLegacyQuantStandard32Bit>>
-                    ::process_model_neuron_dynamics
+                    ::process_neuron_dynamics_for_psp
                         (
                             neuron_potential,
-                            &delta,
+                            current_burst,
+                            &mut burst_index_of_last_firing,
                             layout_data,
                             &neuron_local_index,
                             &cortical_quant_data.properties,
@@ -186,7 +226,11 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.scratch,
                             neuron_internal,
                             neuron_scratch,
-                            neuron_variance
+                            neuron_variance,
+                            &this_cortical_area_table.cortical_flags,
+                            &cortical_quant_data.cortical_level_psp,
+                            inversed_outgoing_connection_count,
+                            this_neuron_flags,
                     );
                 }
                 NMKind::FeagiAdvanced(NMFeagiAdvancedQuantKind::Standard32Bit(_)) => {
@@ -198,15 +242,17 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                     let RayonDataNeuronModelElement {
                         internal: neuron_internal,
                         scratch: neuron_scratch,
-                        variance: neuron_variance
+                        variance: neuron_variance,
+                        inversed_outgoing_connection_count,
                     } = neuron_quant_data;
 
-                    let is_firing = <CPUParallelNeuronDynamics<FIQ, NMFeagiAdvancedQuantKind> // TODO use the process_neuron_dynamics_for_psp, this one is an inner!
+                    <CPUParallelNeuronDynamics<FIQ, NMFeagiAdvancedQuantKind>
                     as NeuronCPUParallelDynamics<FIQ, NMFeagiAdvancedQuantStandard32Bit>>
-                    ::process_model_neuron_dynamics
+                    ::process_neuron_dynamics_for_psp
                         (
                             neuron_potential,
-                            &delta,
+                            current_burst,
+                            &mut burst_index_of_last_firing,
                             layout_data,
                             &neuron_local_index,
                             &cortical_quant_data.properties,
@@ -214,7 +260,11 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.scratch,
                             neuron_internal,
                             neuron_scratch,
-                            neuron_variance
+                            neuron_variance,
+                            &this_cortical_area_table.cortical_flags,
+                            &cortical_quant_data.cortical_level_psp,
+                            inversed_outgoing_connection_count,
+                            this_neuron_flags,
                     );
                 }
                 NMKind::FeagiSimple(NMFeagiSimpleQuantKind::Standard32Bit(_)) => {
@@ -226,15 +276,17 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                     let RayonDataNeuronModelElement {
                         internal: neuron_internal,
                         scratch: neuron_scratch,
-                        variance: neuron_variance
+                        variance: neuron_variance,
+                        inversed_outgoing_connection_count,
                     } = neuron_quant_data;
 
-                    let is_firing = <CPUParallelNeuronDynamics<FIQ, NMFeagiSimpleQuantKind> // TODO use the process_neuron_dynamics_for_psp, this one is an inner!
+                    <CPUParallelNeuronDynamics<FIQ, NMFeagiSimpleQuantKind>
                     as NeuronCPUParallelDynamics<FIQ, NMFeagiSimpleQuantStandard32Bit>>
-                    ::process_model_neuron_dynamics
+                    ::process_neuron_dynamics_for_psp
                         (
                             neuron_potential,
-                            &delta,
+                            current_burst,
+                            &mut burst_index_of_last_firing,
                             layout_data,
                             &neuron_local_index,
                             &cortical_quant_data.properties,
@@ -242,7 +294,11 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.scratch,
                             neuron_internal,
                             neuron_scratch,
-                            neuron_variance
+                            neuron_variance,
+                            &this_cortical_area_table.cortical_flags,
+                            &cortical_quant_data.cortical_level_psp,
+                            inversed_outgoing_connection_count,
+                            this_neuron_flags,
                     );
                 }
                 _ => {
@@ -252,22 +308,173 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         });
     }
 
-    /*
-    pub(super) fn burst_phase_3(&mut self) {
+    /// Writes which neurons fired this burst, as a bit per neuron. Must run after the neuron dynamics of
+    /// the same burst. Only needs to run in bursts sending visualization
+    // TODO other outputs of neuron activity, such as spike trains
+    pub(super) fn burst_phase_3_visualization(&self, visualization: &mut BurstVisualizationData<FIQ>) {
+        let layout = &self.phase_3_visualization;
+        let neuron_flags = self.phase_2_neuron_dynamics.neuron_flags.store().as_slice();
 
+        visualization.version = VISUALIZATION_VERSION;
+        visualization.change_counter = layout.change_counter;
+        let bits = &mut visualization.bit_data;
+        if bits.store().len() != layout.number_bytes {
+            *bits = BitBatchParDataVector::new_uniform(
+                NeuronVisualizationVoxelBitIndex::quant_from_usize_unchecked(layout.number_bytes * VoxelBitPacked::BITS as usize),
+                0,
+            );
+        }
+
+        // Areas are in order and leave no gaps, so each takes its bytes off the front of what remains
+        let mut remaining = bits.store_mut().as_mut_slice();
+        let mut areas = Vec::with_capacity(layout.areas.len());
+        for area in &layout.areas {
+            let (bytes, rest) = remaining.split_at_mut(area.number_bytes());
+            remaining = rest;
+            let start = area.engine_neuron_start.quant_to_usize();
+            areas.push((bytes, &neuron_flags[start..start + area.number_neurons]));
+        }
+
+        areas.into_par_iter().for_each(|(bytes, neuron_flags)| {
+            // Every thread writes whole bytes, so none share one
+            bytes.par_iter_mut().with_min_len(VISUALIZATION_MIN_BYTES_PER_TASK).enumerate().for_each(|(byte_index, byte)| {
+                let first = byte_index * VoxelBitPacked::BITS as usize;
+                // Past the neurons of the area there is only padding, which stays off
+                let neurons = neuron_flags.iter().skip(first).take(VoxelBitPacked::BITS as usize);
+                *byte = neurons.enumerate().fold(0, |bits, (bit, flags)| bits | (VoxelBitPacked::from(flags.scratch_is_firing()) << bit));
+            });
+        });
     }
-     */
 
     pub(super) fn burst_phase_4_axon_bundle_dynamics(&mut self) {
 
     }
 
-    pub(super) fn burst_phase_5_synapse_dynamics(&mut self) {
+    /// Every synapse writes what it passes on from its source neuron to its own input slot. Must run
+    /// after the neuron dynamics of the same burst, which leave the outgoing potential of the neurons
+    /// that fired
+    pub(super) fn burst_phase_5_synapse_dynamics(&mut self, current_burst: &BurstIndex) {
+        // Per synapse data and slots are only written through `get_mut_par`, so the closure shares
+        // everything
+        let this = &*self;
 
+        this.phase_5_synapse_dynamics.synapses.rayon_iter().enumerate().for_each(|(synapse_index, synapse)| {
+            let synapse_index = EngineSynapseIndex::<FIQ::SynapseIndexCountQuant>::quant_from_usize_unchecked(synapse_index);
+            let axon_bundle = this.table_axon_bundle.axon_bundle_lookups.get(synapse.axon_bundle).unwrap();
+            let source_area = this.table_cortical.cortical_lookups.get(axon_bundle.source_cortical_index).unwrap();
+            let destination_area = this.table_cortical.cortical_lookups.get(axon_bundle.destination_cortical_index).unwrap();
+
+            with_neuron_model!(
+                source_area.neuron_model_quant_identifier,
+                SourceNM => with_neuron_model!(
+                    destination_area.neuron_model_quant_identifier,
+                    DestinationNM => match axon_bundle.synapse_model_quant_identifier {
+                        SMV2VDefinition::Multiplier(SMV2VMultiplierQuantDefinition::Float32(_)) => this.process_synapse::<
+                            SMV2VMultiplierFloat32Definition,
+                            CPUParallelSynapseDynamics<FIQ, SMV2VMultiplierQuantDefinition>,
+                            SourceNM,
+                            <DestinationNM as MembranePotentialQuantization>::MembranePotentialQuant,
+                        >(&synapse_index, synapse, axon_bundle, source_area, current_burst),
+                    },
+                    _ => panic!("Unsupported QuantKind")
+                ),
+                _ => panic!("Unsupported QuantKind")
+            );
+        });
     }
 
-    pub(super) fn burst_phase_6_synapse_consolidation(&mut self) {
+    /// [`Self::burst_phase_5_synapse_dynamics`] for a single synapse. Must not run for the same synapse
+    /// in parallel!
+    fn process_synapse<SM, Dynamics, SourceNM, DestinationQuant>(
+        &self,
+        synapse_index: &EngineSynapseIndex<FIQ::SynapseIndexCountQuant>,
+        synapse: &RayonSynapseElement<FIQ>,
+        axon_bundle: &RayonTableAxonBundleElement<FIQ>,
+        source_area: &RayonTableCorticalElement<FIQ>,
+        current_burst: &BurstIndex,
+    ) where
+        SM: RayonSynapseModel,
+        Dynamics: SynapseCPUParallelDynamics<FIQ, SM>,
+        SourceNM: RayonNeuronModel,
+        DestinationQuant: RayonInputSlotQuant,
+    {
+        // SAFETY: the allocator gives every synapse an output slot no other synapse has, within the slots
+        // of its destination's quantization
+        let output = unsafe { DestinationQuant::input_slots(&self.neuron_input_slots).get_mut_par(synapse.output_slot) };
+        // Still holds the output of the last burst
+        *output = CorticalAreaNeuronPotential::QUANT_ZERO;
 
+        if !self.phase_2_neuron_dynamics.neuron_flags.get(synapse.source_neuron).unwrap().scratch_is_firing() {
+            return;
+        }
+
+        let source_index = source_area.engine_neuron_index_to_model_quant_index(&synapse.source_neuron);
+        let source_potential = SourceNM::potentials(&self.neuron_potentials).get(source_index).unwrap();
+        let axon_bundle_data = SM::axon_bundles(&self.axon_bundle_model_data).get(axon_bundle.model_axon_bundle_quant_start).unwrap();
+        // SAFETY: every engine synapse maps to its own model index
+        let synapse_data = unsafe {
+            SM::synapses(&self.synapse_model_data).get_mut_par(axon_bundle.engine_synapse_index_to_model_quant_index(synapse_index))
+        };
+
+        Dynamics::process_model_synapse_dynamics(
+            source_potential,
+            output,
+            current_burst,
+            &axon_bundle.engine_synapse_index_to_local_index(synapse_index),
+            &axon_bundle_data.properties,
+            &axon_bundle_data.internal,
+            &axon_bundle_data.scratch,
+            &mut synapse_data.internal,
+            &mut synapse_data.scratch,
+            &synapse_data.variance,
+        );
+    }
+
+    /// Every neuron adds up the input slots its synapses wrote to, as the potential it starts the next
+    /// burst with. Must run after all synapses, as it clears the outgoing potential they read
+    pub(super) fn burst_phase_6_synapse_consolidation(&mut self) {
+        // Per neuron data is only written through `get_mut_par`, so the closure shares everything
+        let this = &*self;
+
+        this.phase_6_consolidator_dynamics.neuron_inputs.rayon_iter().enumerate().for_each(|(neuron_index, inputs)| {
+            let neuron_index = EngineNeuronIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(neuron_index);
+            let cortical_index = this.phase_2_neuron_dynamics.neuron_indexes_dynamics.get(neuron_index).unwrap();
+            let area = this.table_cortical.cortical_lookups.get(*cortical_index).unwrap();
+
+            with_neuron_model!(
+                area.neuron_model_quant_identifier,
+                NM => this.consolidate_neuron_inputs::<NM>(&neuron_index, inputs, area),
+                _ => panic!("Unsupported QuantKind")
+            );
+        });
+    }
+
+    /// [`Self::burst_phase_6_synapse_consolidation`] for a single neuron. Must not run for the same
+    /// neuron in parallel!
+    fn consolidate_neuron_inputs<NM>(&self, neuron_index: &EngineNeuronIndex<FIQ::NeuronIndexCountQuant>, inputs: &NeuronInputSlots<FIQ>, area: &RayonTableCorticalElement<FIQ>)
+    where
+        NM: RayonNeuronModel,
+        NM::MembranePotentialQuant: RayonInputSlotQuant,
+    {
+        // SAFETY: every engine neuron has its own flags, and maps to its own model index
+        let flags = unsafe { self.phase_2_neuron_dynamics.neuron_flags.get_mut_par(*neuron_index) };
+        let potential = unsafe { NM::potentials(&self.neuron_potentials).get_mut_par(area.engine_neuron_index_to_model_quant_index(neuron_index)) };
+
+        // Holds the outgoing potential of a neuron that fired, and the charge kept by one that didn't
+        if flags.scratch_is_firing() {
+            *potential = CorticalAreaNeuronPotential::QUANT_ZERO;
+        }
+
+        let start = inputs.start.quant_to_usize();
+        let slots = NM::MembranePotentialQuant::input_slots(&self.neuron_input_slots);
+        let mut is_getting_input = false;
+        for slot in start..start + inputs.count.quant_to_usize() {
+            let input = *slots.get(NeuronInputSlotIndex::quant_from_usize_unchecked(slot)).unwrap();
+            // Not checked on the sum, as inputs can cancel each other out
+            is_getting_input |= input != CorticalAreaNeuronPotential::QUANT_ZERO;
+            *potential += input;
+        }
+        flags.set_scratch_is_getting_incoming_fire(is_getting_input);
     }
 
 
@@ -293,25 +500,93 @@ pub struct RayonPhase2NeuronDynamics<FIQ: FeagiIndexQuantization> {
     pub neuron_flags: QuantIndexedVector<EngineNeuronIndex<FIQ::NeuronIndexCountQuant>, PerNeuronUbiquitousFlags>,
 }
 
-// TODO neuron activity / visualizer / summerizer / Bring back Spike Train?
+// TODO summerizer / Bring back Spike Train?
+
+/// Every cortical area starts at a multiple of this many bytes, so that a GPU can read the
+/// visualization as 32 bit words
+const VISUALIZATION_AREA_ALIGNMENT_BYTES: usize = 4;
+
+/// Below this, splitting up the bytes of an area takes longer than writing them
+const VISUALIZATION_MIN_BYTES_PER_TASK: usize = 512;
+
+/// Where the neurons of each cortical area are in the visualization
+pub struct RayonPhase3Visualization<FIQ: FeagiIndexQuantization> {
+    /// In the order they are in the visualization, without gaps between them
+    areas: Vec<RayonVisualizedArea<FIQ>>,
+    /// Of the whole visualization
+    number_bytes: usize,
+    /// Goes up with every change to `areas`
+    change_counter: VisualizationStructureChangeCounter,
+}
+
+/// A cortical area in the visualization. The neuron with local index `i` is bit `i % 8` (least
+/// significant first) of byte `i / 8` from where the area starts
+struct RayonVisualizedArea<FIQ: FeagiIndexQuantization> {
+    engine_neuron_start: EngineNeuronIndex<FIQ::NeuronIndexCountQuant>,
+    number_neurons: usize,
+}
+
+impl<FIQ: FeagiIndexQuantization> RayonVisualizedArea<FIQ> {
+    /// Including the padding up to where the next area starts
+    fn number_bytes(&self) -> usize {
+        self.number_neurons.div_ceil(VoxelBitPacked::BITS as usize).next_multiple_of(VISUALIZATION_AREA_ALIGNMENT_BYTES)
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> RayonPhase3Visualization<FIQ> {
+    pub fn change_counter(&self) -> VisualizationStructureChangeCounter {
+        self.change_counter
+    }
+
+    /// Adds a cortical area to the end of the visualization, giving the byte it starts at. None if its
+    /// bits can't be indexed, in which case nothing changed
+    #[cfg(feature = "allow-reshape-edits")]
+    pub fn add_area(
+        &mut self,
+        engine_neuron_start: EngineNeuronIndex<FIQ::NeuronIndexCountQuant>,
+        number_neurons: usize,
+    ) -> Option<NeuronVisualizationVoxelByteIndex<FIQ::NeuronIndexCountQuant>> {
+        let area = RayonVisualizedArea { engine_neuron_start, number_neurons };
+        let start = self.number_bytes;
+        let end = start + area.number_bytes();
+        if end * VoxelBitPacked::BITS as usize > NeuronVisualizationVoxelBitIndex::<FIQ::NeuronIndexCountQuant>::QUANT_MAX_USIZE {
+            return None;
+        }
+        self.areas.push(area);
+        self.number_bytes = end;
+        self.change_counter.0 = self.change_counter.0.wrapping_add(1);
+        Some(NeuronVisualizationVoxelByteIndex::quant_from_usize_unchecked(start))
+    }
+}
 
 /// Iterating over all axon bundles that have axon bundle dynamics
 pub struct RayonPhase4AxonBundleDynamics<FIQ: FeagiIndexQuantization> {
     pub axon_bundle_indexes_dynamics: QuantIndexedVector<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>
 }
 
-/// Iterating over all synapses that have synapse dynamics
+/// Iterating over all synapses, each reading its source neuron and writing to its own input slot
 pub struct RayonPhase5SynapseDynamics<FIQ: FeagiIndexQuantization> {
-    pub synapse_indexes_dynamics: QuantIndexedVector<EngineSynapseIndex<FIQ::SynapseIndexCountQuant>, EngineSynapseIndex<FIQ::SynapseIndexCountQuant>>
+    pub synapses: QuantIndexedVector<EngineSynapseIndex<FIQ::SynapseIndexCountQuant>, RayonSynapseElement<FIQ>>
 }
 
-/// Combining sensor output and multiple synapse outputs in a summing fashion to a 
+/// Where a synapse reads from and writes to. Whatever is the same for all synapses of an axon bundle,
+/// such as the neuron models of its source and destination areas, is looked up through it instead
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RayonSynapseElement<FIQ: FeagiIndexQuantization> {
+    pub axon_bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>,
+    pub source_neuron: EngineNeuronIndex<FIQ::NeuronIndexCountQuant>,
+    /// No other synapse writes here. Within the slots of the destination's membrane potential
+    /// quantization
+    pub output_slot: NeuronInputSlotIndex<FIQ::SynapseIndexCountQuant>,
+}
+
+/// Iterating over all neurons, each summing the slots its incoming synapses wrote to
+// TODO multistage, if neurons with far more inputs than others become a bottleneck
 pub struct RayonPhase6Consolidator<FIQ: FeagiIndexQuantization> {
-    pub consolidator: QuantIndexedVector<EngineNeuronIndex<FIQ::NeuronIndexCountQuant>, FIQ>
+    /// Indexed the same as `neuron_indexes_dynamics`, so neurons without any inputs are here too.
+    /// Those still need their potential cleared after firing
+    pub neuron_inputs: QuantIndexedVector<EngineNeuronIndex<FIQ::NeuronIndexCountQuant>, NeuronInputSlots<FIQ>>
 }
-
-// TODO multistage consolidator again?
-
 
 //endregion
 
@@ -352,23 +627,170 @@ impl<FIQ: FeagiIndexQuantization> RayonTableCorticalElement<FIQ> {
 
 // TODO Spike Trains reintoduce
 
+/// With an engine axon bundle index, lookup where various axon bundle / synapse properties are
 pub struct RayonTableAxonBundleCollection<FIQ: FeagiIndexQuantization> {
     pub axon_bundle_lookups: QuantIndexedVector<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, RayonTableAxonBundleElement<FIQ>>
 }
 
+/// Universal axon bundle properties, looked up by engine axon bundle index
 pub struct RayonTableAxonBundleElement<FIQ: FeagiIndexQuantization> {
-    pub model_synapse_quant_start: SynapseModelSynapseQuantIndex<FIQ::SynapseIndexCountQuant>,
+    /// Along with the engine neuron index of a source neuron, finds its potential
+    pub source_cortical_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    /// Finds the membrane potential quantization of the input slots
+    pub destination_cortical_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub engine_synapse_start: EngineSynapseIndex<FIQ::SynapseIndexCountQuant>, // engine index minus this is the local index
+    pub model_synapse_quant_start: SynapseModelSynapseQuantIndex<FIQ::SynapseIndexCountQuant>, // local index plus this is the quant index
     pub model_axon_bundle_quant_start: SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>,
+    pub synapse_model_quant_identifier: SMV2VDefinition,
     // axon bundle flags
-    // synapse model identifier
 }
 
-// Axon Bundle
+impl<FIQ: FeagiIndexQuantization> RayonTableAxonBundleElement<FIQ> {
+    fn engine_synapse_index_to_local_index(&self, engine_index: &EngineSynapseIndex<FIQ::SynapseIndexCountQuant>) -> AxonBundleLocalSynapseIndex<FIQ::SynapseIndexCountQuant> {
+        AxonBundleLocalSynapseIndex::new(engine_index.deref() - self.engine_synapse_start.deref())
+    }
 
-// Synapse
+    fn engine_synapse_index_to_model_quant_index(&self, engine_index: &EngineSynapseIndex<FIQ::SynapseIndexCountQuant>) -> SynapseModelSynapseQuantIndex<FIQ::SynapseIndexCountQuant> {
+        SynapseModelSynapseQuantIndex::new(engine_index.deref() - self.engine_synapse_start.deref() + self.model_synapse_quant_start.deref())
+    }
+}
 
-// Combiner
+//endregion
 
+//region Axon Bundles and Synapses
+
+/// Holds Synapse Model Quantized Axon Bundle Level Data
+pub struct RayonDataAxonBundleModelCollection<FIQ: FeagiIndexQuantization> {
+    pub voxel_multiplier_float_32: QuantIndexedVector<SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>, RayonDataAxonBundleModelElement<SMV2VMultiplierFloat32Definition>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RayonDataAxonBundleModelElement<SM: SynapseV2VModelDefinition> {
+    pub properties: SM::AxonBundleDataProperties,
+    pub internal: SM::AxonBundleDataInternal,
+    pub scratch: SM::AxonBundleDataScratch,
+    pub variance: SM::AxonBundleDataVariance,
+}
+
+/// Holds Synapse Model Quantized Synapse Level Data. Takes no memory for models without any
+pub struct RayonDataSynapseModelCollection<FIQ: FeagiIndexQuantization> {
+    pub voxel_multiplier_float_32: QuantIndexedVector<SynapseModelSynapseQuantIndex<FIQ::SynapseIndexCountQuant>, RayonDataSynapseModelElement<SMV2VMultiplierFloat32Definition>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RayonDataSynapseModelElement<SM: SynapseV2VModelDefinition> {
+    pub internal: SM::SynapseDataInternal,
+    pub scratch: SM::SynapseDataScratch,
+    pub variance: SM::SynapseDataVariance,
+}
+
+/// The slots synapses write their output to, for the destination neurons to then sum. Kept per
+/// membrane potential quantization instead of per neuron model, as that is all that sets them apart
+pub struct RayonDataNeuronInputSlotsCollection<FIQ: FeagiIndexQuantization> {
+    pub float_16: QuantIndexedVector<NeuronInputSlotIndex<FIQ::SynapseIndexCountQuant>, CorticalAreaNeuronPotential<f16>>,
+    pub bfloat_16: QuantIndexedVector<NeuronInputSlotIndex<FIQ::SynapseIndexCountQuant>, CorticalAreaNeuronPotential<bf16>>,
+    pub float_32: QuantIndexedVector<NeuronInputSlotIndex<FIQ::SynapseIndexCountQuant>, CorticalAreaNeuronPotential<f32>>,
+    pub float_64: QuantIndexedVector<NeuronInputSlotIndex<FIQ::SynapseIndexCountQuant>, CorticalAreaNeuronPotential<f64>>,
+}
+
+impl<FIQ: FeagiIndexQuantization> RayonDataNeuronInputSlotsCollection<FIQ> {
+    /// Number of slots of a membrane potential quantization, in use or not. None for those that no
+    /// membrane potential can be of
+    pub fn len_of(&self, level: DecimalQuantizationLevel) -> Option<usize> {
+        match level {
+            DecimalQuantizationLevel::F16 => Some(self.float_16.len()),
+            DecimalQuantizationLevel::BF16 => Some(self.bfloat_16.len()),
+            DecimalQuantizationLevel::F32 => Some(self.float_32.len()),
+            DecimalQuantizationLevel::F64 => Some(self.float_64.len()),
+            DecimalQuantizationLevel::StorageF8 => None,
+        }
+    }
+
+    /// Adds slots to a membrane potential quantization. Does not check if they can be indexed!
+    pub fn grow(&mut self, level: DecimalQuantizationLevel, additional: usize) {
+        let additional = NeuronInputSlotIndex::quant_from_usize_unchecked(additional);
+        match level {
+            DecimalQuantizationLevel::F16 => self.float_16.append(additional, CorticalAreaNeuronPotential::QUANT_ZERO),
+            DecimalQuantizationLevel::BF16 => self.bfloat_16.append(additional, CorticalAreaNeuronPotential::QUANT_ZERO),
+            DecimalQuantizationLevel::F32 => self.float_32.append(additional, CorticalAreaNeuronPotential::QUANT_ZERO),
+            DecimalQuantizationLevel::F64 => self.float_64.append(additional, CorticalAreaNeuronPotential::QUANT_ZERO),
+            DecimalQuantizationLevel::StorageF8 => {}
+        }
+    }
+}
+
+/// Mutable access to every collection holding data of synapse model `SM`
+pub struct RayonSynapseModelCollectionsMut<'a, FIQ: FeagiIndexQuantization, SM: SynapseV2VModelDefinition> {
+    pub axon_bundles: &'a mut QuantIndexedVector<SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>, RayonDataAxonBundleModelElement<SM>>,
+    pub synapses: &'a mut QuantIndexedVector<SynapseModelSynapseQuantIndex<FIQ::SynapseIndexCountQuant>, RayonDataSynapseModelElement<SM>>,
+}
+
+/// A synapse model and quantization the Rayon connectome has storage for
+pub trait RayonSynapseModel: SynapseV2VModelDefinition {
+    /// Identifies this synapse model and quantization
+    const DEFINITION: SMV2VDefinition;
+
+    fn collections_mut<FIQ: FeagiIndexQuantization>(data: &mut RayonConnectome<FIQ>) -> RayonSynapseModelCollectionsMut<'_, FIQ, Self>;
+
+    fn axon_bundles<FIQ: FeagiIndexQuantization>(
+        data: &RayonDataAxonBundleModelCollection<FIQ>,
+    ) -> &QuantIndexedVector<SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>, RayonDataAxonBundleModelElement<Self>>;
+
+    fn synapses<FIQ: FeagiIndexQuantization>(
+        data: &RayonDataSynapseModelCollection<FIQ>,
+    ) -> &QuantIndexedVector<SynapseModelSynapseQuantIndex<FIQ::SynapseIndexCountQuant>, RayonDataSynapseModelElement<Self>>;
+}
+
+impl RayonSynapseModel for SMV2VMultiplierFloat32Definition {
+    const DEFINITION: SMV2VDefinition = SMV2VDefinition::Multiplier(Self::AS_DEFINITION_QUANT_ENUM);
+
+    fn collections_mut<FIQ: FeagiIndexQuantization>(data: &mut RayonConnectome<FIQ>) -> RayonSynapseModelCollectionsMut<'_, FIQ, Self> {
+        RayonSynapseModelCollectionsMut {
+            axon_bundles: &mut data.axon_bundle_model_data.voxel_multiplier_float_32,
+            synapses: &mut data.synapse_model_data.voxel_multiplier_float_32,
+        }
+    }
+
+    fn axon_bundles<FIQ: FeagiIndexQuantization>(
+        data: &RayonDataAxonBundleModelCollection<FIQ>,
+    ) -> &QuantIndexedVector<SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>, RayonDataAxonBundleModelElement<Self>> {
+        &data.voxel_multiplier_float_32
+    }
+
+    fn synapses<FIQ: FeagiIndexQuantization>(
+        data: &RayonDataSynapseModelCollection<FIQ>,
+    ) -> &QuantIndexedVector<SynapseModelSynapseQuantIndex<FIQ::SynapseIndexCountQuant>, RayonDataSynapseModelElement<Self>> {
+        &data.voxel_multiplier_float_32
+    }
+}
+
+/// A membrane potential quantization there are neuron input slots of
+pub trait RayonInputSlotQuant: QuantizedDecimalUnwrappedTrait {
+    fn input_slots<FIQ: FeagiIndexQuantization>(
+        data: &RayonDataNeuronInputSlotsCollection<FIQ>,
+    ) -> &QuantIndexedVector<NeuronInputSlotIndex<FIQ::SynapseIndexCountQuant>, CorticalAreaNeuronPotential<Self>>;
+}
+
+macro_rules! impl_rayon_input_slot_quant {
+    ($($quant:ty => $field:ident),* $(,)?) => {
+        $(
+            impl RayonInputSlotQuant for $quant {
+                fn input_slots<FIQ: FeagiIndexQuantization>(
+                    data: &RayonDataNeuronInputSlotsCollection<FIQ>,
+                ) -> &QuantIndexedVector<NeuronInputSlotIndex<FIQ::SynapseIndexCountQuant>, CorticalAreaNeuronPotential<Self>> {
+                    &data.$field
+                }
+            }
+        )*
+    };
+}
+
+impl_rayon_input_slot_quant!(
+    f16 => float_16,
+    bf16 => bfloat_16,
+    f32 => float_32,
+    f64 => float_64,
+);
 
 //endregion
 
@@ -448,6 +870,9 @@ pub struct RayonDataNeuronModelElement<
     pub internal: NM::NeuronDataInternal,
     pub scratch: NM::NeuronDataScratch,
     pub variance: NM::NeuronDataVariance,
+    /// Divides the outgoing potential if psp uniformity is disabled. 1 if the neuron has no
+    /// outgoing connections
+    pub inversed_outgoing_connection_count: InverseOutgoingConnectionCount<NM::MembranePotentialQuant>,
 }
 
 pub struct RayonDataNeuronMembranePotentialsCollection<FIQ: FeagiIndexQuantization> {
@@ -474,6 +899,11 @@ pub struct RayonNeuronModelCollectionsMut<'a, FIQ: FeagiIndexQuantization, NM: N
 /// A neuron model and quantization the Rayon connectome has storage for
 pub trait RayonNeuronModel: NeuronModel {
     fn collections_mut<FIQ: FeagiIndexQuantization>(data: &mut RayonConnectome<FIQ>) -> RayonNeuronModelCollectionsMut<'_, FIQ, Self>;
+
+    /// The potentials of every neuron of this model
+    fn potentials<FIQ: FeagiIndexQuantization>(
+        data: &RayonDataNeuronMembranePotentialsCollection<FIQ>,
+    ) -> &QuantIndexedVector<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>, CorticalAreaNeuronPotential<Self::MembranePotentialQuant>>;
 }
 
 macro_rules! impl_rayon_neuron_model {
@@ -487,10 +917,71 @@ macro_rules! impl_rayon_neuron_model {
                         potentials: &mut data.neuron_potentials.$field,
                     }
                 }
+
+                fn potentials<FIQ: FeagiIndexQuantization>(
+                    data: &RayonDataNeuronMembranePotentialsCollection<FIQ>,
+                ) -> &QuantIndexedVector<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>, CorticalAreaNeuronPotential<Self::MembranePotentialQuant>> {
+                    &data.$field
+                }
             }
         )*
     };
 }
+
+/// Runs `$body` with `$NM` as the neuron model of an `NMKind`, or `$unsupported` if the connectome
+/// has no storage for it
+macro_rules! with_neuron_model {
+    ($kind:expr, $NM:ident => $body:expr, _ => $unsupported:expr) => {
+        match $kind {
+            ::connectome_basis::neuron_models::neuron_models::NMKind::ExclusiveDeath(::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind::Float16(_)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_16::NMExclusiveDeathQuantFloat16;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMKind::ExclusiveDeath(::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind::BFloat16(_)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMKind::ExclusiveDeath(::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind::Float32(_)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_32::NMExclusiveDeathQuantFloat32;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMKind::ExclusiveDeath(::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind::Float64(_)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_64::NMExclusiveDeathQuantFloat64;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMKind::ExclusivePower(::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind::Float16(_)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMKind::ExclusivePower(::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind::BFloat16(_)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMKind::ExclusivePower(::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind::Float32(_)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMKind::ExclusivePower(::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind::Float64(_)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_64::NMExclusivePowerQuantFloat64;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMKind::FeagiAdvanced(::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::NMFeagiAdvancedQuantKind::Standard32Bit(_)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMKind::FeagiSimple(::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantKind::Standard32Bit(_)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMKind::FeagiLegacy(::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind::Standard32Bit(_)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMKind::MemoryFireHashing(_) => $unsupported,
+        }
+    };
+}
+pub(super) use with_neuron_model;
 
 impl_rayon_neuron_model!(
     NMExclusiveDeathQuantFloat16 => exclusive_death_float_16,

@@ -1,11 +1,13 @@
 
 mod connectome;
 mod allocator;
+#[cfg(feature = "allow-reshape-edits")]
+mod mapping_allocator;
 
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditHandler, ConnectomeEditStep};
 use burst_basis::multi_engine::BurstEngineIndex;
-use burst_basis::visualization::BurstEngineVisualizationSupport;
+use burst_basis::visualization::{BurstEngineVisualizationSupport, BurstEngineVisualizationWriter};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::BurstIndex;
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
@@ -20,7 +22,7 @@ pub struct CPURayonBurstEngine<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisu
     burst_index: BurstIndex
 }
 
-impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport> BurstEngine<FIQ, VIS> for CPURayonBurstEngine<FIQ, VIS> {
+impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> BurstEngine<FIQ, VIS> for CPURayonBurstEngine<FIQ, VIS> {
     type InitParameters = CPURayonBurstEngineInitParameters;
     type InitError = CPURayonBurstEngineInitError;
     type ConnectomeData = RayonConnectome<FIQ>;
@@ -46,7 +48,15 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport> BurstEng
         // TODO cortical dynamics
         self.rayon_data.burst_phase_2_neuron_dynamics(&self.burst_index);
 
-        // TODO migrate synapse dynamics
+        if send_visualization {
+            VIS::try_write_visualization(&self.visualizer_transmitter, |visualization| {
+                self.rayon_data.burst_phase_3_visualization(visualization);
+            });
+        }
+
+        // TODO axon bundle dynamics
+        self.rayon_data.burst_phase_5_synapse_dynamics(&self.burst_index);
+        self.rayon_data.burst_phase_6_synapse_consolidation();
 
         // Increment burst at the end after we send everything, because rollovers take a while to manage
         let rolled_over = self.burst_index.increment_with_rollover();

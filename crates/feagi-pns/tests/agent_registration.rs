@@ -73,7 +73,7 @@ fn agent_registers_with_the_first_brain_and_streams() {
     brain_configuration.set_ws_server_bind(address);
     let brain_builder = ZenohWorkerBuilder::new(brain_configuration.build().unwrap(), brain_flags());
     let brain_id = brain_builder.feagi_node_id();
-    let (mut brain, ()) = brain_builder.build_worker(&FeagiStdThreadSpawner, ()).expect("brain worker starts");
+    let (mut brain, ()) = brain_builder.build_worker(&FeagiStdThreadSpawner, None).expect("brain worker starts");
     let router = block_on_thread(BrainRegistrationRouter::declare(&mut brain, brain_id, 4)).expect("registration queryable");
 
     let sensory_id = CSTSensorImage::wrap_cortical_identifier_from_bytes([1, 2, 3, 4, 5, 6]).expect("sensory identifier");
@@ -133,7 +133,7 @@ fn no_brain_is_found_without_one() {
     let mut server_configuration = ZenohConfigurationBuilder::new();
     server_configuration.set_ws_server_bind(address);
     let (mut server, ()) = ZenohWorkerBuilder::new(server_configuration.build().unwrap(), FeagiNodeFlags::new())
-        .build_worker(&FeagiStdThreadSpawner, ())
+        .build_worker(&FeagiStdThreadSpawner, None)
         .expect("server starts");
 
     let mut agent_configuration = ZenohConfigurationBuilder::new();

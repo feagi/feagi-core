@@ -15,6 +15,8 @@ use zenoh::Wait;
 use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
 use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
 use crate::transport::zenoh::zenoh_liveliness_path::ALL_NODES_WILDCARD_KEY;
+use crate::transport::zenoh::zenoh_published_stream::ZenohPublishedStream;
+use core::ops::ControlFlow;
 use crate::transport::zenoh::zenoh_worker_requests::{
     ZenohDiscoveredNode, ZenohIncomingQuery, ZenohItem, ZenohQueryReply, ZenohReceiver, ZenohSample, ZenohTransmitter,
     ZenohWorkerRequest, ZenohWorkerRequestError, ZenohWorkerResponse,
@@ -25,6 +27,10 @@ use crate::transport::zenoh::zenoh_worker_requests::{
 
 /// Requests queued for the zenoh worker
 const REQUEST_QUEUE_CAPACITY: usize = 8;
+
+/// How long a worker publishing a stream sleeps when there is neither a request nor anything to
+/// publish. Bounds how late both are handled
+const STREAM_POLL_INTERVAL: core::time::Duration = core::time::Duration::from_millis(1);
 
 /// How long to wait for the network to answer whether the node ID is already taken
 const NODE_ID_CHECK_TIMEOUT: core::time::Duration = core::time::Duration::from_secs(2);
@@ -60,16 +66,17 @@ pub type ZenohStdWorker = FeagiWorker<FeagiStdThreadSpawner, FeagiRequestRespons
 
 impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for ZenohWorkerBuilder {
     type ChannelBackend = FeagiRequestResponseChannelsAllocBackend;
-    type BuildInputs = ();
+    /// A channel to publish from, if any
+    type BuildInputs = Option<ZenohPublishedStream>;
     type BuildOutputs = ();
     type RequiredChannelPairs = ();
     type WorkerCommandHandler = ZenohCommandHandler;
     type WorkerStartError = FeagiBuildZenohWorkerError;
 
     /// Opens the zenoh session, checks no other node has the same ID, and declares the node's
-    /// liveliness token, all on the calling thread so failures are returned here. Then starts the
-    /// worker thread, which holds the session and token
-    fn build_worker(self, spawner: &FeagiStdThreadSpawner, _inputs: Self::BuildInputs) -> Result<(ZenohStdWorker, Self::BuildOutputs), WorkerStartError<Self::WorkerStartError>> {
+    /// liveliness token (and publisher, if given a stream), all on the calling thread so failures are
+    /// returned here. Then starts the worker thread, which holds them
+    fn build_worker(self, spawner: &FeagiStdThreadSpawner, stream: Self::BuildInputs) -> Result<(ZenohStdWorker, Self::BuildOutputs), WorkerStartError<Self::WorkerStartError>> {
         let zenoh_config = ZenohStdConfigurationBackend::build_zenoh_config(self.zenoh_config)
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
         // The sync API runs on zenoh's own runtime, so it works on threads without one
@@ -96,8 +103,20 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for ZenohWorkerBuilder {
             .wait()
             .map_err(|error| WorkerStartError::WorkerError(FeagiBuildZenohWorkerError::FailedToDeclareLivelinessToken(error)))?;
 
+        let stream = match stream {
+            Some(ZenohPublishedStream { key, take_newest }) => {
+                let publisher = session
+                    .declare_publisher(key)
+                    .congestion_control(zenoh::qos::CongestionControl::Drop)
+                    .wait()
+                    .map_err(|error| WorkerStartError::WorkerError(FeagiBuildZenohWorkerError::FailedToDeclarePublisher(error)))?;
+                Some((publisher, take_newest))
+            }
+            None => None,
+        };
+
         let (requester, requests) = FeagiRequestResponseChannelsAllocBackend::create_channels(REQUEST_QUEUE_CAPACITY);
-        let handle = spawner.spawn_worker(move || run_zenoh_worker(requests, session, token))?;
+        let handle = spawner.spawn_worker(move || run_zenoh_worker(requests, session, token, stream))?;
         Ok((FeagiWorker::new(requester, handle), ()))
     }
 
@@ -207,15 +226,31 @@ impl FeagiWorkerCommandProcessor for ZenohCommandHandler {
     }
 }
 
-/// Answers commands until stopped or the worker handle is dropped. Dropping the session and token
-/// on exit closes and withdraws them if `Stop` never came
+/// Answers commands, and publishes the stream if there is one, until stopped or the worker handle is
+/// dropped. Dropping the session and token on exit closes and withdraws them if `Stop` never came
 async fn run_zenoh_worker(
     requests: FeagiResponderAlloc<FeagiWorkerRequest<ZenohWorkerRequest>, FeagiWorkerResponse<ZenohWorkerResponse>>,
     session: zenoh::Session,
     token: zenoh::liveliness::LivelinessToken,
+    stream: Option<(zenoh::pubsub::Publisher<'static>, Box<dyn FnMut() -> Option<Vec<u8>> + Send>)>,
 ) {
     let handler = ZenohCommandHandler { session, token: Some(token), subscribers: Vec::new(), queryables: Vec::new() };
-    FeagiWorkerCommandRouter::new(handler, requests).run_until_stopped().await;
+    let mut commands = FeagiWorkerCommandRouter::new(handler, requests);
+    let Some((publisher, mut take_newest)) = stream else {
+        commands.run_until_stopped().await;
+        return;
+    };
+
+    while let ControlFlow::Continue(handled_command) = commands.try_handle_next().await {
+        let payload = take_newest();
+        if !handled_command && payload.is_none() {
+            std::thread::sleep(STREAM_POLL_INTERVAL);
+        }
+        if let Some(payload) = payload {
+            // Only fails if the session closed, in which case nobody can be reached anyway
+            let _ = publisher.put(payload).wait();
+        }
+    }
 }
 
 /// Typed requests on the zenoh worker
@@ -273,6 +308,8 @@ pub enum FeagiBuildZenohWorkerError {
     NodeIDTaken(FeagiNodeID),
     #[error("Failed to declare the liveliness token: {0}")]
     FailedToDeclareLivelinessToken(zenoh::Error),
+    #[error("Failed to declare the publisher of a stream: {0}")]
+    FailedToDeclarePublisher(zenoh::Error),
     #[error("Zenoh worker failed to start: {0}")]
     FailedToStartWorker(#[from] FeagiWorkerSpawnError),
 }

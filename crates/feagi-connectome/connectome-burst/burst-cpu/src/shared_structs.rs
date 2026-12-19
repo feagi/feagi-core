@@ -1,6 +1,7 @@
 use std::cmp::max;
+use connectome_basis::synapse_models::voxel_to_voxel::SynapseCount;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_basis::create_wrapped_quantized_decimal;
+use feagi_basis::{create_wrapped_quantized_decimal, create_wrapped_quantized_unsigned_integer};
 use feagi_basis::feagi_basis_proc_common::bit_struct_builder;
 use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase};
 
@@ -20,6 +21,33 @@ bit_struct_builder! {
         scratch_has_neuron_postprocessors, // set by calculation, read during neuron postprocessing
         scratch_has_neuron_spike_trains, // set by calculation, read during intra-neuron-synapse phase
     }
+}
+
+//endregion
+
+//region Neuron Inputs
+
+create_wrapped_quantized_unsigned_integer!(
+    /// Index of a slot a single synapse writes its output to, within the slots of the membrane
+    /// potential quantization of its destination neuron
+    pub NeuronInputSlotIndex
+);
+
+/// The slots a neuron sums its incoming potential from, one after another. As every synapse has a
+/// slot of its own, they can all be written in parallel
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NeuronInputSlots<FIQ: FeagiIndexQuantization> {
+    /// Means nothing if `count` is 0
+    pub start: NeuronInputSlotIndex<FIQ::SynapseIndexCountQuant>,
+    pub count: SynapseCount<FIQ::SynapseIndexCountQuant>,
+}
+
+impl<FIQ: FeagiIndexQuantization> NeuronInputSlots<FIQ> {
+    /// Of a neuron no synapse enters
+    pub const NONE: Self = Self {
+        start: NeuronInputSlotIndex::QUANT_ZERO,
+        count: SynapseCount::QUANT_ZERO,
+    };
 }
 
 //endregion

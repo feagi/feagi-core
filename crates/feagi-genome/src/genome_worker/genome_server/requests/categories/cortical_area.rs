@@ -404,6 +404,15 @@ define_request_message_category! {
                 visibility: HashMap<CorticalIdentifierBase64, bool>, "Cortical area ID to visibility flag",
             },
         },
+        "VisualizationContext": {
+            path: "visualization_context",
+            description: "Get where each cortical area is in the streamed neuron visualization. Must be read again once the change counter of the stream differs",
+            alloc_only: true,
+            response: {
+                change_counter: u16, "Change counter of the visualization this is for",
+                read_start_byte_indexes: HashMap<CorticalIdentifierBase64, u64>, "Cortical area ID to the index of the byte its neurons start at",
+            },
+        },
         "VoxelNeurons": { // cannot be implemented, skip
             path: "voxel_neurons",
             description: "List every neuron at a voxel of a cortical area, with live properties and paginated synapse details (at most 50 outgoing and 50 incoming per page)",

@@ -44,6 +44,6 @@ criterion = { version = "0.8.2", features = ["html_reports"] }
 pollster = "1.0.3"
 
 [[bench]]
-name = "rayon_10_million"
+name = "power_to_feagi_legacy_1m"
 harness = false
 required-features = ["rayon", "allow-reshape-edits"]
