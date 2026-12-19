@@ -7,6 +7,7 @@ use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use feagi_connectome::connectome_basis::visualization::CorticalAreaVisualizationContext;
 use std::collections::HashMap;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
@@ -194,6 +195,21 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
 
                     CorticalAreaResponses::ReadCorticalVisibility(Ok(ReadCorticalVisibilityFeagiRequestMessageResponse {
                         visibility,
+                    }))
+                }
+                CorticalAreaRequests::ReadVisualizationContext(_m) => {
+                    let read_start_byte_indexes = graph
+                        .cortical_areas
+                        .iter()
+                        .map(|(id, (_, context))| {
+                            let CorticalAreaVisualizationContext::DimensionalVoxelIndex(start) = &context.visualization_array_read_start_index;
+                            (id.to_base_64(), start.quant_to_usize() as u64)
+                        })
+                        .collect();
+
+                    CorticalAreaResponses::ReadVisualizationContext(Ok(ReadVisualizationContextFeagiRequestMessageResponse {
+                        change_counter: graph.get_visualization_change_counter().0,
+                        read_start_byte_indexes,
                     }))
                 }
                 CorticalAreaRequests::ReadVoxelNeurons(m) => {

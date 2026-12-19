@@ -11,9 +11,9 @@ use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, N
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::{HashMap, HashSet};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, NeuronVisualizationVoxelByteIndex};
+use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, VisualizationStructureChangeCounter};
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditResultantEnum};
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
 use feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
 use crate::basis::brain_region::BrainRegionID;
@@ -31,6 +31,8 @@ pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     pub state: DesignerGenomeState,
     /// The burst rate. Private as the connectome must be told of changes, see `set_target_frequency`
     target_frequency: TargetFrequency,
+    /// Which structure of the visualization feed the read start indexes of the cortical areas are for
+    visualization_change_counter: VisualizationStructureChangeCounter,
     pub root_brain_region: (BrainRegionContainer<BrainRegionHierarchyContextRoot>, BrainRegionDesignerContext),
     pub inner_brain_regions: HashMap<BrainRegionID, (BrainRegionContainer<BrainRegionHierarchyContextInner>, BrainRegionDesignerContext)>,
     pub cortical_areas: HashMap<CorticalIdentifier, (CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>, CorticalAreaDesignerContext<FIQ>)>,
@@ -57,6 +59,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             connectome,
             state: DesignerGenomeState::WaitingOnNPU,
             target_frequency: storage.target_frequency,
+            visualization_change_counter: VisualizationStructureChangeCounter(0),
             root_brain_region: (
                 storage.root_brain_region,
                 BrainRegionDesignerContext::default()
@@ -209,15 +212,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
 
         let generator = new_area.neurogenesis.copy_neurogenesis_as_generator();
-        let cortical_area_index = self.add_cortical_area_to_connectome(new_area.neurogenesis.into_storage_or_generator()).await?;
+        let added = self.add_cortical_area_to_connectome(new_area.neurogenesis.into_storage_or_generator()).await?;
+        self.visualization_change_counter = added.visualization_change_counter;
 
         let parent_region_id = new_area.parent_region.clone();
         let context = CorticalAreaDesignerContext {
             incoming_mappings: Default::default(),
             outgoing_mappings: Default::default(),
-            cortical_area_index,
-            // TODO the connectome doesn't give this yet
-            visualization_array_read_start_index: CorticalAreaVisualizationContext::<FIQ>::DimensionalVoxelIndex(NeuronVisualizationVoxelByteIndex::QUANT_ZERO),
+            cortical_area_index: added.new_cortical_index,
+            visualization_array_read_start_index: CorticalAreaVisualizationContext::DimensionalVoxelIndex(added.visualization_start_index),
             engine_index: BurstEngineIndex(0),
         };
         self.cortical_areas.insert(
@@ -239,15 +242,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     }
 
-    /// Adds a cortical area to only the connectome, giving the index it is stored under there
+    /// Adds a cortical area to only the connectome, giving where it is stored there
     async fn add_cortical_area_to_connectome(
         &mut self,
         neurogenesis: CorticalTypedStorageOrGenerator<FIQ>,
-    ) -> Result<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, GenomeConnectomeEditError<FIQ>> {
+    ) -> Result<ConnectomeReshapeResultantCorticalAreaAdd<FIQ>, GenomeConnectomeEditError<FIQ>> {
         let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis.into() };
         match self.connectome.make_request(NeuralProcessingUnitRequest::ConnectomeEdit(SingleEngineIndexing, add.into())).await? {
             NeuralProcessingUnitResultant::ConnectomeEdit(_, result) => match result? {
-                ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => Ok(added.new_cortical_index),
+                ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => Ok(added),
                 _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
             },
             _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
@@ -383,6 +386,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// The burst rate, as last set. Doesn't ask the connectome
     pub fn get_target_frequency(&self) -> TargetFrequency {
         self.target_frequency
+    }
+
+    /// Which structure of the visualization feed the read start indexes of the cortical areas are for
+    pub fn get_visualization_change_counter(&self) -> VisualizationStructureChangeCounter {
+        self.visualization_change_counter
     }
 
     pub fn get_root_brain_region(&self) -> &(BrainRegionContainer<BrainRegionHierarchyContextRoot>, BrainRegionDesignerContext) {

@@ -19,6 +19,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptog
 };
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesisStorageOrGenerator;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use feagi_connectome::connectome_basis::visualization::{NeuronVisualizationVoxelByteIndex, VisualizationStructureChangeCounter};
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantCorticalAreaProperties};
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd, ConnectomeReshapeStepEnum,
@@ -39,6 +40,11 @@ pub type FIQ = FeagiIndexQuantizationStandard;
 pub const ROOT_NAME: &str = "Mapped Genome";
 #[allow(dead_code)]
 pub const MULTIPLIER: f32 = 2.5;
+
+/// The visualization of the areas added to a stand in connectome starts this many bytes apart, no matter
+/// their size. Its change counter is the number of areas
+#[allow(dead_code)]
+pub const VISUALIZATION_BYTES_PER_AREA: usize = 4;
 
 /// What a stand in connectome was asked to do
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -72,7 +78,8 @@ pub fn stand_in_connectome() -> (ConnectomeRequester<FIQ, SingleEngineIndexing>,
                 asked.push(ConnectomeAsked::AddCorticalArea);
                 let added = ConnectomeReshapeResultantCorticalAreaAdd {
                     new_cortical_index: EngineCorticalIndex::quant_from_usize_unchecked(number_areas),
-                    visualization_start_index: Default::default(),
+                    visualization_start_index: NeuronVisualizationVoxelByteIndex::quant_from_usize_unchecked(number_areas * VISUALIZATION_BYTES_PER_AREA),
+                    visualization_change_counter: VisualizationStructureChangeCounter(number_areas as u16 + 1),
                 };
                 number_areas += 1;
                 NeuralProcessingUnitResultant::ConnectomeEdit(engine, Ok(added.into()))

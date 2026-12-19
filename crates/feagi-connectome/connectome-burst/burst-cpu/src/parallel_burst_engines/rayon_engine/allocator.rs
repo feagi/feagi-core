@@ -343,6 +343,11 @@ mod reshaping {
                 return Err(ConnectomeReshapeError::UnknownFailure);
             }
 
+            let visualization_start_index = data
+                .phase_3_visualization
+                .add_area(engine_neuron_start, model.neuron_count)
+                .ok_or(ConnectomeReshapeError::ExceedsIndexQuantization)?;
+
             let table = RayonTableCorticalElement {
                 neuron_layout_enum: model.neuron_layout_enum,
                 engine_neuron_start,
@@ -387,7 +392,8 @@ mod reshaping {
 
             Ok(ConnectomeReshapeResultantCorticalAreaAdd {
                 new_cortical_index,
-                visualization_start_index: Default::default(), // TODO
+                visualization_start_index,
+                visualization_change_counter: data.phase_3_visualization.change_counter(),
             })
         }
     }

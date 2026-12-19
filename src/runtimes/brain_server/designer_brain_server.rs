@@ -14,7 +14,8 @@ use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_imp
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::FeagiWorkerSpawnError;
 use feagi_basis::target_frequency::{TargetFrequency, TargetFrequencyError};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
-use feagi_connectome::connectome_burst::burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
+use feagi_connectome::connectome_basis::visualization::BurstVisualizationData;
+use feagi_connectome::connectome_burst::burst_basis::visualization::{AllocVisualizationTransmitter, BurstEngineVisualizationFull};
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
 use feagi_connectome::connectome_burst::npu_workers::std_single_engine::{NeuronProcessorSingleEngineWorkerBuilder, NeuronProcessorSingleEngineWorkerBuilderError};
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
@@ -26,6 +27,8 @@ use feagi_interop::transport::rest::server::error::FeagiRestServerError;
 use feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilder;
 use feagi_interop::transport::rest::server::server_std::{StdRestServerBuilder, StdRestServerWorker};
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
+use feagi_interop::transport::zenoh::zenoh_published_stream::ZenohPublishedStream;
+use feagi_interop::transport::zenoh::zenoh_visualization_key::neuron_visualization_key;
 use feagi_interop::transport::zenoh::zenoh_worker_builder::{FeagiBuildZenohWorkerError, ZenohStdWorker, ZenohWorkerBuilder};
 
 type ChannelBackend = FeagiRequestResponseChannelsAllocBackend;
@@ -71,7 +74,7 @@ const INITIAL_VISUALIZATION_FREQUENCY_HZ: f64 = 20.0;
 
 /// Launches the genome manager, a neural processor running a CPU burst engine, a REST server
 /// serving the genome manager's and the system request categories, and a zenoh worker announcing
-/// the brain server on the network. The worker it builds owns all of them, answers system requests
+/// the brain server on the network and publishing visualization. The worker it builds owns all of them, answers system requests
 /// itself, and stops them when stopped
 pub struct DesignerBrainServerWorkerBuilder {
     pub rest_server_socket: core::net::SocketAddr,
@@ -93,8 +96,8 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
     type WorkerStartError = DesignerBrainServerLaunchError;
 
     fn build_worker(self, spawner: &FeagiStdThreadSpawner, _inputs: Self::BuildInputs) -> Result<(DesignerBrainServerWorker, Self::BuildOutputs), WorkerStartError<Self::WorkerStartError>> {
-        // The genome manager gets the requester of its connectome channel, but doesn't submit edits
-        // yet, so its engine has no cortical areas. Its visualization receiver is held until it is wired to zenoh
+        // The genome manager gets the requester of its connectome channel, and the zenoh worker the
+        // receiver of its visualization
         let neural_processor_builder = NeuronProcessorSingleEngineWorkerBuilder::<FIQ, Visualization, BurstEngine> {
             initial_target_frequency: TargetFrequency::new_from_frequency(INITIAL_BURST_FREQUENCY_HZ)
                 .map_err(|error| WorkerStartError::WorkerError(error.into()))?,
@@ -134,14 +137,20 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             .build_worker(spawner, ((genome_manager_requesters, system_requester), configurables))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
-        // Not connected to the other workers yet, it only announces the brain server. If it fails
+        // Announces the brain server, and publishes the neural processor's visualization. If it fails
         // to start, the workers above are dropped the same way
         let mut roles = FeagiRoles::new();
         roles.set_role(FeagiRole::FeagiBrainDesignerMode, true);
         let mut flags = FeagiNodeFlags::new();
         flags.set_roles(roles);
-        let (zenoh, ()) = ZenohWorkerBuilder::new(self.zenoh_configuration, flags)
-            .build_worker(spawner, ())
+        let zenoh_builder = ZenohWorkerBuilder::new(self.zenoh_configuration, flags);
+        let visualization_stream = ZenohPublishedStream::new(
+            neuron_visualization_key(zenoh_builder.feagi_node_id()).as_str().to_string(),
+            visualization_receiver,
+            BurstVisualizationData::<FIQ>::to_packet,
+        );
+        let (zenoh, ()) = zenoh_builder
+            .build_worker(spawner, Some(visualization_stream))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
         let (command_requester, command_responder) = ChannelBackend::create_channels(COMMAND_QUEUE_LENGTH);
@@ -149,7 +158,6 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             system: Some(system_responder),
             genome_manager,
             neural_processor,
-            visualization_receiver,
             rest_server,
             zenoh,
         };
@@ -171,10 +179,6 @@ pub struct DesignerBrainServerCommandHandler {
     system: Option<FeagiCategoryResponder<SystemRequestCategory, ChannelBackend>>,
     genome_manager: FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, (), ()>,
     neural_processor: NeuralProcessorWorker,
-    // TODO wire to zenoh as a publishing event. Until then nothing reads it, so the neural
-    // processor skips visualization once its slots fill
-    #[allow(dead_code)]
-    visualization_receiver: AllocVisualizationReceiver<FIQ>,
     rest_server: StdRestServerWorker,
     zenoh: ZenohStdWorker,
 }
@@ -218,6 +222,7 @@ impl DesignerBrainServerCommandHandler {
 fn system_response(request: &SystemRequests) -> SystemResponses {
     match request {
         SystemRequests::ReadHealthCheck(_) => SystemResponses::ReadHealthCheck(Ok(ReadHealthCheckFeagiRequestMessageResponse {
+            protocol: "zenoh".to_string(),
             burst_engine: true,
             connected_agents: None,
             influxdb_availability: false,
@@ -283,10 +288,9 @@ async fn server_runtime(
     // If the brain server's handle was dropped without stopping, joining drops each worker's
     // handle first, so they exit too. The system responder goes first, so a REST request
     // waiting on it fails rather than holding the REST server up
-    let DesignerBrainServerCommandHandler { system, genome_manager, neural_processor, visualization_receiver, rest_server, zenoh } =
+    let DesignerBrainServerCommandHandler { system, genome_manager, neural_processor, rest_server, zenoh } =
         commands.into_processor();
     drop(system);
-    drop(visualization_receiver);
     let _ = zenoh.join();
     let _ = rest_server.join();
     let _ = genome_manager.join();

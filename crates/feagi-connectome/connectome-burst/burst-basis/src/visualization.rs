@@ -24,6 +24,20 @@ impl BurstEngineVisualizationSupport for () {
     type VisualizationTransmitter = ();
 }
 
+/// How a burst engine that outputs [`BurstVisualizationData`] sends it, whichever visualization support
+/// it is given
+#[cfg(feature = "alloc")]
+pub trait BurstEngineVisualizationWriter<FIQ: FeagiIndexQuantization>: BurstEngineVisualizationSupport {
+    /// Has `write` fill in a channel slot, then sends it. The slot may still hold older visualization,
+    /// so everything must be overwritten. Never waits: without visualization support, a free slot, or
+    /// anything listening, `write` isn't called
+    fn try_write_visualization(transmitter: &Self::VisualizationTransmitter, write: impl FnOnce(&mut BurstVisualizationData<FIQ>));
+}
+
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> BurstEngineVisualizationWriter<FIQ> for () {
+    fn try_write_visualization(_transmitter: &(), _write: impl FnOnce(&mut BurstVisualizationData<FIQ>)) {}
+}
 
 /// Full visualization features are supported by this burst engine
 #[cfg(feature = "alloc")]
@@ -45,6 +59,20 @@ where
 {
     const VISUALIZATION_SUPPORTED: bool = true;
     type VisualizationTransmitter = Tx;
+}
+
+#[cfg(feature = "alloc")]
+impl<FIQ, Tx> BurstEngineVisualizationWriter<FIQ> for BurstEngineVisualizationFull<FIQ, Tx>
+where
+    FIQ: FeagiIndexQuantization,
+    Tx: FeagiChannelTransmitter<BurstVisualizationData<FIQ>> + Send + 'static
+{
+    fn try_write_visualization(transmitter: &Tx, write: impl FnOnce(&mut BurstVisualizationData<FIQ>)) {
+        // Sent once the slot is dropped
+        if let Ok(mut slot) = transmitter.try_send_ref() {
+            write(&mut slot);
+        }
+    }
 }
 
 #[cfg(feature = "alloc")]

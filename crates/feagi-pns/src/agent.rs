@@ -34,7 +34,7 @@ impl FeagiAgentBuilder {
 
         let builder = ZenohWorkerBuilder::new(self.zenoh_config, flags);
         let node_id = builder.feagi_node_id();
-        let (worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, ())?;
+        let (worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, None)?;
         Ok(FeagiAgent { worker, node_id, agent_id: self.agent_id })
     }
 }

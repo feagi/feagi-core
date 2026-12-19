@@ -11,7 +11,7 @@ use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
-use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
+use connectome_basis::visualization::{NeuronVisualizationVoxelByteIndex, VisualizationStructureChangeCounter};
 
 macro_rules! create_step_and_result_enums {
     {
@@ -121,6 +121,8 @@ pub struct ConnectomeReshapeStepCorticalAreaAdd<FIQ: FeagiIndexQuantization> {
 pub struct ConnectomeReshapeResultantCorticalAreaAdd<FIQ: FeagiIndexQuantization> {
     pub new_cortical_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub visualization_start_index: NeuronVisualizationVoxelByteIndex<FIQ::NeuronIndexCountQuant>,
+    /// Of all visualization from now on, until the structure next changes
+    pub visualization_change_counter: VisualizationStructureChangeCounter,
 }
 
 //endregion

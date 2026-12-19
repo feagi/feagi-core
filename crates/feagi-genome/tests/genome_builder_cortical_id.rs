@@ -125,7 +125,7 @@ fn cortical_areas_must_be_in_an_allowed_region() {
 }
 
 #[test]
-fn essentials_genome_holds_power_and_a_mapped_pair_of_areas() {
+fn essentials_genome_maps_power_through_two_areas() {
     let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(30.0).unwrap())
         .export_as_storage_genome_lite();
 
@@ -136,19 +136,23 @@ fn essentials_genome_holds_power_and_a_mapped_pair_of_areas() {
     assert!(genome.contains_cortical_area_id(&power_id));
 
     let mappings = genome.get_mappings_voxel_to_voxel();
-    assert_eq!(mappings.len(), 1);
-    let (mapping_id, mapping) = mappings.iter().next().unwrap();
-    assert_ne!(mapping_id.source, mapping_id.destination);
-    assert!(CSTProcessingInterconnect::owns_cortical_identifier(&mapping_id.source));
-    assert!(CSTProcessingInterconnect::owns_cortical_identifier(&mapping_id.destination));
-    assert!(genome.contains_cortical_area_id(&mapping_id.source));
-    assert!(genome.contains_cortical_area_id(&mapping_id.destination));
+    assert_eq!(mappings.len(), 2);
+    let destination_of = |source| mappings.keys().find(|id| id.source == source).unwrap().destination;
+    let first_area = destination_of(power_id);
+    let second_area = destination_of(first_area);
+    assert_ne!(first_area, second_area);
+    for area in [first_area, second_area] {
+        assert!(CSTProcessingInterconnect::owns_cortical_identifier(&area));
+        assert!(genome.contains_cortical_area_id(&area));
+    }
 
-    let entry = mapping.get_mappings().values().next().unwrap();
-    assert!(genome.get_connectivity_rules().contains_key(&entry.connectivity_rule_id()));
-    let SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) = entry.synapse_model_parameters();
-    // A single voxel map generates a single synapse
-    assert_eq!(generator.get_number_synapses_to_allocate().quant_to_usize(), 1);
+    for mapping in mappings.values() {
+        let entry = mapping.get_mappings().values().next().unwrap();
+        assert!(genome.get_connectivity_rules().contains_key(&entry.connectivity_rule_id()));
+        let SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) = entry.synapse_model_parameters();
+        // A single voxel map generates a single synapse
+        assert_eq!(generator.get_number_synapses_to_allocate().quant_to_usize(), 1);
+    }
 }
 
 #[test]

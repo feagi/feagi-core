@@ -105,7 +105,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
             .unwrap();
 
         // Power is only allowed in the root region
-        _ = builder
+        let power = builder
             .add_cortical_area_with_spawning_request(
                 GenomeObjectMetadata {
                     name: "Power".to_string(),
@@ -164,21 +164,25 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
 
         // TODO make this better (we should be pulling the layouts from the areas in the functions)
 
-        // Mapping A -> B. Both areas were spawned with the default layout of their subtype
-        let layout = || <CSTProcessingInterconnect as CorticalSubType>::NeuronLayoutDefault::<FIQ>::default_neuron_layout();
-        let mapper = builder.connectivity_rules[&connectivity_rule]
-            .spawn_mapper(layout(), layout())
-            .unwrap();
-        let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
+        // Mappings Power -> A -> B, so that there is activity. All areas were spawned with the default
+        // layout of their subtype
+        let power_layout = <CSTFoundationPower as CorticalSubType>::NeuronLayoutDefault::<FIQ>::default_neuron_layout();
+        let area_layout = || <CSTProcessingInterconnect as CorticalSubType>::NeuronLayoutDefault::<FIQ>::default_neuron_layout();
+        for (source, source_layout, destination) in [(power, power_layout, area_a), (area_a, area_layout(), area_b)] {
+            let mapper = builder.connectivity_rules[&connectivity_rule]
+                .spawn_mapper(source_layout, area_layout())
+                .unwrap();
+            let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
 
-        _ = builder
-            .add_cortical_mapping_entry_voxel_to_voxel(
-                area_a,
-                area_b,
-                connectivity_rule,
-                SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(),
-                None
-            ).unwrap();
+            _ = builder
+                .add_cortical_mapping_entry_voxel_to_voxel(
+                    source,
+                    destination,
+                    connectivity_rule,
+                    SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(),
+                    None
+                ).unwrap();
+        }
 
         builder
     }
