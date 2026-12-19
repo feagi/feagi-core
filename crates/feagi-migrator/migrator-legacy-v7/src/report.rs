@@ -1,0 +1,135 @@
+//! What the step did: what converted, what was skipped and why, what changed. All collections are
+//! ordered, so the same input always gives the same bytes.
+
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+/// What the chain of the old crate did before this step
+#[derive(Debug, Clone, Serialize)]
+pub struct ChainSummary {
+    pub from_version: u32,
+    pub to_version: u32,
+    pub migrators_applied: Vec<String>,
+    pub normalizers_applied: Vec<String>,
+    pub advisory_warnings: Vec<String>,
+    /// What the old validator found wrong in the genome. The step goes on regardless
+    pub blocking_errors: Vec<String>,
+}
+
+/// Counts of what the genome held and what converted
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Counts {
+    pub areas_total: usize,
+    pub areas_converted: usize,
+    pub connections_total: usize,
+    pub connections_converted: usize,
+    pub regions_total: usize,
+    pub regions_converted: usize,
+    pub rules_made: usize,
+    /// Connected neuron pairs of all converted connections
+    pub pairs_total: u64,
+    /// Converted connections that were plastic and are built at their starting strength
+    pub plastic_connections: usize,
+}
+
+/// One cortical area
+#[derive(Debug, Clone, Serialize)]
+pub struct AreaEntry {
+    pub old_id: String,
+    pub name: String,
+    pub kind: String,
+    pub converted: bool,
+    pub skip_reason: Option<String>,
+    pub new_id: Option<String>,
+    pub notes: Vec<String>,
+}
+
+/// One connection of an area to another
+#[derive(Debug, Clone, Serialize)]
+pub struct ConnectionEntry {
+    pub source: String,
+    pub destination: String,
+    pub position: usize,
+    pub morphology_id: Option<String>,
+    pub converted: bool,
+    pub skip_reason: Option<String>,
+    pub rule: Option<String>,
+    pub entry_id: Option<String>,
+    pub pairs: Option<u64>,
+    pub notes: Vec<String>,
+}
+
+/// One region of the old genome
+#[derive(Debug, Clone, Serialize)]
+pub struct RegionEntry {
+    pub old_id: String,
+    pub name: String,
+    pub new_id: String,
+    pub role: String,
+    pub notes: Vec<String>,
+}
+
+/// One rule made in the new genome
+#[derive(Debug, Clone, Serialize)]
+pub struct RuleEntry {
+    pub name: String,
+    pub id: String,
+    pub form: String,
+    pub from_morphology: String,
+    pub notes: Vec<String>,
+}
+
+/// A key of the old file that is not carried, and why
+#[derive(Debug, Clone, Serialize)]
+pub struct IgnoredKey {
+    pub scope: String,
+    pub key: String,
+    pub count: usize,
+    pub reason: String,
+}
+
+/// A key of the old file that is neither read nor known. Target: none
+#[derive(Debug, Clone, Serialize)]
+pub struct UnaccountedKey {
+    pub scope: String,
+    pub key: String,
+    pub count: usize,
+}
+
+/// Every old id and its new one
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct IdList {
+    pub areas: BTreeMap<String, String>,
+    pub regions: BTreeMap<String, String>,
+}
+
+/// The whole report
+#[derive(Debug, Clone, Serialize)]
+pub struct MigrationReport {
+    pub schema_in: u32,
+    pub schema_out: u32,
+    pub genome_title: String,
+    pub genome_id: String,
+    pub chain: ChainSummary,
+    pub counts: Counts,
+    pub areas: Vec<AreaEntry>,
+    pub connections: Vec<ConnectionEntry>,
+    pub regions: Vec<RegionEntry>,
+    pub rules: Vec<RuleEntry>,
+    /// How many areas and connections each skip reason holds
+    pub skipped_by_reason: BTreeMap<String, usize>,
+    pub ignored_keys: Vec<IgnoredKey>,
+    pub unaccounted_keys: Vec<UnaccountedKey>,
+    /// Facts about the conversion as a whole
+    pub notes: Vec<String>,
+    pub ids: IdList,
+    /// SHA-256 of ids, settings and connected pairs of the whole result
+    pub digest: String,
+}
+
+impl MigrationReport {
+    /// The report as pretty JSON
+    pub fn to_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string_pretty(self)
+    }
+}
