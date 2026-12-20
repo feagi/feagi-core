@@ -56,8 +56,9 @@ fn run() -> Result<(), String> {
     }
 
     if let Some(path) = dump_path {
+        let dump = migrated.dump().map_err(|error| format!("cannot read the genome back: {error}"))?;
         let output = File::create(&path).map_err(|error| format!("cannot create {path}: {error}"))?;
-        serde_json::to_writer(BufWriter::new(output), &migrated.dump()).map_err(|error| format!("cannot write {path}: {error}"))?;
+        serde_json::to_writer(BufWriter::new(output), &dump).map_err(|error| format!("cannot write {path}: {error}"))?;
     }
     Ok(())
 }

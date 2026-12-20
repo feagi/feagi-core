@@ -8,6 +8,7 @@ use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingVo
 use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
 use feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{PlasticityMode, SMV2VPlasticQuantEnum};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
@@ -139,17 +140,13 @@ pub(super) fn rules_of_mapping<FIQ: FeagiIndexQuantization>(
     Some(rules)
 }
 
-/// A mapping entry as BV expects it. Scaling, delays and plasticity do not exist in this genome
-/// yet, so they are given as having no effect
+/// A mapping entry as BV expects it. Scaling and delays do not exist in this genome yet, so they are
+/// given as having no effect
 fn mapping_rule<FIQ: FeagiIndexQuantization>(
     morphology_id: String,
     synaptogenesis: &SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
 ) -> MappingRule {
-    let multiplier = match synaptogenesis {
-        SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) => generator.axon_bundle_properties().multiplier.quant_to_f32(),
-    };
-
-    MappingRule {
+    let without_plasticity = |multiplier: f32| MappingRule {
         morphology_id,
         morphology_scalar: [1, 1, 1],
         post_synaptic_current_multiplier: multiplier,
@@ -165,5 +162,20 @@ fn mapping_rule<FIQ: FeagiIndexQuantization>(
         punishment_source_area: None,
         max_weight: None,
         plasticity_eta: None,
+    };
+
+    match synaptogenesis {
+        SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) => {
+            without_plasticity(generator.axon_bundle_properties().multiplier.quant_to_f32())
+        }
+        // TODO the other settings of learning. No genome can be given synapses that learn before they can be
+        //  saved, which settles how they are put
+        SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)) => {
+            let properties = generator.axon_bundle_properties();
+            MappingRule {
+                plasticity_flag: properties.mode != PlasticityMode::Off,
+                ..without_plasticity(if properties.is_inhibitory { -properties.start_weight } else { properties.start_weight })
+            }
+        }
     }
 }

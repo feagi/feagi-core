@@ -149,7 +149,9 @@ fn essentials_genome_maps_power_through_two_areas() {
     for mapping in mappings.values() {
         let entry = mapping.get_mappings().values().next().unwrap();
         assert!(genome.get_connectivity_rules().contains_key(&entry.connectivity_rule_id()));
-        let SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) = entry.synapse_model_parameters();
+        let SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) = entry.synapse_model_parameters() else {
+            panic!("not a multiplier mapping");
+        };
         // A single voxel map generates a single synapse
         assert_eq!(generator.get_number_synapses_to_allocate().quant_to_usize(), 1);
     }

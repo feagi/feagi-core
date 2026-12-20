@@ -119,8 +119,12 @@ pub fn assert_same_lite<FIQ: FeagiIndexQuantization>(original: &GenomeStorageLit
                 format!("{:?}", other_entry.synapse_model_parameters()),
                 "synapse data of entry {entry_id}"
             );
-            let SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(left)) = entry.synapse_model_parameters();
-            let SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(right)) = other_entry.synapse_model_parameters();
+            let SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(left)) = entry.synapse_model_parameters() else {
+                panic!("not a multiplier mapping");
+            };
+            let SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(right)) = other_entry.synapse_model_parameters() else {
+                panic!("not a multiplier mapping");
+            };
             assert_eq!(
                 pairs_fingerprint(left.connectivity_rule()),
                 pairs_fingerprint(right.connectivity_rule()),

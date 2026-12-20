@@ -105,7 +105,7 @@ fn sized_pair_with(morphology_name: &str, morphology: Value, sizes: ([u32; 3], [
 
 /// The connected pairs of the only connection, from the built genome: source x, y, z, rank, destination x, y, z, rank
 fn pairs_of(migrated: &Migrated) -> Vec<Vec<u64>> {
-    let dump = migrated.dump();
+    let dump = migrated.dump().unwrap();
     serde_json::from_value(serde_json::to_value(&dump.connections[0].pairs).unwrap()).unwrap()
 }
 
@@ -194,7 +194,7 @@ fn one_voxel_to_a_voxel_is_single_voxel() {
     assert!(only_connection(&migrated).converted);
     assert_eq!(migrated.report.rules[0].form, "single voxel");
     assert_eq!(only_connection(&migrated).pairs, Some(1));
-    let dump = migrated.dump();
+    let dump = migrated.dump().unwrap();
     let pairs = serde_json::to_value(&dump.connections[0].pairs).unwrap();
     assert_eq!(pairs, json!([[1, 1, 1, 0, 2, 1, 0, 0]]));
 }
@@ -335,7 +335,7 @@ fn fixed_points_are_one_pattern_rule_for_every_pair_of_sizes() {
     let by_pairs: Vec<Option<u64>> = migrated.report.connections.iter().map(|connection| connection.pairs).collect();
     // A to B: the repeated pair once, the point outside A dropped. C to D: (3,0,0) is inside C, the first two are not
     assert_eq!(by_pairs, vec![Some(2), Some(2)]);
-    let dump = migrated.dump();
+    let dump = migrated.dump().unwrap();
     let first_pairs = serde_json::to_value(&dump.connections[0].pairs).unwrap();
     assert_eq!(first_pairs, json!([[0, 0, 0, 0, 1, 0, 0, 0], [1, 1, 0, 0, 0, 1, 0, 0]]));
     let second_pairs = serde_json::to_value(&dump.connections[1].pairs).unwrap();
@@ -805,7 +805,7 @@ fn the_sign_of_the_multiplier_is_kept() {
     connect(&mut first, &b, connection);
     let migrated = run(&genome(vec![(a, first), (b, area("B", [1, 1, 1], 1))], json!({"m": all})));
     // Read back from the built genome
-    let dump = migrated.dump();
+    let dump = migrated.dump().unwrap();
     assert_eq!(dump.connections[0].strength, 4.5);
     assert!(dump.connections[0].inhibitory);
 }
@@ -992,7 +992,7 @@ fn two_runs_give_the_same_report() {
 #[test]
 fn the_dump_connection_comes_from_the_built_genome() {
     let migrated = pair_with("m", patterns(json!([[["*", "*", "*"], ["*", "*", "*"]]])), [2, 1, 1]);
-    let dump = migrated.dump();
+    let dump = migrated.dump().unwrap();
     assert_eq!(dump.connections.len(), 1);
     assert_eq!(dump.connections[0].source, custom(1));
     assert_eq!(dump.connections[0].destination, custom(2));

@@ -311,7 +311,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
     };
 
     let built_genome = builder.export_as_storage_genome_lite();
-    let digest = digest_of(&converted_areas, &converted_connections, &built_genome, &plan, needs_added_region);
+    let digest = digest_of(&converted_areas, &converted_connections, &built_genome, &plan, needs_added_region)?;
     let (ignored_keys, unaccounted_keys) = ledger.finish();
     let rules = rule_book.into_entries();
     let report = MigrationReport {
@@ -531,7 +531,7 @@ fn digest_of(
     genome: &GenomeStorageLite<Fiq>,
     plan: &RegionsPlan,
     added_region: bool,
-) -> String {
+) -> Result<String, MigrateError> {
     let mut digest = ResultDigest::new();
     digest.text(&plan.root_id.to_uuid_string());
     for region in &plan.inner {
@@ -568,7 +568,7 @@ fn digest_of(
             digest.flag(model.is_accumulating_charge);
         }
     }
-    let built = built_connections(genome);
+    let built = built_connections(genome)?;
     for connection in connections {
         digest.text(&connection.source);
         digest.text(&connection.destination);
@@ -589,7 +589,7 @@ fn digest_of(
             digest.number(to as u64);
         });
     }
-    digest.finish()
+    Ok(digest.finish())
 }
 
 //endregion

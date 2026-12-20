@@ -730,6 +730,37 @@ fn a_mapping_entry_that_cannot_be_rebuilt_cannot_be_saved() {
     assert!(matches!(result, Err(GenomeFileSaveError::MapperNotReproducible { .. })), "{result:?}");
 }
 
+/// A mapping left out would be lost without anyone noticing, so this must fail, both ways
+#[test]
+fn a_mapping_with_synapses_that_learn_is_an_error_until_files_can_hold_it() {
+    use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingEntryContainer;
+    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
+
+    let learning = |mapper| SMV2VPlasticFloat32Definition::default_voxel_to_voxel_synaptogenesis::<Fiq>(mapper);
+    let GenomeStorageLiteOrFull::Lite(mut genome) = made_up_genome() else { unreachable!() };
+    let (identifier, container) = genome.mappings_voxel_to_voxel.iter_mut().next().unwrap();
+    let (entry_id, entry) = container.get_mappings_mut().iter_mut().next().unwrap();
+    let SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) = entry.synapse_model_parameters() else {
+        panic!("not a multiplier mapping");
+    };
+    let expected = MappingEntryLocation { source: identifier.source, destination: identifier.destination, entry: *entry_id };
+    *entry = CorticalMappingEntryContainer::new(
+        entry.connectivity_rule_id(),
+        SMV2VPlasticQuantEnum::Float32(learning(generator.connectivity_rule().clone())).into(),
+    );
+    let error = GenomeStorageLiteOrFull::Lite(genome).to_file_bytes().unwrap_err();
+    assert!(matches!(error, GenomeFileSaveError::PlasticMappingNotSupported { entry } if entry == expected), "{error}");
+    assert!(error.to_string().contains(&expected.to_string()), "{error}");
+
+    let error = damaged_by(|saved| {
+        let mapper = ConnectivityRuleMappingContainerEnum::<Fiq>::AllToAll(ConnectivityRuleMappingInnateAllToAll);
+        let mapper = mapper.spawn_mapper(saved.mappings[0].source_layout.clone(), saved.mappings[0].destination_layout.clone()).unwrap();
+        saved.mappings[0].synapse = SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(learning(mapper))).copy_parameters();
+    });
+    assert!(matches!(error, Err(GenomeFileLoadError::MappingPlasticNotSupported { .. })));
+}
+
 #[test]
 fn damage_to_the_header_alone_never_panics() {
     let file = made_up_genome().to_file_bytes().unwrap();

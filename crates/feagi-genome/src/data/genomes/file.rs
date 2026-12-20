@@ -30,6 +30,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connecti
     ConnectivityRuleMapper, ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError,
 };
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{
     SMVoxelToVoxelSynaptogenesisGeneratorParametersTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag,
@@ -100,6 +101,8 @@ pub enum GenomeFileSaveError {
     RuleCannotSpawnMapper { entry: MappingEntryLocation, rule: ConnectivityRuleIdentifier, error: ConnectivityRuleMapperInitError },
     #[error("{entry}: its rule {rule} does not connect the same pairs as its mapper, so a file could not reproduce it")]
     MapperNotReproducible { entry: MappingEntryLocation, rule: ConnectivityRuleIdentifier },
+    #[error("{entry}: its synapses can learn, which genome files cannot hold yet")]
+    PlasticMappingNotSupported { entry: MappingEntryLocation },
     #[error("Cannot put {object} in order, as its ID cannot be encoded: {error}")]
     CannotEncodeKey { object: &'static str, error: postcard::Error },
     #[error("Cannot encode the genome: {0}")]
@@ -145,6 +148,8 @@ pub enum GenomeFileLoadError {
     MappingRuleCannotSpawnMapper { entry: MappingEntryLocation, rule: ConnectivityRuleIdentifier, error: ConnectivityRuleMapperInitError },
     #[error("{entry}: {error}")]
     MappingEntry { entry: MappingEntryLocation, error: GenomeBuilderError },
+    #[error("{entry}: its synapses can learn, which genome files cannot hold yet")]
+    MappingPlasticNotSupported { entry: MappingEntryLocation },
 }
 
 //endregion
@@ -353,7 +358,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
         synapse: &SMV2VData<feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
     ) -> Result<SavedMappingEntry<FIQ>, GenomeFileSaveError> {
         let entry = MappingEntryLocation { source: identifier.source, destination: identifier.destination, entry: entry_id };
-        let SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) = synapse;
+        // TODO give the settings of synapses that learn a form of their own in the file. Until then this must
+        //  fail, as a mapping left out would be lost without anyone noticing
+        let generator = match synapse {
+            SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) => generator,
+            SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(_)) => return Err(GenomeFileSaveError::PlasticMappingNotSupported { entry }),
+        };
         let mapper = generator.connectivity_rule();
 
         let area_context = |area: &CorticalIdentifier| {
@@ -472,8 +482,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
             let mapper = rule
                 .spawn_mapper(mapping.source_layout, mapping.destination_layout)
                 .map_err(|error| GenomeFileLoadError::MappingRuleCannotSpawnMapper { entry, rule: mapping.rule, error })?;
-            let SMV2VData::Multiplier(parameters) = mapping.synapse.into_generator_with_mapper(mapper);
-            let synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>> = SMV2VData::Multiplier(parameters.into());
+            let synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>> =
+                match mapping.synapse.into_generator_with_mapper(mapper) {
+                    SMV2VData::Multiplier(generator) => SMV2VData::Multiplier(generator.into()),
+                    SMV2VData::Plastic(_) => return Err(GenomeFileLoadError::MappingPlasticNotSupported { entry }),
+                };
             builder
                 .add_cortical_mapping_entry_voxel_to_voxel(mapping.source, mapping.destination, mapping.rule, synaptogenesis, Some(mapping.entry))
                 .map_err(|error| GenomeFileLoadError::MappingEntry { entry, error })?;
