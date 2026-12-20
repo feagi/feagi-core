@@ -56,7 +56,8 @@ jobs:
 
   # Measures the wait between bursts on each system and writes the numbers into the run's summary. It never
   # fails on the numbers, as they depend on the machine. The full build and tests of the workspace on Windows
-  # run once a night from the default branch, and only if `int2` has new commits (`nightly-windows-int2.yml`)
+  # run once a night from the default branch, and only if `int2` has new commits (`nightly-windows-int2.yml`).
+  # That starts only once the file has reached the default branch; until then Windows gets only this test
   burst-wait-timing:
     name: Wait between bursts (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
