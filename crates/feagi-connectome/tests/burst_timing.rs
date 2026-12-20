@@ -352,14 +352,15 @@ mod loop_tests {
     fn a_hundred_queries_leave_the_loop_running() {
         let mut harness = Harness::start(200.0, 0);
         harness.wait_for_bursts(3);
-        let before = harness.bursts();
-        for _ in 0..100 {
-            let answer = harness.request(Request::ConnectomeEdit(SingleEngineIndexing, ConnectomeEditQueryMetrics.into()));
-            assert!(matches!(answer, Resultant::ConnectomeEdit(_, Ok(ConnectomeEditResultantEnum::QueryMetrics(_)))));
+        for _ in 0..5 {
+            // The loop answers everything that is waiting before its next burst, so 20 in a row can all come between two bursts
+            for _ in 0..20 {
+                let answer = harness.request(Request::ConnectomeEdit(SingleEngineIndexing, ConnectomeEditQueryMetrics.into()));
+                assert!(matches!(answer, Resultant::ConnectomeEdit(_, Ok(ConnectomeEditResultantEnum::QueryMetrics(_)))));
+            }
+            // Bursts go on after them, with nothing resumed
+            harness.wait_for_bursts(2);
         }
-        // Bursts ran in between, and go on, with nothing resumed
-        assert!(harness.bursts() > before, "no burst ran during 100 queries");
-        harness.wait_for_bursts(5);
         harness.stop();
     }
 
