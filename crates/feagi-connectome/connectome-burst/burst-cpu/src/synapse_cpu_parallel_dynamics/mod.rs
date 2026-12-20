@@ -1,12 +1,13 @@
 pub mod voxel_multiplier;
 pub mod voxel_plastic;
 
+use connectome_basis::spike_train::SpikeTrain;
 use connectome_basis::modulation::MappingModulation;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseIndex, SynapseV2VModelDefinition};
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::QuantizedDecimalUnwrappedTrait;
-use feagi_basis::{BurstDelta, BurstIndex};
+use feagi_basis::BurstIndex;
 
 // TODO should we also have BurstDelta in here?
 
@@ -68,8 +69,8 @@ where
     /// Called per synapse of an axon bundle that learns in this burst, no matter if its source neuron
     /// fired. Runs after the synapse passed on what it got, so changes show from the next burst on
     fn process_model_synapse_learning(
-        _since_source_fired: &BurstDelta,
-        _since_destination_fired: &BurstDelta,
+        _source: SpikeTrain<'_>,
+        _destination: SpikeTrain<'_>,
         _axon_bundle_scratch: &SM::AxonBundleDataScratch,
         _synapse_internal: &mut SM::SynapseDataInternal,
     ) {

@@ -4,7 +4,6 @@
 
 use super::combined_tests::{connect, edit, fired, learns, modulate, modulator};
 use super::connectome::RayonTableAxonBundleElement;
-use super::neuron_history::NeuronHistoryIndex;
 use super::plastic_synapses_tests::{add_area, add_area_with, add_cortical_area, add_plastic_mapping, new_engine, run_burst, Area, Engine, Fiq, PlasticMapping};
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{
@@ -363,7 +362,8 @@ struct AreaState {
     /// How many synapses leave each neuron. Changes when an area it connects to goes
     inverse: Vec<String>,
     flags: Vec<crate::shared_structs::PerNeuronUbiquitousFlags>,
-    last_fires: Option<Vec<u16>>,
+    /// The words of each neuron's spike train. None if they are not kept
+    spike_trains: Option<Vec<Vec<u32>>>,
     /// How many synapses enter each neuron
     inputs: Vec<usize>,
     /// What the homeostat of each neuron has measured, and the leak it makes of it, if the area has one
@@ -418,10 +418,10 @@ impl BrainState {
         self
     }
 
-    /// Without the last fires, which an area keeps until it goes itself, whether or not the connection that asked for them is still there
-    fn without_last_fires(mut self) -> Self {
+    /// Without the spike trains, which an area keeps until it goes itself, whether or not the connection that asked for them is still there
+    fn without_spike_trains(mut self) -> Self {
         for (_, area) in &mut self.areas {
-            area.last_fires = None;
+            area.spike_trains = None;
         }
         self
     }
@@ -465,14 +465,10 @@ impl Brain {
             other => panic!("the tests use no area of {other:?}"),
         };
         let flags = data.phase_2_neuron_dynamics.neuron_flags.store()[engine_start..engine_start + count].to_vec();
-        let last_fires = table.last_fire_start.map(|start| {
-            (0..count)
-                .map(|local| {
-                    let index = NeuronHistoryIndex::quant_from_usize_unchecked(start.quant_to_usize() + local);
-                    *data.neuron_history.since_last_fire(index).get_u16()
-                })
-                .collect()
-        });
+        let spike_trains = data
+            .firing
+            .has_spike_trains(&placed.area)
+            .then(|| (0..count).map(|local| data.firing.spike_train(&placed.area, local).words().to_vec()).collect());
         let inputs = data.phase_6_consolidator_dynamics.neuron_inputs.store()[engine_start..engine_start + count]
             .iter()
             .map(|slots| slots.count.quant_to_usize())
@@ -480,7 +476,7 @@ impl Brain {
         let homeostats = (0..count)
             .map(|local| data.leak_regulation.neuron_state(placed.area.quant_to_usize(), local).map(|(average, leak)| (average.to_bits(), leak.to_bits())))
             .collect();
-        AreaState { charges, neurons, inverse, flags, last_fires, inputs, homeostats }
+        AreaState { charges, neurons, inverse, flags, spike_trains, inputs, homeostats }
     }
 
     fn link_state(&self, link: &Link) -> LinkState {
@@ -744,7 +740,10 @@ impl Brain {
     /// The bit of each neuron in the visualization is that of its flags, from where the area starts
     fn check_visualization(&mut self) {
         let mut visualization = BurstVisualizationData::<Fiq>::new();
+        // The phase also moves the spike trains on by one burst, which the check must not do
+        let firing = self.engine.rayon_data.firing.clone();
         self.engine.rayon_data.burst_phase_3_firing(Some(&mut visualization));
+        self.engine.rayon_data.firing = firing;
         let bytes = visualization.bit_data.store();
         let mut start = 0;
         for placed in &self.areas {
@@ -979,7 +978,7 @@ fn the_newest_area_and_the_oldest_go_and_the_rest_goes_on() {
     let after_reference = reference.run(200);
     compare_runs(&after, &after_reference, "after");
     // The two ran alike for the bursts before, apart from the area that went. What learned there is the same too
-    assert_eq!(edited.state().without_last_fires(), reference.state().without_last_fires());
+    assert_eq!(edited.state().without_spike_trains(), reference.state().without_spike_trains());
     edited.check_visualization();
 }
 
@@ -1124,7 +1123,7 @@ fn a_brain_edited_before_its_first_burst_is_the_brain_made_from_what_is_left() {
         let edited_fires = edited.run(300);
         let fresh_fires = fresh.run(300);
         compare_runs(&edited_fires, &fresh_fires, &format!("seed {seed}"));
-        assert_eq!(edited.state().without_last_fires(), fresh.state().without_last_fires(), "seed {seed}");
+        assert_eq!(edited.state().without_spike_trains(), fresh.state().without_spike_trains(), "seed {seed}");
         edited.check_integrity();
         edited.check_visualization();
     }
@@ -1422,7 +1421,7 @@ fn a_memory_area_goes_and_the_one_behind_it_remembers_and_replays_as_before() {
     let second = edited.run(300);
     let second_reference = reference.run(300);
     compare_runs(&second, &second_reference, "after");
-    assert_eq!(edited.state().without_last_fires(), reference.state().without_last_fires());
+    assert_eq!(edited.state().without_spike_trains(), reference.state().without_spike_trains());
 }
 
 //endregion
@@ -1527,8 +1526,7 @@ fn a_new_area_takes_the_slot_of_a_removed_one() {
     brain.remove(1);
     brain.add(3, 2, Kind::Relay, 1.0);
     assert_eq!(brain.area(3), slot);
-    let table = brain.engine.rayon_data.table_cortical.cortical_lookups.get(slot).unwrap();
-    assert!(table.last_fire_start.is_none());
+    assert!(!brain.engine.rayon_data.firing.has_spike_trains(&slot));
     brain.link(3, 2);
     assert_eq!(brain.links[0].bundle.quant_to_usize(), 0, "the slot of the axon bundle is reused");
     brain.check_integrity();

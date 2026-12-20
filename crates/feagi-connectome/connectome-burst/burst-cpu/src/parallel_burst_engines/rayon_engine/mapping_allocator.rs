@@ -115,6 +115,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             });
         }
         let (properties, internal, scratch, variance) = synaptogenesis.into_axon_bundle_data();
+        let spike_train_bursts = SM::spike_train_bursts(&properties);
         let model_element = RayonDataAxonBundleModelElement { properties, internal, scratch, variance };
         let model_axon_bundle_quant_start = match self.take_free_model_bundle(SM::DEFINITION) {
             Some(slot) => {
@@ -157,27 +158,13 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 
         self.lay_out_input_slots(&destination_index, input_slots_plan, data)?;
         self.recount_outgoing_connections(&source_index, data)?;
-        if SM::IS_TRAINABLE {
-            self.keep_last_fires(&source_index, data)?;
-            self.keep_last_fires(&destination_index, data)?;
+        if spike_train_bursts > 0 {
+            for area in [source_index, destination_index] {
+                let neurons = number_neurons(self.area_details(&area)?);
+                data.firing.keep_spike_trains(area, neurons, spike_train_bursts);
+            }
         }
         Ok(axon_bundle)
-    }
-
-    /// Has the neuron history keep when the neurons of an area last fired, which synapses learn from
-    fn keep_last_fires(
-        &self,
-        index: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-        data: &mut RayonConnectome<FIQ>,
-    ) -> Result<(), ConnectomeReshapeError<FIQ>> {
-        let (start, end) = self.area_details(index)?.occupied_phase_2_engine_neuron_slots;
-        let last_fire_start = data.neuron_history.keep_last_fire(*index, start..end);
-        data.table_cortical
-            .cortical_lookups
-            .get_mut(*index)
-            .ok_or(ConnectomeReshapeError::UnknownFailure)?
-            .last_fire_start = Some(last_fire_start);
-        Ok(())
     }
 
     /// Finds where the input slots of an area go once `new_mapping` enters it too, or with the mappings it has if there is none.

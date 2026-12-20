@@ -166,30 +166,13 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 
         //region Everything else that keeps a place of the neurons
         let history = data.neuron_history.remove_area(area, engine_start..engine_end);
-        if let Some((start, length)) = history.last_fire {
-            for (place, other) in self.cortical_areas.iter().enumerate() {
-                if other.is_none() {
-                    continue;
-                }
-                let table = data
-                    .table_cortical
-                    .cortical_lookups
-                    .get_mut(EngineCorticalIndex::quant_from_usize_unchecked(place))
-                    .ok_or(ConnectomeReshapeError::UnknownFailure)?;
-                if let Some(last_fire_start) = table.last_fire_start.as_mut() {
-                    if length > 0 && last_fire_start.quant_to_usize() >= start + length {
-                        *last_fire_start = EngineNeuronHistoryIndexOf::<FIQ>::quant_from_usize_unchecked(last_fire_start.quant_to_usize() - length);
-                    }
-                }
-            }
-        }
         let model_range = matches!(kind, NMKind::MemoryFireHashing(_)).then_some(model_start..model_end);
         data.memory_areas
             .remove_area(area, engine_start..engine_end, model_range, history.frames);
         data.modulation.after_area_removed(engine_start, model_start, kind, number_neurons);
         let first_group = data.table_cortical.cortical_lookups.get(area).ok_or(ConnectomeReshapeError::UnknownFailure)?.first_group;
         let number_groups = number_neurons.div_ceil(NEURONS_PER_GROUP);
-        data.firing.remove_area(first_group, number_groups, engine_end, number_neurons);
+        data.firing.remove_area(area, first_group, number_groups, engine_end, number_neurons);
         let (freed_start, freed_bytes) = data
             .phase_3_visualization
             .remove_area(area, number_groups)
@@ -229,7 +212,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         }
         // Anything an old table element holds is written new when the slot is taken, but not a place that would be moved by the next removal
         let table = data.table_cortical.cortical_lookups.get_mut(area).ok_or(ConnectomeReshapeError::UnknownFailure)?;
-        table.last_fire_start = None;
         // What was on its way to the area goes with it, and the areas behind it in that list move up
         if let Some(removed) = table.delayed_inputs.take() {
             data.delayed_inputs.remove_area(removed);
@@ -337,7 +319,6 @@ fn lower_index<Q: QuantizedUnsignedIntegerTrait>(neuron: Q, end: usize, count: u
     }
 }
 
-type EngineNeuronHistoryIndexOf<FIQ> = crate::parallel_burst_engines::rayon_engine::neuron_history::NeuronHistoryIndex<<FIQ as FeagiIndexQuantization>::NeuronIndexCountQuant>;
 
 /// The neurons and their charges of the neuron model, from `start` to `end`
 fn cut_model_neurons<FIQ: FeagiIndexQuantization, NM: RayonNeuronModel>(data: &mut RayonConnectome<FIQ>, start: usize, end: usize) {

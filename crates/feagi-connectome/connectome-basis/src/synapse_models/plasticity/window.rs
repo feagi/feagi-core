@@ -1,4 +1,4 @@
-use feagi_basis::BurstDelta;
+use crate::spike_train::SpikeTrain;
 use serde::{Deserialize, Serialize};
 
 /// For how many bursts a fire counts for learning, the burst it happened in included
@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 pub struct PlasticityWindow(u16);
 
 impl PlasticityWindow {
-    /// A neuron that never fired holds a burst index of 0, and burst indexes in use start half way. So no
-    /// window may reach back that far
+    /// The engine keeps spike trains in whole words of 32 bursts, so the longest window takes 1,024 words per
+    /// neuron
     pub const MAX_BURSTS: u16 = u16::MAX / 2;
 
     /// Only the current burst counts
@@ -25,10 +25,10 @@ impl PlasticityWindow {
         self.0
     }
 
-    /// If a neuron that last fired this many bursts ago still counts
+    /// If a neuron fired in the bursts the window holds, the newest one included
     #[inline]
-    pub fn contains(&self, since_last_fire: &BurstDelta) -> bool {
-        *since_last_fire.get_u16() < self.0
+    pub fn saw_fire(&self, train: SpikeTrain<'_>) -> bool {
+        train.fired_within(usize::from(self.0))
     }
 
     /// If a history of this many bursts, the current one included, is as long as the window. Nothing is
@@ -82,37 +82,33 @@ impl FiredInWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use feagi_basis::BurstIndex;
 
-    fn bursts_ago(bursts: usize) -> BurstDelta {
-        let fired = BurstIndex::default();
-        let mut now = fired;
-        for _ in 0..bursts {
-            assert!(!now.increment_with_rollover());
-        }
-        BurstDelta::from_burst_indexes(&now, &fired)
+    /// A train of the whole longest window, with a single fire that many bursts ago
+    fn fired_ago(bursts: usize) -> Vec<u32> {
+        let mut words = vec![0; usize::from(PlasticityWindow::MAX_BURSTS).div_ceil(32)];
+        words[bursts / 32] = 1 << (bursts % 32);
+        words
+    }
+
+    fn sees(window: &PlasticityWindow, bursts: usize) -> bool {
+        window.saw_fire(SpikeTrain::new(&fired_ago(bursts)))
     }
 
     #[test]
     fn a_window_holds_its_own_burst_and_no_more_than_its_length() {
         let window = PlasticityWindow::new(3).unwrap();
-        assert!(window.contains(&bursts_ago(0)));
-        assert!(window.contains(&bursts_ago(2)));
-        assert!(!window.contains(&bursts_ago(3)));
+        assert!(sees(&window, 0) && sees(&window, 2) && !sees(&window, 3));
 
         let only_now = PlasticityWindow::new(1).unwrap();
-        assert!(only_now.contains(&bursts_ago(0)));
-        assert!(!only_now.contains(&bursts_ago(1)));
+        assert!(sees(&only_now, 0) && !sees(&only_now, 1));
     }
 
     #[test]
-    fn the_longest_window_does_not_reach_a_neuron_that_never_fired() {
+    fn the_longest_window_reaches_exactly_its_length() {
         let longest = PlasticityWindow::new(PlasticityWindow::MAX_BURSTS).unwrap();
-        // Burst indexes start at the default one, so every later burst is even further from the index 0
-        let since_never = *BurstIndex::default().get_u16();
-        assert!(since_never >= longest.bursts());
-        assert!(longest.contains(&bursts_ago(usize::from(PlasticityWindow::MAX_BURSTS) - 1)));
-        assert!(!longest.contains(&bursts_ago(usize::from(PlasticityWindow::MAX_BURSTS))));
+        let length = usize::from(PlasticityWindow::MAX_BURSTS);
+        assert!(sees(&longest, length - 1) && !sees(&longest, length));
+        assert!(!longest.saw_fire(SpikeTrain::new(&vec![0; length.div_ceil(32)])));
     }
 
     #[test]

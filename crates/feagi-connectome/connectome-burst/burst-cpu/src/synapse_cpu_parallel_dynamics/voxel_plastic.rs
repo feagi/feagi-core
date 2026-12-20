@@ -1,3 +1,4 @@
+use connectome_basis::spike_train::SpikeTrain;
 use crate::synapse_cpu_parallel_dynamics::{AxonBundleLearningInputs, CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::plasticity::{FiredInWindow, SynapseLearning};
@@ -8,7 +9,7 @@ use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_pla
 use connectome_basis::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseIndex;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait};
-use feagi_basis::{BurstDelta, BurstIndex};
+use feagi_basis::BurstIndex;
 
 impl<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticDefinition> SynapseCPUParallelDynamics<FIQ, SM>
     for CPUParallelSynapseDynamics<FIQ, SMV2VPlasticQuantDefinition>
@@ -56,8 +57,8 @@ impl<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticDefinition> SynapseCPUParallel
 
     #[inline]
     fn process_model_synapse_learning(
-        since_source_fired: &BurstDelta,
-        since_destination_fired: &BurstDelta,
+        source: SpikeTrain<'_>,
+        destination: SpikeTrain<'_>,
         axon_bundle_scratch: &SMV2VPlasticDataAxonBundleScratch<SM>,
         synapse_internal: &mut SynapseLearning<SM::Weight>,
     ) {
@@ -65,7 +66,7 @@ impl<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticDefinition> SynapseCPUParallel
             return;
         };
         let window = axon_bundle_scratch.rule().window();
-        let ends = FiredInWindow::new(window.contains(since_source_fired), window.contains(since_destination_fired));
+        let ends = FiredInWindow::new(window.saw_fire(source), window.saw_fire(destination));
         step.learn(synapse_internal, ends);
     }
 }

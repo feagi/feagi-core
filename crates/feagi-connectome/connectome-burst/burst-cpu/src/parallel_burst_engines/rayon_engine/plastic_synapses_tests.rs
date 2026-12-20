@@ -721,5 +721,5 @@ fn synapses_take_the_bytes_they_are_meant_to() {
     let data = &engine.rayon_data;
     assert!(data.phase_4_axon_bundle_dynamics.axon_bundle_indexes_dynamics.is_empty());
     assert!(data.synapse_model_data.voxel_plastic_float_32_destination_neurons.is_empty());
-    assert!(data.table_cortical.cortical_lookups.iter().all(|area| area.last_fire_start.is_none()));
+    assert!((0..data.table_cortical.cortical_lookups.len()).all(|area| !data.firing.has_spike_trains(&EngineCorticalIndex::new(area as u32))));
 }

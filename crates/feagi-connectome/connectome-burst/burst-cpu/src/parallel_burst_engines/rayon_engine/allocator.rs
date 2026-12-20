@@ -502,7 +502,6 @@ mod reshaping {
                 leak_regulation: LeakRegulationIndex::NONE,
                 neuron_modulation: NeuronModulationIndex::NONE,
                 memory_modulation: MemoryModulationIndex::NONE,
-                last_fire_start: None,
                 delayed_inputs: None,
                 first_group,
                 visualization_start: (visualization_kind == RayonVisualizedAreaKind::EveryNeuron).then_some(visualization_start_index),
