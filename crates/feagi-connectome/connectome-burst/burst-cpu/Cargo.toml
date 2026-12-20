@@ -42,6 +42,8 @@ rayon = { workspace = true, default-features = false, optional = true}
 [dev-dependencies] # TODO move to workspace?
 criterion = { version = "0.8.2", features = ["html_reports"] }
 pollster = "1.0.3"
+serde = { workspace = true, features = ["derive", "std"] }
+serde_json = { workspace = true, features = ["std"] }
 
 [[bench]]
 name = "power_to_feagi_legacy_1m"

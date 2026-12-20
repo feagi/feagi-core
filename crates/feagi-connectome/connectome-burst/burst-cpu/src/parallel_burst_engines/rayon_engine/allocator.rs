@@ -247,7 +247,7 @@ mod reshaping {
     use connectome_basis::modulation::{MemoryModulationIndex, NeuronModulationIndex};
     use burst_basis::connectome_reshaping::{
         ConnectomeReshapeError, ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStep, ConnectomeReshapeStepCorticalAreaAdd,
-        ConnectomeReshapeStepHandler, ConnectomeReshapingAllocator,
+        ConnectomeReshapeStepHandler, ConnectomeReshapeStepModulationReplace, ConnectomeReshapingAllocator,
     };
     use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
     use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
@@ -559,6 +559,17 @@ mod reshaping {
         }
     }
     //endregion
+
+    /// Replace Modulators. The plan, its checks and its changes are in `modulation`
+    impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepModulationReplace<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
+        async fn handle_reshape(
+            &mut self,
+            step: ConnectomeReshapeStepModulationReplace<FIQ>,
+            data: &mut RayonConnectome<FIQ>,
+        ) -> Result<<ConnectomeReshapeStepModulationReplace<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
+            crate::parallel_burst_engines::rayon_engine::modulation::replace(&self.cortical_areas, step, data)
+        }
+    }
 
     // Adding mappings is in `mapping_allocator`
 }
