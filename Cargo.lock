@@ -932,6 +932,8 @@ dependencies = [
  "feagi-migrator",
  "feagi-pns",
  "flate2",
+ "heapless 0.9.3",
+ "postcard",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

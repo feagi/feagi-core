@@ -8,6 +8,7 @@ use crate::genome_worker::genome_server::response_processing::cortical_area::cor
 use crate::genome_worker::genome_server::response_processing::cortical_mapping::cortical_mapping_response;
 use crate::genome_worker::genome_server::response_processing::morphology::morphology_response;
 use crate::genome_worker::genome_server::response_processing::region::region_response;
+use crate::genome_worker::genome_server::unit_areas::UnitAreasResponder;
 use core::ops::ControlFlow;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
@@ -41,6 +42,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
     genome_request_responders: GenomeManagerResponders<FeagiRequestResponseChannelsAllocBackend>,
     initial_genome: GenomeStorageLiteOrFull<FIQ>,
     connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
+    unit_areas: Option<UnitAreasResponder<FIQ>>,
 )
 {
     // Its own clone, used for nothing else. Made before the genome loads, which the first look comes after
@@ -70,6 +72,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         busy |= answer_not_implemented(&genome).await;
         busy |= morphology_response(&morphology, &mut designer_genome).await;
         busy |= region_response(&region, &mut designer_genome).await;
+        busy |= unit_areas.as_ref().is_some_and(|unit_areas| unit_areas.answer_next(&designer_genome));
 
         if !busy {
             std::thread::sleep(IDLE_POLL_INTERVAL);

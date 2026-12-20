@@ -99,11 +99,13 @@ feagi-interop = {path = "crates/feagi-interop"}
 feagi-genome = {path = "crates/feagi-genome"}
 feagi-connectome = {path = "crates/feagi-connectome", default-features = false}
 feagi-migrator = {path = "crates/feagi-migrator"}
-feagi-pns = {path = "crates/feagi-pns"}
+feagi-pns = {path = "crates/feagi-pns", default-features = false}
 
 # External (always)
 thiserror = {workspace = true}
 serde = {workspace = true, default-features = false}
+postcard = {workspace = true}
+heapless = {workspace = true}
 
 # External (sometimes)
 serde_json = {workspace = true, optional = true, default-features = false}
@@ -113,6 +115,15 @@ flate2 = "1.1.10"
 
 [[example]]
 name = "designer_brain_server"
+required-features = ["runtime_feagi_design_server"]
+
+[[example]]
+name = "sensor_to_motor_brain"
+required-features = ["runtime_feagi_design_server"]
+
+# A sensor value into a running brain, and a motor value back out
+[[test]]
+name = "live_data"
 required-features = ["runtime_feagi_design_server"]
 
 [[example]]

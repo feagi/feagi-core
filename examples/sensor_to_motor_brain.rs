@@ -1,0 +1,56 @@
+//! A brain server with one proximity sensor that moves one servo, for the example `simple_agent` of `feagi-pns`. With
+//! a file name it writes that genome instead, for any other brain server.
+//!
+//! cargo run --example sensor_to_motor_brain -- [genome file]
+
+#[path = "../tests/live_data/genome.rs"]
+mod genome;
+
+use core::net::AddrParseError;
+use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
+use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerLaunchError, DesignerBrainServerWorkerBuilder};
+use feagi_genome::data::genomes::file::GenomeFileSaveError;
+use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
+use feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfigurationBuilder, ZenohConfigurationError};
+
+const BURSTS_PER_SECOND: f64 = 30.0;
+
+#[derive(Debug, thiserror::Error)]
+enum ExampleError {
+    #[error("The genome can't be written: {0}")]
+    Genome(#[from] GenomeFileSaveError),
+    #[error("The file can't be written: {0}")]
+    File(#[from] std::io::Error),
+    #[error(transparent)]
+    Address(#[from] AddrParseError),
+    #[error(transparent)]
+    Network(#[from] ZenohConfigurationError),
+    #[error(transparent)]
+    BrainServer(#[from] WorkerStartError<DesignerBrainServerLaunchError>),
+}
+
+fn main() -> Result<(), ExampleError> {
+    let genome = genome::sensor_to_motor_genome(BURSTS_PER_SECOND);
+    if let Some(file) = std::env::args().nth(1) {
+        std::fs::write(&file, genome.to_file_bytes()?)?;
+        println!("Wrote {file}");
+        return Ok(());
+    }
+
+    let mut zenoh_configuration = ZenohConfigurationBuilder::new();
+    zenoh_configuration.set_ws_server_bind("127.0.0.1:7446".parse()?);
+    let builder = DesignerBrainServerWorkerBuilder {
+        rest_server_socket: "127.0.0.1:8000".parse()?,
+        rest_web_page_access: WebPageAccess::default(),
+        zenoh_configuration: zenoh_configuration.build()?,
+        initial_genome: genome,
+        run_seed: 0,
+    };
+    // Kept so that the brain server keeps running
+    let (_brain_server, ()) = builder.build_worker(&FeagiStdThreadSpawner, ())?;
+    println!("Running. Start the agent with: cargo run -p feagi-pns --features std --example simple_agent");
+    loop {
+        std::thread::park();
+    }
+}

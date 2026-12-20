@@ -1,0 +1,559 @@
+//! Connects bodies to the brain: registers agents, passes their sensor frames on to the burst loop, and sends them
+//! what fired in their motor areas after every burst. Never waits for any of the others
+
+use core::num::NonZeroU32;
+use core::ops::ControlFlow;
+use core::time::Duration;
+use feagi_basis::feagi_id::feagi_id::FeagiID;
+use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
+use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
+use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
+use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
+use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
+use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
+use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::FeagiWorkerSpawnError;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
+use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use feagi_connectome::connectome_burst::burst_basis::neuron_io::{
+    BurstInputArea, BurstLoopState, BurstOutput, BurstOutputChoice, NeuronSignal, PeripheralNeuronIo,
+};
+use feagi_genome::basis::cortical_unit::UnitAreaRole;
+use feagi_genome::genome_worker::genome_server::unit_areas::{FoundUnitArea, UnitAreasError, UnitAreasQuestion, UnitAreasRequester};
+use feagi_interop::node::feagi_node_id::FeagiNodeID;
+use feagi_interop::transport::zenoh::zenoh_worker_builder::{ZenohStdWorker, ZenohWorkerRequests};
+use feagi_interop::transport::zenoh::zenoh_worker_requests::{
+    ZenohIncomingQuery, ZenohNodeChange, ZenohReceiver, ZenohSample, ZenohSender, ZenohWorkerRequestError,
+};
+use feagi_pns::frames::{place_of, voxel_at, BrainHeader, BrainState, FrameWriter, AREA_HEADER_BYTES, BRAIN_HEADER_BYTES, VOXEL_BYTES};
+use feagi_pns::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key};
+use feagi_pns::registration::{
+    AcceptedRegistration, AgentRegistrationReply, AgentRegistrationRequest, RegisteredArea, RegistrationRefusal, MAX_REGISTRATION_BYTES,
+};
+use feagi_pns::registry::{is_newer, AgentArea, AgentRegistry, AreaDirection, RegisteredAgent};
+use std::collections::VecDeque;
+use std::time::Instant;
+
+/// Of every voxel that fired. The areas that can be connected so far only care if one did
+const STRENGTH: f32 = 1.0;
+
+/// How many frames of all agents can wait for this worker. Newer ones are dropped when it is full
+const SENSOR_FRAME_CAPACITY: usize = 256;
+const REGISTRATION_CAPACITY: usize = 16;
+const NODE_CHANGE_CAPACITY: usize = 256;
+
+/// How long this worker sleeps when there is nothing to do. Bounds how late a frame is passed on
+const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(1);
+
+/// The same while no agent is registered, when only a registration can come
+const IDLE_POLL_INTERVAL_WITHOUT_AGENTS: Duration = Duration::from_millis(5);
+
+/// How long the genome manager gets to find the areas of an agent. Must be shorter than an agent waits
+const MAX_WAIT_FOR_AREAS: Duration = Duration::from_secs(3);
+
+/// New input is passed on at most this many times between two bursts, so that the channel to the burst loop, which is
+/// emptied once per burst, always has room
+const MAX_INPUTS_PER_BURST: u32 = 32;
+
+pub type PeripheralWorker = FeagiWorker<FeagiStdThreadSpawner, FeagiRequestResponseChannelsAllocBackend, (), ()>;
+
+/// Where to find the neurons of an area of an agent
+struct AreaLink<FIQ: FeagiIndexQuantization> {
+    engine_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    layout: NeuronLayoutVoxel<FIQ>,
+    is_held_for_a_burst: bool,
+}
+
+impl<FIQ: FeagiIndexQuantization> AreaLink<FIQ> {
+    fn signal_at(&self, size: [u32; 3], place: u32, potential: f32) -> Option<NeuronSignal<FIQ>> {
+        let voxel = voxel_at(place, size)?.map(|axis| axis as usize);
+        Some(NeuronSignal {
+            neuron: self
+                .layout
+                .voxel_neuron_to_index(&CorticalAreaVoxelCoordinates::new_from_usizes_unchecked(voxel), 0),
+            potential,
+        })
+    }
+
+    fn place_of(&self, size: [u32; 3], neuron: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>) -> Option<u32> {
+        let coordinates = self.layout.get_neuron_layout_context(neuron).ok()?;
+        let [x, y, z, _] = coordinates.as_slice().map(|axis| axis.quant_to_usize() as u32);
+        place_of([x, y, z], size)
+    }
+}
+
+/// A registration that waits for the genome manager
+struct WaitingRegistration {
+    number: u32,
+    since: Instant,
+    query: ZenohIncomingQuery,
+    request: AgentRegistrationRequest,
+}
+
+struct WaitingArea<FIQ: FeagiIndexQuantization> {
+    area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    is_held_for_a_burst: bool,
+    is_new: bool,
+    signals: Vec<NeuronSignal<FIQ>>,
+}
+
+pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
+    node_id: FeagiNodeID,
+    sender: ZenohSender,
+    registrations: ZenohReceiver<ZenohIncomingQuery>,
+    sensor_frames: ZenohReceiver<ZenohSample>,
+    node_changes: ZenohReceiver<ZenohNodeChange>,
+    neuron_io: PeripheralNeuronIo<FIQ>,
+    unit_areas: UnitAreasRequester<FIQ>,
+
+    agents: AgentRegistry<AreaLink<FIQ>>,
+    waiting_registrations: Vec<WaitingRegistration>,
+    next_question: u32,
+
+    /// The newest of every area since input was last passed on
+    waiting_areas: Vec<WaitingArea<FIQ>>,
+    /// The frames that input is made of
+    waiting_frames: Vec<(NonZeroU32, u32)>,
+    outputs_changed: bool,
+    last_input: u32,
+    next_input_at: Instant,
+    /// Which frames are in which input, until a burst says it used that
+    passed_on: VecDeque<(u32, Vec<(NonZeroU32, u32)>)>,
+    time_between_bursts: Duration,
+    frame_buffer: Vec<u8>,
+}
+
+/// Starts the worker. `zenoh` must run for longer than it
+pub async fn start_peripheral_worker<FIQ: FeagiIndexQuantization>(
+    spawner: &FeagiStdThreadSpawner,
+    zenoh: &mut ZenohStdWorker,
+    node_id: FeagiNodeID,
+    neuron_io: PeripheralNeuronIo<FIQ>,
+    unit_areas: UnitAreasRequester<FIQ>,
+) -> Result<PeripheralWorker, PeripheralWorkerStartError> {
+    // Nodes first, so that an agent that registers and leaves at once is noticed
+    let node_changes = zenoh.watch_nodes(NODE_CHANGE_CAPACITY).await?;
+    let sensor_frames = zenoh
+        .declare_subscriber(all_sensors_key(node_id).as_str().to_owned(), SENSOR_FRAME_CAPACITY)
+        .await?;
+    let registrations = zenoh
+        .declare_queryable(registration_key(node_id).as_str().to_owned(), REGISTRATION_CAPACITY)
+        .await?;
+    let sender = zenoh.get_sender().await?;
+    let handler = PeripheralWorkerHandler {
+        node_id,
+        sender,
+        registrations,
+        sensor_frames,
+        node_changes,
+        neuron_io,
+        unit_areas,
+        agents: AgentRegistry::default(),
+        waiting_registrations: Vec::new(),
+        next_question: 0,
+        waiting_areas: Vec::new(),
+        waiting_frames: Vec::new(),
+        outputs_changed: false,
+        last_input: 0,
+        next_input_at: Instant::now(),
+        passed_on: VecDeque::new(),
+        time_between_bursts: Duration::ZERO,
+        frame_buffer: Vec::new(),
+    };
+    let (requester, responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(1);
+    let handle = spawner.spawn_worker(move || run_peripheral_worker(responder, handler))?;
+    Ok(FeagiWorker::new(requester, handle))
+}
+
+async fn run_peripheral_worker<FIQ: FeagiIndexQuantization>(
+    responder: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
+    handler: PeripheralWorkerHandler<FIQ>,
+) {
+    let mut commands = FeagiWorkerCommandRouter::new(handler, responder);
+    while let ControlFlow::Continue(mut busy) = commands.try_handle_next().await {
+        let handler = commands.processor_mut();
+        // Every step does all that waits for it, so none can hold up another for long
+        busy |= handler.follow_nodes();
+        busy |= handler.receive_registrations();
+        busy |= handler.finish_registrations();
+        busy |= handler.receive_sensor_frames();
+        busy |= handler.pass_input_on();
+        busy |= handler.send_brain_frames();
+        if !busy {
+            let has_agents = !handler.agents.agents().is_empty();
+            std::thread::sleep(if has_agents {
+                IDLE_POLL_INTERVAL
+            } else {
+                IDLE_POLL_INTERVAL_WITHOUT_AGENTS
+            });
+        }
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> FeagiWorkerCommandProcessor for PeripheralWorkerHandler<FIQ> {
+    type CustomRequest = ();
+    type CustomResponse = ();
+
+    async fn on_stop(&mut self) {
+        for agent in self.agents.agents() {
+            self.send_last_frame(agent, BrainState::Stopping);
+        }
+    }
+
+    async fn on_custom(&mut self, _request: ()) {}
+}
+
+impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
+    fn follow_nodes(&mut self) -> bool {
+        let mut busy = false;
+        while let Ok(change) = self.node_changes.try_recv() {
+            busy = true;
+            let Some(ZenohNodeChange { node_id, is_there: false }) = change.into_inner() else {
+                continue;
+            };
+            if self.agents.remove_node(node_id).is_some() {
+                self.outputs_changed = true;
+            }
+        }
+        busy
+    }
+
+    //region Registration
+
+    fn receive_registrations(&mut self) -> bool {
+        let mut busy = false;
+        while let Ok(item) = self.registrations.try_recv() {
+            busy = true;
+            let Some(query) = item.into_inner() else { continue };
+            let request = match AgentRegistrationRequest::read(&query.payload()) {
+                Ok(request) => request,
+                Err(refusal) => {
+                    reply(&query, &AgentRegistrationReply::Refused(refusal));
+                    continue;
+                }
+            };
+            self.next_question = self.next_question.wrapping_add(1);
+            let question = UnitAreasQuestion {
+                number: self.next_question,
+                units: request.units.to_vec(),
+            };
+            if self.unit_areas.questions.try_send(question).is_err() {
+                reply(&query, &AgentRegistrationReply::Refused(RegistrationRefusal::BrainNotReady));
+                continue;
+            }
+            self.waiting_registrations.push(WaitingRegistration {
+                number: self.next_question,
+                since: Instant::now(),
+                query,
+                request,
+            });
+        }
+        busy
+    }
+
+    fn finish_registrations(&mut self) -> bool {
+        let mut busy = false;
+        while let Ok(answer) = self.unit_areas.answers.try_recv() {
+            busy = true;
+            // None if it took too long
+            let Some(index) = self.waiting_registrations.iter().position(|waiting| waiting.number == answer.number) else {
+                continue;
+            };
+            let WaitingRegistration { query, request, .. } = self.waiting_registrations.remove(index);
+            let outcome = match answer.refused {
+                Some(error) => Err(refusal_of(error)),
+                None => self.register(request, answer.areas),
+            };
+            reply(
+                &query,
+                &match outcome {
+                    Ok(accepted) => AgentRegistrationReply::Accepted(accepted),
+                    Err(refusal) => AgentRegistrationReply::Refused(refusal),
+                },
+            );
+        }
+        self.waiting_registrations.retain(|waiting| {
+            let is_in_time = waiting.since.elapsed() < MAX_WAIT_FOR_AREAS;
+            if !is_in_time {
+                reply(&waiting.query, &AgentRegistrationReply::Refused(RegistrationRefusal::BrainNotReady));
+            }
+            is_in_time
+        });
+        busy
+    }
+
+    fn register(&mut self, request: AgentRegistrationRequest, found: Vec<FoundUnitArea<FIQ>>) -> Result<AcceptedRegistration, RegistrationRefusal> {
+        let areas = found
+            .iter()
+            .map(|area| RegisteredArea {
+                unit: area.unit,
+                area: area.unit_area.area(),
+                size: area.size,
+            })
+            .collect::<heapless::Vec<_, _>>();
+        let links = found
+            .into_iter()
+            .map(|area| AgentArea {
+                direction: match area.unit_area.role() {
+                    UnitAreaRole::Sensor { .. } => AreaDirection::Sensor,
+                    UnitAreaRole::Motor { .. } => AreaDirection::Motor,
+                },
+                size: area.size,
+                link: AreaLink {
+                    engine_index: area.engine_index,
+                    layout: area.layout,
+                    is_held_for_a_burst: area.unit_area.hold_last_frame(),
+                },
+            })
+            .collect();
+        let session = new_session();
+        let replaced = self
+            .agents
+            .register(request.agent_id, request.agent_node_id, session, links)
+            .map_err(|_| RegistrationRefusal::TooManyAgents)?;
+        for agent in &replaced {
+            self.send_last_frame(agent, BrainState::Replaced);
+        }
+        self.outputs_changed = true;
+        Ok(AcceptedRegistration { session, areas })
+    }
+
+    //endregion
+
+    //region Input
+
+    fn receive_sensor_frames(&mut self) -> bool {
+        let mut busy = false;
+        while let Ok(item) = self.sensor_frames.try_recv_ref() {
+            busy = true;
+            let Some(sample) = &item.0 else { continue };
+            let Some(node_id) = agent_of_sensor_key(&sample.key) else { continue };
+            let waiting_areas = &mut self.waiting_areas;
+            let received = self.agents.receive(node_id, &sample.payload, |area, frame| {
+                let link = &area.link;
+                let index = waiting_areas
+                    .iter()
+                    .position(|waiting| waiting.area == link.engine_index)
+                    .unwrap_or_else(|| {
+                        waiting_areas.push(WaitingArea {
+                            area: link.engine_index,
+                            is_held_for_a_burst: false,
+                            is_new: false,
+                            signals: Vec::new(),
+                        });
+                        waiting_areas.len() - 1
+                    });
+                let waiting = &mut waiting_areas[index];
+                waiting.is_held_for_a_burst = link.is_held_for_a_burst;
+                waiting.is_new = true;
+                waiting.signals.clear();
+                waiting
+                    .signals
+                    .extend(frame.voxels().filter_map(|(place, strength)| link.signal_at(area.size, place, strength)));
+            });
+            // The agent hears about a refused frame with the next brain frame. Nobody is there to hear about one of an
+            // agent that isn't registered
+            let Ok((session, sequence)) = received else { continue };
+            match self.waiting_frames.iter_mut().find(|(of_session, _)| *of_session == session) {
+                Some((_, newest)) => *newest = sequence,
+                None => self.waiting_frames.push((session, sequence)),
+            }
+        }
+        busy
+    }
+
+    fn pass_input_on(&mut self) -> bool {
+        if !self.outputs_changed && self.waiting_frames.is_empty() {
+            return false;
+        }
+        let now = Instant::now();
+        if now < self.next_input_at {
+            return false;
+        }
+        // If it is full, everything stays for the next time
+        let Ok(mut input) = self.neuron_io.input.try_send_ref() else {
+            return false;
+        };
+        self.next_input_at = now + self.time_between_bursts / MAX_INPUTS_PER_BURST;
+        self.last_input = self.last_input.checked_add(1).unwrap_or(1);
+
+        input.number = self.last_input;
+        input.output = BurstOutputChoice::Unchanged;
+        input.watched.clear();
+        if core::mem::take(&mut self.outputs_changed) {
+            input.output = choose_output(self.agents.agents(), &mut input.watched);
+        }
+        input.areas.clear();
+        input.signals.clear();
+        for waiting in self.waiting_areas.iter_mut().filter(|waiting| waiting.is_new) {
+            waiting.is_new = false;
+            input.areas.push(BurstInputArea {
+                area: waiting.area,
+                number_signals: waiting.signals.len(),
+                is_held_for_a_burst: waiting.is_held_for_a_burst,
+            });
+            input.signals.extend_from_slice(&waiting.signals);
+        }
+        if self.agents.agents().is_empty() {
+            // Nobody is left to hear about it, and bursts stop saying what they used
+            self.passed_on.clear();
+            self.waiting_frames.clear();
+        } else if !self.waiting_frames.is_empty() {
+            self.passed_on.push_back((self.last_input, core::mem::take(&mut self.waiting_frames)));
+        }
+        true
+    }
+
+    //endregion
+
+    fn send_brain_frames(&mut self) -> bool {
+        let mut busy = false;
+        while let Ok(output) = self.neuron_io.output.try_recv_ref() {
+            busy = true;
+            self.time_between_bursts = output.time_between_bursts;
+            while let Some((_, frames)) = self.passed_on.pop_front_if(|(number, _)| !is_newer(*number, output.newest_input)) {
+                for (session, sequence) in frames {
+                    self.agents.mark_used(session, sequence);
+                }
+            }
+            if output.state == BurstLoopState::Paused {
+                // Input is thrown away while paused, so no burst will ever say that it used it
+                self.passed_on.clear();
+            }
+            for agent in self.agents.agents_mut() {
+                let state = match output.state {
+                    BurstLoopState::Running => BrainState::Running,
+                    BurstLoopState::Paused => BrainState::Paused,
+                };
+                let header = BrainHeader {
+                    state,
+                    session: agent.session().get(),
+                    burst: output.burst,
+                    newest_sensor_frame: agent.newest_used(),
+                    refused: agent.take_refused(),
+                    microseconds_between_bursts: output.time_between_bursts.as_micros().try_into().unwrap_or(u32::MAX),
+                };
+                let frame = write_brain_frame(&mut self.frame_buffer, header, agent.areas(), &output);
+                // Only fails once the network worker stopped
+                let _ = self.sender.send(&motor_key(self.node_id, agent.node_id()), frame.to_vec());
+            }
+        }
+        busy
+    }
+
+    fn send_last_frame(&self, agent: &RegisteredAgent<AreaLink<FIQ>>, state: BrainState) {
+        let header = BrainHeader {
+            state,
+            session: agent.session().get(),
+            burst: 0,
+            newest_sensor_frame: agent.newest_used(),
+            refused: None,
+            microseconds_between_bursts: 0,
+        };
+        let mut buffer = [0; BRAIN_HEADER_BYTES];
+        let frame = FrameWriter::new_brain(&mut buffer, header).expect("the buffer fits a header").finish();
+        let _ = self.sender.send(&motor_key(self.node_id, agent.node_id()), frame.to_vec());
+    }
+}
+
+/// Collects the motor areas of all agents, each once
+fn choose_output<FIQ: FeagiIndexQuantization>(
+    agents: &[RegisteredAgent<AreaLink<FIQ>>],
+    watched: &mut Vec<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>,
+) -> BurstOutputChoice {
+    if agents.is_empty() {
+        return BurstOutputChoice::Nothing;
+    }
+    let areas = agents.iter().flat_map(|agent| agent.areas());
+    for area in areas.filter(|area| area.direction == AreaDirection::Motor) {
+        if !watched.contains(&area.link.engine_index) {
+            watched.push(area.link.engine_index);
+        }
+    }
+    BurstOutputChoice::Watched
+}
+
+/// Writes the motor areas of an agent that fired. Those that didn't are left out
+fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
+    buffer: &'a mut Vec<u8>,
+    header: BrainHeader,
+    areas: &[AgentArea<AreaLink<FIQ>>],
+    output: &BurstOutput<FIQ>,
+) -> &'a [u8] {
+    let number_voxels = |area: &AgentArea<AreaLink<FIQ>>| {
+        output
+            .areas
+            .iter()
+            .filter(|(engine_index, _)| *engine_index == area.link.engine_index)
+            .map(|(_, number_fired)| number_fired)
+            .sum::<usize>()
+    };
+    let max_bytes = BRAIN_HEADER_BYTES
+        + areas
+            .iter()
+            .map(|area| AREA_HEADER_BYTES + number_voxels(area) * VOXEL_BYTES)
+            .sum::<usize>();
+    if buffer.len() < max_bytes {
+        buffer.resize(max_bytes, 0);
+    }
+    const FITS: &str = "the buffer fits all that fired for every area";
+    let mut writer = FrameWriter::new_brain(buffer, header).expect(FITS);
+    let mut fired = output.fired.as_slice();
+    for (engine_index, number_fired) in &output.areas {
+        let (of_area, rest) = fired.split_at(*number_fired);
+        fired = rest;
+        if of_area.is_empty() {
+            continue;
+        }
+        let of_agent = areas
+            .iter()
+            .enumerate()
+            .filter(|(_, area)| area.direction == AreaDirection::Motor && area.link.engine_index == *engine_index);
+        for (number, area) in of_agent {
+            writer.start_area(number as u16).expect(FITS);
+            for neuron in of_area {
+                if let Some(place) = area.link.place_of(area.size, neuron) {
+                    writer.write_voxel(place, STRENGTH).expect(FITS);
+                }
+            }
+        }
+    }
+    writer.finish()
+}
+
+fn reply(query: &ZenohIncomingQuery, reply: &AgentRegistrationReply) {
+    let mut buffer = [0; MAX_REGISTRATION_BYTES];
+    let Ok(payload) = postcard::to_slice(reply, &mut buffer) else {
+        debug_assert!(false, "no reply is longer than the buffer");
+        return;
+    };
+    // The agent asks again if this doesn't reach it
+    let _ = query.reply(payload.to_vec());
+}
+
+fn refusal_of(error: UnitAreasError) -> RegistrationRefusal {
+    match error {
+        UnitAreasError::UnitRefused { unit } => RegistrationRefusal::UnitRefused { unit },
+        UnitAreasError::AreaMissing { unit, area } => RegistrationRefusal::AreaMissing { unit, area },
+        UnitAreasError::SizeDiffers { unit, area, asked, found } => RegistrationRefusal::SizeDiffers { unit, area, asked, found },
+        UnitAreasError::NotSupportedYet { unit, area } => RegistrationRefusal::NotSupportedYet { unit, area },
+    }
+}
+
+/// Random, so that frames of an earlier run of the brain are told apart too
+fn new_session() -> NonZeroU32 {
+    let [a, b, c, d, ..] = FeagiNodeID::new_random().into_id_bytes();
+    NonZeroU32::new(u32::from_le_bytes([a, b, c, d])).unwrap_or(NonZeroU32::MIN)
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PeripheralWorkerStartError {
+    #[error(transparent)]
+    Zenoh(#[from] ZenohWorkerRequestError),
+    #[error(transparent)]
+    Spawn(#[from] FeagiWorkerSpawnError),
+}

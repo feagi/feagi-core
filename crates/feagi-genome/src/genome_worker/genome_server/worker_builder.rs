@@ -1,5 +1,6 @@
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::genome_worker::genome_server::requests::category_structs::{GenomeManagerRequesters, GenomeManagerResponders};
+use crate::genome_worker::genome_server::unit_areas::UnitAreasResponder;
 use crate::genome_worker::genome_server::worker_loop::{run_genome_manager, GenomeManagerCommandHandler};
 use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiRequestCategory;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
@@ -22,7 +23,8 @@ const COMMAND_QUEUE_LENGTH: usize = 2;
 /// genome
 pub struct GenomeManagerWorkerBuilder<FIQ: FeagiIndexQuantization> {
     queue_lengths: WorkerChannelLengths,
-    initial_genome: GenomeStorageLiteOrFull<FIQ>
+    initial_genome: GenomeStorageLiteOrFull<FIQ>,
+    unit_areas: Option<UnitAreasResponder<FIQ>>,
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeManagerWorkerBuilder<FIQ> {
@@ -30,8 +32,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeManagerWorkerBuilder<FIQ> {
     pub fn with_genome(initial_genome: GenomeStorageLiteOrFull<FIQ>) -> Self {
         Self {
             queue_lengths: Default::default(),
-            initial_genome 
-        } 
+            initial_genome,
+            unit_areas: None,
+        }
+    }
+
+    /// Also answers which areas sensor and motor units have
+    pub fn with_unit_areas(mut self, unit_areas: UnitAreasResponder<FIQ>) -> Self {
+        self.unit_areas = Some(unit_areas);
+        self
     }
     
     // TODO verify
@@ -72,8 +81,9 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
         
         let (responders, connectome) = inputs;
         let initial_genome = self.initial_genome;
+        let unit_areas = self.unit_areas;
         let (cmd_requester, cmd_responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(COMMAND_QUEUE_LENGTH);
-        let handle = spawner.spawn_worker(move || run_genome_manager::<FIQ>(cmd_responder, responders, initial_genome, connectome)).unwrap(); // TODO actual error handling
+        let handle = spawner.spawn_worker(move || run_genome_manager::<FIQ>(cmd_responder, responders, initial_genome, connectome, unit_areas)).unwrap(); // TODO actual error handling
         Ok((FeagiWorker::new(cmd_requester, handle), ()))
     }
 

@@ -104,6 +104,7 @@ jobs:
           -p feagi-pns --no-default-features
           -p feagi-pns --no-default-features --features alloc
           -p feagi-pns --example simple_agent --features std
+          --example sensor_to_motor_brain
           SETS
           if [ ${#failed[@]} -gt 0 ]; then
             printf 'FAILED: cargo check %s\n' "${failed[@]}"
