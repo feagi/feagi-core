@@ -1,8 +1,8 @@
 //! Plays the input recorded from the old core on the new core, with the converted genome the old
 //! core ran, and compares every fire of every burst, both ways.
 //!
-//! Two kinds of replay. The small made-up circuit in `replay_recordings/circuit/` is in the
-//! repository and always runs, with controls that must find a difference. The four reference
+//! Two kinds of replay. The small made-up circuits in `replay_recordings/circuit/` and
+//! `replay_recordings/firing_rules/` are in the repository and always run, with controls that must find a difference. The four reference
 //! genomes are not in the repository: `FEAGI_REFERENCE_SET` names the folder that holds them,
 //! `genomes/`, and a folder of `recordings/` for every replay below.
 
@@ -305,15 +305,19 @@ const HAND_WORKED_FIRES: [(&str, usize); 5] = [
     ("Brain_Power", 201),
 ];
 
-fn circuit_folder() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/replay_recordings/circuit")
+/// The folder of the first circuit, and of the one that has the firing rules
+const FIRST_CIRCUIT: &str = "circuit";
+const FIRING_RULES_CIRCUIT: &str = "firing_rules";
+
+fn circuit_folder(circuit: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/replay_recordings").join(circuit)
 }
 
-fn read_circuit() -> (String, Recording) {
-    let folder = circuit_folder();
-    let recording = Recording::read(&folder).unwrap_or_else(|error| panic!("circuit: {error}"));
+fn read_circuit(circuit: &str) -> (String, Recording) {
+    let folder = circuit_folder(circuit);
+    let recording = Recording::read(&folder).unwrap_or_else(|error| panic!("{circuit}: {error}"));
     let genome =
-        std::fs::read_to_string(folder.join(&recording.genome_file)).unwrap_or_else(|error| panic!("circuit: cannot read the genome: {error}"));
+        std::fs::read_to_string(folder.join(&recording.genome_file)).unwrap_or_else(|error| panic!("{circuit}: cannot read the genome: {error}"));
     (genome, recording)
 }
 
@@ -327,35 +331,54 @@ fn change_once(genome: &str, from: &str, to: &str) -> String {
     genome.replace(from, to)
 }
 
-#[test]
-fn a_circuit_driven_by_power_fires_as_recorded() {
-    let (genome, recording) = read_circuit();
+/// Checks that a circuit driven by Power alone has the fires worked out by hand, and then fires as recorded in `RUNS` fresh loads.
+/// `driven_fires` is the fires of all areas but Power
+fn assert_fires_as_recorded(circuit: &str, hand_worked_fires: &[(&str, usize)], driven_fires: usize) {
+    let (genome, recording) = read_circuit(circuit);
     assert_eq!(recording.last_burst, 200);
     assert!(recording.inputs.is_empty(), "nothing but Power drives the circuit");
 
     // The old core's recording is the fires worked out by hand
-    for (name, fires) in HAND_WORKED_FIRES {
-        let recorded = recording.fires.iter().filter(|fire| recording.areas[&fire.old_area].name == name).count();
-        assert_eq!(recorded, fires, "the recorded fires of area {name}");
+    for (name, fires) in hand_worked_fires {
+        let recorded = recording
+            .fires
+            .iter()
+            .filter(|fire| recording.areas[&fire.old_area].name == *name)
+            .count();
+        assert_eq!(recorded, *fires, "the recorded fires of area {name}");
     }
     assert_eq!(
         recording.fires.len(),
-        HAND_WORKED_FIRES.iter().map(|(_, fires)| fires).sum::<usize>(),
+        hand_worked_fires.iter().map(|(_, fires)| fires).sum::<usize>(),
         "an area fires that is not worked out by hand"
     );
 
     for run_number in 0..RUNS {
-        let totals = replay_once(genome.as_bytes(), "circuit", &recording, run_number == 0)
-            .unwrap_or_else(|difference| panic!("{}", difference.message("circuit")));
-        assert_eq!((totals.stimulated_fires, totals.driven_fires), (0, 1267), "fires compared outside Power");
+        let totals = replay_once(genome.as_bytes(), circuit, &recording, run_number == 0)
+            .unwrap_or_else(|difference| panic!("{}", difference.message(circuit)));
+        assert_eq!(
+            (totals.stimulated_fires, totals.driven_fires),
+            (0, driven_fires),
+            "fires compared outside Power"
+        );
     }
 }
 
-/// Plays the recording on the genome after one change, which must make the cores differ
-fn control(from: &str, to: &str) -> Difference {
-    let (genome, recording) = read_circuit();
+#[test]
+fn a_circuit_driven_by_power_fires_as_recorded() {
+    assert_fires_as_recorded(FIRST_CIRCUIT, &HAND_WORKED_FIRES, 1267);
+}
+
+/// Plays the recording of a circuit on its genome after one change, which must make the cores differ
+fn control_of(circuit: &str, from: &str, to: &str) -> Difference {
+    let (genome, recording) = read_circuit(circuit);
     let changed = change_once(&genome, from, to);
     replay_once(changed.as_bytes(), "control", &recording, false).expect_err("the change did not make the cores differ")
+}
+
+/// Plays the recording of the first circuit on its genome after one change, which must make the cores differ
+fn control(from: &str, to: &str) -> Difference {
+    control_of(FIRST_CIRCUIT, from, to)
 }
 
 #[test]
@@ -388,11 +411,130 @@ fn control_a_longer_refractory_period_changes_the_timing() {
 
 //endregion
 
+//region The circuit of the firing rules
+
+// The old ids of the areas under test, which are the base 64 text of their names
+const LIMIT: &str = "Y0xpbWl0X18=";
+const LIMIT_AND_SNOOZE: &str = "Y0xpbVNuel8=";
+const QUIET_BURSTS: &str = "Y1F1aWV0X18=";
+const NEGATIVE_INPUT: &str = "Y05lZ2F0aXY=";
+const RULES_HELD_BACK: &str = "Y0hlbGRfX18=";
+const LEAK: &str = "Y0xlYWtfX18=";
+
+/// The fires of the circuit worked out by hand from the old rules, by the name of the area. Power fires every burst, from 0 to 200, and
+/// every other neuron has input from Power or a helper area one burst after that one fires.
+/// - Limit: input every burst from 1. Fires 1 to 3, is paused in 4 (its charge is not carried), so `_111_111_`: 200 bursts less the 50 multiples of 4
+/// - Limit and snooze: fires 1, 3 and 5 (rests of 1 do not end the run), then rests 6 to 8 (refractory period 1 and snooze 2). Every 8th burst
+///   from 1 starts a run of 3, and 25 runs fit
+/// - Two of three bursts (helper of Quiet bursts): limit 2, input every burst, fires in the bursts that are not a multiple of 3: 134
+/// - Quiet bursts: input in 2 of every 3 bursts, so it never fires 3 in a row and is never paused: bursts 2, 3, 5, 6 and so on to 200 make 133
+/// - Every second, third and fourth burst (helpers): refractory period 1, 2 and 3, from burst 1: 100, 67 and 50
+/// - Negative input: +1 in every burst and -5 one burst after each fire of the third helper (bursts 2, 5, 8 and so on). Those sums of -4 are
+///   ignored, so it adds up the other 133 bursts to a threshold of 3, and fires every 3rd of them, the 44th in burst 198
+/// - Held back: 5 one burst after each fire of the fourth helper (2, 6, 10 ...) and 0.25 after the third (2, 5, 8 ...), a leak of 0.5 and upper
+///   limit 3. The 5.25 of burst 2 is over the limit and the charge is kept; it leaks to 2.6 and 1.3 in bursts 3 and 4, inside the window but
+///   with no input, so no fire. The 0.25 of burst 5 gives 0.9, the 5 of burst 6 is over the limit again, and the 0.25 of burst 8 finds 1.6, so
+///   it fires then, and in 11, and so on 8 + 12k and 11 + 12k up to 200: 17 + 16
+/// - Leak: input 1 every 2nd burst (2, 4, ...), threshold 3, leak 0.1: the charge reaches 3.43 in burst 10 (2.9975 in burst 8 is just below),
+///   so it fires every 10th burst from 10 to 200: 20
+const FIRING_RULES_HAND_WORKED_FIRES: [(&str, usize); 11] = [
+    ("Limit", 150),
+    ("Limit and snooze", 75),
+    ("Two of three bursts", 134),
+    ("Quiet bursts", 133),
+    ("Every second burst", 100),
+    ("Every third burst", 67),
+    ("Every fourth burst", 50),
+    ("Negative input", 44),
+    ("Held back", 33),
+    ("Leak", 20),
+    ("Brain_Power", 201),
+];
+
+#[test]
+fn a_circuit_of_the_firing_rules_fires_as_recorded() {
+    // 806 fires outside Power
+    assert_fires_as_recorded(FIRING_RULES_CIRCUIT, &FIRING_RULES_HAND_WORKED_FIRES, 806);
+}
+
+/// Plays the recording of the circuit of the firing rules on its genome after one change, which must make the cores differ first in `area`
+fn assert_first_difference(from: &str, to: &str, area: &str, burst: usize) {
+    let difference = control_of(FIRING_RULES_CIRCUIT, from, to);
+    assert_eq!(
+        (difference.old_area.as_str(), difference.first_burst),
+        (area, burst),
+        "{}",
+        difference.message("control")
+    );
+}
+
+#[test]
+fn control_no_fire_limit_stops_pausing_a_neuron() {
+    assert_first_difference(
+        r#""_____10c-Y0xpbWl0X18=-nx-c_fr_c-i": 3"#,
+        r#""_____10c-Y0xpbWl0X18=-nx-c_fr_c-i": 0"#,
+        LIMIT,
+        4,
+    );
+}
+
+#[test]
+fn control_no_snooze_ends_the_pause_early() {
+    assert_first_difference(
+        r#""_____10c-Y0xpbVNuel8=-nx-snooze-i": 2"#,
+        r#""_____10c-Y0xpbVNuel8=-nx-snooze-i": 0"#,
+        LIMIT_AND_SNOOZE,
+        7,
+    );
+}
+
+#[test]
+fn control_a_fire_limit_of_one_pauses_a_neuron_that_had_quiet_bursts() {
+    assert_first_difference(
+        r#""_____10c-Y1F1aWV0X18=-nx-c_fr_c-i": 3"#,
+        r#""_____10c-Y1F1aWV0X18=-nx-c_fr_c-i": 1"#,
+        QUIET_BURSTS,
+        3,
+    );
+}
+
+#[test]
+fn control_without_accumulation_a_negative_sum_is_not_ignored() {
+    assert_first_difference(
+        r#""_____10c-Y05lZ2F0aXY=-nx-mp_acc-b": true"#,
+        r#""_____10c-Y05lZ2F0aXY=-nx-mp_acc-b": false"#,
+        NEGATIVE_INPUT,
+        4,
+    );
+}
+
+#[test]
+fn control_without_an_upper_limit_a_neuron_fires_on_the_strong_input() {
+    assert_first_difference(
+        r#""_____10c-Y0hlbGRfX18=-nx-fthlim-f": 3.0"#,
+        r#""_____10c-Y0hlbGRfX18=-nx-fthlim-f": 0.0"#,
+        RULES_HELD_BACK,
+        2,
+    );
+}
+
+#[test]
+fn control_without_a_leak_the_charge_reaches_the_threshold_sooner() {
+    assert_first_difference(
+        r#""_____10c-Y0xlYWtfX18=-nx-leak_c-f": 0.1"#,
+        r#""_____10c-Y0xlYWtfX18=-nx-leak_c-f": 0.0"#,
+        LEAK,
+        6,
+    );
+}
+
+//endregion
+
 //region The player, without the reference set
 
 /// The circuit with Power's strength to both areas at 0, so nothing in it fires but Power
 fn quiet_circuit() -> Migrated {
-    let (genome, _) = read_circuit();
+    let (genome, _) = read_circuit(FIRST_CIRCUIT);
     let genome = change_once(
         &genome,
         r#""postSynapticCurrent_multiplier": 2.0"#,

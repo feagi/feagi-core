@@ -1,0 +1,1451 @@
+{
+ "neuron_settings": {
+  "X19fZGVhdGg=": {
+   "neuron_burst_engine_active": false,
+   "neuron_consecutive_fire_count": 0,
+   "neuron_constant_leak": 0.0,
+   "neuron_count": 1,
+   "neuron_degeneracy_coefficient": 0.0,
+   "neuron_excitability": 1.0,
+   "neuron_fire_threshold": 0.1,
+   "neuron_fire_threshold_increment": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "neuron_firing_threshold_limit": 0.0,
+   "neuron_init_lifespan": 0,
+   "neuron_leak_coefficient": 0.0,
+   "neuron_leak_variability": 0.0,
+   "neuron_lifespan_growth_rate": 0.0,
+   "neuron_longterm_mem_threshold": 0,
+   "neuron_mp_charge_accumulation": false,
+   "neuron_mp_driven_psp": false,
+   "neuron_plasticity_constant": 0.0,
+   "neuron_post_synaptic_potential": 500.0,
+   "neuron_post_synaptic_potential_max": 10000.0,
+   "neuron_psp_uniform_distribution": true,
+   "neuron_refractory_period": 0,
+   "neuron_snooze_period": 0
+  },
+  "X19fZmF0aWc=": {
+   "neuron_burst_engine_active": false,
+   "neuron_consecutive_fire_count": 0,
+   "neuron_constant_leak": 0.0,
+   "neuron_count": 1,
+   "neuron_degeneracy_coefficient": 0.0,
+   "neuron_excitability": 1.0,
+   "neuron_fire_threshold": 0.1,
+   "neuron_fire_threshold_increment": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "neuron_firing_threshold_limit": 0.0,
+   "neuron_init_lifespan": 0,
+   "neuron_leak_coefficient": 0.0,
+   "neuron_leak_variability": 0.0,
+   "neuron_lifespan_growth_rate": 0.0,
+   "neuron_longterm_mem_threshold": 0,
+   "neuron_mp_charge_accumulation": false,
+   "neuron_mp_driven_psp": false,
+   "neuron_plasticity_constant": 0.0,
+   "neuron_post_synaptic_potential": 500.0,
+   "neuron_post_synaptic_potential_max": 10000.0,
+   "neuron_psp_uniform_distribution": true,
+   "neuron_refractory_period": 0,
+   "neuron_snooze_period": 0
+  },
+  "X19fZmVhcl8=": {
+   "neuron_burst_engine_active": false,
+   "neuron_consecutive_fire_count": 0,
+   "neuron_constant_leak": 0.0,
+   "neuron_count": 1,
+   "neuron_degeneracy_coefficient": 0.0,
+   "neuron_excitability": 1.0,
+   "neuron_fire_threshold": 0.1,
+   "neuron_fire_threshold_increment": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "neuron_firing_threshold_limit": 0.0,
+   "neuron_init_lifespan": 0,
+   "neuron_leak_coefficient": 0.0,
+   "neuron_leak_variability": 0.0,
+   "neuron_lifespan_growth_rate": 0.0,
+   "neuron_longterm_mem_threshold": 0,
+   "neuron_mp_charge_accumulation": false,
+   "neuron_mp_driven_psp": false,
+   "neuron_plasticity_constant": 0.0,
+   "neuron_post_synaptic_potential": 500.0,
+   "neuron_post_synaptic_potential_max": 10000.0,
+   "neuron_psp_uniform_distribution": true,
+   "neuron_refractory_period": 0,
+   "neuron_snooze_period": 0
+  },
+  "X19faG9wZV8=": {
+   "neuron_burst_engine_active": false,
+   "neuron_consecutive_fire_count": 0,
+   "neuron_constant_leak": 0.0,
+   "neuron_count": 1,
+   "neuron_degeneracy_coefficient": 0.0,
+   "neuron_excitability": 1.0,
+   "neuron_fire_threshold": 0.1,
+   "neuron_fire_threshold_increment": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "neuron_firing_threshold_limit": 0.0,
+   "neuron_init_lifespan": 0,
+   "neuron_leak_coefficient": 0.0,
+   "neuron_leak_variability": 0.0,
+   "neuron_lifespan_growth_rate": 0.0,
+   "neuron_longterm_mem_threshold": 0,
+   "neuron_mp_charge_accumulation": false,
+   "neuron_mp_driven_psp": false,
+   "neuron_plasticity_constant": 0.0,
+   "neuron_post_synaptic_potential": 500.0,
+   "neuron_post_synaptic_potential_max": 10000.0,
+   "neuron_psp_uniform_distribution": true,
+   "neuron_refractory_period": 0,
+   "neuron_snooze_period": 0
+  },
+  "X19fcG93ZXI=": {
+   "neuron_burst_engine_active": false,
+   "neuron_consecutive_fire_count": 0,
+   "neuron_constant_leak": 0.0,
+   "neuron_count": 1,
+   "neuron_degeneracy_coefficient": 0.0,
+   "neuron_excitability": 1.0,
+   "neuron_fire_threshold": 1.0,
+   "neuron_fire_threshold_increment": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "neuron_firing_threshold_limit": 0.0,
+   "neuron_init_lifespan": 0,
+   "neuron_leak_coefficient": 0.0,
+   "neuron_leak_variability": 0.0,
+   "neuron_lifespan_growth_rate": 0.0,
+   "neuron_longterm_mem_threshold": 0,
+   "neuron_mp_charge_accumulation": false,
+   "neuron_mp_driven_psp": false,
+   "neuron_plasticity_constant": 0.0,
+   "neuron_post_synaptic_potential": 1.0,
+   "neuron_post_synaptic_potential_max": 0.0,
+   "neuron_psp_uniform_distribution": true,
+   "neuron_refractory_period": 0,
+   "neuron_snooze_period": 0
+  },
+  "X19fcGFpbl8=": {
+   "neuron_burst_engine_active": false,
+   "neuron_consecutive_fire_count": 0,
+   "neuron_constant_leak": 0.0,
+   "neuron_count": 1,
+   "neuron_degeneracy_coefficient": 0.0,
+   "neuron_excitability": 1.0,
+   "neuron_fire_threshold": 0.1,
+   "neuron_fire_threshold_increment": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "neuron_firing_threshold_limit": 0.0,
+   "neuron_init_lifespan": 0,
+   "neuron_leak_coefficient": 0.0,
+   "neuron_leak_variability": 0.0,
+   "neuron_lifespan_growth_rate": 0.0,
+   "neuron_longterm_mem_threshold": 0,
+   "neuron_mp_charge_accumulation": false,
+   "neuron_mp_driven_psp": false,
+   "neuron_plasticity_constant": 0.0,
+   "neuron_post_synaptic_potential": 500.0,
+   "neuron_post_synaptic_potential_max": 10000.0,
+   "neuron_psp_uniform_distribution": true,
+   "neuron_refractory_period": 0,
+   "neuron_snooze_period": 0
+  },
+  "X19fcGxlYXM=": {
+   "neuron_burst_engine_active": false,
+   "neuron_consecutive_fire_count": 0,
+   "neuron_constant_leak": 0.0,
+   "neuron_count": 1,
+   "neuron_degeneracy_coefficient": 0.0,
+   "neuron_excitability": 1.0,
+   "neuron_fire_threshold": 0.1,
+   "neuron_fire_threshold_increment": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "neuron_firing_threshold_limit": 0.0,
+   "neuron_init_lifespan": 0,
+   "neuron_leak_coefficient": 0.0,
+   "neuron_leak_variability": 0.0,
+   "neuron_lifespan_growth_rate": 0.0,
+   "neuron_longterm_mem_threshold": 0,
+   "neuron_mp_charge_accumulation": false,
+   "neuron_mp_driven_psp": false,
+   "neuron_plasticity_constant": 0.0,
+   "neuron_post_synaptic_potential": 500.0,
+   "neuron_post_synaptic_potential_max": 10000.0,
+   "neuron_psp_uniform_distribution": true,
+   "neuron_refractory_period": 0,
+   "neuron_snooze_period": 0
+  },
+  "Y05lZ2F0aXY=": {
+   "neuron_burst_engine_active": false,
+   "neuron_consecutive_fire_count": 0,
+   "neuron_constant_leak": 0.0,
+   "neuron_count": 1,
+   "neuron_degeneracy_coefficient": 0.0,
+   "neuron_excitability": 1.0,
+   "neuron_fire_threshold": 3.0,
+   "neuron_fire_threshold_increment": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "neuron_firing_threshold_limit": 0.0,
+   "neuron_init_lifespan": 0,
+   "neuron_leak_coefficient": 0.0,
+   "neuron_leak_variability": 0.0,
+   "neuron_lifespan_growth_rate": 0.0,
+   "neuron_longterm_mem_threshold": 0,
+   "neuron_mp_charge_accumulation": true,
+   "neuron_mp_driven_psp": false,
+   "neuron_plasticity_constant": 0.0,
+   "neuron_post_synaptic_potential": 1.0,
+   "neuron_post_synaptic_potential_max": 0.0,
+   "neuron_psp_uniform_distribution": true,
+   "neuron_refractory_period": 0,
+   "neuron_snooze_period": 0
+  },
+  "Y0V2ZXJ5M18=": {
+   "neuron_burst_engine_active": false,
+   "neuron_consecutive_fire_count": 0,
+   "neuron_constant_leak": 0.0,
+   "neuron_count": 1,
+   "neuron_degeneracy_coefficient": 0.0,
+   "neuron_excitability": 1.0,
+   "neuron_fire_threshold": 1.0,
+   "neuron_fire_threshold_increment": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "neuron_firing_threshold_limit": 0.0,
+   "neuron_init_lifespan": 0,
+   "neuron_leak_coefficient": 0.0,
+   "neuron_leak_variability": 0.0,
+   "neuron_lifespan_growth_rate": 0.0,
+   "neuron_longterm_mem_threshold": 0,
+   "neuron_mp_charge_accumulation": false,
+   "neuron_mp_driven_psp": false,
+   "neuron_plasticity_constant": 0.0,
+   "neuron_post_synaptic_potential": 1.0,
+   "neuron_post_synaptic_potential_max": 0.0,
+   "neuron_psp_uniform_distribution": true,
+   "neuron_refractory_period": 2,
+   "neuron_snooze_period": 0
+  },
+  "Y0V2ZXJ5Ml8=": {
+   "neuron_burst_engine_active": false,
+   "neuron_consecutive_fire_count": 0,
+   "neuron_constant_leak": 0.0,
+   "neuron_count": 1,
+   "neuron_degeneracy_coefficient": 0.0,
+   "neuron_excitability": 1.0,
+   "neuron_fire_threshold": 1.0,
+   "neuron_fire_threshold_increment": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "neuron_firing_threshold_limit": 0.0,
+   "neuron_init_lifespan": 0,
+   "neuron_leak_coefficient": 0.0,
+   "neuron_leak_variability": 0.0,
+   "neuron_lifespan_growth_rate": 0.0,
+   "neuron_longterm_mem_threshold": 0,
+   "neuron_mp_charge_accumulation": false,
+   "neuron_mp_driven_psp": false,
+   "neuron_plasticity_constant": 0.0,
+   "neuron_post_synaptic_potential": 1.0,
+   "neuron_post_synaptic_potential_max": 0.0,
+   "neuron_psp_uniform_distribution": true,
+   "neuron_refractory_period": 1,
+   "neuron_snooze_period": 0
+  },
+  "Y0V2ZXJ5NF8=": {
+   "neuron_burst_engine_active": false,
+   "neuron_consecutive_fire_count": 0,
+   "neuron_constant_leak": 0.0,
+   "neuron_count": 1,
+   "neuron_degeneracy_coefficient": 0.0,
+   "neuron_excitability": 1.0,
+   "neuron_fire_threshold": 1.0,
+   "neuron_fire_threshold_increment": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "neuron_firing_threshold_limit": 0.0,
+   "neuron_init_lifespan": 0,
+   "neuron_leak_coefficient": 0.0,
+   "neuron_leak_variability": 0.0,
+   "neuron_lifespan_growth_rate": 0.0,
+   "neuron_longterm_mem_threshold": 0,
+   "neuron_mp_charge_accumulation": false,
+   "neuron_mp_driven_psp": false,
+   "neuron_plasticity_constant": 0.0,
+   "neuron_post_synaptic_potential": 1.0,
+   "neuron_post_synaptic_potential_max": 0.0,
+   "neuron_psp_uniform_distribution": true,
+   "neuron_refractory_period": 3,
+   "neuron_snooze_period": 0
+  },
+  "Y0hlbGRfX18=": {
+   "neuron_burst_engine_active": false,
+   "neuron_consecutive_fire_count": 0,
+   "neuron_constant_leak": 0.0,
+   "neuron_count": 1,
+   "neuron_degeneracy_coefficient": 0.0,
+   "neuron_excitability": 1.0,
+   "neuron_fire_threshold": 1.0,
+   "neuron_fire_threshold_increment": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "neuron_firing_threshold_limit": 3.0,
+   "neuron_init_lifespan": 0,
+   "neuron_leak_coefficient": 0.5,
+   "neuron_leak_variability": 0.0,
+   "neuron_lifespan_growth_rate": 0.0,
+   "neuron_longterm_mem_threshold": 0,
+   "neuron_mp_charge_accumulation": true,
+   "neuron_mp_driven_psp": false,
+   "neuron_plasticity_constant": 0.0,
+   "neuron_post_synaptic_potential": 1.0,
+   "neuron_post_synaptic_potential_max": 0.0,
+   "neuron_psp_uniform_distribution": true,
+   "neuron_refractory_period": 0,
+   "neuron_snooze_period": 0
+  },
+  "Y0xlYWtfX18=": {
+   "neuron_burst_engine_active": false,
+   "neuron_consecutive_fire_count": 0,
+   "neuron_constant_leak": 0.0,
+   "neuron_count": 1,
+   "neuron_degeneracy_coefficient": 0.0,
+   "neuron_excitability": 1.0,
+   "neuron_fire_threshold": 3.0,
+   "neuron_fire_threshold_increment": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "neuron_firing_threshold_limit": 0.0,
+   "neuron_init_lifespan": 0,
+   "neuron_leak_coefficient": 0.1,
+   "neuron_leak_variability": 0.0,
+   "neuron_lifespan_growth_rate": 0.0,
+   "neuron_longterm_mem_threshold": 0,
+   "neuron_mp_charge_accumulation": true,
+   "neuron_mp_driven_psp": false,
+   "neuron_plasticity_constant": 0.0,
+   "neuron_post_synaptic_potential": 1.0,
+   "neuron_post_synaptic_potential_max": 0.0,
+   "neuron_psp_uniform_distribution": true,
+   "neuron_refractory_period": 0,
+   "neuron_snooze_period": 0
+  },
+  "Y0xpbVNuel8=": {
+   "neuron_burst_engine_active": false,
+   "neuron_consecutive_fire_count": 3,
+   "neuron_constant_leak": 0.0,
+   "neuron_count": 1,
+   "neuron_degeneracy_coefficient": 0.0,
+   "neuron_excitability": 1.0,
+   "neuron_fire_threshold": 1.0,
+   "neuron_fire_threshold_increment": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "neuron_firing_threshold_limit": 0.0,
+   "neuron_init_lifespan": 0,
+   "neuron_leak_coefficient": 0.0,
+   "neuron_leak_variability": 0.0,
+   "neuron_lifespan_growth_rate": 0.0,
+   "neuron_longterm_mem_threshold": 0,
+   "neuron_mp_charge_accumulation": false,
+   "neuron_mp_driven_psp": false,
+   "neuron_plasticity_constant": 0.0,
+   "neuron_post_synaptic_potential": 1.0,
+   "neuron_post_synaptic_potential_max": 0.0,
+   "neuron_psp_uniform_distribution": true,
+   "neuron_refractory_period": 1,
+   "neuron_snooze_period": 2
+  },
+  "Y0xpbWl0X18=": {
+   "neuron_burst_engine_active": false,
+   "neuron_consecutive_fire_count": 3,
+   "neuron_constant_leak": 0.0,
+   "neuron_count": 1,
+   "neuron_degeneracy_coefficient": 0.0,
+   "neuron_excitability": 1.0,
+   "neuron_fire_threshold": 1.0,
+   "neuron_fire_threshold_increment": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "neuron_firing_threshold_limit": 0.0,
+   "neuron_init_lifespan": 0,
+   "neuron_leak_coefficient": 0.0,
+   "neuron_leak_variability": 0.0,
+   "neuron_lifespan_growth_rate": 0.0,
+   "neuron_longterm_mem_threshold": 0,
+   "neuron_mp_charge_accumulation": false,
+   "neuron_mp_driven_psp": false,
+   "neuron_plasticity_constant": 0.0,
+   "neuron_post_synaptic_potential": 1.0,
+   "neuron_post_synaptic_potential_max": 0.0,
+   "neuron_psp_uniform_distribution": true,
+   "neuron_refractory_period": 0,
+   "neuron_snooze_period": 0
+  },
+  "Y1F1aWV0X18=": {
+   "neuron_burst_engine_active": false,
+   "neuron_consecutive_fire_count": 3,
+   "neuron_constant_leak": 0.0,
+   "neuron_count": 1,
+   "neuron_degeneracy_coefficient": 0.0,
+   "neuron_excitability": 1.0,
+   "neuron_fire_threshold": 1.0,
+   "neuron_fire_threshold_increment": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "neuron_firing_threshold_limit": 0.0,
+   "neuron_init_lifespan": 0,
+   "neuron_leak_coefficient": 0.0,
+   "neuron_leak_variability": 0.0,
+   "neuron_lifespan_growth_rate": 0.0,
+   "neuron_longterm_mem_threshold": 0,
+   "neuron_mp_charge_accumulation": false,
+   "neuron_mp_driven_psp": false,
+   "neuron_plasticity_constant": 0.0,
+   "neuron_post_synaptic_potential": 1.0,
+   "neuron_post_synaptic_potential_max": 0.0,
+   "neuron_psp_uniform_distribution": true,
+   "neuron_refractory_period": 0,
+   "neuron_snooze_period": 0
+  },
+  "YzJvZjNfX18=": {
+   "neuron_burst_engine_active": false,
+   "neuron_consecutive_fire_count": 2,
+   "neuron_constant_leak": 0.0,
+   "neuron_count": 1,
+   "neuron_degeneracy_coefficient": 0.0,
+   "neuron_excitability": 1.0,
+   "neuron_fire_threshold": 1.0,
+   "neuron_fire_threshold_increment": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "neuron_firing_threshold_limit": 0.0,
+   "neuron_init_lifespan": 0,
+   "neuron_leak_coefficient": 0.0,
+   "neuron_leak_variability": 0.0,
+   "neuron_lifespan_growth_rate": 0.0,
+   "neuron_longterm_mem_threshold": 0,
+   "neuron_mp_charge_accumulation": false,
+   "neuron_mp_driven_psp": false,
+   "neuron_plasticity_constant": 0.0,
+   "neuron_post_synaptic_potential": 1.0,
+   "neuron_post_synaptic_potential_max": 0.0,
+   "neuron_psp_uniform_distribution": true,
+   "neuron_refractory_period": 0,
+   "neuron_snooze_period": 0
+  }
+ },
+ "neuron_state_summary": {
+  "X19fZGVhdGg=": {
+   "count": 1,
+   "fields_sha256": "c76201bee0f926e46ba1560f61533a78d6c817bece654e7bdb45af0a2663aa9d",
+   "fields_unique": {
+    "consecutive_fire_count": [
+     0.0
+    ],
+    "consecutive_fire_limit": [
+     65535.0
+    ],
+    "excitability": [
+     1.0
+    ],
+    "homeostat_regulated": [
+     null
+    ],
+    "homeostatic_leak_current": [
+     0.0
+    ],
+    "leak_coefficient": [
+     0.0
+    ],
+    "membrane_potential": [
+     0.0
+    ],
+    "mp_charge_accumulation": [
+     0.0
+    ],
+    "neuron_type": [
+     0.0
+    ],
+    "rate_ema": [
+     null
+    ],
+    "rate_target": [
+     null
+    ],
+    "refractory_countdown": [
+     0.0
+    ],
+    "refractory_period": [
+     0.0
+    ],
+    "resting_potential": [
+     0.0
+    ],
+    "snooze_period": [
+     0.0
+    ],
+    "threshold": [
+     0.1
+    ],
+    "threshold_limit": [
+     3.4028235e+38
+    ]
+   }
+  },
+  "X19fZmF0aWc=": {
+   "count": 1,
+   "fields_sha256": "c76201bee0f926e46ba1560f61533a78d6c817bece654e7bdb45af0a2663aa9d",
+   "fields_unique": {
+    "consecutive_fire_count": [
+     0.0
+    ],
+    "consecutive_fire_limit": [
+     65535.0
+    ],
+    "excitability": [
+     1.0
+    ],
+    "homeostat_regulated": [
+     null
+    ],
+    "homeostatic_leak_current": [
+     0.0
+    ],
+    "leak_coefficient": [
+     0.0
+    ],
+    "membrane_potential": [
+     0.0
+    ],
+    "mp_charge_accumulation": [
+     0.0
+    ],
+    "neuron_type": [
+     0.0
+    ],
+    "rate_ema": [
+     null
+    ],
+    "rate_target": [
+     null
+    ],
+    "refractory_countdown": [
+     0.0
+    ],
+    "refractory_period": [
+     0.0
+    ],
+    "resting_potential": [
+     0.0
+    ],
+    "snooze_period": [
+     0.0
+    ],
+    "threshold": [
+     0.1
+    ],
+    "threshold_limit": [
+     3.4028235e+38
+    ]
+   }
+  },
+  "X19fZmVhcl8=": {
+   "count": 1,
+   "fields_sha256": "c76201bee0f926e46ba1560f61533a78d6c817bece654e7bdb45af0a2663aa9d",
+   "fields_unique": {
+    "consecutive_fire_count": [
+     0.0
+    ],
+    "consecutive_fire_limit": [
+     65535.0
+    ],
+    "excitability": [
+     1.0
+    ],
+    "homeostat_regulated": [
+     null
+    ],
+    "homeostatic_leak_current": [
+     0.0
+    ],
+    "leak_coefficient": [
+     0.0
+    ],
+    "membrane_potential": [
+     0.0
+    ],
+    "mp_charge_accumulation": [
+     0.0
+    ],
+    "neuron_type": [
+     0.0
+    ],
+    "rate_ema": [
+     null
+    ],
+    "rate_target": [
+     null
+    ],
+    "refractory_countdown": [
+     0.0
+    ],
+    "refractory_period": [
+     0.0
+    ],
+    "resting_potential": [
+     0.0
+    ],
+    "snooze_period": [
+     0.0
+    ],
+    "threshold": [
+     0.1
+    ],
+    "threshold_limit": [
+     3.4028235e+38
+    ]
+   }
+  },
+  "X19faG9wZV8=": {
+   "count": 1,
+   "fields_sha256": "c76201bee0f926e46ba1560f61533a78d6c817bece654e7bdb45af0a2663aa9d",
+   "fields_unique": {
+    "consecutive_fire_count": [
+     0.0
+    ],
+    "consecutive_fire_limit": [
+     65535.0
+    ],
+    "excitability": [
+     1.0
+    ],
+    "homeostat_regulated": [
+     null
+    ],
+    "homeostatic_leak_current": [
+     0.0
+    ],
+    "leak_coefficient": [
+     0.0
+    ],
+    "membrane_potential": [
+     0.0
+    ],
+    "mp_charge_accumulation": [
+     0.0
+    ],
+    "neuron_type": [
+     0.0
+    ],
+    "rate_ema": [
+     null
+    ],
+    "rate_target": [
+     null
+    ],
+    "refractory_countdown": [
+     0.0
+    ],
+    "refractory_period": [
+     0.0
+    ],
+    "resting_potential": [
+     0.0
+    ],
+    "snooze_period": [
+     0.0
+    ],
+    "threshold": [
+     0.1
+    ],
+    "threshold_limit": [
+     3.4028235e+38
+    ]
+   }
+  },
+  "X19fcG93ZXI=": {
+   "count": 1,
+   "fields_sha256": "242269877bc019afa957b2d1cdd8593f4897327695342b1de269b46a72aa01a9",
+   "fields_unique": {
+    "consecutive_fire_count": [
+     0.0
+    ],
+    "consecutive_fire_limit": [
+     65535.0
+    ],
+    "excitability": [
+     1.0
+    ],
+    "homeostat_regulated": [
+     null
+    ],
+    "homeostatic_leak_current": [
+     0.0
+    ],
+    "leak_coefficient": [
+     0.0
+    ],
+    "membrane_potential": [
+     0.0
+    ],
+    "mp_charge_accumulation": [
+     0.0
+    ],
+    "neuron_type": [
+     0.0
+    ],
+    "rate_ema": [
+     null
+    ],
+    "rate_target": [
+     null
+    ],
+    "refractory_countdown": [
+     0.0
+    ],
+    "refractory_period": [
+     0.0
+    ],
+    "resting_potential": [
+     0.0
+    ],
+    "snooze_period": [
+     0.0
+    ],
+    "threshold": [
+     1.0
+    ],
+    "threshold_limit": [
+     3.4028235e+38
+    ]
+   }
+  },
+  "X19fcGFpbl8=": {
+   "count": 1,
+   "fields_sha256": "c76201bee0f926e46ba1560f61533a78d6c817bece654e7bdb45af0a2663aa9d",
+   "fields_unique": {
+    "consecutive_fire_count": [
+     0.0
+    ],
+    "consecutive_fire_limit": [
+     65535.0
+    ],
+    "excitability": [
+     1.0
+    ],
+    "homeostat_regulated": [
+     null
+    ],
+    "homeostatic_leak_current": [
+     0.0
+    ],
+    "leak_coefficient": [
+     0.0
+    ],
+    "membrane_potential": [
+     0.0
+    ],
+    "mp_charge_accumulation": [
+     0.0
+    ],
+    "neuron_type": [
+     0.0
+    ],
+    "rate_ema": [
+     null
+    ],
+    "rate_target": [
+     null
+    ],
+    "refractory_countdown": [
+     0.0
+    ],
+    "refractory_period": [
+     0.0
+    ],
+    "resting_potential": [
+     0.0
+    ],
+    "snooze_period": [
+     0.0
+    ],
+    "threshold": [
+     0.1
+    ],
+    "threshold_limit": [
+     3.4028235e+38
+    ]
+   }
+  },
+  "X19fcGxlYXM=": {
+   "count": 1,
+   "fields_sha256": "c76201bee0f926e46ba1560f61533a78d6c817bece654e7bdb45af0a2663aa9d",
+   "fields_unique": {
+    "consecutive_fire_count": [
+     0.0
+    ],
+    "consecutive_fire_limit": [
+     65535.0
+    ],
+    "excitability": [
+     1.0
+    ],
+    "homeostat_regulated": [
+     null
+    ],
+    "homeostatic_leak_current": [
+     0.0
+    ],
+    "leak_coefficient": [
+     0.0
+    ],
+    "membrane_potential": [
+     0.0
+    ],
+    "mp_charge_accumulation": [
+     0.0
+    ],
+    "neuron_type": [
+     0.0
+    ],
+    "rate_ema": [
+     null
+    ],
+    "rate_target": [
+     null
+    ],
+    "refractory_countdown": [
+     0.0
+    ],
+    "refractory_period": [
+     0.0
+    ],
+    "resting_potential": [
+     0.0
+    ],
+    "snooze_period": [
+     0.0
+    ],
+    "threshold": [
+     0.1
+    ],
+    "threshold_limit": [
+     3.4028235e+38
+    ]
+   }
+  },
+  "Y05lZ2F0aXY=": {
+   "count": 1,
+   "fields_sha256": "4dc269839ba1fb1275ca63736383b6483b550aa04ddb89cfb7f4fee7b4c62008",
+   "fields_unique": {
+    "consecutive_fire_count": [
+     0.0
+    ],
+    "consecutive_fire_limit": [
+     65535.0
+    ],
+    "excitability": [
+     1.0
+    ],
+    "homeostat_regulated": [
+     null
+    ],
+    "homeostatic_leak_current": [
+     0.0
+    ],
+    "leak_coefficient": [
+     0.0
+    ],
+    "membrane_potential": [
+     0.0
+    ],
+    "mp_charge_accumulation": [
+     1.0
+    ],
+    "neuron_type": [
+     0.0
+    ],
+    "rate_ema": [
+     null
+    ],
+    "rate_target": [
+     null
+    ],
+    "refractory_countdown": [
+     0.0
+    ],
+    "refractory_period": [
+     0.0
+    ],
+    "resting_potential": [
+     0.0
+    ],
+    "snooze_period": [
+     0.0
+    ],
+    "threshold": [
+     3.0
+    ],
+    "threshold_limit": [
+     3.4028235e+38
+    ]
+   }
+  },
+  "Y0V2ZXJ5M18=": {
+   "count": 1,
+   "fields_sha256": "551067b707ac7e237512601d39965aceb39f8a84711f209b1893780be1db25f1",
+   "fields_unique": {
+    "consecutive_fire_count": [
+     0.0
+    ],
+    "consecutive_fire_limit": [
+     65535.0
+    ],
+    "excitability": [
+     1.0
+    ],
+    "homeostat_regulated": [
+     null
+    ],
+    "homeostatic_leak_current": [
+     0.0
+    ],
+    "leak_coefficient": [
+     0.0
+    ],
+    "membrane_potential": [
+     0.0
+    ],
+    "mp_charge_accumulation": [
+     0.0
+    ],
+    "neuron_type": [
+     0.0
+    ],
+    "rate_ema": [
+     null
+    ],
+    "rate_target": [
+     null
+    ],
+    "refractory_countdown": [
+     0.0
+    ],
+    "refractory_period": [
+     2.0
+    ],
+    "resting_potential": [
+     0.0
+    ],
+    "snooze_period": [
+     0.0
+    ],
+    "threshold": [
+     1.0
+    ],
+    "threshold_limit": [
+     3.4028235e+38
+    ]
+   }
+  },
+  "Y0V2ZXJ5Ml8=": {
+   "count": 1,
+   "fields_sha256": "b34c743845ed6c3aa4f53863fb9f16318c609ce4380692c44c2284d55bdd0131",
+   "fields_unique": {
+    "consecutive_fire_count": [
+     0.0
+    ],
+    "consecutive_fire_limit": [
+     65535.0
+    ],
+    "excitability": [
+     1.0
+    ],
+    "homeostat_regulated": [
+     null
+    ],
+    "homeostatic_leak_current": [
+     0.0
+    ],
+    "leak_coefficient": [
+     0.0
+    ],
+    "membrane_potential": [
+     0.0
+    ],
+    "mp_charge_accumulation": [
+     0.0
+    ],
+    "neuron_type": [
+     0.0
+    ],
+    "rate_ema": [
+     null
+    ],
+    "rate_target": [
+     null
+    ],
+    "refractory_countdown": [
+     0.0
+    ],
+    "refractory_period": [
+     1.0
+    ],
+    "resting_potential": [
+     0.0
+    ],
+    "snooze_period": [
+     0.0
+    ],
+    "threshold": [
+     1.0
+    ],
+    "threshold_limit": [
+     3.4028235e+38
+    ]
+   }
+  },
+  "Y0V2ZXJ5NF8=": {
+   "count": 1,
+   "fields_sha256": "a1c23873eb153d3819d5a3cf886601ad9a53e963b8d74fa0bd5462157363cc31",
+   "fields_unique": {
+    "consecutive_fire_count": [
+     0.0
+    ],
+    "consecutive_fire_limit": [
+     65535.0
+    ],
+    "excitability": [
+     1.0
+    ],
+    "homeostat_regulated": [
+     null
+    ],
+    "homeostatic_leak_current": [
+     0.0
+    ],
+    "leak_coefficient": [
+     0.0
+    ],
+    "membrane_potential": [
+     0.0
+    ],
+    "mp_charge_accumulation": [
+     0.0
+    ],
+    "neuron_type": [
+     0.0
+    ],
+    "rate_ema": [
+     null
+    ],
+    "rate_target": [
+     null
+    ],
+    "refractory_countdown": [
+     0.0
+    ],
+    "refractory_period": [
+     3.0
+    ],
+    "resting_potential": [
+     0.0
+    ],
+    "snooze_period": [
+     0.0
+    ],
+    "threshold": [
+     1.0
+    ],
+    "threshold_limit": [
+     3.4028235e+38
+    ]
+   }
+  },
+  "Y0hlbGRfX18=": {
+   "count": 1,
+   "fields_sha256": "839e5af26c47290dca6c6ba7c8232da7d8c6a0dde32d1a895b6b587dbde38f15",
+   "fields_unique": {
+    "consecutive_fire_count": [
+     0.0
+    ],
+    "consecutive_fire_limit": [
+     65535.0
+    ],
+    "excitability": [
+     1.0
+    ],
+    "homeostat_regulated": [
+     null
+    ],
+    "homeostatic_leak_current": [
+     0.0
+    ],
+    "leak_coefficient": [
+     0.5
+    ],
+    "membrane_potential": [
+     0.0
+    ],
+    "mp_charge_accumulation": [
+     1.0
+    ],
+    "neuron_type": [
+     0.0
+    ],
+    "rate_ema": [
+     null
+    ],
+    "rate_target": [
+     null
+    ],
+    "refractory_countdown": [
+     0.0
+    ],
+    "refractory_period": [
+     0.0
+    ],
+    "resting_potential": [
+     0.0
+    ],
+    "snooze_period": [
+     0.0
+    ],
+    "threshold": [
+     1.0
+    ],
+    "threshold_limit": [
+     3.0
+    ]
+   }
+  },
+  "Y0xlYWtfX18=": {
+   "count": 1,
+   "fields_sha256": "455e851ca47b6a789ea9f24db7078bd4f868d94b32fcf5a783fcfb43953f8cb1",
+   "fields_unique": {
+    "consecutive_fire_count": [
+     0.0
+    ],
+    "consecutive_fire_limit": [
+     65535.0
+    ],
+    "excitability": [
+     1.0
+    ],
+    "homeostat_regulated": [
+     null
+    ],
+    "homeostatic_leak_current": [
+     0.0
+    ],
+    "leak_coefficient": [
+     0.1
+    ],
+    "membrane_potential": [
+     0.0
+    ],
+    "mp_charge_accumulation": [
+     1.0
+    ],
+    "neuron_type": [
+     0.0
+    ],
+    "rate_ema": [
+     null
+    ],
+    "rate_target": [
+     null
+    ],
+    "refractory_countdown": [
+     0.0
+    ],
+    "refractory_period": [
+     0.0
+    ],
+    "resting_potential": [
+     0.0
+    ],
+    "snooze_period": [
+     0.0
+    ],
+    "threshold": [
+     3.0
+    ],
+    "threshold_limit": [
+     3.4028235e+38
+    ]
+   }
+  },
+  "Y0xpbVNuel8=": {
+   "count": 1,
+   "fields_sha256": "af1bdbde81a541258d18d8ae7c4b5a5cf618133cf0c16e18cc12c0f16271c65d",
+   "fields_unique": {
+    "consecutive_fire_count": [
+     0.0
+    ],
+    "consecutive_fire_limit": [
+     3.0
+    ],
+    "excitability": [
+     1.0
+    ],
+    "homeostat_regulated": [
+     null
+    ],
+    "homeostatic_leak_current": [
+     0.0
+    ],
+    "leak_coefficient": [
+     0.0
+    ],
+    "membrane_potential": [
+     0.0
+    ],
+    "mp_charge_accumulation": [
+     0.0
+    ],
+    "neuron_type": [
+     0.0
+    ],
+    "rate_ema": [
+     null
+    ],
+    "rate_target": [
+     null
+    ],
+    "refractory_countdown": [
+     0.0
+    ],
+    "refractory_period": [
+     1.0
+    ],
+    "resting_potential": [
+     0.0
+    ],
+    "snooze_period": [
+     2.0
+    ],
+    "threshold": [
+     1.0
+    ],
+    "threshold_limit": [
+     3.4028235e+38
+    ]
+   }
+  },
+  "Y0xpbWl0X18=": {
+   "count": 1,
+   "fields_sha256": "8f358e9f0d8eaed1d8c66a80b708a5784d011dbdd9d4ee2f4f5e8e1289c9ebd2",
+   "fields_unique": {
+    "consecutive_fire_count": [
+     0.0
+    ],
+    "consecutive_fire_limit": [
+     3.0
+    ],
+    "excitability": [
+     1.0
+    ],
+    "homeostat_regulated": [
+     null
+    ],
+    "homeostatic_leak_current": [
+     0.0
+    ],
+    "leak_coefficient": [
+     0.0
+    ],
+    "membrane_potential": [
+     0.0
+    ],
+    "mp_charge_accumulation": [
+     0.0
+    ],
+    "neuron_type": [
+     0.0
+    ],
+    "rate_ema": [
+     null
+    ],
+    "rate_target": [
+     null
+    ],
+    "refractory_countdown": [
+     0.0
+    ],
+    "refractory_period": [
+     0.0
+    ],
+    "resting_potential": [
+     0.0
+    ],
+    "snooze_period": [
+     0.0
+    ],
+    "threshold": [
+     1.0
+    ],
+    "threshold_limit": [
+     3.4028235e+38
+    ]
+   }
+  },
+  "Y1F1aWV0X18=": {
+   "count": 1,
+   "fields_sha256": "8f358e9f0d8eaed1d8c66a80b708a5784d011dbdd9d4ee2f4f5e8e1289c9ebd2",
+   "fields_unique": {
+    "consecutive_fire_count": [
+     0.0
+    ],
+    "consecutive_fire_limit": [
+     3.0
+    ],
+    "excitability": [
+     1.0
+    ],
+    "homeostat_regulated": [
+     null
+    ],
+    "homeostatic_leak_current": [
+     0.0
+    ],
+    "leak_coefficient": [
+     0.0
+    ],
+    "membrane_potential": [
+     0.0
+    ],
+    "mp_charge_accumulation": [
+     0.0
+    ],
+    "neuron_type": [
+     0.0
+    ],
+    "rate_ema": [
+     null
+    ],
+    "rate_target": [
+     null
+    ],
+    "refractory_countdown": [
+     0.0
+    ],
+    "refractory_period": [
+     0.0
+    ],
+    "resting_potential": [
+     0.0
+    ],
+    "snooze_period": [
+     0.0
+    ],
+    "threshold": [
+     1.0
+    ],
+    "threshold_limit": [
+     3.4028235e+38
+    ]
+   }
+  },
+  "YzJvZjNfX18=": {
+   "count": 1,
+   "fields_sha256": "ec72cb9b3b2d58b2649dc73e646d15ba58a0946db567c9163172913432d0ec16",
+   "fields_unique": {
+    "consecutive_fire_count": [
+     0.0
+    ],
+    "consecutive_fire_limit": [
+     2.0
+    ],
+    "excitability": [
+     1.0
+    ],
+    "homeostat_regulated": [
+     null
+    ],
+    "homeostatic_leak_current": [
+     0.0
+    ],
+    "leak_coefficient": [
+     0.0
+    ],
+    "membrane_potential": [
+     0.0
+    ],
+    "mp_charge_accumulation": [
+     0.0
+    ],
+    "neuron_type": [
+     0.0
+    ],
+    "rate_ema": [
+     null
+    ],
+    "rate_target": [
+     null
+    ],
+    "refractory_countdown": [
+     0.0
+    ],
+    "refractory_period": [
+     0.0
+    ],
+    "resting_potential": [
+     0.0
+    ],
+    "snooze_period": [
+     0.0
+    ],
+    "threshold": [
+     1.0
+    ],
+    "threshold_limit": [
+     3.4028235e+38
+    ]
+   }
+  }
+ }
+}
