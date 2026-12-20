@@ -9,6 +9,22 @@ use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 
 
 
+/// An end of a cortical mapping, for errors to say which one they are about
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MappingEnd {
+    Source,
+    Destination,
+}
+
+impl core::fmt::Display for MappingEnd {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            MappingEnd::Source => f.write_str("source"),
+            MappingEnd::Destination => f.write_str("destination"),
+        }
+    }
+}
+
 // NOTE: Due to the extreme differences between cortical mapping types, do not consolidate them
 // via shared traits accessors
 

@@ -8,7 +8,8 @@ use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex};
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
 
-/// Connectivity Generator that connects source voxels to a destination voxels by a delta
+/// Connectivity Generator that connects source voxels to a destination voxels by a delta. A delta given more than
+/// once connects only once
 #[derive(Debug, Clone)]
 pub struct ConnectivityRuleMapperVector<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
@@ -39,6 +40,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperVector<FIQ> {
         let [destination_x, destination_y, destination_z, destination_density] =
             destination_layout.get_cortical_layout_context().as_slice().map(|axis| axis.quant_to_usize());
         let source_voxel_count = source_x * source_y * source_z;
+
+        let offsets = without_repeats(offsets);
 
         // Offsets are pure translations, so the source voxels that land inside the destination
         // form a box per element. No need to walk the voxels to count them
@@ -197,14 +200,27 @@ fn voxel_coordinates<FIQ: FeagiIndexQuantization>(
     CorticalAreaVoxelCoordinates::new_from_usizes_unchecked([x, y, z])
 }
 
+/// Drops every offset that is the same as an earlier one, as two different ones never connect the same pair of voxels
+fn without_repeats<FIQ: FeagiIndexQuantization>(mut offsets: Vec<ConnectivityRuleVectorElement<FIQ>>) -> Vec<ConnectivityRuleVectorElement<FIQ>> {
+    // Sorting puts those that are the same next to each other, the first one given first
+    let mut sorted: Vec<([AxisOffset; 3], usize)> = offsets.iter().enumerate().map(|(index, offset)| (offset.axis_offsets(), index)).collect();
+    sorted.sort_unstable();
+    let mut is_repeat = vec![false; offsets.len()];
+    for neighbours in sorted.windows(2) {
+        is_repeat[neighbours[1].1] = neighbours[0].0 == neighbours[1].0;
+    }
+    let mut is_repeat = is_repeat.into_iter();
+    offsets.retain(|_| !is_repeat.next().expect("there is one for every offset"));
+    offsets
+}
+
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleVectorElement<FIQ> {
-    /// The XYZ offsets as plain (is positive, distance) values
+    /// The XYZ offsets as plain (is positive, distance) values. A distance of 0 is always positive
     fn axis_offsets(&self) -> [AxisOffset; 3] {
-        [
-            (self.x.0, self.x.1.quant_to_usize()),
-            (self.y.0, self.y.1.quant_to_usize()),
-            (self.z.0, self.z.1.quant_to_usize()),
-        ]
+        [&self.x, &self.y, &self.z].map(|(is_positive, distance)| {
+            let distance = distance.quant_to_usize();
+            (*is_positive || distance == 0, distance)
+        })
     }
 
     /// The XYZ ranges of source voxels that this offset keeps within the destination dimensions

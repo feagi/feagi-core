@@ -106,8 +106,8 @@ fn unreadable_values_are_refused() {
 }
 
 #[test]
-fn the_error_names_what_could_not_be_read() {
+fn the_error_names_where_it_could_not_be_read() {
     let patterns: LegacyPatterns = serde_json::from_str(r#"[[["*", "*", "*"], ["?", "?", "?"]], [["*", "*", 0], ["?", "1-98", "?"]]]"#).unwrap();
     let error = ConnectivityRulePatternParameters::try_from(&patterns).unwrap_err();
-    assert!(error.to_string().starts_with(r#"pattern pair 2, destination Y: "1-98" is not a pattern value"#), "{error}");
+    assert!(error.to_string().starts_with("The destination Y of pattern pair 2 is not a pattern value. Use "), "{error}");
 }

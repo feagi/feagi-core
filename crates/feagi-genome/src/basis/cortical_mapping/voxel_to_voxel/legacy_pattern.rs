@@ -8,6 +8,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connecti
     ConnectivityRulePatternPair, ConnectivityRulePatternParameters, PatternElementValue,
 };
 use serde::{Deserialize, Serialize};
+use crate::basis::cortical_mapping::MappingEnd;
 
 /// The pairs of patterns of a rule: `[[source x, y, z], [destination x, y, z]]` each
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -19,12 +20,12 @@ pub struct LegacyPatterns(pub Vec<[[LegacyPatternElement; 3]; 2]>);
 pub enum LegacyPatternElement {
     Number(i64),
     Text(String),
-    /// Never valid, only kept so that the error can say what was found
+    /// Never valid, only kept so that the error can say where it was found
     Unreadable(serde_json::Value),
 }
 
 /// Why an axis of a pattern could not be read
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 pub enum LegacyPatternElementError {
     #[error("is not a pattern value. Use a whole number, or one of the texts *, ?, !, ?+, ?-, ?+=, ?-=, ?+N, ?-N, ?-N:?+M, N..M")]
     Unreadable,
@@ -34,19 +35,33 @@ pub enum LegacyPatternElementError {
     TooLarge,
 }
 
-/// Which axis of a rule could not be read, and why
-#[derive(Clone, Debug, PartialEq, thiserror::Error)]
-#[error("pattern pair {pair}, {side} {axis}: {found} {reason}")]
+/// Which axis of a rule could not be read, and why. Says where the value is instead of repeating it, as errors
+/// have to be of a fixed size
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[error("The {side} {axis} of pattern pair {pair} {reason}")]
 pub struct LegacyPatternError {
     /// Counted from 1
     pub pair: usize,
-    /// "source" or "destination"
-    pub side: &'static str,
-    /// "X", "Y" or "Z"
-    pub axis: &'static str,
-    /// The value, as JSON
-    pub found: String,
+    pub side: MappingEnd,
+    pub axis: PatternAxis,
     pub reason: LegacyPatternElementError,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PatternAxis {
+    X,
+    Y,
+    Z,
+}
+
+impl core::fmt::Display for PatternAxis {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            PatternAxis::X => "X",
+            PatternAxis::Y => "Y",
+            PatternAxis::Z => "Z",
+        })
+    }
 }
 
 //region Reading
@@ -72,25 +87,19 @@ impl TryFrom<&LegacyPatterns> for ConnectivityRulePatternParameters {
     fn try_from(patterns: &LegacyPatterns) -> Result<Self, Self::Error> {
         patterns.0.iter().enumerate()
             .map(|(index, [source, destination])| Ok(ConnectivityRulePatternPair {
-                source: read_pattern(index + 1, "source", source)?,
-                destination: read_pattern(index + 1, "destination", destination)?,
+                source: read_pattern(index + 1, MappingEnd::Source, source)?,
+                destination: read_pattern(index + 1, MappingEnd::Destination, destination)?,
             }))
             .collect::<Result<Vec<_>, _>>()
             .map(ConnectivityRulePatternParameters)
     }
 }
 
-fn read_pattern(pair: usize, side: &'static str, [x, y, z]: &[LegacyPatternElement; 3]) -> Result<[PatternElementValue; 3], LegacyPatternError> {
-    let read = |axis: &'static str, element: &LegacyPatternElement| {
-        PatternElementValue::try_from(element).map_err(|reason| LegacyPatternError {
-            pair,
-            side,
-            axis,
-            found: serde_json::to_string(element).unwrap_or_default(),
-            reason,
-        })
+fn read_pattern(pair: usize, side: MappingEnd, [x, y, z]: &[LegacyPatternElement; 3]) -> Result<[PatternElementValue; 3], LegacyPatternError> {
+    let read = |axis: PatternAxis, element: &LegacyPatternElement| {
+        PatternElementValue::try_from(element).map_err(|reason| LegacyPatternError { pair, side, axis, reason })
     };
-    Ok([read("X", x)?, read("Y", y)?, read("Z", z)?])
+    Ok([read(PatternAxis::X, x)?, read(PatternAxis::Y, y)?, read(PatternAxis::Z, z)?])
 }
 
 /// The texts that the old core accepted in a genome. None for any other, including a number in a text

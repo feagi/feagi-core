@@ -16,6 +16,7 @@ use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
     add_innate_connectivity_rules, ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum,
 };
 use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
+pub use crate::basis::cortical_mapping::MappingEnd;
 use crate::data::containers::brain_region::BrainRegionContainerUniversal;
 use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use crate::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder, GenomeBuilderError};
@@ -77,22 +78,6 @@ pub struct MappingEntryLocation {
 impl core::fmt::Display for MappingEntryLocation {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "mapping entry {} from area {} to area {}", self.entry, self.source, self.destination)
-    }
-}
-
-/// Which end of a mapping entry an error is about
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum MappingEnd {
-    Source,
-    Destination,
-}
-
-impl core::fmt::Display for MappingEnd {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            MappingEnd::Source => f.write_str("source"),
-            MappingEnd::Destination => f.write_str("destination"),
-        }
     }
 }
 

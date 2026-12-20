@@ -105,3 +105,24 @@ fn every_mapper_enum_visits_the_synapses_of_its_mapper() {
     // edge. Of the latter, rounding keeps 2 inside
     check::<ConnectivityRuleMapperFunction<FIQ>>(ConnectivityFunction::RotatorZ, 2 * 2);
 }
+
+/// As in the old core. An offset of 0 is the same whatever its sign
+#[test]
+fn a_vector_given_more_than_once_connects_once() {
+    let vector = |[x, y, z]: [i32; 3], is_zero_positive: bool| {
+        let axis = |value: i32| (value > 0 || (value == 0 && is_zero_positive), CorticalAreaVoxelLinearIndex::quant_from_usize_unchecked(value.unsigned_abs() as usize));
+        ConnectivityRuleVectorElement { x: axis(x), y: axis(y), z: axis(z) }
+    };
+    let pairs = |vectors: Vec<ConnectivityRuleVectorElement<FIQ>>| {
+        let mapper = ConnectivityRuleMapperVector::init_generator(layout([2, 3, 1, 2]), layout([3, 2, 2, 1]), ConnectivityRuleVectorParameters(vectors)).unwrap();
+        let pairs: Vec<_> = mapper.iter().map(|synapse| (synapse.source_neuron_index, synapse.destination_neuron_index)).collect();
+        assert_eq!(pairs.len(), mapper.number_of_neuron_pairs().quant_to_usize());
+        (pairs, mapper.number_skipped_synapses())
+    };
+    let (a, b, c) = ([1, 0, 0], [0, -1, 0], [-1, 0, 0]);
+    let distinct = pairs(vec![vector(a, true), vector(b, true), vector(c, true)]);
+    assert!(!distinct.0.is_empty());
+    // Those left keep their order, whichever of the repeats are dropped
+    let repeated = vec![vector(a, true), vector(b, true), vector(a, false), vector(c, true), vector(b, false), vector(a, true), vector(c, false)];
+    assert_eq!(pairs(repeated), distinct);
+}
