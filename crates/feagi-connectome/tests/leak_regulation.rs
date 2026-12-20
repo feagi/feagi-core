@@ -79,6 +79,19 @@ fn defaults() -> LeakHomeostatSettings {
     }
 }
 
+/// The homeostat as the old core had it while it was recorded. The old core takes `exp` from the platform, and the Mac it ran
+/// on gives another last digit for a time constant of 20 than `libm`. So these numbers are from there
+fn recorded_homeostat(settings: &LeakHomeostatSettings, base_leak: f32) -> LeakHomeostat {
+    assert_eq!(settings.rate_ema_tau_bursts, 20.0);
+    let rate_share = f32::from_bits(0x3D47_C3B0);
+    let (arm_share, arm_bias) = match (settings.arm_tau_bursts, settings.arm_bursts) {
+        (Some(25.0), 100) => (f32::from_bits(0x3D20_9B40), f32::from_bits(0x3F7B4FAB)),
+        (Some(125.0), 500) => (f32::from_bits(0x3C02_8C80), f32::from_bits(0x3F7B4FA9)),
+        other => panic!("nothing recorded for {other:?}"),
+    };
+    LeakHomeostat::from_computed(settings, base_leak, rate_share, arm_share, arm_bias).unwrap()
+}
+
 /// One neuron driven by a constant input, as the old tests do: leak, add the input, fire at 1
 fn run(
     settings: &LeakHomeostatSettings,
@@ -86,7 +99,7 @@ fn run(
     drive: f32,
     bursts: usize,
 ) -> Vec<(bool, f32, f32, f32, bool)> {
-    let area = LeakHomeostat::new(settings, base_leak).unwrap();
+    let area = recorded_homeostat(settings, base_leak);
     let mut neuron = LeakHomeostatNeuron::new(&area);
     let mut clock = LeakHomeostatClock::default();
     let mut potential = 0.0f32;
@@ -155,6 +168,8 @@ fn counter_leak_matches_the_golden_trace_bit_for_bit() {
     settings.leak_levels = trace.leak_levels;
     settings.counter_timeout_bursts = trace.counter_timeout_bursts;
     settings.rate_ema_tau_bursts = 20.0;
+    // Not used, as the area doesn't arm
+    settings.arm_tau_bursts = Some(125.0);
     let rows = run(&settings, trace.base_leak, trace.drive, trace.rows.len());
     let mut compared = 0;
     for (want, got) in trace.rows.iter().zip(rows) {
@@ -166,6 +181,35 @@ fn counter_leak_matches_the_golden_trace_bit_for_bit() {
         compared += 4;
     }
     assert_eq!(compared, 200 * 4);
+}
+
+/// The exact digits for every platform. If this fails on one, or with a newer `libm`, a brain leaks differently there!
+#[test]
+fn the_shares_are_the_same_on_every_platform() {
+    // After one fire from 0, the average is the share itself
+    for (tau, share) in [(1.0f32, 0x3F21_D2A7u32), (5.0, 0x3E39_9EA4), (20.0, 0x3D47_C3A0), (50.0, 0x3CA2_3660), (125.0, 0x3C02_8C80)] {
+        let mut settings = defaults();
+        settings.rate_ema_tau_bursts = tau;
+        let area = LeakHomeostat::new(&settings, 0.1).unwrap();
+        let mut neuron = LeakHomeostatNeuron::new(&area);
+        let burst = area.begin_burst(&mut LeakHomeostatClock::default());
+        step_leak_homeostat(&area, &burst, &mut neuron, true);
+        assert_eq!(neuron.average().to_bits(), share, "time constant {tau}: {:#X}", neuron.average().to_bits());
+    }
+    // The power only counts for an area that measures the rate of each neuron first
+    let mut settings = defaults();
+    settings.set_point = LeakSetPoint::PerNeuron;
+    settings.rate_ema_tau_bursts = 20.0;
+    settings.arm_bursts = 37;
+    settings.gain = 0.01;
+    let area = LeakHomeostat::new(&settings, 0.1).unwrap();
+    let mut neuron = LeakHomeostatNeuron::new(&area);
+    let mut clock = LeakHomeostatClock::default();
+    for n in 0..60 {
+        let burst = area.begin_burst(&mut clock);
+        step_leak_homeostat(&area, &burst, &mut neuron, n % 3 == 0);
+    }
+    assert_eq!(neuron.leak().to_bits(), 0x3DAC_FACB, "leak: {:#X}", neuron.leak().to_bits());
 }
 
 /// The same area and firing on 1, 2 and 8 threads: every bit of every neuron is the same
