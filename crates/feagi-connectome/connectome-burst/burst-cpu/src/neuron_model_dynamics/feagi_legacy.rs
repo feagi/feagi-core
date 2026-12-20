@@ -1,5 +1,5 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
-use crate::shared_structs::AreaDraws;
+use crate::shared_structs::NeuronRandom;
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -33,7 +33,7 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
         neuron_internal: &mut NM::NeuronDataInternal,
         neuron_scratch: &mut NM::NeuronDataScratch,
         neuron_variance: &mut NM::NeuronDataVariance,
-        draws: &AreaDraws,
+        random: NeuronRandom,
     ) -> bool {
         // Replicates the dynamics of the previous FEAGI engine (`process_single_neuron` in its
         // `neural_dynamics.rs`), which per burst are V = V * (1 - leak) + input, firing if V is at least
@@ -61,9 +61,9 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
         if is_within_firing_window {
             let fire_limit = cortical_properties.consecutive_fire_count_max;
             if fire_limit > 0 && neuron_scratch.consecutive_fires >= fire_limit {
-                // Checked before the chance, so a neuron that has to pause never draws. The pause is
+                // Checked before the chance, so a neuron that has to pause asks for nothing. The pause is
                 // this one burst, and falls through to the count starting again
-            } else if is_excited(cortical_properties.excitability.quant_to_f32(), draws, neuron_linear_index.quant_to_usize()) {
+            } else if is_excited(cortical_properties.excitability.quant_to_f32(), random) {
                 // The charge is left as the outgoing potential, and is cleared once the synapses read it
                 neuron_internal.refractory_countdown = cortical_properties.refractory_period;
                 if fire_limit > 0 {
@@ -138,7 +138,7 @@ fn keep_or_clear_charge<NM: NMFeagiLegacyTrait>(
 }
 
 /// If a neuron able to fire does, which it has a chance of `excitability` (0 to 1) to
-fn is_excited(excitability: f32, draws: &AreaDraws, local_index: usize) -> bool {
-    // The same cut offs as the previous engine, and only drawing in between
-    excitability >= 0.999 || (excitability > 0.0 && draws.for_neuron(local_index).happens(excitability))
+fn is_excited(excitability: f32, random: NeuronRandom) -> bool {
+    // The same cut offs as the previous engine, and only asking in between
+    excitability >= 0.999 || (excitability > 0.0 && random.get().happens(excitability))
 }

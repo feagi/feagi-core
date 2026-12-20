@@ -36,14 +36,14 @@ use connectome_burst::burst_basis::connectome_reshaping::{
 use connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
 use connectome_burst::burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
 use connectome_burst::burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
-use connectome_burst::burst_cpu::shared_structs::{AreaDraws, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, PerNeuronUbiquitousFlags};
+use connectome_burst::burst_cpu::shared_structs::{NeuronRandom, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, PerNeuronUbiquitousFlags};
 use connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::{BurstIndex, Draw};
+use feagi_basis::{BurstIndex, SeededRandom};
 
 #[allow(clippy::upper_case_acronyms)]
 type FIQ = FeagiIndexQuantizationStandard;
@@ -70,7 +70,7 @@ fn layout(x: usize) -> NeuronLayoutVoxel<FIQ> {
 /// Adds an area, giving its index and the byte its visualization starts at. Checks that the change counter
 /// it gives goes up with every area, where areas have indexes in order
 fn add_area(engine: &mut Engine, neurogenesis: NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>) -> (EngineCorticalIndex<u16>, usize) {
-    let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis, draw_key: 0 };
+    let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis };
     match block_on_thread(engine.run_connectome_edit(add.into())).unwrap() {
         ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => {
             assert_eq!(added.visualization_change_counter.0 as usize, added.new_cortical_index.quant_to_usize() + 1);
@@ -295,7 +295,7 @@ impl Neuron {
             &potential(1.0),
             &InverseOutgoingConnectionCount::new_from_count::<FIQ>(1),
             &mut self.flags,
-            &AreaDraws::new(Draw::from_seed(1).with(self.burst), 2),
+            NeuronRandom::new(SeededRandom::from_seed(1).with(self.burst), self.index.quant_to_usize()),
         );
         self.burst += 1;
         self.flags.scratch_is_firing()

@@ -11,11 +11,11 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
 };
 use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
 use connectome_burst::burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
-use connectome_burst::burst_cpu::shared_structs::{AreaDraws, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, PerNeuronUbiquitousFlags};
+use connectome_burst::burst_cpu::shared_structs::{NeuronRandom, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, PerNeuronUbiquitousFlags};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::{BurstIndex, Draw};
+use feagi_basis::{BurstIndex, SeededRandom};
 
 type FIQ = FeagiIndexQuantizationStandard;
 type NM = NMFeagiLegacyQuantStandard32Bit;
@@ -103,7 +103,7 @@ impl Neuron {
             &potential(PSP),
             &InverseOutgoingConnectionCount::new_from_count::<FIQ>(1),
             &mut self.flags,
-            &AreaDraws::new(Draw::from_seed(1).with(self.burst as u32), 2),
+            NeuronRandom::new(SeededRandom::from_seed(1).with(self.burst as u32), self.index.quant_to_usize()),
         );
         self.burst += 1;
         (self.flags.scratch_is_firing(), buffer.deref())

@@ -107,7 +107,6 @@ fn add_memory(engine: &mut Engine, source: Area) -> Area {
             cortical_area_neurogenesis: NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(
                 NeurogenesisStorageOrGenerator::Generator(generator),
             )),
-            draw_key: 0,
         },
     );
     let input = ConnectomeReshapeStepMemoryInputAdd {

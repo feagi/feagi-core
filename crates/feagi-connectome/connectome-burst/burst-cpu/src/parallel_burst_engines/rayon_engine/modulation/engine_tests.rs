@@ -140,7 +140,6 @@ impl Rig {
     ) -> Area {
         let add = ConnectomeReshapeStepCorticalAreaAdd {
             cortical_area_neurogenesis: neurogenesis,
-            draw_key: self.neurons.len() as u64,
         };
         let area = match self.edit(add.into()).unwrap() {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => added.new_cortical_index,

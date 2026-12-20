@@ -69,7 +69,6 @@ fn universal<NM: NeuronModel<MembranePotentialQuant = f32>>() -> NeuronModelUniv
 fn add_area(engine: &mut Engine, neurogenesis: NMEnum<NMNeurogenesisStorageOrGeneratorTag<Fiq>>, neurons: usize) -> Area {
     let add = ConnectomeReshapeStepCorticalAreaAdd {
         cortical_area_neurogenesis: neurogenesis,
-        draw_key: 0,
     };
     match pollster::block_on(engine.run_connectome_edit(add.into())).unwrap() {
         ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => {

@@ -56,14 +56,14 @@ use connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
 use connectome_burst::burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
 use connectome_burst::burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
-use connectome_burst::burst_cpu::shared_structs::AreaDraws;
+use connectome_burst::burst_cpu::shared_structs::NeuronRandom;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
 use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::{BurstDelta, Draw};
+use feagi_basis::{BurstDelta, SeededRandom};
 
 type FIQ = FeagiIndexQuantizationStandard;
 type Visualization = BurstEngineVisualizationFull<FIQ, AllocVisualizationTransmitter<FIQ>>;
@@ -178,7 +178,7 @@ impl Brain {
     }
 
     fn add_area(&mut self, neurogenesis: Neurogenesis, neurons: usize) -> Area {
-        let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis, draw_key: 0 }; // Nothing here is left to chance
+        let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis }; // Nothing here is left to chance
         match block_on_thread(self.engine.run_connectome_edit(add.into())).unwrap() {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => Area {
                 index: added.new_cortical_index,
@@ -884,7 +884,7 @@ fn dynamics(
         internal,
         &mut NMMemoryFireHashingDataNeuronScratch::new(),
         &mut NMMemoryFireHashingDataNeuronVariance::new(),
-        &AreaDraws::new(Draw::from_seed(0), 0),
+        NeuronRandom::new(SeededRandom::from_seed(0), 0),
     )
 }
 

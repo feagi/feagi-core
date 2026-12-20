@@ -2,7 +2,7 @@ use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelD
 use crate::parallel_burst_engines::rayon_engine::neuron_history::{NeuronHistoryIndex, RayonNeuronHistory};
 use crate::synapse_cpu_parallel_dynamics::{AxonBundleLearningInputs, CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
 use super::measurements::BurstMeasurements;
-use crate::shared_structs::{AreaDraws, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots, PerNeuronUbiquitousFlags};
+use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots, NeuronRandom, PerNeuronUbiquitousFlags};
 use burst_basis::connectome_editing::EngineConnectomeData;
 use super::modulation::{scale_output, RayonModulation};
 use connectome_basis::modulation::{MappingModulationIndex, MemoryModulationIndex, ModulatedStrength, NeuronModulationIndex};
@@ -35,7 +35,7 @@ use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
 use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
-use feagi_basis::{BurstDelta, BurstIndex, Draw};
+use feagi_basis::{BurstDelta, BurstIndex, SeededRandom};
 use crate::parallel_burst_engines::rayon_engine::memory::RayonMemoryAreas;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::MemoryGate;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
@@ -52,8 +52,8 @@ use half::{bf16, f16};
 // TODO Macroize all this
 
 pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
-    /// The count of bursts here is also what draws start from, since the first cortical area was added.
-    /// Nothing but adding the first area to an empty engine may start it over, or draws would change
+    /// What neurons leave to chance is worked out from the count of bursts here, since the first cortical area was
+    /// added. Nothing but adding the first area to an empty engine may start it over, or other neurons would fire
     pub measurements: BurstMeasurements,
     pub phase_1_cortical_dynamics: RayonPhase1CorticalDynamics<FIQ>,
     pub phase_2_neuron_dynamics: RayonPhase2NeuronDynamics<FIQ>,
@@ -202,11 +202,10 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         );
     }
 
-    /// `run_draw` is what all draws of this run start from
-    pub(super) fn burst_phase_2_neuron_dynamics(&mut self, current_burst: &BurstIndex, run_draw: Draw) {
+    /// `burst_random` is what everything left to chance in this burst starts from
+    pub(super) fn burst_phase_2_neuron_dynamics(&mut self, current_burst: &BurstIndex, burst_random: SeededRandom) {
 
         let RayonConnectome {
-            measurements,
             phase_2_neuron_dynamics,
             table_cortical,
             cortical_model_data,
@@ -214,12 +213,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             neuron_potentials,
             ..
         } = self;
-
-        // Once per area instead of for each of its neurons
-        let burst_draw = run_draw.with(measurements.bursts_for_draws());
-        for area in table_cortical.cortical_lookups.iter_mut() {
-            area.draws = AreaDraws::new(burst_draw, area.draw_key);
-        }
 
         // Per neuron data is only written through `get_mut_par`, so the closure shares everything
         let table_cortical = &*table_cortical;
@@ -279,7 +272,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
-                            &this_cortical_area_table.draws,
+                            NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
                 NMKind::ExclusivePower(_) => {
@@ -317,7 +310,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
-                            &this_cortical_area_table.draws,
+                            NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
                 NMKind::FeagiAdvanced(NMFeagiAdvancedQuantKind::Standard32Bit(_)) => {
@@ -352,7 +345,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
-                            &this_cortical_area_table.draws,
+                            NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
                 NMKind::FeagiSimple(NMFeagiSimpleQuantKind::Standard32Bit(_)) => {
@@ -387,7 +380,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
-                            &this_cortical_area_table.draws,
+                            NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
                 NMKind::MemoryFireHashing(NMMemoryFireHashingQuantKind::Standard32Bit(_)) => {
@@ -428,7 +421,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
-                            &this_cortical_area_table.draws,
+                            NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
                 _ => {
@@ -919,10 +912,6 @@ pub struct RayonTableCorticalElement<FIQ: FeagiIndexQuantization> {
     pub model_neuron_quant_start: NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>, // local index plus this is the quant index
     pub model_cortical_quant_start: NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub neuron_model_quant_identifier: NMKind,
-    /// Sets the draws of the area apart from those of others
-    pub draw_key: u64,
-    /// Those of the current burst, made from the key at its start
-    pub draws: AreaDraws,
     pub cortical_flags: CorticalAreaUbiquitousFlags,
     /// Which list of modulators the neurons of the area use. `NONE` for no modulators
     pub neuron_modulation: NeuronModulationIndex<FIQ::CorticalAreaIndexCountQuant>,

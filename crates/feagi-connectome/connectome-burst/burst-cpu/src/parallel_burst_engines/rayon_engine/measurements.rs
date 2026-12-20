@@ -40,8 +40,8 @@ impl BurstMeasurements {
         self.metrics.visualizations_skipped = self.metrics.visualizations_skipped.saturating_add(1);
     }
 
-    /// Bursts since the genome was loaded, for draws. Only goes round after 2^32 bursts, unlike the burst index
-    pub(super) fn bursts_for_draws(&self) -> u32 {
+    /// Bursts since the genome was loaded, for what is left to chance. Only goes round after 2^32 bursts, unlike the burst index
+    pub(super) fn bursts_for_random(&self) -> u32 {
         self.metrics.bursts as u32
     }
 }

@@ -1,5 +1,5 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
-use crate::shared_structs::AreaDraws;
+use crate::shared_structs::NeuronRandom;
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -35,7 +35,7 @@ for CPUParallelNeuronDynamics<FIQ, NMMemoryFireHashingQuantKind> where NM: NMMem
         neuron_internal: &mut NM::NeuronDataInternal,
         neuron_scratch: &mut NM::NeuronDataScratch,
         neuron_variance: &mut NM::NeuronDataVariance,
-        _draws: &AreaDraws,
+        _random: NeuronRandom,
     ) -> bool {
         let zero = CorticalAreaNeuronPotential::QUANT_ZERO;
 

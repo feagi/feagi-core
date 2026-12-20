@@ -12,7 +12,7 @@ mod neuron_history;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod plastic_synapses_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
-mod draw_tests;
+mod chance_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod combined_tests;
 
@@ -22,7 +22,7 @@ use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::visualization::{BurstEngineVisualizationSupport, BurstEngineVisualizationWriter};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelTransmitError;
-use feagi_basis::{BurstIndex, Draw};
+use feagi_basis::{BurstIndex, SeededRandom};
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
 
@@ -33,8 +33,8 @@ pub struct CPURayonBurstEngine<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisu
     connectome_allocator: RayonConnectomeAllocator<FIQ>,
     burst_engine_index: BurstEngineIndex,
     burst_index: BurstIndex,
-    /// What every draw of neurons starts from
-    run_draw: Draw,
+    /// What everything that neurons leave to chance starts from
+    run_random: SeededRandom,
 }
 
 impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> BurstEngine<FIQ, VIS> for CPURayonBurstEngine<FIQ, VIS> {
@@ -51,7 +51,8 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
            connectome_allocator: RayonConnectomeAllocator::default(),
            burst_engine_index: engine_index,
            burst_index: BurstIndex::default(),
-           run_draw: Draw::from_seed(parameters.run_seed).with(DRAWS_OF_NEURONS),
+           // Engines number their neurons alike, so without its own index two of them would be in step
+           run_random: SeededRandom::from_seed(parameters.run_seed).with(CHANCE_OF_NEURONS).with(u32::from(engine_index.0)),
        })
     }
 
@@ -64,7 +65,10 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
 
         // Up to the level step, everything reads the levels of the burst before
         self.rayon_data.burst_phase_1_cortical_dynamics();
-        self.rayon_data.burst_phase_2_neuron_dynamics(&self.burst_index, self.run_draw);
+        // The count of bursts and not the burst index, as that starts over every 32,769 bursts and neurons would then
+        // repeat what they did by chance
+        let burst_random = self.run_random.with(self.rayon_data.measurements.bursts_for_random());
+        self.rayon_data.burst_phase_2_neuron_dynamics(&self.burst_index, burst_random);
         self.rayon_data.burst_phase_2b_neuron_history();
 
         if send_visualization {
@@ -93,15 +97,15 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
 }
 
 
-/// Keeps the draws of neurons apart from those made for anything else with the same seed. Any number will do
-/// that nothing else is likely to add to a seed, such as a position
-const DRAWS_OF_NEURONS: u32 = 0x6E65_7572;
+/// Keeps the chance of neurons apart from anything else worked out from the same seed. Any number will do that
+/// nothing else is likely to add to a seed, such as a position
+const CHANCE_OF_NEURONS: u32 = 0x6E65_7572;
 
 // TODO put some thread allocation in here or something
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CPURayonBurstEngineInitParameters {
     /// Decides everything that is left to chance while running, such as if an excitable neuron fires. With the
-    /// same one, a genome draws the same from its first burst on
+    /// same one, the same neurons of a genome fire by chance from its first burst on
     pub run_seed: u64,
 }
 

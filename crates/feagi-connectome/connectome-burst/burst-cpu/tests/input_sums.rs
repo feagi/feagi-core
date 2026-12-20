@@ -61,7 +61,7 @@ fn layout(x: usize) -> NeuronLayoutVoxel<Fiq> {
 }
 
 fn add_area(engine: &mut Engine, neurogenesis: NMEnum<NMNeurogenesisStorageOrGeneratorTag<Fiq>>) -> (EngineCorticalIndex<u16>, usize) {
-    let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis, draw_key: 0 };
+    let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis };
     match block_on_thread(engine.run_connectome_edit(add.into())).unwrap() {
         ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => {
             (added.new_cortical_index, added.visualization_start_index.quant_to_usize())

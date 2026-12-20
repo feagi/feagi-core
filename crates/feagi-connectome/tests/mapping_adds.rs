@@ -60,7 +60,6 @@ fn engine_with_areas() -> Engine {
         };
         let add = ConnectomeReshapeStepCorticalAreaAdd {
             cortical_area_neurogenesis: NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(NeurogenesisStorageOrGenerator::Generator(generator))),
-            draw_key: 0,
         };
         assert!(block_on_thread(engine.run_connectome_edit(add.into())).is_ok());
     }

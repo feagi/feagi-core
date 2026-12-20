@@ -4,7 +4,7 @@ use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::{create_wrapped_quantized_decimal, create_wrapped_quantized_unsigned_integer};
 use feagi_basis::feagi_basis_proc_common::bit_struct_builder;
 use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase};
-use feagi_basis::Draw;
+use feagi_basis::SeededRandom;
 
 //region Cortical Area
 
@@ -26,22 +26,27 @@ bit_struct_builder! {
 
 //endregion
 
-//region Draws
+//region Chance
 
-/// What the neurons of a cortical area draw from in a burst, for models with something left to chance
+/// What a neuron leaves to chance in a burst. Two numbers the engine has anyway, and nothing is worked out
+/// before a model asks
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AreaDraws(Draw);
+pub struct NeuronRandom {
+    /// The same for all neurons of the burst
+    burst: SeededRandom,
+    /// The number of the neuron in its engine, so that no two neurons of any area are in step
+    neuron: usize,
+}
 
-impl AreaDraws {
-    /// Areas with the same key draw the same as each other
-    pub fn new(burst: Draw, area_key: u64) -> Self {
-        Self(burst.with_id(area_key))
+impl NeuronRandom {
+    pub fn new(burst: SeededRandom, neuron: usize) -> Self {
+        Self { burst, neuron }
     }
 
-    /// Gives the same every time for a neuron of this area in this burst. A model drawing more than once has to
-    /// tell its draws apart using [`Draw::with`]
-    pub fn for_neuron(&self, local_index: usize) -> Draw {
-        self.0.with_position(local_index)
+    /// Gives the same every time for this neuron in this burst. A model that leaves more than one thing to
+    /// chance has to tell them apart using [`SeededRandom::with`]
+    pub fn get(&self) -> SeededRandom {
+        self.burst.with_position(self.neuron)
     }
 }
 

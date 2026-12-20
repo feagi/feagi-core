@@ -10,7 +10,7 @@ use feagi_basis::{BurstDelta, BurstIndex};
 use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::shared_structs::{AreaDraws, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronOverride, PerNeuronUbiquitousFlags};
+use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronOverride, NeuronRandom, PerNeuronUbiquitousFlags};
 
 pub struct CPUParallelNeuronDynamics<FIQ: FeagiIndexQuantization, Kind>(core::marker::PhantomData<(FIQ, Kind)>);
 pub trait NeuronCPUParallelDynamics<FIQ, NM>
@@ -44,7 +44,7 @@ where
         neuron_scratch:&mut NM::NeuronDataScratch,
         neuron_variance:&mut NM::NeuronDataVariance,
         // For anything left to chance
-        draws: &AreaDraws,
+        random: NeuronRandom,
     ) -> bool; // true if firing
 
     /// If a neuron of this model can only fire in bursts it gets input in. Power, for one, needs none
@@ -87,7 +87,7 @@ where
         cortical_level_psp: &CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         neuron_inversed_outgoing_connection_count: &InverseOutgoingConnectionCount<NM::MembranePotentialQuant>,
         neuron_flags: &mut PerNeuronUbiquitousFlags,
-        draws: &AreaDraws,
+        random: NeuronRandom,
     ) {
         
         let burst_delta = BurstDelta::from_burst_indexes(current_burst_index, burst_index_of_last_firing);
@@ -114,7 +114,7 @@ where
                     neuron_internal,
                     neuron_scratch,
                     neuron_variance,
-                    draws,
+                    random,
                 );
             }
             if let (Some(potential), false) = (forced_potential, model_is_firing) {

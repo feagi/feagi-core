@@ -7,9 +7,15 @@ use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::target_frequency::TargetFrequency;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMKind;
+use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use feagi_genome::basis::cortical_area::CorticalSubType;
 use feagi_genome::data::containers::GenomeObjectMetadata;
 use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
 
@@ -50,33 +56,70 @@ fn worker_starts_with_a_genome_holding_mappings() {
     assert_eq!(region_titles_of_worker_with(GenomeStorageLiteOrFull::Full(full)), [ROOT_NAME]);
 }
 
-/// Mappings need their areas to exist already, and the connectome must only be resumed at the end as
-/// each edit pauses it
-#[test]
-fn every_area_then_mapping_entry_is_added_to_the_connectome_on_load() {
-    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(30.0).unwrap()).export_as_storage_genome_lite();
-    // The connectome tells areas apart by these when their neurons draw, and has to get the same ones on every load
-    let mut draw_keys: Vec<u64> = genome.get_cortical_areas().keys().map(|id| u64::from_le_bytes(id.to_bytes())).collect();
-    draw_keys.sort();
-    let number_entries: usize = genome.get_mappings_voxel_to_voxel().values().map(|mapping| mapping.get_mappings().len()).sum();
-    assert!(number_entries > 0);
-
+/// What a connectome is asked to do when a worker starts with the given genome, apart from its rate
+fn edits_on_start(genome: GenomeStorageLite<FIQ>) -> Vec<ConnectomeAsked> {
     let (connectome_requester, connectome) = stand_in_connectome();
     let builder = GenomeManagerWorkerBuilder::with_genome(GenomeStorageLiteOrFull::Lite(genome));
     let (_requesters, responders) = builder.spawn_related_channel_pairs();
     let (mut worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, (responders, connectome_requester)).unwrap();
     block_on_thread(worker.stop()).unwrap();
     worker.join().unwrap();
+    connectome.join().unwrap().into_iter().filter(|asked| !matches!(asked, ConnectomeAsked::BurstRate(_))).collect()
+}
 
-    let mut edits: Vec<_> = connectome.join().unwrap().into_iter().filter(|asked| !matches!(asked, ConnectomeAsked::BurstRate(_))).collect();
-    edits[..draw_keys.len()].sort_by_key(|asked| match asked {
-        ConnectomeAsked::AddCorticalArea { draw_key } => *draw_key,
-        _ => panic!("expected every area first, got {asked:?}"),
-    });
-    let mut expected: Vec<_> = draw_keys.into_iter().map(|draw_key| ConnectomeAsked::AddCorticalArea { draw_key }).collect();
-    expected.extend(vec![ConnectomeAsked::AddMappingEntry; number_entries]);
+/// Mappings need their areas to exist already, and the connectome must only be resumed at the end as
+/// each edit pauses it
+#[test]
+fn every_area_then_mapping_entry_is_added_to_the_connectome_on_load() {
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(30.0).unwrap()).export_as_storage_genome_lite();
+    let number_areas = genome.get_cortical_areas().len();
+    let number_entries: usize = genome.get_mappings_voxel_to_voxel().values().map(|mapping| mapping.get_mappings().len()).sum();
+    assert!(number_entries > 0);
+
+    let edits = edits_on_start(genome);
+    let (areas, others) = edits.split_at(number_areas);
+    assert!(areas.iter().all(|asked| matches!(asked, ConnectomeAsked::AddCorticalArea { .. })), "expected every area first, got {edits:?}");
+    let mut expected = vec![ConnectomeAsked::AddMappingEntry; number_entries];
     expected.push(ConnectomeAsked::Resume);
-    assert_eq!(edits, expected);
+    assert_eq!(others, expected);
+}
+
+/// Which neurons fire by chance depends on their number in the connectome, so areas have to be added in the same
+/// order at every start. The genome holds them in a hash map
+#[test]
+fn areas_are_added_to_the_connectome_in_the_order_of_their_ids() {
+    let mut builder = GenomeBuilder::<FIQ>::init_void(
+        GenomeObjectMetadata::new("Root".to_string(), String::new()),
+        TargetFrequency::new_from_frequency(30.0).unwrap(),
+        BrainRegionIDBuilder::default(),
+    );
+    let root = *builder.get_root_region_id();
+    let region = builder.add_brain_region(GenomeObjectMetadata::new("Inner".to_string(), String::new()), Default::default(), root, BrainRegionIDBuilder::default()).unwrap();
+    // The neuron models tell the areas apart. Their IDs are made up by chance, so this is hardly ever their order
+    let mut added = Vec::new();
+    for model in [0, 1, 2].repeat(8) {
+        let request = match model {
+            0 => CSTProcessingInterconnect::new_default_spawning_request_for::<FIQ, NMFeagiLegacyQuantStandard32Bit>(()),
+            1 => CSTProcessingInterconnect::new_default_spawning_request_for::<FIQ, NMFeagiSimpleQuantStandard32Bit>(()),
+            _ => CSTProcessingInterconnect::new_default_spawning_request_for::<FIQ, NMFeagiAdvancedQuantStandard32Bit>(()),
+        };
+        let metadata = GenomeObjectMetadata::new(format!("Area {}", added.len()), String::new());
+        let id = builder.add_cortical_area_with_spawning_request(metadata, Default::default(), region, request).unwrap();
+        added.push((id.to_bytes(), model));
+    }
+    added.sort();
+    let expected: Vec<i32> = added.into_iter().map(|(_, model)| model).collect();
+
+    let models: Vec<i32> = edits_on_start(builder.export_as_storage_genome_lite())
+        .into_iter()
+        .filter_map(|asked| match asked {
+            ConnectomeAsked::AddCorticalArea { neuron_model: NMKind::FeagiLegacy(_) } => Some(0),
+            ConnectomeAsked::AddCorticalArea { neuron_model: NMKind::FeagiSimple(_) } => Some(1),
+            ConnectomeAsked::AddCorticalArea { .. } => Some(2),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(models, expected);
 }
 
 /// Regions inside regions: the genome stores them in a hash map, so the order they are added in on

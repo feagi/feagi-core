@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMKind;
 use feagi_connectome::connectome_burst::burst_basis::metrics::BurstEngineMetrics;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
@@ -54,7 +55,7 @@ pub const VISUALIZATION_BYTES_PER_AREA: usize = 4;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ConnectomeAsked {
     BurstRate(TargetFrequency),
-    AddCorticalArea { draw_key: u64 },
+    AddCorticalArea { neuron_model: NMKind },
     AddMappingEntry,
     EditCorticalProperties,
     Resume,
@@ -99,7 +100,7 @@ pub fn stand_in_connectome_with(controls: StandInControls) -> (ConnectomeRequest
                 NeuralProcessingUnitResultant::Resumed
             }
             NeuralProcessingUnitRequest::ConnectomeEdit(engine, ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaAdd(add))) => {
-                asked.push(ConnectomeAsked::AddCorticalArea { draw_key: add.draw_key });
+                asked.push(ConnectomeAsked::AddCorticalArea { neuron_model: add.cortical_area_neurogenesis.kind() });
                 let added = ConnectomeReshapeResultantCorticalAreaAdd {
                     new_cortical_index: EngineCorticalIndex::quant_from_usize_unchecked(number_areas),
                     visualization_start_index: NeuronVisualizationVoxelByteIndex::quant_from_usize_unchecked(number_areas * VISUALIZATION_BYTES_PER_AREA),

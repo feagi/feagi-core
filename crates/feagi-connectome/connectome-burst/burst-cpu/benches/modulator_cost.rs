@@ -54,7 +54,6 @@ fn layout(neurons: usize) -> NeuronLayoutVoxel<FIQ> {
 fn add_area(engine: &mut Engine, neurogenesis: NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>) -> CorticalIndex {
     let add = ConnectomeReshapeStepCorticalAreaAdd {
         cortical_area_neurogenesis: neurogenesis,
-        draw_key: 0,
     };
     match pollster::block_on(engine.run_connectome_edit(add.into())).unwrap() {
         ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => added.new_cortical_index,

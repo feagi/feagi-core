@@ -111,6 +111,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         
         // TODO vectorize
         let adds_cortical_areas = !cortical_areas.is_empty();
+        // In the order of their IDs, so that the neurons of a genome are numbered the same way at every start. Which of
+        // them fire by chance depends on that number
+        let mut cortical_areas: Vec<(CorticalIdentifier, _)> = cortical_areas.into_iter().collect();
+        cortical_areas.sort_by_key(|(cortical_id, _)| cortical_id.to_bytes());
         for (cortical_id, area) in cortical_areas {
             // TODO actual error handling. A genome missing areas isn't usable, as mappings refer to them
             designer.insert_cortical_area(cortical_id, area).await.expect("Failed to add a cortical area of the genome to the connectome");
@@ -266,8 +270,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
 
         let generator = new_area.neurogenesis.copy_neurogenesis_as_generator();
-        let draw_key = u64::from_le_bytes(this_id.to_bytes());
-        let added = self.add_cortical_area_to_connectome(new_area.neurogenesis.into_storage_or_generator(), draw_key).await?;
+        let added = self.add_cortical_area_to_connectome(new_area.neurogenesis.into_storage_or_generator()).await?;
         self.visualization_change_counter = added.visualization_change_counter;
 
         let parent_region_id = new_area.parent_region.clone();
@@ -301,9 +304,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     async fn add_cortical_area_to_connectome(
         &mut self,
         neurogenesis: CorticalTypedStorageOrGenerator<FIQ>,
-        draw_key: u64,
     ) -> Result<ConnectomeReshapeResultantCorticalAreaAdd<FIQ>, GenomeConnectomeEditError<FIQ>> {
-        let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis.into(), draw_key };
+        let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis.into() };
         match self.request_edit(add.into()).await? {
             NeuralProcessingUnitResultant::ConnectomeEdit(_, result) => match result? {
                 ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => Ok(added),

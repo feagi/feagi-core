@@ -66,7 +66,6 @@ fn engine_with_areas() -> (Engine, NeurogenesisGeneratorUniformDefault<FIQ, NMFe
     let mut add = || {
         let add = ConnectomeReshapeStepCorticalAreaAdd {
             cortical_area_neurogenesis: NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator.clone()))),
-            draw_key: 0,
         };
         match block_on_thread(engine.run_connectome_edit(add.into())).unwrap() {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => added.new_cortical_index,

@@ -157,7 +157,6 @@ impl New {
     fn add_area(&mut self, neurogenesis: NMEnum<NMNeurogenesisStorageOrGeneratorTag<Fiq>>, neurons: usize) -> Area {
         let add = ConnectomeReshapeStepCorticalAreaAdd {
             cortical_area_neurogenesis: neurogenesis,
-            draw_key: self.neurons.len() as u64,
         };
         match self.edit(add.into()) {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => {

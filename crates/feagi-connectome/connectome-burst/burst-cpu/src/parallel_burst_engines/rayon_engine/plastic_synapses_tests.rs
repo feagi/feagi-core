@@ -211,7 +211,6 @@ pub(super) fn add_area_with(
     )));
     let add = ConnectomeReshapeStepCorticalAreaAdd {
         cortical_area_neurogenesis: neurogenesis,
-        draw_key: 0,
     };
     add_cortical_area(engine, add)
 }

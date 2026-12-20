@@ -11,11 +11,11 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
 };
 use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
 use connectome_burst::burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
-use connectome_burst::burst_cpu::shared_structs::AreaDraws;
+use connectome_burst::burst_cpu::shared_structs::NeuronRandom;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::{BurstDelta, Draw};
+use feagi_basis::{BurstDelta, SeededRandom};
 
 type FIQ = FeagiIndexQuantizationStandard;
 type NM = NMFeagiLegacyQuantStandard32Bit;
@@ -103,7 +103,7 @@ impl Neuron {
                 &mut self.internal,
                 &mut self.scratch,
                 &mut self.variance,
-                &AreaDraws::new(Draw::from_seed(1).with(self.burst), 2),
+                NeuronRandom::new(SeededRandom::from_seed(1).with(self.burst), self.index.quant_to_usize()),
             )
         };
         self.burst += 1;
@@ -247,7 +247,7 @@ fn a_blocked_neuron_keeps_and_leaks_its_charge_if_it_accumulates() {
     assert_eq!(run(&not_accumulating, &[1.0; 4]), ("111_".to_string(), 0.0));
 }
 
-/// With a chance of 0.5 a neuron at its limit is blocked whatever the draw is, and a neuron without luck has
+/// With a chance of 0.5 a neuron at its limit is blocked whatever chance says, and a neuron without luck has
 /// its count start again. So the count is never above the limit, a burst without a fire always leaves it at
 /// 0, and every fire adds exactly one
 #[test]

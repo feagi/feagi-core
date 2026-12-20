@@ -1,5 +1,5 @@
-//! Draws start from the count of bursts that the measurements keep. They need the count set directly, so they
-//! live here and not with the other tests of the engine
+//! What neurons leave to chance starts from the count of bursts that the measurements keep. These tests need the count
+//! set directly, so they live here and not with the other tests of the engine
 
 use super::CPURayonBurstEngine;
 use burst_basis::burst_engine::BurstEngine;
@@ -58,7 +58,7 @@ fn layout(x: usize) -> NeuronLayoutVoxel<Fiq> {
 }
 
 /// An engine with a power neuron reaching an area whose neurons fire with a chance of one half for any input, so
-/// that nothing but the draws decide what fires. After `idle_bursts` before there was an area
+/// that nothing but chance decides what fires. After `idle_bursts` before there was an area
 struct Circuit {
     engine: Engine,
     receiver: AllocVisualizationReceiver<Fiq>,
@@ -85,7 +85,7 @@ impl Circuit {
             cortical_variance: NMExclusivePowerDataCorticalVariance::new(),
             neuron_internal: NMExclusivePowerDataNeuronInternal::new(),
         })));
-        let (power, _) = Self::add_area(&mut engine, 0, power);
+        let (power, _) = Self::add_area(&mut engine, power);
 
         let zero = CorticalAreaNeuronPotential::QUANT_ZERO;
         let excitable = NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(NeurogenesisGeneratorUniformDefault {
@@ -113,7 +113,7 @@ impl Circuit {
             },
             neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
         })));
-        let (area, first_byte) = Self::add_area(&mut engine, 10, excitable);
+        let (area, first_byte) = Self::add_area(&mut engine, excitable);
         let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout(1), layout(NEURONS), ()).unwrap().into_enum();
         let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum();
         let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
@@ -125,8 +125,8 @@ impl Circuit {
         Self { engine, receiver, first_byte }
     }
 
-    fn add_area(engine: &mut Engine, draw_key: u64, neurogenesis: NMEnum<NMNeurogenesisStorageOrGeneratorTag<Fiq>>) -> (EngineCorticalIndex<u16>, usize) {
-        let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis, draw_key };
+    fn add_area(engine: &mut Engine, neurogenesis: NMEnum<NMNeurogenesisStorageOrGeneratorTag<Fiq>>) -> (EngineCorticalIndex<u16>, usize) {
+        let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis };
         match block_on_thread(engine.run_connectome_edit(add.into())).unwrap() {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => {
                 (added.new_cortical_index, added.visualization_start_index.quant_to_usize())
@@ -135,7 +135,7 @@ impl Circuit {
         }
     }
 
-    /// Sets the count draws start from, as if that many bursts had run
+    /// Sets the count that chance starts from, as if that many bursts had run
     fn with_bursts(mut self, bursts: u64) -> Self {
         self.engine.rayon_data.measurements.metrics.bursts = bursts;
         self
@@ -159,9 +159,9 @@ fn alike(left: &[Vec<bool>], right: &[Vec<bool>]) -> f64 {
     pairs().filter(|(left, right)| left == right).count() as f64 / pairs().count() as f64
 }
 
-/// Draws take the low 32 bits of the count, as the 32 bit counter they came from did
+/// Chance takes the low 32 bits of the count
 #[test]
-fn draws_only_use_the_low_32_bits_of_the_count() {
+fn chance_only_uses_the_low_32_bits_of_the_count() {
     let from_five = Circuit::new(0).with_bursts(5).fires(6);
     let from_five_after_32_bits = Circuit::new(0).with_bursts((1 << 32) + 5).fires(6);
     assert!(from_five == from_five_after_32_bits);
@@ -170,22 +170,22 @@ fn draws_only_use_the_low_32_bits_of_the_count() {
     assert!((alike(&from_five[1..], &from_other[1..]) - 0.5).abs() < 0.02);
 }
 
-/// The counter went round to 0 after 2^32 bursts. The count goes on, and draws still start over
+/// The count goes on after 2^32 bursts, and chance starts over
 #[test]
-fn draws_go_round_at_burst_2_pow_32_as_before() {
-    // The counts are 2^32 - 2, 2^32 - 1, then 2^32 and on, which draw like 0, 1 and 2. The first burst after a
+fn chance_goes_round_at_burst_2_pow_32() {
+    // The counts are 2^32 - 2, 2^32 - 1, then 2^32 and on, which act like 0, 1 and 2. The first burst after a
     // count has no input, so compares those from the second on
     let round = Circuit::new(0).with_bursts((1 << 32) - 2).fires(5);
     let fresh = Circuit::new(0).fires(3);
-    assert!(round[3..] == fresh[1..], "bursts after 2^32 draw other than the first ones");
+    assert!(round[3..] == fresh[1..], "bursts after 2^32 fire other than the first ones");
 }
 
 /// A new genome starts over with its first area, whatever ran before
 #[test]
-fn draws_start_over_with_a_genome_load() {
+fn chance_starts_over_with_a_genome_load() {
     let mut circuit = Circuit::new(7);
     assert_eq!(circuit.engine.rayon_data.measurements.metrics.bursts, 0);
     let after_idle = circuit.fires(4);
-    assert!(after_idle == Circuit::new(0).fires(4), "7 bursts before the first area changed the draws");
+    assert!(after_idle == Circuit::new(0).fires(4), "7 bursts before the first area changed what fires");
     assert_eq!(circuit.engine.rayon_data.measurements.metrics.bursts, 4);
 }

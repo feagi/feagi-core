@@ -38,7 +38,6 @@ use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaD
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use std::collections::BTreeMap;
 
 
 type Fiq = FeagiIndexQuantizationStandard;
@@ -55,17 +54,21 @@ struct Circuit {
     engine: Engine,
     receiver: AllocVisualizationReceiver<Fiq>,
     power: EngineCorticalIndex<u16>,
-    /// The draw key of each area, and the byte its visualization starts at
-    areas: Vec<(u64, usize)>,
+    /// The byte the visualization of each area starts at
+    areas: Vec<usize>,
     neurons: usize,
 }
 
 impl Circuit {
-    /// Runs `idle_bursts` before there is any area, then adds one per draw key
-    fn new(run_seed: u64, idle_bursts: usize, neurons: usize, draw_keys: &[u64]) -> Self {
+    /// Runs `idle_bursts` before there is any area, then adds `areas` of them
+    fn new(run_seed: u64, idle_bursts: usize, neurons: usize, areas: usize) -> Self {
+        Self::in_engine(0, run_seed, idle_bursts, neurons, areas)
+    }
+
+    fn in_engine(engine_index: u8, run_seed: u64, idle_bursts: usize, neurons: usize, areas: usize) -> Self {
         let (transmitter, receiver) = FeagiChannelAllocBuilder::create_channels(2);
         let parameters = CPURayonBurstEngineInitParameters { run_seed };
-        let mut engine = block_on_thread(<Engine as BurstEngine<Fiq, Visualization>>::init_burst_engine(parameters, BurstEngineIndex(0), transmitter)).unwrap();
+        let mut engine = block_on_thread(<Engine as BurstEngine<Fiq, Visualization>>::init_burst_engine(parameters, BurstEngineIndex(engine_index), transmitter)).unwrap();
         for _ in 0..idle_bursts {
             block_on_thread(engine.run_burst(false));
         }
@@ -77,16 +80,16 @@ impl Circuit {
             cortical_variance: NMExclusivePowerDataCorticalVariance::new(),
             neuron_internal: NMExclusivePowerDataNeuronInternal::new(),
         };
-        let (power, _) = add_area(&mut engine, 0, NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(NeurogenesisStorageOrGenerator::Generator(generator))));
+        let (power, _) = add_area(&mut engine, NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(NeurogenesisStorageOrGenerator::Generator(generator))));
         let mut circuit = Self { engine, receiver, power, areas: Vec::new(), neurons };
-        for draw_key in draw_keys {
-            circuit.add_excitable(*draw_key);
+        for _ in 0..areas {
+            circuit.add_excitable();
         }
         circuit
     }
 
     /// Adds an area whose neurons fire with a chance of [`EXCITABILITY`] for any input
-    fn add_excitable(&mut self, draw_key: u64) {
+    fn add_excitable(&mut self) {
         let zero = CorticalAreaNeuronPotential::QUANT_ZERO;
         let generator = NeurogenesisGeneratorUniformDefault {
             universal_properties: universal_properties(),
@@ -115,7 +118,6 @@ impl Circuit {
         };
         let (index, first_byte) = add_area(
             &mut self.engine,
-            draw_key,
             NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))),
         );
         let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout(1), layout(self.neurons), ()).unwrap().into_enum();
@@ -126,19 +128,18 @@ impl Circuit {
             synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into(),
         };
         assert!(block_on_thread(self.engine.run_connectome_edit(add.into())).is_ok());
-        self.areas.push((draw_key, first_byte));
+        self.areas.push(first_byte);
     }
 
-    /// Which neurons fire in each of the next bursts, for each area by its draw key
-    fn fires(&mut self, bursts: usize) -> BTreeMap<u64, Vec<Vec<bool>>> {
-        let mut fires: BTreeMap<u64, Vec<Vec<bool>>> = self.areas.iter().map(|(draw_key, _)| (*draw_key, Vec::new())).collect();
+    /// Which neurons fire in each of the next bursts, for each area
+    fn fires(&mut self, bursts: usize) -> Vec<Vec<Vec<bool>>> {
+        let mut fires: Vec<Vec<Vec<bool>>> = vec![Vec::new(); self.areas.len()];
         for _ in 0..bursts {
             block_on_thread(self.engine.run_burst(true));
             let data = self.receiver.try_recv().unwrap();
             let bytes = data.bit_data.store();
-            for (draw_key, first_byte) in &self.areas {
-                let of_area = (0..self.neurons).map(|neuron| bytes[first_byte + neuron / 8] >> (neuron % 8) & 1 == 1).collect();
-                fires.get_mut(draw_key).unwrap().push(of_area);
+            for (first_byte, fires) in self.areas.iter().zip(&mut fires) {
+                fires.push((0..self.neurons).map(|neuron| bytes[first_byte + neuron / 8] >> (neuron % 8) & 1 == 1).collect());
             }
         }
         fires
@@ -157,8 +158,8 @@ fn layout(x: usize) -> NeuronLayoutVoxel<Fiq> {
     NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([x, 1, 1, 1]))
 }
 
-fn add_area(engine: &mut Engine, draw_key: u64, neurogenesis: NMEnum<NMNeurogenesisStorageOrGeneratorTag<Fiq>>) -> (EngineCorticalIndex<u16>, usize) {
-    let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis, draw_key };
+fn add_area(engine: &mut Engine, neurogenesis: NMEnum<NMNeurogenesisStorageOrGeneratorTag<Fiq>>) -> (EngineCorticalIndex<u16>, usize) {
+    let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis };
     match block_on_thread(engine.run_connectome_edit(add.into())).unwrap() {
         ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => {
             (added.new_cortical_index, added.visualization_start_index.quant_to_usize())
@@ -177,62 +178,67 @@ fn alike(left: &[Vec<bool>], right: &[Vec<bool>]) -> f64 {
 fn fires_do_not_depend_on_the_number_of_threads() {
     let of_threads = |threads| {
         let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
-        pool.install(|| Circuit::new(1, 0, NEURONS, &[10, 11]).fires(20))
+        pool.install(|| Circuit::new(1, 0, NEURONS, 2).fires(20))
     };
     let single = of_threads(1);
-    assert!(single[&10][1..].iter().flatten().any(|fired| *fired), "nothing fires, so this compares nothing");
+    assert!(single[0][1..].iter().flatten().any(|fired| *fired), "nothing fires, so this compares nothing");
     for threads in [2, 8] {
         assert!(single == of_threads(threads), "{threads} threads give other fires than one");
     }
 }
 
 #[test]
-fn fires_do_not_depend_on_the_order_of_areas_or_on_bursts_before_them() {
-    let expected = Circuit::new(1, 0, NEURONS, &[10, 11, 12]).fires(10);
-    assert!(expected == Circuit::new(1, 0, NEURONS, &[12, 10, 11]).fires(10), "another order of areas");
-    assert!(expected == Circuit::new(1, 7, NEURONS, &[10, 11, 12]).fires(10), "7 bursts before there were any areas");
+fn fires_do_not_depend_on_bursts_before_there_were_any_areas() {
+    assert!(Circuit::new(1, 0, NEURONS, 3).fires(10) == Circuit::new(1, 7, NEURONS, 3).fires(10));
 }
 
 #[test]
 fn an_area_added_later_fires_as_if_it_had_always_been_there() {
-    let expected = Circuit::new(1, 0, NEURONS, &[10, 11]).fires(20);
-    let mut circuit = Circuit::new(1, 0, NEURONS, &[10]);
+    let expected = Circuit::new(1, 0, NEURONS, 2).fires(20);
+    let mut circuit = Circuit::new(1, 0, NEURONS, 1);
     circuit.fires(8);
-    circuit.add_excitable(11);
+    circuit.add_excitable();
     let fires = circuit.fires(12);
     // It gets its first input a burst after being added
-    assert!(fires[&11][1..] == expected[&11][9..]);
-    assert!(fires[&10][..] == expected[&10][8..], "adding an area changed the fires of another");
+    assert!(fires[1][1..] == expected[1][9..]);
+    assert!(fires[0][..] == expected[0][8..], "adding an area changed the fires of another");
 }
 
 #[test]
-fn neurons_fire_as_often_as_they_should_and_areas_do_not_fire_together() {
-    let fires = Circuit::new(1, 0, NEURONS, &[10, 11]).fires(51);
+fn neurons_fire_as_often_as_they_should_and_nothing_fires_together() {
+    let fires = Circuit::new(1, 0, NEURONS, 2).fires(51);
     // The first burst still has no input
-    let [a, b] = [&fires[&10][1..], &fires[&11][1..]];
-    // Over 4 standard deviations of what independent draws would give, for 200,000 of them
+    let [a, b] = [&fires[0][1..], &fires[1][1..]];
+    // Over 4 standard deviations of what independent chances would give, for 200,000 of them
     const MARGIN: f64 = 0.005;
     for area in [a, b] {
         let rate = area.iter().flatten().filter(|fired| **fired).count() as f64 / area.iter().flatten().count() as f64;
         assert!((rate - f64::from(EXCITABILITY)).abs() < MARGIN, "{rate}");
     }
-    assert!((alike(a, b) - 0.5).abs() < MARGIN, "areas: {}", alike(a, b));
-    assert!((alike(&a[1..], &a[..49]) - 0.5).abs() < MARGIN, "bursts: {}", alike(&a[1..], &a[..49]));
-    let other_seed = Circuit::new(2, 0, NEURONS, &[10]).fires(51);
-    assert!((alike(a, &other_seed[&10][1..]) - 0.5).abs() < MARGIN, "seeds: {}", alike(a, &other_seed[&10][1..]));
+    let are_independent = |what: &str, left: &[Vec<bool>], right: &[Vec<bool>]| {
+        let alike = alike(left, right);
+        assert!((alike - 0.5).abs() < MARGIN, "{what}: {alike}");
+    };
+    are_independent("areas", a, b);
+    are_independent("bursts", &a[1..], &a[..49]);
+    let neighbours = |from: usize| a.iter().map(|burst| burst[from..from + NEURONS - 1].to_vec()).collect::<Vec<_>>();
+    are_independent("neurons", &neighbours(0), &neighbours(1));
+    are_independent("seeds", a, &Circuit::new(2, 0, NEURONS, 1).fires(51)[0][1..]);
+    // Both number their neurons from 0
+    are_independent("engines", a, &Circuit::in_engine(1, 1, 0, NEURONS, 1).fires(51)[0][1..]);
 }
 
-/// The burst index of the engine starts over after 32,769 bursts. Draws must not
+/// The burst index of the engine starts over after 32,769 bursts. Chance must not
 #[test]
 fn fires_do_not_come_round_with_the_burst_index() {
     const ROUND: usize = 32_769;
     const COMPARED: usize = 500;
-    let mut circuit = Circuit::new(1, 0, 100, &[10]);
+    let mut circuit = Circuit::new(1, 0, 100, 1);
     let first = circuit.fires(1 + COMPARED);
     for _ in 0..ROUND - 1 - COMPARED {
         block_on_thread(circuit.engine.run_burst(false));
     }
     let later = circuit.fires(1 + COMPARED);
-    let same = alike(&first[&10][1..], &later[&10][1..]);
+    let same = alike(&first[0][1..], &later[0][1..]);
     assert!((same - 0.5).abs() < 0.01, "{same} of the fires are the same a round later");
 }

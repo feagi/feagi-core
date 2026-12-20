@@ -271,8 +271,7 @@ mod reshaping {
     use crate::parallel_burst_engines::rayon_engine::connectome::{
         RayonConnectome, RayonDataCorticalModelElement, RayonDataNeuronModelElement, RayonNeuronModel, RayonTableCorticalElement,
     };
-    use crate::shared_structs::{AreaDraws, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlots, PerNeuronUbiquitousFlags};
-    use feagi_basis::Draw;
+    use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlots, PerNeuronUbiquitousFlags};
     use connectome_basis::modulation::{MemoryModulationIndex, NeuronModulationIndex};
     use burst_basis::connectome_reshaping::{
         ConnectomeReshapeError, ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStep, ConnectomeReshapeStepCorticalAreaAdd,
@@ -344,8 +343,8 @@ mod reshaping {
                 }
             }?;
 
-            // Starting over with the first area of a genome makes its first burst the same one for draws, however
-            // many ran before. The worker runs no bursts until all of the genome is loaded. The measurements share
+            // Starting over with the first area of a genome makes its first burst the same one for what is left
+            // to chance, however many ran before. The worker runs no bursts until all of the genome is loaded. The measurements share
             // that count, so they start over with it, and nothing else may set it back
             if self.cortical_areas.iter().all(Option::is_none) {
                 data.measurements.start_over();
@@ -404,9 +403,6 @@ mod reshaping {
                 model_neuron_quant_start: model.neuron_start,
                 model_cortical_quant_start: model.cortical_index,
                 neuron_model_quant_identifier: kind,
-                draw_key: step.draw_key,
-                // Made anew for every burst
-                draws: AreaDraws::new(Draw::from_seed(0), step.draw_key),
                 cortical_flags,
                 neuron_modulation: NeuronModulationIndex::NONE,
                 memory_modulation: MemoryModulationIndex::NONE,

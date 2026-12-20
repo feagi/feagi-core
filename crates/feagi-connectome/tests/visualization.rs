@@ -63,7 +63,7 @@ fn layout(x: usize) -> NeuronLayoutVoxel<FIQ> {
 /// Adds an area, giving its index and the byte its visualization starts at. Checks that the change counter
 /// it gives goes up with every area, where areas have indexes in order
 fn add_area(engine: &mut Engine, neurogenesis: NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>) -> (EngineCorticalIndex<u16>, usize) {
-    let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis, draw_key: 0 };
+    let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis };
     match block_on_thread(engine.run_connectome_edit(add.into())).unwrap() {
         ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => {
             assert_eq!(added.visualization_change_counter.0 as usize, added.new_cortical_index.quant_to_usize() + 1);

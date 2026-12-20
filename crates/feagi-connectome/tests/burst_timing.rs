@@ -161,7 +161,6 @@ mod commands {
         };
         let add = ConnectomeReshapeStepCorticalAreaAdd {
             cortical_area_neurogenesis: NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(NeurogenesisStorageOrGenerator::Generator(generator))),
-            draw_key: 0,
         };
         let properties = ConnectomeEditCorticalAreaProperties::<FIQ> {
             engine_cortical_index: EngineCorticalIndex::quant_from_usize_unchecked(0),

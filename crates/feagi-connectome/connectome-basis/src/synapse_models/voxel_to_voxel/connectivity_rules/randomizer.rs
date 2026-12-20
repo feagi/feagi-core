@@ -7,7 +7,7 @@ use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
-use feagi_basis::Draw;
+use feagi_basis::SeededRandom;
 use serde::{Deserialize, Serialize};
 
 /// Connectivity Generator (Voxel to Voxel) that connects every source neuron to one destination voxel,
@@ -113,7 +113,7 @@ const AXIS_SALTS: [u32; 3] = [0, 1, 2];
 /// The destination voxel for one neuron of a source voxel
 fn drawn_voxel(seed: u64, source_voxel: [usize; 3], source_place: usize, destination_size: [usize; 3]) -> [usize; 3] {
     let [x, y, z] = source_voxel;
-    let neuron = Draw::from_seed(seed).with_position(x).with_position(y).with_position(z).with_position(source_place);
+    let neuron = SeededRandom::from_seed(seed).with_position(x).with_position(y).with_position(z).with_position(source_place);
     [0, 1, 2].map(|axis| neuron.with(AXIS_SALTS[axis]).below(destination_size[axis]))
 }
 
