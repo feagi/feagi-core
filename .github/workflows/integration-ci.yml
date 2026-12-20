@@ -55,8 +55,8 @@ jobs:
         run: cargo test --locked --features legacy-genomes --test replay_recordings
 
   # Measures the wait between bursts on each system and writes the numbers into the run's summary. It never
-  # fails on the numbers, as they depend on the machine. Windows also tries the whole workspace, which is new
-  # there: those two steps report what fails without failing the run
+  # fails on the numbers, as they depend on the machine. The full build and tests of the workspace on Windows
+  # run once a night from the default branch, and only if `int2` has new commits (`nightly-windows-int2.yml`)
   burst-wait-timing:
     name: Wait between bursts (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -79,16 +79,6 @@ jobs:
 
       - name: Measure the wait between bursts
         run: cargo test -p connectome-burst --features std --locked --lib burst_wait_timing_report -- --ignored --nocapture
-
-      - name: Build the workspace on Windows
-        if: runner.os == 'Windows'
-        continue-on-error: true
-        run: cargo build --workspace --locked
-
-      - name: Run all tests on Windows
-        if: runner.os == 'Windows'
-        continue-on-error: true
-        run: cargo test --workspace --locked --no-fail-fast
 
   feature-sets:
     name: Feature sets
