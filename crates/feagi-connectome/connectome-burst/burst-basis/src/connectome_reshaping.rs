@@ -3,7 +3,7 @@
 
 #![cfg(feature = "allow-reshape-edits")]
 
-use crate::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantEnum, EngineConnectomeData};
+use crate::connectome_editing::{CorticalAreaRemovalRefusal, ConnectomeEditEnum, ConnectomeEditResultantEnum, EngineConnectomeData};
 use connectome_basis::leak_regulation::{LeakRegulationError, LeakRegulationSettings};
 use connectome_basis::modulation::{
     MappingModulationIndex, MemoryModulationIndex, ModulatorIndex, ModulatorSettings, NeuronModulationIndex, Subscription, SubscriptionError,
@@ -116,6 +116,7 @@ create_step_and_result_enums! {
     MemoryReplayAdd: ConnectomeReshapeStepMemoryReplayAdd<FIQ> => ConnectomeReshapeResultantMemoryReplayAdd,
     ModulationReplace: ConnectomeReshapeStepModulationReplace<FIQ> => ConnectomeReshapeResultantModulationReplace,
     LeakRegulationSet: ConnectomeReshapeStepLeakRegulationSet<FIQ> => ConnectomeReshapeResultantLeakRegulationSet,
+    CorticalAreaRemove: ConnectomeReshapeStepCorticalAreaRemove<FIQ> => ConnectomeReshapeResultantVisualizationMoved<FIQ>,
 }
 
 //region Steps
@@ -136,7 +137,26 @@ pub struct ConnectomeReshapeResultantCorticalAreaAdd<FIQ: FeagiIndexQuantization
 
 //endregion
 
-// TODO DELETE Cortical Area
+//region Remove Cortical Area
+
+/// Removes an area with its neurons, every axon bundle that enters or leaves it, its history, and its part in memory areas. Everything
+/// behind it moves up, so nothing is left for a burst to skip. Every check comes before the first change, so an error changes nothing
+pub struct ConnectomeReshapeStepCorticalAreaRemove<FIQ: FeagiIndexQuantization> {
+    pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+}
+
+/// Where the visualization of areas moved to
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantVisualizationMoved<FIQ: FeagiIndexQuantization> {
+    /// Areas that started behind this now start `freed_bytes` earlier
+    pub freed_start: NeuronVisualizationVoxelByteIndex<FIQ::NeuronIndexCountQuant>,
+    pub freed_bytes: NeuronVisualizationVoxelByteIndex<FIQ::NeuronIndexCountQuant>,
+    /// Where the area starts now, at the end of the visualization. None once it is removed
+    pub new_start: Option<NeuronVisualizationVoxelByteIndex<FIQ::NeuronIndexCountQuant>>,
+    pub visualization_change_counter: VisualizationStructureChangeCounter,
+}
+
+//endregion
 
 // TODO DOWNLOAD Cortical Area (good for backing up before deletion)
 
@@ -298,9 +318,30 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     MemoryReplayTwinTaken(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("The memory area has as many replay twins as it can hold. Nothing was changed")]
     MemoryReplayTooManyTwins,
+    #[error("Cortical area {0} can't be removed, as it does not exist. Nothing was changed")]
+    RemoveAreaMissing(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Cortical area {0} can't be removed, as it is the twin of a memory area. Nothing was changed")]
+    RemoveAreaIsTwin(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Cortical area {0} can't be removed, as it drives a modulator. Nothing was changed")]
+    RemoveAreaDrivesModulator(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Cortical area {0} can't be removed, as it has a list of modulators. Nothing was changed")]
+    RemoveAreaHasModulatorList(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Cortical area {0} can't be removed, as an axon bundle of it has a list of modulators. Nothing was changed")]
+    RemoveBundleHasMappingList(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeError<FIQ> {
+    /// What a refusal to remove `area` is as an error
+    pub fn from_removal_refusal(area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, refusal: CorticalAreaRemovalRefusal) -> Self {
+        match refusal {
+            CorticalAreaRemovalRefusal::AreaMissing => Self::RemoveAreaMissing(area),
+            CorticalAreaRemovalRefusal::AreaIsTwin => Self::RemoveAreaIsTwin(area),
+            CorticalAreaRemovalRefusal::AreaDrivesModulator => Self::RemoveAreaDrivesModulator(area),
+            CorticalAreaRemovalRefusal::AreaHasModulatorList => Self::RemoveAreaHasModulatorList(area),
+            CorticalAreaRemovalRefusal::BundleHasMappingList => Self::RemoveBundleHasMappingList(area),
+        }
+    }
+
     pub fn is_corrupted(&self) -> bool {
         match &self {
             ConnectomeReshapeError::UnknownFailure => true,

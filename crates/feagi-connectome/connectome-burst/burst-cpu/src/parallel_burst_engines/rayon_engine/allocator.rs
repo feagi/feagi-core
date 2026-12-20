@@ -1,6 +1,6 @@
 use crate::parallel_burst_engines::rayon_engine::connectome::{RayonConnectome, RayonNeuronModel};
 use burst_basis::connectome_editing::{
-    ConnectomeAllocator, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing,
+    ConnectomeAllocator, ConnectomeEditCheckRemovals, ConnectomeEditResultantCheckRemovals, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing,
     ConnectomeEditQueryMetrics, ConnectomeEditResultantCorticalAreaProperties, ConnectomeEditResultantNothing,
     ConnectomeEditResultantQueryMetrics, ConnectomeEditResultantTimeBudget, ConnectomeEditStep, ConnectomeEditTimeBudget,
 };
@@ -19,7 +19,8 @@ use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, EngineSynapseIndex};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition;
+use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, EngineSynapseIndex, SynapseModelAxonBundleQuantIndex};
 use core::ops::Range;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
@@ -48,6 +49,11 @@ pub struct RayonConnectomeAllocator<FIQ: FeagiIndexQuantization> {
 
     /// Indexed by engine axon bundle index
     pub(super) axon_bundles: Vec<Option<AxonBundleDetails<FIQ>>>,
+    /// Axon bundle slots of removed ones, which a new one takes before it adds a slot
+    axon_bundle_indexes_free: Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>,
+    /// The same in the axon bundle data of each synapse model: the multiplier, then the plastic one
+    axon_bundle_model_free_multiplier: Vec<SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>>,
+    axon_bundle_model_free_plastic: Vec<SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>>,
     /// Free neuron input slots per membrane potential quantization, in order and never touching
     pub(super) input_slots_free: Vec<(DecimalQuantizationLevel, Vec<Range<usize>>)>,
 }
@@ -66,6 +72,53 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     }
 }
 
+/// Slots that removing areas and axon bundles frees. Nothing here moves anything: the slots of areas, of their data in a neuron model
+/// and of axon bundles stay where they are, and the next one added takes them
+#[cfg(feature = "allow-reshape-edits")]
+impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
+    /// The axon bundle slot the next axon bundle takes, if one is free
+    pub(super) fn next_free_axon_bundle(&self) -> Option<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>> {
+        self.axon_bundle_indexes_free.last().copied()
+    }
+
+    pub(super) fn take_free_axon_bundle(&mut self) -> Option<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>> {
+        self.axon_bundle_indexes_free.pop()
+    }
+
+    pub(super) fn give_free_axon_bundle(&mut self, index: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>) {
+        self.axon_bundle_indexes_free.push(index);
+    }
+
+    fn free_model_bundles(&mut self, definition: SMV2VDefinition) -> &mut Vec<SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>> {
+        match definition {
+            SMV2VDefinition::Multiplier(_) => &mut self.axon_bundle_model_free_multiplier,
+            SMV2VDefinition::Plastic(_) => &mut self.axon_bundle_model_free_plastic,
+        }
+    }
+
+    pub(super) fn take_free_model_bundle(&mut self, definition: SMV2VDefinition) -> Option<SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>> {
+        self.free_model_bundles(definition).pop()
+    }
+
+    pub(super) fn give_free_model_bundle(&mut self, definition: SMV2VDefinition, index: SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>) {
+        self.free_model_bundles(definition).push(index);
+    }
+
+    /// Frees the slot of an area, and its slot among the cortical level data of its neuron model
+    pub(super) fn give_free_area(
+        &mut self,
+        index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        kind: NMKind,
+        model_slot: NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>,
+    ) {
+        self.engine_cortical_area_indexes_free.push(index);
+        match self.cortical_model_free_slots.iter_mut().find(|(k, _)| *k == kind) {
+            Some((_, free)) => free.push(model_slot),
+            None => self.cortical_model_free_slots.push((kind, vec![model_slot])),
+        }
+    }
+}
+
 impl<FIQ: FeagiIndexQuantization> Default for RayonConnectomeAllocator<FIQ> {
     fn default() -> Self {
         Self {
@@ -75,6 +128,9 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectomeAllocator<FIQ> {
             neuron_model_free_slots: vec![],
             cortical_model_free_slots: vec![],
             axon_bundles: vec![],
+            axon_bundle_indexes_free: vec![],
+            axon_bundle_model_free_multiplier: vec![],
+            axon_bundle_model_free_plastic: vec![],
             input_slots_free: vec![],
         }
     }
@@ -102,6 +158,8 @@ pub(super) struct CorticalAreaDetails<FIQ: FeagiIndexQuantization> {
     pub cortical_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub neuron_model: NMKind,
     pub neuron_model_cortical_level_data_index: Option<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    /// Anything new that holds the place of a neuron or of a synapse, in the engine or in a neuron or synapse model, has to be moved in
+    /// `area_removal.rs` when an area goes, or it points to the wrong neuron afterwards
     pub occupied_phase_2_engine_neuron_slots: (
         EngineNeuronIndex<FIQ::NeuronIndexCountQuant>,
         EngineNeuronIndex<FIQ::NeuronIndexCountQuant>,
@@ -154,6 +212,25 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditQuery
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<<ConnectomeEditQueryMetrics as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
         Ok(ConnectomeEditResultantQueryMetrics(data.measurements.metrics))
+    }
+}
+
+/// Answers if removing an area would be refused. Changes nothing
+impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCheckRemovals<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
+    async fn handle_edit(
+        &mut self,
+        edit: ConnectomeEditCheckRemovals<FIQ>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<<ConnectomeEditCheckRemovals<FIQ> as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
+        #[cfg(feature = "allow-reshape-edits")]
+        let refusal = self.removal_refusal(&edit.area, data);
+        // Areas can only be added by reshaping, so without it there are none
+        #[cfg(not(feature = "allow-reshape-edits"))]
+        let refusal = {
+            let _ = (&edit, &data);
+            Some(burst_basis::connectome_editing::CorticalAreaRemovalRefusal::AreaMissing)
+        };
+        Ok(ConnectomeEditResultantCheckRemovals(refusal))
     }
 }
 
@@ -629,7 +706,7 @@ mod reshaping {
             step: ConnectomeReshapeStepModulationReplace<FIQ>,
             data: &mut RayonConnectome<FIQ>,
         ) -> Result<<ConnectomeReshapeStepModulationReplace<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
-            crate::parallel_burst_engines::rayon_engine::modulation::replace(&self.cortical_areas, step, data)
+            crate::parallel_burst_engines::rayon_engine::modulation::replace(&self.cortical_areas, &self.axon_bundles, step, data)
         }
     }
 

@@ -2,7 +2,8 @@
 //! delay, for every burst. All strengths are powers of two, so that a sum tells which inputs are in it
 
 use super::plastic_synapses_tests::{add_area, add_mapping, add_plastic_mapping_by, all_to_all, fire, new_engine, run_burst, Area, Engine, Fiq};
-use burst_basis::connectome_reshaping::ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd;
+use burst_basis::burst_engine::BurstEngine;
+use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
 use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
@@ -14,6 +15,7 @@ use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator:
     VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters,
 };
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
 fn delay(bursts: usize) -> SynapticDelay {
@@ -250,4 +252,56 @@ fn what_is_on_its_way_to_an_area_can_be_dropped() {
         assert_eq!(got_input(&engine, destinations[1]), [burst == 4, burst == 4]);
     }
     assert_eq!(charges(&engine, destinations[1]), [1.0, 1.0]);
+}
+
+/// The removed area has the first ring, gets delayed inputs, and sends the only delayed inputs of another area. What it sent before still
+/// arrives, nothing else of the others changes, and the next area in its place starts with nothing on its way
+#[test]
+fn an_area_with_delayed_inputs_can_be_removed() {
+    const REMOVED_BEFORE: usize = 22;
+    const REPLACED_BEFORE: usize = 30;
+    let mut engine = new_engine();
+    let removed = (add_area(&mut engine, 2, 1.0), 2);
+    let source = (add_area(&mut engine, 1, 1.0), 1);
+    let loses_its_delay = (add_area(&mut engine, 3, 1.0), 3);
+    let keeps_its_delay = (add_area(&mut engine, 4, 1.0), 4);
+    connect(&mut engine, source, removed, 1.0, 9);
+    connect(&mut engine, removed, loses_its_delay, 1.0, 6);
+    connect(&mut engine, source, loses_its_delay, 1024.0, 1);
+    connect(&mut engine, source, keeps_its_delay, 1.0, 5);
+    connect(&mut engine, removed, keeps_its_delay, 1024.0, 2);
+
+    let mut replacement = None;
+    for burst in 0..120 {
+        if burst == REMOVED_BEFORE {
+            let remove = ConnectomeReshapeStepCorticalAreaRemove { area: removed.0 };
+            assert!(block_on_thread(engine.run_connectome_edit(remove.into())).is_ok());
+        }
+        if burst == REPLACED_BEFORE {
+            let area = (add_area(&mut engine, 5, 1.0), 5);
+            assert_eq!(area.0, removed.0, "the test is about an area in the same place");
+            connect(&mut engine, source, area, 1.0, 3);
+            replacement = Some(area);
+        }
+        if fires(0, burst) {
+            fire(&mut engine, &source.0, 0);
+        }
+        if burst < REMOVED_BEFORE {
+            (0..removed.1).filter(|neuron| fires(1 - neuron, burst)).for_each(|neuron| fire(&mut engine, &removed.0, neuron));
+        }
+        run_burst(&mut engine);
+
+        // By the end of a burst, neurons hold what arrives in the next one
+        let arrived = |from: usize, until: usize, delay: usize, sources: &[usize]| -> f32 {
+            let sent = (from..until.min(burst + 1)).filter(|sent| sent + delay <= burst + 1);
+            sent.map(|sent| sources.iter().filter(|source| fires(**source, sent)).count()).sum::<usize>() as f32
+        };
+        let of_source = |delay: usize| arrived(0, usize::MAX, delay, &[0]);
+        let of_removed = |delay: usize| arrived(0, REMOVED_BEFORE, delay, &[0, 1]);
+        assert_eq!(charges(&engine, loses_its_delay), [of_removed(6) + 1024.0 * of_source(1); 3], "after burst {burst}");
+        assert_eq!(charges(&engine, keeps_its_delay), [of_source(5) + 1024.0 * of_removed(2); 4], "after burst {burst}");
+        if let Some(replacement) = replacement {
+            assert_eq!(charges(&engine, replacement), [arrived(REPLACED_BEFORE, usize::MAX, 3, &[0]); 5], "after burst {burst}");
+        }
+    }
 }

@@ -404,6 +404,12 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             | Error::ModulationTargetListIsNone
             | Error::ModulationTargetListHasNoSubscription
             | Error::ModulationTargetNamedTwice => None,
+            // A builder only adds
+            Error::RemoveAreaMissing(_)
+            | Error::RemoveAreaIsTwin(_)
+            | Error::RemoveAreaDrivesModulator(_)
+            | Error::RemoveAreaHasModulatorList(_)
+            | Error::RemoveBundleHasMappingList(_) => None,
             Error::MemoryInputDestinationNotMemory(_) => Some("MemoryInputDestinationNotMemory"),
             Error::MemoryInputIsOwnSource(_) => Some("MemoryInputIsOwnSource"),
             Error::MemoryInputExists => Some("MemoryInputExists"),

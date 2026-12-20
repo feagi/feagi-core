@@ -32,7 +32,7 @@ use feagi_basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedUns
 /// An area that is the driver of at least one modulator. Each such area is looked at once per burst
 ///
 /// It keeps positions of neurons (`engine_start`, `model_start`). Any step that moves, resizes or removes an area must
-/// rebuild this table, or refuse while the area is a driver. No such step exists yet
+/// rebuild this table, or refuse while the area is a driver. Removing an area lowers the places of those behind it
 struct DriverArea {
     /// Of its first neuron, among all neurons of the engine
     engine_start: usize,
@@ -85,6 +85,32 @@ impl Default for RayonModulation {
 }
 
 impl RayonModulation {
+    /// Where each driver area starts, and how many neurons it has
+    #[cfg(test)]
+    pub(super) fn driver_places(&self) -> Vec<(usize, usize)> {
+        self.driver_areas.iter().map(|area| (area.engine_start, area.number_neurons)).collect()
+    }
+
+    /// If an area is the driver of a modulator, by where its neurons are
+    #[cfg(feature = "allow-reshape-edits")]
+    pub(super) fn drives(&self, engine_start: usize, number_neurons: usize) -> bool {
+        self.driver_areas.iter().any(|area| area.engine_start == engine_start && area.number_neurons == number_neurons)
+    }
+
+    /// After an area of `kind` with `number_neurons` neurons was removed from `engine_start` on, and from `model_start` among the neurons of
+    /// its model: the places of the areas behind it go down. The removed area was no driver, so the tables stay
+    #[cfg(feature = "allow-reshape-edits")]
+    pub(super) fn after_area_removed(&mut self, engine_start: usize, model_start: usize, kind: NMKind, number_neurons: usize) {
+        for area in &mut self.driver_areas {
+            if area.engine_start >= engine_start + number_neurons {
+                area.engine_start -= number_neurons;
+            }
+            if area.kind == kind && area.model_start >= model_start + number_neurons {
+                area.model_start -= number_neurons;
+            }
+        }
+    }
+
     /// The levels of the three tables, for reading
     pub fn levels(&self) -> ModulationLevels<'_> {
         ModulationLevels::new(&self.mapping_levels, &self.neuron_levels, &self.memory_levels)
@@ -178,6 +204,7 @@ pub fn scale_output<Q: QuantizedDecimalUnwrappedTrait>(output: &mut CorticalArea
 #[cfg(feature = "allow-reshape-edits")]
 pub(super) fn replace<FIQ: FeagiIndexQuantization>(
     areas: &[Option<super::allocator::CorticalAreaDetails<FIQ>>],
+    bundles: &[Option<super::allocator::AxonBundleDetails<FIQ>>],
     step: ConnectomeReshapeStepModulationReplace<FIQ>,
     data: &mut RayonConnectome<FIQ>,
 ) -> Result<ConnectomeReshapeResultantModulationReplace, ConnectomeReshapeError<FIQ>> {
@@ -264,7 +291,8 @@ pub(super) fn replace<FIQ: FeagiIndexQuantization>(
         check_list(2, list.quant_to_usize())?;
     }
     for (mapping, list) in &step.mappings {
-        if data.table_axon_bundle.axon_bundle_lookups.get(*mapping).is_none() {
+        // The allocator knows which slots hold an axon bundle. The table keeps what a removed one left in its slot
+        if bundles.get(mapping.quant_to_usize()).and_then(Option::as_ref).is_none() {
             return Err(ConnectomeReshapeError::ModulationUnknownMapping(*mapping));
         }
         check_list(0, list.quant_to_usize())?;

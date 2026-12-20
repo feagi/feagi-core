@@ -625,3 +625,116 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
         }
     }
 }
+
+//region Removing an area
+
+#[cfg(feature = "allow-reshape-edits")]
+impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
+    /// If the area is the twin of a memory area
+    pub(super) fn is_twin(&self, area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>) -> bool {
+        self.areas
+            .iter()
+            .any(|memory| memory.replay.as_ref().is_some_and(|replay| replay.twins.iter().any(|twin| twin.twin == area)))
+    }
+
+    /// Takes an area out of everything memory keeps. A memory area goes with its inputs. A source goes from the inputs of the memory areas
+    /// that watch it, with the twin made for each, and from `sources`. The neurons of the areas behind it are `neurons.len()` earlier
+    /// now, and `model` is where its neurons were among those of the memory model, if it is a memory area. `frames` is the place the
+    /// history had for its frames, as those of the areas behind it moved up. Only between bursts
+    pub(super) fn remove_area(
+        &mut self,
+        area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        neurons: Range<usize>,
+        model: Option<Range<usize>>,
+        frames: Option<FiringFramesIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    ) {
+        let moved = neurons.len();
+        let Self { areas, sources, fingerprints } = self;
+
+        if let Some(place) = areas.iter().position(|memory| memory.cortical_index == area) {
+            areas.remove(place);
+        }
+        if let Some(source) = sources.iter().position(|watched| watched.cortical_index == area) {
+            for memory in areas.iter_mut() {
+                if let Some(input) = memory.inputs.iter().position(|input| input.source == source) {
+                    memory.remove_input(input);
+                }
+            }
+        }
+        // A source nobody watches any more goes too: from the last, so the places before it stay. `fingerprints` has the same place
+        for source in (0..sources.len()).rev() {
+            if areas.iter().any(|memory| memory.inputs.iter().any(|input| input.source == source)) {
+                continue;
+            }
+            sources.remove(source);
+            fingerprints.remove(source);
+            for memory in areas.iter_mut() {
+                for input in memory.inputs.iter_mut().filter(|input| input.source > source) {
+                    input.source -= 1;
+                }
+            }
+        }
+
+        // Places of neurons and of frames, of everything that stays
+        let lower_frames = |place: Option<FiringFramesIndex<FIQ::CorticalAreaIndexCountQuant>>| match (place, frames) {
+            (Some(place), Some(removed)) if place == removed => None,
+            (Some(place), Some(removed)) if place.quant_to_usize() > removed.quant_to_usize() => {
+                Some(FiringFramesIndex::quant_from_usize_unchecked(place.quant_to_usize() - 1))
+            }
+            (place, _) => place,
+        };
+        for memory in areas.iter_mut() {
+            if memory.engine_neuron_start >= neurons.end {
+                memory.engine_neuron_start -= moved;
+            }
+            if let Some(model) = &model {
+                if memory.model_neuron_start >= model.end {
+                    memory.model_neuron_start -= model.len();
+                }
+            }
+            if let Some(replay) = memory.replay.as_mut() {
+                replay.own_frames = lower_frames(replay.own_frames);
+            }
+        }
+        for source in sources.iter_mut() {
+            if source.engine_neurons.start >= neurons.end {
+                source.engine_neurons = source.engine_neurons.start - moved..source.engine_neurons.end - moved;
+            }
+            if let (Some(model), Some(start)) = (&model, source.memory_neuron_start) {
+                if start >= model.end {
+                    source.memory_neuron_start = Some(start - model.len());
+                }
+            }
+            source.frames = lower_frames(source.frames);
+        }
+    }
+}
+
+#[cfg(feature = "allow-reshape-edits")]
+impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
+    /// Takes an input out, with the twins made for it. The blocks of a twin go back to the pool, and the twins behind it are one place
+    /// down, in the list and in the blocks. Inputs behind it stay in the list, one place down
+    fn remove_input(&mut self, place: usize) {
+        self.inputs.remove(place);
+        let Some(replay) = self.replay.as_mut() else {
+            return;
+        };
+        let mut twin = 0;
+        while twin < replay.twins.len() {
+            if replay.twins[twin].input == place {
+                replay.twins.remove(twin);
+                ReplayPool::new(&mut replay.blocks, &mut replay.first_free, &mut replay.first_of_slot).remove_twin(twin as u8);
+            } else {
+                if replay.twins[twin].input > place {
+                    replay.twins[twin].input -= 1;
+                }
+                twin += 1;
+            }
+        }
+        if replay.twins.is_empty() {
+            self.replay = None;
+        }
+    }
+}
+
+//endregion

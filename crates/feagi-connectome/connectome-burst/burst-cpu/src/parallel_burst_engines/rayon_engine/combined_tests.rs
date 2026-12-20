@@ -53,11 +53,11 @@ const TWIN_DELAY: usize = 1;
 
 //region Building
 
-fn edit(engine: &mut Engine, edit: ConnectomeEditEnum<Fiq>) -> ConnectomeEditResultantEnum<Fiq> {
+pub(super) fn edit(engine: &mut Engine, edit: ConnectomeEditEnum<Fiq>) -> ConnectomeEditResultantEnum<Fiq> {
     block_on_thread(engine.run_connectome_edit(edit)).expect("the engine takes the edit")
 }
 
-fn connect(engine: &mut Engine, (source, sources): (Area, usize), (destination, destinations): (Area, usize)) -> Bundle {
+pub(super) fn connect(engine: &mut Engine, (source, sources): (Area, usize), (destination, destinations): (Area, usize)) -> Bundle {
     let synaptogenesis =
         SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(all_to_all(sources, destinations)).into_storage_or_generator_enum();
     add_mapping(
@@ -136,7 +136,7 @@ fn add_twin(engine: &mut Engine, source: (Area, usize), memory: Area) -> Area {
     twin
 }
 
-fn modulator(driver: Area, kind: ModulatorKind, magnitude: f32, strength: ModulatorStrength, timing: ModulatorTiming) -> ModulatorPlacement<Fiq> {
+pub(super) fn modulator(driver: Area, kind: ModulatorKind, magnitude: f32, strength: ModulatorStrength, timing: ModulatorTiming) -> ModulatorPlacement<Fiq> {
     ModulatorPlacement {
         settings: ModulatorSettings::new(kind, magnitude, strength, timing, None).unwrap(),
         driver,
@@ -145,7 +145,7 @@ fn modulator(driver: Area, kind: ModulatorKind, magnitude: f32, strength: Modula
 }
 
 /// One modulator per mapping, and then one for the memory area, if there is one
-fn modulate(engine: &mut Engine, of_mappings: Vec<(ModulatorPlacement<Fiq>, Bundle)>, of_memory: Option<(ModulatorPlacement<Fiq>, Area)>) {
+pub(super) fn modulate(engine: &mut Engine, of_mappings: Vec<(ModulatorPlacement<Fiq>, Bundle)>, of_memory: Option<(ModulatorPlacement<Fiq>, Area)>) {
     // Lists count from 1, and those of mappings and of memory areas don't share their numbers. Subscriptions go by list
     let mut subscriptions = vec![];
     let mut modulators = vec![];
@@ -178,7 +178,7 @@ fn modulate(engine: &mut Engine, of_mappings: Vec<(ModulatorPlacement<Fiq>, Bund
     edit(engine, replace.into());
 }
 
-fn learns() -> SMV2VPlasticDataAxonBundleProperties {
+pub(super) fn learns() -> SMV2VPlasticDataAxonBundleProperties {
     SMV2VPlasticDataAxonBundleProperties {
         start_weight: 100.0,
         is_inhibitory: false,
@@ -201,7 +201,7 @@ fn learns() -> SMV2VPlasticDataAxonBundleProperties {
 //region Looking
 
 /// The neurons of an area that fired in the burst that ran last
-fn fired(engine: &Engine, area: Area) -> Vec<usize> {
+pub(super) fn fired(engine: &Engine, area: Area) -> Vec<usize> {
     let data = &engine.rayon_data;
     let neurons = data.phase_2_neuron_dynamics.neuron_indexes_dynamics.store().iter().enumerate();
     let mut neurons = neurons.filter(|(_, of)| **of == area).map(|(neuron, _)| neuron);

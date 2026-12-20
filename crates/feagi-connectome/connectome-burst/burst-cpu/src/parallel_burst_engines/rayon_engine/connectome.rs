@@ -890,6 +890,29 @@ impl<FIQ: FeagiIndexQuantization> RayonPhase3Visualization<FIQ> {
     }
 }
 
+#[cfg(feature = "allow-reshape-edits")]
+impl<FIQ: FeagiIndexQuantization> RayonPhase3Visualization<FIQ> {
+    /// Takes the area with these neurons out of the visualization, and gives the byte it started at and how many bytes it took. The areas
+    /// behind it start that many bytes earlier. None if there is no such area, in which case nothing changed
+    pub fn remove_area(&mut self, engine_neuron_start: usize, number_neurons: usize) -> Option<(usize, usize)> {
+        let place = self
+            .areas
+            .iter()
+            .position(|area| area.engine_neuron_start.quant_to_usize() == engine_neuron_start && area.number_neurons == number_neurons)?;
+        let start: usize = self.areas[..place].iter().map(RayonVisualizedArea::number_bytes).sum();
+        let bytes = self.areas.remove(place).number_bytes();
+        // Phase 3 cuts the flags with the neurons, so the areas behind it read from where their neurons are now
+        for area in &mut self.areas {
+            if area.engine_neuron_start.quant_to_usize() >= engine_neuron_start + number_neurons {
+                area.engine_neuron_start = EngineNeuronIndex::quant_from_usize_unchecked(area.engine_neuron_start.quant_to_usize() - number_neurons);
+            }
+        }
+        self.number_bytes -= bytes;
+        self.change_counter.0 = self.change_counter.0.wrapping_add(1);
+        Some((start, bytes))
+    }
+}
+
 /// Iterating over all axon bundles that have axon bundle dynamics
 pub struct RayonPhase4AxonBundleDynamics<FIQ: FeagiIndexQuantization> {
     pub axon_bundle_indexes_dynamics: QuantIndexedVector<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>

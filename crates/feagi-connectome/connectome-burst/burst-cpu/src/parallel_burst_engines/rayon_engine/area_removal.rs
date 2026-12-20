@@ -1,0 +1,336 @@
+//! Removing a cortical area. Everything behind what is cut out moves up, so the burst loop never meets a hole. The slots of areas, of
+//! their data in a neuron model and of axon bundles are not moved: the next one added takes them.
+//!
+//! Anything that holds the place of a neuron or of a synapse has to be moved here, or it points to the wrong one afterwards.
+//! `area_removal_tests` compares a brain after a removal with what it was before, so it fails for a place that was forgotten
+
+use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
+use crate::parallel_burst_engines::rayon_engine::connectome::{
+    with_neuron_model, RayonConnectome, RayonNeuronModel, RayonSynapseModel, RayonTableAxonBundleElement,
+};
+use crate::parallel_burst_engines::rayon_engine::mapping_allocator::give_back;
+use burst_basis::connectome_editing::CorticalAreaRemovalRefusal;
+use burst_basis::connectome_reshaping::{
+    ConnectomeReshapeError, ConnectomeReshapeResultantVisualizationMoved, ConnectomeReshapeStep, ConnectomeReshapeStepCorticalAreaRemove,
+    ConnectomeReshapeStepHandler,
+};
+use connectome_basis::modulation::{MappingModulationIndex, MemoryModulationIndex, NeuronModulationIndex};
+use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelNeuronQuantIndex};
+use connectome_basis::neuron_models::neuron_models::NMKind;
+use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition;
+use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, EngineAxonBundleIndex, EngineSynapseIndex, SynapseModelSynapseQuantIndex};
+use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+
+impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCorticalAreaRemove<FIQ>, RayonConnectome<FIQ>>
+    for RayonConnectomeAllocator<FIQ>
+{
+    async fn handle_reshape(
+        &mut self,
+        step: ConnectomeReshapeStepCorticalAreaRemove<FIQ>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<<ConnectomeReshapeStepCorticalAreaRemove<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
+        // Before the first change
+        if let Some(refusal) = self.removal_refusal(&step.area, data) {
+            return Err(ConnectomeReshapeError::from_removal_refusal(step.area, refusal));
+        }
+        self.remove_area(step.area, data)
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
+    /// Why the area can't be removed, if it can't. Changes nothing. The check for a whole list of areas asks this for each of them
+    pub(super) fn removal_refusal(
+        &self,
+        index: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        data: &RayonConnectome<FIQ>,
+    ) -> Option<CorticalAreaRemovalRefusal> {
+        let Some(details) = self.cortical_areas.get(index.quant_to_usize()).and_then(Option::as_ref) else {
+            return Some(CorticalAreaRemovalRefusal::AreaMissing);
+        };
+        if data.memory_areas.is_twin(*index) {
+            return Some(CorticalAreaRemovalRefusal::AreaIsTwin);
+        }
+        let (start, end) = details.occupied_phase_2_engine_neuron_slots;
+        if data.modulation.drives(start.quant_to_usize(), end.quant_to_usize() - start.quant_to_usize()) {
+            return Some(CorticalAreaRemovalRefusal::AreaDrivesModulator);
+        }
+        let Some(table) = data.table_cortical.cortical_lookups.get(*index) else {
+            return Some(CorticalAreaRemovalRefusal::AreaMissing);
+        };
+        if table.neuron_modulation != NeuronModulationIndex::NONE || table.memory_modulation != MemoryModulationIndex::NONE {
+            return Some(CorticalAreaRemovalRefusal::AreaHasModulatorList);
+        }
+        let has_list = |bundle: &EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>| {
+            data.table_axon_bundle
+                .axon_bundle_lookups
+                .get(*bundle)
+                .is_some_and(|table| table.modulation != MappingModulationIndex::NONE)
+        };
+        if details.incoming_axon_bundles.iter().chain(&details.outgoing_axon_bundles).any(has_list) {
+            return Some(CorticalAreaRemovalRefusal::BundleHasMappingList);
+        }
+        None
+    }
+
+    /// Everything was checked, so only a damaged connectome fails from here on
+    fn remove_area(
+        &mut self,
+        area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<ConnectomeReshapeResultantVisualizationMoved<FIQ>, ConnectomeReshapeError<FIQ>> {
+        // The area leaves the allocator first, so everything below that goes over the areas finds the ones that stay
+        let details = self
+            .cortical_areas
+            .get_mut(area.quant_to_usize())
+            .and_then(Option::take)
+            .ok_or(ConnectomeReshapeError::UnknownFailure)?;
+        let (engine_start, engine_end) = (details.occupied_phase_2_engine_neuron_slots.0.quant_to_usize(), details.occupied_phase_2_engine_neuron_slots.1.quant_to_usize());
+        let (model_start, model_end) = (details.occupied_model_neuron_slots.0.quant_to_usize(), details.occupied_model_neuron_slots.1.quant_to_usize());
+        let number_neurons = engine_end - engine_start;
+        let kind = details.neuron_model;
+        let model_slot = details.neuron_model_cortical_level_data_index.ok_or(ConnectomeReshapeError::UnknownFailure)?;
+
+        // An axon bundle that connects the area to itself is in both lists, and goes once
+        let mut bundles = details.incoming_axon_bundles.clone();
+        for bundle in &details.outgoing_axon_bundles {
+            if !bundles.contains(bundle) {
+                bundles.push(*bundle);
+            }
+        }
+
+        //region Axon bundles: the synapses are cut out, the slots are freed
+        let mut lost_input = Vec::new();
+        let mut lost_output = Vec::new();
+        for bundle in &bundles {
+            let table = data.table_axon_bundle.axon_bundle_lookups.get(*bundle).ok_or(ConnectomeReshapeError::UnknownFailure)?;
+            let (source, destination) = (table.source_cortical_index, table.destination_cortical_index);
+            if destination != area && !lost_input.contains(&destination) {
+                lost_input.push(destination);
+            }
+            if source != area && !lost_output.contains(&source) {
+                lost_output.push(source);
+            }
+            self.remove_synapses(*bundle, data)?;
+        }
+        //endregion
+
+        //region Neurons: cut out, with everything that holds their place
+        data.phase_2_neuron_dynamics.neuron_indexes_dynamics.store_mut().drain(engine_start..engine_end);
+        data.phase_2_neuron_dynamics.neuron_flags.store_mut().drain(engine_start..engine_end);
+        data.phase_6_consolidator_dynamics.neuron_inputs.store_mut().drain(engine_start..engine_end);
+        with_neuron_model!(
+            kind,
+            NM => cut_model_neurons::<FIQ, NM>(data, model_start, model_end),
+            _ => return Err(ConnectomeReshapeError::UnknownFailure)
+        );
+
+        // The areas behind it start earlier, in the engine and among the neurons of their model
+        for (place, other) in self.cortical_areas.iter_mut().enumerate() {
+            let Some(other) = other else { continue };
+            if other.occupied_phase_2_engine_neuron_slots.0.quant_to_usize() >= engine_end {
+                let (start, end) = other.occupied_phase_2_engine_neuron_slots;
+                other.occupied_phase_2_engine_neuron_slots = (
+                    EngineNeuronIndex::quant_from_usize_unchecked(start.quant_to_usize() - number_neurons),
+                    EngineNeuronIndex::quant_from_usize_unchecked(end.quant_to_usize() - number_neurons),
+                );
+            }
+            if other.neuron_model == kind && other.occupied_model_neuron_slots.0.quant_to_usize() >= model_end {
+                let (start, end) = other.occupied_model_neuron_slots;
+                other.occupied_model_neuron_slots = (
+                    NeuronModelNeuronQuantIndex::quant_from_usize_unchecked(start.quant_to_usize() - number_neurons),
+                    NeuronModelNeuronQuantIndex::quant_from_usize_unchecked(end.quant_to_usize() - number_neurons),
+                );
+            }
+            let table = data
+                .table_cortical
+                .cortical_lookups
+                .get_mut(EngineCorticalIndex::quant_from_usize_unchecked(place))
+                .ok_or(ConnectomeReshapeError::UnknownFailure)?;
+            table.engine_neuron_start = other.occupied_phase_2_engine_neuron_slots.0;
+            table.model_neuron_quant_start = other.occupied_model_neuron_slots.0;
+        }
+
+        // Synapses of the areas that stay start at neurons that may have moved
+        for synapse in data.phase_5_synapse_dynamics.synapses.iter_mut() {
+            synapse.source_neuron = lower_index(synapse.source_neuron, engine_end, number_neurons);
+        }
+        for neuron in data.synapse_model_data.voxel_plastic_float_32_destination_neurons.iter_mut() {
+            *neuron = lower_index(*neuron, engine_end, number_neurons);
+        }
+        //endregion
+
+        //region Everything else that keeps a place of the neurons
+        let history = data.neuron_history.remove_area(area, engine_start..engine_end);
+        if let Some((start, length)) = history.last_fire {
+            for (place, other) in self.cortical_areas.iter().enumerate() {
+                if other.is_none() {
+                    continue;
+                }
+                let table = data
+                    .table_cortical
+                    .cortical_lookups
+                    .get_mut(EngineCorticalIndex::quant_from_usize_unchecked(place))
+                    .ok_or(ConnectomeReshapeError::UnknownFailure)?;
+                if let Some(last_fire_start) = table.last_fire_start.as_mut() {
+                    if length > 0 && last_fire_start.quant_to_usize() >= start + length {
+                        *last_fire_start = EngineNeuronHistoryIndexOf::<FIQ>::quant_from_usize_unchecked(last_fire_start.quant_to_usize() - length);
+                    }
+                }
+            }
+        }
+        let model_range = matches!(kind, NMKind::MemoryFireHashing(_)).then_some(model_start..model_end);
+        data.memory_areas
+            .remove_area(area, engine_start..engine_end, model_range, history.frames);
+        data.modulation.after_area_removed(engine_start, model_start, kind, number_neurons);
+        let (freed_start, freed_bytes) = data
+            .phase_3_visualization
+            .remove_area(engine_start, number_neurons)
+            .ok_or(ConnectomeReshapeError::UnknownFailure)?;
+        //endregion
+
+        //region The area's own places
+        crate::parallel_burst_engines::rayon_engine::leak_regulation::forget_area(data, &self.cortical_areas, area.quant_to_usize());
+        let level = with_neuron_model!(
+            kind,
+            NM => <NM as MembranePotentialQuantization>::MEMBRANE_POTENTIAL_QUANT_LEVEL,
+            _ => return Err(ConnectomeReshapeError::UnknownFailure)
+        );
+        match self.input_slots_free.iter_mut().find(|(known, _)| *known == level) {
+            Some((_, free)) => give_back(free, details.occupied_input_slots),
+            None => {
+                let mut free = Vec::new();
+                give_back(&mut free, details.occupied_input_slots);
+                self.input_slots_free.push((level, free));
+            }
+        }
+        // Anything an old table element holds is written new when the slot is taken, but not a place that would be moved by the next removal
+        let table = data.table_cortical.cortical_lookups.get_mut(area).ok_or(ConnectomeReshapeError::UnknownFailure)?;
+        table.last_fire_start = None;
+        // What was on its way to the area goes with it, and the areas behind it in that list move up
+        if let Some(removed) = table.delayed_inputs.take() {
+            data.delayed_inputs.remove_area(removed);
+            for table in data.table_cortical.cortical_lookups.iter_mut() {
+                table.delayed_inputs = table.delayed_inputs.map(|index| lower_index(index, removed.quant_to_usize() + 1, 1));
+            }
+        }
+        self.give_free_area(area, kind, model_slot);
+        //endregion
+
+        // Areas that lost an input have their input slots laid out again, and those that lost an output count theirs again
+        for destination in &lost_input {
+            let plan = self.plan_input_slots(destination, None, data)?;
+            self.lay_out_input_slots(destination, plan, data)?;
+        }
+        for source in &lost_output {
+            self.recount_outgoing_connections(source, data)?;
+        }
+
+        Ok(ConnectomeReshapeResultantVisualizationMoved {
+            freed_start: NeuronVisualizationVoxelByteIndex::quant_from_usize_unchecked(freed_start),
+            freed_bytes: NeuronVisualizationVoxelByteIndex::quant_from_usize_unchecked(freed_bytes),
+            new_start: None,
+            visualization_change_counter: data.phase_3_visualization.change_counter(),
+        })
+    }
+
+    /// How many synapses an axon bundle has. In one place, as the table may not keep it
+    fn synapse_count(table: &RayonTableAxonBundleElement<FIQ>) -> usize {
+        table.number_synapses.quant_to_usize()
+    }
+
+    /// Cuts the synapses of an axon bundle out, takes it off the lists of its areas and frees its slots
+    fn remove_synapses(
+        &mut self,
+        bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<(), ConnectomeReshapeError<FIQ>> {
+        let table = data.table_axon_bundle.axon_bundle_lookups.get(bundle).ok_or(ConnectomeReshapeError::UnknownFailure)?;
+        let count = Self::synapse_count(table);
+        let start = table.engine_synapse_start.quant_to_usize();
+        let model_start = table.model_synapse_quant_start.quant_to_usize();
+        let definition = table.synapse_model_quant_identifier;
+        let model_bundle = table.model_axon_bundle_quant_start;
+        let (source, destination) = (table.source_cortical_index, table.destination_cortical_index);
+
+        data.phase_5_synapse_dynamics.synapses.store_mut().drain(start..start + count);
+        match definition {
+            SMV2VDefinition::Multiplier(_) => cut_model_synapses::<FIQ, SMV2VMultiplierFloat32Definition>(data, model_start, count),
+            SMV2VDefinition::Plastic(_) => cut_model_synapses::<FIQ, SMV2VPlasticFloat32Definition>(data, model_start, count),
+        }
+
+        // The synapses of the axon bundles behind start earlier
+        if count > 0 {
+            for (place, details) in self.axon_bundles.iter_mut().enumerate() {
+                let Some(details) = details else { continue };
+                let other = data
+                    .table_axon_bundle
+                    .axon_bundle_lookups
+                    .get_mut(EngineAxonBundleIndex::quant_from_usize_unchecked(place))
+                    .ok_or(ConnectomeReshapeError::UnknownFailure)?;
+                if other.engine_synapse_start.quant_to_usize() >= start + count {
+                    other.engine_synapse_start = EngineSynapseIndex::quant_from_usize_unchecked(other.engine_synapse_start.quant_to_usize() - count);
+                    details.engine_synapse_start = other.engine_synapse_start;
+                }
+                if other.synapse_model_quant_identifier == definition && other.model_synapse_quant_start.quant_to_usize() >= model_start + count {
+                    other.model_synapse_quant_start =
+                        SynapseModelSynapseQuantIndex::quant_from_usize_unchecked(other.model_synapse_quant_start.quant_to_usize() - count);
+                }
+            }
+        }
+
+        data.phase_4_axon_bundle_dynamics.axon_bundle_indexes_dynamics.store_mut().retain(|listed| *listed != bundle);
+        // Phase 5 visits every slot, so a free one must not hold a range
+        let table = data
+            .table_axon_bundle
+            .axon_bundle_lookups
+            .get_mut(bundle)
+            .ok_or(ConnectomeReshapeError::UnknownFailure)?;
+        table.engine_synapse_start = EngineSynapseIndex::quant_from_usize_unchecked(0);
+        table.number_synapses = AxonBundleLocalSynapseCount::quant_from_usize_unchecked(0);
+        table.model_synapse_quant_start = SynapseModelSynapseQuantIndex::quant_from_usize_unchecked(0);
+
+        *self.axon_bundles.get_mut(bundle.quant_to_usize()).ok_or(ConnectomeReshapeError::UnknownFailure)? = None;
+        self.give_free_axon_bundle(bundle);
+        self.give_free_model_bundle(definition, model_bundle);
+        for area in [source, destination] {
+            // The area being removed is not in the allocator any more
+            if let Some(details) = self.cortical_areas.get_mut(area.quant_to_usize()).and_then(Option::as_mut) {
+                details.incoming_axon_bundles.retain(|listed| *listed != bundle);
+                details.outgoing_axon_bundles.retain(|listed| *listed != bundle);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The index of something after `count` of them before `end` were cut out
+fn lower_index<Q: QuantizedUnsignedIntegerTrait>(neuron: Q, end: usize, count: usize) -> Q {
+    let place = neuron.quant_to_usize();
+    if place >= end {
+        Q::quant_from_usize_unchecked(place - count)
+    } else {
+        neuron
+    }
+}
+
+type EngineNeuronHistoryIndexOf<FIQ> = crate::parallel_burst_engines::rayon_engine::neuron_history::NeuronHistoryIndex<<FIQ as FeagiIndexQuantization>::NeuronIndexCountQuant>;
+
+/// The neurons and their charges of the neuron model, from `start` to `end`
+fn cut_model_neurons<FIQ: FeagiIndexQuantization, NM: RayonNeuronModel>(data: &mut RayonConnectome<FIQ>, start: usize, end: usize) {
+    let collections = NM::collections_mut(data);
+    collections.neurons.store_mut().drain(start..end);
+    collections.potentials.store_mut().drain(start..end);
+}
+
+/// The synapses of the synapse model, and the neurons they end at if it keeps those
+fn cut_model_synapses<FIQ: FeagiIndexQuantization, SM: RayonSynapseModel>(data: &mut RayonConnectome<FIQ>, start: usize, count: usize) {
+    let collections = SM::collections_mut(data);
+    collections.synapses.store_mut().drain(start..start + count);
+    if let Some(destination_neurons) = collections.destination_neurons {
+        destination_neurons.store_mut().drain(start..start + count);
+    }
+}

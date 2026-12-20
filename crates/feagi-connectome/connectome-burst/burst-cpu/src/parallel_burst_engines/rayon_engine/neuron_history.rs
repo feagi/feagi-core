@@ -348,6 +348,61 @@ fn words_per_frame(neurons: &Range<usize>) -> usize {
     neurons.len().div_ceil(u64::BITS as usize)
 }
 
+/// What removing an area took out of the history, so that others can follow
+#[cfg(feature = "allow-reshape-edits")]
+pub(super) struct RemovedFromHistory<FIQ: FeagiIndexQuantization> {
+    /// Where the last fires of the area started, and how many there were. None if they were not kept
+    pub(super) last_fire: Option<(usize, usize)>,
+    /// Which place the frames of the area had. The frames of areas behind it are one place down now
+    pub(super) frames: Option<FiringFramesIndex<FIQ::CorticalAreaIndexCountQuant>>,
+}
+
+#[cfg(feature = "allow-reshape-edits")]
+impl<FIQ: FeagiIndexQuantization> RayonNeuronHistory<FIQ> {
+    /// Takes an area out: its last fires and its frames are cut out, and the places behind them move up. The engine neurons of the
+    /// areas behind it start earlier. Only between bursts
+    pub(super) fn remove_area(&mut self, area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, neurons: Range<usize>) -> RemovedFromHistory<FIQ> {
+        let moved = neurons.len();
+        let last_fire = self.last_fire.remove_area(area, &neurons);
+        let frames = self.areas_with_frames.iter().position(|known| known.area == area).map(|place| {
+            self.areas_with_frames.store_mut().remove(place);
+            FiringFramesIndex::quant_from_usize_unchecked(place)
+        });
+        for known in self.areas_with_frames.iter_mut() {
+            if known.neurons.start >= neurons.end {
+                known.neurons = known.neurons.start - moved..known.neurons.end - moved;
+            }
+        }
+        RemovedFromHistory { last_fire, frames }
+    }
+}
+
+#[cfg(feature = "allow-reshape-edits")]
+impl<FIQ: FeagiIndexQuantization> LastBurstOfNeurons<FIQ> {
+    fn remove_area(&mut self, area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, neurons: &Range<usize>) -> Option<(usize, usize)> {
+        let removed = self
+            .areas
+            .iter()
+            .position(|known| known.area == area)
+            .map(|place| self.areas.remove(place));
+        let cut = removed.map(|removed| (removed.start.quant_to_usize(), removed.neurons.len()));
+        if let Some((start, length)) = cut {
+            self.bursts.store_mut().drain(start..start + length);
+        }
+        for known in &mut self.areas {
+            if let Some((start, length)) = cut {
+                if known.start.quant_to_usize() >= start + length {
+                    known.start = NeuronHistoryIndex::quant_from_usize_unchecked(known.start.quant_to_usize() - length);
+                }
+            }
+            if known.neurons.start >= neurons.end {
+                known.neurons = known.neurons.start - neurons.len()..known.neurons.end - neurons.len();
+            }
+        }
+        cut
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

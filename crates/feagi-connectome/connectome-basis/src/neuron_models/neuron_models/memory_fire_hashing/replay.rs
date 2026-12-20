@@ -161,6 +161,34 @@ impl<'a> ReplayPool<'a> {
         }
     }
 
+    /// Takes a twin out of the list: the blocks stored for it go back to the free list, and the blocks of the twins behind it name their
+    /// source one place down. Walks every slot, so it is for edits, not for every burst
+    pub fn remove_twin(&mut self, place: u8) {
+        for slot in 0..self.first_of_slot.len() {
+            let mut previous = NO_REPLAY_BLOCK;
+            let mut at = self.first_of_slot[slot];
+            while at != NO_REPLAY_BLOCK {
+                let following = self.blocks[at as usize].next;
+                let source = self.blocks[at as usize].source;
+                if source == place {
+                    if previous == NO_REPLAY_BLOCK {
+                        self.first_of_slot[slot] = following;
+                    } else {
+                        self.blocks[previous as usize].next = following;
+                    }
+                    self.blocks[at as usize].next = *self.first_free;
+                    *self.first_free = at;
+                } else {
+                    if source > place {
+                        self.blocks[at as usize].source -= 1;
+                    }
+                    previous = at;
+                }
+                at = following;
+            }
+        }
+    }
+
     fn take_free_block(&mut self) -> Option<u32> {
         let taken = *self.first_free;
         if taken == NO_REPLAY_BLOCK {

@@ -134,6 +134,12 @@ impl<FIQ: FeagiIndexQuantization> RayonDelayedInputs<FIQ> {
         Some(index)
     }
 
+    /// Cuts an area out. Those behind it move up by one
+    #[cfg(feature = "allow-reshape-edits")]
+    pub fn remove_area(&mut self, area: DelayedInputsIndex<FIQ::CorticalAreaIndexCountQuant>) {
+        self.areas.store_mut().remove(area.quant_to_usize());
+    }
+
     /// Drops everything on its way to an area
     // TODO call this from the reset of an area, once there is one
     #[allow(dead_code)]
