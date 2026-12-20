@@ -742,9 +742,9 @@ impl Brain {
     }
 
     /// The bit of each neuron in the visualization is that of its flags, from where the area starts
-    fn check_visualization(&self) {
+    fn check_visualization(&mut self) {
         let mut visualization = BurstVisualizationData::<Fiq>::new();
-        self.engine.rayon_data.burst_phase_3_visualization(&mut visualization);
+        self.engine.rayon_data.burst_phase_3_firing(Some(&mut visualization));
         let bytes = visualization.bit_data.store();
         let mut start = 0;
         for placed in &self.areas {

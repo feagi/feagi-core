@@ -441,6 +441,7 @@ mod reshaping {
                 data.neuron_history = Default::default();
                 data.memory_areas = Default::default();
                 data.delayed_inputs = Default::default();
+                data.firing = Default::default();
             }
 
             // Engine neuron slots, reusing a free range if one fits
@@ -482,9 +483,13 @@ mod reshaping {
                 NMKind::MemoryFireHashing(_) => RayonVisualizedAreaKind::AnyNeuron,
                 _ => RayonVisualizedAreaKind::EveryNeuron,
             };
+            let first_group = data
+                .firing
+                .add_area(new_cortical_index, engine_neuron_start..engine_neuron_end)
+                .ok_or(ConnectomeReshapeError::ExceedsIndexQuantization)?;
             let visualization_start_index = data
                 .phase_3_visualization
-                .add_area(engine_neuron_start, model.neuron_count, visualization_kind)
+                .add_area(new_cortical_index, first_group, model.neuron_count, visualization_kind)
                 .ok_or(ConnectomeReshapeError::ExceedsIndexQuantization)?;
 
             let table = RayonTableCorticalElement {
@@ -499,6 +504,8 @@ mod reshaping {
                 memory_modulation: MemoryModulationIndex::NONE,
                 last_fire_start: None,
                 delayed_inputs: None,
+                first_group,
+                visualization_start: (visualization_kind == RayonVisualizedAreaKind::EveryNeuron).then_some(visualization_start_index),
             };
             let details = CorticalAreaDetails {
                 cortical_index: new_cortical_index,

@@ -23,6 +23,7 @@ use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_pla
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition;
 use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, EngineAxonBundleIndex, EngineSynapseIndex, SynapseModelSynapseQuantIndex};
 use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
+use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, NEURONS_PER_GROUP};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCorticalAreaRemove<FIQ>, RayonConnectome<FIQ>>
@@ -186,10 +187,29 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         data.memory_areas
             .remove_area(area, engine_start..engine_end, model_range, history.frames);
         data.modulation.after_area_removed(engine_start, model_start, kind, number_neurons);
+        let first_group = data.table_cortical.cortical_lookups.get(area).ok_or(ConnectomeReshapeError::UnknownFailure)?.first_group;
+        let number_groups = number_neurons.div_ceil(NEURONS_PER_GROUP);
+        data.firing.remove_area(first_group, number_groups, engine_end, number_neurons);
         let (freed_start, freed_bytes) = data
             .phase_3_visualization
-            .remove_area(engine_start, number_neurons)
+            .remove_area(area, number_groups)
             .ok_or(ConnectomeReshapeError::UnknownFailure)?;
+        for (place, other) in self.cortical_areas.iter().enumerate() {
+            if other.is_none() || place == area.quant_to_usize() {
+                continue;
+            }
+            let table = data
+                .table_cortical
+                .cortical_lookups
+                .get_mut(EngineCorticalIndex::quant_from_usize_unchecked(place))
+                .ok_or(ConnectomeReshapeError::UnknownFailure)?;
+            if table.first_group.quant_to_usize() > first_group.quant_to_usize() {
+                table.first_group = NeuronGroupIndex::quant_from_usize_unchecked(table.first_group.quant_to_usize() - number_groups);
+            }
+            if let Some(start) = table.visualization_start.as_mut().filter(|start| start.quant_to_usize() > freed_start) {
+                *start = NeuronVisualizationVoxelByteIndex::quant_from_usize_unchecked(start.quant_to_usize() - freed_bytes);
+            }
+        }
         //endregion
 
         //region The area's own places

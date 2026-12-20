@@ -80,7 +80,7 @@ fn add_follower(engine: &mut Engine, psp: f32) -> Area {
 }
 
 /// Remembers patterns of one burst, in up to 8 neurons that don't go away during a test
-fn add_memory(engine: &mut Engine, source: Area) -> Area {
+pub(super) fn add_memory(engine: &mut Engine, source: Area) -> Area {
     let one = CorticalAreaNeuronPotential::QUANT_ONE;
     let generator = NeurogenesisGeneratorUniformDefault::<Fiq, NMMemoryFireHashingQuantStandard32Bit> {
         universal_properties: NeuronModelUniversalCorticalProperties {

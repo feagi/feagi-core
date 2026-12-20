@@ -14,6 +14,7 @@ mod area_removal;
 mod neuron_history;
 mod delayed_inputs;
 mod neuron_io;
+mod firing;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod plastic_synapses_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
@@ -24,6 +25,8 @@ mod combined_tests;
 mod delayed_inputs_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod area_removal_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod firing_tests;
 
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditHandler, ConnectomeEditStep};
@@ -81,14 +84,19 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
         self.rayon_data.burst_phase_2b_neuron_history();
         self.rayon_data.burst_phase_2c_memory_sources();
 
+        let mut is_firing_done = false;
         if send_visualization {
             let written = VIS::try_write_visualization(&self.visualizer_transmitter, |visualization| {
-                self.rayon_data.burst_phase_3_visualization(visualization);
+                self.rayon_data.burst_phase_3_firing(Some(visualization));
+                is_firing_done = true;
             });
             // Closed means nobody is watching, which is not a skip
             if matches!(written, Err(FeagiChannelTransmitError::ChannelFull)) {
                 self.rayon_data.measurements.count_visualization_skipped();
             }
+        }
+        if !is_firing_done {
+            self.rayon_data.burst_phase_3_firing(None);
         }
 
         self.rayon_data.burst_phase_4_axon_bundle_dynamics(&self.burst_index);

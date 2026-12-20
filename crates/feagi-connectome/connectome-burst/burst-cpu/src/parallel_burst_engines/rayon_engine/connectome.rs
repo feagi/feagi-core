@@ -1,4 +1,5 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, RayonFiring, VisualizationBytes, NEURONS_PER_GROUP};
 use crate::parallel_burst_engines::rayon_engine::delayed_inputs::{DelayedInputsIndex, RayonDelayedInputs};
 use crate::parallel_burst_engines::rayon_engine::neuron_history::{NeuronHistoryIndex, RayonNeuronHistory};
 use crate::synapse_cpu_parallel_dynamics::{AxonBundleLearningInputs, CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
@@ -43,8 +44,7 @@ use crate::parallel_burst_engines::rayon_engine::memory::RayonMemoryAreas;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::MemoryGate;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
-use rayon::iter::IntoParallelRefIterator;
-use rayon::iter::{IndexedParallelIterator, IntoParallelIterator, IntoParallelRefMutIterator, ParallelIterator};
+use rayon::iter::{IndexedParallelIterator, ParallelIterator};
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantDefinition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
@@ -83,6 +83,7 @@ pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
 
     pub(super) neuron_history: RayonNeuronHistory<FIQ>,
     pub(super) delayed_inputs: RayonDelayedInputs<FIQ>,
+    pub(super) firing: RayonFiring<FIQ>,
 }
 
 impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
@@ -145,6 +146,7 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
             },
             neuron_history: RayonNeuronHistory::default(),
             delayed_inputs: RayonDelayedInputs::default(),
+            firing: RayonFiring::default(),
         }
     }
 }
@@ -434,49 +436,39 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         });
     }
 
-    /// Writes which neurons fired this burst, as a bit per neuron. Must run after the neuron dynamics of
-    /// the same burst. Only needs to run in bursts sending visualization
-    // TODO other outputs of neuron activity, such as spike trains
-    pub(super) fn burst_phase_3_visualization(&self, visualization: &mut BurstVisualizationData<FIQ>) {
-        let layout = &self.phase_3_visualization;
-        let neuron_flags = self.phase_2_neuron_dynamics.neuron_flags.store().as_slice();
+    /// The firing phase (`firing.rs`): what the neurons did, worked out once for everyone. Must run in every burst, right
+    /// after the neuron dynamics. `visualization` is a slot to fill, if a visualization is due and one is free
+    pub(super) fn burst_phase_3_firing(&mut self, mut visualization: Option<&mut BurstVisualizationData<FIQ>>) {
+        let RayonConnectome { phase_3_visualization: layout, firing, phase_2_neuron_dynamics, table_cortical, .. } = self;
 
-        visualization.version = VISUALIZATION_VERSION;
-        visualization.change_counter = layout.change_counter;
-        let bits = &mut visualization.bit_data;
-        if bits.store().len() != layout.number_bytes {
-            *bits = BitBatchParDataVector::new_uniform(
-                NeuronVisualizationVoxelBitIndex::quant_from_usize_unchecked(layout.number_bytes * VoxelBitPacked::BITS as usize),
-                0,
-            );
-        }
-
-        // Areas are in order and leave no gaps, so each takes its bytes off the front of what remains
-        let mut remaining = bits.store_mut().as_mut_slice();
-        let mut areas = Vec::with_capacity(layout.areas.len());
-        for area in &layout.areas {
-            let (bytes, rest) = remaining.split_at_mut(area.number_bytes());
-            remaining = rest;
-            let start = area.engine_neuron_start.quant_to_usize();
-            areas.push((area.kind, bytes, &neuron_flags[start..start + area.number_neurons]));
-        }
-
-        areas.into_par_iter().for_each(|(kind, bytes, neuron_flags)| match kind {
-            RayonVisualizedAreaKind::EveryNeuron => {
-                // Every thread writes whole bytes, so none share one
-                bytes.par_iter_mut().with_min_len(VISUALIZATION_MIN_BYTES_PER_TASK).enumerate().for_each(|(byte_index, byte)| {
-                    let first = byte_index * VoxelBitPacked::BITS as usize;
-                    // Past the neurons of the area there is only padding, which stays off
-                    let neurons = neuron_flags.iter().skip(first).take(VoxelBitPacked::BITS as usize);
-                    *byte = neurons.enumerate().fold(0, |bits, (bit, flags)| bits | (VoxelBitPacked::from(flags.scratch_is_firing()) << bit));
-                });
+        if let Some(visualization) = visualization.as_deref_mut() {
+            visualization.version = VISUALIZATION_VERSION;
+            visualization.change_counter = layout.change_counter;
+            let bits = &mut visualization.bit_data;
+            if bits.store().len() != layout.number_bytes {
+                *bits = BitBatchParDataVector::new_uniform(
+                    NeuronVisualizationVoxelBitIndex::quant_from_usize_unchecked(layout.number_bytes * VoxelBitPacked::BITS as usize),
+                    0,
+                );
             }
-            RayonVisualizedAreaKind::AnyNeuron => {
-                let is_any_firing = neuron_flags.par_iter().with_min_len(VISUALIZATION_MIN_BYTES_PER_TASK).any(|flags| flags.scratch_is_firing());
-                bytes.fill(0);
-                bytes[0] = VoxelBitPacked::from(is_any_firing);
-            }
+        }
+        let bytes = visualization.as_deref_mut().map(|visualization| VisualizationBytes::new(visualization.bit_data.store_mut().as_mut_slice()));
+        let table_cortical = &*table_cortical;
+        firing.record(&phase_2_neuron_dynamics.neuron_flags, bytes, |area| {
+            let area = table_cortical.cortical_lookups.get(*area)?;
+            area.visualization_start.map(|start| (start.quant_to_usize(), area.first_group))
         });
+
+        // TODO from the activity of whole areas, once there is a phase for it (step 5 of the design). Until then
+        //  as before, a loop of its own over the few areas that show a single voxel
+        let Some(visualization) = visualization else { return };
+        let bytes = visualization.bit_data.store_mut().as_mut_slice();
+        let fired = firing.fired().store().as_slice();
+        for area in layout.areas.iter().filter(|area| area.kind == RayonVisualizedAreaKind::AnyNeuron) {
+            let groups = area.first_group.quant_to_usize()..area.first_group.quant_to_usize() + area.number_neurons.div_ceil(NEURONS_PER_GROUP);
+            let is_any_firing = fired[groups].iter().any(|word| *word != 0);
+            bytes[area.start..area.start + VISUALIZATION_AREA_ALIGNMENT_BYTES].copy_from_slice(&[VoxelBitPacked::from(is_any_firing), 0, 0, 0]);
+        }
     }
 
     /// Keeps what neurons did recently, for the areas something looks back at. Must run after the neuron
@@ -822,9 +814,6 @@ pub(super) const MIN_SYNAPSES_PER_TASK: usize = 1024;
 /// visualization as 32 bit words
 const VISUALIZATION_AREA_ALIGNMENT_BYTES: usize = 4;
 
-/// Below this, splitting up the bytes of an area takes longer than writing them
-const VISUALIZATION_MIN_BYTES_PER_TASK: usize = 512;
-
 /// Where the neurons of each cortical area are in the visualization
 pub struct RayonPhase3Visualization<FIQ: FeagiIndexQuantization> {
     /// In the order they are in the visualization, without gaps between them
@@ -838,7 +827,10 @@ pub struct RayonPhase3Visualization<FIQ: FeagiIndexQuantization> {
 /// A cortical area in the visualization. The neuron with local index `i` is bit `i % 8` (least
 /// significant first) of byte `i / 8` from where the area starts
 struct RayonVisualizedArea<FIQ: FeagiIndexQuantization> {
-    engine_neuron_start: EngineNeuronIndex<FIQ::NeuronIndexCountQuant>,
+    area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    /// Its first byte
+    start: usize,
+    first_group: NeuronGroupIndex<FIQ::NeuronIndexCountQuant>,
     number_neurons: usize,
     kind: RayonVisualizedAreaKind,
 }
@@ -864,6 +856,12 @@ impl<FIQ: FeagiIndexQuantization> RayonVisualizedArea<FIQ> {
 }
 
 impl<FIQ: FeagiIndexQuantization> RayonPhase3Visualization<FIQ> {
+    /// Each area with what it shows and how many neurons it has, in their order
+    #[cfg(test)]
+    pub(super) fn areas_for_tests(&self) -> Vec<(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, RayonVisualizedAreaKind, usize)> {
+        self.areas.iter().map(|area| (area.area, area.kind, area.number_neurons)).collect()
+    }
+
     pub fn change_counter(&self) -> VisualizationStructureChangeCounter {
         self.change_counter
     }
@@ -873,12 +871,13 @@ impl<FIQ: FeagiIndexQuantization> RayonPhase3Visualization<FIQ> {
     #[cfg(feature = "allow-reshape-edits")]
     pub fn add_area(
         &mut self,
-        engine_neuron_start: EngineNeuronIndex<FIQ::NeuronIndexCountQuant>,
+        area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        first_group: NeuronGroupIndex<FIQ::NeuronIndexCountQuant>,
         number_neurons: usize,
         kind: RayonVisualizedAreaKind,
     ) -> Option<NeuronVisualizationVoxelByteIndex<FIQ::NeuronIndexCountQuant>> {
-        let area = RayonVisualizedArea { engine_neuron_start, number_neurons, kind };
         let start = self.number_bytes;
+        let area = RayonVisualizedArea { area, start, first_group, number_neurons, kind };
         let end = start + area.number_bytes();
         if end * VoxelBitPacked::BITS as usize > NeuronVisualizationVoxelBitIndex::<FIQ::NeuronIndexCountQuant>::QUANT_MAX_USIZE {
             return None;
@@ -894,18 +893,18 @@ impl<FIQ: FeagiIndexQuantization> RayonPhase3Visualization<FIQ> {
 impl<FIQ: FeagiIndexQuantization> RayonPhase3Visualization<FIQ> {
     /// Takes the area with these neurons out of the visualization, and gives the byte it started at and how many bytes it took. The areas
     /// behind it start that many bytes earlier. None if there is no such area, in which case nothing changed
-    pub fn remove_area(&mut self, engine_neuron_start: usize, number_neurons: usize) -> Option<(usize, usize)> {
-        let place = self
-            .areas
-            .iter()
-            .position(|area| area.engine_neuron_start.quant_to_usize() == engine_neuron_start && area.number_neurons == number_neurons)?;
-        let start: usize = self.areas[..place].iter().map(RayonVisualizedArea::number_bytes).sum();
-        let bytes = self.areas.remove(place).number_bytes();
-        // Phase 3 cuts the flags with the neurons, so the areas behind it read from where their neurons are now
-        for area in &mut self.areas {
-            if area.engine_neuron_start.quant_to_usize() >= engine_neuron_start + number_neurons {
-                area.engine_neuron_start = EngineNeuronIndex::quant_from_usize_unchecked(area.engine_neuron_start.quant_to_usize() - number_neurons);
-            }
+    pub fn remove_area(
+        &mut self,
+        area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        number_groups: usize,
+    ) -> Option<(usize, usize)> {
+        let place = self.areas.iter().position(|known| known.area == area)?;
+        let removed = self.areas.remove(place);
+        let (start, bytes) = (removed.start, removed.number_bytes());
+        // The firing phase cuts out the groups with the neurons, so those behind it move up too
+        for area in &mut self.areas[place..] {
+            area.start -= bytes;
+            area.first_group = NeuronGroupIndex::quant_from_usize_unchecked(area.first_group.quant_to_usize() - number_groups);
         }
         self.number_bytes -= bytes;
         self.change_counter.0 = self.change_counter.0.wrapping_add(1);
@@ -969,6 +968,10 @@ pub struct RayonTableCorticalElement<FIQ: FeagiIndexQuantization> {
     pub memory_modulation: MemoryModulationIndex<FIQ::CorticalAreaIndexCountQuant>,
     /// Where the neuron history keeps the last fire of the area's first neuron. None if nothing needs it
     pub last_fire_start: Option<NeuronHistoryIndex<FIQ::NeuronIndexCountQuant>>,
+    /// The first of its groups of neurons in the firing phase
+    pub first_group: NeuronGroupIndex<FIQ::NeuronIndexCountQuant>,
+    /// Where its first group goes in the visualization. None if the area shows as a single voxel
+    pub visualization_start: Option<NeuronVisualizationVoxelByteIndex<FIQ::NeuronIndexCountQuant>>,
     /// Where the inputs on their way to the area are. None if they all arrive in the next burst
     pub delayed_inputs: Option<DelayedInputsIndex<FIQ::CorticalAreaIndexCountQuant>>,
     // engine alerts
