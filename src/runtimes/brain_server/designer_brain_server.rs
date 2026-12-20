@@ -13,7 +13,7 @@ use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_comma
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::FeagiWorkerSpawnError;
 use feagi_basis::target_frequency::{TargetFrequency, TargetFrequencyError};
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
+use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 use feagi_connectome::connectome_basis::visualization::BurstVisualizationData;
 use feagi_connectome::connectome_burst::burst_basis::visualization::{AllocVisualizationTransmitter, BurstEngineVisualizationFull};
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
@@ -34,8 +34,9 @@ use feagi_interop::transport::zenoh::zenoh_worker_builder::{FeagiBuildZenohWorke
 
 type ChannelBackend = FeagiRequestResponseChannelsAllocBackend;
 
-/// The quantization of the brain server's connectome
-type FIQ = FeagiIndexQuantizationStandard;
+/// The quantization of the brain server's connectome. Genome files and the migrator use the same one, so that the
+/// server can start from them
+type FIQ = FeagiIndexQuantizationLegacy;
 
 /// How the burst engine publishes visualization
 type Visualization = BurstEngineVisualizationFull<FIQ, AllocVisualizationTransmitter<FIQ>>;

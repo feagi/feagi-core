@@ -687,6 +687,79 @@ fn attractivity_delay_and_modulators_skip_the_connection() {
     assert!(only_connection(&migrated).converted);
 }
 
+/// Converts one connection with the given value in one field, and says why it was skipped, if it was
+fn skip_reason_with(key: &str, value: Value) -> Option<String> {
+    let all = patterns(json!([[["*", "*", "*"], ["*", "*", "*"]]]));
+    let (a, b) = (custom(1), custom(2));
+    let mut first = area("A", [2, 2, 2], 1);
+    let mut connection = rule("m");
+    connection[key] = value;
+    connect(&mut first, &b, connection);
+    let migrated = run(&genome(vec![(a, first), (b, area("B", [2, 2, 2], 1))], json!({"m": all})));
+    skip_reason(&migrated).map(str::to_string)
+}
+
+/// The old core reads the attractivity as an unsigned whole number, keeps it in one byte (cutting
+/// off the rest), and a missing value or any other number is 100
+#[test]
+fn attractivity_follows_how_the_old_core_reads_it() {
+    for (value, expected) in [
+        (json!(0), Some(SKIP_CONNECTION_ATTRACTIVITY)),
+        (json!(99), Some(SKIP_CONNECTION_ATTRACTIVITY)),
+        (json!(100), None),
+        (json!(255), None),
+        (json!(256), Some(SKIP_CONNECTION_ATTRACTIVITY_WRAPS)),
+        (json!(300), Some(SKIP_CONNECTION_ATTRACTIVITY_WRAPS)),
+        (json!(355), Some(SKIP_CONNECTION_ATTRACTIVITY_WRAPS)),
+        // 356 is 100 in one byte, so every synapse is wired
+        (json!(356), None),
+        (json!(1000), None),
+        (json!(1100), Some(SKIP_CONNECTION_ATTRACTIVITY_WRAPS)),
+        // Not whole and unsigned: read as the default
+        (json!(50.0), None),
+        (json!(50.5), None),
+        (json!(300.0), None),
+        (json!(-5), None),
+        (json!(-300), None),
+    ] {
+        assert_eq!(skip_reason_with("synapse_attractivity", value.clone()).as_deref(), expected, "{value}");
+    }
+}
+
+/// The old core reads the delay as an unsigned whole number in one byte, refuses 0, and reads a
+/// missing value, any other number, and one above 255, as 1
+#[test]
+fn delay_follows_how_the_old_core_reads_it() {
+    for (value, expected) in [
+        (json!(0), Some(SKIP_CONNECTION_DELAY_ZERO)),
+        (json!(1), None),
+        (json!(2), Some(SKIP_CONNECTION_DELAY)),
+        (json!(255), Some(SKIP_CONNECTION_DELAY)),
+        (json!(256), None),
+        (json!(100000), None),
+        (json!(0.0), None),
+        (json!(0.5), None),
+        (json!(3.0), None),
+        (json!(2.5), None),
+        (json!(-1), None),
+    ] {
+        assert_eq!(skip_reason_with("synaptic_delay_bursts", value.clone()).as_deref(), expected, "{value}");
+    }
+}
+
+#[test]
+fn a_missing_attractivity_and_delay_convert() {
+    // `rule` sets the delay, so take it away as well
+    let all = patterns(json!([[["*", "*", "*"], ["*", "*", "*"]]]));
+    let (a, b) = (custom(1), custom(2));
+    let mut first = area("A", [2, 2, 2], 1);
+    let mut connection = rule("m");
+    connection.as_object_mut().unwrap().remove("synaptic_delay_bursts");
+    connect(&mut first, &b, connection);
+    let migrated = run(&genome(vec![(a, first), (b, area("B", [2, 2, 2], 1))], json!({"m": all})));
+    assert!(only_connection(&migrated).converted);
+}
+
 #[test]
 fn several_neurons_per_destination_voxel_skip_the_connection() {
     let all = patterns(json!([[["*", "*", "*"], ["*", "*", "*"]]]));

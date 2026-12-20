@@ -6,7 +6,7 @@
 use crate::constants::*;
 use crate::error::MigrateError;
 use crate::ids::unique_id;
-use crate::input::{ModulatorsV7, MorphologyV7, RuleV7};
+use crate::input::{ModulatorsV7, MorphologyV7, OldCoreNumber, RuleV7};
 use crate::old_projector;
 use crate::report::RuleEntry;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
@@ -70,9 +70,12 @@ pub struct ConnectionSettings {
 /// The checks that do not depend on the morphology: a connection that the new core would wire
 /// differently is skipped
 pub fn check_connection(rule: &RuleV7) -> Result<ConnectionSettings, &'static str> {
-    let delay = rule.synaptic_delay_bursts.unwrap_or(DEFAULT_SYNAPTIC_DELAY);
-    if !delay.is_finite() || delay > NO_EXTRA_DELAY {
-        return Err(SKIP_CONNECTION_DELAY);
+    // The old core reads both values as unsigned whole numbers, and anything else, or a missing
+    // value, as the default. A delay above 255 does not fit its byte and is read as 1 as well
+    match rule.synaptic_delay_bursts.and_then(OldCoreNumber::whole) {
+        Some(0) => return Err(SKIP_CONNECTION_DELAY_ZERO),
+        Some(delay) if delay > NO_EXTRA_DELAY && delay <= u64::from(u8::MAX) => return Err(SKIP_CONNECTION_DELAY),
+        _ => {}
     }
     let has_modulators = match &rule.modulators {
         None => false,
@@ -82,9 +85,10 @@ pub fn check_connection(rule: &RuleV7) -> Result<ConnectionSettings, &'static st
     if has_modulators {
         return Err(SKIP_CONNECTION_MODULATORS);
     }
-    let attractivity = rule.synapse_attractivity.unwrap_or(DEFAULT_SYNAPSE_ATTRACTIVITY);
-    if !attractivity.is_finite() || attractivity < FULL_ATTRACTIVITY {
-        return Err(SKIP_CONNECTION_ATTRACTIVITY);
+    // The old core keeps the whole number in one byte, cutting off the rest, and a synapse is wired
+    // if a random number from 0 to 99 is below it
+    if let Some(attractivity) = rule.synapse_attractivity.and_then(OldCoreNumber::whole).filter(|&value| (value as u8) < FULL_ATTRACTIVITY) {
+        return Err(if attractivity > u64::from(u8::MAX) { SKIP_CONNECTION_ATTRACTIVITY_WRAPS } else { SKIP_CONNECTION_ATTRACTIVITY });
     }
     let multiplier = rule.post_synaptic_current_multiplier.unwrap_or(DEFAULT_MULTIPLIER) as f32;
     if !multiplier.is_finite() {

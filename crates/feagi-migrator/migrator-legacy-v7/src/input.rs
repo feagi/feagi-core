@@ -97,14 +97,34 @@ pub enum ConnectionV7 {
     List(Vec<IgnoredAny>),
 }
 
+/// A number of a connection that the old core reads as an unsigned whole number only
+/// (`serde_json::Value::as_u64`). It treats a fraction, a negative number and one written with a
+/// decimal point, like `3.0`, as if the field was missing
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(untagged)]
+pub enum OldCoreNumber {
+    Whole(u64),
+    Other(f64),
+}
+
+impl OldCoreNumber {
+    /// What the old core reads, if anything
+    pub fn whole(self) -> Option<u64> {
+        match self {
+            OldCoreNumber::Whole(value) => Some(value),
+            OldCoreNumber::Other(_) => None,
+        }
+    }
+}
+
 /// A connection in the dictionary form (the fields of `mapping_rule_schema.rs`)
 #[derive(Debug, Clone, Deserialize)]
 pub struct RuleV7 {
     pub morphology_id: Option<String>,
     #[serde(rename = "postSynapticCurrent_multiplier")]
     pub post_synaptic_current_multiplier: Option<f64>,
-    pub synaptic_delay_bursts: Option<f64>,
-    pub synapse_attractivity: Option<f64>,
+    pub synaptic_delay_bursts: Option<OldCoreNumber>,
+    pub synapse_attractivity: Option<OldCoreNumber>,
     pub plasticity_flag: Option<bool>,
     pub modulators: Option<ModulatorsV7>,
     pub seed: Option<SeedV7>,

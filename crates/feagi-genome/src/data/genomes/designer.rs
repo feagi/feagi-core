@@ -51,7 +51,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
     }
 
-    pub async fn new_from_storage<Density: GenesisDensity>(storage: GenomeStorage<FIQ, Density>, connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>) -> Self {
+    pub async fn new_from_storage<Density: GenesisDensity>(mut storage: GenomeStorage<FIQ, Density>, connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>) -> Self {
 
         // NOTE: Assuming Genome Storage is valid, as it is to be validated on all build methods
 
@@ -77,7 +77,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
         //TODO for connectivity_rule in storage.
 
-        for (region_id, region) in storage.inner_brain_regions {
+        // Parents first, as a region can only be added below a region that is already there
+        let mut regions: HashMap<BrainRegionID, _> = core::mem::take(&mut storage.inner_brain_regions);
+        let order: Vec<BrainRegionID> = match GenomeStorage::<FIQ, Density>::inner_regions_parents_first(&designer.root_brain_region.0.hierarchy.root_id, regions.iter().map(|(id, region)| ((), id, region)).collect()) {
+            Ok(ordered) => ordered.into_iter().map(|(_, id, _)| *id).collect(),
+            Err(region_id) => panic!("Brain region {region_id} cannot be reached from the root region"),
+        };
+        for region_id in order {
+            let region = regions.remove(&region_id).expect("The region was just listed");
             designer.insert_inner_brain_region(region_id, region);
         }
 
