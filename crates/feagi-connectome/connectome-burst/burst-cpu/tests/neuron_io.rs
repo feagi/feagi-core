@@ -3,7 +3,7 @@
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
+    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronIoError, NeuronSignal};
@@ -68,10 +68,14 @@ fn add_area(engine: &mut Engine, neurogenesis: NMEnum<NMNeurogenesisStorageOrGen
 
 /// An area of 4 legacy neurons that send the potential they fire with
 fn add_legacy_area(engine: &mut Engine, threshold: f32, rests_for: f32, keeps_charge: bool) -> EngineCorticalIndex<u16> {
+    add_area(engine, legacy_neurogenesis(NEURONS, threshold, rests_for, keeps_charge)).0
+}
+
+fn legacy_neurogenesis(neurons: usize, threshold: f32, rests_for: f32, keeps_charge: bool) -> NMEnum<NMNeurogenesisStorageOrGeneratorTag<Fiq>> {
     let zero = CorticalAreaNeuronPotential::QUANT_ZERO;
     let generator = NeurogenesisGeneratorUniformDefault {
         universal_properties: universal_properties(1.0),
-        neuron_layout: layout(NEURONS),
+        neuron_layout: layout(neurons),
         cortical_properties: NMFeagiLegacyDataCorticalProperties {
             refractory_period: Period::new(rests_for),
             firing_threshold: CorticalAreaNeuronPotential::new(threshold),
@@ -96,13 +100,7 @@ fn add_legacy_area(engine: &mut Engine, threshold: f32, rests_for: f32, keeps_ch
             refractory_countdown: Period::QUANT_ZERO,
         },
     };
-    add_area(
-        engine,
-        NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(
-            generator,
-        ))),
-    )
-    .0
+    NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator)))
 }
 
 /// Every neuron of `source` sends to every neuron of `destination`
@@ -123,7 +121,7 @@ fn connect(engine: &mut Engine, source: EngineCorticalIndex<u16>, destination: E
 fn engine() -> Engine {
     let (transmitter, _) = FeagiChannelAllocBuilder::create_channels(2);
     block_on_thread(<Engine as BurstEngine<Fiq, Visualization>>::init_burst_engine(
-        CPURayonBurstEngineInitParameters { run_seed: 1 },
+        CPURayonBurstEngineInitParameters { run_seed: 1, ..Default::default() },
         BurstEngineIndex(0),
         transmitter,
     ))
@@ -267,4 +265,27 @@ fn a_removed_area_takes_no_input_and_gives_no_fires() {
     let mut seen = 0;
     assert_eq!(engine.for_each_fired_neuron(removed, |_| seen += 1), Err(NeuronIoError::UnknownArea));
     assert_eq!(seen, 0);
+}
+
+/// After a resize, input for the area goes to its new neurons: where it starts and how many it has, not what they were. The area behind it
+/// moved when the resized area got its neurons at the end
+#[test]
+fn a_resized_area_takes_input_for_its_new_neurons() {
+    let mut engine = engine();
+    let resized = add_legacy_area(&mut engine, 1.0, 0.0, false);
+    let behind = add_legacy_area(&mut engine, 1.0, 0.0, false);
+    assert_eq!(engine.add_neuron_input(resized, &signals(&[(5, 5.0)])), Err(NeuronIoError::UnknownNeuron));
+
+    for neurons in [6, 2] {
+        let step = ConnectomeReshapeStepCorticalAreaResize { area: resized, cortical_area_neurogenesis: legacy_neurogenesis(neurons, 1.0, 0.0, false), mappings: vec![] };
+        assert!(block_on_thread(engine.run_connectome_edit(step.into())).is_ok());
+        // Neurons of the new size take input, and the next one does not
+        assert_eq!(engine.add_neuron_input(resized, &signals(&[(neurons, 5.0)])), Err(NeuronIoError::UnknownNeuron));
+        engine.add_neuron_input(resized, &signals(&[(neurons - 1, 5.0)])).unwrap();
+        engine.add_neuron_input(behind, &signals(&[(0, 5.0)])).unwrap();
+        let [fired_resized, fired_behind] = burst(&mut engine, [resized, behind]);
+        assert_eq!(fired_resized, vec![neurons - 1], "the last neuron of the area as it is now");
+        assert_eq!(fired_behind, vec![0], "the area behind kept its own neurons");
+        assert_eq!(burst(&mut engine, [resized, behind]), [NOTHING, NOTHING], "nothing else was set off");
+    }
 }

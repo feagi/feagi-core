@@ -140,6 +140,53 @@ impl<FIQ: FeagiIndexQuantization> RayonDelayedInputs<FIQ> {
         self.areas.store_mut().remove(area.quant_to_usize());
     }
 
+    /// Starts the rings of an area over for `neurons` neurons: nothing is on its way, whatever the number of neurons was. The slots and
+    /// the length of the rings stay, so the lay-out that follows finds the area as it was
+    #[cfg(feature = "allow-reshape-edits")]
+    pub fn restart_area(&mut self, area: DelayedInputsIndex<FIQ::CorticalAreaIndexCountQuant>, level: DecimalQuantizationLevel, neurons: usize) {
+        if let Some(area) = self.areas.get_mut(area) {
+            let places = neurons * area.ring_length;
+            area.pending = Default::default();
+            area.pending.grow(level, places);
+            area.has_pending = QuantIndexedVector::new_uniform(NeuronInputSlotIndex::quant_from_usize_unchecked(places), false);
+        }
+    }
+
+    /// How long the rings of an area are now, in bursts. 0 for an area without
+    #[cfg(feature = "allow-reshape-edits")]
+    pub fn ring_length_of(&self, area: Option<DelayedInputsIndex<FIQ::CorticalAreaIndexCountQuant>>) -> usize {
+        area.and_then(|index| self.areas.get(index)).map_or(0, |area| area.ring_length)
+    }
+
+    /// How many areas have rings
+    #[cfg(test)]
+    pub fn number_of_areas(&self) -> usize {
+        self.areas.len()
+    }
+
+    /// Of an area with rings: the length of its rings, the places of all its neurons, the places pending can hold, the number of its delays, and
+    /// where its input slots start
+    #[cfg(test)]
+    pub fn shape_of(&self, area: DelayedInputsIndex<FIQ::CorticalAreaIndexCountQuant>, level: DecimalQuantizationLevel) -> Option<(usize, usize, usize, usize, usize)> {
+        let area = self.areas.get(area)?;
+        Some((area.ring_length, area.has_pending.len(), area.pending.len_of(level)?, area.delays.len(), area.slots_start))
+    }
+
+    /// What the rings and delays of all areas take, from the lengths of what they hold
+    pub fn bytes_held(&self) -> usize {
+        self.areas
+            .store()
+            .iter()
+            .map(|area| {
+                let pending = area.pending.float_16.len() * core::mem::size_of::<CorticalAreaNeuronPotential<half::f16>>()
+                    + area.pending.bfloat_16.len() * core::mem::size_of::<CorticalAreaNeuronPotential<half::bf16>>()
+                    + area.pending.float_32.len() * core::mem::size_of::<CorticalAreaNeuronPotential<f32>>()
+                    + area.pending.float_64.len() * core::mem::size_of::<CorticalAreaNeuronPotential<f64>>();
+                pending + area.has_pending.len() * core::mem::size_of::<bool>() + area.delays.len() * core::mem::size_of::<SynapticDelay>()
+            })
+            .sum()
+    }
+
     /// Drops everything on its way to an area
     // TODO call this from the reset of an area, once there is one
     #[allow(dead_code)]
@@ -157,4 +204,19 @@ impl<FIQ: FeagiIndexQuantization> AreaWithDelayedInputs<FIQ> {
     fn place_in_ring(&self, bursts_run: u64) -> usize {
         (bursts_run % self.ring_length as u64) as usize
     }
+}
+
+/// What the rings and delays of an area take, for the bytes a step is about to add: `neurons` neurons with rings of `ring_length` places,
+/// and a delay for each of `slots` input slots
+#[cfg(feature = "allow-reshape-edits")]
+pub fn bytes_of_rings(level: DecimalQuantizationLevel, neurons: usize, ring_length: usize, slots: usize) -> usize {
+    let potential = match level {
+        DecimalQuantizationLevel::F16 => core::mem::size_of::<CorticalAreaNeuronPotential<half::f16>>(),
+        DecimalQuantizationLevel::BF16 => core::mem::size_of::<CorticalAreaNeuronPotential<half::bf16>>(),
+        DecimalQuantizationLevel::F32 => core::mem::size_of::<CorticalAreaNeuronPotential<f32>>(),
+        DecimalQuantizationLevel::F64 => core::mem::size_of::<CorticalAreaNeuronPotential<f64>>(),
+        DecimalQuantizationLevel::StorageF8 => 0,
+    };
+    neurons.saturating_mul(ring_length).saturating_mul(potential + core::mem::size_of::<bool>())
+        + slots.saturating_mul(core::mem::size_of::<SynapticDelay>())
 }

@@ -68,7 +68,7 @@ impl Circuit {
 
     fn in_engine(engine_index: u8, run_seed: u64, idle_bursts: usize, neurons: usize, areas: usize) -> Self {
         let (transmitter, receiver) = FeagiChannelAllocBuilder::create_channels(2);
-        let parameters = CPURayonBurstEngineInitParameters { run_seed };
+        let parameters = CPURayonBurstEngineInitParameters { run_seed, ..Default::default() };
         let mut engine = block_on_thread(<Engine as BurstEngine<Fiq, Visualization>>::init_burst_engine(parameters, BurstEngineIndex(engine_index), transmitter)).unwrap();
         for _ in 0..idle_bursts {
             block_on_thread(engine.run_burst(false));

@@ -637,6 +637,11 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
             .any(|memory| memory.replay.as_ref().is_some_and(|replay| replay.twins.iter().any(|twin| twin.twin == area)))
     }
 
+    /// If a memory area watches the area
+    pub(super) fn is_source(&self, area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>) -> bool {
+        self.sources.iter().any(|source| source.cortical_index == area)
+    }
+
     /// Takes an area out of everything memory keeps. A memory area goes with its inputs. A source goes from the inputs of the memory areas
     /// that watch it, with the twin made for each, and from `sources`. The neurons of the areas behind it are `neurons.len()` earlier
     /// now, and `model` is where its neurons were among those of the memory model, if it is a memory area. `frames` is the place the

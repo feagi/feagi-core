@@ -9,6 +9,9 @@ use crate::parallel_burst_engines::rayon_engine::connectome::{
     with_neuron_model, RayonConnectome, RayonDataAxonBundleModelElement, RayonDataSynapseModelElement, RayonNeuronModel, RayonSynapseElement, RayonSynapseModel,
     RayonTableAxonBundleElement,
 };
+use crate::parallel_burst_engines::rayon_engine::memory_limit::{
+    bytes_of_bundle_table_element, bytes_per_input_slot, bytes_per_spike_train, bytes_per_synapse, Estimate,
+};
 use crate::shared_structs::{InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots};
 use connectome_basis::modulation::MappingModulationIndex;
 use burst_basis::connectome_reshaping::{
@@ -23,7 +26,7 @@ use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_mul
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, EngineAxonBundleIndex, EngineSynapseIndex, SynapseCount, SynapseV2VModelParameter};
+use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, EngineAxonBundleIndex, EngineSynapseIndex, SynapseCount, SynapseModelAxonBundleQuantIndex, SynapseV2VModelParameter};
 use core::ops::Range;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
@@ -44,14 +47,20 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
     }
 }
 
+/// An area an axon bundle joins, and where its neurons start in the engine
+pub(super) struct Endpoint<FIQ: FeagiIndexQuantization> {
+    pub(super) index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub(super) neuron_start: usize,
+}
+
 /// Where the input slots of an area will be
 pub(super) struct InputSlotsPlan {
-    level: DecimalQuantizationLevel,
+    pub(super) level: DecimalQuantizationLevel,
     /// Synapses entering each neuron of the area, by local index
     inputs_per_neuron: Vec<usize>,
     slots: Range<usize>,
     /// How many slots must be added for `slots` to exist
-    additional_slots: usize,
+    pub(super) additional_slots: usize,
     /// The free slots of this quantization once `slots` is in use
     free_after: Vec<Range<usize>>,
     /// Of all mappings into the area
@@ -87,9 +96,98 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         }
         let input_slots_plan = self.plan_input_slots(&destination_index, Some((&mapper, delay)), data)?;
 
+        // The limit, before the first change
+        let mut needed = data
+            .estimate_held()
+            .items(mapper.number_of_neuron_pairs().quant_to_usize(), bytes_per_synapse::<FIQ, SM>())
+            .items(input_slots_plan.additional_slots, bytes_per_input_slot(input_slots_plan.level))
+            .bytes(bytes_of_new_rings(
+                input_slots_plan.level,
+                input_slots_plan.inputs_per_neuron.len(),
+                input_slots_plan.slots.len(),
+                input_slots_plan.longest_delay,
+                data.delayed_inputs.ring_length_of(data.table_cortical.cortical_lookups.get(destination_index).and_then(|area| area.delayed_inputs)),
+            ));
+        if !is_slot_reused {
+            needed = needed.bytes(bytes_of_bundle_table_element::<FIQ>());
+        }
+        if !self.has_free_model_bundle_slot(SM::DEFINITION) {
+            needed = needed.bytes(core::mem::size_of::<RayonDataAxonBundleModelElement<SM>>());
+        }
+        if needs_dynamics::<SM>() {
+            needed = needed.bytes(core::mem::size_of::<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>());
+        }
+        let spike_train_bursts = SM::spike_train_bursts(synaptogenesis.axon_bundle_properties());
+        if spike_train_bursts > 0 {
+            needed = self.add_spike_train_bytes(needed, &[source_index, destination_index], spike_train_bursts, data)?;
+        }
+        needed.check::<FIQ>(self.most_bytes())?;
+
         // Nothing below can fail unless the connectome is already corrupted
+        let axon_bundle = self.write_mapping(
+            None,
+            Endpoint { index: source_index, neuron_start: source_neuron_start },
+            Endpoint { index: destination_index, neuron_start: destination_neuron_start },
+            None,
+            synaptogenesis,
+            delay,
+            data,
+        )?;
+        self.area_details_mut(&source_index)?.outgoing_axon_bundles.push(axon_bundle);
+        self.area_details_mut(&destination_index)?.incoming_axon_bundles.push(axon_bundle);
+
+        self.lay_out_input_slots(&destination_index, input_slots_plan, data)?;
+        self.recount_outgoing_connections(&source_index, data)?;
+        if spike_train_bursts > 0 {
+            for area in [source_index, destination_index] {
+                let neurons = number_neurons(self.area_details(&area)?);
+                data.firing.keep_spike_trains(area, neurons, spike_train_bursts);
+            }
+        }
+        Ok(axon_bundle)
+    }
+
+    /// What keeping spike trains of `bursts` for these areas adds to `needed`, for those whose trains don't reach that far yet
+    pub(super) fn add_spike_train_bytes(
+        &self,
+        mut needed: Estimate,
+        areas: &[EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>],
+        bursts: usize,
+        data: &RayonConnectome<FIQ>,
+    ) -> Result<Estimate, ConnectomeReshapeError<FIQ>> {
+        for (place, area) in areas.iter().enumerate() {
+            if areas[..place].contains(area) {
+                continue;
+            }
+            let kept = data.firing.spike_train_bursts(area);
+            if kept < bursts {
+                let neurons = number_neurons(self.area_details(area)?);
+                needed = needed.items(neurons, bytes_per_spike_train(bursts) - bytes_per_spike_train(kept));
+            }
+        }
+        Ok(needed)
+    }
+
+    /// Writes the synapses of an axon bundle at the end of the synapse arrays, and its data in the tables. `slot` is the slot of an axon
+    /// bundle that exists, as in a resize, and else a free slot is taken or a new one made. With `model_slot`, the data of the axon bundle
+    /// in its synapse model goes there. Changes no list of areas, and lays out no input slots
+    pub(super) fn write_mapping<SM: RayonSynapseModel>(
+        &mut self,
+        slot: Option<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>,
+        source: Endpoint<FIQ>,
+        destination: Endpoint<FIQ>,
+        model_slot: Option<SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>>,
+        synaptogenesis: impl VoxelToVoxelSynaptogenesis<FIQ, SM>,
+        delay: SynapticDelay,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, ConnectomeReshapeError<FIQ>> {
+        let (source_index, destination_index) = (source.index, destination.index);
+        let (source_neuron_start, destination_neuron_start) = (source.neuron_start, destination.neuron_start);
+        let mapper = synaptogenesis.connectivity_rule().clone();
+        let synapse_start = data.phase_5_synapse_dynamics.synapses.len();
+        let number_bundles = data.table_axon_bundle.axon_bundle_lookups.len();
         let engine_synapse_start = EngineSynapseIndex::quant_from_usize_unchecked(synapse_start);
-        let reused_axon_bundle = self.take_free_axon_bundle();
+        let reused_axon_bundle = slot.or_else(|| self.take_free_axon_bundle());
         let axon_bundle = reused_axon_bundle.unwrap_or_else(|| EngineAxonBundleIndex::quant_from_usize_unchecked(number_bundles));
 
         let mut is_stored = true;
@@ -115,9 +213,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             });
         }
         let (properties, internal, scratch, variance) = synaptogenesis.into_axon_bundle_data();
-        let spike_train_bursts = SM::spike_train_bursts(&properties);
         let model_element = RayonDataAxonBundleModelElement { properties, internal, scratch, variance };
-        let model_axon_bundle_quant_start = match self.take_free_model_bundle(SM::DEFINITION) {
+        let model_axon_bundle_quant_start = match model_slot.or_else(|| self.take_free_model_bundle(SM::DEFINITION)) {
             Some(slot) => {
                 collections.axon_bundles.set(slot, model_element).ok_or(ConnectomeReshapeError::UnknownFailure)?;
                 slot
@@ -141,7 +238,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             None => data.table_axon_bundle.axon_bundle_lookups.push(table_element).is_ok(),
         };
         // Only bundles with data to change have dynamics to run
-        if !(<SM::AxonBundleDataInternal as SynapseV2VModelParameter<SM>>::CAN_SKIP && <SM::AxonBundleDataScratch as SynapseV2VModelParameter<SM>>::CAN_SKIP) {
+        if needs_dynamics::<SM>() {
             is_stored &= data.phase_4_axon_bundle_dynamics.axon_bundle_indexes_dynamics.push(axon_bundle).is_ok();
         }
         if !is_stored {
@@ -152,17 +249,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         match reused_axon_bundle {
             Some(slot) => *self.axon_bundles.get_mut(slot.quant_to_usize()).ok_or(ConnectomeReshapeError::UnknownFailure)? = Some(details),
             None => self.axon_bundles.push(Some(details)),
-        }
-        self.area_details_mut(&source_index)?.outgoing_axon_bundles.push(axon_bundle);
-        self.area_details_mut(&destination_index)?.incoming_axon_bundles.push(axon_bundle);
-
-        self.lay_out_input_slots(&destination_index, input_slots_plan, data)?;
-        self.recount_outgoing_connections(&source_index, data)?;
-        if spike_train_bursts > 0 {
-            for area in [source_index, destination_index] {
-                let neurons = number_neurons(self.area_details(&area)?);
-                data.firing.keep_spike_trains(area, neurons, spike_train_bursts);
-            }
         }
         Ok(axon_bundle)
     }
@@ -352,13 +438,28 @@ fn set_outgoing_connections<FIQ: FeagiIndexQuantization, NM: RayonNeuronModel>(
     Ok(())
 }
 
-fn number_neurons<FIQ: FeagiIndexQuantization>(details: &CorticalAreaDetails<FIQ>) -> usize {
+/// What the rings of an area take after its input slots are laid out again, while the old ones are still there. `longest` is the longest
+/// delay into the area, `old_ring` the length of its rings now. As the lay-out does, an area that has rings keeps them
+pub(super) fn bytes_of_new_rings(level: DecimalQuantizationLevel, neurons: usize, slots: usize, longest: SynapticDelay, old_ring: usize) -> usize {
+    let wanted = if longest > SynapticDelay::SHORTEST { usize::from(longest.bursts()) } else { 0 };
+    match wanted.max(old_ring) {
+        0 => 0,
+        ring => crate::parallel_burst_engines::rayon_engine::delayed_inputs::bytes_of_rings(level, neurons, ring, slots),
+    }
+}
+
+/// If an axon bundle of synapse model `SM` has dynamics to run in phase 4
+pub(super) fn needs_dynamics<SM: RayonSynapseModel>() -> bool {
+    !(<SM::AxonBundleDataInternal as SynapseV2VModelParameter<SM>>::CAN_SKIP && <SM::AxonBundleDataScratch as SynapseV2VModelParameter<SM>>::CAN_SKIP)
+}
+
+pub(super) fn number_neurons<FIQ: FeagiIndexQuantization>(details: &CorticalAreaDetails<FIQ>) -> usize {
     let (start, end) = details.occupied_phase_2_engine_neuron_slots;
     end.quant_to_usize() - start.quant_to_usize()
 }
 
 /// If a vector indexed by `Q` can grow by `additional` elements
-fn fits<Q: QuantizedUnsignedIntegerTrait>(length: usize, additional: usize) -> bool {
+pub(super) fn fits<Q: QuantizedUnsignedIntegerTrait>(length: usize, additional: usize) -> bool {
     length.checked_add(additional).is_some_and(|total| total <= Q::QUANT_MAX_USIZE)
 }
 
@@ -380,7 +481,7 @@ pub(super) fn give_back(free: &mut Vec<Range<usize>>, range: Range<usize>) {
 
 /// Takes `count` from the first free range large enough. If there is none, the range returned is at
 /// the end, so goes past `length`
-fn take_first_fit_or_end(free: &mut Vec<Range<usize>>, count: usize, length: usize) -> Range<usize> {
+pub(super) fn take_first_fit_or_end(free: &mut Vec<Range<usize>>, count: usize, length: usize) -> Range<usize> {
     if count == 0 {
         return 0..0;
     }

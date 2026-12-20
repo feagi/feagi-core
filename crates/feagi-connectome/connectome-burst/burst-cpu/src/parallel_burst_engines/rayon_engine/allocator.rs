@@ -56,9 +56,25 @@ pub struct RayonConnectomeAllocator<FIQ: FeagiIndexQuantization> {
     axon_bundle_model_free_plastic: Vec<SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>>,
     /// Free neuron input slots per membrane potential quantization, in order and never touching
     pub(super) input_slots_free: Vec<(DecimalQuantizationLevel, Vec<Range<usize>>)>,
+    /// The most bytes the arrays of the engine may hold. Adding an area, adding a mapping and resizing refuse before they would pass it
+    most_bytes: u64,
 }
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
+    /// An allocator of an engine that may hold `most_bytes` in its arrays
+    pub(super) fn with_most_bytes(most_bytes: u64) -> Self {
+        Self { most_bytes, ..Self::default() }
+    }
+
+    pub(super) fn most_bytes(&self) -> u64 {
+        self.most_bytes
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_most_bytes(&mut self, most_bytes: u64) {
+        self.most_bytes = most_bytes;
+    }
+
     pub fn get_cortical_details_mut(
         &mut self,
         index: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
@@ -104,6 +120,24 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         self.free_model_bundles(definition).push(index);
     }
 
+    /// If a new area takes a slot of a removed one, and so adds nothing to the table of areas
+    pub(super) fn has_free_area_slot(&self) -> bool {
+        !self.engine_cortical_area_indexes_free.is_empty()
+    }
+
+    /// The same for its data in neuron model `kind`
+    pub(super) fn has_free_model_area_slot(&self, kind: NMKind) -> bool {
+        self.cortical_model_free_slots.iter().any(|(known, free)| *known == kind && !free.is_empty())
+    }
+
+    /// The same for its data in a synapse model
+    pub(super) fn has_free_model_bundle_slot(&self, definition: SMV2VDefinition) -> bool {
+        match definition {
+            SMV2VDefinition::Multiplier(_) => !self.axon_bundle_model_free_multiplier.is_empty(),
+            SMV2VDefinition::Plastic(_) => !self.axon_bundle_model_free_plastic.is_empty(),
+        }
+    }
+
     /// Frees the slot of an area, and its slot among the cortical level data of its neuron model
     pub(super) fn give_free_area(
         &mut self,
@@ -132,6 +166,7 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectomeAllocator<FIQ> {
             axon_bundle_model_free_multiplier: vec![],
             axon_bundle_model_free_plastic: vec![],
             input_slots_free: vec![],
+            most_bytes: crate::parallel_burst_engines::rayon_engine::DEFAULT_MOST_BYTES,
         }
     }
 }
@@ -356,6 +391,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 mod reshaping {
     use super::CorticalAreaDetails;
     use super::RayonConnectomeAllocator;
+    use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, RayonFiring};
     use crate::parallel_burst_engines::rayon_engine::connectome::{
         RayonConnectome, RayonDataCorticalModelElement, RayonDataNeuronModelElement, RayonNeuronModel, RayonTableCorticalElement,
     };
@@ -390,6 +426,7 @@ mod reshaping {
     use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
     use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
     use crate::parallel_burst_engines::rayon_engine::connectome::RayonVisualizedAreaKind;
+    use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
     use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
     use connectome_basis::quantization_levels::FeagiIndexQuantization;
     use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
@@ -410,25 +447,25 @@ mod reshaping {
         ) -> Result<<ConnectomeReshapeStepCorticalAreaAdd<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
             let kind = step.cortical_area_neurogenesis.kind();
             let model = match step.cortical_area_neurogenesis {
-                NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float16(n)) => self.add_model_data::<NMExclusiveDeathQuantFloat16>(n, kind, data),
-                NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::BFloat16(n)) => self.add_model_data::<NMExclusiveDeathQuantBFloat16>(n, kind, data),
-                NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float32(n)) => self.add_model_data::<NMExclusiveDeathQuantFloat32>(n, kind, data),
-                NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float64(n)) => self.add_model_data::<NMExclusiveDeathQuantFloat64>(n, kind, data),
-                NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float16(n)) => self.add_model_data::<NMExclusivePowerQuantFloat16>(n, kind, data),
-                NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::BFloat16(n)) => self.add_model_data::<NMExclusivePowerQuantBFloat16>(n, kind, data),
-                NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(n)) => self.add_model_data::<NMExclusivePowerQuantFloat32>(n, kind, data),
-                NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float64(n)) => self.add_model_data::<NMExclusivePowerQuantFloat64>(n, kind, data),
+                NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float16(n)) => self.add_model_data::<NMExclusiveDeathQuantFloat16>(n, kind, None, data),
+                NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::BFloat16(n)) => self.add_model_data::<NMExclusiveDeathQuantBFloat16>(n, kind, None, data),
+                NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float32(n)) => self.add_model_data::<NMExclusiveDeathQuantFloat32>(n, kind, None, data),
+                NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float64(n)) => self.add_model_data::<NMExclusiveDeathQuantFloat64>(n, kind, None, data),
+                NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float16(n)) => self.add_model_data::<NMExclusivePowerQuantFloat16>(n, kind, None, data),
+                NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::BFloat16(n)) => self.add_model_data::<NMExclusivePowerQuantBFloat16>(n, kind, None, data),
+                NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(n)) => self.add_model_data::<NMExclusivePowerQuantFloat32>(n, kind, None, data),
+                NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float64(n)) => self.add_model_data::<NMExclusivePowerQuantFloat64>(n, kind, None, data),
                 NMEnum::FeagiSimple(NMFeagiSimpleQuantEnum::Standard32Bit(n)) => {
-                    self.add_model_data::<NMFeagiSimpleQuantStandard32Bit>(n, kind, data)
+                    self.add_model_data::<NMFeagiSimpleQuantStandard32Bit>(n, kind, None, data)
                 }
                 NMEnum::FeagiAdvanced(NMFeagiAdvancedQuantEnum::Standard32Bit(n)) => {
-                    self.add_model_data::<NMFeagiAdvancedQuantStandard32Bit>(n, kind, data)
+                    self.add_model_data::<NMFeagiAdvancedQuantStandard32Bit>(n, kind, None, data)
                 }
                 NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(n)) => {
-                    self.add_model_data::<NMFeagiLegacyQuantStandard32Bit>(n, kind, data)
+                    self.add_model_data::<NMFeagiLegacyQuantStandard32Bit>(n, kind, None, data)
                 }
                 NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(n)) => {
-                    self.add_model_data::<NMMemoryFireHashingQuantStandard32Bit>(n, kind, data)
+                    self.add_model_data::<NMMemoryFireHashingQuantStandard32Bit>(n, kind, None, data)
                 }
             }?;
 
@@ -450,47 +487,12 @@ mod reshaping {
             let new_cortical_index =
                 reused_cortical_index.unwrap_or_else(|| EngineCorticalIndex::quant_from_usize_unchecked(data.table_cortical.cortical_lookups.len()));
 
-            let engine_neuron_start = write_or_extend(
-                &mut data.phase_2_neuron_dynamics.neuron_indexes_dynamics,
-                engine_slot,
-                core::iter::repeat_n(new_cortical_index, model.neuron_count),
-            )?;
-            let engine_neuron_end = EngineNeuronIndex::quant_from_usize_unchecked(engine_neuron_start.quant_to_usize() + model.neuron_count);
-
-            // The psp properties are stored at both the cortical and neuron level
+            let PlacedNeurons { start: engine_neuron_start, end: engine_neuron_end, first_group, visualization_start: visualization_start_index } =
+                Self::place_neurons(new_cortical_index, kind, &model, engine_slot, data)?;
+            let visualization_kind = Self::visualization_kind(kind);
             let mut cortical_flags = CorticalAreaUbiquitousFlags::default();
             cortical_flags.set_property_is_psp_uniform(model.is_psp_uniform);
             cortical_flags.set_property_is_psp_using_neuron_potential(model.is_psp_using_neuron_potential);
-            let mut neuron_flags = PerNeuronUbiquitousFlags::default();
-            neuron_flags.set_property_is_psp_uniform(model.is_psp_uniform);
-            neuron_flags.set_property_is_psp_using_neuron_potential(model.is_psp_using_neuron_potential);
-            let flags_start = write_or_extend(
-                &mut data.phase_2_neuron_dynamics.neuron_flags,
-                engine_slot,
-                core::iter::repeat_n(neuron_flags, model.neuron_count),
-            )?;
-            // No mapping can enter a new area yet
-            let inputs_start = write_or_extend(
-                &mut data.phase_6_consolidator_dynamics.neuron_inputs,
-                engine_slot,
-                core::iter::repeat_n(NeuronInputSlots::NONE, model.neuron_count),
-            )?;
-            if flags_start != engine_neuron_start || inputs_start != engine_neuron_start {
-                return Err(ConnectomeReshapeError::UnknownFailure);
-            }
-
-            let visualization_kind = match kind {
-                NMKind::MemoryFireHashing(_) => RayonVisualizedAreaKind::AnyNeuron,
-                _ => RayonVisualizedAreaKind::EveryNeuron,
-            };
-            let first_group = data
-                .firing
-                .add_area(new_cortical_index, engine_neuron_start..engine_neuron_end)
-                .ok_or(ConnectomeReshapeError::ExceedsIndexQuantization)?;
-            let visualization_start_index = data
-                .phase_3_visualization
-                .add_area(new_cortical_index, first_group, model.neuron_count, visualization_kind)
-                .ok_or(ConnectomeReshapeError::ExceedsIndexQuantization)?;
 
             let table = RayonTableCorticalElement {
                 neuron_layout_enum: model.neuron_layout_enum,
@@ -559,26 +561,96 @@ mod reshaping {
         }
     }
 
+
+    impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
+        /// Writes what every neuron of an area has in the engine arrays, at `engine_slot` if given and else at the end, and adds the area to
+        /// the visualization. Gives the neurons of the area and where it starts in the visualization
+        pub(in crate::parallel_burst_engines::rayon_engine) fn place_neurons(
+            cortical_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+            kind: NMKind,
+            model: &AddedModelData<FIQ>,
+            engine_slot: Option<EngineNeuronIndex<FIQ::NeuronIndexCountQuant>>,
+            data: &mut RayonConnectome<FIQ>,
+        ) -> Result<PlacedNeurons<FIQ>, ConnectomeReshapeError<FIQ>> {
+        let engine_neuron_start = write_or_extend(
+                &mut data.phase_2_neuron_dynamics.neuron_indexes_dynamics,
+                engine_slot,
+                core::iter::repeat_n(cortical_index, model.neuron_count),
+            )?;
+            let engine_neuron_end = EngineNeuronIndex::quant_from_usize_unchecked(engine_neuron_start.quant_to_usize() + model.neuron_count);
+
+            // The psp properties are stored at both the cortical and neuron level
+            let mut neuron_flags = PerNeuronUbiquitousFlags::default();
+            neuron_flags.set_property_is_psp_uniform(model.is_psp_uniform);
+            neuron_flags.set_property_is_psp_using_neuron_potential(model.is_psp_using_neuron_potential);
+            let flags_start = write_or_extend(
+                &mut data.phase_2_neuron_dynamics.neuron_flags,
+                engine_slot,
+                core::iter::repeat_n(neuron_flags, model.neuron_count),
+            )?;
+            // No mapping can enter a new area yet
+            let inputs_start = write_or_extend(
+                &mut data.phase_6_consolidator_dynamics.neuron_inputs,
+                engine_slot,
+                core::iter::repeat_n(NeuronInputSlots::NONE, model.neuron_count),
+            )?;
+            if flags_start != engine_neuron_start || inputs_start != engine_neuron_start {
+                return Err(ConnectomeReshapeError::UnknownFailure);
+            }
+
+            let first_group = data
+                .firing
+                .add_area(cortical_index, engine_neuron_start..engine_neuron_end)
+                .ok_or(ConnectomeReshapeError::ExceedsIndexQuantization)?;
+            let visualization_start_index = data
+                .phase_3_visualization
+                .add_area(cortical_index, first_group, model.neuron_count, Self::visualization_kind(kind))
+                .ok_or(ConnectomeReshapeError::ExceedsIndexQuantization)?;
+
+            Ok(PlacedNeurons { start: engine_neuron_start, end: engine_neuron_end, first_group, visualization_start: visualization_start_index })
+        }
+
+        /// What the visualization shows of an area of this neuron model
+        pub(in crate::parallel_burst_engines::rayon_engine) fn visualization_kind(kind: NMKind) -> RayonVisualizedAreaKind {
+            match kind {
+                NMKind::MemoryFireHashing(_) => RayonVisualizedAreaKind::AnyNeuron,
+                _ => RayonVisualizedAreaKind::EveryNeuron,
+            }
+        }
+    }
+
+    /// Where the neurons of an area are in the engine and in the visualization
+    pub(in crate::parallel_burst_engines::rayon_engine) struct PlacedNeurons<FIQ: FeagiIndexQuantization> {
+        pub(in crate::parallel_burst_engines::rayon_engine) start: EngineNeuronIndex<FIQ::NeuronIndexCountQuant>,
+        pub(in crate::parallel_burst_engines::rayon_engine) end: EngineNeuronIndex<FIQ::NeuronIndexCountQuant>,
+        /// The first of its groups in the firing phase
+        pub(in crate::parallel_burst_engines::rayon_engine) first_group: NeuronGroupIndex<FIQ::NeuronIndexCountQuant>,
+        pub(in crate::parallel_burst_engines::rayon_engine) visualization_start: NeuronVisualizationVoxelByteIndex<FIQ::NeuronIndexCountQuant>,
+    }
+
     /// Where the neuron model data of a newly added cortical area was placed
-    struct AddedModelData<FIQ: FeagiIndexQuantization> {
-        neuron_layout_enum: NeuronLayoutEnum<FIQ>,
-        neuron_count: usize,
-        neuron_start: NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>,
-        cortical_index: NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>,
-        is_psp_uniform: bool,
-        is_psp_using_neuron_potential: bool,
+    pub(in crate::parallel_burst_engines::rayon_engine) struct AddedModelData<FIQ: FeagiIndexQuantization> {
+        pub(in crate::parallel_burst_engines::rayon_engine) neuron_layout_enum: NeuronLayoutEnum<FIQ>,
+        pub(in crate::parallel_burst_engines::rayon_engine) neuron_count: usize,
+        pub(in crate::parallel_burst_engines::rayon_engine) neuron_start: NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>,
+        pub(in crate::parallel_burst_engines::rayon_engine) cortical_index: NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>,
+        pub(in crate::parallel_burst_engines::rayon_engine) is_psp_uniform: bool,
+        pub(in crate::parallel_burst_engines::rayon_engine) is_psp_using_neuron_potential: bool,
     }
 
     impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
-        fn add_model_data<NM: RayonNeuronModel>(
+        /// `cortical_slot` is the slot among the cortical level data of the neuron model that an area already has, which a resize keeps.
+        /// With one, the neurons go to the end and the memory limit is not asked, as the resize has asked it for the whole step
+        pub(in crate::parallel_burst_engines::rayon_engine) fn add_model_data<NM: RayonNeuronModel>(
             &mut self,
             neurogenesis: NeurogenesisStorageOrGenerator<FIQ, NM>,
             kind: NMKind,
+            cortical_slot: Option<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
             data: &mut RayonConnectome<FIQ>,
         ) -> Result<AddedModelData<FIQ>, ConnectomeReshapeError<FIQ>> {
             match neurogenesis {
-                NeurogenesisStorageOrGenerator::Storage(storage) => self.add_model_data_from_method::<NM, _>(storage, kind, data),
-                NeurogenesisStorageOrGenerator::Generator(generator) => self.add_model_data_from_method::<NM, _>(generator, kind, data),
+                NeurogenesisStorageOrGenerator::Storage(storage) => self.add_model_data_from_method::<NM, _>(storage, kind, cortical_slot, data),
+                NeurogenesisStorageOrGenerator::Generator(generator) => self.add_model_data_from_method::<NM, _>(generator, kind, cortical_slot, data),
             }
         }
 
@@ -588,17 +660,37 @@ mod reshaping {
             &mut self,
             method: M,
             kind: NMKind,
+            cortical_slot: Option<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
             data: &mut RayonConnectome<FIQ>,
         ) -> Result<AddedModelData<FIQ>, ConnectomeReshapeError<FIQ>> {
             let layout = method.get_neuron_layout().clone();
             method.check_against_layout(&layout).map_err(|_| ConnectomeReshapeError::UnknownFailure)?; // TODO validation error variant
             let neuron_count = layout.get_number_neurons_to_allocate_for().quant_to_usize();
+            // Before the first change. A slot of a removed area is reused, so it adds nothing to the tables
+            if cortical_slot.is_none() {
+                let visualization_kind = Self::visualization_kind(kind);
+                let mut needed = data
+                    .estimate_held()
+                    .items(neuron_count, crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_neuron::<FIQ, NM>())
+                    .bytes(RayonFiring::<FIQ>::bytes_of_groups(neuron_count))
+                    .bytes(crate::parallel_burst_engines::rayon_engine::connectome::RayonPhase3Visualization::<FIQ>::bytes_of_area(neuron_count, visualization_kind));
+                if !self.has_free_area_slot() {
+                    needed = needed.bytes(crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_of_cortical_table_element::<FIQ>());
+                }
+                if !self.has_free_model_area_slot(kind) {
+                    needed = needed.bytes(core::mem::size_of::<RayonDataCorticalModelElement<NM>>());
+                }
+                needed.check::<FIQ>(self.most_bytes())?;
+            }
             let cortical_variance = method.get_model_cortical_variance().clone();
             let universal_properties = method.get_universal_cortical_properties().clone();
             let collections = NM::collections_mut(data);
 
             // Neuron level data. Neuron data and potentials share quant indexes, so both use the same slot
-            let neuron_slot = take_first_fit(free_list_for(&mut self.neuron_model_free_slots, kind), neuron_count);
+            let neuron_slot = match cortical_slot {
+                Some(_) => None,
+                None => take_first_fit(free_list_for(&mut self.neuron_model_free_slots, kind), neuron_count),
+            };
             let neuron_elements = (0..neuron_count).map(|neuron| {
                 let local_index = CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron);
                 let (internal, scratch) = method.spawn_neuron_data_at(&layout, &local_index);
@@ -630,7 +722,11 @@ mod reshaping {
                 variance: cortical_variance,
                 cortical_level_psp: universal_properties.cortical_level_psp,
             };
-            let cortical_index = match free_list_for(&mut self.cortical_model_free_slots, kind).pop() {
+            let reused_slot = match cortical_slot {
+                Some(slot) => Some(slot),
+                None => free_list_for(&mut self.cortical_model_free_slots, kind).pop(),
+            };
+            let cortical_index = match reused_slot {
                 Some(index) => {
                     collections.cortical.set(index, element).ok_or(ConnectomeReshapeError::UnknownFailure)?;
                     index

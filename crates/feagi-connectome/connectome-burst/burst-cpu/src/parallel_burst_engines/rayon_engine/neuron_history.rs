@@ -57,6 +57,11 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonNeuronHistory<FIQ> {
 }
 
 impl<FIQ: FeagiIndexQuantization> RayonNeuronHistory<FIQ> {
+    /// What the history holds, in bytes: the words of the frames
+    pub(super) fn bytes_held(&self) -> usize {
+        self.areas_with_frames.iter().map(|area| area.words.len() * core::mem::size_of::<u64>()).sum()
+    }
+
     //region Asking for history
 
     /// Keeps from now on which neurons of an area fired in each of the last `frames` bursts. If frames of

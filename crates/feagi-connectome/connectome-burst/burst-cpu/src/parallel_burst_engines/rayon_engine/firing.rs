@@ -200,10 +200,35 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
         self.train_words = QuantIndexedVector::from_vec(words);
     }
 
+    /// What the phase holds, in bytes: groups, who fired in each, and the words of the spike trains
+    pub(super) fn bytes_held(&self) -> usize {
+        self.groups.len() * core::mem::size_of::<NeuronGroup<FIQ>>()
+            + self.fired.len() * core::mem::size_of::<u32>()
+            + self.train_words.len() * core::mem::size_of::<u32>()
+    }
+
+    /// What a new area of `neurons` neurons adds in groups and the words of who fired
+    pub(super) fn bytes_of_groups(neurons: usize) -> usize {
+        neurons.div_ceil(NEURONS_PER_GROUP) * (core::mem::size_of::<NeuronGroup<FIQ>>() + core::mem::size_of::<u32>())
+    }
+
     /// The spike train of a neuron, by its index in its area. The area must have them
     pub(super) fn spike_train(&self, area: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, neuron: usize) -> SpikeTrain<'_> {
         let place = self.train_places[area.quant_to_usize()].expect("spike trains are kept for every area something reads them of");
         SpikeTrain::new(&self.train_words.store()[place.first_word + neuron * place.words_per_neuron..][..place.words_per_neuron])
+    }
+
+    /// Every group in the order of the loop, as its area, first neuron and number of neurons, and how many words of who fired there are
+    #[cfg(test)]
+    pub(super) fn groups_for_tests(&self) -> (Vec<(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, usize, usize)>, usize) {
+        let groups = self.groups.iter().map(|group| (group.area, group.first_neuron.quant_to_usize(), usize::from(group.number_neurons))).collect();
+        (groups, self.fired.len())
+    }
+
+    /// Every word of every spike train and the words in the places of the trains, counted
+    #[cfg(test)]
+    pub(super) fn words_for_tests(&self) -> usize {
+        self.train_words.len()
     }
 
     /// If spike trains are kept for an area

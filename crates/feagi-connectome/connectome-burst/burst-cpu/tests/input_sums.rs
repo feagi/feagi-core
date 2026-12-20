@@ -128,7 +128,7 @@ fn connect(engine: &mut Engine, source: (EngineCorticalIndex<u16>, usize), desti
 /// of gate c, so the keeper gets its two ones at the end of it
 fn keeper_fires_with_two_inputs() -> bool {
     let (transmitter, receiver): (_, AllocVisualizationReceiver<Fiq>) = FeagiChannelAllocBuilder::create_channels(2);
-    let parameters = CPURayonBurstEngineInitParameters { run_seed: 1 };
+    let parameters = CPURayonBurstEngineInitParameters { run_seed: 1, ..Default::default() };
     let mut engine = block_on_thread(<Engine as BurstEngine<Fiq, Visualization>>::init_burst_engine(parameters, BurstEngineIndex(0), transmitter)).unwrap();
 
     let power_generator = NeurogenesisGeneratorUniformDefault {

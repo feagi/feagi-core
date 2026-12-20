@@ -11,6 +11,9 @@ mod leak_regulation;
 mod mapping_allocator;
 #[cfg(feature = "allow-reshape-edits")]
 mod area_removal;
+#[cfg(feature = "allow-reshape-edits")]
+mod area_resize;
+mod memory_limit;
 mod neuron_history;
 mod delayed_inputs;
 mod neuron_io;
@@ -27,6 +30,8 @@ mod delayed_inputs_tests;
 mod area_removal_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod firing_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod area_resize_tests;
 
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditHandler, ConnectomeEditStep};
@@ -60,7 +65,7 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
        Ok(Self {
            visualizer_transmitter,
            rayon_data: Default::default(),
-           connectome_allocator: RayonConnectomeAllocator::default(),
+           connectome_allocator: RayonConnectomeAllocator::with_most_bytes(parameters.most_bytes),
            burst_engine_index: engine_index,
            burst_index: BurstIndex::default(),
            // Engines number their neurons alike, so without its own index two of them would be in step
@@ -120,11 +125,23 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
 const CHANCE_OF_NEURONS: u32 = 0x6E65_7572;
 
 // TODO put some thread allocation in here or something
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What the arrays of the engine may hold in all, unless the init parameters say otherwise
+pub const DEFAULT_MOST_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CPURayonBurstEngineInitParameters {
     /// Decides everything that is left to chance while running, such as if an excitable neuron fires. With the
     /// same one, the same neurons of a genome fire by chance from its first burst on
     pub run_seed: u64,
+    /// The most bytes the arrays of the engine may hold. Adding an area, adding a mapping and resizing an area are refused before the
+    /// first change when they would need more. This is where a device with little memory is given less than the default
+    pub most_bytes: u64,
+}
+
+impl Default for CPURayonBurstEngineInitParameters {
+    fn default() -> Self {
+        Self { run_seed: 0, most_bytes: DEFAULT_MOST_BYTES }
+    }
 }
 
 

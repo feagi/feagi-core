@@ -420,6 +420,20 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             | Error::RemoveAreaDrivesModulator(_)
             | Error::RemoveAreaHasModulatorList(_)
             | Error::RemoveBundleHasMappingList(_) => None,
+            // A builder never resizes, and has no memory limit of its own
+            Error::ResizeAreaMissing(_)
+            | Error::ResizeOtherNeuronModel(_)
+            | Error::ResizeAreaFeedsMemory(_)
+            | Error::ResizeAreaDrivesModulator(_)
+            | Error::ResizeAreaHasModulatorList(_)
+            | Error::ResizeBundleHasMappingList(_)
+            | Error::ResizeBundleNotOfArea(_)
+            | Error::ResizeBundleNamedTwice(_)
+            | Error::ResizeBundleMissing(_)
+            | Error::ResizeMapperLayoutDiffers(_)
+            | Error::ResizeInvalidNeurogenesis(_)
+            | Error::ResizeTooManyNeurons(_)
+            | Error::WouldExceedMemory { .. } => None,
             Error::MemoryInputDestinationNotMemory(_) => Some("MemoryInputDestinationNotMemory"),
             Error::MemoryInputIsOwnSource(_) => Some("MemoryInputIsOwnSource"),
             Error::MemoryInputExists => Some("MemoryInputExists"),

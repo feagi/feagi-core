@@ -147,8 +147,12 @@ impl Play {
 //region Engine
 
 pub(super) fn new_engine() -> Engine {
+    new_engine_with(CPURayonBurstEngineInitParameters::default())
+}
+
+pub(super) fn new_engine_with(parameters: CPURayonBurstEngineInitParameters) -> Engine {
     block_on_thread(<Engine as BurstEngine<Fiq, ()>>::init_burst_engine(
-        CPURayonBurstEngineInitParameters::default(),
+        parameters,
         BurstEngineIndex(0),
         (),
     ))
@@ -173,6 +177,16 @@ pub(super) fn add_area_with(
     psp: f32,
     change: impl FnOnce(&mut NMFeagiLegacyDataCorticalProperties<NMFeagiLegacyQuantStandard32Bit>),
 ) -> Area {
+    let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: area_neurogenesis_with(neurons, psp, change) };
+    add_cortical_area(engine, add)
+}
+
+/// What [`add_area_with`] adds, for a resize to give too
+pub(super) fn area_neurogenesis_with(
+    neurons: usize,
+    psp: f32,
+    change: impl FnOnce(&mut NMFeagiLegacyDataCorticalProperties<NMFeagiLegacyQuantStandard32Bit>),
+) -> NMEnum<connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag<Fiq>> {
     let zero = CorticalAreaNeuronPotential::QUANT_ZERO;
     let mut cortical_properties = NMFeagiLegacyDataCorticalProperties {
         refractory_period: Period::QUANT_ZERO,
@@ -207,13 +221,9 @@ pub(super) fn add_area_with(
             refractory_countdown: Period::QUANT_ZERO,
         },
     };
-    let neurogenesis = NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(
+    NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(
         generator,
-    )));
-    let add = ConnectomeReshapeStepCorticalAreaAdd {
-        cortical_area_neurogenesis: neurogenesis,
-    };
-    add_cortical_area(engine, add)
+    )))
 }
 
 pub(super) fn add_cortical_area(engine: &mut Engine, add: ConnectomeReshapeStepCorticalAreaAdd<Fiq>) -> Area {
@@ -266,6 +276,34 @@ pub(super) fn add_plastic_mapping_by(
     delay: SynapticDelay,
     weights: impl Fn(usize) -> f32,
 ) -> PlasticMapping {
+    let (synaptogenesis, place_of_synapse) = plastic_mapping_data(destinations, mapper, properties, weights);
+    let axon_bundle = add_mapping(
+        engine,
+        ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
+            source_index,
+            destination_index,
+            synaptogenesis,
+            delay,
+        },
+    );
+    PlasticMapping {
+        axon_bundle,
+        place_of_synapse,
+    }
+}
+
+/// The synapses of a learning mapping and where each is by source, then destination
+pub(super) fn plastic_mapping_data(
+    destinations: usize,
+    mapper: ConnectivityRuleMapperEnum<Fiq>,
+    properties: SMV2VPlasticDataAxonBundleProperties,
+    weights: impl Fn(usize) -> f32,
+) -> (
+    connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData<
+        connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<Fiq>,
+    >,
+    Vec<usize>,
+) {
     let mut place_of_synapse = vec![];
     mapper.for_each_synapse(|synapse| {
         place_of_synapse.push(synapse.source_neuron_index.quant_to_usize() * destinations + synapse.destination_neuron_index.quant_to_usize());
@@ -284,25 +322,13 @@ pub(super) fn add_plastic_mapping_by(
         },
     );
     let synaptogenesis = SMV2VPlasticQuantEnum::Float32(VoxelToVoxelSynaptogenesisStorageOrGenerator::Storage(storage)).into();
-    let axon_bundle = add_mapping(
-        engine,
-        ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
-            source_index,
-            destination_index,
-            synaptogenesis,
-            delay,
-        },
-    );
-    PlasticMapping {
-        axon_bundle,
-        place_of_synapse,
-    }
+    (synaptogenesis, place_of_synapse)
 }
 
 pub(super) struct PlasticMapping {
     pub(super) axon_bundle: EngineAxonBundleIndex<u32>,
     /// By the order of the rule, where a synapse goes in an order by source, then destination
-    place_of_synapse: Vec<usize>,
+    pub(super) place_of_synapse: Vec<usize>,
 }
 
 impl PlasticMapping {

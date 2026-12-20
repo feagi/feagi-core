@@ -58,17 +58,27 @@ pub(super) fn edit(engine: &mut Engine, edit: ConnectomeEditEnum<Fiq>) -> Connec
 }
 
 pub(super) fn connect(engine: &mut Engine, (source, sources): (Area, usize), (destination, destinations): (Area, usize)) -> Bundle {
-    let synaptogenesis =
-        SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(all_to_all(sources, destinations)).into_storage_or_generator_enum();
     add_mapping(
         engine,
         ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
             source_index: source,
             destination_index: destination,
-            synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into(),
+            synaptogenesis: connect_data(sources, destinations),
             delay: SynapticDelay::SHORTEST,
         },
     )
+}
+
+/// The synapses of a plain mapping from all neurons to all
+pub(super) fn connect_data(
+    sources: usize,
+    destinations: usize,
+) -> connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData<
+    connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<Fiq>,
+> {
+    let synaptogenesis =
+        SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(all_to_all(sources, destinations)).into_storage_or_generator_enum();
+    SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into()
 }
 
 /// A neuron that fires in every burst it gets an input of 1 in

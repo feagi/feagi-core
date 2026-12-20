@@ -855,6 +855,28 @@ impl<FIQ: FeagiIndexQuantization> RayonPhase3Visualization<FIQ> {
         self.areas.iter().map(|area| (area.area, area.kind, area.number_neurons)).collect()
     }
 
+    /// The bytes of the whole visualization
+    pub(super) fn number_bytes(&self) -> usize {
+        self.number_bytes
+    }
+
+    /// The bytes an area of `number_neurons` neurons would take, padding included
+    pub(super) fn bytes_of_area(number_neurons: usize, kind: RayonVisualizedAreaKind) -> usize {
+        RayonVisualizedArea::<FIQ> {
+            area: EngineCorticalIndex::quant_from_usize_unchecked(0),
+            start: 0,
+            first_group: NeuronGroupIndex::quant_from_usize_unchecked(0),
+            number_neurons,
+            kind,
+        }
+        .number_bytes()
+    }
+
+    /// If a visualization of `total_bytes` can be indexed
+    pub(super) fn can_hold(total_bytes: usize) -> bool {
+        total_bytes.checked_mul(VoxelBitPacked::BITS as usize).is_some_and(|bits| bits <= NeuronVisualizationVoxelBitIndex::<FIQ::NeuronIndexCountQuant>::QUANT_MAX_USIZE)
+    }
+
     pub fn change_counter(&self) -> VisualizationStructureChangeCounter {
         self.change_counter
     }

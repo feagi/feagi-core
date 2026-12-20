@@ -242,7 +242,7 @@ impl New {
 fn run_new(spec: &Spec) -> Vec<Vec<bool>> {
     let (transmitter, receiver): (_, AllocVisualizationReceiver<Fiq>) = FeagiChannelAllocBuilder::create_channels(2);
     let engine = block_on_thread(<Engine as BurstEngine<Fiq, Visualization>>::init_burst_engine(
-        CPURayonBurstEngineInitParameters { run_seed: 1 },
+        CPURayonBurstEngineInitParameters { run_seed: 1, ..Default::default() },
         BurstEngineIndex(0),
         transmitter,
     ))

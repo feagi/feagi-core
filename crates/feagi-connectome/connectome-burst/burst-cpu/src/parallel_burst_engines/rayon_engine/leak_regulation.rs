@@ -206,6 +206,18 @@ pub(super) fn forget_area<FIQ: FeagiIndexQuantization>(data: &mut RayonConnectom
     }
 }
 
+/// The neurons of an area were made again, and its details are back in `areas`. Its settings stay, and its homeostat starts over for the new
+/// neurons, however many there are. What other areas measured stays
+#[cfg(feature = "allow-reshape-edits")]
+pub(super) fn restart_area<FIQ: FeagiIndexQuantization>(data: &mut RayonConnectome<FIQ>, areas: &[Option<CorticalAreaDetails<FIQ>>], cortical: usize) {
+    let had_homeostat = data.leak_regulation.areas.iter().any(|area| area.cortical == cortical);
+    data.leak_regulation.areas.retain(|area| area.cortical != cortical);
+    let has_settings = data.leak_regulation.settings.iter().any(|settings| settings.cortical == cortical);
+    if had_homeostat || has_settings || !data.leak_regulation.areas.is_empty() {
+        rebuild(data, areas);
+    }
+}
+
 /// Sets the leak of an area, as the edit step says. Everything is checked first, so an error changes nothing
 #[cfg(feature = "allow-reshape-edits")]
 pub(super) fn set<FIQ: FeagiIndexQuantization>(

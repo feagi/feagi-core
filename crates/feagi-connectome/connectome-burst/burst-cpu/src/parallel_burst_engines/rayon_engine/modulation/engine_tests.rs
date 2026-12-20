@@ -114,7 +114,7 @@ impl Rig {
     fn new(seed: u64) -> Self {
         let (transmitter, receiver): (_, AllocVisualizationReceiver<Fiq>) = FeagiChannelAllocBuilder::create_channels(2);
         let engine = block_on_thread(<Engine as BurstEngine<Fiq, Visualization>>::init_burst_engine(
-            CPURayonBurstEngineInitParameters { run_seed: seed },
+            CPURayonBurstEngineInitParameters { run_seed: seed, ..Default::default() },
             BurstEngineIndex(0),
             transmitter,
         ))

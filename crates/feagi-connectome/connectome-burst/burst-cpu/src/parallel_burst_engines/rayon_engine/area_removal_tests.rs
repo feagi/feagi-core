@@ -2,17 +2,21 @@
 //! the same fires, and every other area with the same charges, neuron values, flags, last fires, weights and memories. Each test builds
 //! its brains from a list of areas and connections, so a brain with an area and a brain without it can be made the same way
 
-use super::combined_tests::{connect, edit, fired, learns, modulate, modulator};
+use super::combined_tests::{connect_data, edit, fired, learns, modulate, modulator};
 use super::connectome::RayonTableAxonBundleElement;
-use super::plastic_synapses_tests::{add_area, add_area_with, add_cortical_area, add_plastic_mapping, new_engine, run_burst, Area, Engine, Fiq, PlasticMapping};
+use super::plastic_synapses_tests::{
+    add_area, add_area_with, add_cortical_area, add_mapping, add_plastic_mapping, add_plastic_mapping_by, all_to_all, area_neurogenesis_with, new_engine, run_burst, Area, Engine,
+    Fiq, PlasticMapping,
+};
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{
     ConnectomeEditCheckRemovals, ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum, CorticalAreaRemovalRefusal,
 };
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepMemoryInputAdd,
-    ConnectomeReshapeStepMemoryReplayAdd, ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepResultantEnum,
+    ConnectomeReshapeStepMemoryReplayAdd, ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
+use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::modulation::{
     MappingModulationIndex, MemoryModulationIndex, ModulatorIndex, ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTiming,
     NeuronModulationIndex, Subscription,
@@ -40,13 +44,13 @@ use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronPotential}
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
-type Bundle = EngineAxonBundleIndex<u32>;
-type RemoveError = ConnectomeReshapeError<Fiq>;
+pub(super) type Bundle = EngineAxonBundleIndex<u32>;
+pub(super) type RemoveError = ConnectomeReshapeError<Fiq>;
 
 //region A brain made from a list
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
+pub(super) enum Kind {
     /// Fires when the script says so
     Input,
     /// Fires by chance when it gets an input
@@ -55,44 +59,49 @@ enum Kind {
 }
 
 /// How many neurons a memory area of these tests has
-const MEMORY_SLOTS: usize = 8;
+pub(super) const MEMORY_SLOTS: usize = 8;
 
-struct Placed {
-    id: usize,
-    area: Area,
-    neurons: usize,
-    kind: Kind,
+pub(super) struct Placed {
+    pub(super) id: usize,
+    pub(super) area: Area,
+    pub(super) neurons: usize,
+    pub(super) kind: Kind,
+    /// What a fire sends, and the share of its charge a neuron loses in each burst. A resize makes the area again from these
+    pub(super) psp: f32,
+    pub(super) leak: f32,
 }
 
-struct Link {
-    from: usize,
-    to: usize,
-    bundle: Bundle,
-    plastic: Option<PlasticMapping>,
+pub(super) struct Link {
+    pub(super) from: usize,
+    pub(super) to: usize,
+    pub(super) bundle: Bundle,
+    pub(super) plastic: Option<PlasticMapping>,
+    /// The delay of the connection
+    pub(super) delay: SynapticDelay,
 }
 
 /// A twin, as the engine knows it
-struct Twin {
-    twin: usize,
-    source: usize,
-    memory: usize,
+pub(super) struct Twin {
+    pub(super) twin: usize,
+    pub(super) source: usize,
+    pub(super) memory: usize,
 }
 
-struct Brain {
-    engine: Engine,
+pub(super) struct Brain {
+    pub(super) engine: Engine,
     /// In the order they were added, which is the order of their neurons
-    areas: Vec<Placed>,
-    links: Vec<Link>,
-    twins: Vec<Twin>,
+    pub(super) areas: Vec<Placed>,
+    pub(super) links: Vec<Link>,
+    pub(super) twins: Vec<Twin>,
     /// (memory area, source), in the order they were added
-    inputs: Vec<(usize, usize)>,
-    burst: usize,
+    pub(super) inputs: Vec<(usize, usize)>,
+    pub(super) burst: usize,
     /// If relays leave whether they fire to chance. What chance does depends on the number of a neuron in the engine, so a brain that
     /// has an area removed before others fires by chance in other bursts than one that never had it
-    chance: bool,
+    pub(super) chance: bool,
 }
 
-fn mix(first: u64, second: u64, third: u64) -> u64 {
+pub(super) fn mix(first: u64, second: u64, third: u64) -> u64 {
     let mut z = first.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ second.wrapping_mul(0xBF58_476D_1CE4_E5B9) ^ third.wrapping_mul(0x94D0_49BB_1331_11EB);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -100,20 +109,20 @@ fn mix(first: u64, second: u64, third: u64) -> u64 {
 }
 
 /// What the tests need of a random number
-struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 
 impl Rng {
-    fn next(&mut self) -> u64 {
+    pub(super) fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         mix(self.0, 1, 2)
     }
 
-    fn below(&mut self, number: usize) -> usize {
+    pub(super) fn below(&mut self, number: usize) -> usize {
         (self.next() % number as u64) as usize
     }
 }
 
-fn homeostat_settings() -> LeakHomeostatSettings {
+pub(super) fn homeostat_settings() -> LeakHomeostatSettings {
     LeakHomeostatSettings {
         rule: LeakRule::Proportional,
         target: LeakTarget::Coefficient,
@@ -133,12 +142,12 @@ fn homeostat_settings() -> LeakHomeostatSettings {
     }
 }
 
-fn remove_step(area: Area) -> ConnectomeEditEnum<Fiq> {
+pub(super) fn remove_step(area: Area) -> ConnectomeEditEnum<Fiq> {
     ConnectomeReshapeStepCorticalAreaRemove { area }.into()
 }
 
 impl Brain {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             engine: new_engine(),
             areas: vec![],
@@ -150,47 +159,63 @@ impl Brain {
         }
     }
 
-    fn without_chance() -> Self {
+    pub(super) fn without_chance() -> Self {
         Self { chance: false, ..Self::new() }
     }
 
-    fn area(&self, id: usize) -> Area {
+    pub(super) fn area(&self, id: usize) -> Area {
         self.areas.iter().find(|placed| placed.id == id).unwrap_or_else(|| panic!("no area {id}")).area
     }
 
-    fn placed(&self, id: usize) -> &Placed {
+    pub(super) fn placed(&self, id: usize) -> &Placed {
         self.areas.iter().find(|placed| placed.id == id).unwrap()
     }
 
     /// Areas that fire when the script says so, or when they get an input, by chance if the brain has any. `psp` is what a fire sends, so
     /// 0 makes an area that changes nothing in the areas it is connected to
-    fn add(&mut self, id: usize, neurons: usize, kind: Kind, psp: f32) {
+    pub(super) fn add(&mut self, id: usize, neurons: usize, kind: Kind, psp: f32) {
         self.add_leaking(id, neurons, kind, psp, 0.0);
     }
 
     /// As `add`, with a share of its charge that every neuron loses in each burst
-    fn add_leaking(&mut self, id: usize, neurons: usize, kind: Kind, psp: f32, leak: f32) {
-        let excitability = if self.chance { 0.5 } else { 1.0 };
-        let area = match kind {
-            Kind::Input => add_area(&mut self.engine, neurons, psp),
-            Kind::Relay if leak > 0.0 => add_area_with(&mut self.engine, neurons, psp, |properties| {
-                properties.firing_threshold = CorticalAreaNeuronPotential::new(2.0);
-                properties.is_accumulating_charge = true;
-                properties.leak_coefficient = CorticalAreaNeuronPotential::new(leak);
-                properties.excitability = CorticalAreaNeuronPotential::new(excitability);
-            }),
-            Kind::Relay => add_area_with(&mut self.engine, neurons, psp, |properties| {
-                properties.firing_threshold = CorticalAreaNeuronPotential::QUANT_ONE;
-                properties.is_accumulating_charge = false;
-                properties.excitability = CorticalAreaNeuronPotential::new(excitability);
-            }),
-            Kind::Memory => panic!("memory areas are made by `add_memory`"),
-        };
-        self.areas.push(Placed { id, area, neurons, kind });
+    pub(super) fn add_leaking(&mut self, id: usize, neurons: usize, kind: Kind, psp: f32, leak: f32) {
+        let cortical_area_neurogenesis = neurogenesis_of(kind, neurons, psp, leak, self.chance);
+        let area = add_cortical_area(&mut self.engine, ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis });
+        self.areas.push(Placed { id, area, neurons, kind, psp, leak });
     }
 
     /// Remembers patterns of up to `MEMORY_SLOTS` neurons, over `depth` bursts
-    fn add_memory(&mut self, id: usize, depth: u16) {
+    pub(super) fn add_memory(&mut self, id: usize, depth: u16) {
+        let area = add_cortical_area(&mut self.engine, ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: memory_neurogenesis(depth) });
+        self.areas.push(Placed { id, area, neurons: MEMORY_SLOTS, kind: Kind::Memory, psp: 1.0, leak: 0.0 });
+    }
+}
+
+/// The neurons of an area that fires by chance, if the brain has any, and else as the script says
+pub(super) fn neurogenesis_of(kind: Kind, neurons: usize, psp: f32, leak: f32, chance: bool) -> Neurogenesis {
+    let excitability = if chance { 0.5 } else { 1.0 };
+    match kind {
+        Kind::Input => area_neurogenesis_with(neurons, psp, |_| {}),
+        Kind::Relay if leak > 0.0 => area_neurogenesis_with(neurons, psp, |properties| {
+            properties.firing_threshold = CorticalAreaNeuronPotential::new(2.0);
+            properties.is_accumulating_charge = true;
+            properties.leak_coefficient = CorticalAreaNeuronPotential::new(leak);
+            properties.excitability = CorticalAreaNeuronPotential::new(excitability);
+        }),
+        Kind::Relay => area_neurogenesis_with(neurons, psp, |properties| {
+            properties.firing_threshold = CorticalAreaNeuronPotential::QUANT_ONE;
+            properties.is_accumulating_charge = false;
+            properties.excitability = CorticalAreaNeuronPotential::new(excitability);
+        }),
+        Kind::Memory => panic!("memory areas are made by `add_memory`"),
+    }
+}
+
+pub(super) type Neurogenesis = NMEnum<connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag<Fiq>>;
+
+/// The neurons of a memory area of these tests
+pub(super) fn memory_neurogenesis(depth: u16) -> Neurogenesis {
+    {
         let one = CorticalAreaNeuronPotential::QUANT_ONE;
         let generator = NeurogenesisGeneratorUniformDefault::<Fiq, NMMemoryFireHashingQuantStandard32Bit> {
             universal_properties: NeuronModelUniversalCorticalProperties {
@@ -217,18 +242,12 @@ impl Brain {
             cortical_variance: NMMemoryFireHashingDataCorticalVariance::new(),
             neuron_internal: NMMemoryFireHashingDataNeuronInternal::default(),
         };
-        let area = add_cortical_area(
-            &mut self.engine,
-            ConnectomeReshapeStepCorticalAreaAdd {
-                cortical_area_neurogenesis: NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(
-                    NeurogenesisStorageOrGenerator::Generator(generator),
-                )),
-            },
-        );
-        self.areas.push(Placed { id, area, neurons: MEMORY_SLOTS, kind: Kind::Memory });
+        NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator)))
     }
+}
 
-    fn add_memory_input(&mut self, memory: usize, source: usize) {
+impl Brain {
+    pub(super) fn add_memory_input(&mut self, memory: usize, source: usize) {
         // The key tells the sources of a memory area apart, so it comes from the source, as the genome gives it
         let step = ConnectomeReshapeStepMemoryInputAdd {
             source_index: self.area(source),
@@ -240,7 +259,7 @@ impl Brain {
     }
 
     /// Plays back what `memory` saw in `source`. A twin plays what it is given, so it fires only by that
-    fn add_twin(&mut self, twin: usize, source: usize, memory: usize) {
+    pub(super) fn add_twin(&mut self, twin: usize, source: usize, memory: usize) {
         let neurons = self.placed(source).neurons;
         self.add(twin, neurons, Kind::Input, 1.0);
         let step = ConnectomeReshapeStepMemoryReplayAdd {
@@ -252,20 +271,34 @@ impl Brain {
         self.twins.push(Twin { twin, source, memory });
     }
 
-    fn link(&mut self, from: usize, to: usize) {
-        let (a, b) = ((self.area(from), self.placed(from).neurons), (self.area(to), self.placed(to).neurons));
-        let bundle = connect(&mut self.engine, a, b);
-        self.links.push(Link { from, to, bundle, plastic: None });
+    pub(super) fn link(&mut self, from: usize, to: usize) {
+        self.link_delayed(from, to, SynapticDelay::SHORTEST);
     }
 
-    fn learn(&mut self, from: usize, to: usize) {
+    pub(super) fn link_delayed(&mut self, from: usize, to: usize, delay: SynapticDelay) {
         let (a, b) = ((self.area(from), self.placed(from).neurons), (self.area(to), self.placed(to).neurons));
-        let mapping = add_plastic_mapping(&mut self.engine, a, b, learns(), |place| 90.0 + place as f32);
-        self.links.push(Link { from, to, bundle: mapping.axon_bundle, plastic: Some(mapping) });
+        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
+            source_index: a.0,
+            destination_index: b.0,
+            synaptogenesis: connect_data(a.1, b.1),
+            delay,
+        };
+        let bundle = add_mapping(&mut self.engine, add);
+        self.links.push(Link { from, to, bundle, plastic: None, delay });
+    }
+
+    pub(super) fn learn(&mut self, from: usize, to: usize) {
+        self.learn_delayed(from, to, SynapticDelay::SHORTEST);
+    }
+
+    pub(super) fn learn_delayed(&mut self, from: usize, to: usize, delay: SynapticDelay) {
+        let (a, b) = ((self.area(from), self.placed(from).neurons), (self.area(to), self.placed(to).neurons));
+        let mapping = add_plastic_mapping_by(&mut self.engine, a.0, b, all_to_all(a.1, b.1), learns(), delay, |place| 90.0 + place as f32);
+        self.links.push(Link { from, to, bundle: mapping.axon_bundle, plastic: Some(mapping), delay });
     }
 
     /// Gives the area a leak that tunes itself
-    fn set_homeostat(&mut self, id: usize) {
+    pub(super) fn set_homeostat(&mut self, id: usize) {
         let step = ConnectomeReshapeStepLeakRegulationSet {
             area: self.area(id),
             settings: Some(LeakRegulationSettings { constant_leak: 0.0, homeostat: Some(homeostat_settings()) }),
@@ -273,12 +306,12 @@ impl Brain {
         edit(&mut self.engine, step.into());
     }
 
-    fn bundle_of(&self, from: usize, to: usize) -> Bundle {
+    pub(super) fn bundle_of(&self, from: usize, to: usize) -> Bundle {
         self.links.iter().find(|link| link.from == from && link.to == to).unwrap().bundle
     }
 
     /// Every neuron of an input area that the script lets fire in this burst
-    fn stimulate(&mut self) {
+    pub(super) fn stimulate(&mut self) {
         for placed in &self.areas {
             if placed.kind != Kind::Input || self.twins.iter().any(|twin| twin.twin == placed.id) {
                 continue;
@@ -292,13 +325,13 @@ impl Brain {
     }
 
     /// Which neurons fired, by area id, in the order of ids
-    fn fires(&self) -> Vec<(usize, Vec<usize>)> {
+    pub(super) fn fires(&self) -> Vec<(usize, Vec<usize>)> {
         let mut fires: Vec<_> = self.areas.iter().map(|placed| (placed.id, fired(&self.engine, placed.area))).collect();
         fires.sort_by_key(|(id, _)| *id);
         fires
     }
 
-    fn run(&mut self, bursts: usize) -> Vec<Vec<(usize, Vec<usize>)>> {
+    pub(super) fn run(&mut self, bursts: usize) -> Vec<Vec<(usize, Vec<usize>)>> {
         (0..bursts)
             .map(|_| {
                 self.stimulate();
@@ -311,7 +344,7 @@ impl Brain {
 
     //region Removing
 
-    fn try_remove(&mut self, id: usize) -> Result<(), RemoveError> {
+    pub(super) fn try_remove(&mut self, id: usize) -> Result<(), RemoveError> {
         let area = self.area(id);
         let answer = block_on_thread(self.engine.run_connectome_edit(remove_step(area)));
         match answer {
@@ -325,12 +358,12 @@ impl Brain {
         }
     }
 
-    fn remove(&mut self, id: usize) {
+    pub(super) fn remove(&mut self, id: usize) {
         self.try_remove(id).unwrap_or_else(|error| panic!("area {id} was not removed: {error}"));
     }
 
     /// What the brain knows of an area that is gone. A twin of a memory area that went stays, with nothing to play
-    fn forget(&mut self, id: usize) {
+    pub(super) fn forget(&mut self, id: usize) {
         self.areas.retain(|placed| placed.id != id);
         self.links.retain(|link| link.from != id && link.to != id);
         self.inputs.retain(|(memory, source)| *memory != id && *source != id);
@@ -338,7 +371,7 @@ impl Brain {
     }
 
     /// What the engine says it would do, without pausing
-    fn check(&mut self, area: Area) -> Option<CorticalAreaRemovalRefusal> {
+    pub(super) fn check(&mut self, area: Area) -> Option<CorticalAreaRemovalRefusal> {
         let edit: ConnectomeEditEnum<Fiq> = ConnectomeEditCheckRemovals { area }.into();
         assert!(!edit.pauses_bursting());
         match block_on_thread(self.engine.run_connectome_edit(edit)) {
@@ -355,62 +388,62 @@ impl Brain {
 //region Looking
 
 #[derive(Debug, PartialEq, Clone)]
-struct AreaState {
-    charges: Vec<u32>,
+pub(super) struct AreaState {
+    pub(super) charges: Vec<u32>,
     /// Internal data, scratch and variance of each neuron
-    neurons: Vec<String>,
+    pub(super) neurons: Vec<String>,
     /// How many synapses leave each neuron. Changes when an area it connects to goes
-    inverse: Vec<String>,
-    flags: Vec<crate::shared_structs::PerNeuronUbiquitousFlags>,
+    pub(super) inverse: Vec<String>,
+    pub(super) flags: Vec<crate::shared_structs::PerNeuronUbiquitousFlags>,
     /// The words of each neuron's spike train. None if they are not kept
-    spike_trains: Option<Vec<Vec<u32>>>,
+    pub(super) spike_trains: Option<Vec<Vec<u32>>>,
     /// How many synapses enter each neuron
-    inputs: Vec<usize>,
+    pub(super) inputs: Vec<usize>,
     /// What the homeostat of each neuron has measured, and the leak it makes of it, if the area has one
-    homeostats: Vec<Option<(u32, u32)>>,
+    pub(super) homeostats: Vec<Option<(u32, u32)>>,
 }
 
 #[derive(Debug, PartialEq, Clone)]
-struct LinkState {
-    from: usize,
-    to: usize,
+pub(super) struct LinkState {
+    pub(super) from: usize,
+    pub(super) to: usize,
     /// Local index of the neuron each synapse starts at, in the order they are stored
-    sources: Vec<usize>,
+    pub(super) sources: Vec<usize>,
     /// The same for the neuron each learning synapse ends at
-    destinations: Option<Vec<usize>>,
+    pub(super) destinations: Option<Vec<usize>>,
     /// Weight and trace of each synapse that learns, by source then destination
-    learned: Option<Vec<(u32, u32)>>,
+    pub(super) learned: Option<Vec<(u32, u32)>>,
 }
 
 #[derive(Debug, PartialEq, Clone)]
-struct MemoryState {
-    id: usize,
-    window: Vec<u64>,
-    window_position: String,
-    index: Vec<u32>,
-    short_term: Vec<u32>,
+pub(super) struct MemoryState {
+    pub(super) id: usize,
+    pub(super) window: Vec<u64>,
+    pub(super) window_position: String,
+    pub(super) index: Vec<u32>,
+    pub(super) short_term: Vec<u32>,
     /// Source id and the key that tells it apart
-    inputs: Vec<(usize, String)>,
+    pub(super) inputs: Vec<(usize, String)>,
     /// Twin id and the place of its input
-    twins: Option<Vec<(usize, usize)>>,
-    blocks: Option<(Vec<ReplayBlock>, u32, Vec<u32>)>,
-    own_frames: Option<Vec<Vec<u64>>>,
+    pub(super) twins: Option<Vec<(usize, usize)>>,
+    pub(super) blocks: Option<(Vec<ReplayBlock>, u32, Vec<u32>)>,
+    pub(super) own_frames: Option<Vec<Vec<u64>>>,
     /// Frames of each source that has any, by source id
-    source_frames: Vec<(usize, Vec<Vec<u64>>)>,
+    pub(super) source_frames: Vec<(usize, Vec<Vec<u64>>)>,
 }
 
 #[derive(Debug, PartialEq, Clone)]
-struct BrainState {
-    areas: Vec<(usize, AreaState)>,
-    links: Vec<LinkState>,
-    memories: Vec<MemoryState>,
+pub(super) struct BrainState {
+    pub(super) areas: Vec<(usize, AreaState)>,
+    pub(super) links: Vec<LinkState>,
+    pub(super) memories: Vec<MemoryState>,
     /// What the memory areas fingerprinted of each source in the burst before, by source id
-    fingerprints: Vec<(usize, FiringFingerprint)>,
+    pub(super) fingerprints: Vec<(usize, FiringFingerprint)>,
 }
 
 impl BrainState {
     /// Without how many synapses leave and enter each neuron, which changes when an area it is connected to goes
-    fn without_inverse(mut self) -> Self {
+    pub(super) fn without_inverse(mut self) -> Self {
         for (_, area) in &mut self.areas {
             area.inverse.clear();
             area.inputs.clear();
@@ -419,7 +452,7 @@ impl BrainState {
     }
 
     /// Without the spike trains, which an area keeps until it goes itself, whether or not the connection that asked for them is still there
-    fn without_spike_trains(mut self) -> Self {
+    pub(super) fn without_spike_trains(mut self) -> Self {
         for (_, area) in &mut self.areas {
             area.spike_trains = None;
         }
@@ -427,7 +460,7 @@ impl BrainState {
     }
 
     /// Without what concerns the area
-    fn without(mut self, id: usize) -> Self {
+    pub(super) fn without(mut self, id: usize) -> Self {
         self.areas.retain(|(area, _)| *area != id);
         self.links.retain(|link| link.from != id && link.to != id);
         self
@@ -435,11 +468,11 @@ impl BrainState {
 }
 
 impl Brain {
-    fn id_of(&self, area: Area) -> usize {
+    pub(super) fn id_of(&self, area: Area) -> usize {
         self.areas.iter().find(|placed| placed.area == area).unwrap().id
     }
 
-    fn area_state(&self, placed: &Placed) -> AreaState {
+    pub(super) fn area_state(&self, placed: &Placed) -> AreaState {
         let data = &self.engine.rayon_data;
         let table = data.table_cortical.cortical_lookups.get(placed.area).unwrap();
         let (engine_start, model_start, count) = (table.engine_neuron_start.quant_to_usize(), table.model_neuron_quant_start.quant_to_usize(), placed.neurons);
@@ -479,7 +512,7 @@ impl Brain {
         AreaState { charges, neurons, inverse, flags, spike_trains, inputs, homeostats }
     }
 
-    fn link_state(&self, link: &Link) -> LinkState {
+    pub(super) fn link_state(&self, link: &Link) -> LinkState {
         let data = &self.engine.rayon_data;
         let table: &RayonTableAxonBundleElement<Fiq> = data.table_axon_bundle.axon_bundle_lookups.get(link.bundle).unwrap();
         let (start, count) = (table.engine_synapse_start.quant_to_usize(), table.number_synapses.quant_to_usize());
@@ -503,12 +536,12 @@ impl Brain {
         LinkState { from: link.from, to: link.to, sources, destinations, learned }
     }
 
-    fn frames_of(&self, frames: Option<super::neuron_history::FiringFramesIndex<u32>>, depth: usize) -> Option<Vec<Vec<u64>>> {
+    pub(super) fn frames_of(&self, frames: Option<super::neuron_history::FiringFramesIndex<u32>>, depth: usize) -> Option<Vec<Vec<u64>>> {
         let frames = frames?;
         Some((0..depth).map(|age| self.engine.rayon_data.neuron_history.frame(frames, age as u16).map(<[u64]>::to_vec).unwrap_or_default()).collect())
     }
 
-    fn memory_state(&self, area: &super::memory::RayonMemoryArea<Fiq>) -> MemoryState {
+    pub(super) fn memory_state(&self, area: &super::memory::RayonMemoryArea<Fiq>) -> MemoryState {
         let memory = &self.engine.rayon_data.memory_areas;
         let depth = area.window.len();
         MemoryState {
@@ -536,7 +569,7 @@ impl Brain {
         }
     }
 
-    fn state(&self) -> BrainState {
+    pub(super) fn state(&self) -> BrainState {
         let mut areas: Vec<_> = self.areas.iter().map(|placed| (placed.id, self.area_state(placed))).collect();
         areas.sort_by_key(|(id, _)| *id);
         let mut links: Vec<_> = self.links.iter().map(|link| self.link_state(link)).collect();
@@ -555,7 +588,7 @@ impl Brain {
     }
 
     /// How long the arrays of neurons and synapses are
-    fn lengths(&self) -> Vec<usize> {
+    pub(super) fn lengths(&self) -> Vec<usize> {
         let data = &self.engine.rayon_data;
         vec![
             data.phase_2_neuron_dynamics.neuron_indexes_dynamics.len(),
@@ -574,7 +607,7 @@ impl Brain {
 
     /// Everything that has to hold for any brain: the arrays are as long as the areas and axon bundles that exist, nothing overlaps, and
     /// everything that holds the place of a neuron or a synapse points to the right one
-    fn check_integrity(&self) {
+    pub(super) fn check_integrity(&self) {
         let data = &self.engine.rayon_data;
         let allocator = &self.engine.connectome_allocator;
 
@@ -735,10 +768,68 @@ impl Brain {
         }
         assert!(allocator.input_slots_free.iter().all(|(_, free)| free.iter().all(|range| !used.iter().any(|slot| range.contains(slot)))));
         //endregion
+
+        //region Rings of delayed inputs: one list entry for every area that has them, each as long as its neurons and slots need
+        let mut listed = std::collections::BTreeSet::new();
+        for (place, details) in &live {
+            let table = data.table_cortical.cortical_lookups.get(EngineCorticalIndex::quant_from_usize_unchecked(*place)).unwrap();
+            let longest = details
+                .incoming_axon_bundles
+                .iter()
+                .map(|bundle| allocator.axon_bundles[bundle.quant_to_usize()].as_ref().unwrap().delay)
+                .max()
+                .unwrap_or(SynapticDelay::SHORTEST);
+            let Some(index) = table.delayed_inputs else {
+                assert_eq!(longest, SynapticDelay::SHORTEST, "an area that a delay enters has rings");
+                continue;
+            };
+            assert!(listed.insert(index.quant_to_usize()), "no two areas share rings");
+            assert!(index.quant_to_usize() < data.delayed_inputs.number_of_areas());
+            let (ring, flags, pending, delays, slots_start) =
+                data.delayed_inputs.shape_of(index, feagi_basis::quantization::quantizable::DecimalQuantizationLevel::F32).unwrap();
+            let neurons = details.occupied_phase_2_engine_neuron_slots.1.quant_to_usize() - details.occupied_phase_2_engine_neuron_slots.0.quant_to_usize();
+            assert!(ring >= usize::from(longest.bursts()), "rings as long as the longest delay");
+            assert_eq!(flags, neurons * ring, "a place in the ring of every neuron");
+            assert!(pending >= flags, "a place to hold what is on its way for every neuron");
+            assert_eq!(delays, details.occupied_input_slots.len(), "a delay for every input slot of the area");
+            assert_eq!(slots_start, details.occupied_input_slots.start, "the rings start where the slots of the area do");
+        }
+        assert_eq!(listed.len(), data.delayed_inputs.number_of_areas(), "every entry of the list belongs to an area");
+        //endregion
+
+        //region The firing phase and the visualization: groups follow each other area by area, as the visualization does
+        let (groups, fired_words) = data.firing.groups_for_tests();
+        assert_eq!(groups.len(), fired_words, "a word of who fired for every group");
+        let shown = data.phase_3_visualization.areas_for_tests();
+        assert_eq!(shown.len(), self.areas.len(), "every area is in the visualization once");
+        let (mut group_place, mut byte_place) = (0usize, 0usize);
+        for (area, kind, neurons) in &shown {
+            let table = data.table_cortical.cortical_lookups.get(*area).unwrap();
+            let engine_start = table.engine_neuron_start.quant_to_usize();
+            assert_eq!(table.first_group.quant_to_usize(), group_place, "the first group of area {}", area.quant_to_usize());
+            for (number, group) in groups[group_place..group_place + neurons.div_ceil(32)].iter().enumerate() {
+                let first = engine_start + number * 32;
+                assert_eq!(*group, (*area, first, (engine_start + neurons - first).min(32)), "group {number} of area {}", area.quant_to_usize());
+            }
+            group_place += neurons.div_ceil(32);
+            match kind {
+                super::connectome::RayonVisualizedAreaKind::EveryNeuron => {
+                    assert_eq!(table.visualization_start.map(|start| start.quant_to_usize()), Some(byte_place), "where area {} starts in the visualization", area.quant_to_usize());
+                    byte_place += neurons.div_ceil(8).next_multiple_of(4);
+                }
+                super::connectome::RayonVisualizedAreaKind::AnyNeuron => {
+                    assert_eq!(table.visualization_start, None, "an area shown as a single voxel has no start");
+                    byte_place += 4;
+                }
+            }
+        }
+        assert_eq!(group_place, groups.len(), "no group belongs to an area that is gone");
+        assert_eq!(byte_place, data.phase_3_visualization.number_bytes(), "the visualization is as long as its areas");
+        //endregion
     }
 
     /// The bit of each neuron in the visualization is that of its flags, from where the area starts
-    fn check_visualization(&mut self) {
+    pub(super) fn check_visualization(&mut self) {
         let mut visualization = BurstVisualizationData::<Fiq>::new();
         // The phase also moves the spike trains on by one burst, which the check must not do
         let firing = self.engine.rayon_data.firing.clone();
@@ -768,14 +859,14 @@ impl Brain {
     }
 }
 
-fn compare_runs(edited: &[Vec<(usize, Vec<usize>)>], reference: &[Vec<(usize, Vec<usize>)>], what: &str) {
+pub(super) fn compare_runs(edited: &[Vec<(usize, Vec<usize>)>], reference: &[Vec<(usize, Vec<usize>)>], what: &str) {
     assert_eq!(edited.len(), reference.len());
     for (burst, (edited, reference)) in edited.iter().zip(reference).enumerate() {
         assert_eq!(edited, reference, "{what}: burst {burst}");
     }
 }
 
-fn some_fire_everywhere(fires: &[Vec<(usize, Vec<usize>)>], ids: &[usize]) {
+pub(super) fn some_fire_everywhere(fires: &[Vec<(usize, Vec<usize>)>], ids: &[usize]) {
     for id in ids {
         let active = fires.iter().filter(|burst| burst.iter().any(|(area, neurons)| area == id && !neurons.is_empty())).count();
         assert!(active > 5 && active < fires.len(), "area {id} fires in {active} of {} bursts, so it shows nothing", fires.len());
@@ -787,7 +878,7 @@ fn some_fire_everywhere(fires: &[Vec<(usize, Vec<usize>)>], ids: &[usize]) {
 //region Worlds
 
 /// The ids of the world
-mod id {
+pub(super) mod id {
     pub const X: usize = 0;
     pub const INPUT: usize = 1;
     pub const R: usize = 2;
@@ -807,7 +898,7 @@ mod id {
 /// A brain with plain, learning and self connections, a memory area with two sources and a twin of each, and two modulators on areas
 /// that are none of the others'. `with_x` adds an area that sends nothing (its fires carry 0), is the first of all, and that two
 /// areas are connected to, one by a learning connection. With it removed, the brain is the one without it
-fn world(with_x: bool, chance: bool) -> Brain {
+pub(super) fn world(with_x: bool, chance: bool) -> Brain {
     let mut brain = if chance { Brain::new() } else { Brain::without_chance() };
     // One that tunes its leak before the area that goes, and one behind it
     brain.add_leaking(id::HOMEOSTAT_BEFORE, 3, Kind::Relay, 1.0, 0.1);
@@ -861,7 +952,7 @@ fn world(with_x: bool, chance: bool) -> Brain {
 
 /// Made after 200 bursts, with connections of every kind, and removed again after 50
 #[test]
-fn an_area_made_and_removed_again_leaves_the_brain_as_if_it_never_was() {
+pub(super) fn an_area_made_and_removed_again_leaves_the_brain_as_if_it_never_was() {
     let mut edited = world(false, true);
     let mut reference = world(false, true);
     let before = edited.run(200);
@@ -902,7 +993,7 @@ fn an_area_made_and_removed_again_leaves_the_brain_as_if_it_never_was() {
 
 /// With chance, the neurons behind the area have other numbers in the engine after it, so they fire by chance in other bursts: only
 /// what the brain holds right after the removal is compared. Without chance, the brain goes on as the one that never had the area
-fn area_before_others_goes(chance: bool) {
+pub(super) fn area_before_others_goes(chance: bool) {
     let mut edited = world(true, chance);
     let mut reference = world(false, chance);
     let first = edited.run(500);
@@ -947,12 +1038,12 @@ fn area_before_others_goes(chance: bool) {
 }
 
 #[test]
-fn what_is_left_is_what_it_was_when_an_area_before_it_goes() {
+pub(super) fn what_is_left_is_what_it_was_when_an_area_before_it_goes() {
     area_before_others_goes(true);
 }
 
 #[test]
-fn without_chance_the_rest_goes_on_as_the_brain_that_never_had_the_area() {
+pub(super) fn without_chance_the_rest_goes_on_as_the_brain_that_never_had_the_area() {
     area_before_others_goes(false);
 }
 
@@ -961,7 +1052,7 @@ fn without_chance_the_rest_goes_on_as_the_brain_that_never_had_the_area() {
 //region C: the ends of the lists, and everything
 
 #[test]
-fn the_newest_area_and_the_oldest_go_and_the_rest_goes_on() {
+pub(super) fn the_newest_area_and_the_oldest_go_and_the_rest_goes_on() {
     let mut edited = world(true, false);
     edited.add(id::Z, 2, Kind::Relay, 0.0);
     edited.link(id::R, id::Z);
@@ -983,7 +1074,7 @@ fn the_newest_area_and_the_oldest_go_and_the_rest_goes_on() {
 }
 
 /// A small brain with every kind of connection
-fn small(brain: &mut Brain) {
+pub(super) fn small(brain: &mut Brain) {
     brain.add(20, 2, Kind::Input, 1.0);
     brain.add(21, 3, Kind::Relay, 1.0);
     brain.add(22, 3, Kind::Relay, 1.0);
@@ -994,7 +1085,7 @@ fn small(brain: &mut Brain) {
 }
 
 #[test]
-fn a_brain_emptied_of_every_area_takes_a_new_area_as_a_new_brain() {
+pub(super) fn a_brain_emptied_of_every_area_takes_a_new_area_as_a_new_brain() {
     let mut edited = world(true, true);
     edited.run(60);
     // The modulators on the memory area and on a driver stand in the way, so they go first. Then the memory area, and its twins are free
@@ -1024,7 +1115,7 @@ fn a_brain_emptied_of_every_area_takes_a_new_area_as_a_new_brain() {
 }
 
 /// Takes every list off every area and axon bundle, and the modulators with them
-fn clear_modulators(brain: &mut Brain) {
+pub(super) fn clear_modulators(brain: &mut Brain) {
     let replace = ConnectomeReshapeStepModulationReplace {
         modulators: vec![],
         subscriptions: vec![],
@@ -1036,7 +1127,7 @@ fn clear_modulators(brain: &mut Brain) {
 }
 
 #[test]
-fn the_oldest_area_alone_can_go_and_come_back() {
+pub(super) fn the_oldest_area_alone_can_go_and_come_back() {
     let mut brain = Brain::new();
     small(&mut brain);
     brain.run(30);
@@ -1055,13 +1146,13 @@ fn the_oldest_area_alone_can_go_and_come_back() {
 //region D: edited against fresh
 
 #[derive(Clone, Copy, Debug)]
-enum Step {
+pub(super) enum Step {
     Area { id: usize, neurons: usize, kind: Kind },
     Link { from: usize, to: usize, learns: bool },
     Remove { id: usize },
 }
 
-fn random_steps(seed: u64) -> Vec<Step> {
+pub(super) fn random_steps(seed: u64) -> Vec<Step> {
     let mut rng = Rng(seed);
     let mut live: Vec<usize> = vec![];
     let mut next_id = 0;
@@ -1084,7 +1175,7 @@ fn random_steps(seed: u64) -> Vec<Step> {
 }
 
 /// Links that name an area that went are not made, as the genome has none either
-fn apply(brain: &mut Brain, step: Step) {
+pub(super) fn apply(brain: &mut Brain, step: Step) {
     match step {
         Step::Area { id, neurons, kind } => brain.add(id, neurons, kind, 1.0),
         Step::Link { from, to, learns } => {
@@ -1099,7 +1190,7 @@ fn apply(brain: &mut Brain, step: Step) {
 }
 
 #[test]
-fn a_brain_edited_before_its_first_burst_is_the_brain_made_from_what_is_left() {
+pub(super) fn a_brain_edited_before_its_first_burst_is_the_brain_made_from_what_is_left() {
     for seed in 0..50u64 {
         let steps = random_steps(seed);
         let mut edited = Brain::new();
@@ -1134,20 +1225,20 @@ fn a_brain_edited_before_its_first_burst_is_the_brain_made_from_what_is_left() {
 //region E: refusals
 
 /// Two lists of modulators and a memory area with a twin: everything that stands in the way of a removal
-struct Refusals {
-    brain: Brain,
+pub(super) struct Refusals {
+    pub(super) brain: Brain,
 }
 
-const GAIN_FROM: usize = 40;
-const GAIN_TO: usize = 41;
-const GAIN_DRIVER: usize = 42;
-const LEAK_AREA: usize = 43;
-const LEAK_DRIVER: usize = 44;
-const FORMATION_DRIVER: usize = 45;
-const FREE_SOURCE: usize = 46;
-const SILENT_SOURCE: usize = 47;
+pub(super) const GAIN_FROM: usize = 40;
+pub(super) const GAIN_TO: usize = 41;
+pub(super) const GAIN_DRIVER: usize = 42;
+pub(super) const LEAK_AREA: usize = 43;
+pub(super) const LEAK_DRIVER: usize = 44;
+pub(super) const FORMATION_DRIVER: usize = 45;
+pub(super) const FREE_SOURCE: usize = 46;
+pub(super) const SILENT_SOURCE: usize = 47;
 
-fn refusals() -> Refusals {
+pub(super) fn refusals() -> Refusals {
     let mut brain = Brain::new();
     brain.add(id::INPUT, 2, Kind::Input, 1.0);
     for area in [GAIN_FROM, GAIN_TO, GAIN_DRIVER, LEAK_AREA, LEAK_DRIVER, FORMATION_DRIVER, FREE_SOURCE, SILENT_SOURCE] {
@@ -1183,7 +1274,7 @@ fn refusals() -> Refusals {
 }
 
 #[test]
-fn every_refusal_changes_nothing_and_the_check_agrees_with_the_step() {
+pub(super) fn every_refusal_changes_nothing_and_the_check_agrees_with_the_step() {
     let Refusals { mut brain } = refusals();
     brain.run(40);
     let expected = [
@@ -1247,7 +1338,7 @@ fn every_refusal_changes_nothing_and_the_check_agrees_with_the_step() {
 
 /// A memory area with a silent source and an active one, each with a twin. A silent source adds nothing to a pattern, so the brain
 /// remembers as one without it
-fn memory_world(with_silent: bool, with_twin_of_silent: bool, with_active: bool) -> Brain {
+pub(super) fn memory_world(with_silent: bool, with_twin_of_silent: bool, with_active: bool) -> Brain {
     const SILENT: usize = 50;
     const ACTIVE: usize = 51;
     const TWIN_OF_SILENT: usize = 52;
@@ -1284,7 +1375,7 @@ fn memory_world(with_silent: bool, with_twin_of_silent: bool, with_active: bool)
 /// Puts a fingerprint of its own on every source, gives what each got by the id of its source. `real` has what they were
 type Fingerprints = Vec<(usize, FiringFingerprint)>;
 
-fn markers(brain: &mut Brain) -> (Fingerprints, Fingerprints) {
+pub(super) fn markers(brain: &mut Brain) -> (Fingerprints, Fingerprints) {
     let real = brain.state().fingerprints;
     let sources = brain.engine.rayon_data.memory_areas.sources.len();
     brain.engine.rayon_data.memory_areas.fingerprints = (0..sources)
@@ -1308,7 +1399,7 @@ fn markers(brain: &mut Brain) -> (Fingerprints, Fingerprints) {
 }
 
 /// What the sources fingerprinted before the markers, which the next burst reads, put back
-fn put_back(brain: &mut Brain, real: &[(usize, FiringFingerprint)]) {
+pub(super) fn put_back(brain: &mut Brain, real: &[(usize, FiringFingerprint)]) {
     let ids: Vec<usize> = brain.engine.rayon_data.memory_areas.sources.iter().map(|source| brain.id_of(source.cortical_index)).collect();
     brain.engine.rayon_data.memory_areas.fingerprints = ids
         .iter()
@@ -1316,7 +1407,7 @@ fn put_back(brain: &mut Brain, real: &[(usize, FiringFingerprint)]) {
         .collect();
 }
 
-fn memory_case(with_twin_of_silent: bool, goes: impl Fn(&mut Brain)) {
+pub(super) fn memory_case(with_twin_of_silent: bool, goes: impl Fn(&mut Brain)) {
     let mut edited = memory_world(true, with_twin_of_silent, true);
     let mut reference = memory_world(false, false, true);
     let first = edited.run(150);
@@ -1342,12 +1433,12 @@ fn memory_case(with_twin_of_silent: bool, goes: impl Fn(&mut Brain)) {
 }
 
 #[test]
-fn a_source_goes_and_the_memory_area_remembers_and_replays_as_before() {
+pub(super) fn a_source_goes_and_the_memory_area_remembers_and_replays_as_before() {
     memory_case(false, |brain| brain.remove(50));
 }
 
 #[test]
-fn a_source_with_a_twin_goes_and_the_twin_goes_after_it() {
+pub(super) fn a_source_with_a_twin_goes_and_the_twin_goes_after_it() {
     memory_case(true, |brain| {
         // The twin of the source is a twin until the source goes
         let twin = brain.area(52);
@@ -1359,7 +1450,7 @@ fn a_source_with_a_twin_goes_and_the_twin_goes_after_it() {
 }
 
 #[test]
-fn the_memory_area_goes_and_what_it_watched_goes_on() {
+pub(super) fn the_memory_area_goes_and_what_it_watched_goes_on() {
     let mut edited = memory_world(true, true, true);
     edited.run(100);
     edited.remove(id::MEMORY);
@@ -1380,7 +1471,7 @@ fn the_memory_area_goes_and_what_it_watched_goes_on() {
 //region Two memory areas
 
 /// Two memory areas that each have a source with a twin. The first goes, and the second is the one of a brain that never had it
-fn two_memories(with_first: bool) -> Brain {
+pub(super) fn two_memories(with_first: bool) -> Brain {
     const S1: usize = 60;
     const S2: usize = 61;
     const M1: usize = 62;
@@ -1407,7 +1498,7 @@ fn two_memories(with_first: bool) -> Brain {
 }
 
 #[test]
-fn a_memory_area_goes_and_the_one_behind_it_remembers_and_replays_as_before() {
+pub(super) fn a_memory_area_goes_and_the_one_behind_it_remembers_and_replays_as_before() {
     let mut edited = two_memories(true);
     let mut reference = two_memories(false);
     let first = edited.run(150);
@@ -1429,7 +1520,7 @@ fn a_memory_area_goes_and_the_one_behind_it_remembers_and_replays_as_before() {
 //region G: slots are reused
 
 #[test]
-fn slots_of_areas_axon_bundles_and_inputs_do_not_grow_with_every_edit() {
+pub(super) fn slots_of_areas_axon_bundles_and_inputs_do_not_grow_with_every_edit() {
     let mut rng = Rng(7);
     let mut brain = Brain::new();
     let mut next_id = 0;
@@ -1480,7 +1571,7 @@ fn slots_of_areas_axon_bundles_and_inputs_do_not_grow_with_every_edit() {
 
 /// What the leak settings of an area say is for its slot, and a new area in it must not inherit them
 #[test]
-fn a_new_area_in_the_slot_of_one_with_a_homeostat_has_no_leak_regulation() {
+pub(super) fn a_new_area_in_the_slot_of_one_with_a_homeostat_has_no_leak_regulation() {
     let mut brain = Brain::new();
     brain.add(1, 2, Kind::Input, 1.0);
     brain.add_leaking(2, 3, Kind::Relay, 1.0, 0.1);
@@ -1517,7 +1608,7 @@ fn a_new_area_in_the_slot_of_one_with_a_homeostat_has_no_leak_regulation() {
 
 /// A removed area's slot goes to the next one, as a whole new element
 #[test]
-fn a_new_area_takes_the_slot_of_a_removed_one() {
+pub(super) fn a_new_area_takes_the_slot_of_a_removed_one() {
     let mut brain = Brain::new();
     brain.add(1, 2, Kind::Input, 1.0);
     brain.add(2, 2, Kind::Relay, 1.0);
