@@ -58,3 +58,11 @@ thiserror = {workspace = true}
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+criterion = { version = "0.8.2", features = ["html_reports"] }
+
+[[bench]]
+name = "burst_loop"
+harness = false
+required-features = ["burst-cpu", "allow-reshape-edits"]

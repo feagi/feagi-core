@@ -431,6 +431,7 @@ dependencies = [
  "burst-cpu",
  "burst-esp32",
  "connectome-basis",
+ "criterion",
  "feagi-basis",
  "thiserror 2.0.21",
 ]
