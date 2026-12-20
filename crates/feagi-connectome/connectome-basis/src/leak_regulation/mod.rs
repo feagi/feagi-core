@@ -6,9 +6,10 @@
 //! share of the neuron, or a leak current that adds to the constant leak.
 //!
 //! Everything here is a pure function over numbers: each neuron updates only its own state, so a
-//! caller may step the neurons of an area on any number of threads and get the same bits. Only
-//! `LeakHomeostat::new` needs `std` (for `exp`). A chip builds the same numbers elsewhere and
-//! passes them to `LeakHomeostat::from_computed`.
+//! caller may step the neurons of an area on any number of threads and get the same bits.
+//!
+//! The same brain also gets the same bits on every platform: the exponential function is from
+//! `libm` and powers are multiplied out here, as the standard library takes both from the platform.
 
 use feagi_basis::create_wrapped_quantized_unsigned_integer;
 use feagi_basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
@@ -241,22 +242,21 @@ impl LeakRegulation {
 }
 
 impl LeakHomeostat {
-    /// Checks the settings and works out the numbers that need `exp`. `base_leak` is the leak share
-    /// of the area
-    #[cfg(feature = "std")]
+    /// Checks the settings and works out the shares of the running averages. `base_leak` is the leak
+    /// share of the area
     pub fn new(
         settings: &LeakHomeostatSettings,
         base_leak: f32,
     ) -> Result<Self, LeakRegulationError> {
         check(settings, base_leak)?;
-        let alpha_rate: f32 = 1.0 - (-1.0_f32 / settings.rate_ema_tau_bursts).exp();
-        let alpha_arm: f32 = 1.0 - (-1.0_f32 / arm_tau(settings)).exp();
-        let arm_bias = 1.0 - (1.0 - alpha_arm).powi(settings.arm_bursts as i32);
+        let alpha_rate = 1.0 - libm::expf(-1.0 / settings.rate_ema_tau_bursts);
+        let alpha_arm = 1.0 - libm::expf(-1.0 / arm_tau(settings));
+        let arm_bias = 1.0 - power(1.0 - alpha_arm, settings.arm_bursts);
         Self::from_computed(settings, base_leak, alpha_rate, alpha_arm, arm_bias)
     }
 
-    /// The same, with the three numbers that need `exp` given. For a chip, which gets them from
-    /// whoever built its plan
+    /// The same, with the three numbers `new` works out given. To repeat what was recorded where the
+    /// exponential function has other last digits, and for a chip that gets its plan ready made
     pub fn from_computed(
         settings: &LeakHomeostatSettings,
         base_leak: f32,
@@ -497,7 +497,19 @@ fn round_half_away(x: f32) -> f32 {
     }
 }
 
-#[cfg(feature = "std")]
+/// `base` to the power of `exponent`, by squaring. In this fixed order the digits are the same everywhere
+fn power(mut base: f32, mut exponent: u32) -> f32 {
+    let mut result = 1.0;
+    while exponent > 0 {
+        if exponent % 2 == 1 {
+            result *= base;
+        }
+        base *= base;
+        exponent /= 2;
+    }
+    result
+}
+
 fn arm_tau(settings: &LeakHomeostatSettings) -> f32 {
     settings
         .arm_tau_bursts
