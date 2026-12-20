@@ -10,7 +10,9 @@ pub mod prelude {
     pub use super::region::*;
 }
 
-mod burst_engine;
+// Public because the connectome category has stats messages with the same names, which makes them
+// ambiguous through the prelude. They are named through this module instead
+pub mod burst_engine;
 mod connectome;
 mod cortical_area;
 mod cortical_mapping;

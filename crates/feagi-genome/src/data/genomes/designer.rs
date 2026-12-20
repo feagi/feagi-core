@@ -12,7 +12,7 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use std::collections::{HashMap, HashSet};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, VisualizationStructureChangeCounter};
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditResultantEnum};
+use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditResultantEnum};
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
 use feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
@@ -125,7 +125,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     pub(crate) async fn set_target_frequency(&mut self, target_frequency: TargetFrequency) -> Result<(), FeagiRequestResponseError> {
         let previous = core::mem::replace(&mut self.target_frequency, target_frequency);
         let result = match self.connectome.make_request(NeuralProcessingUnitRequest::BurstRate(target_frequency)).await {
-            Ok(NeuralProcessingUnitResultant::BurstRate) => Ok(()),
+            Ok(NeuralProcessingUnitResultant::BurstRate) => {
+                // The connectome answered, so it is bursting, unless an edit paused it
+                if matches!(self.state, DesignerGenomeState::WaitingOnNPU) {
+                    self.state = DesignerGenomeState::Running;
+                }
+                Ok(())
+            }
             Ok(_) => Err(FeagiRequestResponseError::UnexpectedResponse),
             Err(error) => Err(error),
         };
@@ -157,10 +163,22 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     }
 
-    /// Has the connectome burst again. Needed after connectome edits, as each one pauses it
+    /// Sends an edit to the connectome. An edit that changes something pauses it, so the state says so from the
+    /// moment it is sent
+    async fn request_edit(&mut self, edit: ConnectomeEditEnum<FIQ>) -> Result<NeuralProcessingUnitResultant<FIQ, SingleEngineIndexing>, FeagiRequestResponseError> {
+        if edit.pauses_bursting() {
+            self.state = DesignerGenomeState::Paused;
+        }
+        self.connectome.make_request(NeuralProcessingUnitRequest::ConnectomeEdit(SingleEngineIndexing, edit)).await
+    }
+
+    /// Has the connectome burst again. Needed after connectome edits that change something, as each of those pauses it
     pub(crate) async fn resume_connectome(&mut self) -> Result<(), FeagiRequestResponseError> {
         match self.connectome.make_request(NeuralProcessingUnitRequest::Resume).await? {
-            NeuralProcessingUnitResultant::Resumed => Ok(()),
+            NeuralProcessingUnitResultant::Resumed => {
+                self.state = DesignerGenomeState::Running;
+                Ok(())
+            }
             _ => Err(FeagiRequestResponseError::UnexpectedResponse),
         }
     }
@@ -257,7 +275,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         draw_key: u64,
     ) -> Result<ConnectomeReshapeResultantCorticalAreaAdd<FIQ>, GenomeConnectomeEditError<FIQ>> {
         let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis.into(), draw_key };
-        match self.connectome.make_request(NeuralProcessingUnitRequest::ConnectomeEdit(SingleEngineIndexing, add.into())).await? {
+        match self.request_edit(add.into()).await? {
             NeuralProcessingUnitResultant::ConnectomeEdit(_, result) => match result? {
                 ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => Ok(added),
                 _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
@@ -286,7 +304,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         };
 
         let edit = ConnectomeEditCorticalAreaProperties { engine_cortical_index: context.cortical_area_index, new_properties: properties };
-        let result = match self.connectome.make_request(NeuralProcessingUnitRequest::ConnectomeEdit(SingleEngineIndexing, edit.into())).await {
+        // Not through `request_edit`, as `area` borrows the genome
+        let edit: ConnectomeEditEnum<FIQ> = edit.into();
+        if edit.pauses_bursting() {
+            self.state = DesignerGenomeState::Paused;
+        }
+        let result = match self.connectome.make_request(NeuralProcessingUnitRequest::ConnectomeEdit(SingleEngineIndexing, edit)).await {
             Ok(NeuralProcessingUnitResultant::ConnectomeEdit(_, Ok(ConnectomeEditResultantEnum::CorticalAreaProperties(_)))) => Ok(()),
             Ok(NeuralProcessingUnitResultant::ConnectomeEdit(_, Err(error))) => Err(GenomeConnectomeEditError::Edit(error)),
             Ok(_) => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
@@ -378,7 +401,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
     ) -> Result<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, GenomeConnectomeEditError<FIQ>> {
         let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { source_index, destination_index, synaptogenesis };
-        match self.connectome.make_request(NeuralProcessingUnitRequest::ConnectomeEdit(SingleEngineIndexing, add.into())).await? {
+        match self.request_edit(add.into()).await? {
             NeuralProcessingUnitResultant::ConnectomeEdit(_, result) => match result? {
                 ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added)) => Ok(added.mapping_axon_index),
                 _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),

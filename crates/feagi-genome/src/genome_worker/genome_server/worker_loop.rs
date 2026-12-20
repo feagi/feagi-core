@@ -1,6 +1,7 @@
 use crate::data::containers::GenomeObjectMetadata;
 use crate::data::genomes::designer::GenomeDesigner;
 use crate::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
 use crate::genome_worker::genome_server::requests::category_structs::GenomeManagerResponders;
 use crate::genome_worker::genome_server::response_processing::burst_engine::burst_engine_response;
 use crate::genome_worker::genome_server::response_processing::cortical_area::cortical_area_response;
@@ -42,6 +43,8 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
     connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
 )
 {
+    // Its own clone, used for nothing else. Made before the genome loads, which the first look comes after
+    let mut burst_metrics = BurstMetricsAsker::new(connectome.clone());
     let mut designer_genome = GenomeDesigner::new_from_lite_or_full(initial_genome, connectome).await;
 
     let mut commands = FeagiWorkerCommandRouter::new(GenomeManagerCommandHandler, responder);
@@ -52,9 +55,15 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
             break;
         };
 
+        // Looking is not work, or the loop would never sleep
+        burst_metrics.look(std::time::Instant::now(), designer_genome.get_target_frequency().duration_between_ticks());
+
         // TODO actually handle requests. Until then the unhandled ones are answered as not
         // implemented, so requesters don't wait forever
-        busy |= burst_engine_response(&burst_engine, &mut designer_genome).await;
+        // Only burst requests wait for a fresh reply. The other categories are answered as usual
+        if !burst_metrics.holds_burst_requests() {
+            busy |= burst_engine_response(&burst_engine, &mut designer_genome, &burst_metrics).await;
+        }
         busy |= answer_not_implemented(&connectome).await;
         busy |= cortical_area_response(&cortical_area, &mut designer_genome).await;
         busy |= cortical_mapping_response(&cortical_mapping, &mut designer_genome).await;

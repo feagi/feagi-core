@@ -35,10 +35,16 @@ define_request_message_category! {
             path: "stats",
             description: "Get burst engine statistics including burst count and frequency",
             response: {
-                burst_count: u64, "Total bursts since start",
+                burst_count: u64, "Total bursts since the genome was loaded",
                 frequency_hz: f64, "Burst frequency in Hz",
                 active: bool, "Whether the engine is running",
                 paused: bool, "Whether the engine is paused",
+                burst_time_average_ms: f64, "Average time a burst took, over the last full second, in milliseconds",
+                burst_time_longest_ms: f64, "Longest time a burst took since the genome was loaded, in milliseconds",
+                late_burst_count: u64, "Bursts that took longer than the time between two bursts, since the genome was loaded",
+                late_by_average_ms: f64, "Average extra time of a late burst since the genome was loaded, in milliseconds",
+                late_by_longest_ms: f64, "Longest extra time of a late burst since the genome was loaded, in milliseconds",
+                skipped_visualization_count: u64, "Visualization frames that were due but found no free slot, since the genome was loaded",
             },
         },
         "Status": {
@@ -47,15 +53,15 @@ define_request_message_category! {
             response: {
                 active: bool, "Whether the engine is running",
                 paused: bool, "Whether the engine is paused",
-                burst_count: u64, "Total bursts since start",
+                burst_count: u64, "Total bursts since the genome was loaded",
                 frequency_hz: f64, "Burst frequency in Hz",
             },
         },
         "BurstCounter": {
             path: "burst_counter",
-            description: "Get the total number of bursts executed since start",
+            description: "Get the total number of bursts executed since the genome was loaded",
             response: {
-                burst_count: u64, "Total bursts since start",
+                burst_count: u64, "Total bursts since the genome was loaded",
             },
         },
         "Config": {
@@ -75,7 +81,7 @@ define_request_message_category! {
             response: {
                 target_frequency_hz: f64, "Target burst frequency in Hz",
                 actual_frequency_hz: f64, "Measured burst frequency in Hz",
-                burst_count: u64, "Total bursts since start",
+                burst_count: u64, "Total bursts since the genome was loaded",
                 is_measuring: bool, "Whether a measurement is in progress",
             },
         },
