@@ -2,6 +2,8 @@ use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelD
 use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
 use crate::shared_structs::{AreaDraws, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots, PerNeuronUbiquitousFlags};
 use burst_basis::connectome_editing::EngineConnectomeData;
+use super::modulation::RayonModulation;
+use connectome_basis::modulation::{MappingModulationIndex, MemoryModulationIndex, NeuronModulationIndex};
 use connectome_basis::neuron_layout::NeuronLayoutEnum;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex};
 use connectome_basis::neuron_models::model_basis::NeuronModel;
@@ -47,7 +49,8 @@ pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
     pub phase_1_cortical_dynamics: RayonPhase1CorticalDynamics<FIQ>,
     pub phase_2_neuron_dynamics: RayonPhase2NeuronDynamics<FIQ>,
     pub phase_3_visualization: RayonPhase3Visualization<FIQ>,
-    // TODO restore modulators
+    /// The levels of the modulators, written only by the level step
+    pub modulation: RayonModulation,
     pub phase_4_axon_bundle_dynamics: RayonPhase4AxonBundleDynamics<FIQ>,
     pub phase_5_synapse_dynamics: RayonPhase5SynapseDynamics<FIQ>,
     pub phase_6_consolidator_dynamics: RayonPhase6Consolidator<FIQ>,
@@ -75,6 +78,7 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
                 number_bytes: 0,
                 change_counter: VisualizationStructureChangeCounter(0),
             },
+            modulation: RayonModulation::default(),
             phase_4_axon_bundle_dynamics: RayonPhase4AxonBundleDynamics { axon_bundle_indexes_dynamics: QuantIndexedVector::default() },
             phase_5_synapse_dynamics: RayonPhase5SynapseDynamics { synapses: QuantIndexedVector::default() },
             phase_6_consolidator_dynamics: RayonPhase6Consolidator { neuron_inputs: QuantIndexedVector::default() },
@@ -362,6 +366,17 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         });
     }
 
+    /// Keeps which neurons fired recently, for the areas something looks back at. Must run after the neuron
+    /// dynamics of the same burst
+    // TODO firing history
+    pub(super) fn burst_phase_2b_firing_history(&mut self, _current_burst: &BurstIndex) {}
+
+    /// The drivers of modulators that fired in this burst become the levels everything reads from now on. Must
+    /// run after the synapses, which still read the levels of the burst before, and before the consolidation, as
+    /// a leak that changed already acts on it
+    // TODO modulators
+    pub(super) fn burst_phase_modulators(&mut self) {}
+
     pub(super) fn burst_phase_4_axon_bundle_dynamics(&mut self) {
 
     }
@@ -484,12 +499,15 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         let start = inputs.start.quant_to_usize();
         let slots = NM::MembranePotentialQuant::input_slots(&self.neuron_input_slots);
         let mut is_getting_input = false;
+        // The previous engine adds the inputs first, then the sum to the charge, and the order decides the last digit
+        let mut input_sum = CorticalAreaNeuronPotential::QUANT_ZERO;
         for slot in start..start + inputs.count.quant_to_usize() {
             let input = *slots.get(NeuronInputSlotIndex::quant_from_usize_unchecked(slot)).unwrap();
             // Not checked on the sum, as inputs can cancel each other out
             is_getting_input |= input != CorticalAreaNeuronPotential::QUANT_ZERO;
-            *potential += input;
+            input_sum += input;
         }
+        *potential += input_sum;
         flags.set_scratch_is_getting_incoming_fire(is_getting_input);
     }
 
@@ -499,8 +517,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
 
 // These single vectors are parallelized on to do a phase
 //region Phases
-
-// TODO Modulators?
 
 /// Iterating over all cortical areas with cortical level dynamics
 pub struct RayonPhase1CorticalDynamics<FIQ: FeagiIndexQuantization> {
@@ -625,7 +641,11 @@ pub struct RayonTableCorticalElement<FIQ: FeagiIndexQuantization> {
     pub draw_key: u64,
     /// Those of the current burst, made from the key at its start
     pub draws: AreaDraws,
-    pub cortical_flags: CorticalAreaUbiquitousFlags
+    pub cortical_flags: CorticalAreaUbiquitousFlags,
+    /// Which list of modulators the neurons of the area use. `NONE` for no modulators
+    pub neuron_modulation: NeuronModulationIndex<FIQ::CorticalAreaIndexCountQuant>,
+    /// Which list of modulators the memory area uses. `NONE` for no modulators
+    pub memory_modulation: MemoryModulationIndex<FIQ::CorticalAreaIndexCountQuant>,
     // engine alerts
     //
     // universal config (quant?)
@@ -662,6 +682,8 @@ pub struct RayonTableAxonBundleElement<FIQ: FeagiIndexQuantization> {
     pub model_synapse_quant_start: SynapseModelSynapseQuantIndex<FIQ::SynapseIndexCountQuant>, // local index plus this is the quant index
     pub model_axon_bundle_quant_start: SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>,
     pub synapse_model_quant_identifier: SMV2VDefinition,
+    /// Which list of modulators this mapping entry uses. `NONE` for no modulators
+    pub modulation: MappingModulationIndex<FIQ::AxonBundleIndexCountQuant>,
     // axon bundle flags
 }
 

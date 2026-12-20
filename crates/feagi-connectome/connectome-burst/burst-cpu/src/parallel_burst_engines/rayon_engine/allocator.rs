@@ -244,6 +244,7 @@ mod reshaping {
     };
     use crate::shared_structs::{AreaDraws, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlots, PerNeuronUbiquitousFlags};
     use feagi_basis::Draw;
+    use connectome_basis::modulation::{MemoryModulationIndex, NeuronModulationIndex};
     use burst_basis::connectome_reshaping::{
         ConnectomeReshapeError, ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStep, ConnectomeReshapeStepCorticalAreaAdd,
         ConnectomeReshapeStepHandler, ConnectomeReshapingAllocator,
@@ -365,6 +366,8 @@ mod reshaping {
                 // Made anew for every burst
                 draws: AreaDraws::new(Draw::from_seed(0), step.draw_key),
                 cortical_flags,
+                neuron_modulation: NeuronModulationIndex::NONE,
+                memory_modulation: MemoryModulationIndex::NONE,
             };
             let details = CorticalAreaDetails {
                 cortical_index: new_cortical_index,

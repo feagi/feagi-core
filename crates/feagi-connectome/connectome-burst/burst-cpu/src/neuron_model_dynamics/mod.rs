@@ -10,7 +10,7 @@ use feagi_basis::{BurstDelta, BurstIndex};
 use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::shared_structs::{AreaDraws, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, PerNeuronUbiquitousFlags};
+use crate::shared_structs::{AreaDraws, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronOverride, PerNeuronUbiquitousFlags};
 
 pub struct CPUParallelNeuronDynamics<FIQ: FeagiIndexQuantization, Kind>(core::marker::PhantomData<(FIQ, Kind)>);
 pub trait NeuronCPUParallelDynamics<FIQ, NM>
@@ -73,19 +73,32 @@ where
         
         let burst_delta = BurstDelta::from_burst_indexes(current_burst_index, burst_index_of_last_firing);
 
-        let model_is_firing = Self::process_model_neuron_dynamics(
-            processing_buffer,
-            &burst_delta,
-            layout_context,
-            neuron_linear_index,
-            cortical_properties,
-            cortical_internal,
-            cortical_scratch,
-            neuron_internal,
-            neuron_scratch,
-            neuron_variance,
-            draws,
-        );
+        let neuron_override = neuron_flags.take_override();
+        let mut model_is_firing = false;
+        if neuron_override == NeuronOverride::StaySilent {
+            // Held silent: the model does not run, and the input is lost
+            *processing_buffer = CorticalAreaNeuronPotential::QUANT_ZERO;
+        } else {
+            // The model may change the buffer, so what a forced neuron sends is kept from before
+            let forced_potential = (neuron_override == NeuronOverride::Fire).then_some(*processing_buffer);
+            model_is_firing = Self::process_model_neuron_dynamics(
+                processing_buffer,
+                &burst_delta,
+                layout_context,
+                neuron_linear_index,
+                cortical_properties,
+                cortical_internal,
+                cortical_scratch,
+                neuron_internal,
+                neuron_scratch,
+                neuron_variance,
+                draws,
+            );
+            if let (Some(potential), false) = (forced_potential, model_is_firing) {
+                *processing_buffer = potential;
+                model_is_firing = true;
+            }
+        }
 
         // At this point processing_buffer holds the firing potential if the model fired, otherwise
         // the charge the neuron retained
