@@ -151,6 +151,8 @@ pub enum GenomeFileLoadError {
     MappingEntry { entry: MappingEntryLocation, error: GenomeBuilderError },
     #[error("{entry}: its synapses can learn, which genome files cannot hold yet")]
     MappingPlasticNotSupported { entry: MappingEntryLocation },
+    #[error("Memory input of area {source_area} in memory area {memory}: {error}")]
+    MemoryInput { source_area: CorticalIdentifier, memory: CorticalIdentifier, error: GenomeBuilderError },
 }
 
 //endregion
@@ -215,6 +217,14 @@ impl<FIQ: FeagiIndexQuantization> SavedMappingEntry<FIQ> {
     }
 }
 
+/// A memory input as saved, with its twin if it has one
+#[derive(Serialize, Deserialize)]
+struct SavedMemoryInput {
+    source: CorticalIdentifier,
+    memory: CorticalIdentifier,
+    twin: Option<CorticalIdentifier>,
+}
+
 /// What a genome file holds. Every list is sorted by the `postcard` bytes of the ID of each record
 /// (no ID type has an order of its own), except the inner regions, which are put in order parents
 /// first, so that the same genome always gives the same bytes
@@ -227,6 +237,7 @@ struct GenomeStorageSaved<FIQ: FeagiIndexQuantization> {
     areas: Vec<SavedArea<FIQ>>,
     rules: Vec<SavedRule<FIQ>>,
     mappings: Vec<SavedMappingEntry<FIQ>>,
+    memory_inputs: Vec<SavedMemoryInput>,
 }
 
 //endregion
@@ -332,7 +343,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
             }
         }
 
-        Ok(Self { target_frequency: genome.target_frequency, root_region, inner_regions, areas, rules, mappings })
+        let mut memory_inputs = Vec::new();
+        for (_, identifier, input) in sorted_by_key("a memory input", genome.memory_inputs.iter())? {
+            memory_inputs.push(SavedMemoryInput { source: identifier.source, memory: identifier.memory, twin: input.twin });
+        }
+
+        Ok(Self { target_frequency: genome.target_frequency, root_region, inner_regions, areas, rules, mappings, memory_inputs })
     }
 
     /// The inner regions, parents first, and by their keys within the same depth
@@ -494,6 +510,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
             builder
                 .add_cortical_mapping_entry_voxel_to_voxel(mapping.source, mapping.destination, mapping.rule, synaptogenesis, Some(mapping.entry))
                 .map_err(|error| GenomeFileLoadError::MappingEntry { entry, error })?;
+        }
+
+        // After the areas they name. The builder refuses every input the engine would
+        for input in self.memory_inputs {
+            builder
+                .add_memory_input(input.source, input.memory, input.twin)
+                .map_err(|error| GenomeFileLoadError::MemoryInput { source_area: input.source, memory: input.memory, error })?;
         }
 
         Ok(builder.export_as_storage_genome_lite())

@@ -25,10 +25,11 @@ use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis
 use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
 use serde::{Deserialize, Serialize};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriter;
-use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
+use feagi_basis::neurons::{CorticalAreaNeuronCount, DimensionalCorticalAreaDimensions};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutOf, NeuronLayoutParameters, NeuronLayoutTag};
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use feagi_connectome::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag, NMPayloadTag};
 use crate::basis::cortical_unit::CorticalUnitChannelCount;
 // TODO for IDs, we should probably use a seperate enum of const for setting byte indexing
@@ -333,6 +334,54 @@ where
     }
 }
 
+
+/// The default layout of a linear area: `NEURONS` neurons in a line
+#[derive(Debug, Clone)]
+pub struct SizedLinearLayoutDefault<FIQ: FeagiIndexQuantization, const NEURONS: usize>(core::marker::PhantomData<FIQ>);
+
+impl<FIQ: FeagiIndexQuantization, const NEURONS: usize> CorticalSubTypeLayoutDefault<FIQ> for SizedLinearLayoutDefault<FIQ, NEURONS> {
+    type NeuronLayout = NeuronLayoutLinear<FIQ>;
+
+    fn default_neuron_layout() -> Self::NeuronLayout {
+        NeuronLayoutLinear::new(CorticalAreaNeuronCount::quant_from_usize_unchecked(NEURONS))
+    }
+}
+
+/// Lets any number of neurons through a linear layout but none at all
+#[derive(Debug, Clone)]
+pub struct NeuronLayoutGateKeeperLinear<FIQ, DefLayout>
+where
+    FIQ: FeagiIndexQuantization,
+    DefLayout: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout=NeuronLayoutLinear<FIQ>>,
+{
+    pub neuron_count: CorticalAreaNeuronCount<FIQ::NeuronIndexCountQuant>,
+    _p: core::marker::PhantomData<DefLayout>,
+}
+
+impl<FIQ, DefLayout> NeuronLayoutGateKeeperLinear<FIQ, DefLayout>
+where
+    FIQ: FeagiIndexQuantization,
+    DefLayout: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout=NeuronLayoutLinear<FIQ>>,
+{
+    pub fn new(neuron_count: CorticalAreaNeuronCount<FIQ::NeuronIndexCountQuant>) -> Self {
+        Self { neuron_count, _p: core::marker::PhantomData }
+    }
+}
+
+impl<FIQ, DefLayout> NeuronLayoutGateKeeper<FIQ, DefLayout> for NeuronLayoutGateKeeperLinear<FIQ, DefLayout>
+where
+    FIQ: FeagiIndexQuantization,
+    DefLayout: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout=NeuronLayoutLinear<FIQ>>,
+{
+    type NeuronLayout = NeuronLayoutLinear<FIQ>;
+
+    fn validate_and_export_neuron_layout(self) -> Result<Self::NeuronLayout, ()> {
+        if self.neuron_count.is_zero() {
+            return Err(());
+        }
+        Ok(NeuronLayoutLinear::new(self.neuron_count))
+    }
+}
 
 // TODO fix the public access causing risks
 #[derive(Debug, Clone)]

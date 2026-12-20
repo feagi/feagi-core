@@ -43,6 +43,14 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implemen
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use crate::basis::cortical_area::processing::memory::{CSTProcessingMemory, CSTProcessingMemoryNMEnum};
+use crate::basis::cortical_area::processing::CTProcessingEnum;
+use crate::data::genomes::genome_builder::tests::{
+    add_interconnect, add_memory_area, builder_with_region, id_of, linear, memory_generator, memory_generator_with_memories, meta,
+};
+use core::num::NonZeroU32;
+use feagi_basis::neurons::CorticalAreaNeuronPotential;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
 
 #[path = "../../../../tests/genome_file_support/mod.rs"]
 mod support;
@@ -101,6 +109,9 @@ fn power_id() -> CorticalIdentifier {
 }
 
 const BIG: [usize; 4] = [4, 3, 2, 2];
+/// The numbers of the two memory areas
+const MEMORY: u16 = 14;
+const CAPPED: u16 = 15;
 const SMALL: [usize; 4] = [2, 2, 1, 2];
 
 /// Adds the area of one kind and neuron model, by the layout the kind holds by default
@@ -292,6 +303,16 @@ fn made_up_genome() -> GenomeStorageLiteOrFull<Fiq> {
     );
     let big = add_sized_area(&mut builder, inner, "Big", 11, BIG);
     let small = add_sized_area(&mut builder, sibling, "Small", 12, SMALL);
+    // Two memory areas, one of them capped, and four inputs: with a twin, without one, from a memory area, and to the capped area
+    let big_twin = add_sized_area(&mut builder, inner, "Big twin", 13, BIG);
+    let memory = add_memory_area(&mut builder, inner, MEMORY, memory_generator(100)).unwrap();
+    let mut capped_generator = memory_generator(60);
+    capped_generator.cortical_properties.most_neurons = NonZeroU32::new(40);
+    let capped = add_memory_area(&mut builder, sibling, CAPPED, capped_generator).unwrap();
+    builder.add_memory_input(big, memory, Some(big_twin)).unwrap();
+    builder.add_memory_input(small, memory, None).unwrap();
+    builder.add_memory_input(memory, capped, None).unwrap();
+    builder.add_memory_input(big, capped, None).unwrap();
 
     let rules = [
         add_rule::<ConnectivityRuleMapperAllToVoxel<Fiq>>(&mut builder, 20, "To one voxel", ConnectivityRuleAllToVoxelParameters(voxel(1, 1, 0))),
@@ -444,12 +465,12 @@ fn the_stored_file_still_loads_with_the_same_values() {
     assert_eq!(STORED_FILE, loaded.to_file_bytes().unwrap(), "The stored file loads, but saving it gives other bytes: make the stored file again");
 }
 
-/// A file made before the area record got its last field can't be read any more. It is refused
-/// with an error, and nothing is loaded
+/// This one is never made again. After it was made, the area record got its last field and the file its list of memory inputs. So it
+/// can't be read any more: it is refused with an error, and never loads with other values
 #[test]
 fn a_stored_file_from_before_the_area_record_got_its_last_field_is_refused() {
-    let error = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(STORED_FILE_BEFORE_UNIT_AREA);
-    assert!(error.is_err(), "an older file loaded");
+    let error = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(STORED_FILE_BEFORE_UNIT_AREA).err().expect("an older file loaded");
+    assert!(matches!(error, GenomeFileLoadError::Decode(_)), "{error}");
 }
 
 #[test]
@@ -579,7 +600,8 @@ fn builder_error(error: GenomeFileLoadError) -> GenomeBuilderError {
         GenomeFileLoadError::BrainRegion { error, .. }
         | GenomeFileLoadError::CorticalArea { error, .. }
         | GenomeFileLoadError::ConnectivityRule { error, .. }
-        | GenomeFileLoadError::MappingEntry { error, .. } => error,
+        | GenomeFileLoadError::MappingEntry { error, .. }
+        | GenomeFileLoadError::MemoryInput { error, .. } => error,
         other => panic!("not a builder error: {other}"),
     }
 }
@@ -849,6 +871,166 @@ fn damage_to_the_header_alone_never_panics() {
             damaged[position] = change;
             assert!(load_without_panic(&damaged), "position {position}");
         }
+    }
+}
+
+//endregion
+
+
+//region Memory
+
+fn memory_id() -> CorticalIdentifier {
+    id_of::<CSTProcessingMemory>(MEMORY)
+}
+
+fn capped_id() -> CorticalIdentifier {
+    id_of::<CSTProcessingMemory>(CAPPED)
+}
+
+/// The saved form of the made up genome changed in its list of memory inputs, and the builder error it gives
+fn memory_input_error(change: impl FnOnce(&mut Vec<SavedMemoryInput>)) -> GenomeBuilderError {
+    builder_error(damaged_by(|saved| change(&mut saved.memory_inputs)).err().unwrap())
+}
+
+fn saved_input(source: CorticalIdentifier, memory: CorticalIdentifier, twin: Option<CorticalIdentifier>) -> SavedMemoryInput {
+    SavedMemoryInput { source, memory, twin }
+}
+
+#[test]
+fn the_made_up_genome_holds_two_memory_areas_and_four_inputs() {
+    let GenomeStorageLiteOrFull::Lite(genome) = made_up_genome() else { unreachable!() };
+    assert!(genome.contains_cortical_area_id(&memory_id()) && genome.contains_cortical_area_id(&capped_id()));
+    let inputs = genome.get_memory_inputs();
+    assert_eq!(inputs.len(), 4);
+    let big = area_id::<CSTProcessingInterconnect>(11);
+    let twin = area_id::<CSTProcessingInterconnect>(13);
+    assert_eq!(inputs[&crate::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier { source: big, memory: memory_id() }].twin, Some(twin));
+    assert_eq!(inputs.values().filter(|input| input.twin.is_some()).count(), 1);
+    assert!(inputs.keys().any(|input| input.source == memory_id() && input.memory == capped_id()), "an input from a memory area");
+    // The saved form lists them in the order of their encoded IDs
+    let file = made_up_genome().to_file_bytes().unwrap();
+    let saved = postcard::from_bytes::<GenomeStorageSaved<Fiq>>(&file[GENOME_FILE_HEADER_LENGTH..]).unwrap();
+    let keys: Vec<Vec<u8>> = saved
+        .memory_inputs
+        .iter()
+        .map(|input| postcard::to_allocvec(&crate::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier { source: input.source, memory: input.memory }).unwrap())
+        .collect();
+    assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
+}
+
+#[test]
+fn every_kind_of_broken_memory_input_is_its_own_error() {
+    let (big, small, big_twin) = (area_id::<CSTProcessingInterconnect>(11), area_id::<CSTProcessingInterconnect>(12), area_id::<CSTProcessingInterconnect>(13));
+    let (memory, capped) = (memory_id(), capped_id());
+
+    let error = memory_input_error(|inputs| inputs[0].source = area_id::<CSTProcessingInterconnect>(250));
+    assert!(matches!(error, GenomeBuilderError::MissingCorticalID(_)), "{error:?}");
+    let error = memory_input_error(|inputs| inputs[0].memory = big);
+    assert!(matches!(error, GenomeBuilderError::MemoryInputDestinationNotMemory(id) if id == big), "{error:?}");
+    let error = memory_input_error(|inputs| inputs.push(saved_input(memory, memory, None)));
+    assert!(matches!(error, GenomeBuilderError::MemoryInputIsOwnSource(id) if id == memory), "{error:?}");
+    let error = memory_input_error(|inputs| {
+        let copy = saved_input(inputs[0].source, inputs[0].memory, inputs[0].twin);
+        inputs.push(copy);
+    });
+    assert!(matches!(error, GenomeBuilderError::MemoryInputExists(..)), "{error:?}");
+    // The twin of another size, used twice, and of a memory source
+    let error = memory_input_error(|inputs| {
+        let with_twin = inputs.iter_mut().find(|input| input.twin.is_some()).unwrap();
+        with_twin.twin = Some(small);
+    });
+    assert!(matches!(error, GenomeBuilderError::MemoryReplayTwinLayoutDiffers(source, twin) if source == big && twin == small), "{error:?}");
+    let error = memory_input_error(|inputs| {
+        inputs.push(saved_input(big_twin, memory, Some(big)));
+        inputs.push(saved_input(big_twin, capped, Some(big)));
+    });
+    assert!(matches!(error, GenomeBuilderError::MemoryReplayTwinTaken(id) if id == big), "{error:?}");
+    let error = memory_input_error(|inputs| {
+        let from_memory = inputs.iter_mut().find(|input| input.source == memory).unwrap();
+        from_memory.twin = Some(small);
+    });
+    assert!(matches!(error, GenomeBuilderError::MemoryReplaySourceIsMemory(id) if id == memory), "{error:?}");
+}
+
+/// The generator of a saved memory area
+fn saved_memory_generator<'a>(saved: &'a mut GenomeStorageSaved<Fiq>, id: CorticalIdentifier) -> &'a mut crate::data::genomes::genome_builder::tests::MemoryGenerator {
+    let area = saved.areas.iter_mut().find(|area| area.id == id).unwrap();
+    let CorticalTypedEnum::Processing(CTProcessingEnum::Memory(CSTProcessingMemoryNMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(generator)))) =
+        &mut area.neurogenesis
+    else {
+        panic!("not a memory area")
+    };
+    generator
+}
+
+#[test]
+fn a_file_whose_memory_area_holds_memories_loads_with_the_defaults() {
+    // Counters, a birth number in the neuron data, and the switch that freezes learning, all set
+    let loaded = damaged_by(|saved| *saved_memory_generator(saved, memory_id()) = memory_generator_with_memories(100)).unwrap();
+    // Equal to the genome the file was made from, whose area holds none of it
+    support::assert_same_genome(&made_up_genome(), &loaded);
+    assert_eq!(made_up_genome().to_file_bytes().unwrap(), loaded.to_file_bytes().unwrap());
+}
+
+#[test]
+fn a_memory_area_with_no_slots_or_a_potential_that_is_not_finite_in_a_file_is_an_error() {
+    let error = builder_error(damaged_by(|saved| saved_memory_generator(saved, memory_id()).neuron_layout = linear(0)).err().unwrap());
+    assert!(matches!(error, GenomeBuilderError::MemoryAreaHasNoSlots(id) if id == memory_id()), "{error:?}");
+    let error = builder_error(damaged_by(|saved| saved_memory_generator(saved, capped_id()).neuron_layout = linear(u32::MAX as usize)).err().unwrap());
+    assert!(matches!(error, GenomeBuilderError::MemoryAreaHasTooManySlots(_)), "{error:?}");
+    for value in [f32::NAN, f32::INFINITY] {
+        let error = builder_error(
+            damaged_by(|saved| saved_memory_generator(saved, memory_id()).cortical_properties.pattern_firing_potential = CorticalAreaNeuronPotential::new(value))
+                .err()
+                .unwrap(),
+        );
+        assert!(matches!(error, GenomeBuilderError::MemoryAreaPotentialNotFinite(_)), "{error:?}");
+    }
+}
+
+/// A genome that is only a source, a memory area and the twin of the source
+fn small_memory_genome() -> GenomeStorageLiteOrFull<Fiq> {
+    let (mut builder, region) = builder_with_region();
+    let source = add_interconnect(&mut builder, region, "Source", 1, [2, 2, 1], [0, 0, 0]);
+    let memory = add_memory_area(&mut builder, region, 1, memory_generator(8)).unwrap();
+    builder.add_memory_input_with_new_twin(source, memory, id_of::<CSTProcessingInterconnect>(2)).unwrap();
+    GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
+}
+
+#[test]
+fn the_small_memory_genome_survives_save_and_load_with_identical_bytes() {
+    let genome = small_memory_genome();
+    let bytes = genome.to_file_bytes().unwrap();
+    let loaded = load(&bytes).unwrap();
+    support::assert_same_genome(&genome, &loaded);
+    assert_eq!(bytes, loaded.to_file_bytes().unwrap());
+}
+
+#[test]
+fn any_single_changed_byte_of_a_file_with_memory_inputs_is_never_a_panic() {
+    let file = small_memory_genome().to_file_bytes().unwrap();
+    let content = &file[GENOME_FILE_HEADER_LENGTH..];
+    let mut panicked = Vec::new();
+    let mut tried = 0usize;
+    for position in 0..content.len() {
+        for change in [content[position] ^ 0xFF, 0x00, 0x01, 0x7F, 0x80, content[position].wrapping_add(1)] {
+            if change == content[position] {
+                continue;
+            }
+            let mut damaged = content.to_vec();
+            damaged[position] = change;
+            let bytes = resealed(&file, &damaged);
+            tried += 1;
+            if catch_unwind(AssertUnwindSafe(|| load(&bytes).is_ok())).is_err() {
+                panicked.push((position, change));
+            }
+        }
+    }
+    println!("{tried} damaged files with memory inputs tried");
+    assert!(panicked.is_empty(), "panics at (position, byte): {panicked:?}");
+    // A file cut anywhere is an error
+    for length in 0..content.len() {
+        assert!(matches!(load(&resealed(&file, &content[..length])), Err(GenomeFileLoadError::Decode(_))), "content cut at {length}");
     }
 }
 

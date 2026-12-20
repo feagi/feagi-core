@@ -13,7 +13,11 @@ use std::collections::{HashMap, HashSet};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, VisualizationStructureChangeCounter};
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditResultantEnum};
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
+    ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
+    ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
+};
+use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
 use feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
 use crate::basis::brain_region::BrainRegionID;
@@ -38,6 +42,7 @@ pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     pub cortical_areas: HashMap<CorticalIdentifier, (CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>, CorticalAreaDesignerContext<FIQ>)>,
     pub connectivity_rules:  HashMap<ConnectivityRuleIdentifier, (ConnectivityRuleMappingContainerEnum<FIQ>, ConnectivityRulesDesignerContext)>,
     pub mappings_voxel_to_voxel: HashMap<CorticalMappingVoxelToVoxelIdentifier, (CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>, CorticalMappingDesignerContext<FIQ>)>,
+    pub memory_inputs: HashMap<CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput>,
 }
 
 
@@ -69,6 +74,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             cortical_areas: HashMap::new(),
             connectivity_rules: HashMap::new(),
             mappings_voxel_to_voxel: HashMap::new(),
+            memory_inputs: HashMap::new(),
         };
 
         // The connectome starts at a rate of its own, so set the genome's. If the connectome is gone
@@ -103,6 +109,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             let mapping = mapping.convert_synaptogenesis(Density::synaptogenesis_into_storage_or_generator);
             // TODO actual error handling
             designer.insert_mapping_voxel_to_voxel(mapping_id, mapping).await.expect("Failed to add a mapping of the genome to the connectome");
+        }
+
+        // After the cortical areas they name. In the order of their encoded IDs, which is the order of
+        // the file, so a loaded brain always numbers its twins the same way
+        let mut memory_inputs: Vec<(Vec<u8>, CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput)> = storage
+            .memory_inputs
+            .into_iter()
+            .map(|(id, input)| (id.sort_key().expect("Two cortical IDs can always be encoded"), id, input))
+            .collect();
+        memory_inputs.sort_by(|left, right| left.0.cmp(&right.0));
+        for (_, input_id, input) in memory_inputs {
+            // TODO actual error handling
+            designer.insert_memory_input(input_id, input).await.expect("Failed to add a memory input of the genome to the connectome");
         }
 
         // Every edit above pauses the connectome. Without areas there are no mappings either
@@ -393,6 +412,53 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(())
     }
 
+    /// Adds a memory input to the connectome, then its twin if it has one, then the input to the genome,
+    /// listing the areas it joins as connected in their contexts. The areas must be in the genome
+    ///
+    /// This pauses the connectome, so call `resume_connectome` once done with all edits
+    pub(crate) async fn insert_memory_input(
+        &mut self,
+        this_id: CorticalMappingMemoryInputIdentifier,
+        input: CorticalMappingMemoryInput,
+    ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        let index_of = |id: &CorticalIdentifier, error| self.cortical_areas.get(id).expect(error).1.cortical_area_index;
+        let source_index = index_of(&this_id.source, "Tried to insert a memory input with an invalid source area");
+        let memory_index = index_of(&this_id.memory, "Tried to insert a memory input with an invalid memory area");
+        let twin_index = input.twin.map(|twin| index_of(&twin, "Tried to insert a memory input with an invalid twin area"));
+
+        let source_key = u64::from_le_bytes(this_id.source.to_bytes());
+        let add = ConnectomeReshapeStepMemoryInputAdd { source_index, memory_index, source_key };
+        match self.connectome.make_request(NeuralProcessingUnitRequest::ConnectomeEdit(SingleEngineIndexing, add.into())).await? {
+            NeuralProcessingUnitResultant::ConnectomeEdit(_, result) => match result? {
+                ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::MemoryInputAdd(_)) => {}
+                _ => return Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+            },
+            _ => return Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+        }
+        if let Some(twin_index) = twin_index {
+            let add = ConnectomeReshapeStepMemoryReplayAdd { source_index, memory_index, twin_index };
+            match self.connectome.make_request(NeuralProcessingUnitRequest::ConnectomeEdit(SingleEngineIndexing, add.into())).await? {
+                NeuralProcessingUnitResultant::ConnectomeEdit(_, result) => match result? {
+                    ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::MemoryReplayAdd(_)) => {}
+                    _ => return Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+                },
+                _ => return Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+            }
+        }
+
+        // Everything that walks connections sees the source feeding the memory area, and the memory area feeding its twin
+        let mut connect = |from: &CorticalIdentifier, to: &CorticalIdentifier| {
+            self.cortical_areas.get_mut(from).expect("Tried to connect an invalid area").1.outgoing_mappings.insert(*to);
+            self.cortical_areas.get_mut(to).expect("Tried to connect an invalid area").1.incoming_mappings.insert(*from);
+        };
+        connect(&this_id.source, &this_id.memory);
+        if let Some(twin) = &input.twin {
+            connect(&this_id.memory, twin);
+        }
+        self.memory_inputs.insert(this_id, input);
+        Ok(())
+    }
+
     /// Adds a mapping entry to only the connectome, giving the axon bundle index it is stored under there
     async fn add_mapping_entry_to_connectome(
         &mut self,
@@ -443,6 +509,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     pub fn get_mappings_voxel_to_voxel(&self) -> &HashMap<CorticalMappingVoxelToVoxelIdentifier, (CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>, CorticalMappingDesignerContext<FIQ>)> {
         &self.mappings_voxel_to_voxel
+    }
+
+    pub fn get_memory_inputs(&self) -> &HashMap<CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput> {
+        &self.memory_inputs
     }
 
     //region Defined

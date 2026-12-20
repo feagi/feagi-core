@@ -25,7 +25,8 @@ use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_inde
 use feagi_connectome::connectome_basis::visualization::{NeuronVisualizationVoxelByteIndex, VisualizationStructureChangeCounter};
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantCorticalAreaProperties, ConnectomeEditResultantQueryMetrics};
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
-    ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd, ConnectomeReshapeStepEnum,
+    ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeResultantMemoryInputAdd, ConnectomeReshapeResultantMemoryReplayAdd,
+    ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd, ConnectomeReshapeStepEnum,
 };
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
@@ -57,6 +58,8 @@ pub enum ConnectomeAsked {
     AddMappingEntry,
     EditCorticalProperties,
     Resume,
+    AddMemoryInput { source_key: u64 },
+    AddMemoryReplay,
 }
 
 /// Stands in for the connectome worker a genome worker needs. Its thread ends once the genome worker
@@ -116,6 +119,16 @@ pub fn stand_in_connectome_with(controls: StandInControls) -> (ConnectomeRequest
                 };
                 number_mapping_entries += 1;
                 NeuralProcessingUnitResultant::ConnectomeEdit(engine, Ok(added.into()))
+            }
+            NeuralProcessingUnitRequest::ConnectomeEdit(engine, ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::MemoryInputAdd(add))) => {
+                assert!(add.source_index.quant_to_usize() < number_areas && add.memory_index.quant_to_usize() < number_areas);
+                asked.push(ConnectomeAsked::AddMemoryInput { source_key: add.source_key });
+                NeuralProcessingUnitResultant::ConnectomeEdit(engine, Ok(ConnectomeReshapeResultantMemoryInputAdd.into()))
+            }
+            NeuralProcessingUnitRequest::ConnectomeEdit(engine, ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::MemoryReplayAdd(add))) => {
+                assert!(add.twin_index.quant_to_usize() < number_areas && add.memory_index.quant_to_usize() < number_areas);
+                asked.push(ConnectomeAsked::AddMemoryReplay);
+                NeuralProcessingUnitResultant::ConnectomeEdit(engine, Ok(ConnectomeReshapeResultantMemoryReplayAdd.into()))
             }
             NeuralProcessingUnitRequest::ConnectomeEdit(engine, ConnectomeEditEnum::CorticalAreaProperties(edit)) => {
                 asked.push(ConnectomeAsked::EditCorticalProperties);

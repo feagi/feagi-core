@@ -1,5 +1,8 @@
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
 use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
 use crate::data::genomes::designer::{CreateCorticalAreaError, GenomeDesigner, SetCorticalPropertiesError};
 use crate::data::containers::cortical_area::CorticalAreaContainer;
@@ -524,6 +527,17 @@ fn legacy_properties<FIQ: FeagiIndexQuantization>(
     }
 }
 
+/// The properties of a memory area. None if the area isn't one
+fn memory_properties<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    cortical_id: &CorticalIdentifier,
+) -> Option<NeuronModelEditableCorticalProperties<NMMemoryFireHashingQuantStandard32Bit>> {
+    match graph.get_editable_cortical_properties(cortical_id)? {
+        NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(properties)) => Some(properties),
+        _ => None,
+    }
+}
+
 /// The dimensions of an area (1x1x1 if it has none), and its neurons per voxel
 fn dimensions_and_density<FIQ: FeagiIndexQuantization>(area: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>) -> (CorticalXyzU32, u32) {
     match area.neurogenesis.get_layout_cortical_context() {
@@ -542,9 +556,17 @@ fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, 
     let (x_2d, y_2d) = from_coord_2d_to_bv_coord(&area.positioning.position_2d);
     let (cortical_group, cortical_type) = cortical_group_and_type(cortical_id);
     let properties = legacy_properties(graph, cortical_id);
+    let memory = memory_properties(graph, cortical_id);
     let universal = properties.as_ref().map(|p| &p.universal_properties);
     let model = properties.as_ref().map(|p| &p.cortical_properties);
     let variance = properties.as_ref().map(|p| &p.cortical_variance);
+    // A memory area has no neuron model of the legacy kind, so only one of the two is ever held. Its
+    // recall settings are given in the fields of the same meaning
+    let memory_universal = memory.as_ref().map(|p| &p.universal_properties);
+    let memory_model = memory.as_ref().map(|p| &p.cortical_properties);
+    let psp = universal
+        .map(|p| (p.cortical_level_psp, p.is_psp_uniform, p.is_psp_using_neuron_potential))
+        .or(memory_universal.map(|p| (p.cortical_level_psp, p.is_psp_uniform, p.is_psp_using_neuron_potential)));
     let potential = |value: Option<CorticalAreaNeuronPotential<f32>>| value.map_or(0.0, |value| value.quant_to_f64());
 
     Some(CorticalAreaInfo {
@@ -557,6 +579,7 @@ fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, 
         coordinates_2d: [x_2d, y_2d],
         area_type: match cortical_id {
             CorticalIdentifier::Foundation(_) => "Core",
+            CorticalIdentifier::Processing(_) if CSTProcessingMemory::owns_cortical_identifier(cortical_id) => "Memory",
             CorticalIdentifier::Processing(_) => "Custom",
             CorticalIdentifier::Sensor(_) => "Sensory",
             CorticalIdentifier::Motor(_) => "Motor",
@@ -571,32 +594,41 @@ fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, 
         visible: true, // TODO visibility isn't stored yet
         cortical_sub_group: None,
         neurons_per_voxel,
-        neuron_post_synaptic_potential: potential(universal.map(|p| p.cortical_level_psp)),
+        neuron_post_synaptic_potential: potential(psp.map(|p| p.0)),
         neuron_post_synaptic_potential_max: potential(model.map(|p| p.postsynaptic_current_max)),
         neuron_plasticity_constant: 0.0, // Not a property of cortical areas anymore
         neuron_degeneracy_coefficient: potential(model.map(|p| p.degeneration)),
-        neuron_psp_uniform_distribution: universal.is_some_and(|p| p.is_psp_uniform),
-        neuron_mp_driven_psp: universal.is_some_and(|p| p.is_psp_using_neuron_potential),
-        neuron_fire_threshold: potential(model.map(|p| p.firing_threshold)),
+        neuron_psp_uniform_distribution: psp.is_some_and(|p| p.1),
+        neuron_mp_driven_psp: psp.is_some_and(|p| p.2),
+        neuron_fire_threshold: potential(model.map(|p| p.firing_threshold).or(memory_model.map(|p| p.recall_threshold))),
         neuron_fire_threshold_increment: [
             potential(variance.map(|p| p.firing_threshold_increment_x)),
             potential(variance.map(|p| p.firing_threshold_increment_y)),
             potential(variance.map(|p| p.firing_threshold_increment_z)),
         ],
-        neuron_firing_threshold_limit: potential(model.map(|p| p.firing_threshold_limit)),
-        neuron_consecutive_fire_count: model.map_or(0, |p| p.consecutive_fire_count_max),
-        neuron_snooze_period: model.map_or(0, |p| p.snooze_period.quant_to_f64() as u32),
-        neuron_refractory_period: model.map_or(0, |p| p.refractory_period.quant_to_f64() as u32),
+        neuron_firing_threshold_limit: potential(model.map(|p| p.firing_threshold_limit).or(memory_model.map(|p| p.recall_threshold_limit))),
+        neuron_consecutive_fire_count: model
+            .map(|p| p.consecutive_fire_count_max)
+            .or(memory_model.map(|p| u32::from(p.consecutive_fire_limit)))
+            .unwrap_or(0),
+        neuron_snooze_period: model
+            .map(|p| p.snooze_period.quant_to_f64() as u32)
+            .or(memory_model.map(|p| u32::from(p.snooze_period)))
+            .unwrap_or(0),
+        neuron_refractory_period: model
+            .map(|p| p.refractory_period.quant_to_f64() as u32)
+            .or(memory_model.map(|p| u32::from(p.refractory_period)))
+            .unwrap_or(0),
         neuron_leak_coefficient: potential(model.map(|p| p.leak_coefficient)),
         neuron_leak_variability: potential(model.map(|p| p.leak_variability)),
         neuron_mp_charge_accumulation: model.is_some_and(|p| p.is_accumulating_charge),
         neuron_excitability: potential(model.map(|p| p.excitability)),
         neuron_burst_engine_active: true,
         // Memory areas only
-        neuron_init_lifespan: 0,
-        neuron_lifespan_growth_rate: 0.0,
-        neuron_longterm_mem_threshold: 0,
-        temporal_depth: None,
+        neuron_init_lifespan: memory_model.map_or(0, |p| p.initial_lifespan.get()),
+        neuron_lifespan_growth_rate: memory_model.map_or(0.0, |p| f64::from(p.lifespan_growth)),
+        neuron_longterm_mem_threshold: memory_model.map_or(0, |p| p.longterm_threshold.get()),
+        temporal_depth: memory_model.map(|p| u32::from(p.temporal_depth.get())),
         mp_learning_enabled: None,
         properties: HashMap::new(),
         // Inputs / outputs only, TODO
@@ -630,6 +662,7 @@ fn voxel_dimensions<FIQ: FeagiIndexQuantization>([x, y, z]: [u32; 3]) -> Option<
 fn cortical_group_and_type(cortical_id: &CorticalIdentifier) -> (&'static str, &'static str) {
     match cortical_id {
         CorticalIdentifier::Foundation(_) => ("CORE", "core"),
+        CorticalIdentifier::Processing(_) if CSTProcessingMemory::owns_cortical_identifier(cortical_id) => ("MEMORY", "memory"),
         CorticalIdentifier::Processing(_) => ("CUSTOM", "custom"),
         CorticalIdentifier::Sensor(_) => ("IPU", "ipu"),
         CorticalIdentifier::Motor(_) => ("OPU", "opu"),

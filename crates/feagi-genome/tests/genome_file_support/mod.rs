@@ -96,6 +96,15 @@ pub fn assert_same_lite<FIQ: FeagiIndexQuantization>(original: &GenomeStorageLit
     }
 
     same_keys(
+        "memory inputs",
+        original.get_memory_inputs().keys().map(|k| key(k)),
+        loaded.get_memory_inputs().keys().map(|k| key(k)),
+    );
+    for (id, input) in original.get_memory_inputs() {
+        assert_eq!(input.twin, loaded.get_memory_inputs()[id].twin, "twin of memory input {id:?}");
+    }
+
+    same_keys(
         "mapped area pairs",
         original.get_mappings_voxel_to_voxel().keys().map(|k| key(k)),
         loaded.get_mappings_voxel_to_voxel().keys().map(|k| key(k)),
