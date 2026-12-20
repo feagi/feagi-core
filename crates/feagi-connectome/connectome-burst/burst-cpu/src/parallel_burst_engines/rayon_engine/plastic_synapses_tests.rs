@@ -21,6 +21,7 @@ use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
@@ -51,9 +52,9 @@ use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPoten
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
-type Fiq = FeagiIndexQuantizationLegacy;
-type Engine = CPURayonBurstEngine<Fiq, ()>;
-type Area = EngineCorticalIndex<u32>;
+pub(super) type Fiq = FeagiIndexQuantizationLegacy;
+pub(super) type Engine = CPURayonBurstEngine<Fiq, ()>;
+pub(super) type Area = EngineCorticalIndex<u32>;
 
 /// Fires are a letter per burst, `x` for a fire
 pub struct Play {
@@ -144,7 +145,7 @@ impl Play {
 
 //region Engine
 
-fn new_engine() -> Engine {
+pub(super) fn new_engine() -> Engine {
     block_on_thread(<Engine as BurstEngine<Fiq, ()>>::init_burst_engine(
         CPURayonBurstEngineInitParameters::default(),
         BurstEngineIndex(0),
@@ -153,15 +154,40 @@ fn new_engine() -> Engine {
     .unwrap()
 }
 
-fn layout(neurons: usize) -> NeuronLayoutVoxel<Fiq> {
+pub(super) fn layout(neurons: usize) -> NeuronLayoutVoxel<Fiq> {
     NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([
         neurons, 1, 1, 1,
     ]))
 }
 
 /// Neurons that never fire on their own, and keep whatever potential they are sent
-fn add_area(engine: &mut Engine, neurons: usize, psp: f32) -> Area {
+pub(super) fn add_area(engine: &mut Engine, neurons: usize, psp: f32) -> Area {
+    add_area_with(engine, neurons, psp, |_| {})
+}
+
+/// As [`add_area`], with other properties where `change` sets them
+pub(super) fn add_area_with(
+    engine: &mut Engine,
+    neurons: usize,
+    psp: f32,
+    change: impl FnOnce(&mut NMFeagiLegacyDataCorticalProperties<NMFeagiLegacyQuantStandard32Bit>),
+) -> Area {
     let zero = CorticalAreaNeuronPotential::QUANT_ZERO;
+    let mut cortical_properties = NMFeagiLegacyDataCorticalProperties {
+        refractory_period: Period::QUANT_ZERO,
+        firing_threshold: CorticalAreaNeuronPotential::new(f32::MAX),
+        leak_coefficient: zero,
+        leak_variability: zero,
+        postsynaptic_current: zero,
+        postsynaptic_current_max: zero,
+        degeneration: zero,
+        firing_threshold_limit: zero,
+        excitability: CorticalAreaNeuronPotential::QUANT_ONE,
+        consecutive_fire_count_max: 0,
+        snooze_period: Period::QUANT_ZERO,
+        is_accumulating_charge: true,
+    };
+    change(&mut cortical_properties);
     let generator = NeurogenesisGeneratorUniformDefault {
         universal_properties: NeuronModelUniversalCorticalProperties {
             cortical_level_psp: CorticalAreaNeuronPotential::new(psp),
@@ -169,20 +195,7 @@ fn add_area(engine: &mut Engine, neurons: usize, psp: f32) -> Area {
             is_psp_using_neuron_potential: false,
         },
         neuron_layout: layout(neurons),
-        cortical_properties: NMFeagiLegacyDataCorticalProperties {
-            refractory_period: Period::QUANT_ZERO,
-            firing_threshold: CorticalAreaNeuronPotential::new(f32::MAX),
-            leak_coefficient: zero,
-            leak_variability: zero,
-            postsynaptic_current: zero,
-            postsynaptic_current_max: zero,
-            degeneration: zero,
-            firing_threshold_limit: zero,
-            excitability: CorticalAreaNeuronPotential::QUANT_ONE,
-            consecutive_fire_count_max: 0,
-            snooze_period: Period::QUANT_ZERO,
-            is_accumulating_charge: true,
-        },
+        cortical_properties,
         cortical_internal: Default::default(),
         cortical_variance: NMFeagiLegacyDataCorticalVariance {
             firing_threshold_increment_x: zero,
@@ -200,19 +213,23 @@ fn add_area(engine: &mut Engine, neurons: usize, psp: f32) -> Area {
         cortical_area_neurogenesis: neurogenesis,
         draw_key: 0,
     };
+    add_cortical_area(engine, add)
+}
+
+pub(super) fn add_cortical_area(engine: &mut Engine, add: ConnectomeReshapeStepCorticalAreaAdd<Fiq>) -> Area {
     match block_on_thread(engine.run_connectome_edit(add.into())).unwrap() {
         ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => added.new_cortical_index,
         _ => panic!("the engine answered with something else"),
     }
 }
 
-fn all_to_all(sources: usize, destinations: usize) -> ConnectivityRuleMapperEnum<Fiq> {
+pub(super) fn all_to_all(sources: usize, destinations: usize) -> ConnectivityRuleMapperEnum<Fiq> {
     ConnectivityRuleMapperAllToAll::init_generator(layout(sources), layout(destinations), ())
         .unwrap()
         .into_enum()
 }
 
-fn add_mapping(engine: &mut Engine, add: ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<Fiq>) -> EngineAxonBundleIndex<u32> {
+pub(super) fn add_mapping(engine: &mut Engine, add: ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<Fiq>) -> EngineAxonBundleIndex<u32> {
     match block_on_thread(engine.run_connectome_edit(add.into())).unwrap() {
         ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added)) => {
             added.mapping_axon_index
@@ -222,7 +239,7 @@ fn add_mapping(engine: &mut Engine, add: ConnectomeReshapeStepVoxelToVoxelMappin
 }
 
 /// From all neurons to all. `weights` by source, then destination
-fn add_plastic_mapping(
+pub(super) fn add_plastic_mapping(
     engine: &mut Engine,
     source: (Area, usize),
     destination: (Area, usize),
@@ -272,15 +289,15 @@ fn add_plastic_mapping_by(
     }
 }
 
-struct PlasticMapping {
-    axon_bundle: EngineAxonBundleIndex<u32>,
+pub(super) struct PlasticMapping {
+    pub(super) axon_bundle: EngineAxonBundleIndex<u32>,
     /// By the order of the rule, where a synapse goes in an order by source, then destination
     place_of_synapse: Vec<usize>,
 }
 
 impl PlasticMapping {
     /// By source, then destination
-    fn synapses(&self, engine: &Engine) -> Vec<SynapseLearning<f32>> {
+    pub(super) fn synapses(&self, engine: &Engine) -> Vec<SynapseLearning<f32>> {
         let data = &engine.rayon_data;
         let start = data
             .table_axon_bundle
@@ -315,7 +332,7 @@ impl PlasticMapping {
 }
 
 /// Makes a neuron fire in the next burst
-fn fire(engine: &mut Engine, area: &Area, neuron: usize) {
+pub(super) fn fire(engine: &mut Engine, area: &Area, neuron: usize) {
     let data = &mut engine.rayon_data;
     let start = data
         .table_cortical
@@ -331,7 +348,7 @@ fn fire(engine: &mut Engine, area: &Area, neuron: usize) {
     flags.unwrap().set_scratch_is_forced_to_fire(true);
 }
 
-fn run_burst(engine: &mut Engine) {
+pub(super) fn run_burst(engine: &mut Engine) {
     block_on_thread(engine.run_burst(false));
 }
 

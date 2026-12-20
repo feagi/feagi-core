@@ -13,6 +13,8 @@ mod neuron_history;
 mod plastic_synapses_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod draw_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod combined_tests;
 
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditHandler, ConnectomeEditStep};
