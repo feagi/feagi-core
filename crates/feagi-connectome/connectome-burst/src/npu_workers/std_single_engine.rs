@@ -3,7 +3,7 @@
 
 use crate::timing::std_impls::NPUTimings;
 use crate::worker_commands::{ConnectomeRequester, ConnectomeResponder, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
-use burst_basis::connectome_editing::ConnectomeEditError;
+use burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditTimeBudget};
 use burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
 use burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationSupport};
 use burst_basis::burst_engine::BurstEngine;
@@ -196,8 +196,10 @@ where
                 NeuralProcessingUnitResultant::Resumed
             }
             NeuralProcessingUnitRequest::ConnectomeEdit(i, edit) => {
-                self.paused = true;
-                // NOTE: System will pause when edits are submitted, and must be unpaused after
+                // NOTE: System will pause when edits that change something are submitted, and must be unpaused after
+                if edit.pauses_bursting() {
+                    self.paused = true;
+                }
 
                 // index is irrelevant, just return it
                 NeuralProcessingUnitResultant::ConnectomeEdit(i, self.burst_engine.run_connectome_edit(edit).await)
@@ -264,11 +266,14 @@ async fn burst_loop<FIQ, VIS, Engine>(
 {
     let mut command_router = FeagiWorkerCommandRouter::new(handler, command_responder);
     let mut timings = NPUTimings::new();
+    // The rate the engine was last told its time budget for, so it is only told again when that changes
+    let mut told_rate: Option<TargetFrequency> = None;
 
     loop {
         // Scheduled from the previous tick so the rate does not drift
         let burst_frequency = command_router.processor_mut().burst_frequency;
         timings.schedule_next_burst(burst_frequency);
+        tell_time_budget(&mut command_router.processor_mut().burst_engine, burst_frequency, &mut told_rate, false).await;
 
         loop {
             match try_handle_next(&mut command_router, &connectome_responder).await {
@@ -291,6 +296,8 @@ async fn burst_loop<FIQ, VIS, Engine>(
             // Resumed. Burst now, and schedule the next tick from now rather than catching up
             let burst_frequency = command_router.processor_mut().burst_frequency;
             timings.schedule_next_burst_from_now(burst_frequency);
+            // Also starts the engine's schedule over, so the pause is not counted as running time
+            tell_time_budget(&mut command_router.processor_mut().burst_engine, burst_frequency, &mut told_rate, true).await;
         }
 
         let visualization_frequency = command_router.processor_mut().visualization_frequency;
@@ -300,6 +307,22 @@ async fn burst_loop<FIQ, VIS, Engine>(
 
         timings.wait_for_next_burst().await;
     }
+}
+
+/// Tells the engine how long a burst scheduled at `burst_frequency` may take, when that differs from the rate it
+/// was last told or when `always`. Goes straight to the engine, as it is the loop's own schedule and not an edit
+/// that should pause. The rate is only remembered once the engine answered without an error
+async fn tell_time_budget<FIQ, VIS, Engine>(engine: &mut Engine, burst_frequency: TargetFrequency, told_rate: &mut Option<TargetFrequency>, always: bool)
+where
+    FIQ: FeagiIndexQuantization,
+    VIS: BurstEngineVisualizationSupport,
+    Engine: BurstEngine<FIQ, VIS>,
+{
+    if !always && *told_rate == Some(burst_frequency) {
+        return;
+    }
+    let edit = ConnectomeEditTimeBudget(burst_frequency.duration_between_ticks());
+    *told_rate = engine.run_connectome_edit(edit.into()).await.is_ok().then_some(burst_frequency);
 }
 
 /// Handles up to one command and one connectome request, never waits. Continues with whether

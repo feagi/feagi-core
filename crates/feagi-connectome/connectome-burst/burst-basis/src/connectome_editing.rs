@@ -3,10 +3,12 @@
 //! adding / removing cortical areas (these types of edits are considered "reshaping" and require
 //! the flag for this to be enabled and requires alloc).
 
+use crate::metrics::BurstEngineMetrics;
 use connectome_basis::neuron_models::model_basis::payload_tag::NMCorticalPropertiesTag;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
+use core::time::Duration;
 #[cfg(feature = "allow-reshape-edits")]
 use crate::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepEnum, ConnectomeReshapeStepResultantEnum, ConnectomeReshapingAllocator};
 
@@ -125,6 +127,20 @@ pub trait ConnectomeEditHandler<FIQ: FeagiIndexQuantization, Command: Connectome
 create_step_and_result_enums! {
     Nothing: ConnectomeEditNothing => ConnectomeEditResultantNothing,
     CorticalAreaProperties: ConnectomeEditCorticalAreaProperties<FIQ> => ConnectomeEditResultantCorticalAreaProperties<FIQ>,
+    QueryMetrics: ConnectomeEditQueryMetrics => ConnectomeEditResultantQueryMetrics,
+    TimeBudget: ConnectomeEditTimeBudget => ConnectomeEditResultantTimeBudget,
+}
+
+impl<FIQ: FeagiIndexQuantization> ConnectomeEditEnum<FIQ> {
+    /// Only commands that change nothing may return false. Lists every command, so a new one has to decide
+    pub fn pauses_bursting(&self) -> bool {
+        match self {
+            Self::QueryMetrics(_) => false,
+            Self::Nothing(_) | Self::CorticalAreaProperties(_) | Self::TimeBudget(_) => true,
+            #[cfg(feature = "allow-reshape-edits")]
+            Self::EditConnectomeStep(_) => true,
+        }
+    }
 }
 
 //region Steps
@@ -156,6 +172,27 @@ pub struct ConnectomeEditCorticalAreaProperties<FIQ: FeagiIndexQuantization> {
 pub struct ConnectomeEditResultantCorticalAreaProperties<FIQ: FeagiIndexQuantization> {
     pub engine_cortical_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, // Operation is unlikely to change the index but just in case
 }
+
+//endregion
+
+//region Metrics
+
+/// Asks what the engine has measured. Changes nothing, so bursting does not pause for it
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ConnectomeEditQueryMetrics;
+
+/// What the engine has measured since its genome was loaded
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectomeEditResultantQueryMetrics(pub BurstEngineMetrics);
+
+/// Tells the engine how long a burst may take from now on, and that the schedule starts again, so the time since
+/// the previous burst is not counted as running time. Sent by whatever schedules the bursts
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectomeEditTimeBudget(pub Duration);
+
+/// Response to a Time Budget command. No possible error
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectomeEditResultantTimeBudget;
 
 //endregion
 

@@ -1,5 +1,6 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
+use super::measurements::BurstMeasurements;
 use crate::shared_structs::{AreaDraws, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots, PerNeuronUbiquitousFlags};
 use burst_basis::connectome_editing::EngineConnectomeData;
 use connectome_basis::neuron_layout::NeuronLayoutEnum;
@@ -41,9 +42,9 @@ use half::{bf16, f16};
 // TODO Macroize all this
 
 pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
-    /// How many bursts ran since the first cortical area was added, for draws only. Only goes
-    /// round after 2^32 bursts, unlike the burst index
-    pub bursts_for_draws: u32,
+    /// The count of bursts here is also what draws start from, since the first cortical area was added.
+    /// Nothing but adding the first area to an empty engine may start it over, or draws would change
+    pub measurements: BurstMeasurements,
     pub phase_1_cortical_dynamics: RayonPhase1CorticalDynamics<FIQ>,
     pub phase_2_neuron_dynamics: RayonPhase2NeuronDynamics<FIQ>,
     pub phase_3_visualization: RayonPhase3Visualization<FIQ>,
@@ -67,7 +68,7 @@ pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
 impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
     fn default() -> Self {
         Self {
-            bursts_for_draws: 0,
+            measurements: BurstMeasurements::default(),
             phase_1_cortical_dynamics: RayonPhase1CorticalDynamics { cortical_indexes_dynamics: QuantIndexedVector::default() },
             phase_2_neuron_dynamics: RayonPhase2NeuronDynamics { neuron_indexes_dynamics: QuantIndexedVector::default(), neuron_flags: QuantIndexedVector::default() },
             phase_3_visualization: RayonPhase3Visualization {
@@ -133,7 +134,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     pub(super) fn burst_phase_2_neuron_dynamics(&mut self, current_burst: &BurstIndex, run_draw: Draw) {
 
         let RayonConnectome {
-            bursts_for_draws,
+            measurements,
             phase_2_neuron_dynamics,
             table_cortical,
             cortical_model_data,
@@ -143,7 +144,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         } = self;
 
         // Once per area instead of for each of its neurons
-        let burst_draw = run_draw.with(*bursts_for_draws);
+        let burst_draw = run_draw.with(measurements.bursts_for_draws());
         for area in table_cortical.cortical_lookups.iter_mut() {
             area.draws = AreaDraws::new(burst_draw, area.draw_key);
         }
