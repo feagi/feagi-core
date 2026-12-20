@@ -525,7 +525,8 @@ async fn edit_cortical_area<FIQ: FeagiIndexQuantization>(
     let cortical_id = find_cortical_id(graph, &edit.cortical_id).ok_or(EditCorticalAreaFeagiRequestMessageError::CorticalAreaNotFound)?;
     change_cortical_area(graph, &cortical_id, &edit.changes).await?;
     Ok(CorticalAreaEdited {
-        message: format!("Updated cortical area {}", edit.cortical_id),
+        // The old core's text, which programs may compare against
+        message: "Cortical area updated".to_string(),
         cortical_id: edit.cortical_id.clone(),
         previous_cortical_id: edit.cortical_id.to_string(),
     })
@@ -559,7 +560,7 @@ async fn edit_multiple_cortical_areas<FIQ: FeagiIndexQuantization>(
 
     Ok(MultiCorticalAreaEdited {
         message: format!("Updated {} cortical areas", edit.cortical_id_list.len()),
-        cortical_ids: edit.cortical_id_list.iter().map(|id| id.as_str()).collect::<Vec<_>>().join(","),
+        cortical_ids: edit.cortical_id_list.iter().map(|id| id.as_str()).collect::<Vec<_>>().join(", "),
     })
 }
 

@@ -209,7 +209,7 @@ fn several_areas_are_edited_one_by_one() {
             "some_unknown_key": [1, 1, 1],
             polo.as_str(): {"coordinates_3d": [4, 5, 6]},
         })).unwrap();
-        assert_eq!(edited.cortical_ids, format!("{marco},{polo}"));
+        assert_eq!(edited.cortical_ids, format!("{marco}, {polo}"));
         assert_eq!(read(requester, &marco), with(marco_before, &json!({"neuron_fire_threshold": 2.5, "coordinates_3d": [1, 2, 3]})));
         assert_eq!(read(requester, &polo), with(polo_before, &json!({"neuron_fire_threshold": 2.5, "coordinates_3d": [4, 5, 6]})));
     });
