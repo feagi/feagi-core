@@ -602,16 +602,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     where
         NM: RayonNeuronModel,
         NM::MembranePotentialQuant: RayonInputSlotQuant,
+        CPUParallelNeuronDynamics<FIQ, NM::QuantKind>: NeuronCPUParallelDynamics<FIQ, NM>,
     {
-        // SAFETY: every engine neuron has its own flags, and maps to its own model index
-        let flags = unsafe { self.phase_2_neuron_dynamics.neuron_flags.get_mut_par(*neuron_index) };
-        let potential = unsafe { NM::potentials(&self.neuron_potentials).get_mut_par(area.engine_neuron_index_to_model_quant_index(neuron_index)) };
-
-        // Holds the outgoing potential of a neuron that fired, and the charge kept by one that didn't
-        if flags.scratch_is_firing() {
-            *potential = CorticalAreaNeuronPotential::QUANT_ZERO;
-        }
-
         let start = inputs.start.quant_to_usize();
         let slots = NM::MembranePotentialQuant::input_slots(&self.neuron_input_slots);
         let mut is_getting_input = false;
@@ -623,7 +615,44 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             is_getting_input |= input != CorticalAreaNeuronPotential::QUANT_ZERO;
             input_sum += input;
         }
-        *potential += input_sum;
+        self.apply_neuron_input_sum::<NM>(neuron_index, area, input_sum, is_getting_input);
+    }
+
+    /// What follows the adding up of the inputs of a neuron: clears the charge of one that fired, decides
+    /// if a negative sum counts, adds the sum to the charge, and says if the neuron got input.
+    ///
+    /// Must be called exactly once per neuron and burst, also for a neuron without any input (the sum
+    /// is then zero and `is_getting_input` false). Rules that count bursts, like a leak that tunes
+    /// itself, count one per call. Inputs that arrive in a later burst (delayed connections) take the
+    /// place of the loop in [`Self::consolidate_neuron_inputs`] and call this, so a neuron is never in
+    /// both. Must not run for the same neuron in parallel!
+    fn apply_neuron_input_sum<NM>(
+        &self,
+        neuron_index: &EngineNeuronIndex<FIQ::NeuronIndexCountQuant>,
+        area: &RayonTableCorticalElement<FIQ>,
+        input_sum: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
+        is_getting_input: bool,
+    ) where
+        NM: RayonNeuronModel,
+        CPUParallelNeuronDynamics<FIQ, NM::QuantKind>: NeuronCPUParallelDynamics<FIQ, NM>,
+    {
+        // SAFETY: every engine neuron has its own flags, and maps to its own model index
+        let flags = unsafe { self.phase_2_neuron_dynamics.neuron_flags.get_mut_par(*neuron_index) };
+        let potential = unsafe { NM::potentials(&self.neuron_potentials).get_mut_par(area.engine_neuron_index_to_model_quant_index(neuron_index)) };
+
+        // Holds the outgoing potential of a neuron that fired, and the charge kept by one that didn't
+        if flags.scratch_is_firing() {
+            *potential = CorticalAreaNeuronPotential::QUANT_ZERO;
+        }
+
+        // Only ask the model if the sum is negative
+        let takes_input = input_sum >= CorticalAreaNeuronPotential::QUANT_ZERO || {
+            let cortical = NM::cortical_data(&self.cortical_model_data).get(area.model_cortical_quant_start).unwrap();
+            <CPUParallelNeuronDynamics<FIQ, NM::QuantKind> as NeuronCPUParallelDynamics<FIQ, NM>>::is_lowered_by_negative_input(&cortical.properties)
+        };
+        if takes_input {
+            *potential += input_sum;
+        }
         flags.set_scratch_is_getting_incoming_fire(is_getting_input);
     }
 
@@ -1117,6 +1146,11 @@ pub trait RayonNeuronModel: NeuronModel {
     fn potentials<FIQ: FeagiIndexQuantization>(
         data: &RayonDataNeuronMembranePotentialsCollection<FIQ>,
     ) -> &QuantIndexedVector<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>, CorticalAreaNeuronPotential<Self::MembranePotentialQuant>>;
+
+    /// The cortical level data of every area of this model
+    fn cortical_data<FIQ: FeagiIndexQuantization>(
+        data: &RayonDataCorticalModelCollection<FIQ>,
+    ) -> &QuantIndexedVector<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>, RayonDataCorticalModelElement<Self>>;
 }
 
 macro_rules! impl_rayon_neuron_model {
@@ -1134,6 +1168,12 @@ macro_rules! impl_rayon_neuron_model {
                 fn potentials<FIQ: FeagiIndexQuantization>(
                     data: &RayonDataNeuronMembranePotentialsCollection<FIQ>,
                 ) -> &QuantIndexedVector<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>, CorticalAreaNeuronPotential<Self::MembranePotentialQuant>> {
+                    &data.$field
+                }
+
+                fn cortical_data<FIQ: FeagiIndexQuantization>(
+                    data: &RayonDataCorticalModelCollection<FIQ>,
+                ) -> &QuantIndexedVector<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>, RayonDataCorticalModelElement<Self>> {
                     &data.$field
                 }
             }

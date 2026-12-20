@@ -79,6 +79,8 @@ impl Neuron {
     /// Runs a burst with `input` added up already. Gives if the neuron fired, and the potential it sends if it did
     fn burst(&mut self, input: f32) -> (bool, f32) {
         let mut buffer = potential(input);
+        // What phase 6 sets. A neuron of this model only runs its dynamics in a burst it got input in
+        self.flags.set_scratch_is_getting_incoming_fire(input != 0.0);
         let cortical_variance = NMFeagiLegacyDataCorticalVariance::<NM> {
             firing_threshold_increment_x: potential(0.0),
             firing_threshold_increment_y: potential(0.0),
