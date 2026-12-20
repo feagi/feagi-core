@@ -105,7 +105,7 @@ where
         let source_layout = self.connectivity_rule_generator.source_layout();
         let destination_layout = self.connectivity_rule_generator.destination_layout();
         let internal = <SM::SynapseInternalGeneration<FIQ> as VoxelToVoxelSynapseInternalGeneration<FIQ, SM>>
-            ::generate_synapse_internal(synapse_mapping, source_layout, destination_layout);
+            ::generate_synapse_internal(synapse_mapping, source_layout, destination_layout, &self.parameters.axon_bundle_properties);
         let scratch = <SM::SynapseScratchGeneration<FIQ> as VoxelToVoxelSynapseScratchGeneration<FIQ, SM>>
             ::generate_synapse_scratch(synapse_mapping, source_layout, destination_layout);
         let variance = <SM::SynapseVarianceGeneration<FIQ> as VoxelToVoxelSynapseVarianceGeneration<FIQ, SM>>

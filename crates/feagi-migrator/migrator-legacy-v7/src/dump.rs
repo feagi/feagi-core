@@ -6,6 +6,7 @@
 use crate::areas::AreaSettings;
 use crate::built::built_connections;
 use crate::constants::Fiq;
+use crate::error::MigrateError;
 use crate::rules::{neuron_place, visit_pairs};
 use crate::{ConvertedArea, Migrated};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
@@ -80,10 +81,10 @@ impl Serialize for PairsDump<'_> {
 impl Migrated {
     /// The settings and the connected pairs of everything converted. The connections are read from
     /// the built genome; a genome that holds full storage has none read (the step builds the lite form)
-    pub fn dump(&self) -> MigrationDump<'_> {
+    pub fn dump(&self) -> Result<MigrationDump<'_>, MigrateError> {
         let mut connections = Vec::new();
         if let GenomeStorageLiteOrFull::Lite(genome) = &self.genome {
-            let built = built_connections(genome);
+            let built = built_connections(genome)?;
             let old_of: HashMap<&str, &str> = self.areas.iter().map(|area| (area.new_id.as_str(), area.old_id.as_str())).collect();
             let old_id = |new_id: &str| old_of.get(new_id).map_or_else(|| new_id.to_string(), |old| (*old).to_string());
             for record in &self.connections {
@@ -103,10 +104,10 @@ impl Migrated {
                 });
             }
         }
-        MigrationDump {
+        Ok(MigrationDump {
             areas: self.areas.iter().map(|area| (area.old_id.as_str(), area_dump(area))).collect(),
             connections,
-        }
+        })
     }
 }
 

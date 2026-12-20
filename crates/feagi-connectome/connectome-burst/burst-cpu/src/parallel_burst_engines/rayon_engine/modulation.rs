@@ -27,6 +27,14 @@ impl RayonModulation {
 }
 
 #[cfg(test)]
+impl RayonModulation {
+    /// Sets the levels of every list of mappings by hand, for testing what reads them
+    pub(super) fn set_mapping_levels(&mut self, levels: Vec<MappingModulation>) {
+        self.mapping_levels = levels;
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use connectome_basis::modulation::{MappingModulationIndex, MemoryModulationIndex, NeuronModulationIndex};

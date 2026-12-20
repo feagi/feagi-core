@@ -19,6 +19,7 @@ use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorti
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, EngineAxonBundleIndex, EngineSynapseIndex, SynapseCount, SynapseV2VModelParameter};
@@ -36,6 +37,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
     ) -> Result<<ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
         let mapping_axon_index = match step.synaptogenesis {
             SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(s)) => self.add_mapping_entry(step.source_index, step.destination_index, s, data),
+            SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(s)) => self.add_mapping_entry(step.source_index, step.destination_index, s, data),
         }?;
         Ok(ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd { mapping_axon_index })
     }
@@ -67,6 +69,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         synaptogenesis.check_against_rule().map_err(|_| ConnectomeReshapeError::InvalidSynaptogenesis)?;
         let mapper = synaptogenesis.connectivity_rule().clone();
         let source_neuron_start = self.area_details(&source_index)?.occupied_phase_2_engine_neuron_slots.0.quant_to_usize();
+        let destination_neuron_start = self.area_details(&destination_index)?.occupied_phase_2_engine_neuron_slots.0.quant_to_usize();
 
         // The vectors per synapse model are never longer than these, so always fit too
         let synapse_start = data.phase_5_synapse_dynamics.synapses.len();
@@ -98,6 +101,12 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             let (internal, scratch, variance) = synaptogenesis.spawn_synapse_data_at(&synapse);
             is_stored &= collections.synapses.push(RayonDataSynapseModelElement { internal, scratch, variance }).is_ok();
         });
+        if let Some(destination_neurons) = collections.destination_neurons {
+            mapper.for_each_synapse(|synapse| {
+                let neuron = destination_neuron_start + synapse.destination_neuron_index.quant_to_usize();
+                is_stored &= destination_neurons.push(EngineNeuronIndex::quant_from_usize_unchecked(neuron)).is_ok();
+            });
+        }
         let (properties, internal, scratch, variance) = synaptogenesis.into_axon_bundle_data();
         let model_axon_bundle_quant_start = collections
             .axon_bundles
@@ -132,7 +141,27 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 
         self.lay_out_input_slots(&destination_index, input_slots_plan, data)?;
         self.recount_outgoing_connections(&source_index, data)?;
+        if SM::IS_TRAINABLE {
+            self.keep_last_fires(&source_index, data)?;
+            self.keep_last_fires(&destination_index, data)?;
+        }
         Ok(axon_bundle)
+    }
+
+    /// Has the neuron history keep when the neurons of an area last fired, which synapses learn from
+    fn keep_last_fires(
+        &self,
+        index: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<(), ConnectomeReshapeError<FIQ>> {
+        let (start, end) = self.area_details(index)?.occupied_phase_2_engine_neuron_slots;
+        let last_fire_start = data.neuron_history.keep_last_fire(*index, start..end);
+        data.table_cortical
+            .cortical_lookups
+            .get_mut(*index)
+            .ok_or(ConnectomeReshapeError::UnknownFailure)?
+            .last_fire_start = Some(last_fire_start);
+        Ok(())
     }
 
     /// Finds where the input slots of an area go once `new_mapper` enters it too. Changes nothing

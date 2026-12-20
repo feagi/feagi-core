@@ -370,6 +370,7 @@ mod reshaping {
                 cortical_flags,
                 neuron_modulation: NeuronModulationIndex::NONE,
                 memory_modulation: MemoryModulationIndex::NONE,
+                last_fire_start: None,
             };
             let details = CorticalAreaDetails {
                 cortical_index: new_cortical_index,
