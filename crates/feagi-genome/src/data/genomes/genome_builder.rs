@@ -844,8 +844,15 @@ fn connectivity_rule_id_matches_container<FIQ: FeagiIndexQuantization>(
         ConnectivityRuleMappingContainerEnum::SingleVoxelMap(_) => matches!(id, ConnectivityRuleIdentifier::SingleVoxel(_)),
         ConnectivityRuleMappingContainerEnum::VoxelToAll(_) => matches!(id, ConnectivityRuleIdentifier::VoxelToAll(_)),
         ConnectivityRuleMappingContainerEnum::Vector(_) => matches!(id, ConnectivityRuleIdentifier::Vector(_)),
-        ConnectivityRuleMappingContainerEnum::Projector(_) => matches!(id, ConnectivityRuleIdentifier::Projector(_)),
-        ConnectivityRuleMappingContainerEnum::Function(_) => matches!(id, ConnectivityRuleIdentifier::Function(_)),
+        ConnectivityRuleMappingContainerEnum::Projector(_) => matches!(id, ConnectivityRuleIdentifier::Projector),
+        ConnectivityRuleMappingContainerEnum::TransposeXY(_) => matches!(id, ConnectivityRuleIdentifier::TransposeXY),
+        ConnectivityRuleMappingContainerEnum::TransposeYZ(_) => matches!(id, ConnectivityRuleIdentifier::TransposeYZ),
+        ConnectivityRuleMappingContainerEnum::TransposeXZ(_) => matches!(id, ConnectivityRuleIdentifier::TransposeXZ),
+        ConnectivityRuleMappingContainerEnum::LastToFirst(_) => matches!(id, ConnectivityRuleIdentifier::LastToFirst),
+        ConnectivityRuleMappingContainerEnum::FirstToLast(_) => matches!(id, ConnectivityRuleIdentifier::FirstToLast),
+        ConnectivityRuleMappingContainerEnum::Sweeper(_) => matches!(id, ConnectivityRuleIdentifier::Sweeper),
+        ConnectivityRuleMappingContainerEnum::Tile(_) => matches!(id, ConnectivityRuleIdentifier::Tile),
+        ConnectivityRuleMappingContainerEnum::RotatorZ(_) => matches!(id, ConnectivityRuleIdentifier::RotatorZ),
         ConnectivityRuleMappingContainerEnum::Randomizer(_) => matches!(id, ConnectivityRuleIdentifier::Randomizer(_)),
     }
 }

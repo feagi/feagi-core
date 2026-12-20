@@ -12,20 +12,12 @@ use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::{
-    ConnectivityRuleMapperProjector, ProjectorAxes,
-};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ConnectivityRuleMapperProjector;
 
 /// The neuron numbers of every pair the old core makes, sorted, if those are not the pairs of the new
-/// core's projector. The destination MUST have one neuron per voxel
-pub fn pairs_if_different(ends: &Ends<'_>, axes: ProjectorAxes) -> Result<Option<Vec<(usize, usize)>>, &'static str> {
-    // Which source axis each destination axis is scaled from
-    let from_axis = match axes {
-        ProjectorAxes::Straight => [0, 1, 2],
-        ProjectorAxes::SwappedXY => [1, 0, 2],
-        ProjectorAxes::SwappedYZ => [0, 2, 1],
-        ProjectorAxes::SwappedXZ => [2, 1, 0],
-    };
+/// core's projector. `from_axis` is the source axis that each destination axis is scaled from. The destination
+/// MUST have one neuron per voxel
+pub fn pairs_if_different(ends: &Ends<'_>, from_axis: [usize; 3]) -> Result<Option<Vec<(usize, usize)>>, &'static str> {
     let lengths = [0, 1, 2].map(|axis| (ends.source_dimensions[from_axis[axis]], ends.destination_dimensions[axis]));
     let mut same = true;
     for (source_length, destination_length) in lengths {
@@ -88,7 +80,7 @@ fn old_positions(source_length: u32, destination_length: u32) -> impl Iterator<I
 /// voxels, so that nothing here is a copy of it
 fn is_same_in_new_core(source_length: u32, destination_length: u32) -> Result<bool, &'static str> {
     let row = |length: u32| make_layout([length, 1, 1, 1]);
-    let mapper = ConnectivityRuleMapperProjector::<Fiq>::init_generator(row(source_length)?, row(destination_length)?, ProjectorAxes::Straight)
+    let mapper = ConnectivityRuleMapperProjector::<Fiq>::init_generator(row(source_length)?, row(destination_length)?, ())
         .map_err(|_| SKIP_CONNECTION_TOO_MANY_SYNAPSES)?;
     let new_positions = mapper.iter().map(|synapse| {
         (

@@ -3,12 +3,16 @@ use connectome_basis::neuron_layout::NeuronLayoutParameters;
 use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::{ConnectivityRuleAllToVoxelParameters, ConnectivityRuleMapperAllToVoxel};
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::function::{ConnectivityFunction, ConnectivityRuleMapperFunction};
+use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::first_to_last::ConnectivityRuleMapperFirstToLast;
+use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::last_to_first::ConnectivityRuleMapperLastToFirst;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList};
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::{
     ConnectivityRuleMapperPattern, ConnectivityRulePatternPair, ConnectivityRulePatternParameters, PatternElementValue,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::{ConnectivityRuleMapperProjector, ProjectorAxes};
+use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ConnectivityRuleMapperProjector;
+use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::rotator_z::ConnectivityRuleMapperRotatorZ;
+use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::sweeper::ConnectivityRuleMapperSweeper;
+use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::tile::ConnectivityRuleMapperTile;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::{ConnectivityRuleMapperRandomizer, ConnectivityRuleRandomizerParameters};
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::{
     ConnectivityRuleMapperSingleVoxelMap, ConnectivityRuleSingleVoxelMapParameters,
@@ -92,18 +96,18 @@ fn every_mapper_enum_visits_the_synapses_of_its_mapper() {
         2 * 2 * 2,
     );
     // X grows from 2 to 3, Y shrinks from 3 to 2, and Z grows from 1 to 2
-    check::<ConnectivityRuleMapperProjector<FIQ>>(ProjectorAxes::Straight, 3 * 3 * 2 * 2);
+    check::<ConnectivityRuleMapperProjector<FIQ>>((), 3 * 3 * 2 * 2);
     // One voxel for each of the source neurons
     check::<ConnectivityRuleMapperRandomizer<FIQ>>(ConnectivityRuleRandomizerParameters { seed: 1 }, 12);
-    check::<ConnectivityRuleMapperFunction<FIQ>>(ConnectivityFunction::LastToFirst, 2);
-    check::<ConnectivityRuleMapperFunction<FIQ>>(ConnectivityFunction::FirstToLast, 2);
+    check::<ConnectivityRuleMapperLastToFirst<FIQ>>((), 2);
+    check::<ConnectivityRuleMapperFirstToLast<FIQ>>((), 2);
     // All 6 source voxels have a next one, as the destination is longer along X
-    check::<ConnectivityRuleMapperFunction<FIQ>>(ConnectivityFunction::Sweeper, 6 * 2);
+    check::<ConnectivityRuleMapperSweeper<FIQ>>((), 6 * 2);
     // The destination has more voxels, so each of its 12 is reached once
-    check::<ConnectivityRuleMapperFunction<FIQ>>(ConnectivityFunction::Tile, 12 * 2);
+    check::<ConnectivityRuleMapperTile<FIQ>>((), 12 * 2);
     // Turned by 90 degrees to either side, all voxels end up above or below the destination, or right at its
     // edge. Of the latter, rounding keeps 2 inside
-    check::<ConnectivityRuleMapperFunction<FIQ>>(ConnectivityFunction::RotatorZ, 2 * 2);
+    check::<ConnectivityRuleMapperRotatorZ<FIQ>>((), 2 * 2);
 }
 
 /// As in the old core. An offset of 0 is the same whatever its sign

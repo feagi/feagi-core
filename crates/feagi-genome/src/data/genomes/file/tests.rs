@@ -11,7 +11,7 @@ use crate::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
 use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, SizedVoxelLayoutDefault};
 use crate::basis::cortical_unit::{AreaCoding, Frames, MotorUnit, Placement, SensorUnit, UnitArea, UnitAreaRole, ValueCount};
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
-    ConnectivityRuleMapperUserDefined, ConnectivityRuleMappingInnateAllToAll, ConnectivityRuleMappingInnateFunction, ConnectivityRuleMappingInnateProjector,
+    ConnectivityRuleMapperUserDefined, ConnectivityRuleMappingInnateAllToAll, ConnectivityRuleMappingInnateProjector, ConnectivityRuleMappingInnateTransposeXY, ConnectivityRuleMappingInnateTransposeYZ, ConnectivityRuleMappingInnateTransposeXZ, ConnectivityRuleMappingInnateLastToFirst, ConnectivityRuleMappingInnateFirstToLast, ConnectivityRuleMappingInnateSweeper, ConnectivityRuleMappingInnateTile, ConnectivityRuleMappingInnateRotatorZ,
     UserDefinedConnectivityRuleID,
 };
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
@@ -30,11 +30,9 @@ use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simp
 use feagi_connectome::connectome_basis::quantization_levels::{FeagiIndexQuantizationLegacy, FeagiIndexQuantizationStandard};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::{ConnectivityRuleAllToVoxelParameters, ConnectivityRuleMapperAllToVoxel};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::function::ConnectivityFunction;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::{
     ConnectivityRuleMapperPattern, ConnectivityRulePatternPair, ConnectivityRulePatternParameters, PatternElementValue,
 };
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ProjectorAxes;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::{ConnectivityRuleMapperRandomizer, ConnectivityRuleRandomizerParameters};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::{ConnectivityRuleMapperSingleVoxelMap, ConnectivityRuleSingleVoxelMapParameters};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::{ConnectivityRuleMapperVector, ConnectivityRuleVectorElement, ConnectivityRuleVectorParameters};
@@ -209,22 +207,20 @@ fn add_entry(
         .unwrap();
 }
 
-/// Every built in rule other than all to all: the four projectors and the five functions
+/// Every built in rule other than all to all
 fn built_in_rules() -> Vec<(ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<Fiq>)> {
-    let mut rules = Vec::new();
-    for axes in [ProjectorAxes::Straight, ProjectorAxes::SwappedXY, ProjectorAxes::SwappedYZ, ProjectorAxes::SwappedXZ] {
-        rules.push((ConnectivityRuleIdentifier::Projector(axes), ConnectivityRuleMappingContainerEnum::Projector(ConnectivityRuleMappingInnateProjector(axes))));
-    }
-    for function in [
-        ConnectivityFunction::LastToFirst,
-        ConnectivityFunction::FirstToLast,
-        ConnectivityFunction::Sweeper,
-        ConnectivityFunction::Tile,
-        ConnectivityFunction::RotatorZ,
-    ] {
-        rules.push((ConnectivityRuleIdentifier::Function(function), ConnectivityRuleMappingContainerEnum::Function(ConnectivityRuleMappingInnateFunction(function))));
-    }
-    rules
+    use {ConnectivityRuleIdentifier as Id, ConnectivityRuleMappingContainerEnum as Rule};
+    vec![
+        (Id::Projector, Rule::Projector(ConnectivityRuleMappingInnateProjector)),
+        (Id::TransposeXY, Rule::TransposeXY(ConnectivityRuleMappingInnateTransposeXY)),
+        (Id::TransposeYZ, Rule::TransposeYZ(ConnectivityRuleMappingInnateTransposeYZ)),
+        (Id::TransposeXZ, Rule::TransposeXZ(ConnectivityRuleMappingInnateTransposeXZ)),
+        (Id::LastToFirst, Rule::LastToFirst(ConnectivityRuleMappingInnateLastToFirst)),
+        (Id::FirstToLast, Rule::FirstToLast(ConnectivityRuleMappingInnateFirstToLast)),
+        (Id::Sweeper, Rule::Sweeper(ConnectivityRuleMappingInnateSweeper)),
+        (Id::Tile, Rule::Tile(ConnectivityRuleMappingInnateTile)),
+        (Id::RotatorZ, Rule::RotatorZ(ConnectivityRuleMappingInnateRotatorZ)),
+    ]
 }
 
 /// A genome with fixed IDs holding an area of every type with every neuron model the builder can

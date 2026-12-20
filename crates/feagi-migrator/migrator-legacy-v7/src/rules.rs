@@ -17,14 +17,12 @@ use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::{
     ConnectivityRuleAllToVoxelParameters, ConnectivityRuleMapperAllToVoxel,
 };
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::function::ConnectivityFunction;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{
     ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList,
 };
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::{
     ConnectivityRuleMapperPattern, ConnectivityRulePatternPair, ConnectivityRulePatternParameters, PatternElementValue,
 };
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ProjectorAxes;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::{
     ConnectivityRuleMapperRandomizer, ConnectivityRuleRandomizerParameters,
 };
@@ -50,7 +48,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptog
 };
 use feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
     ConnectivityRuleIdentifier, ConnectivityRuleMapperUserDefined, ConnectivityRuleMappingContainerEnum, ConnectivityRuleMappingInnateAllToAll,
-    ConnectivityRuleMappingInnateFunction, ConnectivityRuleMappingInnateProjector, UserDefinedConnectivityRuleID,
+    ConnectivityRuleMappingInnateProjector, ConnectivityRuleMappingInnateTransposeXY, ConnectivityRuleMappingInnateTransposeYZ, ConnectivityRuleMappingInnateTransposeXZ, ConnectivityRuleMappingInnateLastToFirst, ConnectivityRuleMappingInnateFirstToLast, ConnectivityRuleMappingInnateSweeper, ConnectivityRuleMappingInnateTile, ConnectivityRuleMappingInnateRotatorZ, UserDefinedConnectivityRuleID,
 };
 use feagi_genome::genome_worker::genome_server::requests::pattern_text::{PatternTextElement, PatternTextElementError};
 use feagi_genome::data::containers::GenomeObjectMetadata;
@@ -108,38 +106,59 @@ pub fn check_connection(rule: &RuleV7) -> Result<ConnectionSettings, &'static st
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuiltInRule {
     AllToAll,
-    Projector(ProjectorAxes),
-    Function(ConnectivityFunction),
+    Projector,
+    TransposeXY,
+    TransposeYZ,
+    TransposeXZ,
+    LastToFirst,
+    FirstToLast,
+    Sweeper,
+    Tile,
+    RotatorZ,
 }
 
 impl BuiltInRule {
     /// Every built in rule of the new core
     pub const ALL: [BuiltInRule; 10] = [
         BuiltInRule::AllToAll,
-        BuiltInRule::Projector(ProjectorAxes::Straight),
-        BuiltInRule::Projector(ProjectorAxes::SwappedXY),
-        BuiltInRule::Projector(ProjectorAxes::SwappedYZ),
-        BuiltInRule::Projector(ProjectorAxes::SwappedXZ),
-        BuiltInRule::Function(ConnectivityFunction::LastToFirst),
-        BuiltInRule::Function(ConnectivityFunction::FirstToLast),
-        BuiltInRule::Function(ConnectivityFunction::Sweeper),
-        BuiltInRule::Function(ConnectivityFunction::Tile),
-        BuiltInRule::Function(ConnectivityFunction::RotatorZ),
+        BuiltInRule::Projector,
+        BuiltInRule::TransposeXY,
+        BuiltInRule::TransposeYZ,
+        BuiltInRule::TransposeXZ,
+        BuiltInRule::LastToFirst,
+        BuiltInRule::FirstToLast,
+        BuiltInRule::Sweeper,
+        BuiltInRule::Tile,
+        BuiltInRule::RotatorZ,
     ];
 
     pub fn identifier(&self) -> ConnectivityRuleIdentifier {
         match *self {
             BuiltInRule::AllToAll => ConnectivityRuleIdentifier::AllToAll,
-            BuiltInRule::Projector(axes) => ConnectivityRuleIdentifier::Projector(axes),
-            BuiltInRule::Function(function) => ConnectivityRuleIdentifier::Function(function),
+            BuiltInRule::Projector => ConnectivityRuleIdentifier::Projector,
+            BuiltInRule::TransposeXY => ConnectivityRuleIdentifier::TransposeXY,
+            BuiltInRule::TransposeYZ => ConnectivityRuleIdentifier::TransposeYZ,
+            BuiltInRule::TransposeXZ => ConnectivityRuleIdentifier::TransposeXZ,
+            BuiltInRule::LastToFirst => ConnectivityRuleIdentifier::LastToFirst,
+            BuiltInRule::FirstToLast => ConnectivityRuleIdentifier::FirstToLast,
+            BuiltInRule::Sweeper => ConnectivityRuleIdentifier::Sweeper,
+            BuiltInRule::Tile => ConnectivityRuleIdentifier::Tile,
+            BuiltInRule::RotatorZ => ConnectivityRuleIdentifier::RotatorZ,
         }
     }
 
     fn container(&self) -> ConnectivityRuleMappingContainerEnum<Fiq> {
         match *self {
             BuiltInRule::AllToAll => ConnectivityRuleMappingContainerEnum::AllToAll(ConnectivityRuleMappingInnateAllToAll),
-            BuiltInRule::Projector(axes) => ConnectivityRuleMappingContainerEnum::Projector(ConnectivityRuleMappingInnateProjector(axes)),
-            BuiltInRule::Function(function) => ConnectivityRuleMappingContainerEnum::Function(ConnectivityRuleMappingInnateFunction(function)),
+            BuiltInRule::Projector => ConnectivityRuleMappingContainerEnum::Projector(ConnectivityRuleMappingInnateProjector),
+            BuiltInRule::TransposeXY => ConnectivityRuleMappingContainerEnum::TransposeXY(ConnectivityRuleMappingInnateTransposeXY),
+            BuiltInRule::TransposeYZ => ConnectivityRuleMappingContainerEnum::TransposeYZ(ConnectivityRuleMappingInnateTransposeYZ),
+            BuiltInRule::TransposeXZ => ConnectivityRuleMappingContainerEnum::TransposeXZ(ConnectivityRuleMappingInnateTransposeXZ),
+            BuiltInRule::LastToFirst => ConnectivityRuleMappingContainerEnum::LastToFirst(ConnectivityRuleMappingInnateLastToFirst),
+            BuiltInRule::FirstToLast => ConnectivityRuleMappingContainerEnum::FirstToLast(ConnectivityRuleMappingInnateFirstToLast),
+            BuiltInRule::Sweeper => ConnectivityRuleMappingContainerEnum::Sweeper(ConnectivityRuleMappingInnateSweeper),
+            BuiltInRule::Tile => ConnectivityRuleMappingContainerEnum::Tile(ConnectivityRuleMappingInnateTile),
+            BuiltInRule::RotatorZ => ConnectivityRuleMappingContainerEnum::RotatorZ(ConnectivityRuleMappingInnateRotatorZ),
         }
     }
 
@@ -152,7 +171,8 @@ impl BuiltInRule {
 /// The rule of the new core an old morphology is the exact equal of
 #[derive(Debug, Clone, PartialEq)]
 pub enum Form {
-    AllToAll,
+    /// A rule without parameters, that the new core has built in
+    BuiltIn(BuiltInRule),
     AllToVoxel([u32; 3]),
     VoxelToAll([u32; 3]),
     SingleVoxel {
@@ -163,10 +183,6 @@ pub enum Form {
     Vector(Vec<[i64; 3]>),
     /// Pairs of patterns, which the new core reads as the old one does
     Pattern(ConnectivityRulePatternParameters),
-    /// The old projector or one of its three transposes, whatever the sizes
-    Projector(ProjectorAxes),
-    /// One of the old functions that the new core has a built in rule for
-    Function(ConnectivityFunction),
     /// Every pair by neuron number, where no rule of the new core makes the same
     KnownList(Vec<(usize, usize)>),
     /// With its seed
@@ -177,14 +193,16 @@ impl Form {
     /// The name in the report
     pub fn label(&self) -> &'static str {
         match self {
-            Form::AllToAll => FORM_ALL_TO_ALL,
             Form::AllToVoxel(_) => FORM_ALL_TO_VOXEL,
             Form::VoxelToAll(_) => FORM_VOXEL_TO_ALL,
             Form::SingleVoxel { .. } => FORM_SINGLE_VOXEL,
             Form::Vector(_) => FORM_VECTOR,
             Form::Pattern(_) => FORM_PATTERN,
-            Form::Projector(_) => FORM_PROJECTOR,
-            Form::Function(_) => FORM_FUNCTION,
+            Form::BuiltIn(BuiltInRule::AllToAll) => FORM_ALL_TO_ALL,
+            Form::BuiltIn(BuiltInRule::Projector | BuiltInRule::TransposeXY | BuiltInRule::TransposeYZ | BuiltInRule::TransposeXZ) => FORM_PROJECTOR,
+            Form::BuiltIn(
+                BuiltInRule::LastToFirst | BuiltInRule::FirstToLast | BuiltInRule::Sweeper | BuiltInRule::Tile | BuiltInRule::RotatorZ,
+            ) => FORM_FUNCTION,
             Form::KnownList(_) => FORM_KNOWN_LIST,
             Form::Randomizer(_) => FORM_RANDOMIZER,
         }
@@ -249,26 +267,27 @@ pub fn translate(morphology_id: &str, morphology: &MorphologyV7, ends: &Ends<'_>
 /// none. `tile` as a function is one of those: the old core wires it only as a composite
 fn translate_function(morphology_id: &str, ends: &Ends<'_>, seed: Seed) -> Result<Translation, &'static str> {
     let form = match morphology_id {
-        OLD_PROJECTOR => return translate_projector(ProjectorAxes::Straight, ends),
-        OLD_TRANSPOSE_XY => return translate_projector(ProjectorAxes::SwappedXY, ends),
-        OLD_TRANSPOSE_YZ => return translate_projector(ProjectorAxes::SwappedYZ, ends),
-        OLD_TRANSPOSE_XZ => return translate_projector(ProjectorAxes::SwappedXZ, ends),
+        OLD_PROJECTOR => return translate_projector(BuiltInRule::Projector, [0, 1, 2], ends),
+        OLD_TRANSPOSE_XY => return translate_projector(BuiltInRule::TransposeXY, [1, 0, 2], ends),
+        OLD_TRANSPOSE_YZ => return translate_projector(BuiltInRule::TransposeYZ, [0, 2, 1], ends),
+        OLD_TRANSPOSE_XZ => return translate_projector(BuiltInRule::TransposeXZ, [2, 1, 0], ends),
         OLD_RANDOMIZER => return Ok(translate_randomizer(seed)),
-        OLD_LAST_TO_FIRST => Form::Function(ConnectivityFunction::LastToFirst),
-        OLD_FIRST_TO_LAST => Form::Function(ConnectivityFunction::FirstToLast),
-        OLD_SWEEPER => Form::Function(ConnectivityFunction::Sweeper),
-        OLD_ROTATOR_Z => Form::Function(ConnectivityFunction::RotatorZ),
+        OLD_LAST_TO_FIRST => Form::BuiltIn(BuiltInRule::LastToFirst),
+        OLD_FIRST_TO_LAST => Form::BuiltIn(BuiltInRule::FirstToLast),
+        OLD_SWEEPER => Form::BuiltIn(BuiltInRule::Sweeper),
+        OLD_ROTATOR_Z => Form::BuiltIn(BuiltInRule::RotatorZ),
         OLD_TILE => return Err(SKIP_CONNECTION_TILE_AS_FUNCTION),
         _ => return Err(SKIP_CONNECTION_FUNCTION),
     };
     Ok(Translation { form, notes: Vec::new() })
 }
 
-/// The built in projector, or the list of pairs for sizes where the old core connects others
-fn translate_projector(axes: ProjectorAxes, ends: &Ends<'_>) -> Result<Translation, &'static str> {
-    Ok(match old_projector::pairs_if_different(ends, axes)? {
+/// The built in projector or transpose, or the list of pairs for sizes where the old core connects others.
+/// `from_axis` is the source axis that each destination axis is scaled from
+fn translate_projector(rule: BuiltInRule, from_axis: [usize; 3], ends: &Ends<'_>) -> Result<Translation, &'static str> {
+    Ok(match old_projector::pairs_if_different(ends, from_axis)? {
         None => Translation {
-            form: Form::Projector(axes),
+            form: Form::BuiltIn(rule),
             notes: Vec::new(),
         },
         Some(pairs) => Translation {
@@ -297,7 +316,7 @@ fn translate_composite(morphology_id: &str) -> Result<Translation, &'static str>
         return Err(SKIP_CONNECTION_COMPOSITE);
     }
     Ok(Translation {
-        form: Form::Function(ConnectivityFunction::Tile),
+        form: Form::BuiltIn(BuiltInRule::Tile),
         notes: Vec::new(),
     })
 }
@@ -486,7 +505,7 @@ fn simple_form(source: &[PatternElementValue; 3], destination: &[PatternElementV
     });
 
     if source_any && destination_all {
-        return Ok(Some(Form::AllToAll));
+        return Ok(Some(Form::BuiltIn(BuiltInRule::AllToAll)));
     }
     if source_any {
         if let Some(exact) = destination_exact {
@@ -581,9 +600,7 @@ fn vector_element(vector: [i64; 3]) -> ConnectivityRuleVectorElement<Fiq> {
 /// The parameters of the rule a form is
 pub fn spec_of(form: &Form) -> RuleSpec {
     match form {
-        Form::AllToAll => RuleSpec::BuiltIn(BuiltInRule::AllToAll),
-        Form::Projector(axes) => RuleSpec::BuiltIn(BuiltInRule::Projector(*axes)),
-        Form::Function(function) => RuleSpec::BuiltIn(BuiltInRule::Function(*function)),
+        Form::BuiltIn(rule) => RuleSpec::BuiltIn(*rule),
         Form::AllToVoxel(destination) => RuleSpec::AllToVoxel(ConnectivityRuleAllToVoxelParameters(voxel(*destination))),
         Form::VoxelToAll(source) => RuleSpec::VoxelToAll(ConnectivityRuleVoxelToAllParameters(voxel(*source))),
         Form::SingleVoxel { source, destination } => RuleSpec::SingleVoxel(ConnectivityRuleSingleVoxelMapParameters {

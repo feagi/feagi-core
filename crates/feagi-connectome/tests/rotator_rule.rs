@@ -1,11 +1,11 @@
-//! The rotator (a built in function rule), against what the old core connected.
+//! The rotator (a built in rule), against what the old core connected.
 //!
 //! None of these tests may compare with the sine of the standard library where a voxel ends up right
 //! between two others, as that sine depends on the platform and the rule does not
 
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationMini, FeagiIndexQuantizationStandard};
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::function::{ConnectivityFunction, ConnectivityRuleMapperFunction};
+use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::rotator_z::ConnectivityRuleMapperRotatorZ;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperInitError};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
@@ -31,11 +31,11 @@ fn layout<F: FeagiIndexQuantization>([x, y, z]: [usize; 3], density: usize) -> N
     NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([x, y, z, density]))
 }
 
-fn mapper_with_densities(source: ([usize; 3], usize), destination: ([usize; 3], usize)) -> ConnectivityRuleMapperFunction<Fiq> {
-    ConnectivityRuleMapperFunction::init_generator(layout(source.0, source.1), layout(destination.0, destination.1), ConnectivityFunction::RotatorZ).unwrap()
+fn mapper_with_densities(source: ([usize; 3], usize), destination: ([usize; 3], usize)) -> ConnectivityRuleMapperRotatorZ<Fiq> {
+    ConnectivityRuleMapperRotatorZ::init_generator(layout(source.0, source.1), layout(destination.0, destination.1), ()).unwrap()
 }
 
-fn mapper(source: [usize; 3], destination: [usize; 3]) -> ConnectivityRuleMapperFunction<Fiq> {
+fn mapper(source: [usize; 3], destination: [usize; 3]) -> ConnectivityRuleMapperRotatorZ<Fiq> {
     mapper_with_densities((source, 1), (destination, 1))
 }
 
@@ -135,7 +135,7 @@ fn every_neuron_of_a_voxel_connects_to_every_neuron_of_the_other() {
 
 #[test]
 fn too_many_synapses_are_refused() {
-    let new = |source, destination| ConnectivityRuleMapperFunction::<FeagiIndexQuantizationMini>::init_generator(source, destination, ConnectivityFunction::RotatorZ);
+    let new = |source, destination| ConnectivityRuleMapperRotatorZ::<FeagiIndexQuantizationMini>::init_generator(source, destination, ());
     let fits = new(layout([60, 60, 1], 1), layout([60, 60, 18], 1)).unwrap().number_of_neuron_pairs().quant_to_usize();
     assert!((40_000..=65_535).contains(&fits), "{fits}");
     // Twice as many do not fit 16 bits, by neurons per voxel or by layers of the source
@@ -150,7 +150,7 @@ fn too_many_synapses_are_refused() {
 fn counting_stops_once_there_are_too_many_synapses() {
     let start = Instant::now();
     let size = [2000, 2000, 1000];
-    let refused = ConnectivityRuleMapperFunction::<Fiq>::init_generator(layout(size, 1), layout(size, 1), ConnectivityFunction::RotatorZ);
+    let refused = ConnectivityRuleMapperRotatorZ::<Fiq>::init_generator(layout(size, 1), layout(size, 1), ());
     assert_eq!(refused.unwrap_err(), ConnectivityRuleMapperInitError::TooManySynapses);
     assert!(start.elapsed() < Duration::from_secs(20), "took {:?}", start.elapsed());
 }

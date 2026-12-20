@@ -37,7 +37,14 @@ fn pairs_fingerprint<FIQ: FeagiIndexQuantization>(mapper: &ConnectivityRuleMappe
         ConnectivityRuleMapperEnum::VoxelToAll(m) => each::<FIQ, _>(m),
         ConnectivityRuleMapperEnum::Vector(m) => each::<FIQ, _>(m),
         ConnectivityRuleMapperEnum::Projector(m) => each::<FIQ, _>(m),
-        ConnectivityRuleMapperEnum::Function(m) => each::<FIQ, _>(m),
+        ConnectivityRuleMapperEnum::TransposeXY(m) => each::<FIQ, _>(m),
+        ConnectivityRuleMapperEnum::TransposeYZ(m) => each::<FIQ, _>(m),
+        ConnectivityRuleMapperEnum::TransposeXZ(m) => each::<FIQ, _>(m),
+        ConnectivityRuleMapperEnum::LastToFirst(m) => each::<FIQ, _>(m),
+        ConnectivityRuleMapperEnum::FirstToLast(m) => each::<FIQ, _>(m),
+        ConnectivityRuleMapperEnum::Sweeper(m) => each::<FIQ, _>(m),
+        ConnectivityRuleMapperEnum::Tile(m) => each::<FIQ, _>(m),
+        ConnectivityRuleMapperEnum::RotatorZ(m) => each::<FIQ, _>(m),
         ConnectivityRuleMapperEnum::Randomizer(m) => each::<FIQ, _>(m),
     }
 }

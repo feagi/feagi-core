@@ -184,7 +184,14 @@ fn morphology_definition<FIQ: FeagiIndexQuantization>(rule: &ConnectivityRuleMap
         | ConnectivityRuleMappingContainerEnum::VoxelToAll(_)
         | ConnectivityRuleMappingContainerEnum::KnownList(_)
         | ConnectivityRuleMappingContainerEnum::Projector(_)
-        | ConnectivityRuleMappingContainerEnum::Function(_)
+        | ConnectivityRuleMappingContainerEnum::TransposeXY(_)
+        | ConnectivityRuleMappingContainerEnum::TransposeYZ(_)
+        | ConnectivityRuleMappingContainerEnum::TransposeXZ(_)
+        | ConnectivityRuleMappingContainerEnum::LastToFirst(_)
+        | ConnectivityRuleMappingContainerEnum::FirstToLast(_)
+        | ConnectivityRuleMappingContainerEnum::Sweeper(_)
+        | ConnectivityRuleMappingContainerEnum::Tile(_)
+        | ConnectivityRuleMappingContainerEnum::RotatorZ(_)
         | ConnectivityRuleMappingContainerEnum::Randomizer(_) => "functions",
     };
 

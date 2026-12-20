@@ -290,7 +290,14 @@ fn mappers_connect_same_pairs<FIQ: FeagiIndexQuantization>(left: &ConnectivityRu
         ConnectivityRuleMapperEnum::VoxelToAll(l) => matches!(right, ConnectivityRuleMapperEnum::VoxelToAll(r) if same::<FIQ, _>(l, r)),
         ConnectivityRuleMapperEnum::Vector(l) => matches!(right, ConnectivityRuleMapperEnum::Vector(r) if same::<FIQ, _>(l, r)),
         ConnectivityRuleMapperEnum::Projector(l) => matches!(right, ConnectivityRuleMapperEnum::Projector(r) if same::<FIQ, _>(l, r)),
-        ConnectivityRuleMapperEnum::Function(l) => matches!(right, ConnectivityRuleMapperEnum::Function(r) if same::<FIQ, _>(l, r)),
+        ConnectivityRuleMapperEnum::TransposeXY(l) => matches!(right, ConnectivityRuleMapperEnum::TransposeXY(r) if same::<FIQ, _>(l, r)),
+        ConnectivityRuleMapperEnum::TransposeYZ(l) => matches!(right, ConnectivityRuleMapperEnum::TransposeYZ(r) if same::<FIQ, _>(l, r)),
+        ConnectivityRuleMapperEnum::TransposeXZ(l) => matches!(right, ConnectivityRuleMapperEnum::TransposeXZ(r) if same::<FIQ, _>(l, r)),
+        ConnectivityRuleMapperEnum::LastToFirst(l) => matches!(right, ConnectivityRuleMapperEnum::LastToFirst(r) if same::<FIQ, _>(l, r)),
+        ConnectivityRuleMapperEnum::FirstToLast(l) => matches!(right, ConnectivityRuleMapperEnum::FirstToLast(r) if same::<FIQ, _>(l, r)),
+        ConnectivityRuleMapperEnum::Sweeper(l) => matches!(right, ConnectivityRuleMapperEnum::Sweeper(r) if same::<FIQ, _>(l, r)),
+        ConnectivityRuleMapperEnum::Tile(l) => matches!(right, ConnectivityRuleMapperEnum::Tile(r) if same::<FIQ, _>(l, r)),
+        ConnectivityRuleMapperEnum::RotatorZ(l) => matches!(right, ConnectivityRuleMapperEnum::RotatorZ(r) if same::<FIQ, _>(l, r)),
         ConnectivityRuleMapperEnum::Randomizer(l) => matches!(right, ConnectivityRuleMapperEnum::Randomizer(r) if same::<FIQ, _>(l, r)),
     }
 }
