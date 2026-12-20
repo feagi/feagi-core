@@ -427,9 +427,6 @@ pub(super) struct MemoryState {
     /// Twin id and the place of its input
     pub(super) twins: Option<Vec<(usize, usize)>>,
     pub(super) blocks: Option<(Vec<ReplayBlock>, u32, Vec<u32>)>,
-    pub(super) own_frames: Option<Vec<Vec<u64>>>,
-    /// Frames of each source that has any, by source id
-    pub(super) source_frames: Vec<(usize, Vec<Vec<u64>>)>,
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -536,11 +533,6 @@ impl Brain {
         LinkState { from: link.from, to: link.to, sources, destinations, learned }
     }
 
-    pub(super) fn frames_of(&self, frames: Option<super::neuron_history::FiringFramesIndex<u32>>, depth: usize) -> Option<Vec<Vec<u64>>> {
-        let frames = frames?;
-        Some((0..depth).map(|age| self.engine.rayon_data.neuron_history.frame(frames, age as u16).map(<[u64]>::to_vec).unwrap_or_default()).collect())
-    }
-
     pub(super) fn memory_state(&self, area: &super::memory::RayonMemoryArea<Fiq>) -> MemoryState {
         let memory = &self.engine.rayon_data.memory_areas;
         let depth = area.window.len();
@@ -560,12 +552,6 @@ impl Brain {
                 .as_ref()
                 .map(|replay| replay.twins.iter().map(|twin| (self.id_of(twin.twin), twin.input)).collect()),
             blocks: area.replay.as_ref().map(|replay| (replay.blocks.clone(), replay.first_free, replay.first_of_slot.clone())),
-            own_frames: area.replay.as_ref().and_then(|replay| self.frames_of(replay.own_frames, depth)),
-            source_frames: memory
-                .sources
-                .iter()
-                .filter_map(|source| self.frames_of(source.frames, 3).map(|frames| (self.id_of(source.cortical_index), frames)))
-                .collect(),
         }
     }
 
@@ -1005,7 +991,7 @@ pub(super) fn area_before_others_goes(chance: bool) {
             assert_eq!(&edited, reference, "before the removal: burst {burst}");
         }
     }
-    assert!(edited.engine.rayon_data.history_keeps_frames(), "the memory area keeps frames, so their places can move");
+    assert!(edited.engine.rayon_data.keeps_spike_trains(), "the memory area keeps spike trains, so their places can move");
 
     // Marked, so that a fingerprint at the wrong place shows
     let (before_markers, real) = markers(&mut edited);

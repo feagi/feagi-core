@@ -116,7 +116,6 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
                     cortical_index: step.source_index,
                     engine_neurons: engine_start.quant_to_usize()..engine_end.quant_to_usize(),
                     memory_neuron_start,
-                    frames: None,
                 });
                 memory_areas.fingerprints.push(FiringFingerprint::default());
                 memory_areas.sources.len() - 1
@@ -204,7 +203,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         // Nothing below can fail
         let RayonConnectome {
             memory_areas,
-            neuron_history,
+            firing,
             ..
         } = data;
         let area = &mut memory_areas.areas[area_place];
@@ -214,9 +213,9 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
             input: input_place,
             twin: step.twin_index,
         });
-        // What a new neuron stores for its replay comes from the history
+        // What a new neuron stores for its replay comes from the spike trains
         if let Some(depth) = core::num::NonZeroU16::new(area.window.len() as u16) {
-            area.keep_frames(&mut memory_areas.sources, neuron_history, depth);
+            area.keep_spike_trains(&memory_areas.sources, firing, depth);
         }
         Ok(ConnectomeReshapeResultantMemoryReplayAdd)
     }

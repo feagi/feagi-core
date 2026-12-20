@@ -120,11 +120,11 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         sum = vector(sum, &synapses.voxel_multiplier_float_32);
         sum = vector(sum, &synapses.voxel_plastic_float_32);
         sum = vector(sum, &synapses.voxel_plastic_float_32_destination_neurons);
-        sum.bytes(self.neuron_history.bytes_held()).bytes(self.delayed_inputs.bytes_held()).bytes(self.firing.bytes_held())
+        sum.bytes(self.delayed_inputs.bytes_held()).bytes(self.firing.bytes_held())
     }
 }
 
-/// What every neuron of an area of neuron model `NM` takes in the arrays of the engine, without its history and visualization
+/// What every neuron of an area of neuron model `NM` takes in the arrays of the engine, without its spike trains and visualization
 pub(super) fn bytes_per_neuron<FIQ: FeagiIndexQuantization, NM: RayonNeuronModel>() -> usize {
     core::mem::size_of::<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>()
         + core::mem::size_of::<PerNeuronUbiquitousFlags>()

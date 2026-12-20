@@ -14,7 +14,6 @@ mod area_removal;
 #[cfg(feature = "allow-reshape-edits")]
 mod area_resize;
 mod memory_limit;
-mod neuron_history;
 mod delayed_inputs;
 mod neuron_io;
 mod firing;
@@ -86,7 +85,6 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
         // repeat what they did by chance
         let burst_random = self.run_random.with(self.rayon_data.measurements.bursts_for_random());
         self.rayon_data.burst_phase_2_neuron_dynamics(&self.burst_index, burst_random);
-        self.rayon_data.burst_phase_2b_neuron_history();
         self.rayon_data.burst_phase_2c_memory_sources();
 
         let mut is_firing_done = false;

@@ -6,13 +6,13 @@
 //!   or makes the neuron of the pattern and schedules its fire
 //!
 //! An area only writes data it owns: its own slots, and its twins, which have one owner each. What it reads of other areas, the fingerprints
-//! and the neuron history, nobody writes in phase 1. So no order of areas or threads changes a result
+//! and who fired in the firing phase, nobody writes in phase 1. So no order of areas or threads changes a result
 
 use crate::parallel_burst_engines::rayon_engine::connectome::{
     with_neuron_model, RayonDataCorticalModelElement, RayonDataNeuronMembranePotentialsCollection, RayonDataNeuronModelElement, RayonNeuronModel,
     RayonTableCorticalCollection, RayonTableCorticalElement,
 };
-use crate::parallel_burst_engines::rayon_engine::neuron_history::{FiringFramesIndex, RayonNeuronHistory};
+use crate::parallel_burst_engines::rayon_engine::firing::{FiredNeurons, RayonFiring};
 use crate::shared_structs::PerNeuronUbiquitousFlags;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{
     EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex,
@@ -54,9 +54,6 @@ pub struct RayonMemorySource<FIQ: FeagiIndexQuantization> {
     /// Where the neurons of the area start among the neurons of the memory model, if it is a memory area itself. Its neurons are then
     /// told apart by birth number, not by place, so a neuron in a reused slot is a new one
     pub(super) memory_neuron_start: Option<usize>,
-    /// Which neurons of the area fired in the last bursts, kept for as many bursts as the deepest memory area with a twin of it needs. Only
-    /// for sources that have a twin
-    pub(super) frames: Option<FiringFramesIndex<FIQ::CorticalAreaIndexCountQuant>>,
 }
 
 /// A source of a memory area
@@ -104,8 +101,6 @@ pub struct RayonMemoryReplay<FIQ: FeagiIndexQuantization> {
     pub(super) blocks: Vec<ReplayBlock>,
     pub(super) first_free: u32,
     pub(super) first_of_slot: Vec<u32>,
-    /// Which neurons of the memory area fired in the last bursts. Only with a depth above 1
-    pub(super) own_frames: Option<FiringFramesIndex<FIQ::CorticalAreaIndexCountQuant>>,
 }
 
 /// Blocks a pool gets when it is full for the first time, at the least
@@ -118,7 +113,6 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryReplay<FIQ> {
             blocks: Vec::new(),
             first_free: NO_REPLAY_BLOCK,
             first_of_slot: vec![NO_REPLAY_BLOCK; slots],
-            own_frames: None,
         }
     }
 }
@@ -227,7 +221,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
         cortical: &MemoryCorticalData<FIQ>,
         gate_of: &G,
         sources: &[RayonMemorySource<FIQ>],
-        history: &RayonNeuronHistory<FIQ>,
+        fires: &PastFires<'_, FIQ>,
     ) where
         G: Fn(&EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>) -> MemoryGate,
     {
@@ -281,7 +275,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
                 // A reused slot must not recall with the charge of the neuron before
                 self.clear_slot(neurons, potentials, slot);
                 self.schedule_fire(neurons, slot);
-                self.store_window(slot, sources, history);
+                self.store_window(slot, sources, fires);
             }
             MemoryStepOutcome::Matched(slot) => self.schedule_fire(neurons, slot),
             MemoryStepOutcome::NoPattern | MemoryStepOutcome::Blocked | MemoryStepOutcome::NoRoom => {}
@@ -316,14 +310,9 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
             blocks,
             first_free,
             first_of_slot,
-            own_frames,
         } = replay;
         let pool = ReplayPool::new(blocks, first_free, first_of_slot);
-        let own = OwnFires {
-            engine_start: self.engine_neuron_start,
-            high_water,
-            frames: *own_frames,
-        };
+        let own = OwnFires { area: self.cortical_index, high_water };
         for (place, twin) in twins.iter().enumerate() {
             let Some(target) = ctx.table.cortical_lookups.get(twin.twin) else {
                 continue;
@@ -340,14 +329,14 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
     /// Stores the window of the neuron just made in `slot`: for each twin and each position `p` of the window (0 is the oldest), the neurons
     /// of the source that fired `depth - 1 - p` bursts before the last one. If the pool is full it doubles, here, in the task of this area
     /// alone. If it can't grow, the neuron stays without a replay
-    fn store_window(&mut self, slot: u32, sources: &[RayonMemorySource<FIQ>], history: &RayonNeuronHistory<FIQ>) {
+    fn store_window(&mut self, slot: u32, sources: &[RayonMemorySource<FIQ>], fires: &PastFires<'_, FIQ>) {
         let depth = self.window.len();
         let Some(replay) = self.replay.as_mut() else {
             return;
         };
         let fired = |twin: &RayonMemoryTwin<FIQ>, position: usize| -> FiredNeurons<'_> {
             let source = &sources[self.inputs[twin.input].source];
-            FiredNeurons::of(source, depth - 1 - position, history)
+            fires.of(&source.cortical_index, source.engine_neurons.len(), depth - 1 - position)
         };
         loop {
             let RayonMemoryReplay {
@@ -407,18 +396,35 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
 /// What the replay of a memory area reads, and the twins it writes
 struct ReplayReads<'a, FIQ: FeagiIndexQuantization> {
     flags: &'a QuantIndexedVector<EngineNeuronIndex<FIQ::NeuronIndexCountQuant>, PerNeuronUbiquitousFlags>,
-    history: &'a RayonNeuronHistory<FIQ>,
+    fires: &'a PastFires<'a, FIQ>,
     table: &'a RayonTableCorticalCollection<FIQ>,
     all_potentials: &'a RayonDataNeuronMembranePotentialsCollection<FIQ>,
     neurons: &'a MemoryNeuronData<FIQ>,
     cortical: &'a MemoryCorticalData<FIQ>,
 }
 
-/// Where to find which neurons of a memory area fired in the bursts before
+/// Which neurons of a memory area to look at for what fired in the bursts before: the slots ever used
 struct OwnFires<FIQ: FeagiIndexQuantization> {
-    engine_start: usize,
+    area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     high_water: usize,
-    frames: Option<FiringFramesIndex<FIQ::CorticalAreaIndexCountQuant>>,
+}
+
+/// Who fired in the bursts before, as the firing phase keeps it. Nobody writes it in phase 1. The fire flags of a source could be those of a
+/// twin that another area writes to now
+pub(super) struct PastFires<'a, FIQ: FeagiIndexQuantization> {
+    pub(super) firing: &'a RayonFiring<FIQ>,
+    pub(super) table: &'a RayonTableCorticalCollection<FIQ>,
+}
+
+impl<FIQ: FeagiIndexQuantization> PastFires<'_, FIQ> {
+    /// The neurons of an area that fired `age` bursts before the last one, by local index, lowest first, of its first `neurons`
+    fn of(&self, area: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, neurons: usize, age: usize) -> FiredNeurons<'_> {
+        let first_group = self.table.cortical_lookups.get(*area).map(|area| area.first_group);
+        match first_group {
+            Some(first_group) => self.firing.fired_neurons(area, first_group, neurons, age),
+            None => FiredNeurons::None,
+        }
+    }
 }
 
 /// Plays the windows of the neurons of one memory area that fired, into one twin of neuron model `NM`
@@ -452,7 +458,7 @@ fn play_into_twin<FIQ: FeagiIndexQuantization, NM: RayonNeuronModel>(
     };
     for k in (0..depth).rev() {
         let age_clock = clock.wrapping_sub(k as u32);
-        let on_fired = |slot: u32| {
+        for slot in ctx.fires.of(&own.area, own.high_water, k) {
             let neuron = slots.neuron(slot);
             if neuron.is_in_use() && neuron.was_created_before(age_clock) {
                 pool.play(slot, k as u16, |source, local| {
@@ -461,62 +467,7 @@ fn play_into_twin<FIQ: FeagiIndexQuantization, NM: RayonNeuronModel>(
                     }
                 });
             }
-        };
-        if k == 0 {
-            for slot in 0..own.high_water {
-                let index = EngineNeuronIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(own.engine_start + slot);
-                // SAFETY: only reads one element, which no replay writes (twins are never memory areas)
-                if unsafe { ctx.flags.get_par(index) }.scratch_is_firing() {
-                    on_fired(slot as u32);
-                }
-            }
-        } else if let Some(words) = own.frames.and_then(|frames| ctx.history.frame(frames, k as u16)) {
-            for (word_place, word) in words.iter().enumerate() {
-                let mut bits = *word;
-                while bits != 0 {
-                    let slot = word_place * u64::BITS as usize + bits.trailing_zeros() as usize;
-                    bits &= bits - 1;
-                    if slot < own.high_water {
-                        on_fired(slot as u32);
-                    }
-                }
-            }
         }
-    }
-}
-
-/// The neurons of a source that fired a number of bursts before the last one, by local index, lowest first. From the neuron history, as
-/// the fire flags of the source could be those of a twin that another area writes to now
-struct FiredNeurons<'a> {
-    words: &'a [u64],
-    word: usize,
-    /// What is left of the current word
-    bits: u64,
-}
-
-impl<'a> FiredNeurons<'a> {
-    fn of<FIQ: FeagiIndexQuantization>(source: &RayonMemorySource<FIQ>, age: usize, history: &'a RayonNeuronHistory<FIQ>) -> Self {
-        // None: nobody fired, as far as anyone knows
-        let words = source.frames.and_then(|frames| history.frame(frames, age as u16)).unwrap_or(&[]);
-        Self {
-            words,
-            word: 0,
-            bits: words.first().copied().unwrap_or(0),
-        }
-    }
-}
-
-impl Iterator for FiredNeurons<'_> {
-    type Item = u32;
-
-    fn next(&mut self) -> Option<u32> {
-        while self.bits == 0 {
-            self.word += 1;
-            self.bits = *self.words.get(self.word)?;
-        }
-        let local = self.word * u64::BITS as usize + self.bits.trailing_zeros() as usize;
-        self.bits &= self.bits - 1;
-        Some(local as u32)
     }
 }
 
@@ -542,7 +493,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
     pub(super) fn run_phase_1<G>(
         &mut self,
         flags: &QuantIndexedVector<EngineNeuronIndex<FIQ::NeuronIndexCountQuant>, PerNeuronUbiquitousFlags>,
-        history: &RayonNeuronHistory<FIQ>,
+        firing: &RayonFiring<FIQ>,
         table: &RayonTableCorticalCollection<FIQ>,
         all_potentials: &RayonDataNeuronMembranePotentialsCollection<FIQ>,
         neurons: &MemoryNeuronData<FIQ>,
@@ -557,9 +508,10 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
             return;
         }
 
+        let fires = PastFires { firing, table };
         let reads = ReplayReads {
             flags,
-            history,
+            fires: &fires,
             table,
             all_potentials,
             neurons,
@@ -570,7 +522,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
         areas.par_iter_mut().for_each(|area| {
             // First, as the step can remove a neuron that fired in the burst before
             area.replay(&reads);
-            area.step(fingerprints, neurons, potentials, cortical, &gate_of, sources, history);
+            area.step(fingerprints, neurons, potentials, cortical, &gate_of, sources, &fires);
         });
     }
 
@@ -583,12 +535,12 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
     }
 
     /// After the properties of a memory area were replaced. A new temporal depth gives the window the new length, and it starts empty,
-    /// as the bursts it held were seen with another depth. If the depth grew, the history keeps longer frames of the area and of its
-    /// sources that have a twin. Everything else is read from the properties in every step.
+    /// as the bursts it held were seen with another depth. If the depth grew, the firing phase keeps longer spike trains of the area and
+    /// of its sources that have a twin. Everything else is read from the properties in every step.
     // TODO remove the neurons whose patterns have another depth
     pub(super) fn after_property_edit(
         &mut self,
-        history: &mut RayonNeuronHistory<FIQ>,
+        firing: &mut RayonFiring<FIQ>,
         cortical_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
         temporal_depth: NonZeroU16,
     ) {
@@ -601,27 +553,25 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
             area.window = vec![0; depth];
             area.window_position = PatternWindowPosition::default();
         }
-        area.keep_frames(sources, history, temporal_depth);
+        area.keep_spike_trains(sources, firing, temporal_depth);
     }
 }
 
 impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
-    /// Asks the history for frames as long as the window: of this area, and of each source that has a twin. Only between bursts
-    pub(super) fn keep_frames(&mut self, sources: &mut [RayonMemorySource<FIQ>], history: &mut RayonNeuronHistory<FIQ>, depth: NonZeroU16) {
-        let Some(replay) = self.replay.as_mut() else {
+    /// Has the firing phase keep spike trains as long as the window: of this area, and of each source that has a twin. With a window of one
+    /// burst, who fired in the last burst is all it needs. Only between bursts
+    pub(super) fn keep_spike_trains(&mut self, sources: &[RayonMemorySource<FIQ>], firing: &mut RayonFiring<FIQ>, depth: NonZeroU16) {
+        let Some(replay) = self.replay.as_ref() else {
             return;
         };
-        let own = EngineNeuronIndex::quant_from_usize_unchecked(self.engine_neuron_start)
-            ..EngineNeuronIndex::quant_from_usize_unchecked(self.engine_neuron_start + self.slots);
-        // With a window of one burst, the fire flags of the area's own neurons hold all it needs
-        if depth.get() > 1 {
-            replay.own_frames = Some(history.keep_frames(self.cortical_index, own, depth));
+        let depth = usize::from(depth.get());
+        if depth == 1 {
+            return;
         }
+        firing.keep_spike_trains(self.cortical_index, self.slots, depth);
         for twin in &replay.twins {
-            let source = &mut sources[self.inputs[twin.input].source];
-            let neurons = EngineNeuronIndex::quant_from_usize_unchecked(source.engine_neurons.start)
-                ..EngineNeuronIndex::quant_from_usize_unchecked(source.engine_neurons.end);
-            source.frames = Some(history.keep_frames(source.cortical_index, neurons, depth));
+            let source = &sources[self.inputs[twin.input].source];
+            firing.keep_spike_trains(source.cortical_index, source.engine_neurons.len(), depth);
         }
     }
 }
@@ -644,14 +594,12 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
 
     /// Takes an area out of everything memory keeps. A memory area goes with its inputs. A source goes from the inputs of the memory areas
     /// that watch it, with the twin made for each, and from `sources`. The neurons of the areas behind it are `neurons.len()` earlier
-    /// now, and `model` is where its neurons were among those of the memory model, if it is a memory area. `frames` is the place the
-    /// history had for its frames, as those of the areas behind it moved up. Only between bursts
+    /// now, and `model` is where its neurons were among those of the memory model, if it is a memory area. Only between bursts
     pub(super) fn remove_area(
         &mut self,
         area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
         neurons: Range<usize>,
         model: Option<Range<usize>>,
-        frames: Option<FiringFramesIndex<FIQ::CorticalAreaIndexCountQuant>>,
     ) {
         let moved = neurons.len();
         let Self { areas, sources, fingerprints } = self;
@@ -680,14 +628,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
             }
         }
 
-        // Places of neurons and of frames, of everything that stays
-        let lower_frames = |place: Option<FiringFramesIndex<FIQ::CorticalAreaIndexCountQuant>>| match (place, frames) {
-            (Some(place), Some(removed)) if place == removed => None,
-            (Some(place), Some(removed)) if place.quant_to_usize() > removed.quant_to_usize() => {
-                Some(FiringFramesIndex::quant_from_usize_unchecked(place.quant_to_usize() - 1))
-            }
-            (place, _) => place,
-        };
+        // Places of neurons, of everything that stays
         for memory in areas.iter_mut() {
             if memory.engine_neuron_start >= neurons.end {
                 memory.engine_neuron_start -= moved;
@@ -696,9 +637,6 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
                 if memory.model_neuron_start >= model.end {
                     memory.model_neuron_start -= model.len();
                 }
-            }
-            if let Some(replay) = memory.replay.as_mut() {
-                replay.own_frames = lower_frames(replay.own_frames);
             }
         }
         for source in sources.iter_mut() {
@@ -710,7 +648,6 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
                     source.memory_neuron_start = Some(start - model.len());
                 }
             }
-            source.frames = lower_frames(source.frames);
         }
     }
 }

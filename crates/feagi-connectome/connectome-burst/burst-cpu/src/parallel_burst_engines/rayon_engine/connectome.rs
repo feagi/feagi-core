@@ -1,7 +1,6 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, RayonFiring, VisualizationBytes, NEURONS_PER_GROUP};
 use crate::parallel_burst_engines::rayon_engine::delayed_inputs::{DelayedInputsIndex, RayonDelayedInputs};
-use crate::parallel_burst_engines::rayon_engine::neuron_history::RayonNeuronHistory;
 use crate::synapse_cpu_parallel_dynamics::{AxonBundleLearningInputs, CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
 use super::measurements::BurstMeasurements;
 use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots, NeuronRandom, PerNeuronUbiquitousFlags};
@@ -81,7 +80,6 @@ pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
     pub axon_bundle_model_data: RayonDataAxonBundleModelCollection<FIQ>,
     pub synapse_model_data: RayonDataSynapseModelCollection<FIQ>,
 
-    pub(super) neuron_history: RayonNeuronHistory<FIQ>,
     pub(super) delayed_inputs: RayonDelayedInputs<FIQ>,
     pub(super) firing: RayonFiring<FIQ>,
 }
@@ -144,7 +142,6 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
                 voxel_plastic_float_32: QuantIndexedVector::default(),
                 voxel_plastic_float_32_destination_neurons: QuantIndexedVector::default(),
             },
-            neuron_history: RayonNeuronHistory::default(),
             delayed_inputs: RayonDelayedInputs::default(),
             firing: RayonFiring::default(),
         }
@@ -157,10 +154,14 @@ impl<FIQ: FeagiIndexQuantization> EngineConnectomeData<FIQ> for RayonConnectome<
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
 
-    /// For checks: true if the neuron history keeps frames of any area. Gives false until the first burst was recorded
-    pub fn history_keeps_frames(&self) -> bool {
-        use crate::parallel_burst_engines::rayon_engine::neuron_history::FiringFramesIndex;
-        self.neuron_history.frame(FiringFramesIndex::quant_from_usize_unchecked(0), 0).is_some()
+    /// For checks: true if the firing phase keeps spike trains of any area
+    pub fn keeps_spike_trains(&self) -> bool {
+        self.firing.keeps_any_spike_trains()
+    }
+
+    /// For checks: how many bursts back the firing phase keeps the spike trains of an area, 0 for none
+    pub fn spike_train_bursts(&self, area: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>) -> usize {
+        self.firing.spike_train_bursts(area)
     }
 
     /// What has to happen before the neurons run. Memory areas come first, as they can clear the charge of their neurons, and graded
@@ -180,18 +181,18 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             neuron_potentials,
             memory_areas,
             modulation,
-            neuron_history,
+            firing,
             ..
         } = self;
         // Before the first burst there is nothing to remember
-        if neuron_history.bursts_recorded() == 0 {
+        if firing.bursts_recorded() == 0 {
             return;
         }
         let levels = modulation.levels();
         let cortical_lookups = &table_cortical.cortical_lookups;
         memory_areas.run_phase_1(
             &phase_2_neuron_dynamics.neuron_flags,
-            &*neuron_history,
+            &*firing,
             &*table_cortical,
             &*neuron_potentials,
             &neuron_model_data.memory_fire_hashing_32_bit,
@@ -471,12 +472,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         }
     }
 
-    /// Keeps what neurons did recently, for the areas something looks back at. Must run after the neuron
-    /// dynamics of the same burst
-    pub(super) fn burst_phase_2b_neuron_history(&mut self) {
-        self.neuron_history.record(&self.phase_2_neuron_dynamics.neuron_flags);
-    }
-
     /// What fired in this burst in the areas that memory areas watch, as one number each. Must run after the neuron dynamics of the same burst,
     /// and before anything makes or removes a memory neuron
     pub(super) fn burst_phase_2c_memory_sources(&mut self) {
@@ -496,7 +491,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     }
 
     /// Axon bundles with data of their own prepare this burst for their synapses, such as how those learn.
-    /// Must run after the neuron history took over the same burst
+    /// Must run after the firing phase of the same burst
     pub(super) fn burst_phase_4_axon_bundle_dynamics(&mut self, current_burst: &BurstIndex) {
         // Per axon bundle data is only written through `get_mut_par`, so the closure shares everything
         let this = &*self;

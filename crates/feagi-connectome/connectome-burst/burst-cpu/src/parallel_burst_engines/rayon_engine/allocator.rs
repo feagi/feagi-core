@@ -320,7 +320,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCorti
             NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(p)) => {
                 let temporal_depth = p.cortical_properties.temporal_depth;
                 self.set_cortical_properties(&edit.engine_cortical_index, p, data)
-                    .map(|()| data.memory_areas.after_property_edit(&mut data.neuron_history, edit.engine_cortical_index, temporal_depth))
+                    .map(|()| data.memory_areas.after_property_edit(&mut data.firing, edit.engine_cortical_index, temporal_depth))
             }
         }?;
         Ok(ConnectomeEditResultantCorticalAreaProperties {
@@ -475,7 +475,6 @@ mod reshaping {
             if self.cortical_areas.iter().all(Option::is_none) {
                 data.measurements.start_over();
                 // What happened before belongs to no neuron of it
-                data.neuron_history = Default::default();
                 data.memory_areas = Default::default();
                 data.delayed_inputs = Default::default();
                 data.firing = Default::default();

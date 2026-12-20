@@ -231,6 +231,38 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
         self.train_words.len()
     }
 
+    /// The neurons of an area that fired `age` bursts before the newest one, by index in the area, lowest first. Only the first `neurons`
+    /// are looked at. The newest burst comes from who fired, older ones from the spike trains. Without trains that reach so far back, the
+    /// area counts as silent then
+    pub(super) fn fired_neurons(
+        &self,
+        area: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        first_group: NeuronGroupIndex<FIQ::NeuronIndexCountQuant>,
+        neurons: usize,
+        age: usize,
+    ) -> FiredNeurons<'_> {
+        if age == 0 {
+            let first = first_group.quant_to_usize();
+            let words = &self.fired.store()[first..first + neurons.div_ceil(NEURONS_PER_GROUP)];
+            return FiredNeurons::InWords { words, neurons, word: 0, bits: words.first().copied().unwrap_or(0) };
+        }
+        match self.train_places.get(area.quant_to_usize()).copied().flatten() {
+            Some(place) if age < place.words_per_neuron * BURSTS_PER_WORD => FiredNeurons::InTrains {
+                words: &self.train_words.store()[place.first_word..place.first_word + place.neurons * place.words_per_neuron],
+                words_per_neuron: place.words_per_neuron,
+                neurons: neurons.min(place.neurons),
+                age,
+                next: 0,
+            },
+            _ => FiredNeurons::None,
+        }
+    }
+
+    /// If spike trains are kept for any area
+    pub(super) fn keeps_any_spike_trains(&self) -> bool {
+        !self.train_words.is_empty()
+    }
+
     /// If spike trains are kept for an area
     #[cfg(test)]
     pub(super) fn has_spike_trains(&self, area: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>) -> bool {
@@ -238,7 +270,6 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
     }
 
     /// How many bursts back the spike trains of an area reach. 0 for an area without them
-    #[cfg(feature = "allow-reshape-edits")]
     pub(super) fn spike_train_bursts(&self, area: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>) -> usize {
         self.train_places
             .get(area.quant_to_usize())
@@ -296,5 +327,57 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
                 }
             },
         );
+    }
+}
+
+/// What [`RayonFiring::fired_neurons`] gives: indexes in the area, lowest first
+pub(super) enum FiredNeurons<'a> {
+    /// From who fired in the newest burst, one bit per neuron
+    InWords {
+        words: &'a [u32],
+        neurons: usize,
+        word: usize,
+        /// What is left of the current word
+        bits: u32,
+    },
+    /// From the spike trains, one bit of each neuron's train
+    InTrains {
+        words: &'a [u32],
+        words_per_neuron: usize,
+        neurons: usize,
+        age: usize,
+        next: usize,
+    },
+    None,
+}
+
+impl Iterator for FiredNeurons<'_> {
+    type Item = u32;
+
+    fn next(&mut self) -> Option<u32> {
+        match self {
+            Self::InWords { words, neurons, word, bits } => loop {
+                if *bits != 0 {
+                    let neuron = *word * NEURONS_PER_GROUP + bits.trailing_zeros() as usize;
+                    *bits &= *bits - 1;
+                    // Bits past the last neuron of an area are never set, but fewer may be asked for
+                    return (neuron < *neurons).then_some(neuron as u32);
+                }
+                *word += 1;
+                *bits = *words.get(*word)?;
+            },
+            Self::InTrains { words, words_per_neuron, neurons, age, next } => {
+                while *next < *neurons {
+                    let neuron = *next;
+                    *next += 1;
+                    let train = SpikeTrain::new(&words[neuron * *words_per_neuron..][..*words_per_neuron]);
+                    if train.fired_ago(*age) {
+                        return Some(neuron as u32);
+                    }
+                }
+                None
+            }
+            Self::None => None,
+        }
     }
 }

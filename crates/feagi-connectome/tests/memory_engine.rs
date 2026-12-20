@@ -1060,9 +1060,14 @@ impl Brain {
         data.memory_areas.replay_blocks(memory.area.index)
     }
 
-    fn keeps_frames(&mut self) -> bool {
+    fn spike_train_bursts(&mut self, area: &Area) -> usize {
         let (_, data) = self.engine.get_connectome_allocator_and_connectome_data();
-        data.history_keeps_frames()
+        data.spike_train_bursts(&area.index)
+    }
+
+    fn keeps_spike_trains(&mut self) -> bool {
+        let (_, data) = self.engine.get_connectome_allocator_and_connectome_data();
+        data.keeps_spike_trains()
     }
 
     /// The neurons of `area` that fired in each of `bursts` bursts
@@ -1098,7 +1103,12 @@ fn a_twin_plays_a_window_of_one_burst_three_bursts_after_the_source_once() {
 #[test]
 fn a_window_of_three_bursts_plays_its_sets_one_burst_apart_oldest_first() {
     let spec = MemorySpec { depth: 3, ..ONE_MEMORY };
-    let (mut brain, _, _, twin) = twin_brain(&MemorySpec { slots: 8, ..spec }, &[(2, vec![0, 1]), (3, vec![2]), (4, vec![3])]);
+    let (mut brain, source, memory, twin) = twin_brain(&MemorySpec { slots: 8, ..spec }, &[(2, vec![0, 1]), (3, vec![2]), (4, vec![3])]);
+    // The neighbours below would hide a neuron that plays only its newest burst, so it is checked that both trains reach back far enough
+    for area in [&source, &memory.area] {
+        assert_eq!(brain.spike_train_bursts(area), 32, "trains of a whole word, for a window of 3");
+    }
+    assert_eq!(brain.spike_train_bursts(&twin), 0, "the twin is read by nobody");
     // The neuron of the window [A, B, C] fires in 6 and plays A in 7, B in 8, C in 9. The neurons of the windows around it play the
     // same sets in the same bursts, as every one of them replays a delayed copy of what the source did
     assert_eq!(fires_in(&brain.fires_of(&twin, 16)), [(7, vec![0, 1]), (8, vec![2]), (9, vec![3])]);
@@ -1267,7 +1277,7 @@ fn a_window_larger_than_the_pool_makes_it_grow_and_plays_all_of_it() {
 }
 
 #[test]
-fn memory_areas_without_a_twin_have_no_replay_and_the_history_keeps_no_frames() {
+fn memory_areas_without_a_twin_have_no_replay_and_keep_no_spike_trains() {
     let mut brain = Brain::new();
     let source = brain.source(4);
     let memory = brain.memory(&MemorySpec { depth: 3, ..ONE_MEMORY });
@@ -1277,7 +1287,7 @@ fn memory_areas_without_a_twin_have_no_replay_and_the_history_keeps_no_frames() 
         brain.burst();
     }
     assert_eq!(brain.pool(&memory), None);
-    assert!(!brain.keeps_frames());
+    assert!(!brain.keeps_spike_trains());
 }
 
 //endregion

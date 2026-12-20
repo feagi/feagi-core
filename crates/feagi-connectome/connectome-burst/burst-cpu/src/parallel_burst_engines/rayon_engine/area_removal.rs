@@ -243,7 +243,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     }
 
     /// Cuts the neurons of an area out of every array, and moves up everything behind them: the areas, the synapses that start or end at
-    /// them, the history, memory, modulators and the visualization. `details` are those of the area, which is not in the allocator. Its
+    /// them, the firing phase, memory, modulators and the visualization. `details` are those of the area, which is not in the allocator. Its
     /// axon bundles have been cut already. Gives where the visualization lost its bytes, and how many
     pub(super) fn cut_neurons(
         &mut self,
@@ -299,10 +299,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         }
 
         //region Everything else that keeps a place of the neurons
-        let history = data.neuron_history.remove_area(area, engine_start..engine_end);
         let model_range = matches!(kind, NMKind::MemoryFireHashing(_)).then_some(model_start..model_end);
-        data.memory_areas
-            .remove_area(area, engine_start..engine_end, model_range, history.frames);
+        data.memory_areas.remove_area(area, engine_start..engine_end, model_range);
         data.modulation.after_area_removed(engine_start, model_start, kind, number_neurons);
         let first_group = data.table_cortical.cortical_lookups.get(area).ok_or(ConnectomeReshapeError::UnknownFailure)?.first_group;
         let number_groups = number_neurons.div_ceil(NEURONS_PER_GROUP);

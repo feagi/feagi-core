@@ -133,6 +133,11 @@ impl PlainTrains {
     }
 }
 
+fn read_fired(engine: &Engine, area: Area, neurons: usize, age: usize) -> Vec<u32> {
+    let first_group = engine.rayon_data.table_cortical.cortical_lookups.get(area).unwrap().first_group;
+    engine.rayon_data.firing.fired_neurons(&area, first_group, neurons, age).collect()
+}
+
 fn check_trains(engine: &Engine, area: Area, plain: &PlainTrains, what: &str) {
     for (neuron, expected) in plain.0.iter().enumerate() {
         let train = engine.rayon_data.firing.spike_train(&area, neuron);
@@ -174,12 +179,27 @@ fn spike_trains_hold_what_fired_on_any_number_of_threads() {
                 set_fires(&mut engine, burst);
                 engine.rayon_data.burst_phase_3_firing(None);
                 for (index, area) in areas.iter().enumerate() {
+                    let what = format!("area of {}, burst {burst}, {threads} threads", SIZES[index]);
                     let Some(plain) = plain[index].as_mut() else {
                         assert!(!engine.rayon_data.firing.has_spike_trains(area));
+                        // Only the newest burst can be read
+                        let fired = |age| read_fired(&engine, *area, SIZES[index], age);
+                        let expected: Vec<u32> = (0..SIZES[index]).filter(|n| fires(burst, first_neuron[index] + n)).map(|n| n as u32).collect();
+                        assert_eq!(fired(0), expected, "{what}");
+                        assert!(fired(1).is_empty(), "{what}");
                         continue;
                     };
                     plain.record(|neuron| fires(burst, first_neuron[index] + neuron));
-                    check_trains(&engine, *area, plain, &format!("area of {}, burst {burst}, {threads} threads", SIZES[index]));
+                    check_trains(&engine, *area, plain, &what);
+                    // As memory reads them: by age, of the first neurons only, and nothing past the end of the trains
+                    let length = plain.0.first().map_or(0, VecDeque::len);
+                    for neurons in [SIZES[index], SIZES[index] / 2] {
+                        for age in (0..length.min(70)).chain([length, length + 1]) {
+                            let expected: Vec<u32> =
+                                (0..neurons).filter(|n| plain.0[*n].get(age).copied().unwrap_or(false)).map(|n| n as u32).collect();
+                            assert_eq!(read_fired(&engine, *area, neurons, age), expected, "{what}, {neurons} neurons, age {age}");
+                        }
+                    }
                 }
             }
             areas
