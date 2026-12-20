@@ -5,10 +5,11 @@
 use super::*;
 use crate::basis::brain_region::BrainRegionAncestryID;
 use crate::basis::cortical_area::foundation::power::CSTFoundationPower;
-use crate::basis::cortical_area::motor::binary_emitter::CSTMotorBinaryEmitter;
+use crate::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
 use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
-use crate::basis::cortical_area::sensor::image::CSTSensorImage;
+use crate::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
 use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, SizedVoxelLayoutDefault};
+use crate::basis::cortical_unit::{AreaCoding, Frames, MotorUnit, Placement, SensorUnit, UnitArea, UnitAreaRole, ValueCount};
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
     ConnectivityRuleMapperUserDefined, ConnectivityRuleMappingInnateAllToAll, ConnectivityRuleMappingInnateFunction, ConnectivityRuleMappingInnateProjector,
     UserDefinedConnectivityRuleID,
@@ -18,6 +19,7 @@ use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, DimensionalCorticalArea
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex};
 use std::collections::HashSet;
+use core::num::NonZeroU16;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
@@ -50,7 +52,7 @@ type Fiq = FeagiIndexQuantizationLegacy;
 //region Made Up Genome
 
 const STORED_FILE: &[u8] = include_bytes!("../../../../tests/data/made_up_genome.bin");
-const STORED_FILE_BEFORE_RANDOMIZER: &[u8] = include_bytes!("../../../../tests/data/made_up_genome_before_randomizer.bin");
+const STORED_FILE_BEFORE_UNIT_AREA: &[u8] = include_bytes!("../../../../tests/data/made_up_genome_before_randomizer.bin");
 const STORED_FILE_PATH: &str = "tests/data/made_up_genome.bin";
 const WRITE_STORED_FILE_VARIABLE: &str = "FEAGI_WRITE_STORED_GENOME";
 const REGION_TIME: u64 = 1_700_000_000_000;
@@ -116,6 +118,16 @@ macro_rules! add_area {
                 $id,
                 neurogenesis,
             )
+            .unwrap()
+    }};
+}
+
+/// Adds an area of a sensor or motor type, by the layout the type holds by default, with the facts of a unit area
+macro_rules! add_unit_area {
+    ($builder:expr, $region:expr, $name:expr, $number:expr, $cst:ty, $unit_area:expr) => {{
+        let neurogenesis = <$cst>::new_default_spawning_request_for::<Fiq, NMFeagiLegacyQuantStandard32Bit>(()).export_internal_neurogenesis();
+        $builder
+            .add_unit_area_with_neurogenesis_and_specific_id(metadata($name), position($number as i64), $region, area_id::<$cst>($number), neurogenesis, $unit_area)
             .unwrap()
     }};
 }
@@ -209,11 +221,6 @@ fn built_in_rules() -> Vec<(ConnectivityRuleIdentifier, ConnectivityRuleMappingC
 /// not the order of their IDs. Not held, as no area type takes them yet: the Death and memory
 /// neuron models, and linear (memory) areas
 fn made_up_genome() -> GenomeStorageLiteOrFull<Fiq> {
-    made_up_genome_with(true)
-}
-
-/// Without the randomizer, it is the made up genome from before that rule existed
-fn made_up_genome_with(randomizer: bool) -> GenomeStorageLiteOrFull<Fiq> {
     let root = region_id(1);
     let mut builder = GenomeBuilder::<Fiq>::init_void(
         metadata("Made up root"),
@@ -229,12 +236,60 @@ fn made_up_genome_with(randomizer: bool) -> GenomeStorageLiteOrFull<Fiq> {
     add_area!(builder, inner, "Advanced", 2, CSTProcessingInterconnect, NMFeagiAdvancedQuantStandard32Bit);
     add_area!(builder, inner, "Simple", 3, CSTProcessingInterconnect, NMFeagiSimpleQuantStandard32Bit);
     add_area!(builder, sibling, "Legacy", 4, CSTProcessingInterconnect, NMFeagiLegacyQuantStandard32Bit);
-    add_area!(builder, inner, "Image advanced", 5, CSTSensorImage, NMFeagiAdvancedQuantStandard32Bit);
-    add_area!(builder, inner, "Image simple", 6, CSTSensorImage, NMFeagiSimpleQuantStandard32Bit);
-    add_area!(builder, sibling, "Image legacy", 7, CSTSensorImage, NMFeagiLegacyQuantStandard32Bit);
-    add_area!(builder, outer, "Emitter advanced", 8, CSTMotorBinaryEmitter, NMFeagiAdvancedQuantStandard32Bit);
-    add_area!(builder, outer, "Emitter simple", 9, CSTMotorBinaryEmitter, NMFeagiSimpleQuantStandard32Bit);
-    add_area!(builder, sibling, "Emitter legacy", 10, CSTMotorBinaryEmitter, NMFeagiLegacyQuantStandard32Bit);
+    add_area!(builder, inner, "Area advanced", 5, CSTSensorUnitArea, NMFeagiAdvancedQuantStandard32Bit);
+    add_area!(builder, inner, "Area simple", 6, CSTSensorUnitArea, NMFeagiSimpleQuantStandard32Bit);
+    add_area!(builder, sibling, "Area legacy", 7, CSTSensorUnitArea, NMFeagiLegacyQuantStandard32Bit);
+    add_area!(builder, outer, "Emitter advanced", 8, CSTMotorUnitArea, NMFeagiAdvancedQuantStandard32Bit);
+    add_area!(builder, outer, "Emitter simple", 9, CSTMotorUnitArea, NMFeagiSimpleQuantStandard32Bit);
+    add_area!(builder, sibling, "Emitter legacy", 10, CSTMotorUnitArea, NMFeagiLegacyQuantStandard32Bit);
+    // Areas of units, one of each kind of coding, and a motor with channels
+    add_unit_area!(
+        builder,
+        inner,
+        "Percentage input",
+        13,
+        CSTSensorUnitArea,
+        UnitArea::new(
+            UnitAreaRole::Sensor { unit: SensorUnit::ServoEncoder, hold_last_frame: true },
+            0,
+            0x0102,
+            None,
+            AreaCoding::Percentage { values: ValueCount::Three, signed: true, frames: Frames::Incremental, placement: Placement::Fractional },
+        )
+        .unwrap()
+    );
+    add_unit_area!(
+        builder,
+        inner,
+        "Boolean input",
+        14,
+        CSTSensorUnitArea,
+        UnitArea::new(UnitAreaRole::Sensor { unit: SensorUnit::DigitalGpio, hold_last_frame: false }, 0, 1, NonZeroU16::new(4), AreaCoding::Boolean).unwrap()
+    );
+    add_unit_area!(
+        builder,
+        sibling,
+        "Picture input",
+        15,
+        CSTSensorUnitArea,
+        UnitArea::new(UnitAreaRole::Sensor { unit: SensorUnit::SimpleVision, hold_last_frame: false }, 0, 0, NonZeroU16::new(1), AreaCoding::Picture { frames: Frames::Absolute })
+            .unwrap()
+    );
+    add_unit_area!(
+        builder,
+        outer,
+        "Motor with channels",
+        16,
+        CSTMotorUnitArea,
+        UnitArea::new(
+            UnitAreaRole::Motor { unit: MotorUnit::RotaryMotor },
+            0,
+            2,
+            NonZeroU16::new(300),
+            AreaCoding::Percentage { values: ValueCount::One, signed: false, frames: Frames::Absolute, placement: Placement::Linear },
+        )
+        .unwrap()
+    );
     let big = add_sized_area(&mut builder, inner, "Big", 11, BIG);
     let small = add_sized_area(&mut builder, sibling, "Small", 12, SMALL);
 
@@ -281,11 +336,9 @@ fn made_up_genome_with(randomizer: bool) -> GenomeStorageLiteOrFull<Fiq> {
         ),
     ];
     let all_to_all = (ConnectivityRuleIdentifier::AllToAll, ConnectivityRuleMappingContainerEnum::AllToAll(ConnectivityRuleMappingInnateAllToAll));
-    if randomizer {
-        // Both halves of the seed are used
-        let rule = add_rule::<ConnectivityRuleMapperRandomizer<Fiq>>(&mut builder, 26, "Random", ConnectivityRuleRandomizerParameters { seed: (3 << 32) + 7 });
-        add_entry(&mut builder, (big, BIG), (small, SMALL), &rule, 6.5, 60);
-    }
+    // Both halves of the seed are used
+    let rule = add_rule::<ConnectivityRuleMapperRandomizer<Fiq>>(&mut builder, 26, "Random", ConnectivityRuleRandomizerParameters { seed: (3 << 32) + 7 });
+    add_entry(&mut builder, (big, BIG), (small, SMALL), &rule, 6.5, 60);
 
     for (number, rule) in rules.iter().enumerate() {
         add_entry(&mut builder, (big, BIG), (small, SMALL), rule, 0.5 + number as f32, 30 + number as u8);
@@ -391,12 +444,12 @@ fn the_stored_file_still_loads_with_the_same_values() {
     assert_eq!(STORED_FILE, loaded.to_file_bytes().unwrap(), "The stored file loads, but saving it gives other bytes: make the stored file again");
 }
 
-/// This one is never made again. It shows that the randomizer did not change how all else is saved
+/// A file made before the area record got its last field can't be read any more. It is refused
+/// with an error, and nothing is loaded
 #[test]
-fn the_stored_file_from_before_the_randomizer_still_loads_with_the_same_values() {
-    let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(STORED_FILE_BEFORE_RANDOMIZER).unwrap();
-    support::assert_same_genome(&made_up_genome_with(false), &loaded);
-    assert_eq!(STORED_FILE_BEFORE_RANDOMIZER, loaded.to_file_bytes().unwrap());
+fn a_stored_file_from_before_the_area_record_got_its_last_field_is_refused() {
+    let error = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(STORED_FILE_BEFORE_UNIT_AREA);
+    assert!(error.is_err(), "an older file loaded");
 }
 
 #[test]
@@ -588,8 +641,34 @@ fn a_mapping_entry_with_a_missing_area_is_an_error() {
 
 #[test]
 fn an_area_whose_id_is_of_another_type_is_an_error() {
-    let error = damaged_by(|saved| saved.areas[0].id = area_id::<CSTMotorBinaryEmitter>(200)).err().unwrap();
+    let error = damaged_by(|saved| saved.areas[0].id = area_id::<CSTMotorUnitArea>(200)).err().unwrap();
     assert!(matches!(builder_error(error), GenomeBuilderError::MismatchedCorticalIDType(_)));
+}
+
+#[test]
+fn two_areas_in_one_place_are_an_error() {
+    let error = damaged_by(|saved| {
+        let index = saved.areas.iter().position(|area| area.metadata.name == "Percentage input").unwrap();
+        let mut copy = clone_area(&saved.areas[index]);
+        copy.id = area_id::<CSTSensorUnitArea>(201);
+        copy.metadata.name = "Same place".to_string();
+        saved.areas.push(copy);
+    })
+    .err()
+    .unwrap();
+    assert!(matches!(builder_error(error), GenomeBuilderError::UnitAreaPlaceTaken { area: 0, group: 0x0102, .. }));
+}
+
+#[test]
+fn a_sensor_unit_on_a_motor_area_is_an_error() {
+    let error = damaged_by(|saved| {
+        let sensor = saved.areas.iter().find(|area| area.metadata.name == "Boolean input").unwrap().unit_area;
+        let index = saved.areas.iter().position(|area| area.metadata.name == "Motor with channels").unwrap();
+        saved.areas[index].unit_area = sensor;
+    })
+    .err()
+    .unwrap();
+    assert!(matches!(builder_error(error), GenomeBuilderError::UnitAreaOnWrongKindOfArea(_)));
 }
 
 #[test]
@@ -782,7 +861,7 @@ fn clone_region(region: &SavedInnerRegion) -> SavedInnerRegion {
 }
 
 fn clone_area(area: &SavedArea<Fiq>) -> SavedArea<Fiq> {
-    SavedArea { id: area.id, metadata: area.metadata.clone(), positioning: area.positioning, parent: area.parent, neurogenesis: area.neurogenesis.clone() }
+    SavedArea { id: area.id, metadata: area.metadata.clone(), positioning: area.positioning, parent: area.parent, neurogenesis: area.neurogenesis.clone(), unit_area: area.unit_area }
 }
 
 fn clone_mapping(mapping: &SavedMappingEntry<Fiq>) -> SavedMappingEntry<Fiq> {

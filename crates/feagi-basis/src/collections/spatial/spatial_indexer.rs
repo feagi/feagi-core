@@ -1,5 +1,5 @@
 use core::fmt::Debug;
-use std::hash::Hash;
+use core::hash::Hash;
 use crate::collections::spatial::{verify_axes_product_fits, verify_non_zero_axis, SpatialIndexerError};
 use crate::collections::spatial::writer::{SpatialIndexWriterEnum, SpatialIndexerWriter, SpatialIndexerWriterDecrementing, SpatialIndexerWriterIncrementing};
 use crate::prelude::QuantizedUnsignedIntegerUnwrappedTrait;

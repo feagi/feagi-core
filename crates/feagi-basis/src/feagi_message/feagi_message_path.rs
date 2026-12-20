@@ -70,6 +70,9 @@ pub fn write_wildcard_message_path<Path: FeagiMessagePath, W: core::fmt::Write>(
 /// Defines something that can be serialized to become part of the message path statically.
 /// Think reading server name from a config file
 pub mod configurables {
+    #[cfg(feature = "alloc")]
+    use alloc::string::String;
+
     /// Struct composed of various `FeagiMessagePathStaticElement` fields. Implemented by
     /// macro
     pub trait FeagiMessagePathConfigurables {
@@ -129,6 +132,8 @@ pub mod configurables {
 /// Dynamic path elements that may be dynamic per call. Includes information that is  part of
 /// the Feagi message overall
 pub mod parameters {
+    #[cfg(feature = "alloc")]
+    use alloc::string::String;
 
     /// Struct composed of various `FeagiMessagePathParameterElement` fields. Implemented by
     /// macro. Not used directly by FeagiMessagePath, but still useful as reference

@@ -1,6 +1,8 @@
 use crate::collections::quant_indexed::spatial::SpatialQuantIndexedOwning;
 use crate::collections::spatial::spatial_indexer::SpatialIndexerOf;
 use crate::prelude::QuantIndexed;
+#[cfg(feature = "alloc")]
+use alloc::vec::Vec;
 use crate::{create_wrapped_quantized_decimal, create_wrapped_quantized_unsigned_integer, create_wrapped_unsigned_integer_spatial_dimensions};
 
 create_wrapped_quantized_decimal!(

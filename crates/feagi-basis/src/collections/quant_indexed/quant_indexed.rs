@@ -1,5 +1,7 @@
 use super::QuantIndexedError;
 use crate::quantization::prelude::*;
+#[cfg(feature = "alloc")]
+use alloc::{vec, vec::Vec};
 use core::marker::PhantomData;
 use core::ops::{Index, IndexMut, Range};
 use serde::{Deserialize, Serialize};

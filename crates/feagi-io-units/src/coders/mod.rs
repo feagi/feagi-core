@@ -1,0 +1,142 @@
+//! Turns values into voxels and voxels back into values, one coder per kind of area. Plain
+//! functions on borrowed data: the caller owns every buffer and every piece of kept state.
+
+use core::fmt;
+use core::num::NonZeroU32;
+
+use feagi_basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex, CorticalAreaVoxelPotential};
+
+pub mod boolean;
+pub mod gaze;
+pub mod percentage;
+pub mod pointer;
+pub mod servo;
+pub mod sliders;
+pub mod unit;
+
+pub use percentage::{Column, PercentageLayout};
+
+/// The deepest area any coder reads along its depth: the largest depth in the table.
+pub const MAX_DEPTH: u32 = 1024;
+
+/// A voxel of an area and the strength it fires with.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Voxel {
+    coordinates: CorticalAreaVoxelCoordinates<u32>,
+    strength: CorticalAreaVoxelPotential<f32>,
+}
+
+impl Voxel {
+    /// A voxel from plain numbers.
+    pub fn new(x: u32, y: u32, z: u32, strength: f32) -> Self {
+        let index = CorticalAreaVoxelLinearIndex::<u32>::new;
+        Self {
+            coordinates: CorticalAreaVoxelCoordinates::new([index(x), index(y), index(z)]),
+            strength: CorticalAreaVoxelPotential::new(strength),
+        }
+    }
+
+    /// The place of the voxel as plain numbers.
+    pub fn xyz(&self) -> [u32; 3] {
+        let [x, y, z] = *self.coordinates.as_slice();
+        [x.deref(), y.deref(), z.deref()]
+    }
+
+    /// The strength as a plain number.
+    pub fn strength_value(&self) -> f32 {
+        self.strength.dewrap()
+    }
+
+    /// The column and depth of a voxel a decoder reads: in the single row (Y 0) and firing.
+    pub(crate) fn live_xz(&self) -> Option<(u32, u32)> {
+        let [x, y, z] = self.xyz();
+        (y == 0 && self.strength_value() != 0.0).then_some((x, z))
+    }
+}
+
+/// The place the voxels go to has no room left.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct SinkFull;
+
+impl fmt::Display for SinkFull {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("no room left for the voxels")
+    }
+}
+
+/// Why a coder refused its input. Small and `Copy`, so it fits on a chip.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CoderError {
+    /// The place the voxels go to has no room left
+    SinkFull,
+    /// A value is not a number or outside its range. `value` is its place in the call
+    ValueOutOfRange { value: u8 },
+    /// The call carries another number of values than one channel has
+    WrongValueCount { expected: u8, got: u32 },
+    /// The channel is not one of the layout
+    UnknownChannel { channel: u32 },
+    /// The depth of an area must be at least 1
+    NoDepth,
+    /// The depth of an area is more than any coder reads
+    TooDeep { depth: u32, largest: u32 },
+    /// The unit has no coder yet
+    NoCoderYet,
+    /// The settings do not describe an area of this kind
+    BadLayout,
+    /// The step of a servo must be above 0 and at most 1
+    BadStep,
+    /// A buffer of the caller is shorter than the layout needs
+    BufferTooSmall { needed: u32 },
+    /// A voxel to look at is deeper than the area
+    DepthOutOfRange { z: u32, depth: u32 },
+    /// The value to look for is not a number or outside its range
+    TargetOutOfRange,
+    /// Signed values written in two columns have no single bin
+    NoSingleBin,
+}
+
+impl From<SinkFull> for CoderError {
+    fn from(_: SinkFull) -> Self {
+        Self::SinkFull
+    }
+}
+
+impl fmt::Display for CoderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SinkFull => f.write_str("no room left for the voxels"),
+            Self::ValueOutOfRange { value } => write!(f, "value {value} is not a number or outside its range"),
+            Self::WrongValueCount { expected, got } => write!(f, "expected {expected} values, got {got}"),
+            Self::UnknownChannel { channel } => write!(f, "channel {channel} is not in the layout"),
+            Self::NoDepth => f.write_str("the depth must be at least 1"),
+            Self::TooDeep { depth, largest } => write!(f, "the depth {depth} is more than the largest, {largest}"),
+            Self::NoCoderYet => f.write_str("this unit has no coder yet"),
+            Self::BadLayout => f.write_str("the settings do not describe an area of this kind"),
+            Self::BadStep => f.write_str("the step must be above 0 and at most 1"),
+            Self::BufferTooSmall { needed } => write!(f, "a buffer is too short, it needs {needed} entries"),
+            Self::DepthOutOfRange { z, depth } => write!(f, "depth {z} is not inside an area of depth {depth}"),
+            Self::TargetOutOfRange => f.write_str("the value is not a number or outside its range"),
+            Self::NoSingleBin => f.write_str("a signed value in two columns has no single bin"),
+        }
+    }
+}
+
+/// Checks a buffer is long enough for `needed` entries.
+pub(crate) fn require_len(len: usize, needed: usize) -> Result<(), CoderError> {
+    if len >= needed {
+        Ok(())
+    } else {
+        Err(CoderError::BufferTooSmall {
+            needed: u32::try_from(needed).unwrap_or(u32::MAX),
+        })
+    }
+}
+
+/// A depth of at least 1 and at most `MAX_DEPTH`.
+pub(crate) fn check_depth(depth: u32) -> Result<NonZeroU32, CoderError> {
+    let checked = NonZeroU32::new(depth).ok_or(CoderError::NoDepth)?;
+    if depth > MAX_DEPTH {
+        return Err(CoderError::TooDeep { depth, largest: MAX_DEPTH });
+    }
+    Ok(checked)
+}

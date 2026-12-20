@@ -1,0 +1,32 @@
+//! What each sensor and motor unit is: its areas, how they code values, their sizes and where
+//! they go. Plain tables and small checks, shared by computers and chips: no `alloc`, no clock,
+//! no link to any message channel.
+#![no_std]
+#![forbid(unsafe_code)]
+
+pub mod coders;
+pub mod coding;
+pub mod definition;
+pub mod inspect;
+pub mod legacy;
+pub mod motors;
+pub mod placement;
+pub mod request;
+pub mod sensors;
+pub mod unit_area;
+
+pub use coders::boolean::BooleanLayout;
+pub use coders::gaze::{GazeLayout, GazeState};
+pub use coders::pointer::{PointerForm, PointerKind, PointerLayout, PointerState};
+pub use coders::servo::{ServoLayout, ServoState};
+pub use coders::sliders::{SlidersLayout, SlidersState};
+pub use coders::unit::{AreaCoder, AreaCoders, UnitCoder};
+pub use coders::{CoderError, Column, PercentageLayout, SinkFull, Voxel, MAX_DEPTH};
+pub use coding::{AreaCoding, Frames, Placement, ValueCount};
+pub use definition::{
+    AllowedFrames, AreaDefinition, AreaNameRule, AreaVariant, CoderRule, CodingRule, FramesRule, OwnPlace, SignRule, UnitDefinition,
+};
+pub use motors::MotorUnit;
+pub use request::{AreaName, CheckedUnit, CorticalUnitSpawnRequest, NewArea, RequestError, MAX_AREAS};
+pub use sensors::SensorUnit;
+pub use unit_area::{Unit, UnitArea, UnitAreaError, UnitAreaRole};

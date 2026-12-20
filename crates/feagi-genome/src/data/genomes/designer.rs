@@ -206,7 +206,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Err(CreateCorticalAreaError::CollidingCorticalID(cortical_id));
         }
 
-        let area = CorticalAreaContainer::new(metadata, positioning, parent_region, spawning_request.export_internal_neurogenesis());
+        let area = CorticalAreaContainer::new(metadata, positioning, parent_region, spawning_request.export_internal_neurogenesis(), None);
         // If this fails the connectome stays paused, as it may be corrupted
         self.insert_cortical_area(cortical_id, area).await?;
         // TODO once the user can pause the connectome, don't resume it if they did
@@ -251,7 +251,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         };
         self.cortical_areas.insert(
             this_id.clone(),
-            (CorticalAreaContainer::new(new_area.metadata, new_area.positioning, new_area.parent_region, generator), context),
+            (CorticalAreaContainer::new(new_area.metadata, new_area.positioning, new_area.parent_region, generator, new_area.unit_area), context),
         );
 
         if &parent_region_id == &self.root_brain_region.0.hierarchy.root_id {

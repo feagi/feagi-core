@@ -2,6 +2,8 @@ use super::BitBatchParDataError;
 use crate::collections::bit_packed_bool::bit_batch_word::BitBatchWord;
 use crate::collections::quant_indexed::quant_indexed::{QuantContiguousStore, QuantContiguousStoreMut};
 use crate::quantization::prelude::QuantizedUnsignedIntegerTrait;
+#[cfg(feature = "alloc")]
+use alloc::{vec, vec::Vec};
 use core::marker::PhantomData;
 use core::ops::{Index, IndexMut, Range};
 use serde::{Deserialize, Serialize};

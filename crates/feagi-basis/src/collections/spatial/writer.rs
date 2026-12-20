@@ -1,5 +1,5 @@
 use core::fmt::Debug;
-use std::hash::Hash;
+use core::hash::Hash;
 use feagi_basis::collections::spatial::SpatialIndexerError;
 use crate::collections::spatial::spatial_indexer::{SpatialIndexer, SpecificSpatialIndexer, SpecificSpatialIndexerEnum};
 use crate::collections::spatial::verify_non_zero_axis;

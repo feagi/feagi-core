@@ -10,11 +10,10 @@ use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use feagi_genome::basis::cortical_area::motor::binary_emitter::CSTMotorBinaryEmitter;
-use feagi_genome::basis::cortical_area::sensor::image::CSTSensorImage;
+use feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
+use feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
 use feagi_genome::basis::cortical_area::CorticalSubType;
-use feagi_genome::basis::cortical_unit::simple_vision::{VisionColorEncoding, CorticalUnitSimpleVisionParameters};
-use feagi_genome::basis::cortical_unit::{CorticalUnitInitParametersEnum, CorticalUnitSpawnRequest};
+use feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, SensorUnit, Unit};
 use feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
 use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
@@ -41,10 +40,7 @@ fn brain_flags() -> FeagiNodeFlags {
 }
 
 fn camera() -> CorticalUnitSpawnRequest {
-    CorticalUnitSpawnRequest::new(
-        1,
-        CorticalUnitInitParametersEnum::SimpleVision(CorticalUnitSimpleVisionParameters::new(64, 64, VisionColorEncoding::RGB)),
-    )
+    CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::SimpleVision)).with_channel_size(0, [64, 64, 3]).expect("the unit has this area")
 }
 
 fn stream(cortical_identifier: CorticalIdentifier, key: String) -> CorticalAreaStreamKey {
@@ -76,8 +72,8 @@ fn agent_registers_with_the_first_brain_and_streams() {
     let (mut brain, ()) = brain_builder.build_worker(&FeagiStdThreadSpawner, None).expect("brain worker starts");
     let router = block_on_thread(BrainRegistrationRouter::declare(&mut brain, brain_id, 4)).expect("registration queryable");
 
-    let sensory_id = CSTSensorImage::wrap_cortical_identifier_from_bytes([1, 2, 3, 4, 5, 6]).expect("sensory identifier");
-    let motor_id = CSTMotorBinaryEmitter::wrap_cortical_identifier_from_bytes([6, 5, 4, 3, 2, 1]).expect("motor identifier");
+    let sensory_id = CSTSensorUnitArea::wrap_cortical_identifier_from_bytes([1, 2, 3, 4, 5, 6]).expect("sensory identifier");
+    let motor_id = CSTMotorUnitArea::wrap_cortical_identifier_from_bytes([6, 5, 4, 3, 2, 1]).expect("motor identifier");
     let routing = std::thread::spawn(move || {
         block_on_thread(router.route_next(|request| {
             assert_eq!(request.agent_id.as_str(), "test_agent");

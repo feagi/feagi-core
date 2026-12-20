@@ -16,9 +16,9 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptog
 use feagi_genome::basis::brain_region::BrainRegionID;
 use feagi_genome::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
 use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
-use feagi_genome::basis::cortical_area::motor::binary_emitter::CSTMotorBinaryEmitter;
+use feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
 use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
-use feagi_genome::basis::cortical_area::sensor::image::CSTSensorImage;
+use feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
 use feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedSpawningRequest};
 use feagi_genome::data::containers::GenomeObjectMetadata;
 use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder, GenomeBuilderError};
@@ -30,8 +30,8 @@ fn requests() -> [CorticalTypedSpawningRequest<FIQ>; 4] {
     [
         CSTFoundationPower::new_default_spawning_request_for::<FIQ, NMExclusivePowerQuantFloat32>(()),
         CSTProcessingInterconnect::new_default_spawning_request_for::<FIQ, NMFeagiSimpleQuantStandard32Bit>(()),
-        CSTSensorImage::new_default_spawning_request_for::<FIQ, NMFeagiSimpleQuantStandard32Bit>(()),
-        CSTMotorBinaryEmitter::new_default_spawning_request_for::<FIQ, NMFeagiSimpleQuantStandard32Bit>(()),
+        CSTSensorUnitArea::new_default_spawning_request_for::<FIQ, NMFeagiSimpleQuantStandard32Bit>(()),
+        CSTMotorUnitArea::new_default_spawning_request_for::<FIQ, NMFeagiSimpleQuantStandard32Bit>(()),
     ]
 }
 
