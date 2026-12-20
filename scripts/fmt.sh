@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Format all Rust code in feagi-core with rustfmt.
-# Run this before committing to ensure CI passes (pre-merge runs cargo fmt --check).
+# CI only reports how many files need formatting, it does not fail because of them.
 
 set -e
 

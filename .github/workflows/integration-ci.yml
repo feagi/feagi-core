@@ -1,16 +1,14 @@
 # Copyright 2025 Neuraville Inc.
 # SPDX-License-Identifier: Apache-2.0
 
-# Checks for the branches `integration`, `int2` and `int-*`, where the new core is brought up.
-#
-# pre-merge.yml, verify-crates.yml and perf-microbench.yml still describe the old crates and
-# only run for pull requests into staging and main. They are replaced at the cutover.
+# Checks for the new core: pull requests into `just-enums` and `integration`, and pushes to
+# `integration`. A branch with an open pull request is checked once per push, by that pull request.
 
 name: Integration CI
 
 on:
   push:
-    branches: [integration, int2, 'int-*']
+    branches: [integration]
   pull_request:
     branches: [integration, just-enums]
 
@@ -111,27 +109,9 @@ jobs:
           fi
           echo "All feature sets build"
 
-  log-macros:
-    name: Logging macros
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-
+      # The tests of the workspace run the logging macros with tracing, which the root crate switches on
       - name: Logging macros without a logger
         run: cargo test -p feagi-basis --test log_macros --locked
-
-      - name: Logging macros with tracing
-        run: cargo test -p feagi-basis --test log_macros --features log-tracing --locked
 
       # A build without a log feature must not pull in a logging crate.
       - name: No logging crate by default
