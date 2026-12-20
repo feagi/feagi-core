@@ -1,0 +1,103 @@
+//! Plays what single synapses went through in the previous burst engine on the new learning rule, and
+//! compares the bits of every weight and trace after every burst
+
+// The recording sits in a folder of the test's name, so cargo does not take it for a test
+#[path = "plasticity_rule/recorded.rs"]
+mod recorded;
+
+use connectome_basis::synapse_models::plasticity::{
+    FiredInWindow, OneSidedFiring, PlasticityRule, PlasticityRuleSettings, PlasticityWindow, SynapseLearning,
+};
+
+pub const NEITHER: FiredInWindow = FiredInWindow::Neither;
+pub const ONE: FiredInWindow = FiredInWindow::OnlyOne;
+pub const BOTH: FiredInWindow = FiredInWindow::Both;
+
+pub struct Case {
+    pub name: &'static str,
+    pub window: u16,
+    pub step_up: u8,
+    pub step_down: u8,
+    pub learning_rate: f32,
+    pub trace_decay_bursts: u32,
+    pub max_weight: Option<f32>,
+    pub ignores_one_sided_firing: bool,
+    pub is_associative: bool,
+    pub start_weight: f32,
+    /// The signal, which ends fired within the window, then the weight and the trace after the burst
+    pub bursts: &'static [(u32, FiredInWindow, u32, u32)],
+}
+
+impl Case {
+    fn settings(&self) -> PlasticityRuleSettings {
+        PlasticityRuleSettings {
+            window: PlasticityWindow::new(self.window).unwrap(),
+            step_up: self.step_up,
+            step_down: self.step_down,
+            learning_rate: self.learning_rate,
+            trace_decay_bursts: self.trace_decay_bursts,
+            max_weight: self.max_weight,
+            one_sided_firing: if self.ignores_one_sided_firing {
+                OneSidedFiring::IsIgnored
+            } else {
+                OneSidedFiring::Weakens
+            },
+            is_associative: self.is_associative,
+        }
+    }
+
+    /// The first burst after which the new rule holds other bits than the recording, if any
+    fn first_difference(&self, settings: &PlasticityRuleSettings) -> Option<usize> {
+        let rule = PlasticityRule::<f32>::new(settings).unwrap();
+        let mut synapse = SynapseLearning::new(self.start_weight);
+        self.bursts.iter().position(|(signal, ends, weight, trace)| {
+            if let Some(step) = rule.this_burst(f32::from_bits(*signal)) {
+                step.learn(&mut synapse, *ends);
+            }
+            (synapse.weight.to_bits(), synapse.trace.to_bits()) != (*weight, *trace)
+        })
+    }
+}
+
+#[test]
+fn synapses_learn_what_they_did_in_the_previous_engine() {
+    let mut weight_changes = 0;
+    for case in recorded::CASES {
+        assert_eq!(case.first_difference(&case.settings()), None, "{}", case.name);
+        weight_changes += case.bursts.windows(2).filter(|pair| pair[0].2 != pair[1].2).count();
+    }
+    assert!(
+        recorded::CASES.len() >= 30 && weight_changes >= 300,
+        "the recording holds too little: {weight_changes} weight changes"
+    );
+}
+
+/// A rule that is only slightly off must not pass
+#[test]
+fn the_recording_finds_small_mistakes() {
+    let found = |change: fn(&mut PlasticityRuleSettings)| {
+        recorded::CASES
+            .iter()
+            .filter(|case| {
+                let mut settings = case.settings();
+                change(&mut settings);
+                case.first_difference(&settings).is_some()
+            })
+            .count()
+    };
+    assert!(
+        found(|settings| settings.learning_rate = settings.learning_rate.next_up()) > 0,
+        "learning rate"
+    );
+    assert!(found(|settings| settings.trace_decay_bursts += 1) > 0, "trace decay");
+    assert!(
+        found(|settings| std::mem::swap(&mut settings.step_up, &mut settings.step_down)) > 0,
+        "steps"
+    );
+    assert!(found(|settings| settings.max_weight = None) > 0, "limit");
+    assert!(
+        found(|settings| settings.one_sided_firing = OneSidedFiring::IsIgnored) > 0,
+        "one-sided firing"
+    );
+    assert!(found(|settings| settings.is_associative = !settings.is_associative) > 0, "associative");
+}
