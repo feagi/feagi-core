@@ -42,6 +42,7 @@ use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_
     ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList,
 };
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperEnum};
+use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{
     SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierQuantEnum, V2VMultiplier,
@@ -229,6 +230,7 @@ impl New {
             source_index: source,
             destination_index: destination,
             synaptogenesis: SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()).into(),
+            delay: SynapticDelay::SHORTEST,
         };
         match self.edit(add.into()) {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added)) => added,

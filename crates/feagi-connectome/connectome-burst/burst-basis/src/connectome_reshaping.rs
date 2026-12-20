@@ -13,6 +13,7 @@ use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCortic
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
+use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
 use connectome_basis::visualization::{NeuronVisualizationVoxelByteIndex, VisualizationStructureChangeCounter};
@@ -147,6 +148,8 @@ pub struct ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ: FeagiIndexQuant
     pub source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
+    /// When what its synapses pass on arrives
+    pub delay: SynapticDelay,
 }
 
 #[derive(Debug)]

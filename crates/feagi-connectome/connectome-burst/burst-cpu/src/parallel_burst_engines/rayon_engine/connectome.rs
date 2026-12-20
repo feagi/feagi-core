@@ -1,4 +1,5 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use crate::parallel_burst_engines::rayon_engine::delayed_inputs::{DelayedInputsIndex, RayonDelayedInputs};
 use crate::parallel_burst_engines::rayon_engine::neuron_history::{NeuronHistoryIndex, RayonNeuronHistory};
 use crate::synapse_cpu_parallel_dynamics::{AxonBundleLearningInputs, CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
 use super::measurements::BurstMeasurements;
@@ -81,6 +82,7 @@ pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
     pub synapse_model_data: RayonDataSynapseModelCollection<FIQ>,
 
     pub(super) neuron_history: RayonNeuronHistory<FIQ>,
+    pub(super) delayed_inputs: RayonDelayedInputs<FIQ>,
 }
 
 impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
@@ -131,12 +133,7 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
                 feagi_legacy_32_bit: QuantIndexedVector::default(),
                 memory_fire_hashing_32_bit: QuantIndexedVector::default(),
             },
-            neuron_input_slots: RayonDataNeuronInputSlotsCollection {
-                float_16: QuantIndexedVector::default(),
-                bfloat_16: QuantIndexedVector::default(),
-                float_32: QuantIndexedVector::default(),
-                float_64: QuantIndexedVector::default(),
-            },
+            neuron_input_slots: RayonDataNeuronInputSlotsCollection::default(),
             axon_bundle_model_data: RayonDataAxonBundleModelCollection {
                 voxel_multiplier_float_32: QuantIndexedVector::default(),
                 voxel_plastic_float_32: QuantIndexedVector::default(),
@@ -147,6 +144,7 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
                 voxel_plastic_float_32_destination_neurons: QuantIndexedVector::default(),
             },
             neuron_history: RayonNeuronHistory::default(),
+            delayed_inputs: RayonDelayedInputs::default(),
         }
     }
 }
@@ -726,6 +724,14 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         NM::MembranePotentialQuant: RayonInputSlotQuant,
         CPUParallelNeuronDynamics<FIQ, NM::QuantKind>: NeuronCPUParallelDynamics<FIQ, NM>,
     {
+        if let Some(delayed_inputs) = area.delayed_inputs {
+            let neuron = area.engine_neuron_index_to_local_index(neuron_index).quant_to_usize();
+            let (input_sum, is_getting_input) =
+                self.delayed_inputs.take_arriving::<NM::MembranePotentialQuant>(delayed_inputs, neuron, self.measurements.bursts_run(), inputs, &self.neuron_input_slots);
+            self.apply_neuron_input_sum::<NM>(neuron_index, area, input_sum, is_getting_input);
+            return;
+        }
+
         let start = inputs.start.quant_to_usize();
         let slots = NM::MembranePotentialQuant::input_slots(&self.neuron_input_slots);
         let mut is_getting_input = false;
@@ -940,6 +946,8 @@ pub struct RayonTableCorticalElement<FIQ: FeagiIndexQuantization> {
     pub memory_modulation: MemoryModulationIndex<FIQ::CorticalAreaIndexCountQuant>,
     /// Where the neuron history keeps the last fire of the area's first neuron. None if nothing needs it
     pub last_fire_start: Option<NeuronHistoryIndex<FIQ::NeuronIndexCountQuant>>,
+    /// Where the inputs on their way to the area are. None if they all arrive in the next burst
+    pub delayed_inputs: Option<DelayedInputsIndex<FIQ::CorticalAreaIndexCountQuant>>,
     // engine alerts
     //
     // universal config (quant?)
@@ -1036,6 +1044,17 @@ pub struct RayonDataNeuronInputSlotsCollection<FIQ: FeagiIndexQuantization> {
     pub float_64: QuantIndexedVector<NeuronInputSlotIndex<FIQ::SynapseIndexCountQuant>, CorticalAreaNeuronPotential<f64>>,
 }
 
+impl<FIQ: FeagiIndexQuantization> Default for RayonDataNeuronInputSlotsCollection<FIQ> {
+    fn default() -> Self {
+        Self {
+            float_16: QuantIndexedVector::default(),
+            bfloat_16: QuantIndexedVector::default(),
+            float_32: QuantIndexedVector::default(),
+            float_64: QuantIndexedVector::default(),
+        }
+    }
+}
+
 impl<FIQ: FeagiIndexQuantization> RayonDataNeuronInputSlotsCollection<FIQ> {
     /// Number of slots of a membrane potential quantization, in use or not. None for those that no
     /// membrane potential can be of
@@ -1059,6 +1078,29 @@ impl<FIQ: FeagiIndexQuantization> RayonDataNeuronInputSlotsCollection<FIQ> {
             DecimalQuantizationLevel::F64 => self.float_64.append(additional, CorticalAreaNeuronPotential::QUANT_ZERO),
             DecimalQuantizationLevel::StorageF8 => {}
         }
+    }
+
+    /// Copies slots of a membrane potential quantization from another collection. `slots` gives the index there,
+    /// then the one in here
+    pub fn copy_from(&mut self, level: DecimalQuantizationLevel, other: &Self, slots: impl Iterator<Item = (usize, usize)>) {
+        fn copy<Q: Copy>(to: &mut [Q], from: &[Q], slots: impl Iterator<Item = (usize, usize)>) {
+            slots.for_each(|(from_index, to_index)| to[to_index] = from[from_index]);
+        }
+        match level {
+            DecimalQuantizationLevel::F16 => copy(self.float_16.store_mut(), other.float_16.store(), slots),
+            DecimalQuantizationLevel::BF16 => copy(self.bfloat_16.store_mut(), other.bfloat_16.store(), slots),
+            DecimalQuantizationLevel::F32 => copy(self.float_32.store_mut(), other.float_32.store(), slots),
+            DecimalQuantizationLevel::F64 => copy(self.float_64.store_mut(), other.float_64.store(), slots),
+            DecimalQuantizationLevel::StorageF8 => {}
+        }
+    }
+
+    /// Sets all slots of all membrane potential quantizations to 0
+    pub fn clear(&mut self) {
+        self.float_16.store_mut().fill(CorticalAreaNeuronPotential::QUANT_ZERO);
+        self.bfloat_16.store_mut().fill(CorticalAreaNeuronPotential::QUANT_ZERO);
+        self.float_32.store_mut().fill(CorticalAreaNeuronPotential::QUANT_ZERO);
+        self.float_64.store_mut().fill(CorticalAreaNeuronPotential::QUANT_ZERO);
     }
 }
 

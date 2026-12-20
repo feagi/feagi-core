@@ -34,6 +34,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connecti
     ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList,
 };
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperEnum};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{
     SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierQuantEnum, V2VMultiplier,
@@ -155,6 +156,7 @@ fn add_mapping(engine: &mut Engine, source: CorticalIndex, destination: Cortical
         source_index: source,
         destination_index: destination,
         synaptogenesis: SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()).into(),
+        delay: SynapticDelay::SHORTEST,
     };
     block_on_thread(engine.run_connectome_edit(add.into())).expect("the engine refused a mapping of the player");
 }

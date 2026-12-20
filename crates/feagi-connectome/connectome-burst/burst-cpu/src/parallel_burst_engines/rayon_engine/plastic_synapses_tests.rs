@@ -36,6 +36,7 @@ use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_
     ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList,
 };
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperEnum};
+use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
@@ -245,15 +246,24 @@ pub(super) fn add_plastic_mapping(
     properties: SMV2VPlasticDataAxonBundleProperties,
     weights: impl Fn(usize) -> f32,
 ) -> PlasticMapping {
-    add_plastic_mapping_by(engine, source.0, destination, all_to_all(source.1, destination.1), properties, weights)
+    add_plastic_mapping_by(
+        engine,
+        source.0,
+        destination,
+        all_to_all(source.1, destination.1),
+        properties,
+        SynapticDelay::SHORTEST,
+        weights,
+    )
 }
 
-fn add_plastic_mapping_by(
+pub(super) fn add_plastic_mapping_by(
     engine: &mut Engine,
     source_index: Area,
     (destination_index, destinations): (Area, usize),
     mapper: ConnectivityRuleMapperEnum<Fiq>,
     properties: SMV2VPlasticDataAxonBundleProperties,
+    delay: SynapticDelay,
     weights: impl Fn(usize) -> f32,
 ) -> PlasticMapping {
     let mut place_of_synapse = vec![];
@@ -280,6 +290,7 @@ fn add_plastic_mapping_by(
             source_index,
             destination_index,
             synaptogenesis,
+            delay,
         },
     );
     PlasticMapping {
@@ -363,6 +374,7 @@ fn run_all_plays() -> Vec<Vec<u64>> {
         source_index: spare.0,
         destination_index: spare.1,
         synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into(),
+        delay: SynapticDelay::SHORTEST,
     };
     add_mapping(&mut engine, fixed);
 
@@ -484,6 +496,7 @@ fn a_synapse_sends_with_its_weight_from_before_this_burst_and_never_turns_around
             source_index: raising_source,
             destination_index: destination,
             synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into(),
+            delay: SynapticDelay::SHORTEST,
         };
         add_mapping(&mut engine, add);
         let sign = if is_inhibitory { -1.0 } else { 1.0 };
@@ -602,6 +615,7 @@ fn axon_bundles_of_any_size_run_each_of_their_synapses_once() {
                     source_index: source,
                     destination_index: destination,
                     synaptogenesis,
+                    delay: SynapticDelay::SHORTEST,
                 };
                 add_mapping(&mut engine, add);
                 None
@@ -622,6 +636,7 @@ fn axon_bundles_of_any_size_run_each_of_their_synapses_once() {
                     (destination, size + 2),
                     mapper,
                     properties,
+                    SynapticDelay::SHORTEST,
                     |neuron| weight(bundle, neuron),
                 ))
             };
@@ -699,6 +714,7 @@ fn synapses_take_the_bytes_they_are_meant_to() {
             source_index: source,
             destination_index: destination,
             synaptogenesis,
+            delay: SynapticDelay::SHORTEST,
         },
     );
     run_burst(&mut engine);

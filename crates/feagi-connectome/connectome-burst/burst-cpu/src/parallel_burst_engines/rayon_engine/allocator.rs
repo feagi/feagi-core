@@ -18,6 +18,7 @@ use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantiz
 use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
+use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, EngineSynapseIndex};
 use core::ops::Range;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
@@ -125,6 +126,7 @@ pub(super) struct AxonBundleDetails<FIQ: FeagiIndexQuantization> {
     pub mapper: ConnectivityRuleMapperEnum<FIQ>,
     /// The synapses are stored one after another from here, in the order of the mapper
     pub engine_synapse_start: EngineSynapseIndex<FIQ::SynapseIndexCountQuant>,
+    pub delay: SynapticDelay,
 }
 
 //endregion
@@ -361,6 +363,7 @@ mod reshaping {
                 // What happened before belongs to no neuron of it
                 data.neuron_history = Default::default();
                 data.memory_areas = Default::default();
+                data.delayed_inputs = Default::default();
             }
 
             // Engine neuron slots, reusing a free range if one fits
@@ -418,6 +421,7 @@ mod reshaping {
                 neuron_modulation: NeuronModulationIndex::NONE,
                 memory_modulation: MemoryModulationIndex::NONE,
                 last_fire_start: None,
+                delayed_inputs: None,
             };
             let details = CorticalAreaDetails {
                 cortical_index: new_cortical_index,

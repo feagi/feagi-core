@@ -10,12 +10,15 @@ mod leak_regulation;
 #[cfg(feature = "allow-reshape-edits")]
 mod mapping_allocator;
 mod neuron_history;
+mod delayed_inputs;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod plastic_synapses_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod chance_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod combined_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod delayed_inputs_tests;
 
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditHandler, ConnectomeEditStep};

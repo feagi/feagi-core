@@ -2,6 +2,7 @@ pub mod synaptogenesis;
 pub mod connectivity_rules;
 pub mod payload_tag;
 pub mod implementations;
+pub mod delay;
 
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;

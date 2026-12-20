@@ -49,6 +49,7 @@ use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLegacy};
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
+use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
@@ -93,6 +94,7 @@ fn map_all_to_all(engine: &mut Engine, from: CorticalIndex, to: CorticalIndex, f
         source_index: from,
         destination_index: to,
         synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(),
+        delay: SynapticDelay::SHORTEST,
     };
     assert!(pollster::block_on(engine.run_connectome_edit(add_mapping.into())).is_ok());
 }

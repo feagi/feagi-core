@@ -33,6 +33,7 @@ use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
 use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
+use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{PlasticityMode, SMV2VPlasticDataAxonBundleProperties};
@@ -65,6 +66,7 @@ fn connect(engine: &mut Engine, (source, sources): (Area, usize), (destination, 
             source_index: source,
             destination_index: destination,
             synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into(),
+            delay: SynapticDelay::SHORTEST,
         },
     )
 }
