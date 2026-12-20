@@ -1012,3 +1012,104 @@ fn stopping_an_exited_built_worker_errors() {
 }
 
 //endregion
+
+//region Asking Ahead
+
+#[test]
+fn try_take_reply_reports_nothing_without_an_open_request() {
+    let (mut requester, _responder) = FeagiRequestResponseChannelsAllocBackend::create_channels::<Number, Number>(2);
+    assert!(matches!(requester.try_take_reply(), Ok(None)));
+}
+
+/// Nothing here waits: with no thread answering, a wait would hang the test
+#[test]
+fn a_request_is_started_and_its_reply_taken_without_waiting() {
+    let (mut requester, responder) = FeagiRequestResponseChannelsAllocBackend::create_channels::<Number, Number>(2);
+    requester.try_start_request(Number(4)).unwrap();
+    assert!(matches!(requester.try_take_reply(), Ok(None)), "not answered yet");
+
+    block_on_thread(responder.try_process_next(async |request: Number| Number(request.0 * 10))).unwrap();
+    assert_eq!(requester.try_take_reply().unwrap(), Some(Number(40)));
+    assert!(matches!(requester.try_take_reply(), Ok(None)), "the request is closed once its reply is taken");
+
+    // Closed, so another can start
+    requester.try_start_request(Number(5)).unwrap();
+    block_on_thread(responder.try_process_next(async |request: Number| Number(request.0 * 10))).unwrap();
+    assert_eq!(requester.try_take_reply().unwrap(), Some(Number(50)));
+}
+
+#[test]
+fn a_request_is_refused_while_another_is_open_and_nothing_is_sent() {
+    let (mut requester, responder) = FeagiRequestResponseChannelsAllocBackend::create_channels::<Number, Number>(4);
+    requester.try_start_request(Number(1)).unwrap();
+    assert!(matches!(requester.try_start_request(Number(2)), Err(FeagiRequestResponseError::RequestAlreadyOpen)));
+
+    block_on_thread(responder.try_process_next(async |request: Number| Number(request.0 * 10))).unwrap();
+    let second = block_on_thread(responder.try_process_next(async |request: Number| request));
+    assert!(matches!(second, Err(FeagiChannelReceiveError::ChannelEmpty)), "the refused request was sent");
+
+    // The open request is still the first one, and refusing changed nothing about it
+    assert_eq!(requester.try_take_reply().unwrap(), Some(Number(10)));
+    requester.try_start_request(Number(3)).unwrap();
+}
+
+#[test]
+fn a_request_is_refused_when_the_queue_is_full_and_nothing_changes() {
+    let (mut first, responder) = FeagiRequestResponseChannelsAllocBackend::create_channels::<Number, Number>(1);
+    let mut second = first.clone();
+    first.try_start_request(Number(1)).unwrap();
+    assert!(matches!(
+        second.try_start_request(Number(2)),
+        Err(FeagiRequestResponseError::RequestNotSent(FeagiChannelTransmitError::ChannelFull))
+    ));
+    // The refused one has no request open, so it is not refused again for that, and has nothing to take
+    assert!(matches!(second.try_take_reply(), Ok(None)));
+
+    block_on_thread(responder.try_process_next(async |request: Number| Number(request.0 * 10))).unwrap();
+    assert_eq!(first.try_take_reply().unwrap(), Some(Number(10)));
+    second.try_start_request(Number(2)).unwrap();
+    block_on_thread(responder.try_process_next(async |request: Number| Number(request.0 * 10))).unwrap();
+    assert_eq!(second.try_take_reply().unwrap(), Some(Number(20)));
+}
+
+#[test]
+fn a_request_the_responder_dropped_errors_like_make_request_and_closes() {
+    let (mut requester, responder) = FeagiRequestResponseChannelsAllocBackend::create_channels::<Number, Number>(2);
+    requester.try_start_request(Number(1)).unwrap();
+    drop(responder);
+    assert!(matches!(requester.try_take_reply(), Err(FeagiRequestResponseError::ResponderDroppedRequest)));
+    assert!(matches!(requester.try_take_reply(), Ok(None)), "the request is closed");
+    assert!(matches!(requester.try_start_request(Number(2)), Err(FeagiRequestResponseError::RequestNotSent(_))));
+}
+
+#[test]
+fn a_request_dropped_while_being_answered_errors_like_make_request() {
+    let (mut requester, responder) = FeagiRequestResponseChannelsAllocBackend::create_channels::<Number, Number>(2);
+    requester.try_start_request(Number(1)).unwrap();
+    // Processing starts, then is dropped
+    assert!(poll_once(responder.try_process_next(async |_request: Number| {
+        core::future::pending::<()>().await;
+        Number(0)
+    }))
+    .is_pending());
+    assert!(matches!(requester.try_take_reply(), Err(FeagiRequestResponseError::ResponderDroppedRequest)));
+}
+
+#[test]
+fn make_request_waits_for_the_open_reply_first() {
+    let (mut requester, responder) = FeagiRequestResponseChannelsAllocBackend::create_channels::<Number, Number>(2);
+    let server = std::thread::spawn(move || {
+        block_on_thread(async {
+            for _ in 0..2 {
+                responder.async_process_next(async |request: Number| Number(request.0 * 10)).await.unwrap();
+            }
+        })
+    });
+    requester.try_start_request(Number(1)).unwrap();
+    // The reply of the first is thrown away, and this one is answered
+    assert_eq!(block_on_thread(requester.make_request(Number(2))).unwrap(), Number(20));
+    assert!(matches!(requester.try_take_reply(), Ok(None)));
+    server.join().unwrap();
+}
+
+//endregion
