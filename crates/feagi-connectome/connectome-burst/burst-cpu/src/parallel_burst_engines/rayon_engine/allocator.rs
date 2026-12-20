@@ -314,6 +314,8 @@ mod reshaping {
             // many ran before. The worker runs no bursts until all of the genome is loaded
             if self.cortical_areas.iter().all(Option::is_none) {
                 data.bursts_for_draws = 0;
+                // What happened before belongs to no neuron of it
+                data.neuron_history = Default::default();
             }
 
             // Engine neuron slots, reusing a free range if one fits
