@@ -63,3 +63,12 @@ required-features = ["rayon", "allow-reshape-edits"]
 name = "synapse_shapes"
 harness = false
 required-features = ["rayon", "allow-reshape-edits"]
+
+[[test]]
+name = "modulator_recordings"
+required-features = ["rayon", "allow-reshape-edits"]
+
+[[bench]]
+name = "modulator_cost"
+harness = false
+required-features = ["rayon", "allow-reshape-edits"]
