@@ -1,4 +1,5 @@
 use burst_basis::burst_engine::BurstEngine;
+use burst_basis::neuron_io::BurstEngineNeuronIo;
 use burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditQueryMetrics, ConnectomeEditResultantEnum};
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
@@ -114,6 +115,8 @@ struct ProbedEngine {
     inner: InnerEngine,
     probe: Probe,
 }
+
+impl BurstEngineNeuronIo<FIQ> for ProbedEngine {}
 
 impl BurstEngine<FIQ, ()> for ProbedEngine {
     type InitParameters = ProbedEngineInitParameters;
@@ -260,6 +263,7 @@ fn bench_worker(criterion: &mut Criterion, name: &str, legacy_dimensions: Option
         initial_target_frequency: frequency,
         initial_visualization_frequency: TargetFrequency::new_from_frequency(VISUALIZATION_FREQUENCY_HERTZ).unwrap(),
         engine_init_parameters: ProbedEngineInitParameters { legacy_dimensions, probe },
+        neuron_io: None,
     };
     // Nothing listens to visualization
     let ((_visualization_transmitter, _visualization_receiver), (requester, responder)) = builder.spawn_related_channel_pairs();

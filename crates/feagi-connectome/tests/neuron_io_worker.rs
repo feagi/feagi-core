@@ -1,0 +1,318 @@
+//! When the burst loop uses input from outside, and what it says about its bursts
+
+#![cfg(feature = "burst-cpu")]
+
+use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
+use connectome_burst::burst_basis::burst_engine::BurstEngine;
+use connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
+use connectome_burst::burst_basis::neuron_io::{
+    create_neuron_io_channels, BurstEngineNeuronIo, BurstInputArea, BurstLoopState, BurstOutputChoice, NeuronIoError, NeuronSignal,
+    PeripheralNeuronIo, BURST_INPUT_CHANNEL_SLOTS,
+};
+use connectome_burst::burst_basis::visualization::{AllocVisualizationTransmitter, BurstEngineVisualizationFull};
+use connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
+use connectome_burst::npu_workers::std_single_engine::NeuronProcessorSingleEngineWorkerBuilder;
+use connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest};
+use core::time::Duration;
+use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
+use feagi_basis::parallelism::block_on_thread;
+use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelReceiver, FeagiChannelTransmitter};
+use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
+use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::target_frequency::TargetFrequency;
+use std::time::Instant;
+
+type Fiq = FeagiIndexQuantizationStandard;
+type Visualization = BurstEngineVisualizationFull<Fiq, AllocVisualizationTransmitter<Fiq>>;
+type Real = CPURayonBurstEngine<Fiq, Visualization>;
+type Worker = FeagiWorker<FeagiStdThreadSpawner, FeagiRequestResponseChannelsAllocBackend, (), ()>;
+
+/// The neurons that got input fire in the same burst. Everything else is done by a real engine without any
+/// area
+struct Mirror {
+    real: Real,
+    input: Vec<(usize, NeuronSignal<Fiq>)>,
+    last_burst: Vec<(usize, NeuronSignal<Fiq>)>,
+}
+
+impl BurstEngine<Fiq, Visualization> for Mirror {
+    type InitParameters = CPURayonBurstEngineInitParameters;
+    type InitError = <Real as BurstEngine<Fiq, Visualization>>::InitError;
+    type ConnectomeData = <Real as BurstEngine<Fiq, Visualization>>::ConnectomeData;
+    type ConnectomeAllocator = <Real as BurstEngine<Fiq, Visualization>>::ConnectomeAllocator;
+
+    async fn init_burst_engine(
+        parameters: Self::InitParameters,
+        index: BurstEngineIndex,
+        transmitter: AllocVisualizationTransmitter<Fiq>,
+    ) -> Result<Self, Self::InitError> {
+        Ok(Self {
+            real: Real::init_burst_engine(parameters, index, transmitter).await?,
+            input: Vec::new(),
+            last_burst: Vec::new(),
+        })
+    }
+
+    fn get_connectome_allocator_and_connectome_data(&mut self) -> (&mut Self::ConnectomeAllocator, &mut Self::ConnectomeData) {
+        self.real.get_connectome_allocator_and_connectome_data()
+    }
+
+    async fn run_burst(&mut self, _send_visualization: bool) {
+        self.last_burst = core::mem::take(&mut self.input);
+    }
+}
+
+impl BurstEngineNeuronIo<Fiq> for Mirror {
+    fn add_neuron_input(&mut self, area: EngineCorticalIndex<u16>, input: &[NeuronSignal<Fiq>]) -> Result<(), NeuronIoError> {
+        self.input.extend(input.iter().map(|signal| (area.quant_to_usize(), *signal)));
+        Ok(())
+    }
+
+    fn for_each_fired_neuron(
+        &self,
+        area: EngineCorticalIndex<u16>,
+        mut read: impl FnMut(CorticalAreaNeuronLocalIndex<u32>),
+    ) -> Result<(), NeuronIoError> {
+        self.last_burst
+            .iter()
+            .filter(|(of, _)| *of == area.quant_to_usize())
+            .for_each(|(_, signal)| read(signal.neuron));
+        Ok(())
+    }
+}
+
+struct Rig {
+    worker: Worker,
+    requester: ConnectomeRequester<Fiq, SingleEngineIndexing>,
+    io: PeripheralNeuronIo<Fiq>,
+    number: u32,
+}
+
+struct Seen {
+    state: BurstLoopState,
+    burst: u32,
+    newest_input: u32,
+    time_between_bursts: Duration,
+    /// Neurons per watched area
+    fired: Vec<Vec<usize>>,
+}
+
+impl Rig {
+    fn start(bursts_per_second: f64) -> Self {
+        let frequency = TargetFrequency::new_from_frequency(bursts_per_second).unwrap();
+        let (io, burst_loop_io) = create_neuron_io_channels();
+        let builder = NeuronProcessorSingleEngineWorkerBuilder::<Fiq, Visualization, Mirror> {
+            initial_target_frequency: frequency,
+            initial_visualization_frequency: frequency,
+            engine_init_parameters: CPURayonBurstEngineInitParameters::default(),
+            neuron_io: Some(burst_loop_io),
+        };
+        let ((transmitter, _receiver), (requester, responder)) = builder.spawn_related_channel_pairs();
+        let (worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, (transmitter, responder)).unwrap();
+        Self {
+            worker,
+            requester,
+            io,
+            number: 0,
+        }
+    }
+
+    fn watch(&mut self, areas: &[usize]) {
+        self.choose(BurstOutputChoice::Watched, areas);
+    }
+
+    fn choose(&mut self, choice: BurstOutputChoice, areas: &[usize]) {
+        self.number += 1;
+        let mut input = self.io.input.try_send_ref().unwrap();
+        input.number = self.number;
+        input.output = choice;
+        input.watched = areas.iter().map(|area| index(*area)).collect();
+    }
+
+    /// Input for the same neuron of all these areas
+    fn send(&mut self, areas: &[usize], neuron: usize, is_held_for_a_burst: bool) -> bool {
+        let Ok(mut input) = self.io.input.try_send_ref() else { return false };
+        self.number += 1;
+        input.number = self.number;
+        for area in areas {
+            input.areas.push(BurstInputArea {
+                area: index(*area),
+                number_signals: 1,
+                is_held_for_a_burst,
+            });
+            input.signals.push(NeuronSignal {
+                neuron: CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron),
+                potential: 1.0,
+            });
+        }
+        true
+    }
+
+    fn next(&self) -> Seen {
+        self.next_within(Duration::from_secs(5)).expect("the burst loop says something")
+    }
+
+    fn next_within(&self, limit: Duration) -> Option<Seen> {
+        let start = Instant::now();
+        while start.elapsed() < limit {
+            if let Ok(output) = self.io.output.try_recv_ref() {
+                let mut neurons = output.fired.as_slice();
+                let fired = output.areas.iter().map(|(_, number)| {
+                    let (of_area, rest) = neurons.split_at(*number);
+                    neurons = rest;
+                    of_area.iter().map(|neuron| neuron.quant_to_usize()).collect()
+                });
+                return Some(Seen {
+                    state: output.state,
+                    burst: output.burst,
+                    newest_input: output.newest_input,
+                    time_between_bursts: output.time_between_bursts,
+                    fired: fired.collect(),
+                });
+            }
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        None
+    }
+
+    fn request(&mut self, request: NeuralProcessingUnitRequest<Fiq, SingleEngineIndexing>) {
+        block_on_thread(self.requester.make_request(request)).unwrap();
+    }
+
+    fn stop(mut self) {
+        block_on_thread(self.worker.stop()).unwrap();
+        self.worker.join().unwrap();
+    }
+}
+
+fn index(area: usize) -> EngineCorticalIndex<u16> {
+    EngineCorticalIndex::quant_from_usize_unchecked(area)
+}
+
+#[test]
+fn nothing_is_said_until_someone_listens_and_after_they_left() {
+    let mut rig = Rig::start(100.0);
+    assert!(rig.next_within(Duration::from_millis(100)).is_none());
+    rig.watch(&[]);
+    let (first, second) = (rig.next(), rig.next());
+    assert_eq!(second.burst, first.burst + 1);
+    assert_eq!(first.time_between_bursts, Duration::from_millis(10));
+    rig.choose(BurstOutputChoice::Nothing, &[]);
+    while rig.next_within(Duration::from_millis(100)).is_some() {}
+    assert!(rig.next_within(Duration::from_millis(200)).is_none());
+    rig.stop();
+}
+
+#[test]
+fn input_is_used_once_or_held_for_exactly_one_more_burst() {
+    let mut rig = Rig::start(50.0);
+    rig.watch(&[0, 1]);
+    rig.next();
+    for (is_held, expected) in [(false, vec![1]), (true, vec![2])] {
+        rig.send(&[0], 1, is_held);
+        let number = rig.number;
+        let seen: Vec<Seen> = (0..6).map(|_| rig.next()).collect();
+        let bursts_with_input = seen.iter().filter(|seen| seen.fired[0] == [1]).count();
+        assert_eq!(vec![bursts_with_input], expected, "held: {is_held}");
+        let first = seen.iter().position(|seen| seen.newest_input == number).expect("it was used");
+        assert_eq!(seen[first].fired[0], [1], "the burst that names it is the one that used it");
+        assert!(seen.iter().all(|seen| seen.fired[1].is_empty()));
+    }
+    rig.stop();
+}
+
+/// Of several for the same area in one burst, the newest counts. Areas don't disturb each other
+#[test]
+fn the_newest_input_of_every_area_counts() {
+    let mut rig = Rig::start(10.0);
+    rig.watch(&[0, 1]);
+    rig.next();
+    // Right after a burst, so all of it is there before the next one
+    rig.send(&[0, 1], 1, false);
+    rig.send(&[0], 2, false);
+    rig.send(&[0], 3, false);
+    let seen = rig.next();
+    assert_eq!(seen.newest_input, rig.number);
+    assert_eq!(seen.fired, [vec![3], vec![1]]);
+    assert_eq!(rig.next().fired, [Vec::<usize>::new(), vec![]]);
+    rig.stop();
+}
+
+#[test]
+fn a_full_channel_holds_up_nobody() {
+    let mut rig = Rig::start(10.0);
+    rig.watch(&[0]);
+    rig.next();
+    let sent = (0..BURST_INPUT_CHANNEL_SLOTS + 10)
+        .filter(|neuron| rig.send(&[0], *neuron, false))
+        .count();
+    assert_eq!(sent, BURST_INPUT_CHANNEL_SLOTS);
+    let seen = rig.next();
+    assert_eq!((seen.newest_input, seen.fired), (rig.number, vec![vec![BURST_INPUT_CHANNEL_SLOTS - 1]]));
+
+    // Nobody reads the output for a while. Bursts go on, and the number shows what is missing
+    let mut rig_fast = Rig::start(500.0);
+    rig_fast.watch(&[0]);
+    rig_fast.next();
+    std::thread::sleep(Duration::from_millis(300));
+    let bursts: Vec<u32> = (0..60).map(|_| rig_fast.next().burst).collect();
+    assert!(bursts.is_sorted());
+    assert!(
+        bursts[59] - bursts[0] > 100,
+        "the bursts in between ran, but were not waited for: {bursts:?}"
+    );
+    rig.stop();
+    rig_fast.stop();
+}
+
+#[test]
+fn a_pause_is_reported_and_input_from_it_is_never_used() {
+    let mut rig = Rig::start(100.0);
+    rig.watch(&[0]);
+    rig.next();
+    rig.request(NeuralProcessingUnitRequest::Pause);
+    let start = Instant::now();
+    let mut reports = 0;
+    while start.elapsed() < Duration::from_millis(550) {
+        rig.send(&[0], 9, true);
+        std::thread::sleep(Duration::from_millis(5));
+        while let Some(seen) = rig.next_within(Duration::from_millis(1)) {
+            reports += u32::from(seen.state == BurstLoopState::Paused);
+            assert!(seen.state == BurstLoopState::Paused || reports == 0, "a burst ran");
+        }
+    }
+    assert!((3..=5).contains(&reports), "one per 100 ms, after the first 100 ms: {reports}");
+    // Taken out within a millisecond
+    std::thread::sleep(Duration::from_millis(50));
+
+    rig.request(NeuralProcessingUnitRequest::Resume);
+    rig.request(NeuralProcessingUnitRequest::BurstRate(TargetFrequency::new_from_frequency(50.0).unwrap()));
+    let seen: Vec<Seen> = (0..8).map(|_| rig.next()).collect();
+    assert!(seen.iter().all(|seen| seen.fired.iter().all(Vec::is_empty)), "old input was used");
+    assert_eq!(seen[7].state, BurstLoopState::Running);
+    assert_eq!(seen[7].time_between_bursts, Duration::from_millis(20), "the new burst rate");
+    rig.send(&[0], 1, false);
+    assert!((0..5).any(|_| rig.next().fired[0] == [1]), "new input is used");
+    rig.stop();
+}
+
+/// As adding an area does. Agents must not hear about it
+#[test]
+fn a_short_pause_is_not_reported() {
+    let mut rig = Rig::start(100.0);
+    rig.watch(&[]);
+    rig.next();
+    for _ in 0..5 {
+        rig.request(NeuralProcessingUnitRequest::Pause);
+        std::thread::sleep(Duration::from_millis(30));
+        rig.request(NeuralProcessingUnitRequest::Resume);
+        for _ in 0..5 {
+            assert_eq!(rig.next().state, BurstLoopState::Running);
+        }
+    }
+    rig.stop();
+}

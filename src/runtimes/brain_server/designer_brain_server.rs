@@ -111,6 +111,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             initial_visualization_frequency: TargetFrequency::new_from_frequency(INITIAL_VISUALIZATION_FREQUENCY_HZ)
                 .map_err(|error| WorkerStartError::WorkerError(error.into()))?,
             engine_init_parameters: CPURayonBurstEngineInitParameters { run_seed: self.run_seed },
+            neuron_io: None,
         };
         let ((visualization_transmitter, visualization_receiver), (connectome_requester, connectome_responder)) = neural_processor_builder.spawn_related_channel_pairs();
         let (neural_processor, ()) = neural_processor_builder

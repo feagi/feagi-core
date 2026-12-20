@@ -194,6 +194,7 @@ mod loop_tests {
     use super::*;
     use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
     use connectome_burst::burst_basis::burst_engine::BurstEngine;
+    use connectome_burst::burst_basis::neuron_io::BurstEngineNeuronIo;
     use connectome_burst::burst_basis::connectome_editing::{
         ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditNothing, ConnectomeEditQueryMetrics, ConnectomeEditResultantEnum,
     };
@@ -241,6 +242,8 @@ mod loop_tests {
         log: Sender<Event>,
         refused_budgets: u32,
     }
+
+    impl BurstEngineNeuronIo<FIQ> for LoggedEngine {}
 
     impl BurstEngine<FIQ, ()> for LoggedEngine {
         type InitParameters = LoggedEngineInitParameters;
@@ -291,6 +294,7 @@ mod loop_tests {
                 initial_target_frequency: frequency,
                 initial_visualization_frequency: frequency,
                 engine_init_parameters: LoggedEngineInitParameters { log: log.clone(), refused_budgets },
+                neuron_io: None,
             };
             let (_visualization, (requester, responder)) = builder.spawn_related_channel_pairs();
             let (worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, ((), responder)).unwrap();

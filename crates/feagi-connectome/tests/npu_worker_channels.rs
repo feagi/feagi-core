@@ -26,6 +26,7 @@ fn start_worker() -> (Worker, ConnectomeRequester<FIQ, SingleEngineIndexing>, Al
         initial_target_frequency: frequency,
         initial_visualization_frequency: frequency,
         engine_init_parameters: CPURayonBurstEngineInitParameters::default(),
+        neuron_io: None,
     };
     let ((visualization_transmitter, visualization_receiver), (requester, responder)) = builder.spawn_related_channel_pairs();
     let (worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, (visualization_transmitter, responder)).unwrap();

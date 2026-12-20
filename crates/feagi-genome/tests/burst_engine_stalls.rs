@@ -15,6 +15,7 @@ use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBui
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_burst::burst_basis::burst_engine::BurstEngine;
+use feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstEngineNeuronIo;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditQueryMetrics, ConnectomeEditResultantEnum};
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
@@ -61,6 +62,8 @@ struct TroubledEngine {
     inner: InnerEngine,
     parameters: TroubledEngineInitParameters,
 }
+
+impl BurstEngineNeuronIo<FIQ> for TroubledEngine {}
 
 impl BurstEngine<FIQ, ()> for TroubledEngine {
     type InitParameters = TroubledEngineInitParameters;
@@ -134,6 +137,7 @@ fn reads_answer_while_the_engine_is_in(trouble: Trouble) {
         initial_target_frequency: frequency,
         initial_visualization_frequency: frequency,
         engine_init_parameters: TroubledEngineInitParameters { trouble_now: trouble_now.clone(), trouble, in_trouble, release },
+        neuron_io: None,
     };
     let (_visualization, (connectome_requester, connectome_responder)) = neural_processor_builder.spawn_related_channel_pairs();
     let (mut neural_processor, ()) = neural_processor_builder.build_worker(&FeagiStdThreadSpawner, ((), connectome_responder)).unwrap();
@@ -217,6 +221,7 @@ fn a_burst_counter_read_100_times_never_pauses_the_loop() {
         initial_target_frequency: frequency,
         initial_visualization_frequency: frequency,
         engine_init_parameters: CPURayonBurstEngineInitParameters::default(),
+        neuron_io: None,
     };
     let (_visualization, (connectome_requester, connectome_responder)) = neural_processor_builder.spawn_related_channel_pairs();
     let (neural_processor, ()) = neural_processor_builder.build_worker(&FeagiStdThreadSpawner, ((), connectome_responder)).unwrap();
@@ -253,6 +258,7 @@ fn the_count_starts_over_when_a_genome_is_loaded() {
         initial_target_frequency: frequency,
         initial_visualization_frequency: frequency,
         engine_init_parameters: CPURayonBurstEngineInitParameters::default(),
+        neuron_io: None,
     };
     let (_visualization, (connectome_requester, connectome_responder)) = neural_processor_builder.spawn_related_channel_pairs();
     let (neural_processor, ()) = neural_processor_builder.build_worker(&FeagiStdThreadSpawner, ((), connectome_responder)).unwrap();

@@ -12,6 +12,7 @@ use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_imp
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
 use feagi_connectome::connectome_burst::burst_basis::burst_engine::BurstEngine;
+use feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstEngineNeuronIo;
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
 use feagi_connectome::connectome_burst::npu_workers::std_single_engine::NeuronProcessorSingleEngineWorkerBuilder;
@@ -66,6 +67,8 @@ struct SlowEngine {
     inner: InnerEngine,
     parameters: SlowEngineInitParameters,
 }
+
+impl BurstEngineNeuronIo<FIQ> for SlowEngine {}
 
 impl BurstEngine<FIQ, ()> for SlowEngine {
     type InitParameters = SlowEngineInitParameters;
@@ -141,6 +144,7 @@ fn burst_numbers_do_not_hold_up_other_calls(label: &str, behavior: Behavior) {
         initial_target_frequency: frequency,
         initial_visualization_frequency: frequency,
         engine_init_parameters: SlowEngineInitParameters { behavior, hang_now: hang_now.clone(), release },
+        neuron_io: None,
     };
     let (_visualization, (connectome_requester, connectome_responder)) = neural_processor_builder.spawn_related_channel_pairs();
     let (mut neural_processor, ()) = neural_processor_builder.build_worker(&FeagiStdThreadSpawner, ((), connectome_responder)).unwrap();

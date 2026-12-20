@@ -7,6 +7,8 @@ use burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditTimeBud
 use burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
 use burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationSupport};
 use burst_basis::burst_engine::BurstEngine;
+use burst_basis::neuron_io::{BurstEngineNeuronIo, BurstLoopNeuronIo};
+use crate::npu_workers::neuron_io_stage::NeuronIoStage;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
 use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
@@ -47,6 +49,8 @@ pub struct NeuronProcessorSingleEngineWorkerBuilder<
     pub initial_visualization_frequency: TargetFrequency,
     /// What the burst engine is initialized from
     pub engine_init_parameters: Engine::InitParameters,
+    /// Where input from outside of the brain comes from and where firing goes, if bodies can be connected
+    pub neuron_io: Option<BurstLoopNeuronIo<FIQ>>,
 }
 
 // This is STD thread only for the time being
@@ -54,7 +58,7 @@ impl<FIQ, VIS, Engine> FeagiWorkerBuilder<FeagiStdThreadSpawner> for NeuronProce
 where
     FIQ: FeagiIndexQuantization,
     VIS: BurstEngineVisualizationSupport,
-    Engine: BurstEngine<FIQ, VIS>
+    Engine: BurstEngine<FIQ, VIS> + BurstEngineNeuronIo<FIQ>
 {
     type ChannelBackend = FeagiRequestResponseChannelsAllocBackend;
     /// From `spawn_related_channel_pairs`, the visualization transmitter, handed to the engine, and
@@ -91,6 +95,7 @@ where
             initial_target_frequency,
             initial_visualization_frequency,
             engine_init_parameters,
+            neuron_io,
         } = self;
 
         let handle = spawner.spawn_worker(move || async move {
@@ -111,7 +116,7 @@ where
                 initial_target_frequency,
                 initial_visualization_frequency,
                 false);
-            burst_loop(cmd_responder, connectome_responder, handler).await
+            burst_loop(cmd_responder, connectome_responder, handler, NeuronIoStage::new(neuron_io)).await
         })?;
 
         match init_result_receiver.recv() {
@@ -259,10 +264,11 @@ async fn burst_loop<FIQ, VIS, Engine>(
     command_responder: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
     connectome_responder: ConnectomeResponder<FIQ, SingleEngineIndexing>,
     handler: SingleEngineWorkerProcessor<FIQ, VIS, Engine>,
+    mut neuron_io: NeuronIoStage<FIQ>,
 ) where
     FIQ: FeagiIndexQuantization,
     VIS: BurstEngineVisualizationSupport,
-    Engine: BurstEngine<FIQ, VIS>,
+    Engine: BurstEngine<FIQ, VIS> + BurstEngineNeuronIo<FIQ>,
 {
     let mut command_router = FeagiWorkerCommandRouter::new(handler, command_responder);
     let mut timings = NPUTimings::new();
@@ -287,6 +293,7 @@ async fn burst_loop<FIQ, VIS, Engine>(
         // requests as they arrive
         if command_router.processor_mut().paused {
             while command_router.processor_mut().paused {
+                neuron_io.while_paused(command_router.processor_mut().burst_frequency);
                 match try_handle_next(&mut command_router, &connectome_responder).await {
                     ControlFlow::Continue(true) => {}
                     ControlFlow::Continue(false) => std::thread::sleep(PAUSED_POLL_INTERVAL),
@@ -303,7 +310,10 @@ async fn burst_loop<FIQ, VIS, Engine>(
         let visualization_frequency = command_router.processor_mut().visualization_frequency;
         let send_visualization = timings.take_visualization_due(visualization_frequency);
 
-        command_router.processor_mut().burst_engine.run_burst(send_visualization).await;
+        let processor = command_router.processor_mut();
+        neuron_io.before_burst(&mut processor.burst_engine);
+        processor.burst_engine.run_burst(send_visualization).await;
+        neuron_io.after_burst(&processor.burst_engine, processor.burst_frequency);
 
         timings.wait_for_next_burst().await;
     }
