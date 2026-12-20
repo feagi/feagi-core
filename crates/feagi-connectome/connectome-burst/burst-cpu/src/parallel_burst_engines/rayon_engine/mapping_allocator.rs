@@ -10,6 +10,7 @@ use crate::parallel_burst_engines::rayon_engine::connectome::{
     RayonTableAxonBundleElement,
 };
 use crate::shared_structs::{InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots};
+use connectome_basis::modulation::MappingModulationIndex;
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd, ConnectomeReshapeStep, ConnectomeReshapeStepHandler,
     ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
@@ -111,6 +112,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
                 model_synapse_quant_start,
                 model_axon_bundle_quant_start,
                 synapse_model_quant_identifier: SM::DEFINITION,
+                modulation: MappingModulationIndex::NONE,
             })
             .is_ok();
         // Only bundles with data to change have dynamics to run

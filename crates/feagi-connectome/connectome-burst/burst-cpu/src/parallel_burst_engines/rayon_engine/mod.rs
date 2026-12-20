@@ -1,6 +1,7 @@
 
 mod connectome;
 mod allocator;
+mod modulation;
 #[cfg(feature = "allow-reshape-edits")]
 mod mapping_allocator;
 
@@ -48,8 +49,10 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
 
     async fn run_burst(&mut self, send_visualization: bool) {
 
-        // TODO cortical dynamics
+        // Up to the level step, everything reads the levels of the burst before
+        self.rayon_data.burst_phase_1_cortical_dynamics();
         self.rayon_data.burst_phase_2_neuron_dynamics(&self.burst_index, self.run_draw);
+        self.rayon_data.burst_phase_2b_firing_history(&self.burst_index);
 
         if send_visualization {
             VIS::try_write_visualization(&self.visualizer_transmitter, |visualization| {
@@ -57,8 +60,9 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
             });
         }
 
-        // TODO axon bundle dynamics
+        self.rayon_data.burst_phase_4_axon_bundle_dynamics();
         self.rayon_data.burst_phase_5_synapse_dynamics(&self.burst_index);
+        self.rayon_data.burst_phase_modulators();
         self.rayon_data.burst_phase_6_synapse_consolidation();
 
         self.rayon_data.bursts_for_draws = self.rayon_data.bursts_for_draws.wrapping_add(1);

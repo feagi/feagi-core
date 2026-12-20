@@ -92,7 +92,17 @@ bit_struct_builder! {
         property_is_probe_forcing_fire, // 3
         property_is_psp_uniform, // 4
         property_is_psp_using_neuron_potential, // 5
+        scratch_is_forced_to_fire, // 6: fires in the next burst whatever its model says. Cleared when used
+        scratch_is_held_silent, // 7: stays silent in the next burst and loses its input. Cleared when used
     }
+}
+
+/// What something other than its model has decided for a neuron in this burst. Counts for one burst
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NeuronOverride {
+    None,
+    Fire,
+    StaySilent,
 }
 
 impl PerNeuronUbiquitousFlags {
@@ -104,6 +114,22 @@ impl PerNeuronUbiquitousFlags {
         is_firing |= self.property_is_probe_forcing_fire();
         self.set_scratch_is_firing(is_firing);
         is_firing
+    }
+
+    /// Gives what was decided for this burst, and clears it. Firing wins over staying silent
+    pub fn take_override(&mut self) -> NeuronOverride {
+        let is_forced = self.scratch_is_forced_to_fire();
+        let is_held = self.scratch_is_held_silent();
+        if !(is_forced || is_held) {
+            return NeuronOverride::None;
+        }
+        self.set_scratch_is_forced_to_fire(false);
+        self.set_scratch_is_held_silent(false);
+        if is_forced {
+            NeuronOverride::Fire
+        } else {
+            NeuronOverride::StaySilent
+        }
     }
 }
 

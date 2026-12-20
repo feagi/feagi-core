@@ -912,6 +912,8 @@ dependencies = [
  "connectome-basis",
  "connectome-burst",
  "feagi-basis",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
