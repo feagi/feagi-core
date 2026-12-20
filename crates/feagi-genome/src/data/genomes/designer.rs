@@ -56,17 +56,26 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
     }
 
-    pub async fn new_from_storage<Density: GenesisDensity>(mut storage: GenomeStorage<FIQ, Density>, connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>) -> Self {
+    pub async fn new_from_storage<Density: GenesisDensity>(storage: GenomeStorage<FIQ, Density>, connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>) -> Self {
 
         // NOTE: Assuming Genome Storage is valid, as it is to be validated on all build methods
+        let GenomeStorage {
+            target_frequency,
+            root_brain_region,
+            inner_brain_regions,
+            cortical_areas,
+            connectivity_rules,
+            mappings_voxel_to_voxel,
+            memory_inputs,
+        } = storage;
 
         let mut designer = Self {
             connectome,
             state: DesignerGenomeState::WaitingOnNPU,
-            target_frequency: storage.target_frequency,
+            target_frequency,
             visualization_change_counter: VisualizationStructureChangeCounter(0),
             root_brain_region: (
-                storage.root_brain_region,
+                root_brain_region,
                 BrainRegionDesignerContext::default()
             ),
             
@@ -84,28 +93,30 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         //TODO for connectivity_rule in storage.
 
         // Parents first, as a region can only be added below a region that is already there
-        let mut regions: HashMap<BrainRegionID, _> = core::mem::take(&mut storage.inner_brain_regions);
-        let order: Vec<BrainRegionID> = match GenomeStorage::<FIQ, Density>::inner_regions_parents_first(&designer.root_brain_region.0.hierarchy.root_id, regions.iter().map(|(id, region)| ((), id, region)).collect()) {
-            Ok(ordered) => ordered.into_iter().map(|(_, id, _)| *id).collect(),
+        let root_id = &designer.root_brain_region.0.hierarchy.root_id;
+        let listed = inner_brain_regions.iter().map(|(id, region)| ((), id, region)).collect();
+        let places: HashMap<BrainRegionID, usize> = match GenomeStorage::<FIQ, Density>::inner_regions_parents_first(root_id, listed) {
+            Ok(ordered) => ordered.into_iter().enumerate().map(|(place, (_, id, _))| (*id, place)).collect(),
             Err(region_id) => panic!("Brain region {region_id} cannot be reached from the root region"),
         };
-        for region_id in order {
-            let region = regions.remove(&region_id).expect("The region was just listed");
+        let mut regions: Vec<(BrainRegionID, _)> = inner_brain_regions.into_iter().collect();
+        regions.sort_by_key(|(region_id, _)| places[region_id]);
+        for (region_id, region) in regions {
             designer.insert_inner_brain_region(region_id, region);
         }
 
-        for (connectivity_rule_id, rule) in storage.connectivity_rules {
+        for (connectivity_rule_id, rule) in connectivity_rules {
             designer.connectivity_rules.insert(connectivity_rule_id, (rule, Default::default()));
         }
         
         // TODO vectorize
-        let adds_cortical_areas = !storage.cortical_areas.is_empty();
-        for (cortical_id, area) in storage.cortical_areas {
+        let adds_cortical_areas = !cortical_areas.is_empty();
+        for (cortical_id, area) in cortical_areas {
             // TODO actual error handling. A genome missing areas isn't usable, as mappings refer to them
             designer.insert_cortical_area(cortical_id, area).await.expect("Failed to add a cortical area of the genome to the connectome");
         }
         // Must be after the cortical areas and connectivity rules, as mappings refer to them
-        for (mapping_id, mapping) in storage.mappings_voxel_to_voxel {
+        for (mapping_id, mapping) in mappings_voxel_to_voxel {
             let mapping = mapping.convert_synaptogenesis(Density::synaptogenesis_into_storage_or_generator);
             // TODO actual error handling
             designer.insert_mapping_voxel_to_voxel(mapping_id, mapping).await.expect("Failed to add a mapping of the genome to the connectome");
@@ -113,8 +124,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
         // After the cortical areas they name. In the order of their encoded IDs, which is the order of
         // the file, so a loaded brain always numbers its twins the same way
-        let mut memory_inputs: Vec<(Vec<u8>, CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput)> = storage
-            .memory_inputs
+        let mut memory_inputs: Vec<(Vec<u8>, CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput)> = memory_inputs
             .into_iter()
             .map(|(id, input)| (id.sort_key().expect("Two cortical IDs can always be encoded"), id, input))
             .collect();
