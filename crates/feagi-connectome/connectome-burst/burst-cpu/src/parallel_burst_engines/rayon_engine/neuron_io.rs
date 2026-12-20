@@ -18,6 +18,7 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport> BurstEng
         area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
         input: &[NeuronSignal<FIQ>],
     ) -> Result<(), NeuronIoError> {
+        self.check_area_exists(area)?;
         self.rayon_data.add_neuron_input(area, input)
     }
 
@@ -26,6 +27,7 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport> BurstEng
         area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
         mut read: impl FnMut(CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>),
     ) -> Result<(), NeuronIoError> {
+        self.check_area_exists(area)?;
         let element = self
             .rayon_data
             .table_cortical
@@ -40,6 +42,14 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport> BurstEng
             read(CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron));
         }
         Ok(())
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport> CPURayonBurstEngine<FIQ, VIS> {
+    /// Asks the allocator, as the table keeps what a removed area left in its place, and others may have its neurons now
+    fn check_area_exists(&self, area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>) -> Result<(), NeuronIoError> {
+        let place = self.connectome_allocator.cortical_areas.get(area.quant_to_usize());
+        place.and_then(Option::as_ref).map(|_| ()).ok_or(NeuronIoError::UnknownArea)
     }
 }
 

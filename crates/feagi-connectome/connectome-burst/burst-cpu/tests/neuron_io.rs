@@ -3,7 +3,7 @@
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
+    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronIoError, NeuronSignal};
@@ -250,4 +250,21 @@ fn wrong_input_changes_nothing() {
     );
     assert_eq!(engine.for_each_fired_neuron(unknown, |_| {}), Err(NeuronIoError::UnknownArea));
     assert_eq!(burst(&mut engine, [area]), [NOTHING], "the good neuron got nothing either");
+}
+
+/// The neurons of the area behind it move into its place
+#[test]
+fn a_removed_area_takes_no_input_and_gives_no_fires() {
+    let mut engine = engine();
+    let removed = add_legacy_area(&mut engine, 1.0, 0.0, false);
+    let behind = add_legacy_area(&mut engine, 1.0, 0.0, false);
+    assert!(block_on_thread(engine.run_connectome_edit(ConnectomeReshapeStepCorticalAreaRemove { area: removed }.into())).is_ok());
+    assert_eq!(engine.add_neuron_input(removed, &signals(&[(0, 5.0)])), Err(NeuronIoError::UnknownArea));
+    assert_eq!(burst(&mut engine, [behind]), [Vec::<usize>::new()], "the input went to the area behind");
+
+    assert_eq!(engine.add_neuron_input(behind, &signals(&[(0, 5.0)])), Ok(()));
+    assert_eq!(burst(&mut engine, [behind]), [vec![0]]);
+    let mut seen = 0;
+    assert_eq!(engine.for_each_fired_neuron(removed, |_| seen += 1), Err(NeuronIoError::UnknownArea));
+    assert_eq!(seen, 0);
 }
