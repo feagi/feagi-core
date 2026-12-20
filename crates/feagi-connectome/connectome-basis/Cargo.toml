@@ -39,3 +39,4 @@ serde = {workspace = true}
 heapless = {workspace = true, default-features = false}
 half = {workspace = true, default-features = false, features = ["serde"]}
 thiserror = {workspace = true, default-features = false}
+libm = {workspace = true, default-features = false}

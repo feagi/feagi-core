@@ -6,19 +6,20 @@
 use crate::constants::*;
 use crate::error::MigrateError;
 use crate::ids::unique_id;
-use crate::input::{ModulatorsV7, MorphologyV7, PatternToken, RuleV7};
+use crate::input::{ModulatorsV7, MorphologyV7, RuleV7};
 use crate::report::RuleEntry;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex};
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::{
     ConnectivityRuleAllToVoxelParameters, ConnectivityRuleMapperAllToVoxel,
 };
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{
-    ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList,
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::function::ConnectivityFunction;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::{
+    ConnectivityRuleMapperPattern, ConnectivityRulePatternPair, ConnectivityRulePatternParameters, PatternElementValue,
 };
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ProjectorAxes;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::{
     ConnectivityRuleMapperSingleVoxelMap, ConnectivityRuleSingleVoxelMapParameters,
 };
@@ -28,7 +29,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connecti
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::{
     ConnectivityRuleMapperVoxelToAll, ConnectivityRuleVoxelToAllParameters,
 };
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperEnum};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{
@@ -40,8 +41,10 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptog
     VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters,
 };
 use feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
-    ConnectivityRuleIdentifier, ConnectivityRuleMapperUserDefined, UserDefinedConnectivityRuleID,
+    ConnectivityRuleIdentifier, ConnectivityRuleMapperUserDefined, ConnectivityRuleMappingContainerEnum, ConnectivityRuleMappingInnateAllToAll,
+    ConnectivityRuleMappingInnateFunction, ConnectivityRuleMappingInnateProjector, UserDefinedConnectivityRuleID,
 };
+use feagi_genome::basis::cortical_mapping::voxel_to_voxel::legacy_pattern::{LegacyPatternElement, LegacyPatternElementError};
 use feagi_genome::data::containers::GenomeObjectMetadata;
 use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use std::collections::{BTreeMap, BTreeSet};
@@ -89,6 +92,51 @@ pub fn check_connection(rule: &RuleV7) -> Result<ConnectionSettings, &'static st
 
 //region Forms
 
+/// A rule that every genome has, and that no file stores
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuiltInRule {
+    AllToAll,
+    Projector(ProjectorAxes),
+    Function(ConnectivityFunction),
+}
+
+impl BuiltInRule {
+    /// Every built in rule of the new core
+    pub const ALL: [BuiltInRule; 10] = [
+        BuiltInRule::AllToAll,
+        BuiltInRule::Projector(ProjectorAxes::Straight),
+        BuiltInRule::Projector(ProjectorAxes::SwappedXY),
+        BuiltInRule::Projector(ProjectorAxes::SwappedYZ),
+        BuiltInRule::Projector(ProjectorAxes::SwappedXZ),
+        BuiltInRule::Function(ConnectivityFunction::LastToFirst),
+        BuiltInRule::Function(ConnectivityFunction::FirstToLast),
+        BuiltInRule::Function(ConnectivityFunction::Sweeper),
+        BuiltInRule::Function(ConnectivityFunction::Tile),
+        BuiltInRule::Function(ConnectivityFunction::RotatorZ),
+    ];
+
+    pub fn identifier(&self) -> ConnectivityRuleIdentifier {
+        match *self {
+            BuiltInRule::AllToAll => ConnectivityRuleIdentifier::AllToAll,
+            BuiltInRule::Projector(axes) => ConnectivityRuleIdentifier::Projector(axes),
+            BuiltInRule::Function(function) => ConnectivityRuleIdentifier::Function(function),
+        }
+    }
+
+    fn container(&self) -> ConnectivityRuleMappingContainerEnum<Fiq> {
+        match *self {
+            BuiltInRule::AllToAll => ConnectivityRuleMappingContainerEnum::AllToAll(ConnectivityRuleMappingInnateAllToAll),
+            BuiltInRule::Projector(axes) => ConnectivityRuleMappingContainerEnum::Projector(ConnectivityRuleMappingInnateProjector(axes)),
+            BuiltInRule::Function(function) => ConnectivityRuleMappingContainerEnum::Function(ConnectivityRuleMappingInnateFunction(function)),
+        }
+    }
+
+    /// The name the new core gives the rule, with the mark that it is built in
+    pub fn display_name(&self) -> String {
+        format!("{}{NAME_BUILT_IN_SUFFIX}", self.container().get_name())
+    }
+}
+
 /// The rule of the new core an old morphology is the exact equal of
 #[derive(Debug, Clone, PartialEq)]
 pub enum Form {
@@ -101,10 +149,12 @@ pub enum Form {
     },
     /// The distinct vectors, in the order of the file
     Vector(Vec<[i64; 3]>),
-    /// The vector (0, 0, 0): the old projector between equal sizes
-    ZeroVector,
-    /// Neuron numbers (source, destination), sorted, for one pair of sizes
-    KnownList(Vec<(usize, usize)>),
+    /// Pairs of patterns, which the new core reads as the old one does
+    Pattern(ConnectivityRulePatternParameters),
+    /// The old projector or one of its three transposes, whatever the sizes
+    Projector(ProjectorAxes),
+    /// One of the old functions that the new core has a built in rule for
+    Function(ConnectivityFunction),
 }
 
 impl Form {
@@ -116,8 +166,9 @@ impl Form {
             Form::VoxelToAll(_) => FORM_VOXEL_TO_ALL,
             Form::SingleVoxel { .. } => FORM_SINGLE_VOXEL,
             Form::Vector(_) => FORM_VECTOR,
-            Form::ZeroVector => FORM_ZERO_VECTOR,
-            Form::KnownList(_) => FORM_KNOWN_LIST,
+            Form::Pattern(_) => FORM_PATTERN,
+            Form::Projector(_) => FORM_PROJECTOR,
+            Form::Function(_) => FORM_FUNCTION,
         }
     }
 }
@@ -126,7 +177,6 @@ impl Form {
 pub struct Ends<'a> {
     pub source_layout: &'a NeuronLayoutVoxel<Fiq>,
     pub source_dimensions: [u32; 3],
-    pub source_neurons_per_voxel: u32,
     pub destination_layout: &'a NeuronLayoutVoxel<Fiq>,
     pub destination_dimensions: [u32; 3],
 }
@@ -137,29 +187,50 @@ pub struct Translation {
     pub notes: Vec<String>,
 }
 
-/// The exact equal of a morphology between two areas, or why there is none
+/// The exact equal of a morphology between two areas, or why there is none. The old core picks
+/// what to do by the type of the morphology first, and for functions and composites by its name
+/// (`apply_single_morphology_rule`, `apply_function_morphology`)
 pub fn translate(morphology_id: &str, morphology: &MorphologyV7, ends: &Ends<'_>) -> Result<Translation, &'static str> {
-    match morphology.kind.as_deref() {
-        Some(OLD_TYPE_VECTORS) => translate_vectors(morphology),
-        Some(OLD_TYPE_PATTERNS) => translate_patterns(morphology, ends),
-        Some(OLD_TYPE_FUNCTIONS) => translate_function(morphology_id, ends),
-        Some(OLD_TYPE_COMPOSITE) => Err(SKIP_CONNECTION_COMPOSITE),
+    let (kind, inferred) = morphology.kind_and_inferred().ok_or(SKIP_CONNECTION_TYPE)?;
+    let mut translation = match kind {
+        OLD_TYPE_VECTORS => translate_vectors(morphology),
+        OLD_TYPE_PATTERNS => translate_patterns(morphology, ends),
+        OLD_TYPE_FUNCTIONS => translate_function(morphology_id),
+        OLD_TYPE_COMPOSITE => translate_composite(morphology_id),
         _ => Err(SKIP_CONNECTION_TYPE),
+    }?;
+    if inferred {
+        translation.notes.push(NOTE_TYPE_INFERRED.to_string());
     }
+    Ok(translation)
 }
 
-/// Only the projector between equal sizes has an equal: each axis maps to the same position when
-/// the sizes match (`calculate_axis_projection`, third case, in `projector.rs`)
-fn translate_function(morphology_id: &str, ends: &Ends<'_>) -> Result<Translation, &'static str> {
-    if morphology_id != OLD_PROJECTOR {
-        return Err(SKIP_CONNECTION_FUNCTION);
-    }
-    if ends.source_dimensions != ends.destination_dimensions {
-        return Err(SKIP_CONNECTION_PROJECTOR_SIZES);
+/// The functions with a built in rule in the new core. Any other name makes other wiring in the old
+/// core, or none. `tile` as a function is one of those: the old core wires it only as a composite
+fn translate_function(morphology_id: &str) -> Result<Translation, &'static str> {
+    let form = match morphology_id {
+        OLD_PROJECTOR => Form::Projector(ProjectorAxes::Straight),
+        OLD_TRANSPOSE_XY => Form::Projector(ProjectorAxes::SwappedXY),
+        OLD_TRANSPOSE_YZ => Form::Projector(ProjectorAxes::SwappedYZ),
+        OLD_TRANSPOSE_XZ => Form::Projector(ProjectorAxes::SwappedXZ),
+        OLD_LAST_TO_FIRST => Form::Function(ConnectivityFunction::LastToFirst),
+        OLD_FIRST_TO_LAST => Form::Function(ConnectivityFunction::FirstToLast),
+        OLD_SWEEPER => Form::Function(ConnectivityFunction::Sweeper),
+        OLD_ROTATOR_Z => Form::Function(ConnectivityFunction::RotatorZ),
+        OLD_TILE => return Err(SKIP_CONNECTION_TILE_AS_FUNCTION),
+        _ => return Err(SKIP_CONNECTION_FUNCTION),
+    };
+    Ok(Translation { form, notes: Vec::new() })
+}
+
+/// The old core wires one composite, `tile`, and ignores the stored seed, pattern and mapper of it
+fn translate_composite(morphology_id: &str) -> Result<Translation, &'static str> {
+    if morphology_id != OLD_TILE {
+        return Err(SKIP_CONNECTION_COMPOSITE);
     }
     Ok(Translation {
-        form: Form::ZeroVector,
-        notes: vec![NOTE_RULE_STAND_IN.to_string()],
+        form: Form::Function(ConnectivityFunction::Tile),
+        notes: Vec::new(),
     })
 }
 
@@ -208,68 +279,131 @@ enum DestinationAxis {
     Other,
 }
 
-fn source_axis(token: &PatternToken) -> SourceAxis {
-    match token {
-        PatternToken::Exact(number) => SourceAxis::Exact(*number),
-        PatternToken::AbsoluteRange => SourceAxis::Selects,
+fn source_axis(element: &PatternElementValue) -> SourceAxis {
+    match element {
+        PatternElementValue::Number(number) => SourceAxis::Exact(i64::from(*number)),
+        PatternElementValue::NumberRange(..) => SourceAxis::Selects,
         _ => SourceAxis::Any,
     }
 }
 
-fn destination_axis(token: &PatternToken) -> DestinationAxis {
-    match token {
-        PatternToken::Wildcard => DestinationAxis::All,
-        PatternToken::Exact(number) => DestinationAxis::Exact(*number),
-        PatternToken::Skip => DestinationAxis::Step(0),
-        PatternToken::Offset(step) => DestinationAxis::Step(*step),
+fn destination_axis(element: &PatternElementValue) -> DestinationAxis {
+    match element {
+        PatternElementValue::Wildcard => DestinationAxis::All,
+        PatternElementValue::Number(number) => DestinationAxis::Exact(i64::from(*number)),
+        PatternElementValue::SameAsSource => DestinationAxis::Step(0),
+        PatternElementValue::SourceOffset(step) => DestinationAxis::Step(i64::from(*step)),
         _ => DestinationAxis::Other,
     }
 }
 
 fn translate_patterns(morphology: &MorphologyV7, ends: &Ends<'_>) -> Result<Translation, &'static str> {
-    let pairs = morphology.parameters.as_ref().and_then(|parameters| parameters.patterns.as_ref());
-    let pairs = pairs.filter(|pairs| !pairs.is_empty()).ok_or(SKIP_CONNECTION_PATTERN)?;
-    let mut readable: Vec<([PatternToken; 3], [PatternToken; 3])> = Vec::new();
-    for (source, destination) in pairs {
-        let source = <[PatternToken; 3]>::try_from(source.clone()).map_err(|_| SKIP_CONNECTION_PATTERN_UNREADABLE)?;
-        let destination = <[PatternToken; 3]>::try_from(destination.clone()).map_err(|_| SKIP_CONNECTION_PATTERN_UNREADABLE)?;
-        if source.iter().chain(destination.iter()).any(|token| *token == PatternToken::Unreadable) {
+    let written = morphology.parameters.as_ref().and_then(|parameters| parameters.patterns.as_ref());
+    let written = written.filter(|pairs| !pairs.is_empty()).ok_or(SKIP_CONNECTION_PATTERN)?;
+    // Every axis is read, so that the reason named is the same whatever the order of the pairs
+    let mut errors: Vec<LegacyPatternElementError> = Vec::new();
+    let mut pairs: Vec<ConnectivityRulePatternPair> = Vec::new();
+    for (source, destination) in written {
+        let (Ok(source), Ok(destination)) = (<&[LegacyPatternElement; 3]>::try_from(source.as_slice()), <&[LegacyPatternElement; 3]>::try_from(destination.as_slice()))
+        else {
             return Err(SKIP_CONNECTION_PATTERN_UNREADABLE);
+        };
+        let mut read = |axes: &[LegacyPatternElement; 3]| {
+            let mut out = [PatternElementValue::Wildcard; 3];
+            for (slot, element) in out.iter_mut().zip(axes) {
+                match PatternElementValue::try_from(element) {
+                    Ok(value) => *slot = value,
+                    Err(error) => errors.push(error),
+                }
+            }
+            out
+        };
+        let (source, destination) = (read(source), read(destination));
+        pairs.push(ConnectivityRulePatternPair { source, destination });
+    }
+    // The old core refuses a negative position, and with it the whole connection
+    for (error, reason) in [
+        (LegacyPatternElementError::Unreadable, SKIP_CONNECTION_PATTERN_UNREADABLE),
+        (LegacyPatternElementError::Negative, SKIP_CONNECTION_PATTERN_NEGATIVE),
+        (LegacyPatternElementError::TooLarge, SKIP_CONNECTION_PATTERN_TOO_LARGE),
+    ] {
+        if errors.contains(&error) {
+            return Err(reason);
         }
-        // The old core refuses a negative position, and with it the whole connection
-        let negative = source
-            .iter()
-            .chain(destination.iter())
-            .any(|token| matches!(token, PatternToken::Exact(number) if *number < 0));
-        if negative {
-            return Err(SKIP_CONNECTION_PATTERN_NEGATIVE);
-        }
-        readable.push((source, destination));
     }
 
-    if let [(source, destination)] = readable.as_slice()
-        && let Some(form) = simple_form(source, destination)?
+    if let [pair] = pairs.as_slice()
+        && let Some(form) = simple_form(&pair.source, &pair.destination)?
     {
         return Ok(Translation { form, notes: Vec::new() });
     }
 
-    let fixed = readable.iter().all(|(source, destination)| {
-        source
-            .iter()
-            .chain(destination.iter())
-            .all(|token| matches!(token, PatternToken::Exact(_)))
-    });
-    if fixed {
-        return Ok(Translation {
-            form: Form::KnownList(known_list(&readable, ends)),
-            notes: Vec::new(),
-        });
+    check_same_as_old_core(&pairs, ends)?;
+    Ok(Translation {
+        form: Form::Pattern(ConnectivityRulePatternParameters(pairs)),
+        notes: Vec::new(),
+    })
+}
+
+/// Where the new pattern rule and the old matcher differ (`07-pattern-rule-design.md`, section 8)
+/// for a rule that was read without error: a relative range whose end falls below 0 for some source
+/// position, a destination range up to the largest number, and offsets that make the old core's
+/// own `i32` sum of a source position and an offset overflow (`expand_axis`). Those pairs are not
+/// converted: what the old core wires for them is not the documented result
+fn check_same_as_old_core(pairs: &[ConnectivityRulePatternPair], ends: &Ends<'_>) -> Result<(), &'static str> {
+    for pair in pairs {
+        for (axis, element) in pair.destination.iter().enumerate() {
+            // The old sum is the source position plus the offset, plus one for the end of a range
+            let highest_source = i64::from(ends.source_dimensions[axis]) - 1;
+            let overflows = |offset: i32| highest_source + i64::from(offset) + 1 > i64::from(i32::MAX);
+            let too_large = match *element {
+                PatternElementValue::NumberRange(_, last) => last == i32::MAX,
+                PatternElementValue::SourceOffset(offset) => overflows(offset),
+                PatternElementValue::SourceOffsetRange(_, last) => overflows(last),
+                _ => false,
+            };
+            if too_large {
+                return Err(SKIP_CONNECTION_PATTERN_TOO_LARGE);
+            }
+        }
+        // Only source positions that take part can reach the end below 0, and the lowest one reaches it first
+        let mut lowest = [0i64; 3];
+        let mut has_source = true;
+        for (axis, slot) in lowest.iter_mut().enumerate() {
+            match lowest_source_position(&pair.source[axis], ends.source_dimensions[axis]) {
+                Some(position) => *slot = position,
+                None => has_source = false,
+            }
+        }
+        if !has_source {
+            continue;
+        }
+        for (axis, element) in pair.destination.iter().enumerate() {
+            if let PatternElementValue::SourceOffsetRange(_, last) = *element
+                && lowest[axis] + i64::from(last) + 1 < 0
+            {
+                return Err(SKIP_CONNECTION_PATTERN_RANGE_BELOW_ZERO);
+            }
+        }
     }
-    Err(SKIP_CONNECTION_PATTERN)
+    Ok(())
+}
+
+/// The lowest source position of an axis of `size` that the element selects, if it selects any
+fn lowest_source_position(element: &PatternElementValue, size: u32) -> Option<i64> {
+    let last = i64::from(size) - 1;
+    match *element {
+        PatternElementValue::Number(number) => (i64::from(number) <= last).then_some(i64::from(number)),
+        PatternElementValue::NumberRange(first, end) => {
+            let (first, end) = (i64::from(first).max(0), i64::from(end).min(last));
+            (first <= end).then_some(first)
+        }
+        _ => (last >= 0).then_some(0),
+    }
 }
 
 /// The simple rule one pair of patterns is the exact equal of (the table of the design)
-fn simple_form(source: &[PatternToken; 3], destination: &[PatternToken; 3]) -> Result<Option<Form>, &'static str> {
+fn simple_form(source: &[PatternElementValue; 3], destination: &[PatternElementValue; 3]) -> Result<Option<Form>, &'static str> {
     let source_axes = source.each_ref().map(source_axis);
     let destination_axes = destination.each_ref().map(destination_axis);
     let source_any = source_axes.iter().all(|axis| *axis == SourceAxis::Any);
@@ -337,39 +471,6 @@ fn voxel_of(numbers: &[i64]) -> Result<[u32; 3], &'static str> {
     Ok(out)
 }
 
-/// The neuron numbers of fixed points. Points outside an area are dropped, as the old core does,
-/// and one pair is made per source neuron of the voxel. Sorted, repeats removed
-fn known_list(pairs: &[([PatternToken; 3], [PatternToken; 3])], ends: &Ends<'_>) -> Vec<(usize, usize)> {
-    let mut list: Vec<(usize, usize)> = Vec::new();
-    for (source, destination) in pairs {
-        let (Some(source), Some(destination)) = (fixed_voxel(source), fixed_voxel(destination)) else {
-            continue;
-        };
-        if !ends.source_layout.contains_voxel(&source) || !ends.destination_layout.contains_voxel(&destination) {
-            continue;
-        }
-        for rank in 0..ends.source_neurons_per_voxel as usize {
-            let from = ends.source_layout.voxel_neuron_to_index(&source, rank).quant_to_usize();
-            let to = ends.destination_layout.voxel_neuron_to_index(&destination, 0).quant_to_usize();
-            list.push((from, to));
-        }
-    }
-    list.sort_unstable();
-    list.dedup();
-    list
-}
-
-fn fixed_voxel(tokens: &[PatternToken; 3]) -> Option<CorticalAreaVoxelCoordinates<u32>> {
-    let mut out = [0usize; 3];
-    for (token, slot) in tokens.iter().zip(out.iter_mut()) {
-        match token {
-            PatternToken::Exact(number) => *slot = usize::try_from(u32::try_from(*number).ok()?).ok()?,
-            _ => return None,
-        }
-    }
-    Some(CorticalAreaVoxelCoordinates::new_from_usizes_unchecked(out))
-}
-
 //endregion
 
 //endregion
@@ -379,12 +480,13 @@ fn fixed_voxel(tokens: &[PatternToken; 3]) -> Option<CorticalAreaVoxelCoordinate
 /// What to register in the genome for a rule, and what to spawn the mapper from
 #[derive(Debug, Clone)]
 pub enum RuleSpec {
-    BuiltInAllToAll,
+    /// Nothing to register: the rule is in every genome
+    BuiltIn(BuiltInRule),
     AllToVoxel(ConnectivityRuleAllToVoxelParameters<Fiq>),
     VoxelToAll(ConnectivityRuleVoxelToAllParameters<Fiq>),
     SingleVoxel(ConnectivityRuleSingleVoxelMapParameters<Fiq>),
     Vector(ConnectivityRuleVectorParameters<Fiq>),
-    KnownList(ConnectivityRuleKnownListParameters<Fiq>),
+    Pattern(ConnectivityRulePatternParameters),
 }
 
 fn voxel(coordinates: [u32; 3]) -> CorticalAreaVoxelCoordinates<u32> {
@@ -409,7 +511,9 @@ fn vector_element(vector: [i64; 3]) -> ConnectivityRuleVectorElement<Fiq> {
 /// The parameters of the rule a form is
 pub fn spec_of(form: &Form) -> RuleSpec {
     match form {
-        Form::AllToAll => RuleSpec::BuiltInAllToAll,
+        Form::AllToAll => RuleSpec::BuiltIn(BuiltInRule::AllToAll),
+        Form::Projector(axes) => RuleSpec::BuiltIn(BuiltInRule::Projector(*axes)),
+        Form::Function(function) => RuleSpec::BuiltIn(BuiltInRule::Function(*function)),
         Form::AllToVoxel(destination) => RuleSpec::AllToVoxel(ConnectivityRuleAllToVoxelParameters(voxel(*destination))),
         Form::VoxelToAll(source) => RuleSpec::VoxelToAll(ConnectivityRuleVoxelToAllParameters(voxel(*source))),
         Form::SingleVoxel { source, destination } => RuleSpec::SingleVoxel(ConnectivityRuleSingleVoxelMapParameters {
@@ -417,18 +521,7 @@ pub fn spec_of(form: &Form) -> RuleSpec {
             destination: voxel(*destination),
         }),
         Form::Vector(vectors) => RuleSpec::Vector(ConnectivityRuleVectorParameters(vectors.iter().copied().map(vector_element).collect())),
-        Form::ZeroVector => RuleSpec::Vector(ConnectivityRuleVectorParameters(vec![vector_element([0, 0, 0])])),
-        Form::KnownList(pairs) => RuleSpec::KnownList(ConnectivityRuleKnownListParameters(
-            pairs
-                .iter()
-                .map(|(from, to)| {
-                    (
-                        CorticalAreaNeuronLocalIndex::<u32>::quant_from_usize_unchecked(*from),
-                        CorticalAreaNeuronLocalIndex::<u32>::quant_from_usize_unchecked(*to),
-                    )
-                })
-                .collect(),
-        )),
+        Form::Pattern(parameters) => RuleSpec::Pattern(parameters.clone()),
     }
 }
 
@@ -439,11 +532,12 @@ pub fn spawn_mapper(
     destination: &NeuronLayoutVoxel<Fiq>,
 ) -> Result<ConnectivityRuleMapperEnum<Fiq>, &'static str> {
     let (source, destination) = (source.clone(), destination.clone());
-    let refused = |_| SKIP_CONNECTION_TOO_MANY_SYNAPSES;
+    let refused = |error: ConnectivityRuleMapperInitError| match error {
+        ConnectivityRuleMapperInitError::TooManySynapses => SKIP_CONNECTION_TOO_MANY_SYNAPSES,
+        ConnectivityRuleMapperInitError::NegativePosition => SKIP_CONNECTION_PATTERN_NEGATIVE,
+    };
     Ok(match spec {
-        RuleSpec::BuiltInAllToAll => ConnectivityRuleMapperAllToAll::init_generator(source, destination, ())
-            .map_err(refused)?
-            .into_enum(),
+        RuleSpec::BuiltIn(rule) => rule.container().spawn_mapper(source, destination).map_err(refused)?,
         RuleSpec::AllToVoxel(parameters) => ConnectivityRuleMapperAllToVoxel::init_generator(source, destination, parameters.clone())
             .map_err(refused)?
             .into_enum(),
@@ -456,7 +550,7 @@ pub fn spawn_mapper(
         RuleSpec::Vector(parameters) => ConnectivityRuleMapperVector::init_generator(source, destination, parameters.clone())
             .map_err(refused)?
             .into_enum(),
-        RuleSpec::KnownList(parameters) => ConnectivityRuleMapperKnownList::init_generator(source, destination, parameters.clone())
+        RuleSpec::Pattern(parameters) => ConnectivityRuleMapperPattern::init_generator(source, destination, parameters.clone())
             .map_err(refused)?
             .into_enum(),
     })
@@ -484,23 +578,12 @@ pub fn synaptogenesis_of(
 /// Calls `visit` with the source and destination neuron number of every connected pair, in the
 /// order of the rule
 pub fn visit_pairs(mapper: &ConnectivityRuleMapperEnum<Fiq>, mut visit: impl FnMut(usize, usize)) {
-    fn each<M: ConnectivityRuleMapper<Fiq>>(mapper: &M, visit: &mut impl FnMut(usize, usize)) {
-        for synapse in mapper.iter() {
-            visit(
-                synapse.source_neuron_index.quant_to_usize(),
-                synapse.destination_neuron_index.quant_to_usize(),
-            );
-        }
-    }
-    match mapper {
-        ConnectivityRuleMapperEnum::KnownList(mapper) => each(mapper, &mut visit),
-        ConnectivityRuleMapperEnum::AllToAll(mapper) => each(mapper, &mut visit),
-        ConnectivityRuleMapperEnum::AllToVoxel(mapper) => each(mapper, &mut visit),
-        ConnectivityRuleMapperEnum::Pattern(mapper) => each(mapper, &mut visit),
-        ConnectivityRuleMapperEnum::SingleVoxelMap(mapper) => each(mapper, &mut visit),
-        ConnectivityRuleMapperEnum::VoxelToAll(mapper) => each(mapper, &mut visit),
-        ConnectivityRuleMapperEnum::Vector(mapper) => each(mapper, &mut visit),
-    }
+    mapper.for_each_synapse(|synapse| {
+        visit(
+            synapse.source_neuron_index.quant_to_usize(),
+            synapse.destination_neuron_index.quant_to_usize(),
+        );
+    });
 }
 
 /// The x, y, z and rank of a neuron of a layout
@@ -546,8 +629,8 @@ impl Default for RuleBook {
 
 impl RuleBook {
     pub fn new() -> Self {
-        let mut taken_names = BTreeSet::new();
-        taken_names.insert(NAME_BUILT_IN_ALL_TO_ALL.to_string());
+        // The names of the built in rules are taken in every genome
+        let taken_names = BuiltInRule::ALL.iter().map(|rule| rule.container().get_name().to_string()).collect();
         Self {
             taken_ids: BTreeSet::new(),
             taken_names,
@@ -585,23 +668,15 @@ impl RuleBook {
             form,
             notes,
         } = *request;
-        if matches!(spec, RuleSpec::BuiltInAllToAll) {
-            return Ok((
-                ConnectivityRuleIdentifier::AllToAll,
-                format!("{NAME_BUILT_IN_ALL_TO_ALL}{NAME_BUILT_IN_SUFFIX}"),
-            ));
+        if let RuleSpec::BuiltIn(rule) = spec {
+            return Ok((rule.identifier(), rule.display_name()));
         }
         if let Some(found) = self.made.get(key) {
             return Ok(found.clone());
         }
         let name = self.free_name(name_base);
         let id = UserDefinedConnectivityRuleID::from_id_bytes(unique_id::<8>(ID_LABEL_RULE, &[key.as_bytes()], &mut self.taken_ids));
-        let description = match form {
-            Form::ZeroVector => DESCRIPTION_ZERO_VECTOR,
-            Form::KnownList(_) => DESCRIPTION_KNOWN_LIST,
-            _ => DESCRIPTION_FROM_MORPHOLOGY,
-        };
-        let metadata = GenomeObjectMetadata::new(name.clone(), description.to_string());
+        let metadata = GenomeObjectMetadata::new(name.clone(), DESCRIPTION_FROM_MORPHOLOGY.to_string());
         let identifier = add_rule(builder, spec, metadata, id)?;
         self.entries.push(RuleEntry {
             name: name.clone(),
@@ -650,12 +725,12 @@ fn add_rule(
             })
     }
     match spec {
-        RuleSpec::BuiltInAllToAll => Ok(ConnectivityRuleIdentifier::AllToAll),
+        RuleSpec::BuiltIn(rule) => Ok(rule.identifier()),
         RuleSpec::AllToVoxel(parameters) => add::<ConnectivityRuleMapperAllToVoxel<Fiq>>(builder, metadata, parameters.clone(), id),
         RuleSpec::VoxelToAll(parameters) => add::<ConnectivityRuleMapperVoxelToAll<Fiq>>(builder, metadata, parameters.clone(), id),
         RuleSpec::SingleVoxel(parameters) => add::<ConnectivityRuleMapperSingleVoxelMap<Fiq>>(builder, metadata, parameters.clone(), id),
         RuleSpec::Vector(parameters) => add::<ConnectivityRuleMapperVector<Fiq>>(builder, metadata, parameters.clone(), id),
-        RuleSpec::KnownList(parameters) => add::<ConnectivityRuleMapperKnownList<Fiq>>(builder, metadata, parameters.clone(), id),
+        RuleSpec::Pattern(parameters) => add::<ConnectivityRuleMapperPattern<Fiq>>(builder, metadata, parameters.clone(), id),
     }
 }
 

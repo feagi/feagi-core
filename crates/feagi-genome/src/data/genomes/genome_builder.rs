@@ -358,7 +358,29 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         Ok(id)
     }
 
-    // TODO maybe allow a non typed version by taking a container directly? We would need to validate its not built-in and that the types match
+    /// Adds a connectivity rule that is already a container, under the given ID. Used when a genome
+    /// is read back from a file. The container must not be built in, must be of the kind the ID
+    /// names, and neither its ID nor its name may be in use already
+    pub fn add_connectivity_rule_with_container(
+        &mut self,
+        id: ConnectivityRuleIdentifier,
+        container: ConnectivityRuleMappingContainerEnum<FIQ>,
+    ) -> Result<ConnectivityRuleIdentifier, GenomeBuilderError> {
+        if id.is_built_in_connectivity_rule() || !container.can_be_stored_in_genome() {
+            return Err(GenomeBuilderError::BuiltInConnectivityRule(id));
+        }
+        if !connectivity_rule_id_matches_container(&id, &container) {
+            return Err(GenomeBuilderError::MismatchedConnectivityRuleKind(id));
+        }
+        for existing in self.connectivity_rules.values() {
+            if existing.get_name() == container.get_name() {
+                return Err(GenomeBuilderError::CollidingConnectivityRuleName(container.get_name().to_string()));
+            }
+        }
+        self.verify_connectivity_id_not_already_used(&id)?;
+        self.connectivity_rules.insert(id, container);
+        Ok(id)
+    }
 
     //endregion
     
@@ -510,8 +532,30 @@ pub enum GenomeBuilderError {
     CollidingConnectivityRuleName(String),
     #[error("Connectivity Rule ID {0} does not exist to be used!")]
     MissingConnectivityRuleID(ConnectivityRuleIdentifier),
+    #[error("Connectivity Rule ID {0} is a built in rule, which cannot be added!")]
+    BuiltInConnectivityRule(ConnectivityRuleIdentifier),
+    #[error("Connectivity Rule ID {0} is not of the same kind as the connectivity rule given with it!")]
+    MismatchedConnectivityRuleKind(ConnectivityRuleIdentifier),
     #[error("Cortical Voxel To Voxel Mapping already contains a Mapping Entry ID of {0}!")]
     CorticalMappingAlreadyContainsMappingEntryID(MappingEntryID),
+}
+
+/// If the kind of rule the ID names is the kind the container holds
+fn connectivity_rule_id_matches_container<FIQ: FeagiIndexQuantization>(
+    id: &ConnectivityRuleIdentifier,
+    container: &ConnectivityRuleMappingContainerEnum<FIQ>,
+) -> bool {
+    match container {
+        ConnectivityRuleMappingContainerEnum::AllToAll(_) => matches!(id, ConnectivityRuleIdentifier::AllToAll),
+        ConnectivityRuleMappingContainerEnum::AllToVoxel(_) => matches!(id, ConnectivityRuleIdentifier::AllToVoxel(_)),
+        ConnectivityRuleMappingContainerEnum::Pattern(_) => matches!(id, ConnectivityRuleIdentifier::Pattern(_)),
+        ConnectivityRuleMappingContainerEnum::KnownList(_) => matches!(id, ConnectivityRuleIdentifier::KnownList(_)),
+        ConnectivityRuleMappingContainerEnum::SingleVoxelMap(_) => matches!(id, ConnectivityRuleIdentifier::SingleVoxel(_)),
+        ConnectivityRuleMappingContainerEnum::VoxelToAll(_) => matches!(id, ConnectivityRuleIdentifier::VoxelToAll(_)),
+        ConnectivityRuleMappingContainerEnum::Vector(_) => matches!(id, ConnectivityRuleIdentifier::Vector(_)),
+        ConnectivityRuleMappingContainerEnum::Projector(_) => matches!(id, ConnectivityRuleIdentifier::Projector(_)),
+        ConnectivityRuleMappingContainerEnum::Function(_) => matches!(id, ConnectivityRuleIdentifier::Function(_)),
+    }
 }
 
 // TODO move this?

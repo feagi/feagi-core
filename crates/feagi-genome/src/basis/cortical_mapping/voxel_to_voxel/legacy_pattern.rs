@@ -1,0 +1,154 @@
+//! Bridge to how pattern connectivity rules are written outside of the core: in the JSON of the REST
+//! API, and in genomes of the old core. Each axis is either a number or a text, like `"?+1"` or
+//! `"1..98"`. [`PatternElementValue`] lists the texts and what they mean.
+//!
+//! Only for JSON, as a format like postcard cannot tell a number from a text
+
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::{
+    ConnectivityRulePatternPair, ConnectivityRulePatternParameters, PatternElementValue,
+};
+use serde::{Deserialize, Serialize};
+
+/// The pairs of patterns of a rule: `[[source x, y, z], [destination x, y, z]]` each
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LegacyPatterns(pub Vec<[[LegacyPatternElement; 3]; 2]>);
+
+/// One axis of a pattern, as written. Not checked yet: any JSON value can be read into this
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum LegacyPatternElement {
+    Number(i64),
+    Text(String),
+    /// Never valid, only kept so that the error can say what was found
+    Unreadable(serde_json::Value),
+}
+
+/// Why an axis of a pattern could not be read
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum LegacyPatternElementError {
+    #[error("is not a pattern value. Use a whole number, or one of the texts *, ?, !, ?+, ?-, ?+=, ?-=, ?+N, ?-N, ?-N:?+M, N..M")]
+    Unreadable,
+    #[error("is negative, which is not a position")]
+    Negative,
+    #[error("is too large for a position")]
+    TooLarge,
+}
+
+/// Which axis of a rule could not be read, and why
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+#[error("pattern pair {pair}, {side} {axis}: {found} {reason}")]
+pub struct LegacyPatternError {
+    /// Counted from 1
+    pub pair: usize,
+    /// "source" or "destination"
+    pub side: &'static str,
+    /// "X", "Y" or "Z"
+    pub axis: &'static str,
+    /// The value, as JSON
+    pub found: String,
+    pub reason: LegacyPatternElementError,
+}
+
+//region Reading
+
+impl TryFrom<&LegacyPatternElement> for PatternElementValue {
+    type Error = LegacyPatternElementError;
+
+    fn try_from(element: &LegacyPatternElement) -> Result<Self, Self::Error> {
+        match element {
+            LegacyPatternElement::Number(number) if *number < 0 => Err(LegacyPatternElementError::Negative),
+            LegacyPatternElement::Number(number) => {
+                i32::try_from(*number).map(PatternElementValue::Number).map_err(|_| LegacyPatternElementError::TooLarge)
+            }
+            LegacyPatternElement::Text(text) => read_text(text).ok_or(LegacyPatternElementError::Unreadable),
+            LegacyPatternElement::Unreadable(_) => Err(LegacyPatternElementError::Unreadable),
+        }
+    }
+}
+
+impl TryFrom<&LegacyPatterns> for ConnectivityRulePatternParameters {
+    type Error = LegacyPatternError;
+
+    fn try_from(patterns: &LegacyPatterns) -> Result<Self, Self::Error> {
+        patterns.0.iter().enumerate()
+            .map(|(index, [source, destination])| Ok(ConnectivityRulePatternPair {
+                source: read_pattern(index + 1, "source", source)?,
+                destination: read_pattern(index + 1, "destination", destination)?,
+            }))
+            .collect::<Result<Vec<_>, _>>()
+            .map(ConnectivityRulePatternParameters)
+    }
+}
+
+fn read_pattern(pair: usize, side: &'static str, [x, y, z]: &[LegacyPatternElement; 3]) -> Result<[PatternElementValue; 3], LegacyPatternError> {
+    let read = |axis: &'static str, element: &LegacyPatternElement| {
+        PatternElementValue::try_from(element).map_err(|reason| LegacyPatternError {
+            pair,
+            side,
+            axis,
+            found: serde_json::to_string(element).unwrap_or_default(),
+            reason,
+        })
+    };
+    Ok([read("X", x)?, read("Y", y)?, read("Z", z)?])
+}
+
+/// The texts that the old core accepted in a genome. None for any other, including a number in a text
+fn read_text(text: &str) -> Option<PatternElementValue> {
+    match text {
+        "*" => return Some(PatternElementValue::Wildcard),
+        "?" => return Some(PatternElementValue::SameAsSource),
+        "!" => return Some(PatternElementValue::ExceptSource),
+        "?+" => return Some(PatternElementValue::AboveSource),
+        "?-" => return Some(PatternElementValue::BelowSource),
+        "?+=" => return Some(PatternElementValue::AtOrAboveSource),
+        "?-=" => return Some(PatternElementValue::AtOrBelowSource),
+        _ => {}
+    }
+    if let Some((first, last)) = text.split_once(':') {
+        return Some(PatternElementValue::SourceOffsetRange(read_offset(first)?, read_offset(last)?));
+    }
+    if let Some((first, last)) = text.split_once("..") {
+        return Some(PatternElementValue::NumberRange(first.parse().ok()?, last.parse().ok()?));
+    }
+    read_offset(text).map(PatternElementValue::SourceOffset)
+}
+
+/// `?+N` or `?-N`. The old core also took `?N` as `?+N`
+fn read_offset(text: &str) -> Option<i32> {
+    text.strip_prefix('?')?.parse().ok()
+}
+
+//endregion
+
+//region Writing
+
+impl From<&PatternElementValue> for LegacyPatternElement {
+    fn from(value: &PatternElementValue) -> Self {
+        let text = match *value {
+            PatternElementValue::Number(number) => return LegacyPatternElement::Number(number.into()),
+            PatternElementValue::Wildcard => "*".to_string(),
+            PatternElementValue::SameAsSource => "?".to_string(),
+            PatternElementValue::NumberRange(first, last) => format!("{first}..{last}"),
+            PatternElementValue::ExceptSource => "!".to_string(),
+            PatternElementValue::AboveSource => "?+".to_string(),
+            PatternElementValue::BelowSource => "?-".to_string(),
+            PatternElementValue::AtOrAboveSource => "?+=".to_string(),
+            PatternElementValue::AtOrBelowSource => "?-=".to_string(),
+            PatternElementValue::SourceOffset(offset) => format!("?{offset:+}"),
+            PatternElementValue::SourceOffsetRange(first, last) => format!("?{first:+}:?{last:+}"),
+        };
+        LegacyPatternElement::Text(text)
+    }
+}
+
+impl From<&ConnectivityRulePatternParameters> for LegacyPatterns {
+    fn from(parameters: &ConnectivityRulePatternParameters) -> Self {
+        LegacyPatterns(parameters.0.iter().map(|pair| [
+            pair.source.each_ref().map(LegacyPatternElement::from),
+            pair.destination.each_ref().map(LegacyPatternElement::from),
+        ]).collect())
+    }
+}
+
+//endregion

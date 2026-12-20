@@ -14,6 +14,7 @@ pub mod areas;
 pub mod built;
 pub mod chain;
 pub mod constants;
+pub mod core_rules;
 mod digest;
 pub mod dump;
 pub mod error;
@@ -27,12 +28,13 @@ pub mod rules;
 use crate::areas::{AreaKind, AreaSettings, BuiltArea, build_area, classify};
 use crate::constants::*;
 use crate::digest::ResultDigest;
-use crate::input::{AreaV7, ConnectionV7, GenomeV7, OriginalHeader};
+use crate::core_rules::effective_morphologies;
+use crate::input::{AreaV7, ConnectionV7, GenomeV7, MorphologyV7, OriginalHeader};
 use crate::keys::KeyLedger;
 use crate::regions::{InnerRegion, Place, RegionsPlan, plan_regions};
 use crate::report::{AreaEntry, ChainSummary, ConnectionEntry, Counts, IdList, MigrationReport};
 use crate::built::built_connections;
-use crate::rules::{Ends, Form, RuleBook, RuleRequest, check_connection, spawn_mapper, spec_of, synaptogenesis_of, translate, visit_pairs};
+use crate::rules::{Ends, RuleBook, RuleRequest, check_connection, spawn_mapper, spec_of, synaptogenesis_of, translate, visit_pairs};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_genome::basis::brain_region::BrainRegionID;
@@ -92,6 +94,12 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
     let mut ledger = KeyLedger::default();
     note_unread_keys(genome, header, &mut ledger);
     let mut notes = vec![NOTE_POSITIONS.to_string()];
+
+    // The rules the connections mean: the old core's own when one of its 30 core names is missing
+    let effective = effective_morphologies(genome)?;
+    if effective.report.replaced {
+        notes.push(NOTE_CORE_RULES_REPLACED.to_string());
+    }
 
     let plan = plan_regions(genome, header);
     notes.extend(plan.notes.iter().cloned());
@@ -239,7 +247,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                     notes: Vec::new(),
                 };
                 let attempt = convert_connection(
-                    genome,
+                    &effective.morphologies,
                     &mut builder,
                     &mut rule_book,
                     &mut entry_ids,
@@ -316,6 +324,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
         connections: connection_entries,
         regions: region_entries,
         rules,
+        core_rules: effective.report,
         skipped_by_reason,
         ignored_keys,
         unaccounted_keys,
@@ -341,7 +350,7 @@ enum Attempt {
 
 #[allow(clippy::too_many_arguments)]
 fn convert_connection(
-    genome: &GenomeV7,
+    morphologies: &BTreeMap<String, MorphologyV7>,
     builder: &mut GenomeBuilder<Fiq>,
     rule_book: &mut RuleBook,
     entry_ids: &mut BTreeSet<[u8; 8]>,
@@ -376,7 +385,7 @@ fn convert_connection(
     let Some(morphology_id) = rule.morphology_id.as_deref() else {
         return Ok(Attempt::Skipped(SKIP_CONNECTION_NO_MORPHOLOGY));
     };
-    let Some(morphology) = genome.neuron_morphologies.get(morphology_id) else {
+    let Some(morphology) = morphologies.get(morphology_id) else {
         return Ok(Attempt::Skipped(SKIP_CONNECTION_UNKNOWN_MORPHOLOGY));
     };
     let settings = match check_connection(rule) {
@@ -386,7 +395,6 @@ fn convert_connection(
     let ends = Ends {
         source_layout: &source_area.layout,
         source_dimensions: source_area.dimensions,
-        source_neurons_per_voxel: source_area.neurons_per_voxel,
         destination_layout: &destination_area.layout,
         destination_dimensions: destination_area.dimensions,
     };
@@ -400,19 +408,7 @@ fn convert_connection(
         Err(reason) => return Ok(Attempt::Skipped(reason)),
     };
 
-    let sizes = format!(
-        "{}{SIZES_JOINER}{}",
-        size_text(source_area.dimensions, source_area.neurons_per_voxel),
-        size_text(destination_area.dimensions, destination_area.neurons_per_voxel)
-    );
-    let (key, name_base) = match &translation.form {
-        Form::KnownList(_) => (
-            format!("{}|{morphology_id}|{sizes}", translation.form.label()),
-            format!("{morphology_id} ({sizes})"),
-        ),
-        Form::ZeroVector => (format!("{}|{OLD_PROJECTOR}|", translation.form.label()), NAME_ZERO_VECTOR.to_string()),
-        form => (format!("{}|{morphology_id}|", form.label()), morphology_id.to_string()),
-    };
+    let (key, name_base) = (format!("{}|{morphology_id}", translation.form.label()), morphology_id.to_string());
     let request = RuleRequest {
         spec: &spec,
         key: &key,
@@ -512,10 +508,6 @@ fn note_unread_keys(genome: &GenomeV7, header: &OriginalHeader, ledger: &mut Key
             ledger.note_all(SCOPE_MORPHOLOGY, &parameters.other);
         }
     }
-}
-
-fn size_text([x, y, z]: [u32; 3], density: u32) -> String {
-    format!("{x}x{y}x{z}x{density}")
 }
 
 fn bytes_text(bytes: &[u8; 6]) -> String {

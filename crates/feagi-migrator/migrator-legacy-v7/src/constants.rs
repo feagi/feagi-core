@@ -168,8 +168,9 @@ pub const FORM_ALL_TO_VOXEL: &str = "all to voxel";
 pub const FORM_VOXEL_TO_ALL: &str = "voxel to all";
 pub const FORM_SINGLE_VOXEL: &str = "single voxel";
 pub const FORM_VECTOR: &str = "vector";
-pub const FORM_ZERO_VECTOR: &str = "vector (zero)";
-pub const FORM_KNOWN_LIST: &str = "known list";
+pub const FORM_PATTERN: &str = "pattern";
+pub const FORM_PROJECTOR: &str = "projector";
+pub const FORM_FUNCTION: &str = "function";
 
 pub const ROLE_ROOT: &str = "root";
 pub const ROLE_INNER: &str = "inner";
@@ -177,19 +178,24 @@ pub const ROLE_ADDED: &str = "added";
 
 /// How a rule of the built in kind is named in the report
 pub const NAME_BUILT_IN_SUFFIX: &str = " (built in)";
-/// Joins the two sizes in the name of a known list
-pub const SIZES_JOINER: &str = " to ";
 
 //endregion
 
 //region Rule names
 
-/// Name of the rule that stands in for the old projector between equal sizes
-pub const NAME_ZERO_VECTOR: &str = "projector, equal sizes";
-/// Description of that rule
-pub const DESCRIPTION_ZERO_VECTOR: &str = "Same position in the destination (the old projector between equal sizes)";
-/// Old morphology id of the projector (`apply_function_morphology`)
+/// Old morphology ids that the old core wires by name when the type is `functions`
+/// (`apply_function_morphology` in `connectome_manager.rs`)
 pub const OLD_PROJECTOR: &str = "projector";
+pub const OLD_TRANSPOSE_XY: &str = "transpose_xy";
+pub const OLD_TRANSPOSE_YZ: &str = "transpose_yz";
+pub const OLD_TRANSPOSE_XZ: &str = "transpose_xz";
+pub const OLD_LAST_TO_FIRST: &str = "last_to_first";
+pub const OLD_FIRST_TO_LAST: &str = "first_to_last";
+pub const OLD_SWEEPER: &str = "sweeper";
+pub const OLD_ROTATOR_Z: &str = "rotator_z";
+/// The one composite the old core wires (`apply_single_morphology_rule`, type composite), and the
+/// name of a function it does not wire
+pub const OLD_TILE: &str = "tile";
 /// Old morphology type of the functions
 pub const OLD_TYPE_FUNCTIONS: &str = "functions";
 /// Old morphology type of the patterns
@@ -198,14 +204,51 @@ pub const OLD_TYPE_PATTERNS: &str = "patterns";
 pub const OLD_TYPE_VECTORS: &str = "vectors";
 /// Old morphology type of the composites
 pub const OLD_TYPE_COMPOSITE: &str = "composite";
-/// Name the new core has taken for the built in rule (`ConnectivityRuleMappingInnateAllToAll`)
-pub const NAME_BUILT_IN_ALL_TO_ALL: &str = "All to All";
 /// Added to a rule name that is already taken
 pub const NAME_TAKEN_SUFFIX: &str = " (migrated)";
 /// Description of a rule made from an old morphology
 pub const DESCRIPTION_FROM_MORPHOLOGY: &str = "Migrated from the old morphology of this name";
-/// Description of a known list
-pub const DESCRIPTION_KNOWN_LIST: &str = "Migrated from fixed points of the old morphology of this name, for these two sizes";
+
+/// The 30 morphology names the old core requires in every genome it loads. If one is missing, the
+/// old core replaces the definitions of all of them with the ones it ships, and adds the missing
+/// ones. Source: `required_morphologies` in `ensure_core_components`,
+/// `feagi-core-origin/staging:crates/feagi-evolutionary/src/templates.rs:378-440`. The definitions
+/// themselves come from the published crate (`feagi_evolutionary::add_core_morphologies`)
+pub const CORE_RULE_NAMES: [&str; 30] = [
+    "block_to_block",
+    "projector",
+    "centered_projector",
+    "transpose_xy",
+    "transpose_yz",
+    "transpose_xz",
+    "sweeper",
+    "last_to_first",
+    "first_to_last",
+    "bitmask_encoder_x",
+    "bitmask_encoder_y",
+    "bitmask_encoder_z",
+    "bitmask_decoder_x",
+    "bitmask_decoder_y",
+    "bitmask_decoder_z",
+    "episodic_memory",
+    "episodic_scan",
+    "memory_replay",
+    "associative_memory",
+    "sequential_memory",
+    "rotator_z",
+    "all_to_0-0-0",
+    "0-0-0_to_all",
+    "tile",
+    "lateral_+x",
+    "lateral_-x",
+    "lateral_+y",
+    "lateral_-y",
+    "lateral_+z",
+    "lateral_-z",
+];
+/// Said in the notes of the report when the old core's definitions replaced the file's
+pub const NOTE_CORE_RULES_REPLACED: &str =
+    "the old core replaces all its core rule definitions with its own when one of the 30 is missing; the same was done here";
 
 //endregion
 
@@ -242,9 +285,12 @@ pub const SKIP_CONNECTION_NO_MORPHOLOGY: &str = "the connection names no morphol
 pub const SKIP_CONNECTION_UNKNOWN_MORPHOLOGY: &str = "the morphology is not in the genome";
 pub const SKIP_CONNECTION_MULTIPLIER: &str = "the multiplier is not a finite number";
 pub const SKIP_CONNECTION_FUNCTION: &str = "this function morphology has no equal in the new core yet";
-pub const SKIP_CONNECTION_PROJECTOR_SIZES: &str = "the projector between different sizes has no equal in the new core yet";
-pub const SKIP_CONNECTION_COMPOSITE: &str = "composite morphologies have no equal in the new core yet";
-pub const SKIP_CONNECTION_PATTERN: &str = "the pattern has no exact equal in the new core yet";
+pub const SKIP_CONNECTION_TILE_AS_FUNCTION: &str = "the old core wires tile only as a composite; as a function it makes no synapses";
+pub const SKIP_CONNECTION_COMPOSITE: &str = "the old core wires no composite other than tile";
+pub const SKIP_CONNECTION_PATTERN: &str = "the pattern has no pairs";
+pub const SKIP_CONNECTION_PATTERN_RANGE_BELOW_ZERO: &str =
+    "a relative range ends below 0, which the old core turns into a range of billions and the new rule into none";
+pub const SKIP_CONNECTION_PATTERN_TOO_LARGE: &str = "a pattern number is too large for the new core, or the old core's own arithmetic overflows on it";
 pub const SKIP_CONNECTION_PATTERN_UNREADABLE: &str = "the pattern has a part the old core does not read either";
 pub const SKIP_CONNECTION_PATTERN_NEGATIVE: &str = "the pattern has a negative position";
 pub const SKIP_CONNECTION_VECTOR_EMPTY: &str = "the morphology has no vectors";
@@ -262,13 +308,13 @@ pub const NOTE_PLASTIC: &str = "built at its starting strength; the new core doe
 pub const NOTE_POSITIONS: &str = "positions are copied unchanged: the new type says relative to the parent region, the old one absolute";
 pub const NOTE_POWER_MOVED: &str = "Power moved into the root region, the only place it may be";
 pub const NOTE_POWER_PSP: &str = "Power keeps the post synaptic current of the file in cortical_level_psp";
-pub const NOTE_RULE_STAND_IN: &str = "a stand in rule: its id changes when the real type arrives";
 pub const NOTE_PERCENT_EXCITABILITY: &str = "excitability was a percent and is now a fraction";
 pub const NOTE_AREA_IN_ROOT: &str = "the area was in the root region or in no region and is in the added region";
 pub const NOTE_AREA_SEVERAL_REGIONS: &str = "the area is listed by several regions; the first by id keeps it";
 pub const NOTE_REGION_NO_PARENT: &str = "the region has no known parent and is under the root";
 pub const NOTE_SEVERAL_ROOTS: &str = "several regions have no parent; the first by id is the root";
 pub const NOTE_ROOT_MADE_UP: &str = "the genome has no root region; one was made";
+pub const NOTE_TYPE_INFERRED: &str = "the morphology has no type; it was taken from the parameters, as the old core does";
 pub const NOTE_REPEATED_VECTORS: &str = "repeated vectors were removed";
 pub const NOTE_TIMESTEP_UNUSABLE: &str = "the burst time is not usable; the default was used";
 pub const NOTE_REGION_ID_DERIVED: &str = "the region id is not a version 7 UUID and was derived";

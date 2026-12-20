@@ -1,0 +1,605 @@
+//! Saving and loading a genome as a compact binary file.
+//!
+//! The file holds only what defines the genome: the regions, the areas with their neuron settings,
+//! the connectivity rules that are not built in, and for each mapping entry its rule, the two
+//! layouts its mapper was made for, and its synapse parameters. Everything derived (the mapper of
+//! each entry, and so every connected pair) is rebuilt on loading, through [`GenomeBuilder`], so
+//! that a file can never hand the engine data that was not checked.
+//!
+//! Layout of the file: the marker, the schema number, the index size level, the kind, the checksum
+//! of what follows, then the saved form in `postcard`. See [`GenomeStorageLiteOrFull::to_file_bytes`].
+
+use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
+use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::basis::cortical_area::{CSTNeurogenesisTag, CorticalTypedEnum};
+use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
+    add_innate_connectivity_rules, ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum,
+};
+use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
+use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionContainerUniversal, BrainRegionHierarchyContextInner};
+use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder, GenomeBuilderError};
+use crate::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
+use feagi_basis::target_frequency::TargetFrequency;
+use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutParameters};
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{
+    ConnectivityRuleMapper, ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError,
+};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{
+    SMVoxelToVoxelSynaptogenesisGeneratorParametersTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag,
+};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+
+//region File Constants
+
+/// The first bytes of every genome file, so that any program can tell it from a JSON file
+pub const GENOME_FILE_MARKER: [u8; 8] = *b"FEAGIGEN";
+
+/// The schema number of the layout of the saved form. Files are made again from their originals
+/// when it changes, until the first launch
+pub const GENOME_FILE_SCHEMA: u16 = 8;
+
+/// The kind byte of a genome that holds generators only
+const GENOME_FILE_KIND_LITE: u8 = 0;
+
+/// The kind byte reserved for a genome that can hold stored neuron data
+const GENOME_FILE_KIND_FULL: u8 = 1;
+
+const MARKER_LENGTH: usize = GENOME_FILE_MARKER.len();
+const SCHEMA_LENGTH: usize = core::mem::size_of::<u16>();
+const CHECKSUM_LENGTH: usize = core::mem::size_of::<u32>();
+const INDEX_SIZE_OFFSET: usize = MARKER_LENGTH + SCHEMA_LENGTH;
+const KIND_OFFSET: usize = INDEX_SIZE_OFFSET + 1;
+const CHECKSUM_OFFSET: usize = KIND_OFFSET + 1;
+
+/// Length of the header, which is followed by the saved form
+pub const GENOME_FILE_HEADER_LENGTH: usize = CHECKSUM_OFFSET + CHECKSUM_LENGTH;
+
+//endregion
+
+//region Errors
+
+/// Names a mapping entry in an error
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MappingEntryLocation {
+    pub source: CorticalIdentifier,
+    pub destination: CorticalIdentifier,
+    pub entry: MappingEntryID,
+}
+
+impl core::fmt::Display for MappingEntryLocation {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "mapping entry {} from area {} to area {}", self.entry, self.source, self.destination)
+    }
+}
+
+/// Which end of a mapping entry an error is about
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MappingEnd {
+    Source,
+    Destination,
+}
+
+impl core::fmt::Display for MappingEnd {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            MappingEnd::Source => f.write_str("source"),
+            MappingEnd::Destination => f.write_str("destination"),
+        }
+    }
+}
+
+/// Why a genome could not be saved as a file
+#[derive(Debug, thiserror::Error)]
+pub enum GenomeFileSaveError {
+    #[error("Saving a full genome (one that can hold stored neuron data) is not supported yet")]
+    FullGenomeNotSupported,
+    #[error("Brain region {0} cannot be reached from the root region, so it cannot be put in order, parents first")]
+    UnreachableBrainRegion(BrainRegionID),
+    #[error("{entry} uses cortical area {area}, which is not in the genome")]
+    MissingCorticalArea { entry: MappingEntryLocation, area: CorticalIdentifier },
+    #[error("{entry} uses connectivity rule {rule}, which is not in the genome")]
+    MissingConnectivityRule { entry: MappingEntryLocation, rule: ConnectivityRuleIdentifier },
+    #[error("{entry}: its {end} area is a linear area, which has no voxel layout to map from or to")]
+    LinearArea { entry: MappingEntryLocation, end: MappingEnd },
+    #[error("{entry}: the {end} layout of its mapper does not have the dimensions of its {end} area")]
+    LayoutDoesNotMatchArea { entry: MappingEntryLocation, end: MappingEnd },
+    #[error("{entry}: its rule {rule} cannot make a mapper for its layouts: {error}")]
+    RuleCannotSpawnMapper { entry: MappingEntryLocation, rule: ConnectivityRuleIdentifier, error: ConnectivityRuleMapperInitError },
+    #[error("{entry}: its rule {rule} does not connect the same pairs as its mapper, so a file could not reproduce it")]
+    MapperNotReproducible { entry: MappingEntryLocation, rule: ConnectivityRuleIdentifier },
+    #[error("Cannot put {object} in order, as its ID cannot be encoded: {error}")]
+    CannotEncodeKey { object: &'static str, error: postcard::Error },
+    #[error("Cannot encode the genome: {0}")]
+    Encode(postcard::Error),
+}
+
+/// Why a genome file could not be loaded
+#[derive(Debug, thiserror::Error)]
+pub enum GenomeFileLoadError {
+    #[error("The file is {length} bytes long, which is too short to hold the header of {GENOME_FILE_HEADER_LENGTH} bytes")]
+    TooShort { length: usize },
+    #[error("The file does not start with the genome file marker")]
+    WrongMarker,
+    #[error("The file is of schema {found}, but this core reads schema {expected}")]
+    UnsupportedSchema { found: u16, expected: u16 },
+    #[error("The file was made for index size level {found}, but this core reads level {expected}")]
+    IndexSizeLevelMismatch { found: u8, expected: u8 },
+    #[error("The file holds a full genome (one that can hold stored neuron data), which is not supported yet")]
+    FullGenomeNotSupported,
+    #[error("The file is of unknown kind {0}")]
+    UnknownKind(u8),
+    #[error("The checksum of the file is {computed:#010x}, but it says {stored:#010x}, so the file is damaged")]
+    ChecksumMismatch { stored: u32, computed: u32 },
+    #[error("The content of the file cannot be decoded: {0}")]
+    Decode(postcard::Error),
+    #[error("{0} bytes are left over after the end of the genome")]
+    TrailingBytes(usize),
+    #[error("Brain region {region}: {error}")]
+    BrainRegion { region: BrainRegionID, error: GenomeBuilderError },
+    #[error("Cortical area {area}: {error}")]
+    CorticalArea { area: CorticalIdentifier, error: GenomeBuilderError },
+    #[error("Connectivity rule {rule}: {error}")]
+    ConnectivityRule { rule: ConnectivityRuleIdentifier, error: GenomeBuilderError },
+    #[error("{entry}: cortical area {area} is not in the genome")]
+    MappingMissingCorticalArea { entry: MappingEntryLocation, area: CorticalIdentifier },
+    #[error("{entry}: connectivity rule {rule} is not in the genome")]
+    MappingMissingConnectivityRule { entry: MappingEntryLocation, rule: ConnectivityRuleIdentifier },
+    #[error("{entry}: its {end} area is a linear area, which has no voxel layout to map from or to")]
+    MappingLinearArea { entry: MappingEntryLocation, end: MappingEnd },
+    #[error("{entry}: the {end} layout does not have the dimensions of its {end} area")]
+    MappingLayoutDoesNotMatchArea { entry: MappingEntryLocation, end: MappingEnd },
+    #[error("{entry}: its rule {rule} cannot make a mapper for its layouts: {error}")]
+    MappingRuleCannotSpawnMapper { entry: MappingEntryLocation, rule: ConnectivityRuleIdentifier, error: ConnectivityRuleMapperInitError },
+    #[error("{entry}: {error}")]
+    MappingEntry { entry: MappingEntryLocation, error: GenomeBuilderError },
+}
+
+//endregion
+
+//region Saved Form
+
+/// The root region as saved
+#[derive(Serialize, Deserialize)]
+struct SavedRootRegion {
+    id: BrainRegionID,
+    ancestor: BrainRegionAncestryID,
+    metadata: GenomeObjectMetadata,
+}
+
+/// An inner region as saved
+#[derive(Serialize, Deserialize)]
+struct SavedInnerRegion {
+    id: BrainRegionID,
+    ancestor: BrainRegionAncestryID,
+    metadata: GenomeObjectMetadata,
+    positioning: GenomeObjectPositioning,
+    parent: BrainRegionID,
+}
+
+/// A cortical area as saved
+#[derive(Serialize, Deserialize)]
+#[serde(bound = "")]
+struct SavedArea<FIQ: FeagiIndexQuantization> {
+    id: CorticalIdentifier,
+    metadata: GenomeObjectMetadata,
+    positioning: GenomeObjectPositioning,
+    parent: BrainRegionID,
+    neurogenesis: CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>>,
+}
+
+/// A connectivity rule that is not built in, as saved
+#[derive(Serialize, Deserialize)]
+#[serde(bound = "")]
+struct SavedRule<FIQ: FeagiIndexQuantization> {
+    id: ConnectivityRuleIdentifier,
+    container: ConnectivityRuleMappingContainerEnum<FIQ>,
+}
+
+/// A voxel to voxel mapping entry as saved: the rule and the layouts its mapper was made for, not
+/// the mapper itself
+#[derive(Serialize, Deserialize)]
+#[serde(bound = "")]
+struct SavedMappingEntry<FIQ: FeagiIndexQuantization> {
+    source: CorticalIdentifier,
+    destination: CorticalIdentifier,
+    entry: MappingEntryID,
+    rule: ConnectivityRuleIdentifier,
+    source_layout: NeuronLayoutVoxel<FIQ>,
+    destination_layout: NeuronLayoutVoxel<FIQ>,
+    synapse: SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorParametersTag>,
+}
+
+impl<FIQ: FeagiIndexQuantization> SavedMappingEntry<FIQ> {
+    fn location(&self) -> MappingEntryLocation {
+        MappingEntryLocation { source: self.source, destination: self.destination, entry: self.entry }
+    }
+}
+
+/// What a genome file holds. Every list is sorted by the `postcard` bytes of the ID of each record
+/// (no ID type has an order of its own), except the inner regions, which are put in order parents
+/// first, so that the same genome always gives the same bytes
+#[derive(Serialize, Deserialize)]
+#[serde(bound = "")]
+struct GenomeStorageSaved<FIQ: FeagiIndexQuantization> {
+    target_frequency: TargetFrequency,
+    root_region: SavedRootRegion,
+    inner_regions: Vec<SavedInnerRegion>,
+    areas: Vec<SavedArea<FIQ>>,
+    rules: Vec<SavedRule<FIQ>>,
+    mappings: Vec<SavedMappingEntry<FIQ>>,
+}
+
+//endregion
+
+//region Saving
+
+/// The bytes the ID encodes to, which sort the records of a list
+fn sort_key<T: Serialize>(object: &'static str, id: &T) -> Result<Vec<u8>, GenomeFileSaveError> {
+    postcard::to_allocvec(id).map_err(|error| GenomeFileSaveError::CannotEncodeKey { object, error })
+}
+
+/// A record with the bytes of its ID, which sort the list it is in
+type KeyedRecord<'a, I, R> = (Vec<u8>, &'a I, R);
+
+/// Sorts records by the key made of their ID
+fn sorted_by_key<'a, I: Serialize + 'a, R>(
+    object: &'static str,
+    records: impl Iterator<Item = (&'a I, R)>,
+) -> Result<Vec<KeyedRecord<'a, I, R>>, GenomeFileSaveError> {
+    let mut keyed = Vec::new();
+    for (id, record) in records {
+        keyed.push((sort_key(object, id)?, id, record));
+    }
+    keyed.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(keyed)
+}
+
+/// If both mappers connect the same pairs, in the same order. Mappers of different kinds do not
+fn mappers_connect_same_pairs<FIQ: FeagiIndexQuantization>(left: &ConnectivityRuleMapperEnum<FIQ>, right: &ConnectivityRuleMapperEnum<FIQ>) -> bool {
+    fn same<FIQ: FeagiIndexQuantization, M: ConnectivityRuleMapper<FIQ>>(left: &M, right: &M) -> bool {
+        let (mut left_pairs, mut right_pairs) = (left.iter(), right.iter());
+        if left_pairs.len() != right_pairs.len() {
+            return false;
+        }
+        loop {
+            match (left_pairs.next(), right_pairs.next()) {
+                (None, None) => return true,
+                (Some(a), Some(b)) if a == b => {}
+                _ => return false,
+            }
+        }
+    }
+    // Every kind is named, with no catch-all, so that a kind added later does not compile until it is here
+    match left {
+        ConnectivityRuleMapperEnum::KnownList(l) => matches!(right, ConnectivityRuleMapperEnum::KnownList(r) if same::<FIQ, _>(l, r)),
+        ConnectivityRuleMapperEnum::AllToAll(l) => matches!(right, ConnectivityRuleMapperEnum::AllToAll(r) if same::<FIQ, _>(l, r)),
+        ConnectivityRuleMapperEnum::AllToVoxel(l) => matches!(right, ConnectivityRuleMapperEnum::AllToVoxel(r) if same::<FIQ, _>(l, r)),
+        ConnectivityRuleMapperEnum::Pattern(l) => matches!(right, ConnectivityRuleMapperEnum::Pattern(r) if same::<FIQ, _>(l, r)),
+        ConnectivityRuleMapperEnum::SingleVoxelMap(l) => matches!(right, ConnectivityRuleMapperEnum::SingleVoxelMap(r) if same::<FIQ, _>(l, r)),
+        ConnectivityRuleMapperEnum::VoxelToAll(l) => matches!(right, ConnectivityRuleMapperEnum::VoxelToAll(r) if same::<FIQ, _>(l, r)),
+        ConnectivityRuleMapperEnum::Vector(l) => matches!(right, ConnectivityRuleMapperEnum::Vector(r) if same::<FIQ, _>(l, r)),
+        ConnectivityRuleMapperEnum::Projector(l) => matches!(right, ConnectivityRuleMapperEnum::Projector(r) if same::<FIQ, _>(l, r)),
+        ConnectivityRuleMapperEnum::Function(l) => matches!(right, ConnectivityRuleMapperEnum::Function(r) if same::<FIQ, _>(l, r)),
+    }
+}
+
+/// The voxel dimensions of an area, or `None` if it is a linear area
+fn voxel_dimensions<FIQ: FeagiIndexQuantization>(
+    context: &CorticalLayoutContextEnum<FIQ>,
+) -> Option<&feagi_basis::neurons::DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant>> {
+    match context {
+        CorticalLayoutContextEnum::Voxel(dimensions) => Some(dimensions),
+        CorticalLayoutContextEnum::Linear(_) => None,
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
+    /// Makes the saved form of a genome, checking that every mapping entry can be rebuilt from it
+    fn from_lite(genome: &GenomeStorageLite<FIQ>) -> Result<Self, GenomeFileSaveError> {
+        let root = &genome.root_brain_region;
+        let root_region = SavedRootRegion {
+            id: *root.get_root_id(),
+            ancestor: *root.get_ancestor_id(),
+            metadata: root.get_metadata().clone(),
+        };
+
+        let inner_regions = Self::ordered_inner_regions(genome)?;
+
+        let mut areas = Vec::new();
+        for (_, id, area) in sorted_by_key("a cortical area", genome.cortical_areas.iter())? {
+            areas.push(SavedArea {
+                id: *id,
+                metadata: area.metadata.clone(),
+                positioning: area.positioning,
+                parent: area.parent_region,
+                neurogenesis: area.neurogenesis.clone(),
+            });
+        }
+
+        let mut rules = Vec::new();
+        for (_, id, container) in sorted_by_key("a connectivity rule", genome.connectivity_rules.iter())? {
+            if container.can_be_stored_in_genome() {
+                rules.push(SavedRule { id: *id, container: container.clone() });
+            }
+        }
+
+        let mut mappings = Vec::new();
+        for (_, identifier, container) in sorted_by_key("a cortical mapping", genome.mappings_voxel_to_voxel.iter())? {
+            for (_, entry_id, entry) in sorted_by_key("a mapping entry", container.get_mappings().iter())? {
+                mappings.push(Self::saved_mapping_entry(genome, identifier, *entry_id, entry.connectivity_rule_id(), entry.synapse_model_parameters())?);
+            }
+        }
+
+        Ok(Self { target_frequency: genome.target_frequency, root_region, inner_regions, areas, rules, mappings })
+    }
+
+    /// The inner regions, parents first, and by their keys within the same depth
+    fn ordered_inner_regions(genome: &GenomeStorageLite<FIQ>) -> Result<Vec<SavedInnerRegion>, GenomeFileSaveError> {
+        let mut remaining = sorted_by_key("a brain region", genome.inner_brain_regions.iter())?;
+        let mut placed: HashSet<BrainRegionID> = HashSet::new();
+        placed.insert(*genome.root_brain_region.get_root_id());
+        let mut ordered = Vec::new();
+        while !remaining.is_empty() {
+            let (ready, rest): (Vec<_>, Vec<_>) = remaining
+                .into_iter()
+                .partition(|(_, _, region): &(Vec<u8>, &BrainRegionID, &BrainRegionContainer<BrainRegionHierarchyContextInner>)| {
+                    placed.contains(&region.hierarchy.parent_region)
+                });
+            if ready.is_empty() {
+                // Only a loop or a missing parent leaves regions that never become ready
+                return Err(GenomeFileSaveError::UnreachableBrainRegion(*rest[0].1));
+            }
+            for (_, id, region) in ready {
+                placed.insert(*id);
+                ordered.push(SavedInnerRegion {
+                    id: *id,
+                    ancestor: *region.get_ancestor_id(),
+                    metadata: region.get_metadata().clone(),
+                    positioning: region.hierarchy.positioning,
+                    parent: region.hierarchy.parent_region,
+                });
+            }
+            remaining = rest;
+        }
+        Ok(ordered)
+    }
+
+    /// The saved form of one mapping entry, after checking that its rule and its two layouts
+    /// rebuild the same connected pairs as its mapper
+    fn saved_mapping_entry(
+        genome: &GenomeStorageLite<FIQ>,
+        identifier: &CorticalMappingVoxelToVoxelIdentifier,
+        entry_id: MappingEntryID,
+        rule_id: ConnectivityRuleIdentifier,
+        synapse: &SMV2VData<feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
+    ) -> Result<SavedMappingEntry<FIQ>, GenomeFileSaveError> {
+        let entry = MappingEntryLocation { source: identifier.source, destination: identifier.destination, entry: entry_id };
+        let SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) = synapse;
+        let mapper = generator.connectivity_rule();
+
+        let area_context = |area: &CorticalIdentifier| {
+            genome
+                .cortical_areas
+                .get(area)
+                .map(|container| container.neurogenesis.get_layout_cortical_context::<FIQ>())
+                .ok_or(GenomeFileSaveError::MissingCorticalArea { entry, area: *area })
+        };
+        let rule = genome
+            .connectivity_rules
+            .get(&rule_id)
+            .ok_or(GenomeFileSaveError::MissingConnectivityRule { entry, rule: rule_id })?;
+
+        let (source_context, destination_context) = (area_context(&identifier.source)?, area_context(&identifier.destination)?);
+        for (end, context, layout) in [
+            (MappingEnd::Source, &source_context, mapper.source_layout()),
+            (MappingEnd::Destination, &destination_context, mapper.destination_layout()),
+        ] {
+            let dimensions = voxel_dimensions(context).ok_or(GenomeFileSaveError::LinearArea { entry, end })?;
+            if *dimensions != layout.get_cortical_layout_context() {
+                return Err(GenomeFileSaveError::LayoutDoesNotMatchArea { entry, end });
+            }
+        }
+
+        let rebuilt = rule
+            .spawn_mapper(mapper.source_layout().clone(), mapper.destination_layout().clone())
+            .map_err(|error| GenomeFileSaveError::RuleCannotSpawnMapper { entry, rule: rule_id, error })?;
+        if !mappers_connect_same_pairs(&rebuilt, mapper) {
+            return Err(GenomeFileSaveError::MapperNotReproducible { entry, rule: rule_id });
+        }
+
+        Ok(SavedMappingEntry {
+            source: identifier.source,
+            destination: identifier.destination,
+            entry: entry_id,
+            rule: rule_id,
+            source_layout: mapper.source_layout().clone(),
+            destination_layout: mapper.destination_layout().clone(),
+            synapse: synapse.copy_parameters(),
+        })
+    }
+}
+
+//endregion
+
+//region Loading
+
+impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
+    /// Builds the genome through [`GenomeBuilder`], which checks every object. Nothing here trusts
+    /// the file: the mappers are made again from the rules and the layouts
+    fn into_lite(self) -> Result<GenomeStorageLite<FIQ>, GenomeFileLoadError> {
+        let root_id = self.root_region.id;
+        let mut builder = GenomeBuilder::<FIQ>::init_void(
+            self.root_region.metadata,
+            self.target_frequency,
+            BrainRegionIDBuilder::Specific(root_id, self.root_region.ancestor),
+        );
+
+        // Parents come first in the file, so a parent that is missing or comes later is an error,
+        // and so is a loop
+        for region in self.inner_regions {
+            builder
+                .add_brain_region(
+                    region.metadata,
+                    region.positioning,
+                    region.parent,
+                    BrainRegionIDBuilder::Specific(region.id, region.ancestor),
+                )
+                .map_err(|error| GenomeFileLoadError::BrainRegion { region: region.id, error })?;
+        }
+
+        let mut area_contexts: HashMap<CorticalIdentifier, CorticalLayoutContextEnum<FIQ>> = HashMap::new();
+        for area in self.areas {
+            let context = area.neurogenesis.get_layout_cortical_context::<FIQ>();
+            builder
+                .add_cortical_area_with_neurogenesis_and_specific_id(
+                    area.metadata,
+                    area.positioning,
+                    area.parent,
+                    area.id,
+                    area.neurogenesis.into_storage_or_generator::<FIQ>(),
+                )
+                .map_err(|error| GenomeFileLoadError::CorticalArea { area: area.id, error })?;
+            area_contexts.insert(area.id, context);
+        }
+
+        // The rules the entries are spawned from, which the builder does not give back
+        let mut rules: HashMap<ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<FIQ>> = HashMap::new();
+        add_innate_connectivity_rules(|(id, container)| _ = rules.insert(id, container));
+        for rule in self.rules {
+            let copy = rule.container.clone();
+            builder
+                .add_connectivity_rule_with_container(rule.id, rule.container)
+                .map_err(|error| GenomeFileLoadError::ConnectivityRule { rule: rule.id, error })?;
+            rules.insert(rule.id, copy);
+        }
+
+        for mapping in self.mappings {
+            let entry = mapping.location();
+            let rule = rules
+                .get(&mapping.rule)
+                .ok_or(GenomeFileLoadError::MappingMissingConnectivityRule { entry, rule: mapping.rule })?;
+            for (end, area, layout) in [
+                (MappingEnd::Source, &mapping.source, &mapping.source_layout),
+                (MappingEnd::Destination, &mapping.destination, &mapping.destination_layout),
+            ] {
+                let context = area_contexts
+                    .get(area)
+                    .ok_or(GenomeFileLoadError::MappingMissingCorticalArea { entry, area: *area })?;
+                let dimensions = voxel_dimensions(context).ok_or(GenomeFileLoadError::MappingLinearArea { entry, end })?;
+                if *dimensions != layout.get_cortical_layout_context() {
+                    return Err(GenomeFileLoadError::MappingLayoutDoesNotMatchArea { entry, end });
+                }
+            }
+            let mapper = rule
+                .spawn_mapper(mapping.source_layout, mapping.destination_layout)
+                .map_err(|error| GenomeFileLoadError::MappingRuleCannotSpawnMapper { entry, rule: mapping.rule, error })?;
+            let SMV2VData::Multiplier(parameters) = mapping.synapse.into_generator_with_mapper(mapper);
+            let synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>> = SMV2VData::Multiplier(parameters.into());
+            builder
+                .add_cortical_mapping_entry_voxel_to_voxel(mapping.source, mapping.destination, mapping.rule, synaptogenesis, Some(mapping.entry))
+                .map_err(|error| GenomeFileLoadError::MappingEntry { entry, error })?;
+        }
+
+        Ok(builder.export_as_storage_genome_lite())
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> Serialize for GenomeStorageLite<FIQ> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        GenomeStorageSaved::from_lite(self)
+            .map_err(serde::ser::Error::custom)?
+            .serialize(serializer)
+    }
+}
+
+impl<'de, FIQ: FeagiIndexQuantization> Deserialize<'de> for GenomeStorageLite<FIQ> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        GenomeStorageSaved::<FIQ>::deserialize(deserializer)?
+            .into_lite()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+//endregion
+
+//region File Bytes
+
+impl<FIQ: FeagiIndexQuantization> GenomeStorageLiteOrFull<FIQ> {
+    /// The genome as the bytes of a genome file: the marker `FEAGIGEN`, the schema number (2 bytes,
+    /// little-endian), the index size level (1 byte), the kind (1 byte), the checksum of what
+    /// follows (4 bytes, little-endian, CRC-32), then the saved form in `postcard`.
+    ///
+    /// The same genome always gives the same bytes. Opening and writing the file is left to the
+    /// caller. Fails for a full genome, which cannot be saved yet, and for a mapping entry whose
+    /// rule and layouts could not rebuild it
+    pub fn to_file_bytes(&self) -> Result<Vec<u8>, GenomeFileSaveError> {
+        let genome = match self {
+            GenomeStorageLiteOrFull::Lite(genome) => genome,
+            GenomeStorageLiteOrFull::Full(_) => return Err(GenomeFileSaveError::FullGenomeNotSupported),
+        };
+        let content = postcard::to_allocvec(&GenomeStorageSaved::from_lite(genome)?).map_err(GenomeFileSaveError::Encode)?;
+        let mut bytes = Vec::with_capacity(GENOME_FILE_HEADER_LENGTH + content.len());
+        bytes.extend_from_slice(&GENOME_FILE_MARKER);
+        bytes.extend_from_slice(&GENOME_FILE_SCHEMA.to_le_bytes());
+        bytes.push(FIQ::LEVEL as u8);
+        bytes.push(GENOME_FILE_KIND_LITE);
+        bytes.extend_from_slice(&crc32fast::hash(&content).to_le_bytes());
+        bytes.extend_from_slice(&content);
+        Ok(bytes)
+    }
+
+    /// Reads the bytes of a genome file made by [`Self::to_file_bytes`]. Checks the marker, the
+    /// schema, the index size level, the kind and the checksum, then builds the genome through
+    /// [`GenomeBuilder`], so that anything the file holds is checked. Never panics, whatever the bytes
+    pub fn from_file_bytes(bytes: &[u8]) -> Result<Self, GenomeFileLoadError> {
+        if bytes.len() < GENOME_FILE_HEADER_LENGTH {
+            return Err(GenomeFileLoadError::TooShort { length: bytes.len() });
+        }
+        if bytes[..MARKER_LENGTH] != GENOME_FILE_MARKER {
+            return Err(GenomeFileLoadError::WrongMarker);
+        }
+        let found_schema = u16::from_le_bytes([bytes[MARKER_LENGTH], bytes[MARKER_LENGTH + 1]]);
+        if found_schema != GENOME_FILE_SCHEMA {
+            return Err(GenomeFileLoadError::UnsupportedSchema { found: found_schema, expected: GENOME_FILE_SCHEMA });
+        }
+        let expected_level = FIQ::LEVEL as u8;
+        if bytes[INDEX_SIZE_OFFSET] != expected_level {
+            return Err(GenomeFileLoadError::IndexSizeLevelMismatch { found: bytes[INDEX_SIZE_OFFSET], expected: expected_level });
+        }
+        match bytes[KIND_OFFSET] {
+            GENOME_FILE_KIND_LITE => {}
+            GENOME_FILE_KIND_FULL => return Err(GenomeFileLoadError::FullGenomeNotSupported),
+            other => return Err(GenomeFileLoadError::UnknownKind(other)),
+        }
+        let stored = u32::from_le_bytes([
+            bytes[CHECKSUM_OFFSET],
+            bytes[CHECKSUM_OFFSET + 1],
+            bytes[CHECKSUM_OFFSET + 2],
+            bytes[CHECKSUM_OFFSET + 3],
+        ]);
+        let content = &bytes[GENOME_FILE_HEADER_LENGTH..];
+        let computed = crc32fast::hash(content);
+        if stored != computed {
+            return Err(GenomeFileLoadError::ChecksumMismatch { stored, computed });
+        }
+
+        let (saved, left_over) = postcard::take_from_bytes::<GenomeStorageSaved<FIQ>>(content).map_err(GenomeFileLoadError::Decode)?;
+        if !left_over.is_empty() {
+            return Err(GenomeFileLoadError::TrailingBytes(left_over.len()));
+        }
+        Ok(GenomeStorageLiteOrFull::Lite(saved.into_lite()?))
+    }
+}
+
+//endregion
+
+#[cfg(test)]
+mod tests;

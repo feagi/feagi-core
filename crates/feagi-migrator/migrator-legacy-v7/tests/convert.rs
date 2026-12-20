@@ -76,6 +76,39 @@ fn vectors(list: Value) -> Value {
     json!({"type": "vectors", "class": "custom", "parameters": {"vectors": list}})
 }
 
+/// The morphologies with every one of the 30 core names present, so that the old core would use the
+/// file's own definitions. The ones not given are empty function definitions
+fn with_all_core_rules(mut morphologies: Value) -> Value {
+    for name in CORE_RULE_NAMES {
+        if morphologies.get(name).is_none() {
+            morphologies[name] = json!({"type": "functions", "class": "core", "parameters": {}});
+        }
+    }
+    morphologies
+}
+
+fn functions() -> Value {
+    json!({"type": "functions", "class": "core", "parameters": {}})
+}
+
+fn tile_composite() -> Value {
+    json!({"type": "composite", "class": "core", "parameters": {"src_seed": [0, 0, 0], "src_pattern": [[0, 1]], "mapper_morphology": "projector"}})
+}
+
+/// The areas `A` (first size) and `B` (second size), the first connected to the second by the morphology
+fn sized_pair_with(morphology_name: &str, morphology: Value, sizes: ([u32; 3], [u32; 3])) -> Migrated {
+    let (a, b) = (custom(1), custom(2));
+    let mut first = area("A", sizes.0, 1);
+    connect(&mut first, &b, rule(morphology_name));
+    run(&genome(vec![(a, first), (b, area("B", sizes.1, 1))], json!({ morphology_name: morphology })))
+}
+
+/// The connected pairs of the only connection, from the built genome: source x, y, z, rank, destination x, y, z, rank
+fn pairs_of(migrated: &Migrated) -> Vec<Vec<u64>> {
+    let dump = migrated.dump();
+    serde_json::from_value(serde_json::to_value(&dump.connections[0].pairs).unwrap()).unwrap()
+}
+
 fn genome(areas: Vec<(String, Value)>, morphologies: Value) -> GenomeV7 {
     genome_with_regions(areas, morphologies, json!({}))
 }
@@ -176,12 +209,78 @@ fn any_to_steps_is_a_vector() {
 }
 
 #[test]
-fn any_other_pattern_is_skipped() {
-    // A wildcard on the source side next to an exact number is a selection, not "any"
-    let migrated = pair_with("m", patterns(json!([[["*", "*", 0], ["?", "?", 1]]])), [3, 3, 3]);
-    assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_PATTERN));
-    let migrated = pair_with("m", patterns(json!([[["*", "*", "*"], ["!", "?", "?"]]])), [3, 3, 3]);
-    assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_PATTERN));
+fn a_selection_on_the_source_side_is_a_pattern_rule() {
+    // y = 0 on the source side selects, so no simple rule says it. Each of the 9 voxels connects to the
+    // same x, the next y and z 0 to 1: 18 pairs
+    let migrated = pair_with("m", patterns(json!([[["*", 0, "*"], ["?", "?+1", "0..1"]]])), [3, 3, 3]);
+    let connection = only_connection(&migrated);
+    assert!(connection.converted, "{:?}", connection.skip_reason);
+    assert_eq!(migrated.report.rules[0].form, "pattern");
+    assert_eq!(connection.pairs, Some(18));
+    let pairs = pairs_of(&migrated);
+    assert!(pairs.contains(&vec![2, 0, 2, 0, 2, 1, 1, 0]) && pairs.contains(&vec![0, 0, 0, 0, 0, 1, 0, 0]));
+    // The destination axes use every kind of element
+    let migrated = pair_with("m", patterns(json!([[["*", "*", "*"], ["!", "?-1:?+1", "?+"]]])), [3, 3, 3]);
+    assert!(only_connection(&migrated).converted);
+    assert_eq!(migrated.report.rules[0].form, "pattern");
+}
+
+#[test]
+fn several_pairs_are_one_pattern_rule_and_a_voxel_reached_twice_is_one_pair() {
+    let overlapping = patterns(json!([[[0, 0, 0], ["*", 0, 0]], [[0, 0, 0], [1, 0, 0]], [[1, 0, 0], [1, 0, 0]]]));
+    let migrated = pair_with("m", overlapping, [2, 1, 1]);
+    assert!(only_connection(&migrated).converted);
+    assert_eq!(migrated.report.rules[0].form, "pattern");
+    // (0,0,0) to both voxels, once each, and (1,0,0) to (1,0,0)
+    assert_eq!(only_connection(&migrated).pairs, Some(3));
+}
+
+#[test]
+fn a_pattern_with_nothing_readable_or_exact_is_skipped_with_its_own_reason() {
+    for (pairs, reason) in [
+        (json!([]), SKIP_CONNECTION_PATTERN),
+        (json!([[["*", "*", "*"], ["nonsense", "?", "?"]]]), SKIP_CONNECTION_PATTERN_UNREADABLE),
+        (json!([[["*", "*"], ["*", "*", "*"]]]), SKIP_CONNECTION_PATTERN_UNREADABLE),
+        (json!([[[0, 0, 0], [3_000_000_000_i64, 0, 0]]]), SKIP_CONNECTION_PATTERN_TOO_LARGE),
+        // The old core turns the end of this range into billions, the new rule into none
+        (json!([[["*", "*", "*"], ["?-5:?-3", "?", "?"]]]), SKIP_CONNECTION_PATTERN_RANGE_BELOW_ZERO),
+        (json!([[["*", "*", "*"], ["?", "?", "?-2:?-2"]]]), SKIP_CONNECTION_PATTERN_RANGE_BELOW_ZERO),
+        // The old core's end of this range overflows
+        (json!([[["*", "*", "*"], ["0..2147483647", "?", "?"]]]), SKIP_CONNECTION_PATTERN_TOO_LARGE),
+    ] {
+        let migrated = pair_with("m", patterns(pairs.clone()), [3, 3, 3]);
+        assert_eq!(skip_reason(&migrated), Some(reason), "{pairs}");
+    }
+}
+
+#[test]
+fn an_offset_that_overflows_the_old_sum_is_skipped_and_a_small_one_is_not() {
+    // Source positions up to 199,999,999 plus 2,000,000,000 do not fit the old core's 32 bit sum
+    let selecting = patterns(json!([[[0, "*", "*"], ["?+2000000000", "?", "?"]]]));
+    for (size, converted) in [(200_000_000u32, false), (4, true)] {
+        let (a, b) = (custom(1), custom(2));
+        let mut first = area("A", [size, 1, 1], 1);
+        connect(&mut first, &b, rule("m"));
+        let migrated = run(&genome(vec![(a, first), (b, area("B", [4, 1, 1], 1))], json!({"m": selecting.clone()})));
+        assert_eq!(only_connection(&migrated).converted, converted, "{size}");
+        if !converted {
+            assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_PATTERN_TOO_LARGE));
+        }
+    }
+}
+
+#[test]
+fn a_relative_range_that_stays_inside_is_converted() {
+    // The same rule is exact when no source position that takes part has its end below 0
+    for pairs in [
+        json!([[["*", "*", "*"], ["?-1:?-1", "?", "?"]]]),
+        json!([[[5, "*", "*"], ["?-5:?-3", "?", "?"]]]),
+        // No source voxel takes part: x = 9 is outside, so there is nothing to compare
+        json!([[[9, "*", "*"], ["?-5:?-3", "?", "?"]]]),
+    ] {
+        let migrated = pair_with("m", patterns(pairs.clone()), [6, 3, 3]);
+        assert!(only_connection(&migrated).converted, "{pairs}: {:?}", skip_reason(&migrated));
+    }
 }
 
 #[test]
@@ -215,7 +314,7 @@ fn repeated_vectors_are_removed() {
 }
 
 #[test]
-fn fixed_points_between_two_pairs_of_sizes_make_two_known_lists() {
+fn fixed_points_are_one_pattern_rule_for_every_pair_of_sizes() {
     let fixed = patterns(json!([
         [[0, 0, 0], [1, 0, 0]],
         [[1, 1, 0], [0, 1, 0]],
@@ -231,10 +330,8 @@ fn fixed_points_between_two_pairs_of_sizes_make_two_known_lists() {
         vec![(a, first), (b, area("B", [2, 2, 1], 1)), (c, third), (d, area("D", [4, 1, 1], 1))],
         json!({"fixed": fixed}),
     ));
-    assert_eq!(migrated.report.rules.len(), 2, "one list per pair of sizes");
-    assert_ne!(migrated.report.rules[0].id, migrated.report.rules[1].id);
-    assert_ne!(migrated.report.rules[0].name, migrated.report.rules[1].name);
-    assert!(migrated.report.rules.iter().all(|rule| rule.form == "known list"));
+    assert_eq!(migrated.report.rules.len(), 1, "the rule does not hold the sizes");
+    assert_eq!(migrated.report.rules[0].form, "pattern");
     let by_pairs: Vec<Option<u64>> = migrated.report.connections.iter().map(|connection| connection.pairs).collect();
     // A to B: the repeated pair once, the point outside A dropped. C to D: (3,0,0) is inside C, the first two are not
     assert_eq!(by_pairs, vec![Some(2), Some(2)]);
@@ -246,19 +343,205 @@ fn fixed_points_between_two_pairs_of_sizes_make_two_known_lists() {
 }
 
 #[test]
-fn the_projector_between_equal_sizes_is_a_zero_vector() {
-    let projector = json!({"type": "functions", "class": "core", "parameters": {}});
-    let migrated = pair_with("projector", projector.clone(), [3, 2, 1]);
+fn the_projector_and_its_transposes_are_built_in_rules_whatever_the_sizes() {
+    // Equal sizes: the rule itself, no stand in
+    let migrated = sized_pair_with("projector", functions(), ([3, 2, 1], [3, 2, 1]));
     assert!(only_connection(&migrated).converted);
-    assert_eq!(migrated.report.rules[0].form, "vector (zero)");
+    assert_eq!(only_connection(&migrated).rule.as_deref(), Some("Projector (built in)"));
     assert_eq!(only_connection(&migrated).pairs, Some(6));
+    assert!(migrated.report.rules.is_empty(), "a built in rule is not made");
 
-    let (a, b) = (custom(1), custom(2));
-    let mut first = area("A", [3, 2, 1], 1);
-    connect(&mut first, &b, rule("projector"));
-    let migrated = run(&genome(vec![(a, first), (b, area("B", [3, 2, 2], 1))], json!({"projector": projector})));
-    assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_PROJECTOR_SIZES));
+    // Different sizes: 4x2 onto 2x2 folds two source voxels into each destination voxel
+    let migrated = sized_pair_with("projector", functions(), ([4, 2, 1], [2, 2, 1]));
+    assert!(only_connection(&migrated).converted);
+    assert_eq!(only_connection(&migrated).pairs, Some(8));
+    assert!(pairs_of(&migrated).contains(&vec![3, 1, 0, 0, 1, 1, 0, 0]));
+    // A smaller source is spread: 1x1 onto 2x1 reaches both voxels
+    let migrated = sized_pair_with("projector", functions(), ([1, 1, 1], [2, 1, 1]));
+    assert_eq!(only_connection(&migrated).pairs, Some(2));
+
+    // Each transpose swaps two axes: source (1,0,0) of the first goes to destination (0,1,0)
+    for (name, rule_name, sizes, expected) in [
+        ("transpose_xy", "Transpose XY (built in)", ([2, 3, 1], [3, 2, 1]), vec![1, 0, 0, 0, 0, 1, 0, 0]),
+        ("transpose_yz", "Transpose YZ (built in)", ([1, 2, 3], [1, 3, 2]), vec![0, 1, 0, 0, 0, 0, 1, 0]),
+        ("transpose_xz", "Transpose XZ (built in)", ([2, 1, 3], [3, 1, 2]), vec![1, 0, 0, 0, 0, 0, 1, 0]),
+    ] {
+        let migrated = sized_pair_with(name, functions(), sizes);
+        let connection = only_connection(&migrated);
+        assert!(connection.converted, "{name}: {:?}", connection.skip_reason);
+        assert_eq!(connection.rule.as_deref(), Some(rule_name));
+        assert_eq!(connection.pairs, Some(6), "{name}");
+        assert!(pairs_of(&migrated).contains(&expected), "{name}");
+    }
 }
+
+#[test]
+fn a_projector_defined_as_vectors_or_patterns_is_wired_by_its_type() {
+    // The old core looks at the name only for functions
+    let (a, b) = (custom(1), custom(2));
+    let mut first = area("A", [3, 1, 1], 1);
+    connect(&mut first, &b, rule("projector"));
+    let morphologies = with_all_core_rules(json!({"projector": vectors(json!([[1, 0, 0]]))}));
+    let migrated = run(&genome(vec![(a, first), (b, area("B", [3, 1, 1], 1))], morphologies));
+    assert_eq!(migrated.report.rules[0].form, "vector");
+    assert_eq!(only_connection(&migrated).pairs, Some(2));
+}
+
+#[test]
+fn last_to_first_first_to_last_sweeper_and_rotator_are_built_in_rules() {
+    let migrated = sized_pair_with("last_to_first", functions(), ([2, 2, 2], [2, 2, 2]));
+    assert_eq!(only_connection(&migrated).rule.as_deref(), Some("Last to First (built in)"));
+    assert_eq!(pairs_of(&migrated), vec![vec![1, 1, 1, 0, 0, 0, 0, 0]]);
+
+    let migrated = sized_pair_with("first_to_last", functions(), ([2, 2, 2], [2, 2, 2]));
+    assert_eq!(only_connection(&migrated).rule.as_deref(), Some("First to Last (built in)"));
+    assert_eq!(pairs_of(&migrated), vec![vec![0, 0, 0, 0, 1, 1, 1, 0]]);
+
+    // Each voxel to the next one, X first, then Y: nothing after the last
+    let migrated = sized_pair_with("sweeper", functions(), ([2, 2, 1], [2, 2, 1]));
+    assert_eq!(only_connection(&migrated).rule.as_deref(), Some("Sweeper (built in)"));
+    let mut pairs = pairs_of(&migrated);
+    pairs.sort();
+    assert_eq!(pairs, vec![vec![0, 0, 0, 0, 1, 0, 0, 0], vec![0, 1, 0, 0, 1, 1, 0, 0], vec![1, 0, 0, 0, 0, 1, 0, 0]]);
+
+    // Three layers: the middle one is the source turned by 0 degrees
+    let migrated = sized_pair_with("rotator_z", functions(), ([2, 2, 1], [2, 2, 3]));
+    let connection = only_connection(&migrated);
+    assert!(connection.converted, "{:?}", connection.skip_reason);
+    assert_eq!(connection.rule.as_deref(), Some("Rotator Z (built in)"));
+    let pairs = pairs_of(&migrated);
+    for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        assert!(pairs.contains(&vec![x, y, 0, 0, x, y, 1, 0]), "({x},{y})");
+    }
+}
+
+#[test]
+fn tile_as_a_composite_folds_a_larger_source_and_repeats_a_smaller_one() {
+    let migrated = sized_pair_with("tile", tile_composite(), ([4, 4, 1], [2, 2, 1]));
+    let connection = only_connection(&migrated);
+    assert!(connection.converted, "{:?}", connection.skip_reason);
+    assert_eq!(connection.rule.as_deref(), Some("Tile (built in)"));
+    assert_eq!(connection.pairs, Some(16));
+    assert!(pairs_of(&migrated).contains(&vec![3, 2, 0, 0, 1, 0, 0, 0]));
+    // 2 onto 4 on one axis: source voxel 1 goes to destination 1 and 3
+    let migrated = sized_pair_with("tile", tile_composite(), ([2, 1, 1], [4, 1, 1]));
+    assert_eq!(only_connection(&migrated).pairs, Some(4));
+}
+
+#[test]
+fn a_name_with_another_type_is_wired_as_the_old_core_does_and_skipped_when_it_has_no_equal() {
+    // Tile as a function makes no synapses in the old core. The old core's definitions would replace
+    // this one, so the file names all 30 core rules
+    let migrated = {
+        let (a, b) = (custom(1), custom(2));
+        let mut first = area("A", [2, 2, 1], 1);
+        connect(&mut first, &b, rule("tile"));
+        run(&genome(vec![(a, first), (b, area("B", [2, 2, 1], 1))], with_all_core_rules(json!({}))))
+    };
+    assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_TILE_AS_FUNCTION));
+    // A composite other than tile is not wired at all
+    let migrated = sized_pair_with("other", tile_composite(), ([2, 2, 1], [2, 2, 1]));
+    assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_COMPOSITE));
+    // A function with no built in rule
+    for name in ["centered_projector", "randomizer", "unknown_thing"] {
+        let migrated = sized_pair_with(name, functions(), ([2, 2, 1], [2, 2, 1]));
+        assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_FUNCTION), "{name}");
+    }
+    // An unknown type
+    let migrated = sized_pair_with("m", json!({"type": "strange", "parameters": {}}), ([2, 2, 1], [2, 2, 1]));
+    assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_TYPE));
+}
+
+#[test]
+fn a_missing_type_is_inferred_from_the_parameters_like_the_old_core_does() {
+    let two = [3, 1, 1];
+    // vectors, patterns, composite, functions (empty parameters, a `function` key, no parameters)
+    for (name, definition, form) in [
+        ("m", json!({"parameters": {"vectors": [[1, 0, 0]]}}), Some("vector")),
+        ("m", json!({"parameters": {"patterns": [[["*", 0, "*"], ["?", "?", "?"]]]}}), Some("pattern")),
+        ("tile", json!({"parameters": {"src_seed": [0, 0, 0], "src_pattern": [[0, 1]], "mapper_morphology": "projector"}}), None),
+        ("projector", json!({"parameters": {}}), None),
+        ("projector", json!({"parameters": {"function": "x"}}), None),
+        ("projector", json!({}), None),
+    ] {
+        let (a, b) = (custom(1), custom(2));
+        let mut first = area("A", two, 1);
+        connect(&mut first, &b, rule(name));
+        let migrated = run(&genome(vec![(a, first), (b, area("B", two, 1))], with_all_core_rules(json!({ name: definition.clone() }))));
+        let connection = only_connection(&migrated);
+        assert!(connection.converted, "{definition}: {:?}", connection.skip_reason);
+        assert!(connection.notes.iter().any(|note| note == NOTE_TYPE_INFERRED), "{definition}");
+        if let Some(form) = form {
+            assert_eq!(migrated.report.rules[0].form, form);
+        }
+    }
+    // A type that is present but unknown stays skipped, and a missing one that names nothing too
+    for definition in [json!({"type": "strange", "parameters": {}}), json!({"parameters": {"something": 1}})] {
+        let migrated = sized_pair_with("m", definition.clone(), (two, two));
+        assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_TYPE), "{definition}");
+    }
+}
+
+//region The old core's own definitions of the core rules
+
+/// A genome whose morphology `block_to_block` is the vector (1, 0, 0), as some files define it, with a
+/// connection that uses it between two areas of 3x1x1
+fn block_to_block_genome(morphologies: Value) -> GenomeV7 {
+    let (a, b) = (custom(1), custom(2));
+    let mut first = area("A", [3, 1, 1], 1);
+    connect(&mut first, &b, rule("block_to_block"));
+    genome(vec![(a, first), (b, area("B", [3, 1, 1], 1))], morphologies)
+}
+
+#[test]
+fn when_a_core_rule_is_missing_the_old_cores_definitions_replace_the_files() {
+    let file_definition = vectors(json!([[1, 0, 0]]));
+    // 29 names are there and `last_to_first` is not: the file's definition of `block_to_block` is replaced
+    let mut morphologies = with_all_core_rules(json!({ "block_to_block": file_definition.clone() }));
+    morphologies.as_object_mut().unwrap().remove("last_to_first");
+    let migrated = run(&block_to_block_genome(morphologies));
+    let report = &migrated.report.core_rules;
+    assert!(report.replaced);
+    assert_eq!(report.missing, vec!["last_to_first".to_string()]);
+    assert_eq!(report.used_and_different, vec!["block_to_block".to_string()]);
+    assert!(report.used_and_added.is_empty());
+    assert!(migrated.report.notes.iter().any(|note| note == NOTE_CORE_RULES_REPLACED));
+    // The shipped one is the vector (0, 0, 0): each voxel to itself
+    assert_eq!(pairs_of(&migrated), vec![vec![0, 0, 0, 0, 0, 0, 0, 0], vec![1, 0, 0, 0, 1, 0, 0, 0], vec![2, 0, 0, 0, 2, 0, 0, 0]]);
+}
+
+#[test]
+fn when_all_core_rules_are_there_the_files_definitions_are_used() {
+    let migrated = run(&block_to_block_genome(with_all_core_rules(json!({ "block_to_block": vectors(json!([[1, 0, 0]])) }))));
+    let report = &migrated.report.core_rules;
+    assert!(!report.replaced);
+    assert!(report.missing.is_empty() && report.used_and_different.is_empty());
+    assert!(!migrated.report.notes.iter().any(|note| note == NOTE_CORE_RULES_REPLACED));
+    // The file's vector (1, 0, 0): each voxel to the next, the last has none
+    assert_eq!(pairs_of(&migrated), vec![vec![0, 0, 0, 0, 1, 0, 0, 0], vec![1, 0, 0, 0, 2, 0, 0, 0]]);
+}
+
+#[test]
+fn a_missing_definition_that_a_connection_uses_is_added() {
+    // The file has no `tile`; the old core adds its own, which is a composite, so the connection converts
+    let (a, b) = (custom(1), custom(2));
+    let mut first = area("A", [4, 4, 1], 1);
+    connect(&mut first, &b, rule("tile"));
+    let migrated = run(&genome(vec![(a, first), (b, area("B", [2, 2, 1], 1))], json!({})));
+    assert_eq!(migrated.report.core_rules.used_and_added, vec!["tile".to_string()]);
+    assert_eq!(only_connection(&migrated).rule.as_deref(), Some("Tile (built in)"));
+    assert_eq!(migrated.report.core_rules.missing.len(), 30);
+}
+
+#[test]
+fn a_function_defined_block_to_block_has_no_equal_when_the_file_is_complete() {
+    // Complete file: the file's definition runs, and the old core's function of that name moves positions
+    // past the edge to the last voxel, which the new core does not have
+    let migrated = run(&block_to_block_genome(with_all_core_rules(json!({ "block_to_block": functions() }))));
+    assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_FUNCTION));
+}
+
+//endregion
 
 //endregion
 

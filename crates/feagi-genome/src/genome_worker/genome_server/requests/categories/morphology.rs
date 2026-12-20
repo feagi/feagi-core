@@ -2,8 +2,10 @@
 //! cortical mappings. Converted from the old `morphology` endpoints.
 
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
 use std::collections::HashMap;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::basis::cortical_mapping::voxel_to_voxel::legacy_pattern::LegacyPatterns;
 
 /// A morphology definition, as listed by `Morphologies`
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -28,7 +30,28 @@ pub(crate) enum MorphologyDefinitionParameters {
     #[serde(rename = "vectors")]
     Vectors(Vec<[i32; 3]>),
     #[serde(rename = "patterns")]
-    Patterns(Vec<[i32; 3]>)
+    Patterns(LegacyPatterns)
+}
+
+/// Errors that creating a morphology can respond with. Written by hand, as the generated errors
+/// cannot say what exactly was wrong
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum CreateMorphologyFeagiRequestMessageError {
+    #[error("morphology_type is not a known type")]
+    UnknownMorphologyType,
+    #[error("morphology_parameters do not match the type")]
+    InvalidParameters,
+    /// Says which part of the patterns could not be read, and why
+    #[error("{0}")]
+    UnreadablePattern(String),
+    #[error("A morphology with that name already exists")]
+    MorphologyNameTaken,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl FeagiMessageError for CreateMorphologyFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = CreateMorphologyFeagiRequestMessageError::NotImplemented;
 }
 
 define_request_message_category! {
@@ -101,11 +124,7 @@ define_request_message_category! {
             response: {
                 status: String,
             },
-            error: {
-                UnknownMorphologyType: "morphology_type is not a known type",
-                InvalidParameters: "morphology_parameters do not match the type",
-                MorphologyNameTaken: "A morphology with that name already exists",
-            },
+            error: CreateMorphologyFeagiRequestMessageError,
         },
         "MorphologyProperties": {
             path: "morphology_properties",

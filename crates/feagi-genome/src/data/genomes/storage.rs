@@ -43,6 +43,11 @@ pub struct GenomeStorage<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDe
 }
 
 impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage<FIQ, Density> {
+    /// The refresh rate the genome asks for
+    pub fn get_target_frequency(&self) -> TargetFrequency {
+        self.target_frequency
+    }
+
     pub fn get_root_brain_region(&self) -> &BrainRegionContainer<BrainRegionHierarchyContextRoot> {
         &self.root_brain_region
     }
