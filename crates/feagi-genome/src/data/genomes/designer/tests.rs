@@ -53,7 +53,7 @@ type Processor = FeagiWorker<FeagiStdThreadSpawner, feagi_basis::parallelism::fe
 
 //region The engine
 
-/// What the engine does with the next edit it is sent
+/// What the engine does with the next edit the genome manager sends it
 #[derive(Clone, Copy)]
 enum Fate {
     /// Says it is corrupted, without changing anything
@@ -73,6 +73,8 @@ struct CountingEngine {
     inner: InnerEngine,
     parameters: CountingEngineParameters,
     last_counts: (usize, usize),
+    /// A fate that arrived and waits for the edit it is meant for
+    pending_fate: Option<Fate>,
 }
 
 impl BurstEngineNeuronIo<F> for CountingEngine {}
@@ -89,7 +91,7 @@ impl BurstEngine<F, ()> for CountingEngine {
         visualization_transmitter: (),
     ) -> Result<Self, Self::InitError> {
         let inner = <InnerEngine as BurstEngine<F, ()>>::init_burst_engine(CPURayonBurstEngineInitParameters::default(), engine_index, visualization_transmitter).await?;
-        Ok(Self { inner, parameters, last_counts: (usize::MAX, usize::MAX) })
+        Ok(Self { inner, parameters, last_counts: (usize::MAX, usize::MAX), pending_fate: None })
     }
 
     fn get_connectome_allocator_and_connectome_data(&mut self) -> (&mut Self::ConnectomeAllocator, &mut Self::ConnectomeData) {
@@ -100,15 +102,23 @@ impl BurstEngine<F, ()> for CountingEngine {
         &mut self,
         edit: feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditEnum<F>,
     ) -> Result<Resultant<F>, EditError<F>> {
-        match self.parameters.fates.try_recv() {
-            Ok(Fate::Corrupt) => return Err(EditError::GeneralEngineFailure("the test engine is corrupted on purpose", true)),
-            Ok(Fate::RefuseRemoval) => {
-                if matches!(edit, feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditEnum::CheckRemovals(_)) {
-                    use feagi_connectome::connectome_burst::burst_basis::connectome_editing::CorticalAreaRemovalRefusal;
-                    return Ok(Resultant::CheckRemovals(ConnectomeEditResultantCheckRemovals(Some(CorticalAreaRemovalRefusal::AreaDrivesModulator))));
-                }
+        use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditEnum, CorticalAreaRemovalRefusal};
+        // The burst loop tells the engine its time budget after every resume, and the genome manager asks for metrics, both whenever
+        // they like. A fate waits for an edit of the genome manager, or it would be used up by one of those first
+        let is_genome_edit = matches!(edit, ConnectomeEditEnum::CheckRemovals(_) | ConnectomeEditEnum::CorticalAreaProperties(_) | ConnectomeEditEnum::EditConnectomeStep(_));
+        if self.pending_fate.is_none() {
+            self.pending_fate = self.parameters.fates.try_recv().ok();
+        }
+        match (self.pending_fate, &edit) {
+            (Some(Fate::Corrupt), _) if is_genome_edit => {
+                self.pending_fate = None;
+                return Err(EditError::GeneralEngineFailure("the test engine is corrupted on purpose", true));
             }
-            Err(_) => {}
+            (Some(Fate::RefuseRemoval), ConnectomeEditEnum::CheckRemovals(_)) => {
+                self.pending_fate = None;
+                return Ok(Resultant::CheckRemovals(ConnectomeEditResultantCheckRemovals(Some(CorticalAreaRemovalRefusal::AreaDrivesModulator))));
+            }
+            _ => {}
         }
         self.inner.run_connectome_edit(edit).await
     }
@@ -278,6 +288,13 @@ impl TestBrain {
     }
 
     /// Whether the engine runs bursts, within a time
+    /// Has the burst loop tell the engine a new time budget, and waits until it did. The loop sends that edit itself, whenever its
+    /// rate changes or it resumes, so a fate sent before must still be there for the edit of the genome manager
+    fn let_the_loop_send_its_own_edit(&mut self) {
+        block_on_thread(self.designer.set_target_frequency(TargetFrequency::new_from_frequency(900.0).unwrap())).unwrap();
+        assert!(self.is_bursting());
+    }
+
     fn is_bursting(&mut self) -> bool {
         let before = self.bursts();
         let start = Instant::now();
@@ -574,6 +591,7 @@ fn an_area_the_engine_refuses_to_remove_refuses_the_whole_list_and_changes_nothi
     let mut brain = TestBrain::new(genome);
     let before = dump(&brain.designer);
     brain.fates.send(Fate::RefuseRemoval).unwrap();
+    brain.let_the_loop_send_its_own_edit();
     let error = brain.delete(&[ids.d, ids.e]).unwrap_err();
     assert!(matches!(error, DeleteCorticalAreasError::EngineRefusedRemoval(_)), "{error:?}");
     assert_eq!(dump(&brain.designer), before);
@@ -684,6 +702,7 @@ fn a_corrupted_connectome_refuses_every_edit_and_resume_from_then_on() {
     let (genome, ids) = genome();
     let mut brain = TestBrain::new(genome);
     brain.fates.send(Fate::Corrupt).unwrap();
+    brain.let_the_loop_send_its_own_edit();
     // The check of the connectome is the first edit sent, and the corruption is found there
     assert!(matches!(brain.delete(&[ids.e]), Err(DeleteCorticalAreasError::Connectome(_))));
     assert!(brain.designer.is_engine_damaged());
