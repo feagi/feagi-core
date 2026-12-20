@@ -395,7 +395,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                         if entry.notes.iter().any(|note| note == NOTE_PLASTIC) {
                             counts.plastic_connections += 1;
                         }
-                        converted_connections.push(*converted);
+                        converted_connections.push(converted);
                     }
                     Attempt::ConvertedMemory => {
                         counts.connections_converted += 1;
@@ -480,7 +480,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
 
 /// What happened to one old connection
 enum Attempt {
-    Converted(Box<ConvertedConnection>),
+    Converted(ConvertedConnection),
     /// A connection that became (part of) a memory input or the link to a twin: no mapping entry
     ConvertedMemory,
     Skipped(&'static str),
@@ -594,14 +594,14 @@ fn convert_connection(
     if settings.is_plastic {
         entry.notes.push(NOTE_PLASTIC.to_string());
     }
-    Ok(Attempt::Converted(Box::new(ConvertedConnection {
+    Ok(Attempt::Converted(ConvertedConnection {
         source: source.old_id.to_string(),
         destination: destination_old.to_string(),
         position,
         morphology_id: morphology_id.to_string(),
         rule: rule_name,
         entry_id: entry_id.to_string(),
-    })))
+    }))
 }
 
 /// What became of one memory input

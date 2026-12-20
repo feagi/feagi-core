@@ -794,36 +794,36 @@ fn every_refusal_changes_nothing() {
     let missing_area = Area::quant_from_usize_unchecked(500);
     let missing_bundle = Bundle::quant_from_usize_unchecked(500);
 
-    let mut refused: Vec<(&str, Replace, Box<dyn Fn(&ConnectomeReshapeError<Fiq>) -> bool>)> = Vec::new();
+    let mut refused: Vec<(&str, Replace, fn(&ConnectomeReshapeError<Fiq>) -> bool)> = Vec::new();
     refused.push((
         "list 0",
         plan(vec![placement(gate, driver, None)], vec![subscription(0, 0)], vec![]),
-        Box::new(|e| {
+        |e| {
             matches!(
                 e,
                 ConnectomeReshapeError::ModulationSubscriptionRefused(SubscriptionError::ListZero { index: 0 })
             )
-        }),
+        },
     ));
     refused.push((
         "a modulator that does not exist",
         plan(vec![placement(gate, driver, None)], vec![subscription(1, 4)], vec![]),
-        Box::new(|e| {
+        |e| {
             matches!(
                 e,
                 ConnectomeReshapeError::ModulationSubscriptionRefused(SubscriptionError::ModulatorOutOfRange { index: 0 })
             )
-        }),
+        },
     ));
     refused.push((
         "a mapping that does not exist",
         plan(vec![placement(gate, driver, None)], vec![subscription(1, 0)], vec![(missing_bundle, 1)]),
-        Box::new(|e| matches!(e, ConnectomeReshapeError::ModulationUnknownMapping(_))),
+        |e| matches!(e, ConnectomeReshapeError::ModulationUnknownMapping(_)),
     ));
     refused.push((
         "a previous position that does not exist",
         plan(vec![placement(gate, driver, Some(3))], vec![subscription(1, 0)], vec![(bundle, 1)]),
-        Box::new(|e| matches!(e, ConnectomeReshapeError::ModulationUnknownPrevious(_))),
+        |e| matches!(e, ConnectomeReshapeError::ModulationUnknownPrevious(_)),
     ));
     refused.push((
         "a previous position named twice",
@@ -832,40 +832,40 @@ fn every_refusal_changes_nothing() {
             vec![subscription(1, 0)],
             vec![(bundle, 1)],
         ),
-        Box::new(|e| matches!(e, ConnectomeReshapeError::ModulationPreviousNamedTwice(_))),
+        |e| matches!(e, ConnectomeReshapeError::ModulationPreviousNamedTwice(_)),
     ));
     refused.push((
         "a timing of its own on a driver of two neurons",
         plan(vec![placement(timed, wide, None)], vec![subscription(1, 0)], vec![(bundle, 1)]),
-        Box::new(|e| matches!(e, ConnectomeReshapeError::ModulationDriverNeedsOneNeuron(_))),
+        |e| matches!(e, ConnectomeReshapeError::ModulationDriverNeedsOneNeuron(_)),
     ));
     refused.push((
         "a mapping on list 0",
         plan(vec![placement(gate, driver, None)], vec![subscription(1, 0)], vec![(bundle, 0)]),
-        Box::new(|e| matches!(e, ConnectomeReshapeError::ModulationTargetListIsNone)),
+        |e| matches!(e, ConnectomeReshapeError::ModulationTargetListIsNone),
     ));
     refused.push((
         "a mapping on a list nobody is subscribed to",
         plan(vec![placement(gate, driver, None)], vec![subscription(1, 0)], vec![(bundle, 2)]),
-        Box::new(|e| matches!(e, ConnectomeReshapeError::ModulationTargetListHasNoSubscription)),
+        |e| matches!(e, ConnectomeReshapeError::ModulationTargetListHasNoSubscription),
     ));
     let mut memory_area_of_another_model = plan(vec![placement(memory_freeze, driver, None)], vec![subscription(1, 0)], vec![]);
     memory_area_of_another_model.memory_areas = vec![(target, MemoryModulationIndex::new(1))];
     refused.push((
         "a memory area that is not of the memory neuron model",
         memory_area_of_another_model,
-        Box::new(|e| matches!(e, ConnectomeReshapeError::ModulationNeuronModelHasNone(_))),
+        |e| matches!(e, ConnectomeReshapeError::ModulationNeuronModelHasNone(_)),
     ));
     let single = settings(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::Own { duration_bursts: 2, rest_bursts: 1 });
     refused.push((
         "two timings of their own on one driver",
         plan(vec![placement(single, driver, None), placement(timed, driver, None)], vec![subscription(1, 0), subscription(1, 1)], vec![(bundle, 1)]),
-        Box::new(|e| matches!(e, ConnectomeReshapeError::ModulationDriverHasTwoTimings(_))),
+        |e| matches!(e, ConnectomeReshapeError::ModulationDriverHasTwoTimings(_)),
     ));
     refused.push((
         "a driver that does not exist",
         plan(vec![placement(gate, missing_area, None)], vec![subscription(1, 0)], vec![(bundle, 1)]),
-        Box::new(|e| matches!(e, ConnectomeReshapeError::InvalidCorticalAreaIndex(_))),
+        |e| matches!(e, ConnectomeReshapeError::InvalidCorticalAreaIndex(_)),
     ));
     let mut area_of_another_model = plan(vec![placement(gate, driver, None)], vec![], vec![]);
     let threshold = settings(
@@ -880,14 +880,14 @@ fn every_refusal_changes_nothing() {
     refused.push((
         "a target of a neuron model without modulators",
         area_of_another_model,
-        Box::new(|e| matches!(e, ConnectomeReshapeError::ModulationNeuronModelHasNone(_))),
+        |e| matches!(e, ConnectomeReshapeError::ModulationNeuronModelHasNone(_)),
     ));
     let mut target_that_does_not_exist = plan(vec![placement(threshold, driver, None)], vec![subscription(1, 0)], vec![]);
     target_that_does_not_exist.neuron_areas = vec![(missing_area, NeuronModulationIndex::new(1))];
     refused.push((
         "a target area that does not exist",
         target_that_does_not_exist,
-        Box::new(|e| matches!(e, ConnectomeReshapeError::InvalidCorticalAreaIndex(_))),
+        |e| matches!(e, ConnectomeReshapeError::InvalidCorticalAreaIndex(_)),
     ));
     refused.push((
         "a mapping with two lists",
@@ -896,7 +896,7 @@ fn every_refusal_changes_nothing() {
             vec![subscription(1, 0), subscription(2, 0)],
             vec![(bundle, 1), (bundle, 2)],
         ),
-        Box::new(|e| matches!(e, ConnectomeReshapeError::ModulationTargetNamedTwice)),
+        |e| matches!(e, ConnectomeReshapeError::ModulationTargetNamedTwice),
     ));
 
     for (what, step, is_expected) in refused {
