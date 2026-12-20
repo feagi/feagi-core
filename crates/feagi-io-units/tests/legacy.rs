@@ -162,6 +162,31 @@ fn the_codings_of_the_numbers() {
 }
 
 #[test]
+fn the_sound_units_have_their_letters_and_old_ids_read() {
+    assert_eq!(code(Unit::Sensor(SensorUnit::AudioInput)), *b"aud");
+    assert_eq!(code(Unit::Sensor(SensorUnit::MidiInput)), *b"mid");
+    assert_eq!(code(Unit::Motor(MotorUnit::AudioOutput)), *b"aud");
+    assert_eq!(code(Unit::Motor(MotorUnit::MidiOutput)), *b"mid");
+    // the expression area of a MIDI input, fractional: area 1 and coding 1, with the fractional bit
+    let expression = unit_area_from_id([b'i', b'm', b'i', b'd', 0x11, 0x02, 0x02, 0x01], IdLayout::Today, None, None).expect("reads");
+    assert_eq!(expression.unit(), Unit::Sensor(SensorUnit::MidiInput));
+    assert_eq!((expression.area(), expression.group()), (1, 0x0102));
+    assert_eq!(
+        expression.coding(),
+        AreaCoding::Percentage {
+            values: ValueCount::One,
+            signed: false,
+            frames: Frames::Absolute,
+            placement: Placement::Fractional
+        }
+    );
+    assert!(!expression.hold_last_frame());
+    let notes = unit_area_from_id([b'o', b'm', b'i', b'd', 0x0A, 0x00, 0, 0], IdLayout::Today, None, None).expect("reads");
+    assert_eq!((notes.unit(), notes.area()), (Unit::Motor(MotorUnit::MidiOutput), 0));
+    assert_eq!(notes.coding(), AreaCoding::Grid { frames: Frames::Absolute });
+}
+
+#[test]
 fn the_grid_units_have_their_letters_and_old_ids_read() {
     assert_eq!(code(Unit::Sensor(SensorUnit::MiscInput)), *b"mis");
     assert_eq!(code(Unit::Sensor(SensorUnit::TextInput)), *b"ten");

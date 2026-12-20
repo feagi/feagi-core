@@ -32,6 +32,8 @@ fn sensor_units_keep_their_numbers() {
         (SensorUnit::TextInput, 15),
         (SensorUnit::DepthMap, 16),
         (SensorUnit::ObjectSegmentationInput, 17),
+        (SensorUnit::AudioInput, 18),
+        (SensorUnit::MidiInput, 19),
     ];
     assert_eq!(expected.len(), SensorUnit::ALL.len());
     for (unit, number) in expected {
@@ -56,6 +58,8 @@ fn motor_units_keep_their_numbers() {
         (MotorUnit::TextOutput, 10),
         (MotorUnit::ObjectSegmentationOutput, 11),
         (MotorUnit::PoseEstimation, 12),
+        (MotorUnit::AudioOutput, 13),
+        (MotorUnit::MidiOutput, 14),
     ];
     assert_eq!(expected.len(), MotorUnit::ALL.len());
     for (unit, number) in expected {

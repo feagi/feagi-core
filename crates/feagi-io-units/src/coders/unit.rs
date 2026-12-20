@@ -6,15 +6,17 @@ use core::num::NonZeroU16;
 use super::boolean::BooleanLayout;
 use super::gaze::{is_plane, GazeLayout};
 use super::grid::GridLayout;
+use super::midi::{MidiControl, MidiLayout};
 use super::percentage::{columns_of, PercentageLayout};
 use super::picture::{Colours, PictureLayout, PictureShape};
 use super::pointer::{PointerForm, PointerKind, PointerLayout};
 use super::pose::PoseLayout;
 use super::servo::ServoLayout;
 use super::sliders::{self, SlidersLayout};
+use super::spectrum::SpectrumLayout;
 use super::text::TextLayout;
 use super::CoderError;
-use crate::coding::{AreaCoding, Frames};
+use crate::coding::{AreaCoding, Frames, ValueCount};
 use crate::definition::{CoderRule, UnitDefinition};
 use crate::request::{CheckedUnit, MAX_AREAS};
 
@@ -27,6 +29,7 @@ pub enum AreaCoder {
     Grid(GridLayout),
     Text(TextLayout),
     Pose(PoseLayout),
+    Spectrum(SpectrumLayout),
 }
 
 impl AreaCoder {
@@ -38,6 +41,7 @@ impl AreaCoder {
             Self::Grid(layout) => layout.channels(),
             Self::Text(layout) => layout.channels(),
             Self::Pose(layout) => layout.channels(),
+            Self::Spectrum(layout) => layout.channels(),
         }
     }
 
@@ -50,6 +54,7 @@ impl AreaCoder {
             Self::Grid(layout) => layout.scratch_columns(),
             Self::Text(layout) => layout.scratch_columns(),
             Self::Pose(layout) => layout.scratch_columns(),
+            Self::Spectrum(layout) => layout.scratch_columns(),
         }
     }
 }
@@ -90,6 +95,8 @@ pub enum UnitCoder {
     Gaze(GazeLayout),
     Sliders(SlidersLayout),
     Pointer(PointerLayout),
+    /// The notes and the controls of an instrument, read and written together
+    Midi(MidiLayout),
 }
 
 impl UnitCoder {
@@ -102,6 +109,7 @@ impl UnitCoder {
             Self::Gaze(layout) => layout.scratch_columns(),
             Self::Sliders(layout) => layout.scratch_columns(),
             Self::Pointer(layout) => layout.scratch_columns(),
+            Self::Midi(layout) => layout.scratch_columns(),
         }
     }
 }
@@ -122,7 +130,8 @@ impl CheckedUnit {
             | CoderRule::Picture
             | CoderRule::Grid
             | CoderRule::Text
-            | CoderRule::Pose => {
+            | CoderRule::Pose
+            | CoderRule::Spectrum => {
                 let mut coders = [None; MAX_AREAS];
                 for (index, (slot, area)) in coders.iter_mut().zip(definition.areas).enumerate() {
                     let coding = area.coding.resolve(self.frames(), placement);
@@ -153,10 +162,29 @@ impl CheckedUnit {
                             let [width, height, joints] = size(index);
                             AreaCoder::Pose(PoseLayout::new(channels, width, height, joints)?)
                         }
+                        (CoderRule::Spectrum, AreaCoding::Grid { .. }) => {
+                            let [columns, phase_steps, _] = size(index);
+                            AreaCoder::Spectrum(SpectrumLayout::new(channels, columns, phase_steps)?)
+                        }
                         _ => return Err(CoderError::BadLayout),
                     });
                 }
                 Ok(UnitCoder::Areas(AreaCoders { coders }))
+            }
+            CoderRule::Midi => {
+                let (notes, controls) = (size(0)[0], size(1)[0]);
+                let mut codings = definition.areas.iter().map(|area| area.coding.resolve(self.frames(), placement));
+                match (codings.next(), codings.next()) {
+                    (
+                        Some(AreaCoding::Grid { .. }),
+                        Some(AreaCoding::Percentage {
+                            values: ValueCount::One,
+                            signed: false,
+                            ..
+                        }),
+                    ) if controls as usize == MidiControl::COUNT => Ok(UnitCoder::Midi(MidiLayout::new(channels, notes, placement, depth(1))?)),
+                    _ => Err(CoderError::BadLayout),
+                }
             }
             CoderRule::Servo => Ok(UnitCoder::Servo(ServoLayout::new(
                 channels,
@@ -231,6 +259,13 @@ pub(crate) fn columns_needed(
         }
         CoderRule::Sliders => sliders::columns_of(frames) as u32,
         CoderRule::SpatialPointer | CoderRule::AngularPointer => pointer_form(frames, size[0]).map_or(0, PointerForm::columns),
-        CoderRule::Picture | CoderRule::Grid | CoderRule::Text | CoderRule::Pose => 0,
+        CoderRule::Midi => {
+            if index == 1 {
+                MidiControl::COUNT as u32
+            } else {
+                0
+            }
+        }
+        CoderRule::Picture | CoderRule::Grid | CoderRule::Text | CoderRule::Pose | CoderRule::Spectrum => 0,
     }
 }

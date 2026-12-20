@@ -297,10 +297,36 @@ impl PercentageLayout {
         values: &mut [f32],
         changed: &mut [bool],
     ) -> Result<(), CoderError> {
-        let columns_total = self.scratch_columns();
-        require_len(columns.len(), columns_total)?;
         require_len(values.len(), self.values_total() as usize)?;
         require_len(changed.len(), usize::from(self.channels.get()))?;
+        self.read_columns(voxels, columns)?;
+        let columns = columns.get(..self.scratch_columns()).ok_or(CoderError::BadLayout)?;
+
+        let per_channel = self.columns_per_channel() as usize;
+        let count = self.values.count() as usize;
+        for ((its_columns, its_values), flag) in columns.chunks(per_channel).zip(values.chunks_mut(count)).zip(changed.iter_mut()) {
+            let mut any = false;
+            for (index, value) in its_values.iter_mut().enumerate() {
+                if let Some(read) = self.read_value(its_columns, index) {
+                    *value = read;
+                    any = true;
+                }
+            }
+            if any {
+                *flag = true;
+            } else if self.zero_when_silent {
+                its_values.iter_mut().for_each(|value| *value = 0.0);
+                *flag = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// Clears the columns and adds up the voxels of one burst in them. `columns` is scratch with
+    /// one entry per column of the area.
+    pub(crate) fn read_columns<'v>(&self, voxels: impl Iterator<Item = &'v Voxel> + Clone, columns: &mut [Column]) -> Result<(), CoderError> {
+        let columns_total = self.scratch_columns();
+        require_len(columns.len(), columns_total)?;
         let columns = columns.get_mut(..columns_total).ok_or(CoderError::BadLayout)?;
         columns.iter_mut().for_each(Column::clear);
 
@@ -329,29 +355,11 @@ impl PercentageLayout {
                 }
             }
         }
-
-        let per_channel = self.columns_per_channel() as usize;
-        let count = self.values.count() as usize;
-        for ((its_columns, its_values), flag) in columns.chunks(per_channel).zip(values.chunks_mut(count)).zip(changed.iter_mut()) {
-            let mut any = false;
-            for (index, value) in its_values.iter_mut().enumerate() {
-                if let Some(read) = self.read_value(its_columns, index) {
-                    *value = read;
-                    any = true;
-                }
-            }
-            if any {
-                *flag = true;
-            } else if self.zero_when_silent {
-                its_values.iter_mut().for_each(|value| *value = 0.0);
-                *flag = true;
-            }
-        }
         Ok(())
     }
 
     /// The value at `index` of a channel, or `None` when its columns have no voxels.
-    fn read_value(&self, columns: &[Column], index: usize) -> Option<f32> {
+    pub(crate) fn read_value(&self, columns: &[Column], index: usize) -> Option<f32> {
         let depth = self.depth.get();
         if !self.signed {
             let column = columns.get(index)?;

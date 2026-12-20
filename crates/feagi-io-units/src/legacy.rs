@@ -72,6 +72,8 @@ pub const fn code(unit: Unit) -> [u8; 3] {
             SensorUnit::TextInput => *b"ten",
             SensorUnit::DepthMap => *b"dpt",
             SensorUnit::ObjectSegmentationInput => *b"seg",
+            SensorUnit::AudioInput => *b"aud",
+            SensorUnit::MidiInput => *b"mid",
         },
         Unit::Motor(unit) => match unit {
             MotorUnit::RotaryMotor => *b"mot",
@@ -87,6 +89,8 @@ pub const fn code(unit: Unit) -> [u8; 3] {
             MotorUnit::TextOutput => *b"ten",
             MotorUnit::ObjectSegmentationOutput => *b"seg",
             MotorUnit::PoseEstimation => *b"pos",
+            MotorUnit::AudioOutput => *b"aud",
+            MotorUnit::MidiOutput => *b"mid",
         },
     }
 }

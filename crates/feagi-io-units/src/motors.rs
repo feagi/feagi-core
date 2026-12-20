@@ -36,6 +36,10 @@ pub enum MotorUnit {
     ObjectSegmentationOutput,
     /// The places of joints: one layer of depth per joint, and the strength is the confidence
     PoseEstimation,
+    /// A sound spectrum: X is the frequency column, Y the phase step, and the strength the magnitude
+    AudioOutput,
+    /// One instrument: its notes in one area and its controls in another
+    MidiOutput,
 }
 
 impl MotorUnit {
@@ -54,6 +58,8 @@ impl MotorUnit {
         Self::TextOutput,
         Self::ObjectSegmentationOutput,
         Self::PoseEstimation,
+        Self::AudioOutput,
+        Self::MidiOutput,
     ];
 
     /// The table entry of this unit.
@@ -72,6 +78,8 @@ impl MotorUnit {
             Self::TextOutput => &TEXT_OUTPUT,
             Self::ObjectSegmentationOutput => &OBJECT_SEGMENTATION_OUTPUT,
             Self::PoseEstimation => &POSE_ESTIMATION,
+            Self::AudioOutput => &AUDIO_OUTPUT,
+            Self::MidiOutput => &MIDI_OUTPUT,
         }
     }
 }
@@ -251,4 +259,32 @@ const POSE_ESTIMATION: UnitDefinition = UnitDefinition {
     holds_last_frame: false,
     coder: CoderRule::Pose,
     areas: &[area(CodingRule::Pose, [-200, 60, 0], [64, 64, 17], [1, 1, 1], [4096, 4096, 256])],
+};
+
+const AUDIO_OUTPUT: UnitDefinition = UnitDefinition {
+    name: "Audio Output",
+    frames: AllowedFrames::AbsoluteOnly,
+    firing_threshold: 1.0,
+    holds_last_frame: false,
+    coder: CoderRule::Spectrum,
+    areas: &[area(CodingRule::Grid, [-240, -60, -20], [513, 16, 1], [1, 1, 1], [4097, 256, 1])],
+};
+
+const MIDI_OUTPUT: UnitDefinition = UnitDefinition {
+    name: "MIDI Output",
+    frames: AllowedFrames::AbsoluteOnly,
+    firing_threshold: 1.0,
+    holds_last_frame: false,
+    coder: CoderRule::Midi,
+    areas: &[
+        area(CodingRule::Grid, [-380, -60, -20], [128, 1, 1], [1, 1, 1], [128, 1, 1]).titled("Notes"),
+        area(
+            ONE_UNSIGNED.frames_always(Frames::Absolute),
+            [-395, -60, -20],
+            [5, 1, 10],
+            [5, 1, 1],
+            [5, 1, 1024],
+        )
+        .titled("Expression"),
+    ],
 };

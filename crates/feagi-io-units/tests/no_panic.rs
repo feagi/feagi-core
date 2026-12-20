@@ -6,6 +6,7 @@ use feagi_io_units::{
     AllowedFrames, ColourSpace, Column, CorticalUnitSpawnRequest, Frames, GazeLayout, GazeState, GridLayout, JointScratch, MotorUnit,
     PercentageLayout, Placement, PoseLayout, Segmentation, SensorUnit, SinkFull, TextLayout, Unit, UnitArea, UnitCoder, ValueCount, Voxel,
 };
+use feagi_io_units::{MidiControl, MidiLayout, SpectrumColumn, SpectrumLayout};
 use std::fmt::Write;
 use std::num::NonZeroU16;
 
@@ -516,6 +517,103 @@ fn random_grids_tokens_poses_and_voxels_never_panic() {
     }
     println!("{grids} grid, {texts} text and {poses} pose layouts, {ran} calls went through");
     assert!(grids > 500 && texts > 500 && poses > 500 && ran > 500);
+}
+
+//endregion
+
+//region Sound
+
+#[test]
+fn random_spectra_notes_levels_and_voxels_never_panic() {
+    let mut random = XorShift(0x50C4_D7E8_0000_0005);
+    let (mut spectra, mut instruments, mut ran) = (0usize, 0usize, 0usize);
+    for _ in 0..30_000 {
+        let channels = random_channels(&mut random);
+        let voxels: Vec<Voxel> = (0..random.below(30)).map(|_| random_voxel(&mut random)).collect();
+        let room = random.below(30) as usize;
+        let channel = random.below(8) as u16;
+        let sink = |taken: &mut usize| {
+            *taken += 1;
+            if *taken > room {
+                Err(SinkFull)
+            } else {
+                Ok(())
+            }
+        };
+        let (columns, steps) = (random_side(&mut random), random_side(&mut random));
+        if let Ok(layout) = SpectrumLayout::new(channels, columns, steps) {
+            spectra += 1;
+            let length = if layout.columns() < 500 && random.below(4) != 0 {
+                layout.columns() as usize
+            } else {
+                random.below(40) as usize
+            };
+            let spectrum: Vec<SpectrumColumn> = (0..length)
+                .map(|_| SpectrumColumn {
+                    magnitude: f32::from_bits(random.next() as u32),
+                    phase_step: random.below(10) as u32 + if random.below(8) == 0 { u32::MAX - 9 } else { 0 },
+                })
+                .collect();
+            let mut taken = 0;
+            ran += usize::from(layout.encode(channel, &spectrum, |_| sink(&mut taken)).is_ok());
+            if layout.columns_total() < 3000 {
+                let have = layout.columns_total() + random.below(3) as usize - random.below(2) as usize;
+                let mut changed = vec![false; usize::from(channels.get().min(8)) + random.below(2) as usize];
+                ran += usize::from(
+                    layout
+                        .decode(voxels.iter(), &mut vec![SpectrumColumn::default(); have], &mut changed)
+                        .is_ok(),
+                );
+            }
+        }
+
+        let placement = if random.below(2) == 0 {
+            Placement::Linear
+        } else {
+            Placement::Fractional
+        };
+        let depth = match random.below(8) {
+            0 => 0,
+            1 => u32::MAX,
+            2 => 1025,
+            _ => random.below(40) as u32 + 1,
+        };
+        if let Ok(layout) = MidiLayout::new(channels, columns, placement, depth) {
+            instruments += 1;
+            let length = if layout.notes() < 500 && random.below(4) != 0 {
+                layout.notes() as usize
+            } else {
+                random.below(40) as usize
+            };
+            let strengths: Vec<f32> = (0..length).map(|_| f32::from_bits(random.next() as u32)).collect();
+            let mut taken = 0;
+            ran += usize::from(layout.encode_notes(channel, &strengths, |_| sink(&mut taken)).is_ok());
+            let mut levels = [None; MidiControl::COUNT];
+            for level in &mut levels {
+                *level = (random.below(3) != 0).then(|| f32::from_bits(random.next() as u32));
+            }
+            let mut taken = 0;
+            ran += usize::from(layout.encode_controls(channel, &levels, |_| sink(&mut taken)).is_ok());
+            if layout.notes_total() < 3000 {
+                let short = |random: &mut XorShift| usize::from(random.below(5) == 0);
+                let mut changed = vec![false; usize::from(channels.get().min(8)) - short(&mut random).min(1)];
+                ran += usize::from(
+                    layout
+                        .decode(
+                            voxels.iter(),
+                            voxels.iter().rev(),
+                            &mut vec![0.0; layout.notes_total() - short(&mut random).min(layout.notes_total())],
+                            &mut vec![None; layout.controls_total() - short(&mut random)],
+                            &mut vec![Column::default(); layout.scratch_columns() - short(&mut random)],
+                            &mut changed,
+                        )
+                        .is_ok(),
+                );
+            }
+        }
+    }
+    println!("{spectra} spectrum and {instruments} MIDI layouts, {ran} calls went through");
+    assert!(spectra > 500 && instruments > 100 && ran > 500);
 }
 
 //endregion

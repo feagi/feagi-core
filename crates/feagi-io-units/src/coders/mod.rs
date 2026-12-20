@@ -10,6 +10,7 @@ mod blocks;
 pub mod boolean;
 pub mod gaze;
 pub mod grid;
+pub mod midi;
 pub mod percentage;
 pub mod picture;
 pub mod pointer;
@@ -17,6 +18,7 @@ pub mod pose;
 pub mod segmentation;
 pub mod servo;
 pub mod sliders;
+pub mod spectrum;
 pub mod text;
 pub mod unit;
 
@@ -115,10 +117,12 @@ pub enum CoderError {
     NoSingleBin,
     /// A grid or a pose area needs more voxels than a number of 32 bits counts
     AreaTooLarge,
-    /// A grid has another number of values than its layout
+    /// A grid, a spectrum or the notes of an instrument have another number of values than their layout
     WrongGridLength { expected: u32, got: u32 },
     /// A text token is `u32::MAX`, or needs more bits than the depth has
     TokenOutOfRange,
+    /// A column of a spectrum has a phase step the layout does not have
+    PhaseStepOutOfRange { phase_step: u32, steps: u32 },
 }
 
 impl From<SinkFull> for CoderError {
@@ -153,6 +157,7 @@ impl fmt::Display for CoderError {
             Self::AreaTooLarge => f.write_str("the area needs more voxels than fit in 32 bits"),
             Self::WrongGridLength { expected, got } => write!(f, "a grid has {got} values, its layout has {expected}"),
             Self::TokenOutOfRange => f.write_str("the token does not fit the depth"),
+            Self::PhaseStepOutOfRange { phase_step, steps } => write!(f, "phase step {phase_step} is not one of the {steps} steps"),
         }
     }
 }

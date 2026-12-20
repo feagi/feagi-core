@@ -7,9 +7,9 @@ use core::num::NonZeroU16;
 use feagi_io_units::coders::picture::{Colours, PictureShape};
 use feagi_io_units::coders::pointer::{PointerForm, PointerKind};
 use feagi_io_units::{
-    AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, Frames, GazeLayout, GazeState, GridLayout, Joint, JointScratch, MotorUnit,
+    AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, Frames, GazeLayout, GazeState, GridLayout, Joint, JointScratch, MidiLayout, MotorUnit,
     PercentageLayout, PictureLayout, Placement, PointerLayout, PointerState, PoseLayout, RequestError, SensorUnit, ServoLayout, ServoState,
-    SlidersLayout, SlidersState, TextLayout, Unit, UnitCoder, ValueCount, Voxel,
+    SlidersLayout, SlidersState, SpectrumColumn, SpectrumLayout, TextLayout, Unit, UnitCoder, ValueCount, Voxel,
 };
 
 fn channels(n: u16) -> NonZeroU16 {
@@ -48,12 +48,14 @@ fn memory(unit: Unit, n: u16) -> (usize, usize) {
                 AreaCoder::Grid(layout) => size_of::<f32>() * layout.values_total() + n,
                 AreaCoder::Text(_) => n * (size_of::<Option<u32>>() + 1),
                 AreaCoder::Pose(layout) => size_of::<Option<Joint>>() * layout.joints_total() + n,
+                AreaCoder::Spectrum(layout) => size_of::<SpectrumColumn>() * layout.columns_total() + n,
             })
             .sum(),
         UnitCoder::Servo(_) => n * (size_of::<ServoState>() + 1),
         UnitCoder::Gaze(_) => n * (size_of::<GazeState>() + 1),
         UnitCoder::Sliders(_) => size_of::<SlidersState>(),
         UnitCoder::Pointer(_) => n * (size_of::<PointerState>() + 1),
+        UnitCoder::Midi(layout) => size_of::<f32>() * layout.notes_total() + size_of::<Option<f32>>() * layout.controls_total() + n,
     };
     (coder.scratch_columns(), kept)
 }
@@ -81,6 +83,8 @@ const TABLE: &[(Unit, usize, usize)] = &[
     (Unit::Sensor(SensorUnit::TextInput), 0, 9),
     (Unit::Sensor(SensorUnit::DepthMap), 0, 16_385),
     (Unit::Sensor(SensorUnit::ObjectSegmentationInput), 0, 4_097),
+    (Unit::Sensor(SensorUnit::AudioInput), 0, 4_105),
+    (Unit::Sensor(SensorUnit::MidiInput), 5, 553),
     (Unit::Motor(MotorUnit::RotaryMotor), 1, 5),
     (Unit::Motor(MotorUnit::PositionalServo), 4, 13),
     (Unit::Motor(MotorUnit::Muscle), 1, 5),
@@ -94,6 +98,8 @@ const TABLE: &[(Unit, usize, usize)] = &[
     (Unit::Motor(MotorUnit::TextOutput), 0, 9),
     (Unit::Motor(MotorUnit::ObjectSegmentationOutput), 0, 4_097),
     (Unit::Motor(MotorUnit::PoseEstimation), 0, 273),
+    (Unit::Motor(MotorUnit::AudioOutput), 0, 4_105),
+    (Unit::Motor(MotorUnit::MidiOutput), 5, 553),
 ];
 
 #[test]
@@ -107,6 +113,8 @@ fn every_unit_needs_the_memory_the_table_says() {
         ("PointerState", size_of::<PointerState>(), 12),
         ("Option<Joint>", size_of::<Option<Joint>>(), 16),
         ("JointScratch", size_of::<JointScratch>(), 28),
+        ("SpectrumColumn", size_of::<SpectrumColumn>(), 8),
+        ("Option<f32>", size_of::<Option<f32>>(), 8),
     ];
     for (name, found, expected) in sizes {
         println!("size_of {name}: {found} bytes");
@@ -382,6 +390,31 @@ fn every_decoder_names_the_entries_a_short_buffer_lacks() {
     short(run(4, 5 * n, n), 5);
     short(run(5, 5 * n - 1, n), 5 * n);
     short(run(5, 5 * n, n - 1), n);
+
+    // Spectra: a column per channel and column, a flag per channel
+    let spectra = SpectrumLayout::new(channels(n as u16), 4, 3).expect("layout");
+    let run = |c: usize, f: usize| spectra.decode(none.iter(), &mut vec![SpectrumColumn::default(); c], &mut vec![false; f]);
+    assert_eq!(run(4 * n, n), Ok(()));
+    short(run(4 * n - 1, n), 4 * n);
+    short(run(4 * n, n - 1), n);
+
+    // MIDI: a strength per note, a level per control, five scratch columns and a flag per channel
+    let midi = MidiLayout::new(channels(n as u16), 6, Placement::Linear, 10).expect("layout");
+    let run = |notes: usize, levels: usize, columns: usize, f: usize| {
+        midi.decode(
+            none.iter(),
+            none.iter(),
+            &mut vec![0.0; notes],
+            &mut vec![None; levels],
+            &mut vec![Column::default(); columns],
+            &mut vec![false; f],
+        )
+    };
+    assert_eq!(run(6 * n, 5 * n, 5 * n, n), Ok(()));
+    short(run(6 * n - 1, 5 * n, 5 * n, n), 6 * n);
+    short(run(6 * n, 5 * n - 1, 5 * n, n), 5 * n);
+    short(run(6 * n, 5 * n, 5 * n - 1, n), 5 * n);
+    short(run(6 * n, 5 * n, 5 * n, n - 1), n);
 }
 
 /// What a pose decode keeps for one channel at the default size, the scratch of one joint apart.

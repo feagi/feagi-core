@@ -30,6 +30,10 @@ pub enum CoderRule {
     Text,
     /// Each area is a set of joints
     Pose,
+    /// Each area is a sound spectrum: columns of frequency, with a phase step each
+    Spectrum,
+    /// The notes and the controls of one instrument, in two areas
+    Midi,
 }
 
 /// What one kind of sensor or motor is: its areas and the settings of a new area.
@@ -79,6 +83,8 @@ pub enum AreaNameRule {
     /// The name of the unit, the group and the number of the area
     Numbered,
     Fixed(&'static str),
+    /// The name of the unit, this title and the group
+    Titled(&'static str),
 }
 
 /// The coding before a request has chosen frames and placement.
@@ -191,6 +197,14 @@ impl AreaDefinition {
     pub const fn named(self, name: &'static str) -> Self {
         Self {
             name: AreaNameRule::Fixed(name),
+            ..self
+        }
+    }
+
+    /// The same area with a title that goes into its name.
+    pub const fn titled(self, title: &'static str) -> Self {
+        Self {
+            name: AreaNameRule::Titled(title),
             ..self
         }
     }

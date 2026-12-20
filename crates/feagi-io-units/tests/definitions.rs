@@ -4,9 +4,6 @@ use common::fixture;
 use feagi_io_units::legacy::{unit_area_from_id, IdLayout};
 use feagi_io_units::{AllowedFrames, AreaCoding, Frames, Placement, PoseSchema};
 
-/// Units of the old core that this crate does not hold yet: direction and code
-const NOT_PORTED_YET: &[(&str, &str)] = &[("sensor", "aud"), ("sensor", "mid"), ("motor", "aud"), ("motor", "mid")];
-
 /// The group that the fixture's IDs were made with
 const FIXTURE_GROUP: u16 = 0x0102;
 
@@ -60,20 +57,16 @@ fn old_commit_is_named() {
 }
 
 #[test]
-fn every_old_unit_is_in_the_table_or_not_ported_yet() {
+fn every_old_unit_is_in_the_table() {
     let fixture = fixture();
     assert_eq!(fixture.units.len(), 35);
-    let mut ported = 0;
     for old in &fixture.units {
-        let listed = NOT_PORTED_YET.contains(&(old.direction.as_str(), old.code.as_str()));
-        match (old.ported().is_some(), listed) {
-            (true, false) => ported += 1,
-            (false, true) => {}
-            (true, true) => panic!("{} {} is in the table and in NOT_PORTED_YET", old.direction, old.code),
-            (false, false) => panic!("{} {} is neither in the table nor in NOT_PORTED_YET", old.direction, old.code),
-        }
+        assert!(old.ported().is_some(), "{} {} is not in the table", old.direction, old.code);
     }
-    assert_eq!(ported, feagi_io_units::SensorUnit::ALL.len() + feagi_io_units::MotorUnit::ALL.len());
+    assert_eq!(
+        fixture.units.len(),
+        feagi_io_units::SensorUnit::ALL.len() + feagi_io_units::MotorUnit::ALL.len()
+    );
 }
 
 #[test]

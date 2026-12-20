@@ -4,8 +4,9 @@ use core::num::NonZeroU16;
 
 use feagi_io_units::coders::pointer::{PointerForm, PointerKind};
 use feagi_io_units::{
-    AreaCoder, AreaDefinition, CoderError, CoderRule, CorticalUnitSpawnRequest, Frames, GazeLayout, GridLayout, MotorUnit, PercentageLayout,
-    Placement, PointerLayout, PoseLayout, RequestError, SensorUnit, ServoLayout, SlidersLayout, Unit, UnitCoder, ValueCount, MAX_DEPTH,
+    AreaCoder, AreaDefinition, CoderError, CoderRule, CorticalUnitSpawnRequest, Frames, GazeLayout, GridLayout, MidiControl, MidiLayout, MotorUnit,
+    PercentageLayout, Placement, PointerLayout, PoseLayout, RequestError, SensorUnit, ServoLayout, SlidersLayout, Unit, UnitCoder, ValueCount,
+    MAX_DEPTH,
 };
 
 fn channels(n: u16) -> NonZeroU16 {
@@ -57,9 +58,11 @@ fn kind_fits(rule: CoderRule, coder: &UnitCoder) -> bool {
                 | CoderRule::Picture
                 | CoderRule::Grid
                 | CoderRule::Text
-                | CoderRule::Pose,
+                | CoderRule::Pose
+                | CoderRule::Spectrum,
             UnitCoder::Areas(_)
         ) | (CoderRule::Servo, UnitCoder::Servo(_))
+            | (CoderRule::Midi, UnitCoder::Midi(_))
             | (CoderRule::Gaze, UnitCoder::Gaze(_))
             | (CoderRule::Sliders, UnitCoder::Sliders(_))
             | (CoderRule::SpatialPointer | CoderRule::AngularPointer, UnitCoder::Pointer(_))
@@ -141,6 +144,11 @@ fn every_unit_gets_the_coder_its_table_names_and_it_fits_its_areas() {
                                             assert_eq!(layout.width() * u32::from(n), size[0], "{what}: area {index} width");
                                             assert_eq!((layout.height(), layout.joints()), (size[1], size[2]), "{what}: area {index}");
                                         }
+                                        AreaCoder::Spectrum(layout) => {
+                                            let size = area.size();
+                                            assert_eq!(layout.columns() * u32::from(n), size[0], "{what}: area {index} columns");
+                                            assert_eq!((layout.phase_steps(), size[2]), (size[1], 1), "{what}: area {index}");
+                                        }
                                         AreaCoder::Percentage(layout) => {
                                             assert_eq!(layout.depth(), area.size()[2], "{what}: area {index} depth");
                                             assert!(
@@ -171,6 +179,15 @@ fn every_unit_gets_the_coder_its_table_names_and_it_fits_its_areas() {
                                 assert!(layout.centre_is_plane() || areas[0].size()[0] / u32::from(n) >= 2, "{what}");
                             }
                             UnitCoder::Sliders(_) => assert!(columns <= whole_width, "{what}"),
+                            UnitCoder::Midi(layout) => {
+                                assert_eq!(layout.channels().get(), n, "{what}");
+                                assert_eq!(areas.len(), 2, "{what}");
+                                assert_eq!(layout.notes() * u32::from(n), areas[0].size()[0], "{what}: notes");
+                                assert_eq!((MidiControl::COUNT as u32) * u32::from(n), areas[1].size()[0], "{what}: controls");
+                                assert_eq!(layout.depth(), areas[1].size()[2], "{what}: depth");
+                                // the notes need no scratch, the controls one column each: the unit needs the larger
+                                assert_eq!(columns, MidiControl::COUNT * usize::from(n), "{what}");
+                            }
                             UnitCoder::Pointer(layout) => {
                                 assert_eq!(layout.channels().get(), n, "{what}");
                                 // The columns of a channel are the width of the area of a channel
@@ -185,8 +202,8 @@ fn every_unit_gets_the_coder_its_table_names_and_it_fits_its_areas() {
     // Force and Rotary Motor: fractional, both frames, both sizes, both channel counts = 8 each.
     // Gaze with a centre of one column: one channel, other sizes, both frames and placements = 4
     assert_eq!(refused, 20);
-    // 31 units with a coder, 16 cases each, 8 for the nine that take absolute frames only, less the refused
-    assert_eq!(made, 22 * 16 + 9 * 8 - 20);
+    // 35 units with a coder, 16 cases each, 8 for the thirteen that take absolute frames only, less the refused
+    assert_eq!(made, 22 * 16 + 13 * 8 - 20);
 }
 
 #[test]
@@ -226,7 +243,9 @@ fn the_coder_takes_its_numbers_from_the_request() {
         .iter()
         .map(|c| match c {
             AreaCoder::Percentage(l) => (l.values(), l.signed(), l.depth()),
-            AreaCoder::Boolean(_) | AreaCoder::Picture(_) | AreaCoder::Grid(_) | AreaCoder::Text(_) | AreaCoder::Pose(_) => panic!("percentage"),
+            AreaCoder::Boolean(_) | AreaCoder::Picture(_) | AreaCoder::Grid(_) | AreaCoder::Text(_) | AreaCoder::Pose(_) | AreaCoder::Spectrum(_) => {
+                panic!("percentage")
+            }
         })
         .collect();
     assert_eq!(
@@ -328,8 +347,18 @@ fn the_table_rule_matches_the_codings_of_its_areas() {
             let fits = match definition.coder {
                 CoderRule::Boolean => matches!(coding, AreaCoding::Boolean),
                 CoderRule::Picture => matches!(coding, AreaCoding::Picture { .. }),
-                CoderRule::Grid | CoderRule::Text => matches!(coding, AreaCoding::Grid { .. }),
+                CoderRule::Grid | CoderRule::Text | CoderRule::Spectrum => matches!(coding, AreaCoding::Grid { .. }),
                 CoderRule::Pose => matches!(coding, AreaCoding::Pose { .. }),
+                // the notes are a grid and the controls are one unsigned value each
+                CoderRule::Midi => matches!(
+                    coding,
+                    AreaCoding::Grid { .. }
+                        | AreaCoding::Percentage {
+                            values: ValueCount::One,
+                            signed: false,
+                            ..
+                        }
+                ),
                 _ => matches!(coding, AreaCoding::Percentage { .. }),
             };
             assert!(fits, "{unit:?}: {:?} with {coding:?}", definition.coder);
@@ -371,6 +400,7 @@ fn every_layout_refuses_a_depth_over_the_limit_and_takes_the_limit() {
         assert_eq!(ServoLayout::new(n, Placement::Linear, 5, 5, Some(depth)).err(), too_deep(depth));
         assert_eq!(GridLayout::new(n, 4, 4, depth).err(), too_deep(depth));
         assert_eq!(PoseLayout::new(n, 4, 4, depth).err(), too_deep(depth));
+        assert_eq!(MidiLayout::new(n, 4, Placement::Linear, depth).err(), too_deep(depth));
         assert_eq!(GazeLayout::new(n, Placement::Linear, [4, 4, depth], 5).err(), too_deep(depth));
         assert_eq!(GazeLayout::new(n, Placement::Linear, [4, 4, 1], depth).err(), too_deep(depth));
         assert_eq!(SlidersLayout::new(Placement::Linear, Frames::Absolute, depth).err(), too_deep(depth));
@@ -384,6 +414,7 @@ fn every_layout_refuses_a_depth_over_the_limit_and_takes_the_limit() {
     assert!(ServoLayout::new(n, Placement::Linear, MAX_DEPTH, MAX_DEPTH, Some(MAX_DEPTH)).is_ok());
     assert!(GridLayout::new(n, 4, 4, MAX_DEPTH).is_ok());
     assert!(PoseLayout::new(n, 4, 4, MAX_DEPTH).is_ok());
+    assert!(MidiLayout::new(n, 4, Placement::Linear, MAX_DEPTH).is_ok());
     assert!(GazeLayout::new(n, Placement::Linear, [4, 4, 1], MAX_DEPTH).is_ok());
     assert!(SlidersLayout::new(Placement::Linear, Frames::Absolute, MAX_DEPTH).is_ok());
     assert!(PointerLayout::new(n, PointerKind::Spatial, PointerForm::Absolute, Placement::Linear, MAX_DEPTH).is_ok());

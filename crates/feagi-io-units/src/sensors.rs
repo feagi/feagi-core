@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::coding::ValueCount;
+use crate::coding::{Frames, ValueCount};
 use crate::definition::{area, percentage, AllowedFrames, AreaDefinition, CoderRule, CodingRule, SignRule, UnitDefinition};
 
 const ONE_UNSIGNED: CodingRule = percentage(ValueCount::One, SignRule::Never);
@@ -56,6 +56,10 @@ pub enum SensorUnit {
     DepthMap,
     /// Class labels per pixel: the strength is (class + 1) / number of classes, and 0 means no label
     ObjectSegmentationInput,
+    /// A sound spectrum: X is the frequency column, Y the phase step, and the strength the magnitude
+    AudioInput,
+    /// One instrument: its notes in one area and its controls in another
+    MidiInput,
 }
 
 impl SensorUnit {
@@ -79,6 +83,8 @@ impl SensorUnit {
         Self::TextInput,
         Self::DepthMap,
         Self::ObjectSegmentationInput,
+        Self::AudioInput,
+        Self::MidiInput,
     ];
 
     /// The table entry of this unit.
@@ -102,6 +108,8 @@ impl SensorUnit {
             Self::TextInput => &TEXT_INPUT,
             Self::DepthMap => &DEPTH_MAP,
             Self::ObjectSegmentationInput => &OBJECT_SEGMENTATION_INPUT,
+            Self::AudioInput => &AUDIO_INPUT,
+            Self::MidiInput => &MIDI_INPUT,
         }
     }
 }
@@ -317,4 +325,32 @@ const OBJECT_SEGMENTATION_INPUT: UnitDefinition = UnitDefinition {
     holds_last_frame: false,
     coder: CoderRule::Grid,
     areas: &[area(CodingRule::Grid, [-170, 0, 0], [32, 32, 1], [1, 1, 1], [4096, 4096, 1])],
+};
+
+const AUDIO_INPUT: UnitDefinition = UnitDefinition {
+    name: "Audio Input",
+    frames: AllowedFrames::AbsoluteOnly,
+    firing_threshold: 0.01,
+    holds_last_frame: false,
+    coder: CoderRule::Spectrum,
+    areas: &[area(CodingRule::Grid, [-100, -60, 0], [513, 16, 1], [1, 1, 1], [4097, 256, 1])],
+};
+
+const MIDI_INPUT: UnitDefinition = UnitDefinition {
+    name: "MIDI Input",
+    frames: AllowedFrames::AbsoluteOnly,
+    firing_threshold: 0.01,
+    holds_last_frame: false,
+    coder: CoderRule::Midi,
+    areas: &[
+        area(CodingRule::Grid, [-340, -60, 0], [128, 1, 1], [1, 1, 1], [128, 1, 1]).titled("Notes"),
+        area(
+            ONE_UNSIGNED.frames_always(Frames::Absolute),
+            [-355, -60, 0],
+            [5, 1, 10],
+            [5, 1, 1],
+            [5, 1, 1024],
+        )
+        .titled("Expression"),
+    ],
 };

@@ -466,6 +466,42 @@ fn grid_text_and_pose_units_are_kept_by_a_file() {
     }
 }
 
+/// The sound units, made from a request, saved to a file and loaded again: the facts, sizes and names stay.
+#[test]
+fn sound_units_are_kept_by_a_file() {
+    let (mut builder, inner) = builder();
+    let units: [(Unit, &[&str]); 4] = [
+        (Unit::Sensor(SensorUnit::AudioInput), &["dimensions: [1026, 16, 1, 1"]),
+        (Unit::Sensor(SensorUnit::MidiInput), &["dimensions: [256, 1, 1, 1", "dimensions: [10, 1, 10, 1"]),
+        (Unit::Motor(MotorUnit::AudioOutput), &["dimensions: [1026, 16, 1, 1"]),
+        (Unit::Motor(MotorUnit::MidiOutput), &["dimensions: [256, 1, 1, 1", "dimensions: [10, 1, 10, 1"]),
+    ];
+    let mut ids = Vec::new();
+    for (unit, areas) in units {
+        let request = CorticalUnitSpawnRequest::new(unit).with_group(4).with_channels(channels(2));
+        let made = builder.add_cortical_unit(request, anchor(), inner).unwrap();
+        assert_eq!(made.generated_cortical_identifiers().len(), areas.len(), "{unit:?}");
+        ids.extend(made.generated_cortical_identifiers().iter().zip(areas.iter()).map(|(id, dimensions)| (*id, unit, *dimensions)));
+    }
+    let genome = GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite());
+    let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(&genome.to_file_bytes().unwrap()).unwrap();
+    let (GenomeStorageLiteOrFull::Lite(genome), GenomeStorageLiteOrFull::Lite(loaded)) = (genome, loaded) else {
+        panic!("lite genomes")
+    };
+    assert_eq!(loaded.get_cortical_areas().len(), ids.len());
+    for (index, (id, unit, dimensions)) in ids.iter().enumerate() {
+        let facts = genome.get_cortical_areas()[id].get_unit_area().expect("the area has facts");
+        assert_eq!(Some(facts), loaded.get_cortical_areas()[id].get_unit_area(), "{unit:?}");
+        assert_eq!((facts.unit(), facts.group(), facts.channels()), (*unit, 4, Some(channels(2))), "{unit:?}");
+        assert_eq!(dimensions_of(&loaded.get_cortical_areas()[id]), *dimensions, "{unit:?} area {index}");
+        assert_eq!(
+            dimensions_of(&genome.get_cortical_areas()[id]),
+            dimensions_of(&loaded.get_cortical_areas()[id]),
+            "{unit:?}"
+        );
+    }
+}
+
 /// Old bug 4: a gaze area used as a plane was read as two columns after its registration was loaded
 /// again, because the size of the plane was not kept. The size is kept.
 #[test]

@@ -366,6 +366,11 @@ impl CheckedUnit {
                 let name = match (place, area.name) {
                     (Some(place), _) => AreaName::Fixed(place.name),
                     (None, AreaNameRule::Fixed(text)) => AreaName::Fixed(text),
+                    (None, AreaNameRule::Titled(title)) => AreaName::Titled {
+                        unit_name: definition.name,
+                        title,
+                        group: this.group,
+                    },
                     (None, AreaNameRule::Numbered) => AreaName::Numbered {
                         unit_name: definition.name,
                         group: this.group,
@@ -383,10 +388,20 @@ impl CheckedUnit {
     }
 }
 
-/// The name of a new area. Prints as the unit, the group and the area, or as a fixed text.
+/// The name of a new area. Prints as the unit, the group and the area, as the unit, a title and
+/// the group, or as a fixed text.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum AreaName {
-    Numbered { unit_name: &'static str, group: u16, area: u8 },
+    Numbered {
+        unit_name: &'static str,
+        group: u16,
+        area: u8,
+    },
+    Titled {
+        unit_name: &'static str,
+        title: &'static str,
+        group: u16,
+    },
     Fixed(&'static str),
 }
 
@@ -394,6 +409,7 @@ impl fmt::Display for AreaName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Numbered { unit_name, group, area } => write!(f, "{unit_name}-{group}-{area}"),
+            Self::Titled { unit_name, title, group } => write!(f, "{unit_name} ({title}) Unit {group}"),
             Self::Fixed(text) => f.write_str(text),
         }
     }
