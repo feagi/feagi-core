@@ -66,7 +66,9 @@ impl<D: QuantizedDecimalUnwrappedTrait> PlasticityRule<D> {
         };
         let trace_decay = match settings.trace_decay_bursts {
             0 => 0.0,
-            bursts => (-1.0 / bursts as f32).exp(),
+            // Not from the standard library, as that takes it from the platform. The last digit differs between
+            // some, so the same brain would learn slightly differently on each
+            bursts => libm::expf(-1.0 / bursts as f32),
         };
         let step_down = D::from_quantized_unsigned_integer(settings.step_down);
         Ok(Self {
@@ -311,7 +313,7 @@ mod tests {
             trace_decay_bursts: 10,
             ..settings()
         };
-        let decay = (-1.0f32 / 10.0).exp();
+        let decay = libm::expf(-1.0 / 10.0);
         let mut bursts = vec![(0.0, BOTH)];
         bursts.extend([(0.0, NEITHER); 4]);
         assert_eq!(play(&fading, &bursts).0, 20.0);
@@ -321,6 +323,15 @@ mod tests {
 
         // Without memory of earlier bursts, the same reward comes too late
         assert_eq!(play(&settings(), &bursts).0, 20.0);
+    }
+
+    /// The exact values, rounded to the nearest number of 32 bits
+    #[test]
+    fn traces_fade_the_same_on_every_platform() {
+        for (trace_decay_bursts, bits) in [(1, 0x3ebc_5ab2), (20, 0x3f73_83c6), (60, 0x3f7b_c4c9)] {
+            let fading = PlasticityRuleSettings { trace_decay_bursts, ..settings() };
+            assert_eq!(play(&fading, &[(0.0, BOTH), (0.0, NEITHER)]).1.to_bits(), bits, "{trace_decay_bursts} bursts");
+        }
     }
 
     #[test]
