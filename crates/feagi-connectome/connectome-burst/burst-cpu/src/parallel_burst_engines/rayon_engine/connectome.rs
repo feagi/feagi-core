@@ -38,7 +38,7 @@ use rayon::iter::{IndexedParallelIterator, IntoParallelIterator, IntoParallelRef
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantDefinition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition;
-use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseIndex, EngineAxonBundleIndex, EngineSynapseIndex, SynapseModelAxonBundleQuantIndex, SynapseModelSynapseQuantIndex, SynapseV2VModelDefinition};
+use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, EngineAxonBundleIndex, EngineSynapseIndex, SynapseModelAxonBundleQuantIndex, SynapseModelSynapseQuantIndex, SynapseV2VModelDefinition};
 use half::{bf16, f16};
 // TODO Macroize all this
 
@@ -389,9 +389,9 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         // everything
         let this = &*self;
 
-        this.phase_5_synapse_dynamics.synapses.rayon_iter().enumerate().for_each(|(synapse_index, synapse)| {
-            let synapse_index = EngineSynapseIndex::<FIQ::SynapseIndexCountQuant>::quant_from_usize_unchecked(synapse_index);
-            let axon_bundle = this.table_axon_bundle.axon_bundle_lookups.get(synapse.axon_bundle).unwrap();
+        // Which models are at work is the same for all synapses of an axon bundle, so it is only looked up
+        // once for them
+        this.table_axon_bundle.axon_bundle_lookups.rayon_iter().for_each(|axon_bundle| {
             let source_area = this.table_cortical.cortical_lookups.get(axon_bundle.source_cortical_index).unwrap();
             let destination_area = this.table_cortical.cortical_lookups.get(axon_bundle.destination_cortical_index).unwrap();
 
@@ -400,17 +400,39 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                 SourceNM => with_neuron_model!(
                     destination_area.neuron_model_quant_identifier,
                     DestinationNM => match axon_bundle.synapse_model_quant_identifier {
-                        SMV2VDefinition::Multiplier(SMV2VMultiplierQuantDefinition::Float32(_)) => this.process_synapse::<
+                        SMV2VDefinition::Multiplier(SMV2VMultiplierQuantDefinition::Float32(_)) => this.process_synapses::<
                             SMV2VMultiplierFloat32Definition,
                             CPUParallelSynapseDynamics<FIQ, SMV2VMultiplierQuantDefinition>,
                             SourceNM,
                             <DestinationNM as MembranePotentialQuantization>::MembranePotentialQuant,
-                        >(&synapse_index, synapse, axon_bundle, source_area, current_burst),
+                        >(axon_bundle, source_area, current_burst),
                     },
                     _ => panic!("Unsupported QuantKind")
                 ),
                 _ => panic!("Unsupported QuantKind")
             );
+        });
+    }
+
+    /// [`Self::burst_phase_5_synapse_dynamics`] for all synapses of an axon bundle. Must not run for the same
+    /// axon bundle in parallel!
+    fn process_synapses<SM, Dynamics, SourceNM, DestinationQuant>(
+        &self,
+        axon_bundle: &RayonTableAxonBundleElement<FIQ>,
+        source_area: &RayonTableCorticalElement<FIQ>,
+        current_burst: &BurstIndex,
+    ) where
+        SM: RayonSynapseModel,
+        Dynamics: SynapseCPUParallelDynamics<FIQ, SM>,
+        SourceNM: RayonNeuronModel,
+        DestinationQuant: RayonInputSlotQuant,
+    {
+        let start = axon_bundle.engine_synapse_start;
+        let end = EngineSynapseIndex::new(start.deref() + axon_bundle.number_synapses.deref());
+        let synapses = self.phase_5_synapse_dynamics.synapses.subslice(start..end).expect("an axon bundle only has synapses that are stored");
+        synapses.rayon_iter().with_min_len(MIN_SYNAPSES_PER_TASK).enumerate().for_each(|(local_index, synapse)| {
+            let synapse_index = EngineSynapseIndex::<FIQ::SynapseIndexCountQuant>::quant_from_usize_unchecked(start.quant_to_usize() + local_index);
+            self.process_synapse::<SM, Dynamics, SourceNM, DestinationQuant>(&synapse_index, synapse, axon_bundle, source_area, current_burst);
         });
     }
 
@@ -534,6 +556,11 @@ pub struct RayonPhase2NeuronDynamics<FIQ: FeagiIndexQuantization> {
 
 // TODO summerizer / Bring back Spike Train?
 
+/// Below this, splitting up the synapses of an axon bundle takes longer than processing them. With it, every
+/// brain of the benchmark `synapse_shapes` is faster than with one loop over the synapses of all axon
+/// bundles. Other numbers were not tried
+const MIN_SYNAPSES_PER_TASK: usize = 1024;
+
 /// Every cortical area starts at a multiple of this many bytes, so that a GPU can read the
 /// visualization as 32 bit words
 const VISUALIZATION_AREA_ALIGNMENT_BYTES: usize = 4;
@@ -596,13 +623,14 @@ pub struct RayonPhase4AxonBundleDynamics<FIQ: FeagiIndexQuantization> {
     pub axon_bundle_indexes_dynamics: QuantIndexedVector<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>
 }
 
-/// Iterating over all synapses, each reading its source neuron and writing to its own input slot
+/// All synapses, those of an axon bundle next to each other. Iterated over by axon bundle, each synapse
+/// reading its source neuron and writing to its own input slot
 pub struct RayonPhase5SynapseDynamics<FIQ: FeagiIndexQuantization> {
     pub synapses: QuantIndexedVector<EngineSynapseIndex<FIQ::SynapseIndexCountQuant>, RayonSynapseElement<FIQ>>
 }
 
 /// Where a synapse reads from and writes to. Whatever is the same for all synapses of an axon bundle,
-/// such as the neuron models of its source and destination areas, is looked up through it instead
+/// such as the neuron models of its source and destination areas, is looked up once for all of them
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RayonSynapseElement<FIQ: FeagiIndexQuantization> {
     pub axon_bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>,
@@ -679,6 +707,9 @@ pub struct RayonTableAxonBundleElement<FIQ: FeagiIndexQuantization> {
     /// Finds the membrane potential quantization of the input slots
     pub destination_cortical_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub engine_synapse_start: EngineSynapseIndex<FIQ::SynapseIndexCountQuant>, // engine index minus this is the local index
+    /// They follow each other from the start. No two axon bundles share any, which is what allows running
+    /// several in parallel. Only set when the synapses are added, to the end of all others
+    pub number_synapses: AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>,
     pub model_synapse_quant_start: SynapseModelSynapseQuantIndex<FIQ::SynapseIndexCountQuant>, // local index plus this is the quant index
     pub model_axon_bundle_quant_start: SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>,
     pub synapse_model_quant_identifier: SMV2VDefinition,

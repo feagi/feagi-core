@@ -51,3 +51,8 @@ required-features = ["rayon", "allow-reshape-edits"]
 [[test]]
 name = "chance_to_fire"
 required-features = ["rayon", "allow-reshape-edits"]
+
+[[bench]]
+name = "synapse_shapes"
+harness = false
+required-features = ["rayon", "allow-reshape-edits"]
