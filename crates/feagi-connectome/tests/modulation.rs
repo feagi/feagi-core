@@ -532,3 +532,55 @@ fn sizes_of_what_is_stored() {
     // window and four flags are kept apart until the step has walked all subscriptions
     assert_eq!(size_of::<MemoryModulation>(), 28);
 }
+
+/// Fires every modulator once, all on list 1, and hands back the levels of that list
+fn levels_of_modulators_on_one_list(modulators: &[ModulatorSettings]) -> (MappingModulation, MemoryModulation) {
+    let subscriptions: Vec<Subscription<u32>> = (0..modulators.len() as u32).map(|i| Subscription { list: 1, modulator: ModulatorIndex::new(i) }).collect();
+    let mut states = vec![ModulatorState::IDLE; modulators.len()];
+    let mut commands = vec![DriverCommand::Free; modulators.len()];
+    let firing = vec![DriverFiring { fired: true, potential: 1.0 }; modulators.len()];
+    let mut mapping = [MappingModulation::NONE; 2];
+    let mut neuron = [NeuronModulation::NONE; 2];
+    let mut memory = [MemoryModulation::NONE; 2];
+    step_modulators(modulators, &mut states, &firing, &subscriptions, LevelsMut::new(&mut mapping, &mut neuron, &mut memory), &mut commands);
+    (mapping[1], memory[1])
+}
+
+#[test]
+fn two_gains_on_one_list_multiply() {
+    // 1.5 * 2.0 = 3.0; added they would be 2.5
+    let (mapping, _) = levels_of_modulators_on_one_list(&[plain(ModulatorKind::TransmissionGain, 50.0), plain(ModulatorKind::TransmissionGain, 100.0)]);
+    assert_eq!(mapping.transmission().apply(1.0).to_bits(), 3.0f32.to_bits());
+}
+
+#[test]
+fn two_gates_on_one_list_give_the_larger_signal() {
+    // The larger of 0.3 and 0.8, in either order. Their product would be 0.24 and their sum 1.1
+    for modulators in [
+        [plain(ModulatorKind::Gate, 30.0), plain(ModulatorKind::Gate, 80.0)],
+        [plain(ModulatorKind::Gate, 80.0), plain(ModulatorKind::Gate, 30.0)],
+    ] {
+        let (mapping, _) = levels_of_modulators_on_one_list(&modulators);
+        assert_eq!(mapping.transmission().apply(1.0).to_bits(), (80.0f32 / 100.0).to_bits());
+    }
+}
+
+#[test]
+fn two_formation_modulators_multiply() {
+    // (1 - 0.5) * (1 - 0.5) = 0.25; added they would close it (0), and the larger alone would give 0.5
+    let (_, memory) = levels_of_modulators_on_one_list(&[plain(ModulatorKind::MemoryFormation, -50.0), plain(ModulatorKind::MemoryFormation, -50.0)]);
+    assert_eq!(memory.formation().apply(1.0).to_bits(), 0.25f32.to_bits());
+}
+
+#[test]
+fn two_active_forget_modulators_with_windows_give_the_longer_window() {
+    let forget = |window: u32| {
+        ModulatorSettings::new(ModulatorKind::MemoryForget, 50.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver, Some(window)).unwrap()
+    };
+    for modulators in [[forget(3), forget(9)], [forget(9), forget(3)]] {
+        let (_, memory) = levels_of_modulators_on_one_list(&modulators);
+        let forget = memory.forget().unwrap();
+        assert_eq!(forget.recency_window_bursts, Some(9));
+        assert!(!forget.uses_initial_lifespan);
+    }
+}

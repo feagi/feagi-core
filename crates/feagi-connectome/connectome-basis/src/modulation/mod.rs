@@ -26,7 +26,7 @@ pub use settings::{
     ModulatorTiming,
 };
 pub use step::{
-    check_subscriptions, reset_modulators, step_modulators, DriverCommand, DriverFiring, LevelsMut,
+    check_subscriptions, refresh_levels, reset_modulators, step_modulators, DriverCommand, DriverFiring, LevelsMut,
     ModulatorState, Subscription, SubscriptionError,
 };
 
