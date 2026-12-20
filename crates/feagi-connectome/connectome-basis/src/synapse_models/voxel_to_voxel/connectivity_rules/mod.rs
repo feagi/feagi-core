@@ -7,6 +7,7 @@ pub mod pattern;
 pub mod known_list;
 pub mod projector;
 pub mod function;
+pub mod randomizer;
 
 // NOTE: Assume this module always has alloc enabled
 
@@ -26,6 +27,7 @@ use crate::synapse_models::voxel_to_voxel::connectivity_rules::function::Connect
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::pattern::ConnectivityRuleMapperPattern;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::known_list::ConnectivityRuleMapperKnownList;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::projector::ConnectivityRuleMapperProjector;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::ConnectivityRuleMapperRandomizer;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::ConnectivityRuleMapperSingleVoxelMap;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::vector::ConnectivityRuleMapperVector;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::ConnectivityRuleMapperVoxelToAll;
@@ -107,6 +109,7 @@ pub enum ConnectivityRuleMapperEnum<FIQ: FeagiIndexQuantization> {
     Vector(ConnectivityRuleMapperVector<FIQ>),
     Projector(ConnectivityRuleMapperProjector<FIQ>),
     Function(ConnectivityRuleMapperFunction<FIQ>),
+    Randomizer(ConnectivityRuleMapperRandomizer<FIQ>),
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
@@ -121,6 +124,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
             ConnectivityRuleMapperEnum::Vector(a) => {a.source_layout()}
             ConnectivityRuleMapperEnum::Projector(a) => {a.source_layout()}
             ConnectivityRuleMapperEnum::Function(a) => {a.source_layout()}
+            ConnectivityRuleMapperEnum::Randomizer(a) => {a.source_layout()}
         }
     }
 
@@ -135,6 +139,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
             ConnectivityRuleMapperEnum::Vector(a) => {a.destination_layout()}
             ConnectivityRuleMapperEnum::Projector(a) => {a.destination_layout()}
             ConnectivityRuleMapperEnum::Function(a) => {a.destination_layout()}
+            ConnectivityRuleMapperEnum::Randomizer(a) => {a.destination_layout()}
         }
     }
 
@@ -149,6 +154,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
             ConnectivityRuleMapperEnum::Vector(a) => {a.number_of_neuron_pairs()}
             ConnectivityRuleMapperEnum::Projector(a) => {a.number_of_neuron_pairs()}
             ConnectivityRuleMapperEnum::Function(a) => {a.number_of_neuron_pairs()}
+            ConnectivityRuleMapperEnum::Randomizer(a) => {a.number_of_neuron_pairs()}
         }
     }
 
@@ -165,6 +171,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
             ConnectivityRuleMapperEnum::Vector(a) => {a.iter().for_each(f)}
             ConnectivityRuleMapperEnum::Projector(a) => {a.iter().for_each(f)}
             ConnectivityRuleMapperEnum::Function(a) => {a.iter().for_each(f)}
+            ConnectivityRuleMapperEnum::Randomizer(a) => {a.iter().for_each(f)}
         }
     }
 
@@ -179,6 +186,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
             ConnectivityRuleMapperEnum::Vector(a) => {a.number_skipped_synapses()}
             ConnectivityRuleMapperEnum::Projector(a) => {a.number_skipped_synapses()}
             ConnectivityRuleMapperEnum::Function(a) => {a.number_skipped_synapses()}
+            ConnectivityRuleMapperEnum::Randomizer(a) => {a.number_skipped_synapses()}
         }
     }
     
@@ -201,6 +209,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
             ConnectivityRuleMapperEnum::Vector(r) => {r.is_innate()}
             ConnectivityRuleMapperEnum::Projector(r) => {r.is_innate()}
             ConnectivityRuleMapperEnum::Function(r) => {r.is_innate()}
+            ConnectivityRuleMapperEnum::Randomizer(r) => {r.is_innate()}
         }
     }
 }

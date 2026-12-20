@@ -21,6 +21,7 @@ pub mod error;
 pub mod ids;
 pub mod input;
 mod keys;
+mod old_projector;
 pub mod regions;
 pub mod report;
 pub mod rules;
@@ -29,12 +30,12 @@ use crate::areas::{AreaKind, AreaSettings, BuiltArea, build_area, classify};
 use crate::constants::*;
 use crate::digest::ResultDigest;
 use crate::core_rules::effective_morphologies;
-use crate::input::{AreaV7, ConnectionV7, GenomeV7, MorphologyV7, OriginalHeader};
+use crate::input::{AreaV7, ConnectionV7, GenomeV7, MorphologyV7, OriginalHeader, SeedV7};
 use crate::keys::KeyLedger;
 use crate::regions::{InnerRegion, Place, RegionsPlan, plan_regions};
 use crate::report::{AreaEntry, ChainSummary, ConnectionEntry, Counts, IdList, MigrationReport};
 use crate::built::built_connections;
-use crate::rules::{Ends, RuleBook, RuleRequest, check_connection, spawn_mapper, spec_of, synaptogenesis_of, translate, visit_pairs};
+use crate::rules::{Ends, RuleBook, RuleRequest, Seed, check_connection, spawn_mapper, spec_of, synaptogenesis_of, translate, visit_pairs};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_genome::basis::brain_region::BrainRegionID;
@@ -398,7 +399,11 @@ fn convert_connection(
         destination_layout: &destination_area.layout,
         destination_dimensions: destination_area.dimensions,
     };
-    let translation = match translate(morphology_id, morphology, &ends) {
+    let seed = match rule.seed.as_ref().and_then(SeedV7::usable) {
+        Some(seed) => Seed::Stored(seed),
+        None => Seed::MadeUp(ids::made_up_seed(source.old_id, destination_old, position)),
+    };
+    let translation = match translate(morphology_id, morphology, &ends, seed) {
         Ok(translation) => translation,
         Err(reason) => return Ok(Attempt::Skipped(reason)),
     };
@@ -408,7 +413,7 @@ fn convert_connection(
         Err(reason) => return Ok(Attempt::Skipped(reason)),
     };
 
-    let (key, name_base) = (format!("{}|{morphology_id}", translation.form.label()), morphology_id.to_string());
+    let (key, name_base) = (translation.form.sharing_key(morphology_id, &ends), morphology_id.to_string());
     let request = RuleRequest {
         spec: &spec,
         key: &key,

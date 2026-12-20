@@ -7,19 +7,27 @@ use crate::constants::*;
 use crate::error::MigrateError;
 use crate::ids::unique_id;
 use crate::input::{ModulatorsV7, MorphologyV7, RuleV7};
+use crate::old_projector;
 use crate::report::RuleEntry;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex};
+use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::{
     ConnectivityRuleAllToVoxelParameters, ConnectivityRuleMapperAllToVoxel,
 };
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::function::ConnectivityFunction;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{
+    ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList,
+};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::{
     ConnectivityRuleMapperPattern, ConnectivityRulePatternPair, ConnectivityRulePatternParameters, PatternElementValue,
 };
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ProjectorAxes;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::{
+    ConnectivityRuleMapperRandomizer, ConnectivityRuleRandomizerParameters,
+};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::{
     ConnectivityRuleMapperSingleVoxelMap, ConnectivityRuleSingleVoxelMapParameters,
 };
@@ -155,6 +163,10 @@ pub enum Form {
     Projector(ProjectorAxes),
     /// One of the old functions that the new core has a built in rule for
     Function(ConnectivityFunction),
+    /// Every pair by neuron number, where no rule of the new core makes the same
+    KnownList(Vec<(usize, usize)>),
+    /// With its seed
+    Randomizer(u64),
 }
 
 impl Form {
@@ -169,6 +181,23 @@ impl Form {
             Form::Pattern(_) => FORM_PATTERN,
             Form::Projector(_) => FORM_PROJECTOR,
             Form::Function(_) => FORM_FUNCTION,
+            Form::KnownList(_) => FORM_KNOWN_LIST,
+            Form::Randomizer(_) => FORM_RANDOMIZER,
+        }
+    }
+
+    /// The same for all connections that can share one rule. Of a morphology that is mostly all of them, but
+    /// a list is made for the sizes of two areas, and a randomizer has a seed
+    pub fn sharing_key(&self, morphology_id: &str, ends: &Ends<'_>) -> String {
+        let label = self.label();
+        match self {
+            Form::KnownList(_) => {
+                let [source, destination] = [ends.source_layout, ends.destination_layout]
+                    .map(|layout| layout.get_cortical_layout_context().as_slice().map(|axis| axis.quant_to_usize()));
+                format!("{label}|{morphology_id}|{source:?}|{destination:?}")
+            }
+            Form::Randomizer(seed) => format!("{label}|{morphology_id}|{seed}"),
+            _ => format!("{label}|{morphology_id}"),
         }
     }
 }
@@ -181,6 +210,13 @@ pub struct Ends<'a> {
     pub destination_dimensions: [u32; 3],
 }
 
+/// The seed of a connection, used if it is a randomizer
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Seed {
+    Stored(u64),
+    MadeUp(u64),
+}
+
 /// A form and what to say about it
 pub struct Translation {
     pub form: Form,
@@ -190,12 +226,12 @@ pub struct Translation {
 /// The exact equal of a morphology between two areas, or why there is none. The old core picks
 /// what to do by the type of the morphology first, and for functions and composites by its name
 /// (`apply_single_morphology_rule`, `apply_function_morphology`)
-pub fn translate(morphology_id: &str, morphology: &MorphologyV7, ends: &Ends<'_>) -> Result<Translation, &'static str> {
+pub fn translate(morphology_id: &str, morphology: &MorphologyV7, ends: &Ends<'_>, seed: Seed) -> Result<Translation, &'static str> {
     let (kind, inferred) = morphology.kind_and_inferred().ok_or(SKIP_CONNECTION_TYPE)?;
     let mut translation = match kind {
         OLD_TYPE_VECTORS => translate_vectors(morphology),
         OLD_TYPE_PATTERNS => translate_patterns(morphology, ends),
-        OLD_TYPE_FUNCTIONS => translate_function(morphology_id),
+        OLD_TYPE_FUNCTIONS => translate_function(morphology_id, ends, seed),
         OLD_TYPE_COMPOSITE => translate_composite(morphology_id),
         _ => Err(SKIP_CONNECTION_TYPE),
     }?;
@@ -205,14 +241,15 @@ pub fn translate(morphology_id: &str, morphology: &MorphologyV7, ends: &Ends<'_>
     Ok(translation)
 }
 
-/// The functions with a built in rule in the new core. Any other name makes other wiring in the old
-/// core, or none. `tile` as a function is one of those: the old core wires it only as a composite
-fn translate_function(morphology_id: &str) -> Result<Translation, &'static str> {
+/// The functions with an equal in the new core. Any other name makes other wiring in the old core, or
+/// none. `tile` as a function is one of those: the old core wires it only as a composite
+fn translate_function(morphology_id: &str, ends: &Ends<'_>, seed: Seed) -> Result<Translation, &'static str> {
     let form = match morphology_id {
-        OLD_PROJECTOR => Form::Projector(ProjectorAxes::Straight),
-        OLD_TRANSPOSE_XY => Form::Projector(ProjectorAxes::SwappedXY),
-        OLD_TRANSPOSE_YZ => Form::Projector(ProjectorAxes::SwappedYZ),
-        OLD_TRANSPOSE_XZ => Form::Projector(ProjectorAxes::SwappedXZ),
+        OLD_PROJECTOR => return translate_projector(ProjectorAxes::Straight, ends),
+        OLD_TRANSPOSE_XY => return translate_projector(ProjectorAxes::SwappedXY, ends),
+        OLD_TRANSPOSE_YZ => return translate_projector(ProjectorAxes::SwappedYZ, ends),
+        OLD_TRANSPOSE_XZ => return translate_projector(ProjectorAxes::SwappedXZ, ends),
+        OLD_RANDOMIZER => return Ok(translate_randomizer(seed)),
         OLD_LAST_TO_FIRST => Form::Function(ConnectivityFunction::LastToFirst),
         OLD_FIRST_TO_LAST => Form::Function(ConnectivityFunction::FirstToLast),
         OLD_SWEEPER => Form::Function(ConnectivityFunction::Sweeper),
@@ -221,6 +258,33 @@ fn translate_function(morphology_id: &str) -> Result<Translation, &'static str> 
         _ => return Err(SKIP_CONNECTION_FUNCTION),
     };
     Ok(Translation { form, notes: Vec::new() })
+}
+
+/// The built in projector, or the list of pairs for sizes where the old core connects others
+fn translate_projector(axes: ProjectorAxes, ends: &Ends<'_>) -> Result<Translation, &'static str> {
+    Ok(match old_projector::pairs_if_different(ends, axes)? {
+        None => Translation {
+            form: Form::Projector(axes),
+            notes: Vec::new(),
+        },
+        Some(pairs) => Translation {
+            form: Form::KnownList(pairs),
+            notes: vec![NOTE_PROJECTOR_LISTED.to_string()],
+        },
+    })
+}
+
+fn translate_randomizer(seed: Seed) -> Translation {
+    match seed {
+        Seed::Stored(seed) => Translation {
+            form: Form::Randomizer(seed),
+            notes: Vec::new(),
+        },
+        Seed::MadeUp(seed) => Translation {
+            form: Form::Randomizer(seed),
+            notes: vec![NOTE_SEED_MADE_UP.to_string()],
+        },
+    }
 }
 
 /// The old core wires one composite, `tile`, and ignores the stored seed, pattern and mapper of it
@@ -487,6 +551,8 @@ pub enum RuleSpec {
     SingleVoxel(ConnectivityRuleSingleVoxelMapParameters<Fiq>),
     Vector(ConnectivityRuleVectorParameters<Fiq>),
     Pattern(ConnectivityRulePatternParameters),
+    KnownList(ConnectivityRuleKnownListParameters<Fiq>),
+    Randomizer(ConnectivityRuleRandomizerParameters),
 }
 
 fn voxel(coordinates: [u32; 3]) -> CorticalAreaVoxelCoordinates<u32> {
@@ -522,6 +588,16 @@ pub fn spec_of(form: &Form) -> RuleSpec {
         }),
         Form::Vector(vectors) => RuleSpec::Vector(ConnectivityRuleVectorParameters(vectors.iter().copied().map(vector_element).collect())),
         Form::Pattern(parameters) => RuleSpec::Pattern(parameters.clone()),
+        Form::KnownList(pairs) => {
+            let neuron = |number: usize| CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(number);
+            RuleSpec::KnownList(ConnectivityRuleKnownListParameters(
+                pairs
+                    .iter()
+                    .map(|(source, destination)| (neuron(*source), neuron(*destination)))
+                    .collect(),
+            ))
+        }
+        Form::Randomizer(seed) => RuleSpec::Randomizer(ConnectivityRuleRandomizerParameters { seed: *seed }),
     }
 }
 
@@ -551,6 +627,12 @@ pub fn spawn_mapper(
             .map_err(refused)?
             .into_enum(),
         RuleSpec::Pattern(parameters) => ConnectivityRuleMapperPattern::init_generator(source, destination, parameters.clone())
+            .map_err(refused)?
+            .into_enum(),
+        RuleSpec::KnownList(parameters) => ConnectivityRuleMapperKnownList::init_generator(source, destination, parameters.clone())
+            .map_err(refused)?
+            .into_enum(),
+        RuleSpec::Randomizer(parameters) => ConnectivityRuleMapperRandomizer::init_generator(source, destination, *parameters)
             .map_err(refused)?
             .into_enum(),
     })
@@ -588,7 +670,6 @@ pub fn visit_pairs(mapper: &ConnectivityRuleMapperEnum<Fiq>, mut visit: impl FnM
 
 /// The x, y, z and rank of a neuron of a layout
 pub fn neuron_place(layout: &NeuronLayoutVoxel<Fiq>, number: usize) -> [u32; 4] {
-    use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
     let index = CorticalAreaNeuronLocalIndex::<u32>::quant_from_usize_unchecked(number);
     match layout.get_neuron_layout_context(&index) {
         Ok(place) => place.unwrap_to_array().map(|axis| axis.quant_to_usize() as u32),
@@ -731,6 +812,8 @@ fn add_rule(
         RuleSpec::SingleVoxel(parameters) => add::<ConnectivityRuleMapperSingleVoxelMap<Fiq>>(builder, metadata, parameters.clone(), id),
         RuleSpec::Vector(parameters) => add::<ConnectivityRuleMapperVector<Fiq>>(builder, metadata, parameters.clone(), id),
         RuleSpec::Pattern(parameters) => add::<ConnectivityRuleMapperPattern<Fiq>>(builder, metadata, parameters.clone(), id),
+        RuleSpec::KnownList(parameters) => add::<ConnectivityRuleMapperKnownList<Fiq>>(builder, metadata, parameters.clone(), id),
+        RuleSpec::Randomizer(parameters) => add::<ConnectivityRuleMapperRandomizer<Fiq>>(builder, metadata, *parameters, id),
     }
 }
 

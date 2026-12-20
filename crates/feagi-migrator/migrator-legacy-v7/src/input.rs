@@ -2,6 +2,7 @@
 //! structs. Every struct has a catch-all map for keys it does not name. Those keys are only ever
 //! counted and named in the report, never read.
 
+use crate::constants::OLD_MAX_SEED;
 use feagi_genome::basis::cortical_mapping::voxel_to_voxel::legacy_pattern::LegacyPatternElement;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -106,6 +107,7 @@ pub struct RuleV7 {
     pub synapse_attractivity: Option<f64>,
     pub plasticity_flag: Option<bool>,
     pub modulators: Option<ModulatorsV7>,
+    pub seed: Option<SeedV7>,
     #[serde(flatten)]
     pub other: CatchAll,
 }
@@ -113,6 +115,27 @@ pub struct RuleV7 {
 //endregion
 
 //region Regions
+
+/// The seed of a randomizer connection
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum SeedV7 {
+    Whole(u64),
+    Decimal(f64),
+    /// Not a number from 0. The old core draws a new seed for it
+    Other(IgnoredAny),
+}
+
+impl SeedV7 {
+    /// The seed the old core uses, if it can use this one (`rule_seed`, `feagi-evolutionary` `randomizer_seed.rs`)
+    pub fn usable(&self) -> Option<u64> {
+        match *self {
+            SeedV7::Whole(seed) => Some(seed),
+            SeedV7::Decimal(seed) if seed >= 0.0 && seed.fract() == 0.0 && seed <= OLD_MAX_SEED as f64 => Some(seed as u64),
+            SeedV7::Decimal(_) | SeedV7::Other(_) => None,
+        }
+    }
+}
 
 /// The modulators of a connection: a list, or something else the step does not read
 #[derive(Debug, Clone, Deserialize)]

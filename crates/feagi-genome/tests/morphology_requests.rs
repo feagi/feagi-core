@@ -112,6 +112,31 @@ fn vectors_are_still_created() {
     assert_eq!(responses[4]["parameters"], json!({"vectors": [[1, -2, 0]]}));
 }
 
+/// Created with a type of its own, and listed as a function: programs made for the legacy types know that one
+#[test]
+fn randomizers_are_created_with_or_without_a_seed() {
+    let responses = responses_to(vec![
+        create("seeded", "randomizer", json!({"seed": u64::MAX})),
+        create("seedless", "randomizer", json!({})),
+        create("wrong", "randomizer", json!({"seed": -1})),
+        create("wrong", "randomizer", json!({"seed": "7"})),
+        create("wrong", "randomizer", json!({"sead": 7})),
+        MorphologyRequests::ReadMorphologies(ReadMorphologiesFeagiRequestMessage {}),
+        MorphologyRequests::ReadMorphologyTypes(ReadMorphologyTypesFeagiRequestMessage {}),
+    ]);
+    for created in &responses[0..2] {
+        assert_eq!(created["status"], "success");
+    }
+    for refused in &responses[2..5] {
+        assert_eq!(refused, "InvalidParameters");
+    }
+    for name in ["seeded", "seedless"] {
+        assert_eq!(responses[5][name]["type"], "functions");
+    }
+    assert!(responses[5].get("wrong").is_none(), "a refused rule was stored");
+    assert!(responses[6]["types"].as_array().unwrap().contains(&json!("randomizer")));
+}
+
 #[test]
 fn built_in_functions_are_listed_and_cannot_be_replaced() {
     let built_in = ["All to All", "Projector", "Transpose XY", "Transpose YZ", "Transpose XZ", "Last to First", "First to Last", "Sweeper", "Tile", "Rotator Z"];

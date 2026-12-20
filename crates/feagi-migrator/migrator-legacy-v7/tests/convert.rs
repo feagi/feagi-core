@@ -375,6 +375,120 @@ fn the_projector_and_its_transposes_are_built_in_rules_whatever_the_sizes() {
     }
 }
 
+/// The old core connects destination 8 of 16 to source 6 of 14, where exact math gives 7
+#[test]
+fn a_projector_that_the_old_core_rounds_differently_becomes_a_list_of_its_pairs() {
+    let migrated = sized_pair_with("projector", functions(), ([14, 2, 1], [16, 1, 1]));
+    let connection = only_connection(&migrated);
+    assert!(connection.converted, "{:?}", connection.skip_reason);
+    assert_eq!((connection.pairs, migrated.report.rules[0].form.as_str()), (Some(32), "known list"));
+    assert_eq!(connection.notes, [NOTE_PROJECTOR_LISTED]);
+    let pairs = pairs_of(&migrated);
+    for y in [0, 1] {
+        assert!(pairs.contains(&vec![6, y, 0, 0, 8, 0, 0, 0]) && !pairs.contains(&vec![7, y, 0, 0, 8, 0, 0, 0]));
+    }
+
+    // The other way round, with the axes swapped, and with every neuron of a source voxel
+    for (name, source, destination, pair) in [
+        ("projector", [16, 1, 1], [14, 1, 1], [8, 0, 0, 0, 6, 0, 0, 0]),
+        ("transpose_xy", [14, 1, 3], [1, 16, 3], [6, 0, 2, 1, 0, 8, 2, 0]),
+        ("transpose_yz", [3, 14, 1], [3, 1, 16], [2, 6, 0, 1, 2, 0, 8, 0]),
+        ("transpose_xz", [1, 3, 14], [16, 3, 1], [0, 2, 6, 1, 8, 2, 0, 0]),
+    ] {
+        let (a, b) = (custom(1), custom(2));
+        let mut first = area("A", source, 2);
+        connect(&mut first, &b, rule(name));
+        let migrated = run(&genome(vec![(a, first), (b, area("B", destination, 1))], json!({ name: functions() })));
+        let pairs = pairs_of(&migrated);
+        assert_eq!(migrated.report.rules[0].form, "known list", "{name}");
+        assert_eq!(
+            pairs.len(),
+            2 * 16 * (source.iter().product::<u32>() / source.iter().max().unwrap()) as usize,
+            "{name}"
+        );
+        assert!(pairs.contains(&pair.to_vec()), "{name} from {source:?}");
+    }
+
+    // Two of the same sizes share one list, as it is the same
+    let (a, b, c) = (custom(1), custom(2), custom(3));
+    let mut first = area("A", [14, 1, 1], 1);
+    for destination in [&b, &c] {
+        connect(&mut first, destination, rule("projector"));
+    }
+    let areas = vec![(a, first), (b, area("B", [16, 1, 1], 1)), (c, area("C", [16, 1, 1], 1))];
+    assert_eq!(run(&genome(areas, json!({"projector": functions()}))).report.rules.len(), 1);
+}
+
+#[test]
+fn a_projector_with_too_many_pairs_to_list_is_skipped() {
+    let migrated = sized_pair_with("projector", functions(), ([14, 3000, 1], [16, 3000, 400]));
+    assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_LIST_TOO_LONG));
+}
+
+/// The destination voxels are those `randomizer_destination` of the old core draws for seed 7
+#[test]
+fn a_randomizer_keeps_its_seed_and_with_it_its_pairs() {
+    let seeded = |seed: Value| {
+        let (a, b) = (custom(1), custom(2));
+        let mut first = area("A", [2, 1, 2], 2);
+        let mut connection = rule("randomizer");
+        connection["seed"] = seed;
+        connect(&mut first, &b, connection);
+        run(&genome(
+            vec![(a, first), (b, area("B", [5, 4, 3], 1))],
+            json!({"randomizer": functions()}),
+        ))
+    };
+    let expected = [2u64, 56, 18, 4, 1, 9, 57, 23].iter().enumerate().map(|(source, to)| {
+        let source = source as u64;
+        vec![source % 2, 0, source / 2 % 2, source / 4, to % 5, to / 5 % 4, to / 20, 0]
+    });
+    let sorted = |mut pairs: Vec<Vec<u64>>| {
+        pairs.sort();
+        pairs
+    };
+    let expected = sorted(expected.collect());
+    for seed in [json!(7), json!(7.0)] {
+        let migrated = seeded(seed);
+        assert_eq!(migrated.report.rules[0].form, "randomizer");
+        assert!(only_connection(&migrated).notes.is_empty());
+        assert_eq!(sorted(pairs_of(&migrated)), expected);
+    }
+    // Not a seed the old core can use. One is made up, the same every time
+    for seed in [json!(null), json!(-7), json!(7.5), json!("7")] {
+        let migrated = seeded(seed.clone());
+        assert_eq!(only_connection(&migrated).notes, [NOTE_SEED_MADE_UP], "{seed}");
+        assert_eq!(pairs_of(&migrated), pairs_of(&seeded(json!(null))), "{seed}");
+        assert_ne!(sorted(pairs_of(&migrated)), expected, "{seed}");
+    }
+}
+
+/// Connections with one seed share a rule, all others have one each
+#[test]
+fn randomizers_share_a_rule_only_if_they_share_the_seed() {
+    let (a, b) = (custom(1), custom(2));
+    let mut first = area("A", [3, 1, 1], 1);
+    for seed in [json!(1), json!(1), json!(2), json!(null), json!(null)] {
+        let mut connection = rule("randomizer");
+        connection["seed"] = seed;
+        connect(&mut first, &b, connection);
+    }
+    let migrated = run(&genome(
+        vec![(a, first), (b, area("B", [9, 9, 1], 1))],
+        json!({"randomizer": functions()}),
+    ));
+    let rules: Vec<_> = migrated
+        .report
+        .connections
+        .iter()
+        .map(|connection| connection.rule.clone().unwrap())
+        .collect();
+    assert_eq!(migrated.report.rules.len(), 4);
+    assert_eq!(rules[0], rules[1]);
+    let distinct: std::collections::BTreeSet<_> = rules[1..].iter().collect();
+    assert_eq!(distinct.len(), 4);
+}
+
 #[test]
 fn a_projector_defined_as_vectors_or_patterns_is_wired_by_its_type() {
     // The old core looks at the name only for functions
@@ -443,7 +557,7 @@ fn a_name_with_another_type_is_wired_as_the_old_core_does_and_skipped_when_it_ha
     let migrated = sized_pair_with("other", tile_composite(), ([2, 2, 1], [2, 2, 1]));
     assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_COMPOSITE));
     // A function with no built in rule
-    for name in ["centered_projector", "randomizer", "unknown_thing"] {
+    for name in ["centered_projector", "unknown_thing"] {
         let migrated = sized_pair_with(name, functions(), ([2, 2, 1], [2, 2, 1]));
         assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_FUNCTION), "{name}");
     }

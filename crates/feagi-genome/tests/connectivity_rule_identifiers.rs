@@ -37,6 +37,7 @@ fn saved_bytes_of_identifiers_never_change() {
         (4, ConnectivityRuleIdentifier::Vector(id)),
         (5, ConnectivityRuleIdentifier::Pattern(id)),
         (6, ConnectivityRuleIdentifier::KnownList(id)),
+        (9, ConnectivityRuleIdentifier::Randomizer(id)),
     ] {
         assert_eq!(postcard::to_allocvec(&identifier).unwrap()[0], kind, "{identifier}");
         assert!(!identifier.is_built_in_connectivity_rule());

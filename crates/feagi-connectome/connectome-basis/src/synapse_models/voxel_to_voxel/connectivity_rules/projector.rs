@@ -46,13 +46,9 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperProjector<FIQ> {
         let (source_size, source_density) = voxel_size_and_density(&source_layout);
         let (destination_size, destination_density) = voxel_size_and_density(&destination_layout);
 
-        // The axes are independent, so the counts per axis can be multiplied. None is larger than the
-        // longer one of its two axes, so adding one up cannot overflow
+        // The axes are independent, so the counts per axis can be multiplied
         let other = axes.other_axis();
-        let [x, y, z] = [0, 1, 2].map(|source_axis| {
-            let (source_length, destination_length) = (source_size[source_axis], destination_size[other[source_axis]]);
-            (0..source_length).map(|position| scaled_positions(position, source_length, destination_length).len()).sum::<usize>()
-        });
+        let [x, y, z] = [0, 1, 2].map(|axis| number_connected_positions(source_size[axis], destination_size[other[axis]]));
 
         Ok(Self {
             source_layout,
@@ -141,40 +137,68 @@ impl ProjectorAxes {
     }
 }
 
-/// The positions on a destination axis that a position on a source axis is scaled to.
+/// The positions on a destination axis that a position on a source axis is scaled to. None if the
+/// destination has no positions.
 ///
-/// Divides 32 bit floats and rounds down, exactly as FEAGI always did, so that genomes keep their
-/// wiring. This can differ by one from what exact math would give, where a position falls right on a
-/// boundary. Where both lengths are in the thousands and almost the same, it can also leave the last
-/// source position without any
+/// Every position of the longer one of the two axes belongs to exactly one of the shorter one: its
+/// position times the shorter length, divided by the longer one, rounded down. In whole numbers, so that
+/// it is the same on every platform, and no position can be lost to rounding
 fn scaled_positions(source_position: usize, source_length: usize, destination_length: usize) -> Range<usize> {
-    if source_length == destination_length {
-        source_position..source_position + 1
-    } else if source_length > destination_length {
-        let ratio = source_length as f32 / destination_length as f32;
-        let position = (source_position as f32 / ratio) as usize;
-        // May round up to the end of the axis
-        if position < destination_length { position..position + 1 } else { 0..0 }
+    if destination_length == 0 {
+        0..0
+    } else if source_length >= destination_length {
+        let (position, _) = multiply_then_divide(source_position, destination_length, source_length);
+        position..position + 1
     } else {
-        // All that scale back to the source position. That never goes down along the axis, so they are
-        // next to each other
-        let ratio = destination_length as f32 / source_length as f32;
-        let scaled_back = |position: usize| (position as f32 / ratio) as usize;
-        let start = first_position(destination_length, |position| scaled_back(position) >= source_position);
-        let end = first_position(destination_length, |position| scaled_back(position) > source_position);
-        start..end
+        // All that belong to the source position, from the first that does to the first that belongs to the
+        // next one
+        let first_of = |position: usize| {
+            let (first, remainder) = multiply_then_divide(position, destination_length, source_length);
+            if remainder { first + 1 } else { first }
+        };
+        first_of(source_position)..first_of(source_position + 1)
     }
 }
 
-/// The first position on an axis for which `is_reached` is true, or its length if there is none. Once
-/// true, it MUST stay so for all positions after
-fn first_position(length: usize, is_reached: impl Fn(usize) -> bool) -> usize {
-    let (mut start, mut end) = (0, length);
-    while start < end {
-        let middle = start + (end - start) / 2;
-        if is_reached(middle) { end = middle } else { start = middle + 1 }
+/// How many pairs of positions [`scaled_positions`] gives for a whole axis: one for every position of the
+/// longer axis
+fn number_connected_positions(source_length: usize, destination_length: usize) -> usize {
+    if source_length == 0 || destination_length == 0 { 0 } else { source_length.max(destination_length) }
+}
+
+/// `value * factor / divisor` rounded down, and if there was a remainder. The result MUST fit a usize.
+/// Only uses numbers wider than that if the product needs it, as those are slow to divide on small chips
+fn multiply_then_divide(value: usize, factor: usize, divisor: usize) -> (usize, bool) {
+    match value.checked_mul(factor) {
+        Some(product) => (product / divisor, product % divisor != 0),
+        None => {
+            let (product, divisor) = (value as u128 * factor as u128, divisor as u128);
+            ((product / divisor) as usize, product % divisor != 0)
+        }
     }
-    start
 }
 
 //endregion
+
+/// Lengths whose product does not fit a usize, which no area in a test can have. The rest is tested through
+/// the rule
+#[cfg(all(test, target_pointer_width = "64"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn huge_axes_are_scaled_exactly() {
+        let (longer, shorter) = (1usize << 40, (1usize << 40) - 3);
+        assert!(longer.checked_mul(shorter).is_none(), "the product fits, so this tests nothing new");
+        for position in [0, 1, 1 << 39, shorter - 1] {
+            let exact = (position as u128 * shorter as u128 / longer as u128) as usize;
+            assert_eq!(scaled_positions(position, longer, shorter), exact..exact + 1);
+            // The other way round, each position has those that belong to it, and no other
+            let connected = scaled_positions(position, shorter, longer);
+            let belongs_to = |other: usize| (other as u128 * shorter as u128 / longer as u128) as usize;
+            assert!(connected.clone().all(|other| belongs_to(other) == position) && !connected.is_empty(), "{position}: {connected:?}");
+            assert!(connected.start == 0 || belongs_to(connected.start - 1) < position);
+            assert!(connected.end == longer || belongs_to(connected.end) > position);
+        }
+    }
+}

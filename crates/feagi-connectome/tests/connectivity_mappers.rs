@@ -9,6 +9,7 @@ use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::patter
     ConnectivityRuleMapperPattern, ConnectivityRulePatternPair, ConnectivityRulePatternParameters, PatternElementValue,
 };
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::{ConnectivityRuleMapperProjector, ProjectorAxes};
+use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::{ConnectivityRuleMapperRandomizer, ConnectivityRuleRandomizerParameters};
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::{
     ConnectivityRuleMapperSingleVoxelMap, ConnectivityRuleSingleVoxelMapParameters,
 };
@@ -92,6 +93,8 @@ fn every_mapper_enum_visits_the_synapses_of_its_mapper() {
     );
     // X grows from 2 to 3, Y shrinks from 3 to 2, and Z grows from 1 to 2
     check::<ConnectivityRuleMapperProjector<FIQ>>(ProjectorAxes::Straight, 3 * 3 * 2 * 2);
+    // One voxel for each of the source neurons
+    check::<ConnectivityRuleMapperRandomizer<FIQ>>(ConnectivityRuleRandomizerParameters { seed: 1 }, 12);
     check::<ConnectivityRuleMapperFunction<FIQ>>(ConnectivityFunction::LastToFirst, 2);
     check::<ConnectivityRuleMapperFunction<FIQ>>(ConnectivityFunction::FirstToLast, 2);
     // All 6 source voxels have a next one, as the destination is longer along X
