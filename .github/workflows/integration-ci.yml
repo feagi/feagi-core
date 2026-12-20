@@ -10,7 +10,7 @@ name: Integration CI
 
 on:
   push:
-    branches: [integration]
+    branches: [integration, 'int-*']
   pull_request:
     branches: [integration]
 
