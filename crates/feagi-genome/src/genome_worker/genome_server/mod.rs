@@ -2,6 +2,7 @@
 //! using the Genome as a check to ensure edit operations toward the NPU are valid
 
 
+pub(crate) mod burst_metrics;
 pub mod requests;
 pub mod worker_builder;
 pub mod worker_loop;

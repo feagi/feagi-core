@@ -1,3 +1,6 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use feagi_connectome::connectome_burst::burst_basis::metrics::BurstEngineMetrics;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_basis::parallelism::block_on_thread;
@@ -20,7 +23,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptog
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesisStorageOrGenerator;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_basis::visualization::{NeuronVisualizationVoxelByteIndex, VisualizationStructureChangeCounter};
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantCorticalAreaProperties};
+use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantCorticalAreaProperties, ConnectomeEditResultantQueryMetrics};
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd, ConnectomeReshapeStepEnum,
 };
@@ -60,6 +63,24 @@ pub enum ConnectomeAsked {
 /// drops the requester, giving everything it was asked to do, in order
 #[allow(dead_code)] // Not every test file starts a worker
 pub fn stand_in_connectome() -> (ConnectomeRequester<FIQ, SingleEngineIndexing>, std::thread::JoinHandle<Vec<ConnectomeAsked>>) {
+    stand_in_connectome_with(StandInControls::default())
+}
+
+/// What a test sets on a stand in connectome while it runs
+#[allow(dead_code)] // Not every test file uses these
+#[derive(Clone, Default)]
+pub struct StandInControls {
+    /// What it answers a query for the metrics with
+    pub metrics: Arc<Mutex<BurstEngineMetrics>>,
+    /// Answers a cortical properties edit with the wrong kind of answer, so the genome manager can't resume it
+    pub refuse_property_edits: Arc<AtomicBool>,
+    /// Answers a query for the metrics with the wrong kind of answer, as an engine that is broken would
+    pub refuse_metrics: Arc<AtomicBool>,
+}
+
+/// [`stand_in_connectome`], with `controls` to change what it answers
+#[allow(dead_code)] // Not every test file uses these
+pub fn stand_in_connectome_with(controls: StandInControls) -> (ConnectomeRequester<FIQ, SingleEngineIndexing>, std::thread::JoinHandle<Vec<ConnectomeAsked>>) {
     let (requester, responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(1);
     let connectome = std::thread::spawn(move || {
         let mut asked = Vec::new();
@@ -98,8 +119,18 @@ pub fn stand_in_connectome() -> (ConnectomeRequester<FIQ, SingleEngineIndexing>,
             }
             NeuralProcessingUnitRequest::ConnectomeEdit(engine, ConnectomeEditEnum::CorticalAreaProperties(edit)) => {
                 asked.push(ConnectomeAsked::EditCorticalProperties);
+                if controls.refuse_property_edits.load(Ordering::SeqCst) {
+                    return NeuralProcessingUnitResultant::Nothing;
+                }
                 let edited = ConnectomeEditResultantCorticalAreaProperties { engine_cortical_index: edit.engine_cortical_index };
                 NeuralProcessingUnitResultant::ConnectomeEdit(engine, Ok(edited.into()))
+            }
+            // The genome manager always has this one open. It is not recorded, so what the tests assert stays the same
+            NeuralProcessingUnitRequest::ConnectomeEdit(engine, ConnectomeEditEnum::QueryMetrics(_)) => {
+                if controls.refuse_metrics.load(Ordering::SeqCst) {
+                    return NeuralProcessingUnitResultant::Nothing;
+                }
+                NeuralProcessingUnitResultant::ConnectomeEdit(engine, Ok(ConnectomeEditResultantQueryMetrics(*controls.metrics.lock().unwrap()).into()))
             }
             _ => panic!("the stand in connectome can't do this"),
         }))
