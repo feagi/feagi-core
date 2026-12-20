@@ -1,27 +1,34 @@
-//! Registration types between agents and brains. Redefined here for now, to be moved to a shared
-//! crate later
+//! What an agent and a brain say to each other when the agent registers. Sent as `postcard`, which needs no heap
 
-use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
+use crate::frames::{areas_bytes, FRAME_VERSION};
+use core::num::NonZeroU32;
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
+use feagi_io_units::{CorticalUnitSpawnRequest, RequestError, MAX_AREAS};
 use serde::{Deserialize, Serialize};
+
+pub const MAX_UNITS_OF_AGENT: usize = 32;
+pub const MAX_AREAS_OF_AGENT: usize = 96;
+
+/// Of all areas of an agent together. Keeps a frame below 17 megabytes
+pub const MAX_VOXELS_OF_AGENT: u64 = 2_000_000;
+
+/// No request or reply is longer. A unit takes at most 170 bytes and an area at most 20
+pub const MAX_REGISTRATION_BYTES: usize = 6 * 1024;
+
+const _: () = assert!(MAX_REGISTRATION_BYTES > MAX_UNITS_OF_AGENT * (MAX_AREAS * 16 + 26) + 64);
 
 /// A human-readable identifier of an agent instance. Up to 16 characters, none of `/ * $ ? #`
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "heapless::String<16>")]
 pub struct FeagiAgentIdentifier(heapless::String<16>);
 
 impl FeagiAgentIdentifier {
     pub const MAX_LENGTH: usize = 16;
 
     pub fn try_new(identifier: &str) -> Result<Self, FeagiAgentIdentifierError> {
-        if identifier.is_empty() {
-            return Err(FeagiAgentIdentifierError::Empty);
-        }
-        if identifier.bytes().any(|byte| matches!(byte, b'/' | b'*' | b'$' | b'?' | b'#')) {
-            return Err(FeagiAgentIdentifierError::InvalidCharacter);
-        }
-        let identifier = heapless::String::try_from(identifier).map_err(|_| FeagiAgentIdentifierError::TooLong)?;
-        Ok(Self(identifier))
+        heapless::String::try_from(identifier)
+            .map_err(|_| FeagiAgentIdentifierError::TooLong)?
+            .try_into()
     }
 
     pub fn as_str(&self) -> &str {
@@ -29,7 +36,21 @@ impl FeagiAgentIdentifier {
     }
 }
 
-#[derive(Debug, thiserror::Error)]
+impl TryFrom<heapless::String<16>> for FeagiAgentIdentifier {
+    type Error = FeagiAgentIdentifierError;
+
+    fn try_from(identifier: heapless::String<16>) -> Result<Self, Self::Error> {
+        if identifier.is_empty() {
+            return Err(FeagiAgentIdentifierError::Empty);
+        }
+        if identifier.bytes().any(|byte| matches!(byte, b'/' | b'*' | b'$' | b'?' | b'#')) {
+            return Err(FeagiAgentIdentifierError::InvalidCharacter);
+        }
+        Ok(Self(identifier))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum FeagiAgentIdentifierError {
     #[error("Agent identifier must not be empty")]
     Empty,
@@ -40,45 +61,143 @@ pub enum FeagiAgentIdentifierError {
 }
 
 /// Sent by an agent to register with a brain
-#[cfg(feature = "alloc")]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AgentRegistrationRequest {
+    /// Stays the first field in every version
+    pub version: u8,
     pub agent_id: FeagiAgentIdentifier,
     pub agent_node_id: FeagiNodeID,
-    pub cortical_units: Vec<CorticalUnitSpawnRequest>,
+    pub units: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
 }
 
-/// The zenoh key of the data of one cortical area
-#[cfg(feature = "alloc")]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CorticalAreaStreamKey {
-    pub cortical_identifier: CorticalIdentifier,
-    pub key: String,
+impl AgentRegistrationRequest {
+    pub fn new(
+        agent_id: FeagiAgentIdentifier,
+        agent_node_id: FeagiNodeID,
+        units: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
+    ) -> Self {
+        Self {
+            version: FRAME_VERSION,
+            agent_id,
+            agent_node_id,
+            units,
+        }
+    }
+
+    /// Reads a request that can come from anywhere, and checks all that can be without the brain
+    pub fn read(bytes: &[u8]) -> Result<Self, RegistrationRefusal> {
+        match bytes.first() {
+            Some(&FRAME_VERSION) => {}
+            Some(_) => return Err(RegistrationRefusal::UnknownVersion { supported: FRAME_VERSION }),
+            None => return Err(RegistrationRefusal::Unreadable),
+        }
+        if bytes.len() > MAX_REGISTRATION_BYTES {
+            return Err(RegistrationRefusal::Unreadable);
+        }
+        let (request, rest) = postcard::take_from_bytes::<Self>(bytes).map_err(|_| RegistrationRefusal::Unreadable)?;
+        if !rest.is_empty() {
+            return Err(RegistrationRefusal::Unreadable);
+        }
+        check_units(&request.units).map_err(|error| match error {
+            UnitsError::NoUnits => RegistrationRefusal::NoUnits,
+            UnitsError::Unit { unit, .. } => RegistrationRefusal::UnitRefused { unit },
+            UnitsError::TooManyAreas => RegistrationRefusal::TooManyAreas,
+            UnitsError::TooManyVoxels => RegistrationRefusal::TooManyVoxels,
+        })?;
+        Ok(request)
+    }
+
+    pub fn write<'a>(&self, buffer: &'a mut [u8]) -> Result<&'a [u8], postcard::Error> {
+        Ok(postcard::to_slice(self, buffer)?)
+    }
 }
 
-/// Where an accepted agent streams its data
-#[cfg(feature = "alloc")]
+/// Why units can't be registered together, whatever the brain
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum UnitsError {
+    #[error("There are no units")]
+    NoUnits,
+    #[error("Unit {unit} asks for something its kind does not allow: {reason}")]
+    Unit { unit: u8, reason: RequestError },
+    #[error("The units have more than {MAX_AREAS_OF_AGENT} areas")]
+    TooManyAreas,
+    #[error("The units have more than {MAX_VOXELS_OF_AGENT} voxels")]
+    TooManyVoxels,
+}
+
+/// Gives how many bytes the largest frame with all areas takes, without its header
+pub fn check_units(units: &[CorticalUnitSpawnRequest]) -> Result<u64, UnitsError> {
+    if units.is_empty() {
+        return Err(UnitsError::NoUnits);
+    }
+    let mut number_areas = 0;
+    let mut number_voxels = 0;
+    let mut bytes = 0;
+    for (unit, request) in units.iter().enumerate() {
+        let checked = request.check().map_err(|reason| UnitsError::Unit { unit: unit as u8, reason })?;
+        for area in checked.areas(0) {
+            let voxels = area.size().iter().map(|side| u64::from(*side)).product::<u64>();
+            number_areas += 1;
+            number_voxels += voxels;
+            bytes += areas_bytes(core::iter::once(voxels));
+        }
+    }
+    if number_areas > MAX_AREAS_OF_AGENT {
+        return Err(UnitsError::TooManyAreas);
+    }
+    if number_voxels > MAX_VOXELS_OF_AGENT {
+        return Err(UnitsError::TooManyVoxels);
+    }
+    Ok(bytes)
+}
+
+/// An area of an accepted agent. Its place in the list is its number in the frames
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegisteredArea {
+    /// The place of its unit in the request
+    pub unit: u8,
+    pub area: u8,
+    pub size: [u32; 3],
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AgentRegistrationResponse {
-    /// The agent publishes sensory data on these, one per sensory cortical area
-    pub sensory_publish: Vec<CorticalAreaStreamKey>,
-    /// The agent subscribes to motor data on these, one per motor cortical area
-    pub motor_subscribe: Vec<CorticalAreaStreamKey>,
+pub struct AcceptedRegistration {
+    /// In every frame of this registration
+    pub session: NonZeroU32,
+    pub areas: heapless::Vec<RegisteredArea, MAX_AREAS_OF_AGENT>,
 }
 
 /// A brain's reply to a registration request
-#[cfg(feature = "alloc")]
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[allow(clippy::large_enum_variant)] // Without a heap there is nowhere else to put the areas
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AgentRegistrationReply {
-    Accepted(AgentRegistrationResponse),
-    Rejected(String),
+    Accepted(AcceptedRegistration),
+    Refused(RegistrationRefusal),
 }
 
-/// The key a brain answers registration queries on
-#[cfg(feature = "alloc")]
-pub fn registration_key(brain_node_id: FeagiNodeID) -> String {
-    use feagi_interop::node::feagi_node_id::Base64EncodedFeagiNodeID;
-    use feagi_basis::feagi_id::base_64::FeagiIDBase64;
-    let brain = Base64EncodedFeagiNodeID::from(brain_node_id);
-    format!("{}/{}/registration", feagi_interop::transport::zenoh::zenoh_liveliness_path::FEAGI_KEY_ROOT, brain.as_str())
+/// `unit` is the place of the unit in the request
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+pub enum RegistrationRefusal {
+    #[error("The brain supports version {supported} of the registration")]
+    UnknownVersion { supported: u8 },
+    #[error("The request can't be read")]
+    Unreadable,
+    #[error("The request has no units")]
+    NoUnits,
+    #[error("The brain is not ready yet")]
+    BrainNotReady,
+    #[error("The brain has no room for another agent")]
+    TooManyAgents,
+    #[error("The units have too many areas")]
+    TooManyAreas,
+    #[error("The units have too many voxels")]
+    TooManyVoxels,
+    #[error("Unit {unit} asks for something its kind does not allow")]
+    UnitRefused { unit: u8 },
+    #[error("The brain has no area {area} of unit {unit}")]
+    AreaMissing { unit: u8, area: u8 },
+    #[error("Area {area} of unit {unit} has another size or number of channels in the brain: {found:?} instead of {asked:?}")]
+    SizeDiffers { unit: u8, area: u8, asked: [u32; 3], found: [u32; 3] },
+    #[error("Area {area} of unit {unit} is of a kind that can't be connected yet")]
+    NotSupportedYet { unit: u8, area: u8 },
 }

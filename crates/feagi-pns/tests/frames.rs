@@ -1,0 +1,386 @@
+//! The layout of the frames, and that no frame a node could send does any harm
+
+#![cfg(feature = "alloc")]
+
+use core::num::{NonZeroU16, NonZeroU32};
+use feagi_interop::node::feagi_node_id::FeagiNodeID;
+use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, SensorUnit, Unit};
+use feagi_pns::frames::*;
+use feagi_pns::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key, sensor_key};
+use feagi_pns::registration::*;
+use feagi_pns::registry::{AgentArea, AgentRegistry, AreaDirection, ReceiveError, MAX_AGENTS};
+
+const SESSION: u32 = 0x0403_0201;
+
+fn node(number: u8) -> FeagiNodeID {
+    FeagiNodeID::from_id_bytes([number; 8])
+}
+
+fn id(name: &str) -> FeagiAgentIdentifier {
+    FeagiAgentIdentifier::try_new(name).unwrap()
+}
+
+/// Area 0 is a sensor of 2x3x4 voxels, area 1 a motor, area 2 a sensor of one voxel
+fn registry() -> AgentRegistry<()> {
+    let mut registry = AgentRegistry::default();
+    let area = |direction, size| AgentArea { direction, size, link: () };
+    let areas = vec![
+        area(AreaDirection::Sensor, [2, 3, 4]),
+        area(AreaDirection::Motor, [1, 1, 10]),
+        area(AreaDirection::Sensor, [1, 1, 1]),
+    ];
+    registry.register(id("one"), node(1), NonZeroU32::new(SESSION).unwrap(), areas).unwrap();
+    registry
+}
+
+fn sensor_frame(session: u32, sequence: u32, areas: &[(u16, &[(u32, f32)])]) -> Vec<u8> {
+    let mut buffer = [0; 1024];
+    let mut writer = FrameWriter::new_sensor(&mut buffer, SensorHeader { session, sequence }).unwrap();
+    for (number, voxels) in areas {
+        writer.start_area(*number).unwrap();
+        for (place, strength) in *voxels {
+            writer.write_voxel(*place, *strength).unwrap();
+        }
+    }
+    writer.finish().to_vec()
+}
+
+fn receive(registry: &mut AgentRegistry<()>, bytes: &[u8]) -> Result<u32, FrameError> {
+    match registry.receive(node(1), bytes, |_, _| {}) {
+        Ok((session, sequence)) => {
+            assert_eq!(session.get(), SESSION);
+            Ok(sequence)
+        }
+        Err(ReceiveError::Refused(error)) => Err(error),
+        Err(ReceiveError::NotRegistered) => panic!("the agent is registered"),
+    }
+}
+
+#[test]
+fn the_bytes_of_a_frame_are_as_documented() {
+    #[rustfmt::skip]
+    assert_eq!(sensor_frame(SESSION, 0x0807_0605, &[(0x0102, &[(0x0D0C_0B0A, 1.0)])]), [
+        0xA1, 1, 1, 0,  1, 2, 3, 4,  5, 6, 7, 8,
+        2, 1, 0, 0,  1, 0, 0, 0,
+        0x0A, 0x0B, 0x0C, 0x0D,  0, 0, 0x80, 0x3F,
+    ]);
+
+    let header = BrainHeader {
+        state: BrainState::Paused,
+        session: 1,
+        burst: 2,
+        newest_sensor_frame: Some(3),
+        refused: Some((4, FrameError::AreaTwice)),
+        microseconds_between_bursts: 5,
+    };
+    let mut buffer = [0xFF; BRAIN_HEADER_BYTES];
+    let frame = FrameWriter::new_brain(&mut buffer, header).unwrap().finish();
+    #[rustfmt::skip]
+    assert_eq!(frame, [
+        0xB1, 1, 1, 8,  1, 0, 0, 0,  2, 0, 0, 0,  3, 0, 0, 0,  4, 0, 0, 0,  5, 0, 0, 0,  0, 0, 0, 0,
+    ]);
+    let (read, areas) = read_brain_frame(frame).unwrap();
+    assert_eq!(read, header);
+    assert_eq!(areas.count(), 0);
+}
+
+#[test]
+fn a_valid_frame_gives_its_voxels() {
+    let mut registry = registry();
+    let voxels = [(0, 0.5), (23, 1.0)];
+    let mut got = Vec::new();
+    let frame = sensor_frame(SESSION, 1, &[(2, &[]), (0, &voxels)]);
+    registry
+        .receive(node(1), &frame, |area, frame| got.push((area.size, frame.voxels().collect::<Vec<_>>())))
+        .unwrap();
+    assert_eq!(got, [([1, 1, 1], vec![]), ([2, 3, 4], voxels.to_vec())]);
+}
+
+#[test]
+fn places_go_through_x_then_y_then_z() {
+    let size = [2, 3, 4];
+    let mut place = 0;
+    for z in 0..4 {
+        for y in 0..3 {
+            for x in 0..2 {
+                assert_eq!(place_of([x, y, z], size), Some(place));
+                assert_eq!(voxel_at(place, size), Some([x, y, z]));
+                place += 1;
+            }
+        }
+    }
+    assert_eq!(voxel_at(place, size), None);
+    assert_eq!(voxel_at(0, [0, 1, 1]), None);
+    assert_eq!(place_of([2, 0, 0], size), None);
+    assert_eq!(place_of([u32::MAX - 1, 1, 0], [u32::MAX, 2, 1]), None, "does not fit 32 bits");
+}
+
+#[test]
+fn every_wrong_frame_is_refused_for_the_right_reason() {
+    let one: &[(u32, f32)] = &[(0, 1.0)];
+    let change = |at: usize, to: u8| {
+        let mut frame = sensor_frame(SESSION, 1, &[(0, one)]);
+        frame[at] = to;
+        frame
+    };
+    let mut longer = sensor_frame(SESSION, 1, &[(0, one)]);
+    longer.push(0);
+    let cases = [
+        (vec![], FrameError::TooShort),
+        (longer, FrameError::TooLong),
+        (vec![0; 10_000], FrameError::TooLong),
+        (change(0, 0xB1), FrameError::WrongKind),
+        (change(1, 2), FrameError::WrongVersion),
+        (sensor_frame(SESSION + 1, 1, &[(0, one)]), FrameError::WrongSession),
+        (sensor_frame(SESSION, 0, &[(0, one)]), FrameError::OldSequence),
+        (sensor_frame(SESSION, 1, &[(3, one)]), FrameError::UnknownArea),
+        (sensor_frame(SESSION, 1, &[(200, one)]), FrameError::UnknownArea),
+        (sensor_frame(SESSION, 1, &[(0, one), (0, one)]), FrameError::AreaTwice),
+        (change(14, 1), FrameError::UnknownEncoding),
+        (sensor_frame(SESSION, 1, &[(0, &[(24, 1.0)])]), FrameError::VoxelOutside),
+        (sensor_frame(SESSION, 1, &[(0, &[(0, f32::NAN)])]), FrameError::BadStrength),
+        (sensor_frame(SESSION, 1, &[(0, &[(0, f32::INFINITY)])]), FrameError::BadStrength),
+        (sensor_frame(SESSION, 1, &[(1, one)]), FrameError::WrongDirection),
+        // Says it has more voxels or areas than it does
+        (change(16, 2), FrameError::TooShort),
+        (change(19, 0xFF), FrameError::TooShort),
+        (change(2, 2), FrameError::TooShort),
+        (change(2, 0), FrameError::TooLong),
+    ];
+    for (number, (frame, expected)) in cases.into_iter().enumerate() {
+        let mut registry = registry();
+        let mut is_used = false;
+        let result = registry.receive(node(1), &frame, |_, _| is_used = true);
+        assert_eq!(result, Err(ReceiveError::Refused(expected)), "case {number}");
+        assert!(!is_used, "case {number}: nothing of a refused frame is used");
+        let agent = registry.agents_mut().next().unwrap();
+        assert_eq!(agent.take_refused().map(|(_, error)| error), Some(expected));
+        assert_eq!(agent.take_refused(), None);
+        assert_eq!(
+            receive(&mut registry, &sensor_frame(SESSION, 1, &[(0, one)])),
+            Ok(1),
+            "case {number}: the next right frame is used"
+        );
+    }
+}
+
+/// The good area comes first, and still must not be used
+#[test]
+fn one_wrong_area_refuses_the_whole_frame() {
+    let mut registry = registry();
+    let frame = sensor_frame(SESSION, 1, &[(0, &[(0, 1.0)]), (2, &[(1, 1.0)])]);
+    let result = registry.receive(node(1), &frame, |_, _| panic!("nothing of it may be used"));
+    assert_eq!(result, Err(ReceiveError::Refused(FrameError::VoxelOutside)));
+}
+
+#[test]
+fn frames_count_up_and_around() {
+    let mut registry = registry();
+    let mut send = |sequence| receive(&mut registry, &sensor_frame(SESSION, sequence, &[]));
+    assert_eq!(send(5), Ok(5));
+    assert_eq!(send(5), Err(FrameError::OldSequence));
+    assert_eq!(send(4), Err(FrameError::OldSequence));
+    assert_eq!(send(0x7000_0000), Ok(0x7000_0000));
+    assert_eq!(send(0xE000_0000), Ok(0xE000_0000));
+    assert_eq!(send(u32::MAX), Ok(u32::MAX));
+    assert_eq!(send(1), Ok(1));
+    assert_eq!(send(u32::MAX), Err(FrameError::OldSequence));
+}
+
+#[test]
+fn cut_off_frames_are_refused_at_every_length() {
+    let frame = sensor_frame(SESSION, 1, &[(0, &[(0, 1.0), (5, 1.0)]), (2, &[(0, 1.0)])]);
+    for length in 0..frame.len() {
+        assert_eq!(receive(&mut registry(), &frame[..length]), Err(FrameError::TooShort), "length {length}");
+        assert!(read_brain_frame(&frame[..length]).is_err());
+    }
+    assert_eq!(receive(&mut registry(), &frame), Ok(1));
+}
+
+/// Half of them random from start to end, half a valid frame with some bytes changed
+#[test]
+fn random_frames_do_no_harm() {
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut random = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let valid = sensor_frame(SESSION, 1, &[(0, &[(0, 1.0), (5, 1.0)]), (2, &[(0, 1.0)])]);
+    let mut refused = 0;
+    for round in 0..20_000 {
+        let bytes: Vec<u8> = if round % 2 == 0 {
+            (0..random() % 200).map(|_| random() as u8).collect()
+        } else {
+            let mut bytes = valid.clone();
+            for _ in 0..=random() % 3 {
+                let at = random() as usize % bytes.len();
+                bytes[at] = random() as u8;
+            }
+            bytes
+        };
+        let _ = read_brain_frame(&bytes);
+        let _ = AgentRegistrationRequest::read(&bytes);
+        let mut registry = registry();
+        let result = registry.receive(node(1), &bytes, |area, frame| {
+            let voxels = area.size.iter().product::<u32>();
+            assert!(frame.voxels().all(|(place, strength)| place < voxels && strength.is_finite()));
+        });
+        refused += u32::from(result.is_err());
+    }
+    assert!(refused > 15_000, "only {refused} were refused");
+}
+
+#[test]
+fn error_codes_survive_the_way() {
+    for code in 1..=12 {
+        assert_eq!(FrameError::from_code(code).unwrap().code(), code);
+    }
+    assert_eq!(FrameError::from_code(0), None);
+    assert_eq!(FrameError::from_code(99), Some(FrameError::Unknown));
+}
+
+#[test]
+fn a_buffer_that_is_too_short_is_an_error() {
+    let mut buffer = [0; 24];
+    assert!(FrameWriter::new_sensor(&mut buffer[..11], SensorHeader { session: 1, sequence: 1 }).is_err());
+    let mut writer = FrameWriter::new_sensor(&mut buffer, SensorHeader { session: 1, sequence: 1 }).unwrap();
+    writer.start_area(0).unwrap();
+    assert_eq!(writer.write_voxel(0, 1.0), Err(BufferFull));
+    assert_eq!(writer.finish().len(), 20, "what fits stays valid");
+}
+
+//region Registry
+
+#[test]
+fn the_same_name_replaces_the_older_agent() {
+    let mut registry = registry();
+    let new_session = NonZeroU32::new(99).unwrap();
+    let replaced = registry.register(id("one"), node(2), new_session, vec![]).unwrap();
+    assert_eq!(replaced.iter().map(|agent| agent.node_id()).collect::<Vec<_>>(), [node(1)]);
+    assert_eq!(registry.agents().len(), 1);
+    assert_eq!(
+        registry.receive(node(1), &sensor_frame(SESSION, 1, &[]), |_, _| {}),
+        Err(ReceiveError::NotRegistered)
+    );
+    assert_eq!(
+        registry.receive(node(2), &sensor_frame(SESSION, 1, &[]), |_, _| {}),
+        Err(ReceiveError::Refused(FrameError::WrongSession))
+    );
+    assert_eq!(registry.receive(node(2), &sensor_frame(99, 1, &[]), |_, _| {}), Ok((new_session, 1)));
+}
+
+#[test]
+fn the_number_of_agents_is_limited_but_known_ones_can_come_back() {
+    let mut registry = AgentRegistry::<()>::default();
+    let session = NonZeroU32::MIN;
+    for number in 0..MAX_AGENTS {
+        registry.register(id(&number.to_string()), node(number as u8), session, vec![]).unwrap();
+    }
+    assert!(registry.register(id("one more"), node(200), session, vec![]).is_err());
+    assert_eq!(registry.register(id("7"), node(201), session, vec![]).unwrap().len(), 1);
+    assert_eq!(registry.agents().len(), MAX_AGENTS);
+    assert!(registry.remove_node(node(201)).is_some());
+    assert!(registry.remove_node(node(201)).is_none());
+}
+
+//endregion
+
+//region Registration
+
+fn units(units: &[CorticalUnitSpawnRequest]) -> heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT> {
+    heapless::Vec::from_slice(units).unwrap()
+}
+
+#[test]
+fn the_largest_registration_fits_and_is_read_back() {
+    // Every number as long as it gets
+    let mut largest = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::RawImu))
+        .with_group(u16::MAX)
+        .with_hold_last_frame(true);
+    for area in 0..3 {
+        largest = largest.with_channel_size(area, [6, 1, 1024]).unwrap();
+    }
+    let request = AgentRegistrationRequest::new(id("sixteen letters!"), node(255), units(&vec![largest; MAX_UNITS_OF_AGENT]));
+    let mut buffer = [0; MAX_REGISTRATION_BYTES];
+    let bytes = request.write(&mut buffer).unwrap();
+    let read = AgentRegistrationRequest::read(bytes).unwrap();
+    assert_eq!(read.units, request.units);
+    assert_eq!(read.agent_id, request.agent_id);
+    for length in 0..bytes.len() {
+        assert_eq!(
+            AgentRegistrationRequest::read(&bytes[..length]).err(),
+            Some(RegistrationRefusal::Unreadable),
+            "length {length}"
+        );
+    }
+
+    let area = RegisteredArea {
+        unit: 31,
+        area: 8,
+        size: [u32::MAX; 3],
+    };
+    let accepted = AcceptedRegistration {
+        session: NonZeroU32::MAX,
+        areas: heapless::Vec::from_slice(&[area; MAX_AREAS_OF_AGENT]).unwrap(),
+    };
+    let reply = AgentRegistrationReply::Accepted(accepted);
+    let bytes = postcard::to_slice(&reply, &mut buffer).unwrap();
+    assert_eq!(postcard::from_bytes::<AgentRegistrationReply>(bytes).unwrap(), reply);
+}
+
+#[test]
+fn requests_no_brain_could_accept_are_refused() {
+    let read = |request: AgentRegistrationRequest| {
+        let mut buffer = [0; MAX_REGISTRATION_BYTES];
+        AgentRegistrationRequest::read(request.write(&mut buffer).unwrap()).err()
+    };
+    let request = |list: &[CorticalUnitSpawnRequest]| AgentRegistrationRequest::new(id("one"), node(1), units(list));
+    let proximity = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity));
+    let servo = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo));
+
+    assert_eq!(read(request(&[proximity, servo])), None);
+    assert_eq!(read(request(&[])), Some(RegistrationRefusal::NoUnits));
+    assert_eq!(
+        read(AgentRegistrationRequest {
+            version: 9,
+            ..request(&[proximity])
+        }),
+        Some(RegistrationRefusal::UnknownVersion { supported: FRAME_VERSION })
+    );
+    let too_deep = proximity.with_channel_size(0, [1, 1, 1025]).unwrap();
+    assert_eq!(read(request(&[servo, too_deep])), Some(RegistrationRefusal::UnitRefused { unit: 1 }));
+    let many_channels = proximity.with_channels(NonZeroU16::MAX).with_channel_size(0, [1, 1, 1024]).unwrap();
+    assert_eq!(read(request(&[many_channels])), Some(RegistrationRefusal::TooManyVoxels));
+    assert_eq!(AgentRegistrationRequest::read(&[]).err(), Some(RegistrationRefusal::Unreadable));
+    assert_eq!(
+        AgentRegistrationRequest::read(&[FRAME_VERSION; 100_000]).err(),
+        Some(RegistrationRefusal::Unreadable)
+    );
+}
+
+#[test]
+fn names_are_checked_when_read_too() {
+    assert_eq!(FeagiAgentIdentifier::try_new(""), Err(FeagiAgentIdentifierError::Empty));
+    assert_eq!(
+        FeagiAgentIdentifier::try_new("seventeen letters"),
+        Err(FeagiAgentIdentifierError::TooLong)
+    );
+    assert_eq!(FeagiAgentIdentifier::try_new("a/b"), Err(FeagiAgentIdentifierError::InvalidCharacter));
+    let mut buffer = [0; 32];
+    let written = postcard::to_slice("a/b", &mut buffer).unwrap();
+    assert!(postcard::from_bytes::<FeagiAgentIdentifier>(written).is_err());
+}
+
+//endregion
+
+#[test]
+fn the_agent_is_read_back_from_its_key() {
+    assert_eq!(agent_of_sensor_key(&sensor_key(node(1), node(2))), Some(node(2)));
+    for other in [motor_key(node(1), node(2)), all_sensors_key(node(1)), registration_key(node(1))] {
+        assert_eq!(agent_of_sensor_key(&other), None, "{other}");
+    }
+    assert_eq!(agent_of_sensor_key("feagi/x/agents/not-an-id/sensors"), None);
+    assert_eq!(agent_of_sensor_key(""), None);
+}

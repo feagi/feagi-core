@@ -72,7 +72,7 @@ jobs:
 
       # Every set listed here builds today. Add a set once it builds, and it stays that way.
       # Not listed because they fail today: anything above feagi-basis and feagi-interop
-      # without `alloc`, feagi-genome and feagi-pns without `std`, and feagi-migrator alone.
+      # without `alloc` except feagi-pns, feagi-genome without `std`, and feagi-migrator alone.
       - name: Check each feature set
         shell: bash
         run: |
@@ -101,6 +101,8 @@ jobs:
           -p burst-cpu --benches --features rayon,allow-reshape-edits
           -p connectome-burst --benches --features burst-cpu,allow-reshape-edits
           --example designer_brain_server
+          -p feagi-pns --no-default-features
+          -p feagi-pns --no-default-features --features alloc
           -p feagi-pns --example simple_agent --features std
           SETS
           if [ ${#failed[@]} -gt 0 ]; then

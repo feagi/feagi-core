@@ -1068,13 +1068,12 @@ name = "feagi-pns"
 version = "0.1.1"
 dependencies = [
  "feagi-basis",
- "feagi-genome",
  "feagi-interop",
+ "feagi-io-units",
  "heapless 0.9.3",
+ "postcard",
  "serde",
- "serde_json",
  "thiserror 2.0.21",
- "zenoh",
 ]
 
 [[package]]

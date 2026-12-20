@@ -14,28 +14,26 @@ description = "Agent side of FEAGI, connecting embodiments to FEAGI brains"
 
 std = [
     "alloc",
-    "zenoh", "serde_json",
-    "serde/std", "thiserror/std",
-    "feagi-basis/std", "feagi-interop/std", "feagi-genome/std",
+    "serde/std", "thiserror/std", "postcard/use-std",
+    "feagi-basis/std", "feagi-interop/std",
 ]
 
 alloc = [
     "serde/alloc", "heapless/alloc",
-    "feagi-basis/alloc", "feagi-interop/alloc", "feagi-genome/alloc",
+    "feagi-basis/alloc", "feagi-interop/alloc",
 ]
 
 [dependencies]
 # Root Crates
 feagi-basis = { path = "../feagi-basis", default-features = false }
 feagi-interop = { path = "../feagi-interop", default-features = false }
-feagi-genome = { path = "../feagi-genome", default-features = false }
+feagi-io-units = { path = "../feagi-io-units" }
 
 # External Crates
 serde = { workspace = true, features = ["derive"] }
 heapless = { workspace = true, features = ["serde"] }
 thiserror = { workspace = true }
-serde_json = { workspace = true, optional = true }
-zenoh = { workspace = true, optional = true, features = ["default", "unstable", "internal"] }
+postcard = { workspace = true }
 
 [[example]]
 name = "simple_agent"

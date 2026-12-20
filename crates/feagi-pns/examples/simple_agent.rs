@@ -1,68 +1,74 @@
-//! A minimal agent: connects to a zenoh router over websocket, registers a camera with the first
-//! brain it finds, then streams placeholder sensory data while printing any motor data received.
+//! A minimal agent: finds a brain, registers a proximity sensor and a servo, sends changing distances, and prints where
+//! the brain wants the servo to be. Stop and start the brain while it runs to see it connect again.
 //!
-//! cargo run -p feagi-pns --features std --example simple_agent -- [router address] [agent name]
+//! cargo run -p feagi-pns --features std --example simple_agent -- [brain address] [agent name]
+//!
+//! Needs a brain with these two areas, such as `cargo run --example sensor_to_motor_brain`
 
+use core::net::AddrParseError;
 use core::time::Duration;
-use feagi_basis::parallelism::block_on_thread;
-use feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, SensorUnit, Unit};
-use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
-use feagi_pns::agent::FeagiAgentBuilder;
-use feagi_pns::registration::FeagiAgentIdentifier;
-use zenoh::Wait;
+use feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfigurationBuilder, ZenohConfigurationError};
+use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, RequestError, SensorUnit, Unit};
+use feagi_pns::agent::{AgentEvent, FeagiAgent, FeagiAgentError};
+use feagi_pns::registration::{FeagiAgentIdentifier, FeagiAgentIdentifierError};
 
-const DEFAULT_ROUTER_ADDRESS: &str = "127.0.0.1:7448";
+const DEFAULT_BRAIN_ADDRESS: &str = "127.0.0.1:7446";
 const DEFAULT_AGENT_NAME: &str = "simple_agent";
-const STREAM_DURATION: Duration = Duration::from_secs(10);
-const STREAM_PERIOD: Duration = Duration::from_millis(100);
+const DEPTH: u32 = 100;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+// The places of the units in the list the agent is made with
+const PROXIMITY: usize = 0;
+const SERVO: usize = 1;
+
+#[derive(Debug, thiserror::Error)]
+enum ExampleError {
+    #[error("The brain address can't be read: {0}")]
+    Address(#[from] AddrParseError),
+    #[error(transparent)]
+    Name(#[from] FeagiAgentIdentifierError),
+    #[error(transparent)]
+    Network(#[from] ZenohConfigurationError),
+    #[error(transparent)]
+    Unit(#[from] RequestError),
+    #[error(transparent)]
+    Agent(#[from] FeagiAgentError),
+}
+
+fn main() -> Result<(), ExampleError> {
     let mut args = std::env::args().skip(1);
-    let router_address = args.next().unwrap_or_else(|| DEFAULT_ROUTER_ADDRESS.to_string()).parse()?;
+    let brain_address = args.next().unwrap_or_else(|| DEFAULT_BRAIN_ADDRESS.to_string()).parse()?;
     let agent_name = args.next().unwrap_or_else(|| DEFAULT_AGENT_NAME.to_string());
 
     let mut zenoh_config = ZenohConfigurationBuilder::new();
-    zenoh_config.set_ws_client_target(router_address);
-    let mut agent = FeagiAgentBuilder::new(zenoh_config.build()?, FeagiAgentIdentifier::try_new(&agent_name)?).build()?;
-    println!("Connected to {router_address} as agent '{agent_name}'");
+    zenoh_config.set_ws_client_target(brain_address);
+    let units = [
+        CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity)).with_channel_size(0, [1, 1, DEPTH])?,
+        CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo)).with_channel_size(0, [1, 1, DEPTH])?,
+    ];
+    let mut agent = FeagiAgent::new(zenoh_config.build()?, FeagiAgentIdentifier::try_new(&agent_name)?, &units)?;
 
-    block_on_thread(async {
-        let brain = agent.find_first_brain(Duration::from_secs(3)).await?;
-        println!("Found brain, registering");
-
-        let camera = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::SimpleVision)).with_channel_size(0, [64, 64, 3])?;
-        let response = agent.register(brain, vec![camera], Duration::from_secs(5)).await?;
-        println!("Registered. Sensory keys: {:?}", response.sensory_publish.iter().map(|s| &s.key).collect::<Vec<_>>());
-        println!("Registered. Motor keys: {:?}", response.motor_subscribe.iter().map(|s| &s.key).collect::<Vec<_>>());
-
-        let mut publishers = Vec::new();
-        for stream in &response.sensory_publish {
-            publishers.push(agent.declare_sensory_publisher(stream).await?);
-        }
-        let mut motor_receivers = Vec::new();
-        for stream in &response.motor_subscribe {
-            motor_receivers.push(agent.subscribe_motor(stream, 16).await?);
-        }
-
-        let start = std::time::Instant::now();
-        let mut frame: u32 = 0;
-        while start.elapsed() < STREAM_DURATION {
-            for publisher in &publishers {
-                publisher.put(frame.to_le_bytes().to_vec()).wait().map_err(|error| -> Box<dyn std::error::Error> { error })?;
-            }
-            for receiver in &motor_receivers {
-                while let Ok(item) = receiver.try_recv() {
-                    if let Some(sample) = item.into_inner() {
-                        println!("Motor data on {}: {} bytes", sample.key, sample.payload.len());
-                    }
+    let mut step = 0u32;
+    loop {
+        match agent.next_event(Duration::from_secs(1)) {
+            AgentEvent::Nothing => {}
+            AgentEvent::Connected => println!("Connected"),
+            AgentEvent::NotConnected(error) => println!("Not connected: {error}"),
+            AgentEvent::Paused => println!("The brain is paused"),
+            AgentEvent::Lost(reason) => println!("Lost the brain: {reason:?}. A real robot goes to a safe state now"),
+            // Once per burst, so this is the pace of the brain
+            AgentEvent::Burst(report) => {
+                if let Some((frame, error)) = report.refused {
+                    println!("The brain refused frame {frame}: {error}");
                 }
+                let distance = 0.5 + 0.5 * (step as f32 / 30.0).sin();
+                agent.set_sensor(PROXIMITY, 0, 0, &[distance.clamp(0.0, 1.0)])?;
+                agent.send();
+                if step.is_multiple_of(30) {
+                    let servo = agent.servo_states(SERVO).map(|servo| servo[0].target());
+                    println!("Burst {}: distance {distance:.2}, servo {servo:.2?}", report.burst);
+                }
+                step += 1;
             }
-            frame += 1;
-            std::thread::sleep(STREAM_PERIOD);
         }
-
-        agent.stop().await?;
-        println!("Stopped");
-        Ok::<(), Box<dyn std::error::Error>>(())
-    })
+    }
 }

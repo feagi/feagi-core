@@ -18,7 +18,7 @@ use crate::transport::zenoh::zenoh_liveliness_path::ALL_NODES_WILDCARD_KEY;
 use crate::transport::zenoh::zenoh_published_stream::ZenohPublishedStream;
 use core::ops::ControlFlow;
 use crate::transport::zenoh::zenoh_worker_requests::{
-    ZenohDiscoveredNode, ZenohIncomingQuery, ZenohItem, ZenohQueryReply, ZenohReceiver, ZenohSample, ZenohTransmitter,
+    ZenohDiscoveredNode, ZenohIncomingQuery, ZenohItem, ZenohNodeChange, ZenohQueryReply, ZenohReceiver, ZenohSample, ZenohSender, ZenohTransmitter,
     ZenohWorkerRequest, ZenohWorkerRequestError, ZenohWorkerResponse,
 };
 // TODO reconsider how we are doing this. A force connection block? vs scouting?
@@ -191,6 +191,23 @@ impl ZenohCommandHandler {
             ZenohWorkerRequest::DeclarePublisher { key } => {
                 Ok(ZenohWorkerResponse::Publisher(self.session.declare_publisher(key).wait()?))
             }
+            ZenohWorkerRequest::WatchNodes { capacity } => {
+                let (transmitter, receiver) = FeagiChannelAllocBuilder::create_channels(capacity);
+                let subscriber = self
+                    .session
+                    .liveliness()
+                    .declare_subscriber(ALL_NODES_WILDCARD_KEY)
+                    .history(true)
+                    .callback(move |sample| {
+                        if let Some((node_id, _)) = FeagiNodeLivelinessPath::parse_any_key(sample.key_expr().as_str()) {
+                            forward(&transmitter, ZenohNodeChange { node_id, is_there: sample.kind() == zenoh::sample::SampleKind::Put });
+                        }
+                    })
+                    .wait()?;
+                self.subscribers.push(subscriber);
+                Ok(ZenohWorkerResponse::NodeChanges(receiver))
+            }
+            ZenohWorkerRequest::GetSender => Ok(ZenohWorkerResponse::Sender(ZenohSender::new(self.session.clone()))),
         }
     }
 }
@@ -261,6 +278,8 @@ pub trait ZenohWorkerRequests {
     async fn declare_subscriber(&mut self, key: String, capacity: usize) -> Result<ZenohReceiver<ZenohSample>, ZenohWorkerRequestError>;
     /// Returns the zenoh publisher itself. See [`ZenohWorkerResponse::Publisher`]
     async fn declare_publisher(&mut self, key: String) -> Result<zenoh::pubsub::Publisher<'static>, ZenohWorkerRequestError>;
+    async fn watch_nodes(&mut self, capacity: usize) -> Result<ZenohReceiver<ZenohNodeChange>, ZenohWorkerRequestError>;
+    async fn get_sender(&mut self) -> Result<ZenohSender, ZenohWorkerRequestError>;
 }
 
 macro_rules! expect_response {
@@ -292,6 +311,14 @@ impl ZenohWorkerRequests for ZenohStdWorker {
 
     async fn declare_publisher(&mut self, key: String) -> Result<zenoh::pubsub::Publisher<'static>, ZenohWorkerRequestError> {
         expect_response!(self, ZenohWorkerRequest::DeclarePublisher { key }, Publisher)
+    }
+
+    async fn watch_nodes(&mut self, capacity: usize) -> Result<ZenohReceiver<ZenohNodeChange>, ZenohWorkerRequestError> {
+        expect_response!(self, ZenohWorkerRequest::WatchNodes { capacity }, NodeChanges)
+    }
+
+    async fn get_sender(&mut self) -> Result<ZenohSender, ZenohWorkerRequestError> {
+        expect_response!(self, ZenohWorkerRequest::GetSender, Sender)
     }
 }
 

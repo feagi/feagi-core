@@ -1,5 +1,19 @@
+//! What connects bodies to FEAGI brains: how an agent registers, the frames sensor and motor data travel in, and
+//! the two sides of the connection. The types and frames need neither `std` nor a heap, so a chip can use them
+
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+
+#[cfg(feature = "alloc")]
+extern crate alloc;
+
+pub mod frames;
+pub mod keys;
 pub mod registration;
+
+#[cfg(feature = "alloc")]
+pub mod registry;
+
 #[cfg(feature = "std")]
 pub mod agent;
 #[cfg(feature = "std")]
-pub mod brain_registration;
+pub mod connection;

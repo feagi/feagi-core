@@ -39,9 +39,16 @@ impl ZenohConfigurationBackend for ZenohStdConfigurationBackend {
                 .insert_json5(key, "false")
                 .map_err(|error| ZenohConfigBuildError::Json5(error.to_string()))?;
         }
+        // Nothing FEAGI receives is larger, and by default a node could make this one collect a gigabyte
+        zenoh_config
+            .insert_json5("transport/link/rx/max_message_size", &MAX_RECEIVED_MESSAGE_BYTES.to_string())
+            .map_err(|error| ZenohConfigBuildError::Json5(error.to_string()))?;
         Ok(zenoh_config)
     }
 }
+
+/// Larger messages are dropped while they are received
+pub const MAX_RECEIVED_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
 
 fn ws_endpoint(socket: core::net::SocketAddr) -> ZenohEndpointEntry {
     ZenohEndpointEntry::Locator(format!("ws/{socket}"))
