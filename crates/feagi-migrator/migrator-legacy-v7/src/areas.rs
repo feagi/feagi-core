@@ -4,7 +4,16 @@
 //! charge accumulation off against on). Power becomes a `CSTFoundationPower` area.
 
 use crate::constants::*;
-use crate::input::AreaV7;
+use crate::input::{AreaV7, Lenient, read, read_text};
+use core::num::{NonZeroU16, NonZeroU32};
+use feagi_basis::neurons::CorticalAreaNeuronCount;
+use feagi_connectome::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingDataCorticalVariance;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingDataCorticalProperties;
+use feagi_genome::basis::cortical_area::CorticalSubType;
+use feagi_genome::basis::cortical_area::processing::memory::{CSTProcessingMemory, MEMORIES_OF_AN_UNCAPPED_AREA};
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use feagi_basis::collections::spatial::integer_signed::SignedIntegerSpatial;
@@ -63,9 +72,8 @@ impl AreaKind {
     /// Why this kind is not converted, if it is not
     pub fn skip_reason(self) -> Option<&'static str> {
         match self {
-            AreaKind::Custom | AreaKind::Power => None,
+            AreaKind::Custom | AreaKind::Power | AreaKind::Memory => None,
             AreaKind::OtherCore => Some(SKIP_AREA_CORE),
-            AreaKind::Memory => Some(SKIP_AREA_MEMORY),
             AreaKind::Sensor => Some(SKIP_AREA_SENSOR),
             AreaKind::Motor => Some(SKIP_AREA_MOTOR),
             AreaKind::Modulator => Some(SKIP_AREA_MODULATOR),
@@ -75,8 +83,16 @@ impl AreaKind {
     }
 }
 
-/// The kind an old id says, from its 8 bytes of standard base64
-pub fn classify(old_id: &str) -> AreaKind {
+/// An area whose id says memory (`m`), but whose `is_mem_type` is off
+pub fn is_unflagged_memory_id(old_id: &str, raw: &AreaV7) -> bool {
+    let mut bytes = [0u8; OLD_ID_BYTES];
+    raw.is_mem_type != Some(true) && matches!(BASE64_STANDARD.decode_slice(old_id.as_bytes(), &mut bytes), Ok(OLD_ID_BYTES)) && bytes[0] == OLD_KIND_MEMORY
+}
+
+/// The kind an old id says, from its 8 bytes of standard base64, and the area's own switch: only an
+/// area with `is_mem_type` on, whose id starts with `m` or `c`, works as memory in the old core
+/// (`plasticity_detector.rs:375`). With the switch off, an `m` area runs as an ordinary one
+pub fn classify(old_id: &str, raw: &AreaV7) -> AreaKind {
     let mut bytes = [0u8; OLD_ID_BYTES];
     match BASE64_STANDARD.decode_slice(old_id.as_bytes(), &mut bytes) {
         Ok(OLD_ID_BYTES) => {}
@@ -85,10 +101,11 @@ pub fn classify(old_id: &str) -> AreaKind {
     if bytes == OLD_POWER_ID {
         return AreaKind::Power;
     }
+    let is_memory = raw.is_mem_type == Some(true);
     match bytes[0] {
-        OLD_KIND_CUSTOM => AreaKind::Custom,
+        OLD_KIND_CUSTOM | OLD_KIND_MEMORY if is_memory => AreaKind::Memory,
+        OLD_KIND_CUSTOM | OLD_KIND_MEMORY => AreaKind::Custom,
         OLD_KIND_CORE => AreaKind::OtherCore,
-        OLD_KIND_MEMORY => AreaKind::Memory,
         OLD_KIND_SENSOR => AreaKind::Sensor,
         OLD_KIND_MOTOR => AreaKind::Motor,
         OLD_KIND_MODULATOR => AreaKind::Modulator,
@@ -110,6 +127,28 @@ pub struct AreaSettings {
     /// The rest is the legacy neuron model, which Power does not have
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<ModelSettings>,
+    /// The settings of a memory area, which has no legacy model
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory: Option<MemoryAreaSettings>,
+}
+
+/// The settings of a memory area as the new core holds them
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MemoryAreaSettings {
+    pub temporal_depth: u16,
+    pub initial_lifespan: u32,
+    pub lifespan_growth: u32,
+    pub longterm_threshold: u32,
+    /// How many memory neurons the area has room for
+    pub slots: u32,
+    pub most_neurons: Option<u32>,
+    pub makes_room: bool,
+    pub pattern_firing_potential: f32,
+    pub recall_threshold: f32,
+    pub recall_threshold_limit: f32,
+    pub refractory_period: u16,
+    pub consecutive_fire_limit: u16,
+    pub snooze_period: u16,
 }
 
 /// The settings of the legacy neuron model
@@ -144,6 +183,8 @@ pub struct BuiltArea {
     pub settings: AreaSettings,
     pub is_power: bool,
     pub notes: Vec<String>,
+    /// A memory area. Its `layout` is made up and no connection may read it
+    pub is_memory: bool,
 }
 
 /// An old area as the new one, or the reason it is skipped
@@ -151,10 +192,10 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind) -> Result<BuiltAre
     if let Some(reason) = kind.skip_reason() {
         return Err(reason);
     }
+    if kind == AreaKind::Memory {
+        return build_memory_area(old_id, raw);
+    }
     if kind == AreaKind::Custom {
-        if raw.is_mem_type == Some(true) {
-            return Err(SKIP_AREA_MEMORY_FLAG);
-        }
         if raw.neuron_constant_leak.is_some_and(|leak| leak != 0.0) {
             return Err(SKIP_AREA_CONSTANT_LEAK);
         }
@@ -204,6 +245,7 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind) -> Result<BuiltAre
             is_psp_uniform,
             is_psp_using_neuron_potential,
             model: None,
+            memory: None,
         };
         let generator = NeurogenesisGeneratorUniformDefault::<Fiq, PowerNeuronModel> {
             universal_properties: power_universal,
@@ -274,6 +316,7 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind) -> Result<BuiltAre
             is_psp_uniform,
             is_psp_using_neuron_potential,
             model: Some(model),
+            memory: None,
         };
         let wrapped = <ProcessingNeuronModel as CorticalSubTypeNM<CSTProcessingInterconnect>>::wrap_generator::<Fiq>(generator);
         (wrapped.into_storage_or_generator::<Fiq>(), settings)
@@ -289,6 +332,153 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind) -> Result<BuiltAre
         settings,
         is_power,
         notes,
+        is_memory: false,
+    })
+}
+
+/// A memory area. Its settings are read the way the old core reads them, and a setting the new
+/// core cannot honour skips the area. It has no voxels: the layout of the built area is a made up
+/// 1x1x1, which no connection reads, as every connection of a memory area is handled apart
+fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static str> {
+    if read_text(&raw.mp_change_mode).is_some_and(|mode| mode != MP_CHANGE_MODE_NONE) {
+        return Err(SKIP_AREA_MEMORY_CHANGE_MODE);
+    }
+    if raw.mp_learning_enabled.as_ref().and_then(Lenient::get) == Some(&true) {
+        return Err(SKIP_AREA_MEMORY_MP_LEARNING);
+    }
+    if read_text(&raw.replay_trigger).is_some_and(|trigger| trigger != REPLAY_TRIGGER_ANY_FIRE) {
+        return Err(SKIP_AREA_MEMORY_REPLAY_TRIGGER);
+    }
+    if raw.mp_driven_psp == Some(true) {
+        return Err(SKIP_AREA_MEMORY_DRIVEN_PSP);
+    }
+    if read(&raw.min_window_activity).is_some_and(|activity| activity > 1) {
+        return Err(SKIP_AREA_MEMORY_WINDOW_ACTIVITY);
+    }
+
+    // A missing setting and a zero one start differently (`MEMORY_WHEN_MISSING`, `MEMORY_WHEN_ZERO`)
+    let pick = |value: Option<u64>, missing: u64, zero: u64| match value {
+        None => missing,
+        Some(0) => zero,
+        Some(value) => value,
+    };
+    let depth = read(&raw.temporal_depth).unwrap_or(0).max(1);
+    let temporal_depth = u16::try_from(depth).ok().and_then(NonZeroU16::new).ok_or(SKIP_AREA_SETTING)?;
+    let lifespan = pick(
+        read(&raw.init_lifespan),
+        u64::from(MEMORY_WHEN_MISSING.initial_lifespan),
+        u64::from(MEMORY_WHEN_ZERO.initial_lifespan),
+    );
+    let initial_lifespan = u32::try_from(lifespan).ok().and_then(NonZeroU32::new).ok_or(SKIP_AREA_SETTING)?;
+    let growth = match read(&raw.lifespan_growth_rate) {
+        None => MEMORY_WHEN_MISSING.lifespan_growth,
+        Some(growth) if growth <= 0.0 => MEMORY_WHEN_ZERO.lifespan_growth,
+        Some(growth) => growth,
+    };
+    if !growth.is_finite() || growth >= f64::from(u32::MAX) {
+        return Err(SKIP_AREA_SETTING);
+    }
+    let lifespan_growth = growth as u32;
+    let threshold = pick(
+        read(&raw.longterm_mem_threshold),
+        u64::from(MEMORY_WHEN_MISSING.longterm_threshold),
+        u64::from(MEMORY_WHEN_ZERO.longterm_threshold),
+    );
+    let longterm_threshold = u32::try_from(threshold).ok().and_then(NonZeroU32::new).ok_or(SKIP_AREA_SETTING)?;
+
+    // A cap is the number of slots. Without one the area has the slots of an uncapped area
+    let cap = read(&raw.memory_neuron_cap).unwrap_or(0);
+    let (slots, most_neurons) = match cap {
+        0 => (MEMORIES_OF_AN_UNCAPPED_AREA, None),
+        cap => {
+            let cap = u32::try_from(cap).ok().filter(|cap| *cap < u32::MAX).ok_or(SKIP_AREA_SETTING)?;
+            (cap as usize, NonZeroU32::new(cap))
+        }
+    };
+    let makes_room = read_text(&raw.ltm_eviction) != Some(LTM_EVICTION_NONE);
+
+    let potential = |value: Option<f64>, default: f64| setting(value, default);
+    let recall_threshold = potential(raw.firing_threshold, DEFAULT_FIRING_THRESHOLD)?;
+    let recall_threshold_limit = potential(raw.firing_threshold_limit, DEFAULT_FIRING_THRESHOLD_LIMIT)?;
+    let small = |value: f32| value.clamp(0.0, f32::from(u16::MAX)) as u16;
+    let refractory_period = small(period(raw.refractory_period, DEFAULT_REFRACTORY_PERIOD)?);
+    let snooze_period = small(period(raw.snooze_length, DEFAULT_SNOOZE_LENGTH)?);
+    let consecutive_fire_limit = u16::try_from(whole_number(raw.consecutive_fire_cnt_max.unwrap_or(DEFAULT_CONSECUTIVE_FIRE_MAX), 0.0).ok_or(SKIP_AREA_SETTING)?)
+        .unwrap_or(u16::MAX);
+
+    let mut notes = Vec::new();
+    if raw.capture_max_bursts.is_some() {
+        notes.push(NOTE_MEMORY_CAPTURE.to_string());
+    }
+    if raw.neuron_excitability.is_some_and(|excitability| excitability != 1.0 && excitability != 100.0) {
+        notes.push(NOTE_MEMORY_EXCITABILITY.to_string());
+    }
+
+    // What the neurons of the area send. `mp_driven_psp` is off here, as an area with it is skipped above
+    let psp = setting(raw.postsynaptic_current, DEFAULT_POSTSYNAPTIC_CURRENT)?;
+    let is_psp_uniform = raw.psp_uniform_distribution.unwrap_or(DEFAULT_PSP_UNIFORM);
+    let universal_properties = NeuronModelUniversalCorticalProperties::<MemoryNeuronModel> {
+        cortical_level_psp: CorticalAreaNeuronPotential::new(psp),
+        is_psp_uniform,
+        is_psp_using_neuron_potential: false,
+    };
+    let cortical_properties = NMMemoryFireHashingDataCorticalProperties::new(
+        temporal_depth,
+        initial_lifespan,
+        lifespan_growth,
+        longterm_threshold,
+        most_neurons,
+        makes_room,
+        CorticalAreaNeuronPotential::new(MEMORY_PATTERN_FIRING_POTENTIAL),
+        CorticalAreaNeuronPotential::new(recall_threshold),
+        CorticalAreaNeuronPotential::new(recall_threshold_limit),
+        refractory_period,
+        consecutive_fire_limit,
+        snooze_period,
+    );
+    let generator = NeurogenesisGeneratorUniformDefault::<Fiq, MemoryNeuronModel> {
+        universal_properties,
+        neuron_layout: NeuronLayoutLinear::new(CorticalAreaNeuronCount::quant_from_usize_unchecked(slots)),
+        cortical_properties,
+        cortical_internal: Default::default(),
+        cortical_variance: NMMemoryFireHashingDataCorticalVariance::new(),
+        neuron_internal: Default::default(),
+    };
+    let wrapped = <MemoryNeuronModel as CorticalSubTypeNM<CSTProcessingMemory>>::wrap_for_subtype::<NMNeurogenesisGeneratorTag<Fiq>>(generator);
+    let neurogenesis = CSTProcessingMemory::new_spawning_request::<Fiq, NMNeurogenesisGeneratorTag<Fiq>>(wrapped, ()).export_internal_neurogenesis();
+
+    let settings = AreaSettings {
+        cortical_level_psp: psp,
+        is_psp_uniform,
+        is_psp_using_neuron_potential: false,
+        model: None,
+        memory: Some(MemoryAreaSettings {
+            temporal_depth: temporal_depth.get(),
+            initial_lifespan: initial_lifespan.get(),
+            lifespan_growth,
+            longterm_threshold: longterm_threshold.get(),
+            slots: slots as u32,
+            most_neurons: most_neurons.map(NonZeroU32::get),
+            makes_room,
+            pattern_firing_potential: MEMORY_PATTERN_FIRING_POTENTIAL,
+            recall_threshold,
+            recall_threshold_limit,
+            refractory_period,
+            consecutive_fire_limit,
+            snooze_period,
+        }),
+    };
+    Ok(BuiltArea {
+        metadata: GenomeObjectMetadata::new(raw.cortical_name.clone().unwrap_or_else(|| old_id.to_string()), EMPTY_DESCRIPTION.to_string()),
+        positioning: positioning_of(raw),
+        neurogenesis,
+        layout: make_layout([1, 1, 1, 1])?,
+        dimensions: [1, 1, 1],
+        neurons_per_voxel: 1,
+        settings,
+        is_power: false,
+        notes,
+        is_memory: true,
     })
 }
 

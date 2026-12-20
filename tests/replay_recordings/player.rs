@@ -191,8 +191,8 @@ pub fn add_player(engine: &mut Engine, inputs: &[RecordedInput], area_of: &BTree
             .get(&input.old_area)
             .ok_or_else(|| format!("the recording has input for area {}, which is not in the new genome", input.old_area))?;
         let from = CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(bursts.binary_search(&input.burst).expect("a burst of the inputs"));
-        let to = area
-            .layout
+        let layout = area.layout.as_ref().ok_or_else(|| format!("the recording has input for area {}, which is a memory area", input.old_area))?;
+        let to = layout
             .voxel_neuron_to_index(&CorticalAreaVoxelCoordinates::new_from_usizes_unchecked(input.voxel), 0);
         pairs
             .entry((input.old_area.as_str(), input.potential.to_bits()))
@@ -201,8 +201,9 @@ pub fn add_player(engine: &mut Engine, inputs: &[RecordedInput], area_of: &BTree
     }
     for ((old_area, potential), pairs) in pairs {
         let area = &area_of[old_area];
+        let destination_layout = area.layout.clone().expect("checked above");
         let mapper =
-            ConnectivityRuleMapperKnownList::init_generator(player_layout.clone(), area.layout.clone(), ConnectivityRuleKnownListParameters(pairs))
+            ConnectivityRuleMapperKnownList::init_generator(player_layout.clone(), destination_layout, ConnectivityRuleKnownListParameters(pairs))
                 .map_err(|error| format!("a known list rule for area {old_area}: {error:?}"))?
                 .into_enum();
         add_mapping(engine, player, area.index, mapper, f32::from_bits(potential));

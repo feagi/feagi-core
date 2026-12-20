@@ -50,8 +50,10 @@ pub struct EngineArea {
     pub index: CorticalIndex,
     /// The byte its fires start at in the visualization
     pub start_byte: usize,
-    pub layout: NeuronLayoutVoxel<FIQ>,
-    /// The voxel of each neuron, by neuron index
+    /// None for a memory area, which has no voxels
+    pub layout: Option<NeuronLayoutVoxel<FIQ>>,
+    /// The voxel of each neuron, by neuron index. A memory area is one bit, which says that any of
+    /// its neurons fired: it is one neuron at [0, 0, 0]
     pub voxel_of_neuron: Vec<[usize; 3]>,
 }
 
@@ -65,10 +67,11 @@ pub struct Brain {
     pub change_counter: u16,
 }
 
-/// The layout the area-add edit gives, which is what the engine builds the neurons from. Only the
-/// neuron models the converter makes are read
-fn layout_of(neurogenesis: &NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>) -> NeuronLayoutVoxel<FIQ> {
+/// The layout the area-add edit gives, which is what the engine builds the neurons from, or none
+/// for a memory area. Only the neuron models the converter makes are read
+fn layout_of(neurogenesis: &NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>) -> Option<NeuronLayoutVoxel<FIQ>> {
     let layout = match neurogenesis {
+        NMEnum::MemoryFireHashing(_) => return None,
         NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(method)) => match method {
             NeurogenesisStorageOrGenerator::Storage(storage) => storage.get_neuron_layout().clone().into_enum(),
             NeurogenesisStorageOrGenerator::Generator(generator) => generator.get_neuron_layout().clone().into_enum(),
@@ -79,7 +82,7 @@ fn layout_of(neurogenesis: &NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>) ->
         },
         other => panic!("an area of a neuron model the converter does not make: {:?}", other.kind()),
     };
-    layout.as_voxel().expect("the converter makes voxel layouts").clone()
+    Some(layout.as_voxel().expect("the converter makes voxel layouts").clone())
 }
 
 pub fn voxel_layout(dimensions: [usize; 3]) -> NeuronLayoutVoxel<FIQ> {
@@ -91,7 +94,8 @@ pub fn voxel_layout(dimensions: [usize; 3]) -> NeuronLayoutVoxel<FIQ> {
     ]))
 }
 
-/// Gives the voxel of every neuron of a layout, and fails when a voxel holds more than one neuron
+/// Gives the voxel of every neuron of a layout. A voxel with several neurons shows up several times:
+/// the replay of recorded fires refuses such areas before it compares anything (`check_conversion`)
 pub fn voxels_of(layout: &NeuronLayoutVoxel<FIQ>) -> Vec<[usize; 3]> {
     let neurons = layout.get_number_neurons_to_allocate_for().quant_to_usize();
     (0..neurons)
@@ -99,8 +103,7 @@ pub fn voxels_of(layout: &NeuronLayoutVoxel<FIQ>) -> Vec<[usize; 3]> {
             let context = layout
                 .get_neuron_layout_context(&CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron))
                 .expect("a neuron of the layout");
-            let [x, y, z, density] = context.as_slice().map(|axis| axis.quant_to_usize());
-            assert_eq!(density, 0, "a voxel holds more than one neuron");
+            let [x, y, z, _rank] = context.as_slice().map(|axis| axis.quant_to_usize());
             [x, y, z]
         })
         .collect()
@@ -178,7 +181,7 @@ pub fn load(migrated: Migrated) -> Result<Brain, String> {
                             added.push(EngineArea {
                                 index: done.new_cortical_index,
                                 start_byte: done.visualization_start_index.quant_to_usize(),
-                                voxel_of_neuron: voxels_of(&layout),
+                                voxel_of_neuron: layout.as_ref().map_or_else(|| vec![[0, 0, 0]], voxels_of),
                                 layout,
                             });
                         }

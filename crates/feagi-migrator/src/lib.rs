@@ -11,7 +11,8 @@
 
 pub use migrator_legacy_v7::dump::MigrationDump;
 pub use migrator_legacy_v7::report::MigrationReport;
-pub use migrator_legacy_v7::{MigrateError, Migrated};
+// What the proof of the memory part needs: it changes the typed old genome, converts it, and reads the kinds of its areas
+pub use migrator_legacy_v7::{ConvertedMemoryInput, MigrateError, Migrated, areas, chain, constants, ids, input, memory, migrate_to_feagi_v8_lite_or_full, report};
 
 /// Converts the bytes of an old genome file. The file stays untouched; convert it again as the
 /// new core grows

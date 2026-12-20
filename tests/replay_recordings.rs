@@ -7,8 +7,12 @@
 //! `genomes/`, and a folder of `recordings/` for every replay below.
 
 // The helpers sit in a folder of the test's name, so cargo does not take them for tests
+#[path = "replay_recordings/all_genomes.rs"]
+mod all_genomes;
 #[path = "replay_recordings/brain.rs"]
 mod brain;
+#[path = "replay_recordings/memory_part.rs"]
+mod memory_part;
 #[path = "replay_recordings/player.rs"]
 mod player;
 #[path = "replay_recordings/recording.rs"]
@@ -66,6 +70,12 @@ impl Difference {
 /// Fails on what the replay cannot stand behind: parts of the genome that did not convert but matter
 /// to the recording, and areas the recording cannot be compared in
 fn check_conversion(name: &str, migrated: &Migrated, recording: &Recording, power_left_out: Option<&str>) {
+    // Whole genomes are compared by their ordinary fires only: the memory part has its own test
+    assert!(
+        recording.memory_fires.is_empty(),
+        "{name}: the recording has {} memory fires, which the replay of whole genomes cannot play",
+        recording.memory_fires.len()
+    );
     let skipped_connections: Vec<String> = migrated
         .report
         .connections
@@ -602,6 +612,81 @@ fn the_player_refuses_input_before_burst_two() {
             "the message says why: {refused}"
         );
     }
+}
+
+//endregion
+
+//region Memory areas
+
+/// The recordings that hold memory fires, by the name of their folder in `recordings/`
+const MEMORY_RECORDINGS: [&str; 2] = ["mnist", "snap7"];
+
+#[test]
+#[ignore = "needs the reference set, a folder outside the repository: set FEAGI_REFERENCE_SET to it"]
+fn the_memory_part_of_real_genomes_fires_as_recorded() {
+    let set = std::env::var("FEAGI_REFERENCE_SET").expect("FEAGI_REFERENCE_SET must name the folder of the reference set");
+    for name in MEMORY_RECORDINGS {
+        memory_part::prove(Path::new(&set), name);
+    }
+}
+
+/// Every genome of a list: converted, saved, read back, saved again, loaded and run for 100 bursts.
+/// `FEAGI_GENOME_LIST` is a file with one path per line, relative to `FEAGI_GENOME_ROOT`. One line of JSON per
+/// genome goes to the output. Run with `--test-threads=1`
+#[test]
+#[ignore = "needs a list of old genomes: set FEAGI_GENOME_LIST and FEAGI_GENOME_ROOT"]
+fn genomes_with_memory_load() {
+    let list = std::env::var("FEAGI_GENOME_LIST").expect("FEAGI_GENOME_LIST must name the file with the list of genomes");
+    let root = std::env::var("FEAGI_GENOME_ROOT").expect("FEAGI_GENOME_ROOT must name the folder the paths are relative to");
+    let failures = all_genomes::run_list(Path::new(&list), Path::new(&root));
+    assert_eq!(failures, 0, "{failures} genomes failed");
+}
+
+/// A small old genome: a source of three voxels, a memory area (depth 1) fed by it, and no twin in the
+/// file, so the converter makes one
+fn memory_genome() -> feagi_migrator::input::GenomeV7 {
+    const SOURCE: &str = "Y1NvdXJjZV8=";
+    const MEMORY: &str = "bU1lbW9yeV8=";
+    let source = serde_json::json!({
+        "cortical_name": "Source", "block_boundaries": [3, 1, 1], "per_voxel_neuron_cnt": 1,
+        "firing_threshold": 1.0, "refractory_period": 0, "leak_coefficient": 0.0, "neuron_excitability": 1.0,
+        "postsynaptic_current": 1.0, "mp_charge_accumulation": false, "consecutive_fire_cnt_max": 0, "snooze_length": 0,
+        "cortical_mapping_dst": {MEMORY: [{"morphology_id": "episodic_memory", "postSynapticCurrent_multiplier": 1.0, "synaptic_delay_bursts": 1}]}
+    });
+    let memory = serde_json::json!({
+        "cortical_name": "Memory", "block_boundaries": [1, 1, 1], "per_voxel_neuron_cnt": 1, "is_mem_type": true,
+        "temporal_depth": 1, "init_lifespan": 9, "longterm_mem_threshold": 100, "lifespan_growth_rate": 1.0, "cortical_mapping_dst": {}
+    });
+    serde_json::from_value(serde_json::json!({
+        "genome_id": "memory test", "genome_title": "Memory test", "genome_schema_version": 7,
+        "blueprint": {SOURCE: source, MEMORY: memory}, "brain_regions": {}, "neuron_morphologies": {},
+        "physiology": {"simulation_timestep": 0.05}
+    }))
+    .expect("a version 7 genome")
+}
+
+/// From a file to a fire: converted, saved, read back, loaded through the genome manager. The source
+/// fires in burst `t`, the memory area in `t + 2`, the twin the converter made in `t + 3`, the same neurons
+#[test]
+fn a_converted_memory_area_fires_two_bursts_after_its_source_and_its_twin_three() {
+    let migrated = memory_part::convert_through_file(&memory_genome());
+    assert_eq!(migrated.memory_inputs.len(), 1);
+    assert!(migrated.memory_inputs[0].twin_made);
+    let twin = migrated.memory_inputs[0].twin.clone().expect("the twin the converter made");
+    let (source, memory) = ("Y1NvdXJjZV8=".to_string(), "bU1lbW9yeV8=".to_string());
+    let compared: BTreeSet<String> = [source.clone(), memory.clone(), twin.clone()].into_iter().collect();
+    let inputs = [input(&source, 4, [0, 0, 0]), input(&source, 4, [2, 0, 0])];
+    let fires = play("memory", migrated, &inputs, &compared, 12);
+    let expected: BTreeSet<RecordedFire> = [
+        fire(4, &source, [0, 0, 0]),
+        fire(4, &source, [2, 0, 0]),
+        fire(6, &memory, [0, 0, 0]),
+        fire(7, &twin, [0, 0, 0]),
+        fire(7, &twin, [2, 0, 0]),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(fires, expected);
 }
 
 //endregion

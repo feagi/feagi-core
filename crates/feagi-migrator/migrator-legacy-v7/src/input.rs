@@ -27,8 +27,55 @@ pub struct GenomeV7 {
     #[serde(default)]
     pub neuron_morphologies: BTreeMap<String, MorphologyV7>,
     pub physiology: Option<PhysiologyV7>,
+    /// Classifiers by id. Only the ids of their memory areas and their class bindings are read
+    pub classifiers: Option<Lenient<BTreeMap<String, ClassifierV7>>>,
     #[serde(flatten)]
     pub other: CatchAll,
+}
+
+/// A value of the type the old core reads, or anything else, which the old core reads as a missing
+/// value (`as_u64`, `as_f64`, `as_str`, `as_bool` of `serde_json::Value`). A whole number is read
+/// by `u64` only when it is written without a decimal point and is not negative
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum Lenient<T> {
+    Value(T),
+    Other(IgnoredAny),
+}
+
+impl<T> Lenient<T> {
+    /// The value, if the old core can read it
+    pub fn get(&self) -> Option<&T> {
+        match self {
+            Lenient::Value(value) => Some(value),
+            Lenient::Other(_) => None,
+        }
+    }
+}
+
+/// What a field holds if the old core reads it: its value, else nothing
+pub fn read<T: Copy>(field: &Option<Lenient<T>>) -> Option<T> {
+    field.as_ref().and_then(Lenient::get).copied()
+}
+
+/// Same for text
+pub fn read_text(field: &Option<Lenient<String>>) -> Option<&str> {
+    field.as_ref().and_then(Lenient::get).map(String::as_str)
+}
+
+/// A classifier of the genome, as far as the converter needs it
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ClassifierV7 {
+    pub sample_memory_id: Option<Lenient<String>>,
+    pub class_memory_id: Option<Lenient<String>>,
+    pub class_bindings: Option<Lenient<Vec<ClassBindingV7>>>,
+}
+
+/// One class input of a classifier and the area made for its output
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ClassBindingV7 {
+    pub class_area_id: Option<Lenient<String>>,
+    pub class_output_area_id: Option<Lenient<String>>,
 }
 
 /// The two keys the chain drops from flat files, read from the original document
@@ -82,6 +129,20 @@ pub struct AreaV7 {
     pub consecutive_fire_cnt_max: Option<f64>,
     pub snooze_length: Option<f64>,
     pub is_mem_type: Option<bool>,
+    // Memory settings. Each is read the way the old core reads it (`extract_memory_properties`)
+    pub temporal_depth: Option<Lenient<u64>>,
+    pub init_lifespan: Option<Lenient<u64>>,
+    pub lifespan_growth_rate: Option<Lenient<f64>>,
+    pub longterm_mem_threshold: Option<Lenient<u64>>,
+    pub memory_neuron_cap: Option<Lenient<u64>>,
+    pub ltm_eviction: Option<Lenient<String>>,
+    /// The old id of the area a twin copies
+    pub memory_twin_of: Option<Lenient<String>>,
+    pub mp_change_mode: Option<Lenient<String>>,
+    pub mp_learning_enabled: Option<Lenient<bool>>,
+    pub replay_trigger: Option<Lenient<String>>,
+    pub min_window_activity: Option<Lenient<u64>>,
+    pub capture_max_bursts: Option<Lenient<u64>>,
     /// Destination id to the connections to it, in order
     pub cortical_mapping_dst: Option<BTreeMap<String, Vec<ConnectionV7>>>,
     #[serde(flatten)]
@@ -93,8 +154,29 @@ pub struct AreaV7 {
 #[serde(untagged)]
 pub enum ConnectionV7 {
     Rule(RuleV7),
-    /// The list form of older files. Not converted
-    List(Vec<IgnoredAny>),
+    /// The list form of older files. Only a feeding rule in it is converted: the old core reads its first entry
+    List(Vec<ListEntryV7>),
+}
+
+/// One entry of a connection in the list form
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum ListEntryV7 {
+    Text(String),
+    Other(IgnoredAny),
+}
+
+impl ConnectionV7 {
+    /// The rule the connection names: `morphology_id`, or the first entry of the list form if it is text
+    pub fn rule_name(&self) -> Option<&str> {
+        match self {
+            ConnectionV7::Rule(rule) => rule.morphology_id.as_deref(),
+            ConnectionV7::List(entries) => match entries.first() {
+                Some(ListEntryV7::Text(text)) => Some(text.as_str()),
+                _ => None,
+            },
+        }
+    }
 }
 
 /// A number of a connection that the old core reads as an unsigned whole number only

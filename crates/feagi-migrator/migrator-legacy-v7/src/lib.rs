@@ -21,16 +21,18 @@ pub mod error;
 pub mod ids;
 pub mod input;
 mod keys;
+pub mod memory;
 mod old_projector;
 pub mod regions;
 pub mod report;
 pub mod rules;
 
-use crate::areas::{AreaKind, AreaSettings, BuiltArea, build_area, classify};
+use crate::areas::{AreaKind, AreaSettings, BuiltArea, build_area, classify, is_unflagged_memory_id};
+use crate::memory::{AreaFacts, MemoryPlan, PlannedTwin, is_rule_of, plan_memory};
 use crate::constants::*;
 use crate::digest::ResultDigest;
 use crate::core_rules::effective_morphologies;
-use crate::input::{AreaV7, ConnectionV7, GenomeV7, MorphologyV7, OriginalHeader, SeedV7};
+use crate::input::{AreaV7, ConnectionV7, GenomeV7, ModulatorsV7, MorphologyV7, OriginalHeader, RuleV7, SeedV7};
 use crate::keys::KeyLedger;
 use crate::regions::{InnerRegion, Place, RegionsPlan, plan_regions};
 use crate::report::{AreaEntry, ChainSummary, ConnectionEntry, Counts, IdList, MigrationReport};
@@ -42,6 +44,7 @@ use feagi_genome::basis::brain_region::BrainRegionID;
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
 use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use feagi_genome::basis::cortical_mapping::voxel_to_voxel::MappingEntryID;
 use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
 use feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
@@ -57,6 +60,18 @@ pub struct Migrated {
     pub areas: Vec<ConvertedArea>,
     /// Every converted connection, for comparing with the old core
     pub connections: Vec<ConvertedConnection>,
+    /// Every memory input of the genome, with its twin
+    pub memory_inputs: Vec<ConvertedMemoryInput>,
+}
+
+/// A memory input of the new genome, by old ids. A twin the converter made has the old id of `ids::made_twin_old_id`
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ConvertedMemoryInput {
+    pub source: String,
+    pub memory: String,
+    pub twin: Option<String>,
+    /// The converter made the twin, as the file had none
+    pub twin_made: bool,
 }
 
 /// A converted area, as the step built it
@@ -110,10 +125,11 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
     let new_bytes = ids::assign_area_ids(&old_ids, ID_LABEL_AREA, &[NEW_POWER_ID_BYTES]);
     let mut rows: Vec<AreaRow<'_>> = Vec::new();
     for (old_id, raw) in &genome.blueprint {
-        let kind = classify(old_id);
+        let kind = classify(old_id, raw);
         let built = build_area(old_id, raw, kind);
         let new_id = match (&built, new_bytes.get(old_id.as_str())) {
             (Ok(area), Some(_)) if area.is_power => Some(CorticalIdentifier::try_new_id_from_bytes::<CSTFoundationPower>(NEW_POWER_ID_BYTES)?),
+            (Ok(area), Some(bytes)) if area.is_memory => Some(CorticalIdentifier::try_new_id_from_bytes::<CSTProcessingMemory>(*bytes)?),
             (Ok(_), Some(bytes)) => Some(CorticalIdentifier::try_new_id_from_bytes::<CSTProcessingInterconnect>(*bytes)?),
             _ => None,
         };
@@ -124,6 +140,34 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
             built,
             new_id,
         });
+    }
+
+    // Memory inputs and twins. A twin the converter makes gets its id from a second call, which
+    // knows every id of the first, so that no id of an area moves
+    let facts: BTreeMap<&str, AreaFacts> = rows
+        .iter()
+        .map(|row| {
+            let facts = AreaFacts {
+                kind: row.kind,
+                converted: row.built.is_ok(),
+                is_power: row.built.as_ref().is_ok_and(|area| area.is_power),
+            };
+            (row.old_id, facts)
+        })
+        .collect();
+    let memory_plan = plan_memory(genome, &facts);
+    let twins_to_make: Vec<String> = memory_plan
+        .inputs
+        .iter()
+        .filter(|(_, twin)| **twin == PlannedTwin::Make)
+        .map(|((source, memory), _)| ids::made_twin_old_id(memory, source))
+        .collect();
+    let mut reserved: Vec<[u8; 6]> = new_bytes.values().copied().collect();
+    reserved.push(NEW_POWER_ID_BYTES);
+    let twin_names: Vec<&str> = twins_to_make.iter().map(String::as_str).collect();
+    let twin_bytes = ids::assign_area_ids(&twin_names, ID_LABEL_TWIN, &reserved);
+    if !twins_to_make.is_empty() {
+        notes.push(NOTE_TWIN_OLD_ID.to_string());
     }
 
     // The builder, with the regions
@@ -158,9 +202,14 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
     let mut converted_areas = Vec::new();
     let mut area_entries = Vec::new();
     let mut skipped_by_reason: BTreeMap<String, usize> = BTreeMap::new();
+    let mut counts = Counts::default();
+    let mut extra_ids: BTreeMap<String, String> = BTreeMap::new();
     for row in &rows {
         let place = plan.place_of_area.get(row.old_id).copied().unwrap_or(Place::RootOrNone);
         let mut entry_notes = plan.area_notes.get(row.old_id).cloned().unwrap_or_default();
+        if is_unflagged_memory_id(row.old_id, row.raw) {
+            entry_notes.push(NOTE_MEMORY_NOT_FLAGGED.to_string());
+        }
         let name = row.raw.cortical_name.clone().unwrap_or_else(|| row.old_id.to_string());
         match &row.built {
             Ok(area) => {
@@ -221,13 +270,88 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
         }
     }
 
+    // The memory inputs, with their twins, after every area
+    let by_old_id: BTreeMap<&str, &AreaRow<'_>> = rows.iter().map(|row| (row.old_id, row)).collect();
+    let mut inputs: BTreeMap<(String, String), InputOutcome> = BTreeMap::new();
+    let mut memory_inputs = Vec::new();
+    for ((source_old, memory_old), planned) in &memory_plan.inputs {
+        let ids_of = |old: &str| by_old_id.get(old).and_then(|row| row.new_id);
+        let (Some(source_id), Some(memory_id)) = (ids_of(source_old), ids_of(memory_old)) else {
+            continue;
+        };
+        let mut outcome = InputOutcome::default();
+        let mut twin_old = None;
+        let with_twin = match planned {
+            PlannedTwin::None => None,
+            PlannedTwin::File(twin) => ids_of(twin).map(|twin_id| (twin.clone(), twin_id, false)),
+            PlannedTwin::Make => {
+                let pseudo = ids::made_twin_old_id(memory_old, source_old);
+                let bytes = twin_bytes.get(&pseudo).ok_or_else(|| MigrateError::NewCore(format!("no id for twin {pseudo}")))?;
+                Some((pseudo, CorticalIdentifier::try_new_id_from_bytes::<CSTProcessingInterconnect>(*bytes)?, true))
+            }
+        };
+        if let Some((twin, twin_id, made)) = with_twin {
+            let result = if made {
+                builder.add_memory_input_with_new_twin(source_id, memory_id, twin_id).map(|_| ())
+            } else {
+                builder.add_memory_input(source_id, memory_id, Some(twin_id))
+            };
+            match result {
+                Ok(()) => {
+                    twin_old = Some(twin.clone());
+                    outcome.twin_made = made;
+                    if made && let Some(source_area) = converted_areas.iter().find(|area| area.old_id == *source_old) {
+                        let name = format!("{}_twin", source_area.name.replace(' ', "_"));
+                        let copy = ConvertedArea {
+                            old_id: twin.clone(),
+                            name: name.clone(),
+                            kind: KIND_MEMORY_TWIN,
+                            new_id: twin_id.to_string(),
+                            dimensions: source_area.dimensions,
+                            neurons_per_voxel: source_area.neurons_per_voxel,
+                            settings: source_area.settings.clone(),
+                        };
+                        area_entries.push(AreaEntry {
+                            old_id: twin.clone(),
+                            name,
+                            kind: KIND_MEMORY_TWIN.to_string(),
+                            converted: true,
+                            skip_reason: None,
+                            new_id: Some(twin_id.to_string()),
+                            notes: vec![NOTE_TWIN_MADE.to_string()],
+                        });
+                        extra_ids.insert(twin.clone(), twin_id.to_string());
+                        converted_areas.push(copy);
+                        counts.twins_made += 1;
+                    }
+                }
+                Err(_) => outcome.twin_refused = true,
+            }
+        }
+        // A twin the genome refused leaves the input without one. An input that is refused too has no connection
+        outcome.accepted = twin_old.is_some() || builder.add_memory_input(source_id, memory_id, None).is_ok();
+        if outcome.accepted {
+            counts.memory_inputs += 1;
+            if twin_old.is_some() && !outcome.twin_made {
+                counts.twins_in_file += 1;
+            }
+            outcome.twin = twin_old.clone();
+            memory_inputs.push(ConvertedMemoryInput {
+                source: source_old.clone(),
+                memory: memory_old.clone(),
+                twin: twin_old,
+                twin_made: outcome.twin_made,
+            });
+        }
+        inputs.insert((source_old.clone(), memory_old.clone()), outcome);
+    }
+    let mut seen_pairs: BTreeSet<(String, String)> = BTreeSet::new();
+
     // The connections
     let mut rule_book = RuleBook::new();
     let mut entry_ids: BTreeSet<[u8; 8]> = BTreeSet::new();
     let mut converted_connections = Vec::new();
     let mut connection_entries = Vec::new();
-    let mut counts = Counts::default();
-    let by_old_id: BTreeMap<&str, &AreaRow<'_>> = rows.iter().map(|row| (row.old_id, row)).collect();
     for source in &rows {
         let Some(destinations) = &source.raw.cortical_mapping_dst else {
             continue;
@@ -247,7 +371,10 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                     pairs: None,
                     notes: Vec::new(),
                 };
-                let attempt = convert_connection(
+                let memory_attempt = memory_connection(&memory_plan, &inputs, &mut seen_pairs, &mut ledger, &by_old_id, source, destination_old, connection, &mut entry);
+                let attempt = match memory_attempt {
+                    Some(attempt) => attempt,
+                    None => convert_connection(
                     &effective.morphologies,
                     &mut builder,
                     &mut rule_book,
@@ -259,7 +386,8 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                     position,
                     connection,
                     &mut entry,
-                )?;
+                )?,
+                };
                 match attempt {
                     Attempt::Converted(converted) => {
                         counts.connections_converted += 1;
@@ -268,6 +396,9 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                             counts.plastic_connections += 1;
                         }
                         converted_connections.push(*converted);
+                    }
+                    Attempt::ConvertedMemory => {
+                        counts.connections_converted += 1;
                     }
                     Attempt::Skipped(reason) => {
                         *skipped_by_reason.entry(reason.to_string()).or_insert(0) += 1;
@@ -281,6 +412,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
 
     counts.areas_total = rows.len();
     counts.areas_converted = converted_areas.len();
+    counts.memory_areas = converted_areas.iter().filter(|area| area.kind == KIND_MEMORY).count();
     counts.regions_total = genome.brain_regions.len();
     counts.regions_converted = plan.entries.iter().filter(|entry| !entry.old_id.is_empty()).count();
     counts.rules_made = rule_book_len(&rule_book);
@@ -309,9 +441,11 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
             .collect(),
         regions: region_entries.iter().map(|entry| (entry.old_id.clone(), entry.new_id.clone())).collect(),
     };
+    let mut ids = ids;
+    ids.areas.extend(extra_ids);
 
     let built_genome = builder.export_as_storage_genome_lite();
-    let digest = digest_of(&converted_areas, &converted_connections, &built_genome, &plan, needs_added_region)?;
+    let digest = digest_of(&converted_areas, &converted_connections, &memory_inputs, &built_genome, &plan, needs_added_region)?;
     let (ignored_keys, unaccounted_keys) = ledger.finish();
     let rules = rule_book.into_entries();
     let report = MigrationReport {
@@ -338,6 +472,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
         report,
         areas: converted_areas,
         connections: converted_connections,
+        memory_inputs,
     })
 }
 
@@ -346,6 +481,8 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
 /// What happened to one old connection
 enum Attempt {
     Converted(Box<ConvertedConnection>),
+    /// A connection that became (part of) a memory input or the link to a twin: no mapping entry
+    ConvertedMemory,
     Skipped(&'static str),
 }
 
@@ -467,6 +604,121 @@ fn convert_connection(
     })))
 }
 
+/// What became of one memory input
+#[derive(Debug, Default)]
+struct InputOutcome {
+    accepted: bool,
+    /// The old id of the twin the input has
+    twin: Option<String>,
+    twin_made: bool,
+    /// The genome refused the twin, so the input has none
+    twin_refused: bool,
+}
+
+/// A connection that the old core reads as a memory rule, or that touches a memory area. None for
+/// every other connection. The three feeding rules make an input, the replay rules to a twin make
+/// its link, everything else around a memory area does nothing in the old core or is not here yet
+#[allow(clippy::too_many_arguments)]
+fn memory_connection(
+    plan: &MemoryPlan,
+    inputs: &BTreeMap<(String, String), InputOutcome>,
+    seen_pairs: &mut BTreeSet<(String, String)>,
+    ledger: &mut KeyLedger,
+    by_old_id: &BTreeMap<&str, &AreaRow<'_>>,
+    source: &AreaRow<'_>,
+    destination_old: &str,
+    connection: &ConnectionV7,
+    entry: &mut ConnectionEntry,
+) -> Option<Attempt> {
+    let destination = by_old_id.get(destination_old);
+    let source_is_memory = source.kind == AreaKind::Memory;
+    let destination_is_memory = destination.is_some_and(|row| row.kind == AreaKind::Memory);
+    let feeding = is_rule_of(connection, &FEEDING_RULES);
+    if !source_is_memory && !destination_is_memory && !feeding {
+        return None;
+    }
+    if let ConnectionV7::Rule(rule) = connection {
+        ledger.note_all(SCOPE_CONNECTION, &rule.other);
+        entry.morphology_id = rule.morphology_id.clone();
+    }
+    if !destination_is_memory && feeding && !source_is_memory {
+        return Some(Attempt::Skipped(SKIP_CONNECTION_FEEDING_ORDINARY));
+    }
+    let destination = destination?;
+    if source.built.is_err() {
+        return Some(Attempt::Skipped(SKIP_CONNECTION_SOURCE));
+    }
+    if destination.built.is_err() {
+        return Some(Attempt::Skipped(SKIP_CONNECTION_DESTINATION));
+    }
+    let associative = connection.rule_name() == Some(ASSOCIATIVE_RULE);
+    let other = if associative { SKIP_CONNECTION_ASSOCIATIVE } else { SKIP_CONNECTION_MEMORY_OTHER };
+    let pair = (source.old_id.to_string(), destination_old.to_string());
+    if destination_is_memory {
+        if !feeding {
+            return Some(Attempt::Skipped(other));
+        }
+        if source.built.as_ref().is_ok_and(|area| area.is_power) {
+            return Some(Attempt::Skipped(SKIP_CONNECTION_MEMORY_SOURCE_POWER));
+        }
+        let Some(outcome) = inputs.get(&pair).filter(|outcome| outcome.accepted) else {
+            return Some(Attempt::Skipped(SKIP_CONNECTION_INPUT_REFUSED));
+        };
+        if connection.rule_name().is_some() && matches!(connection, ConnectionV7::List(_)) {
+            entry.notes.push(NOTE_FEEDING_LIST_FORM.to_string());
+        }
+        if let ConnectionV7::Rule(rule) = connection
+            && !has_default_feeding_values(rule)
+        {
+            entry.notes.push(NOTE_FEEDING_IGNORED.to_string());
+        }
+        if !seen_pairs.insert(pair) {
+            entry.notes.push(NOTE_SECOND_FEEDING_RULE.to_string());
+        } else if outcome.twin_made {
+            entry.notes.push(NOTE_TWIN_MADE.to_string());
+        }
+        entry.converted = true;
+        return Some(Attempt::ConvertedMemory);
+    }
+    // From a memory area to an ordinary one: only the link to a twin of one of its inputs
+    if !source_is_memory || !is_rule_of(connection, &REPLAY_RULES) {
+        return Some(Attempt::Skipped(if feeding { SKIP_CONNECTION_FEEDING_ORDINARY } else { other }));
+    }
+    let Some(twin_source) = plan.twin_links.get(&(source.old_id.to_string(), destination_old.to_string())) else {
+        // Not a twin of any input. A feeding rule into an ordinary area does nothing in the old core
+        return Some(Attempt::Skipped(if plan.classifier_memories.contains(source.old_id) {
+            SKIP_CONNECTION_REPLAY_CLASSIFIER
+        } else if feeding {
+            SKIP_CONNECTION_FEEDING_ORDINARY
+        } else {
+            SKIP_CONNECTION_NOT_A_TWIN
+        }));
+    };
+    let linked = inputs
+        .get(&(twin_source.clone(), source.old_id.to_string()))
+        .is_some_and(|outcome| outcome.twin.as_deref() == Some(destination_old));
+    if !linked {
+        return Some(Attempt::Skipped(SKIP_CONNECTION_TWIN_REFUSED));
+    }
+    entry.notes.push(NOTE_TWIN_OF_INPUT.to_string());
+    entry.converted = true;
+    Some(Attempt::ConvertedMemory)
+}
+
+/// A feeding rule says nothing the old core reads besides its name. These are the values a
+/// connection has when it says nothing
+fn has_default_feeding_values(rule: &RuleV7) -> bool {
+    let delay = rule.synaptic_delay_bursts.is_none_or(|delay| delay.whole() == Some(1));
+    let strength = rule.post_synaptic_current_multiplier.is_none_or(|strength| strength == 1.0);
+    let attractivity = rule.synapse_attractivity.is_none_or(|value| value.whole() == Some(100));
+    let modulators = match &rule.modulators {
+        None => true,
+        Some(ModulatorsV7::List(list)) => list.is_empty(),
+        Some(ModulatorsV7::Other(_)) => false,
+    };
+    delay && strength && attractivity && modulators
+}
+
 fn add_region(builder: &mut GenomeBuilder<Fiq>, region: &InnerRegion) -> Result<(), MigrateError> {
     builder
         .add_brain_region(
@@ -528,6 +780,7 @@ fn rule_book_len(book: &RuleBook) -> usize {
 fn digest_of(
     areas: &[ConvertedArea],
     connections: &[ConvertedConnection],
+    memory_inputs: &[ConvertedMemoryInput],
     genome: &GenomeStorageLite<Fiq>,
     plan: &RegionsPlan,
     added_region: bool,
@@ -567,6 +820,27 @@ fn digest_of(
             digest.float(model.snooze_period);
             digest.flag(model.is_accumulating_charge);
         }
+        if let Some(memory) = &area.settings.memory {
+            digest.number(u64::from(memory.temporal_depth));
+            digest.number(u64::from(memory.initial_lifespan));
+            digest.number(u64::from(memory.lifespan_growth));
+            digest.number(u64::from(memory.longterm_threshold));
+            digest.number(u64::from(memory.slots));
+            digest.number(memory.most_neurons.map_or(0, u64::from));
+            digest.flag(memory.makes_room);
+            digest.float(memory.pattern_firing_potential);
+            digest.float(memory.recall_threshold);
+            digest.float(memory.recall_threshold_limit);
+            digest.number(u64::from(memory.refractory_period));
+            digest.number(u64::from(memory.consecutive_fire_limit));
+            digest.number(u64::from(memory.snooze_period));
+        }
+    }
+    for input in memory_inputs {
+        digest.text(&input.source);
+        digest.text(&input.memory);
+        digest.text(input.twin.as_deref().unwrap_or(""));
+        digest.flag(input.twin_made);
     }
     let built = built_connections(genome)?;
     for connection in connections {

@@ -31,6 +31,12 @@ pub struct Counts {
     pub pairs_total: u64,
     /// Converted connections that were plastic and are built at their starting strength
     pub plastic_connections: usize,
+    /// Memory areas converted
+    pub memory_areas: usize,
+    /// Memory inputs built, with the twins the file named and the twins the converter made
+    pub memory_inputs: usize,
+    pub twins_in_file: usize,
+    pub twins_made: usize,
 }
 
 /// One cortical area

@@ -26,12 +26,12 @@ struct StimulusEntryFile {
     voxels: Vec<[usize; 3]>,
 }
 
-/// What the old core gave for one area in one burst. `m` holds the fires of memory neurons, which
-/// the new core has no model for yet
+/// What the old core gave for one area in one burst. `m` holds the fires of memory neurons: the
+/// number of the neuron, and a kind the new core has no use for
 #[derive(Deserialize)]
 struct FiredFile {
     v: Vec<[usize; 4]>,
-    m: Vec<IgnoredAny>,
+    m: Vec<(u64, IgnoredAny)>,
 }
 
 type FiredByArea = BTreeMap<String, FiredFile>;
@@ -84,6 +84,16 @@ pub struct RecordedFire {
     pub voxel: [usize; 3],
 }
 
+/// One fire of a memory neuron of the old core. The recording has lost the neurons that are gone,
+/// so it holds no more than the fires of the ones that were left
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RecordedMemoryFire {
+    pub burst: usize,
+    pub old_area: String,
+    /// The number the old core gave the memory neuron
+    pub neuron: u64,
+}
+
 /// What the old core had for an area before it ran
 pub struct RecordedArea {
     pub name: String,
@@ -98,6 +108,9 @@ pub struct Recording {
     pub genome_file: String,
     pub inputs: Vec<RecordedInput>,
     pub fires: Vec<RecordedFire>,
+    /// The fires of memory neurons, apart from the others. The replay of whole genomes refuses a
+    /// recording that has any
+    pub memory_fires: Vec<RecordedMemoryFire>,
     /// By old area id
     pub areas: BTreeMap<String, RecordedArea>,
     /// The number of bursts run after the start burst, from the burst counter of the file. The last
@@ -148,6 +161,7 @@ impl Recording {
             .checked_sub(firing.counter_before_first_step)
             .ok_or_else(|| format!("{}: the burst counter after the run is lower than before it", folder.display()))?;
         let mut fires = Vec::new();
+        let mut memory_fires = Vec::new();
         for (burst, by_area) in firing.start_burst.into_iter().chain(firing.bursts_relative) {
             if burst > last_burst {
                 return Err(format!(
@@ -156,11 +170,12 @@ impl Recording {
                 ));
             }
             for (old_area, fired) in by_area {
-                if !fired.m.is_empty() {
-                    return Err(format!(
-                        "{}: area {old_area} has memory fires in burst {burst}, which the new core cannot play",
-                        folder.display()
-                    ));
+                for (neuron, _kind) in fired.m {
+                    memory_fires.push(RecordedMemoryFire {
+                        burst,
+                        old_area: old_area.clone(),
+                        neuron,
+                    });
                 }
                 for [x, y, z, _kind] in fired.v {
                     fires.push(RecordedFire {
@@ -196,6 +211,7 @@ impl Recording {
             genome_file,
             inputs,
             fires,
+            memory_fires,
             areas,
             last_burst,
         })

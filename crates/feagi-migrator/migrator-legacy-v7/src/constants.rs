@@ -16,6 +16,8 @@ pub type Fiq = FeagiIndexQuantizationLegacy;
 pub type ProcessingNeuronModel = NMFeagiLegacyQuantStandard32Bit;
 
 /// Neuron model of the Power area (`dev_notes.md`: "the power area has a unique Neuron Model")
+/// The neuron model of memory areas
+pub type MemoryNeuronModel = feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 pub type PowerNeuronModel = NMExclusivePowerQuantFloat32;
 
 //endregion
@@ -133,6 +135,7 @@ pub const POWER_DESCRIPTION: &str = "Power every burst";
 /// Label of an area id
 pub const ID_LABEL_AREA: &str = "area";
 /// Label of a rule id
+pub const ID_LABEL_TWIN: &str = "memory twin";
 pub const ID_LABEL_RULE: &str = "rule";
 /// Label of a mapping entry id
 pub const ID_LABEL_ENTRY: &str = "entry";
@@ -269,14 +272,12 @@ pub const OLD_MAX_SEED: u64 = (1 << 53) - 1;
 
 //region Skip reasons (areas)
 
-pub const SKIP_AREA_MEMORY: &str = "memory areas are not in the new core yet";
 pub const SKIP_AREA_SENSOR: &str = "sensor areas are not in the new core yet";
 pub const SKIP_AREA_MOTOR: &str = "motor areas are not in the new core yet";
 pub const SKIP_AREA_MODULATOR: &str = "modulator areas are not in the new core yet";
 pub const SKIP_AREA_CORE: &str = "core areas other than Power are not in the new core yet";
 pub const SKIP_AREA_UNKNOWN_KIND: &str = "the id does not start with a known area kind";
 pub const SKIP_AREA_BAD_ID: &str = "the id is not 8 bytes of base64";
-pub const SKIP_AREA_MEMORY_FLAG: &str = "the area is marked as memory";
 pub const SKIP_AREA_NO_SIZE: &str = "block_boundaries is missing or not 3 positive whole numbers";
 pub const SKIP_AREA_TOO_BIG: &str = "the size does not fit the index size of the new core";
 pub const SKIP_AREA_DENSITY: &str = "per_voxel_neuron_cnt is not a positive whole number";
@@ -284,6 +285,74 @@ pub const SKIP_AREA_SETTING: &str = "a setting is not a finite number in range";
 pub const SKIP_AREA_CONSTANT_LEAK: &str = "constant leak is not in the new neuron model yet";
 pub const SKIP_AREA_RATE_LEAK: &str = "rate modulated leak is not in the new neuron model yet";
 pub const SKIP_POWER_SIZE: &str = "Power is not 1x1x1 with one neuron";
+
+//endregion
+
+//region Memory areas
+
+/// A memory area's settings when the file has none, or has one that is not a whole number
+/// (`extract_memory_properties`, `plasticity_detector.rs:345`)
+pub struct MemoryStart {
+    pub temporal_depth: u16,
+    pub initial_lifespan: u32,
+    pub lifespan_growth: f64,
+    pub longterm_threshold: u32,
+}
+pub const MEMORY_WHEN_MISSING: MemoryStart = MemoryStart {
+    temporal_depth: 1,
+    initial_lifespan: 9,
+    lifespan_growth: 1.0,
+    longterm_threshold: 100,
+};
+/// The same when the file has a 0 (growth: 0 or less), as the old core does while it runs (`sanitize_lifecycle_config`, `plasticity/src/service.rs`).
+/// The new engine has no such rule
+pub const MEMORY_WHEN_ZERO: MemoryStart = MemoryStart {
+    temporal_depth: 1,
+    initial_lifespan: 20,
+    lifespan_growth: 3.0,
+    longterm_threshold: 100,
+};
+/// What a memory neuron fires with when a pattern made it fire
+pub const MEMORY_PATTERN_FIRING_POTENTIAL: f32 = 1.5;
+/// Name of the `ltm_eviction` that stores nothing new when the area is full
+pub const LTM_EVICTION_NONE: &str = "none";
+pub const MP_CHANGE_MODE_NONE: &str = "none";
+pub const REPLAY_TRIGGER_ANY_FIRE: &str = "any_fire";
+/// The rules that make a memory input (`connectome_manager.rs:1999`)
+pub const FEEDING_RULES: [&str; 3] = ["episodic_memory", "classifier_sample", "classifier_class"];
+/// The rule the old core makes a twin for
+pub const FEEDING_RULE_WITH_TWIN: &str = "episodic_memory";
+/// The rules from a memory area to its twin
+pub const REPLAY_RULES: [&str; 2] = ["episodic_memory", "memory_replay"];
+pub const ASSOCIATIVE_RULE: &str = "associative_memory";
+/// The label of a twin the converter makes
+pub const KIND_MEMORY_TWIN: &str = "memory twin";
+/// Label of the hash of the old id the converter gives a twin it makes
+pub const TWIN_OLD_ID_SUFFIX: &str = "memory_twin";
+
+pub const SKIP_AREA_MEMORY_CHANGE_MODE: &str = "the memory area encodes changes of potential (mp_change_mode), which the new core does not do";
+pub const SKIP_AREA_MEMORY_MP_LEARNING: &str = "the memory area stores potentials with its replay (mp_learning_enabled), which the new core does not do";
+pub const SKIP_AREA_MEMORY_REPLAY_TRIGGER: &str = "the memory area replays on other fires than any fire (replay_trigger), which the new core does not do";
+pub const SKIP_AREA_MEMORY_DRIVEN_PSP: &str = "the memory area sends the potential of its neurons (mp_driven_psp), which the replay would need and the new core does not keep";
+pub const SKIP_AREA_MEMORY_WINDOW_ACTIVITY: &str = "the memory area wants more than 1 fired voxel in a window (min_window_activity), which the new core does not check";
+pub const SKIP_CONNECTION_ASSOCIATIVE: &str = "learned connections (associative_memory) are not in the new core yet";
+pub const SKIP_CONNECTION_MEMORY_OTHER: &str = "the old core connects a memory area only by feeding rules, replay to its twins and learned connections; this connection does nothing there either";
+pub const SKIP_CONNECTION_FEEDING_ORDINARY: &str = "a feeding rule into an area that is not a memory area makes no synapses and no input in the old core either";
+pub const SKIP_CONNECTION_MEMORY_SOURCE_POWER: &str = "the old core makes a twin of Power, which the new core cannot (a twin must be an ordinary area)";
+pub const SKIP_CONNECTION_INPUT_REFUSED: &str = "the genome refuses this memory input";
+pub const SKIP_CONNECTION_TWIN_REFUSED: &str = "the genome refuses this twin, so the input has none";
+pub const SKIP_CONNECTION_NOT_A_TWIN: &str = "the area is not the twin of an input of this memory area";
+pub const SKIP_CONNECTION_REPLAY_CLASSIFIER: &str = "the memory area belongs to a classifier that does not name this area as its twin";
+
+pub const NOTE_MEMORY_NOT_FLAGGED: &str = "the id says memory but the area is not switched on as memory (is_mem_type), and the old core runs it as an ordinary area";
+pub const NOTE_MEMORY_CAPTURE: &str = "capture_max_bursts only limits recordings of the old core, and is not carried";
+pub const NOTE_MEMORY_EXCITABILITY: &str = "neuron_excitability is not used by memory neurons and is not carried";
+pub const NOTE_FEEDING_IGNORED: &str = "delay, strength, attractivity and modulators of a feeding rule mean nothing to the old core, and are not carried";
+pub const NOTE_FEEDING_LIST_FORM: &str = "the connection is in the list form; the old core reads its first entry";
+pub const NOTE_SECOND_FEEDING_RULE: &str = "a second feeding rule for the same pair: one input";
+pub const NOTE_TWIN_OF_INPUT: &str = "the replay twin of the input from the area it copies";
+pub const NOTE_TWIN_MADE: &str = "the file has no twin for this input; the converter made one, as the old core does when it loads";
+pub const NOTE_TWIN_OLD_ID: &str = "the old id of a twin made here is made up: <memory area id>/<source id>/memory_twin (the old core's hash is not available)";
 
 //endregion
 
@@ -359,7 +428,9 @@ const WHY_PLATES: &str = "io plates are not in the new core yet";
 const WHY_HISTORY: &str = "change history is not in the new core yet";
 const WHY_HOSTS: &str = "hosts are not in the new core yet";
 const WHY_LABEL: &str = "a label of the old file format";
-const WHY_MEMORY: &str = "memory settings are not in the new core yet";
+const WHY_MEMORY_PART: &str = "only the memory ids and the class bindings are read; the rest is not in the new core yet";
+const WHY_MEMORY_ENCODING: &str = "belongs to the change encoding of potentials, which a converted memory area does not use (those areas are skipped)";
+const WHY_MEMORY_SCAN: &str = "a speed setting of the old pattern scan, the new core has no such scan";
 const WHY_NOT_IN_MODEL: &str = "not in the new neuron model yet";
 const WHY_OLD_PLACEMENT: &str = "placement of the old core, not needed";
 const WHY_SAME_AS: &str = "says the same as a key that is read";
@@ -374,7 +445,7 @@ const WHY_DESCRIPTION_ORIGINAL: &str = "read from the original file";
 /// Keys the step does not carry: (scope, key, reason). A key that is neither read nor listed here
 /// is reported as unaccounted
 pub const IGNORED_KEYS: &[(&str, &str, &str)] = &[
-    (SCOPE_GENOME, "classifiers", WHY_CLASSIFIERS),
+    (SCOPE_GENOME, "classifiers", WHY_MEMORY_PART),
     (SCOPE_GENOME, "modulators", WHY_MODULATORS),
     (SCOPE_GENOME, "io_plates", WHY_PLATES),
     (SCOPE_GENOME, "change_history", WHY_HISTORY),
@@ -400,27 +471,15 @@ pub const IGNORED_KEYS: &[(&str, &str, &str)] = &[
     (SCOPE_AREA, "location_generation_type", WHY_OLD_PLACEMENT),
     (SCOPE_AREA, "visualization", WHY_OLD_PLACEMENT),
     (SCOPE_AREA, "burst_engine_active", WHY_NOT_IN_MODEL),
-    (SCOPE_AREA, "lifespan_growth_rate", WHY_MEMORY),
-    (SCOPE_AREA, "init_lifespan", WHY_MEMORY),
-    (SCOPE_AREA, "longterm_mem_threshold", WHY_MEMORY),
     (SCOPE_AREA, "spike_train", WHY_IO),
     (SCOPE_AREA, "dev_count", WHY_IO),
     (SCOPE_AREA, "sensory_hold_last_frame", WHY_IO),
     (SCOPE_AREA, "io_plate_id", WHY_PLATES),
-    (SCOPE_AREA, "memory_twin_of", WHY_MEMORY),
     (SCOPE_AREA, "modulators", WHY_MODULATORS),
     (SCOPE_AREA, "synapse_attractivity", WHY_OLD_IGNORES),
-    (SCOPE_AREA, "mp_change_mode", WHY_MEMORY),
-    (SCOPE_AREA, "mp_delta_quantization", WHY_MEMORY),
-    (SCOPE_AREA, "mp_learning_enabled", WHY_MEMORY),
-    (SCOPE_AREA, "mp_ratio_quantization", WHY_MEMORY),
-    (SCOPE_AREA, "min_window_activity", WHY_MEMORY),
-    (SCOPE_AREA, "scan_skip_density", WHY_MEMORY),
-    (SCOPE_AREA, "ltm_eviction", WHY_MEMORY),
-    (SCOPE_AREA, "memory_neuron_cap", WHY_MEMORY),
-    (SCOPE_AREA, "temporal_depth", WHY_MEMORY),
-    (SCOPE_AREA, "capture_max_bursts", WHY_MEMORY),
-    (SCOPE_AREA, "replay_trigger", WHY_MEMORY),
+    (SCOPE_AREA, "mp_delta_quantization", WHY_MEMORY_ENCODING),
+    (SCOPE_AREA, "mp_ratio_quantization", WHY_MEMORY_ENCODING),
+    (SCOPE_AREA, "scan_skip_density", WHY_MEMORY_SCAN),
     (SCOPE_CONNECTION, "morphology_scalar", WHY_OLD_IGNORES),
     (SCOPE_CONNECTION, "plasticity_mode", WHY_PLASTICITY),
     (SCOPE_CONNECTION, "plasticity_window", WHY_PLASTICITY),

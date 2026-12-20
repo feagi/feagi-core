@@ -871,9 +871,10 @@ fn power_that_is_not_one_neuron_is_skipped() {
 }
 
 #[test]
-fn memory_sensor_motor_and_other_core_areas_are_skipped_with_a_reason() {
+fn sensor_motor_and_other_core_areas_are_skipped_with_a_reason_and_a_memory_id_without_its_switch_is_ordinary() {
     let areas = vec![
-        (old_id(b'm', 1), area("memory", [1, 1, 1], 1)),
+        // The id says memory, the area is not switched on as memory: the old core runs it as an ordinary area
+        (old_id(b'm', 1), area("not memory", [1, 1, 1], 1)),
         (old_id(b'i', 2), area("sensor", [1, 1, 1], 1)),
         (old_id(b'o', 3), area("motor", [1, 1, 1], 1)),
         (old_id(b'g', 4), area("modulator", [1, 1, 1], 1)),
@@ -883,7 +884,9 @@ fn memory_sensor_motor_and_other_core_areas_are_skipped_with_a_reason() {
     ];
     let migrated = run(&genome(areas, json!({})));
     assert_eq!(migrated.report.counts.areas_total, 7);
-    assert_eq!(migrated.report.counts.areas_converted, 1);
+    assert_eq!(migrated.report.counts.areas_converted, 2);
+    let unflagged = migrated.report.areas.iter().find(|entry| entry.name == "not memory").expect("the area");
+    assert!(unflagged.converted && unflagged.kind == KIND_CUSTOM && unflagged.notes.iter().any(|note| note == NOTE_MEMORY_NOT_FLAGGED));
     assert!(
         migrated
             .report
@@ -1108,6 +1111,371 @@ fn power_is_built_with_its_psp_and_flags_where_they_belong() {
     assert_has(&text, &potential("cortical_level_psp", 7.25));
     assert_has(&text, "is_psp_uniform: false,");
     assert_has(&text, "is_psp_using_neuron_potential: true,");
+}
+
+//endregion
+
+//region Memory areas, inputs and twins
+
+fn memory_id(tag: u8) -> String {
+    old_id(b'm', tag)
+}
+
+fn memory_area(name: &str) -> Value {
+    let mut memory = area(name, [1, 1, 1], 1);
+    memory["is_mem_type"] = json!(true);
+    memory
+}
+
+fn memory_areas_of(migrated: &Migrated) -> Vec<&migrator_legacy_v7::areas::MemoryAreaSettings> {
+    migrated.areas.iter().filter_map(|area| area.settings.memory.as_ref()).collect()
+}
+
+/// `source` feeds `memory` by the rule
+fn feed(source: &mut Value, memory: &str, rule_name: &str) {
+    connect(source, memory, rule(rule_name));
+}
+
+fn skip_of(migrated: &Migrated, source: &str, destination: &str) -> Option<String> {
+    let entry = migrated.report.connections.iter().find(|entry| entry.source == source && entry.destination == destination).expect("the connection");
+    entry.skip_reason.clone()
+}
+
+fn with_classifier(areas: Vec<(String, Value)>, classifiers: Value) -> GenomeV7 {
+    let blueprint: serde_json::Map<String, Value> = areas.into_iter().collect();
+    serde_json::from_value(json!({
+        "genome_id": "test genome", "genome_title": "Test", "genome_schema_version": 7,
+        "blueprint": blueprint, "brain_regions": {}, "neuron_morphologies": {}, "classifiers": classifiers,
+        "physiology": {"simulation_timestep": 0.05}
+    }))
+    .expect("the made up genome has the version 7 shape")
+}
+
+#[test]
+fn a_switched_on_memory_area_converts_with_its_settings() {
+    let mut memory = memory_area("M");
+    memory["temporal_depth"] = json!(3);
+    memory["init_lifespan"] = json!(5);
+    memory["lifespan_growth_rate"] = json!(2.7);
+    memory["longterm_mem_threshold"] = json!(50);
+    memory["memory_neuron_cap"] = json!(10);
+    memory["ltm_eviction"] = json!("none");
+    memory["firing_threshold"] = json!(2.0);
+    memory["firing_threshold_limit"] = json!(4.0);
+    memory["refractory_period"] = json!(2);
+    memory["consecutive_fire_cnt_max"] = json!(3);
+    memory["snooze_length"] = json!(1);
+    memory["capture_max_bursts"] = json!(8);
+    memory["neuron_excitability"] = json!(0.5);
+    let migrated = run(&genome(vec![(memory_id(1), memory)], json!({})));
+    let settings = memory_areas_of(&migrated)[0];
+    assert_eq!((settings.temporal_depth, settings.initial_lifespan, settings.lifespan_growth, settings.longterm_threshold), (3, 5, 2, 50));
+    assert_eq!((settings.slots, settings.most_neurons, settings.makes_room), (10, Some(10), false));
+    assert_eq!((settings.pattern_firing_potential, settings.recall_threshold, settings.recall_threshold_limit), (1.5, 2.0, 4.0));
+    assert_eq!((settings.refractory_period, settings.consecutive_fire_limit, settings.snooze_period), (2, 3, 1));
+    let entry = &migrated.report.areas[0];
+    assert!(entry.converted && entry.kind == KIND_MEMORY);
+    assert!(entry.notes.iter().any(|note| note == NOTE_MEMORY_CAPTURE) && entry.notes.iter().any(|note| note == NOTE_MEMORY_EXCITABILITY));
+    assert_eq!(migrated.report.counts.memory_areas, 1);
+}
+
+#[test]
+fn a_memory_area_sends_what_the_file_says() {
+    let memory = memory_id(1);
+    let mut area = memory_area("M");
+    area["postsynaptic_current"] = json!(500.0);
+    area["psp_uniform_distribution"] = json!(true);
+    let migrated = run(&genome(vec![(memory, area)], json!({})));
+    let settings = &migrated.areas.iter().find(|area| area.settings.memory.is_some()).expect("the memory area").settings;
+    assert_eq!((settings.cortical_level_psp, settings.is_psp_uniform, settings.is_psp_using_neuron_potential), (500.0, true, false));
+    // Also in the genome itself, not only in what the converter says of it
+    let text = built_area_text(&migrated);
+    assert_has(&text, &potential("cortical_level_psp", 500.0));
+    assert_has(&text, "is_psp_uniform: true");
+}
+
+#[test]
+fn missing_and_zero_memory_settings_start_differently_and_an_uncapped_area_has_the_constant() {
+    let missing = run(&genome(vec![(memory_id(1), memory_area("M"))], json!({})));
+    let settings = memory_areas_of(&missing)[0];
+    assert_eq!((settings.temporal_depth, settings.initial_lifespan, settings.lifespan_growth, settings.longterm_threshold), (1, 9, 1, 100));
+    assert_eq!((settings.slots as usize, settings.most_neurons, settings.makes_room), (feagi_genome::basis::cortical_area::processing::memory::MEMORIES_OF_AN_UNCAPPED_AREA, None, true));
+    // The helper area has a firing threshold of 1.5, which the recall takes
+    assert_eq!((settings.recall_threshold, settings.pattern_firing_potential), (1.5, 1.5));
+    for growth in [json!(0), json!(-2.5)] {
+        let mut zero = memory_area("M");
+        zero["temporal_depth"] = json!(0);
+        zero["init_lifespan"] = json!(0);
+        zero["lifespan_growth_rate"] = growth;
+        zero["longterm_mem_threshold"] = json!(0);
+        let migrated = run(&genome(vec![(memory_id(1), zero)], json!({})));
+        let settings = memory_areas_of(&migrated)[0];
+        assert_eq!((settings.temporal_depth, settings.initial_lifespan, settings.lifespan_growth, settings.longterm_threshold), (1, 20, 3, 100));
+    }
+    // A number written with a decimal point is not a whole number to the old core: it counts as missing
+    let mut decimal = memory_area("M");
+    decimal["init_lifespan"] = json!(7.0);
+    let migrated = run(&genome(vec![(memory_id(1), decimal)], json!({})));
+    assert_eq!(memory_areas_of(&migrated)[0].initial_lifespan, 9);
+}
+
+#[test]
+fn a_memory_area_with_a_setting_no_genome_uses_is_skipped_with_its_own_reason() {
+    let cases: [(&str, Value, &str); 5] = [
+        ("mp_change_mode", json!("differential"), SKIP_AREA_MEMORY_CHANGE_MODE),
+        ("mp_learning_enabled", json!(true), SKIP_AREA_MEMORY_MP_LEARNING),
+        ("replay_trigger", json!("on_long_term"), SKIP_AREA_MEMORY_REPLAY_TRIGGER),
+        ("mp_driven_psp", json!(true), SKIP_AREA_MEMORY_DRIVEN_PSP),
+        ("min_window_activity", json!(2), SKIP_AREA_MEMORY_WINDOW_ACTIVITY),
+    ];
+    for (key, value, reason) in cases {
+        let mut memory = memory_area("M");
+        memory[key] = value;
+        let migrated = run(&genome(vec![(memory_id(1), memory)], json!({})));
+        assert_eq!(migrated.report.areas[0].skip_reason.as_deref(), Some(reason), "{key}");
+    }
+    // The values the old core runs as the default are no reason
+    let mut fine = memory_area("M");
+    fine["mp_change_mode"] = json!("none");
+    fine["mp_learning_enabled"] = json!(false);
+    fine["replay_trigger"] = json!("any_fire");
+    fine["min_window_activity"] = json!(1);
+    assert!(run(&genome(vec![(memory_id(1), fine)], json!({}))).report.areas[0].converted);
+}
+
+#[test]
+fn a_c_id_that_is_switched_on_is_memory_too() {
+    let migrated = run(&genome(vec![(custom(1), memory_area("M"))], json!({})));
+    assert_eq!(migrated.report.areas[0].kind, KIND_MEMORY);
+    assert!(migrated.report.areas[0].converted);
+}
+
+#[test]
+fn a_feeding_rule_makes_one_input_also_in_the_list_form_and_a_second_rule_is_noted() {
+    let (source_id, second_id, third_id, memory) = (custom(1), custom(2), custom(3), memory_id(9));
+    let mut first = area("S1", [2, 1, 1], 1);
+    feed(&mut first, &memory, "classifier_sample");
+    feed(&mut first, &memory, "classifier_class");
+    let mut second = area("S2", [1, 1, 1], 1);
+    // The list form, whose first entry the old core reads
+    connect(&mut second, &memory, json!(["classifier_sample", "other", 1]));
+    let mut third = area("S3", [1, 1, 1], 1);
+    connect(&mut third, &memory, json!(["projector", 1]));
+    let migrated = run(&genome(
+        vec![(source_id.clone(), first), (second_id.clone(), second), (third_id.clone(), third), (memory.clone(), memory_area("M"))],
+        with_all_core_rules(json!({})),
+    ));
+    assert_eq!(migrated.memory_inputs.len(), 2);
+    assert_eq!(migrated.report.counts.memory_inputs, 2);
+    let first_entries: Vec<&ConnectionEntry> = migrated.report.connections.iter().filter(|entry| entry.source == source_id).collect();
+    assert!(first_entries.iter().all(|entry| entry.converted));
+    assert!(first_entries[1].notes.iter().any(|note| note == NOTE_SECOND_FEEDING_RULE));
+    let list = migrated.report.connections.iter().find(|entry| entry.source == second_id).expect("the list form");
+    assert!(list.converted && list.notes.iter().any(|note| note == NOTE_FEEDING_LIST_FORM));
+    // Another rule in the list form stays skipped
+    assert_eq!(skip_of(&migrated, &third_id, &memory).as_deref(), Some(SKIP_CONNECTION_MEMORY_OTHER));
+    let GenomeStorageLiteOrFull::Lite(built) = &migrated.genome else { panic!("lite") };
+    assert_eq!(built.get_memory_inputs().len(), 2);
+    assert!(built.get_mappings_voxel_to_voxel().is_empty());
+}
+
+#[test]
+fn a_feeding_rule_with_values_the_old_core_ignores_is_noted() {
+    let (source_id, memory) = (custom(1), memory_id(9));
+    let mut source = area("S", [1, 1, 1], 1);
+    connect(&mut source, &memory, json!({"morphology_id": "episodic_memory", "synaptic_delay_bursts": 2, "postSynapticCurrent_multiplier": 3.0}));
+    let migrated = run(&genome(vec![(source_id, source), (memory, memory_area("M"))], json!({})));
+    assert!(migrated.report.connections[0].converted);
+    assert!(migrated.report.connections[0].notes.iter().any(|note| note == NOTE_FEEDING_IGNORED));
+}
+
+#[test]
+fn a_twin_in_the_file_is_the_twin_of_its_input() {
+    let (source_id, twin_id, memory) = (custom(1), custom(2), memory_id(9));
+    let mut source = area("S", [2, 2, 1], 1);
+    feed(&mut source, &memory, "episodic_memory");
+    let mut memory_area_value = memory_area("M");
+    connect(&mut memory_area_value, &twin_id, rule("memory_replay"));
+    let mut twin = area("S twin", [2, 2, 1], 1);
+    twin["memory_twin_of"] = json!(source_id.clone());
+    let migrated = run(&genome(
+        vec![(source_id.clone(), source), (twin_id.clone(), twin), (memory.clone(), memory_area_value)],
+        with_all_core_rules(json!({})),
+    ));
+    assert_eq!(migrated.memory_inputs.len(), 1);
+    assert_eq!(migrated.memory_inputs[0].twin.as_deref(), Some(twin_id.as_str()));
+    assert!(!migrated.memory_inputs[0].twin_made);
+    let link = migrated.report.connections.iter().find(|entry| entry.source == memory).expect("the link");
+    assert!(link.converted, "{link:?}");
+    assert_eq!((migrated.report.counts.twins_in_file, migrated.report.counts.twins_made), (1, 0));
+    let GenomeStorageLiteOrFull::Lite(built) = &migrated.genome else { panic!("lite") };
+    assert_eq!(built.get_memory_inputs().values().filter(|input| input.twin.is_some()).count(), 1);
+    // A replay rule to an area that is not a twin of any input does nothing
+    let mut other = memory_area("M");
+    let stray = custom(3);
+    connect(&mut other, &stray, rule("memory_replay"));
+    let mut feeder = area("S", [1, 1, 1], 1);
+    feed(&mut feeder, &memory, "classifier_class");
+    let migrated = run(&genome(vec![(source_id, feeder), (stray.clone(), area("Stray", [1, 1, 1], 1)), (memory.clone(), other)], json!({})));
+    assert_eq!(skip_of(&migrated, &memory, &stray).as_deref(), Some(SKIP_CONNECTION_NOT_A_TWIN));
+}
+
+#[test]
+fn an_episodic_input_without_a_twin_gets_one_made_and_other_inputs_do_not() {
+    let (source_id, class_source, memory, class_memory) = (custom(1), custom(2), memory_id(9), memory_id(8));
+    let mut source = area("Some source", [3, 1, 1], 1);
+    feed(&mut source, &memory, "episodic_memory");
+    let mut class = area("Class", [1, 1, 1], 1);
+    feed(&mut class, &memory, "classifier_class");
+    let areas = vec![
+        (source_id.clone(), source),
+        (class_source.clone(), class),
+        (memory.clone(), memory_area("M")),
+        (class_memory.clone(), memory_area("N")),
+    ];
+    let migrated = run(&genome(areas, json!({})));
+    assert_eq!(migrated.report.counts.twins_made, 1);
+    let made = migrated.memory_inputs.iter().filter(|input| input.twin_made).collect::<Vec<_>>();
+    assert_eq!(made.len(), 1);
+    assert_eq!((made[0].source.as_str(), made[0].memory.as_str()), (source_id.as_str(), memory.as_str()));
+    let twin_old = made[0].twin.clone().expect("the twin");
+    assert_eq!(twin_old, migrator_legacy_v7::ids::made_twin_old_id(&memory, &source_id));
+    let twin = migrated.areas.iter().find(|area| area.old_id == twin_old).expect("the twin is a converted area");
+    assert_eq!((twin.dimensions, twin.name.as_str(), twin.kind), ([3, 1, 1], "Some_source_twin", KIND_MEMORY_TWIN));
+    assert_eq!(migrated.report.ids.areas[&twin_old], twin.new_id);
+    // The classifier input has no twin
+    assert_eq!(migrated.memory_inputs.len(), 2);
+    assert!(migrated.memory_inputs.iter().any(|input| input.source == class_source && input.twin.is_none()));
+    // A memory area as source has none either
+    let mut feeder = memory_area("Feeds");
+    feed(&mut feeder, &memory, "episodic_memory");
+    let migrated = run(&genome(vec![(memory_id(7), feeder), (memory.clone(), memory_area("M"))], json!({})));
+    assert_eq!((migrated.memory_inputs.len(), migrated.report.counts.twins_made), (1, 0));
+}
+
+#[test]
+fn making_a_twin_moves_no_other_area_id_and_its_id_is_new() {
+    let (source_id, memory) = (custom(1), memory_id(9));
+    let make = |feeds: bool| {
+        let mut source = area("S", [1, 1, 1], 1);
+        if feeds {
+            feed(&mut source, &memory, "episodic_memory");
+        }
+        run(&genome(vec![(source_id.clone(), source), (memory.clone(), memory_area("M")), (custom(4), area("Z", [1, 1, 1], 1))], json!({})))
+    };
+    let (with, without) = (make(true), make(false));
+    for (old, new) in &without.report.ids.areas {
+        assert_eq!(with.report.ids.areas[old], *new, "the id of {old}");
+    }
+    let twin_old = migrator_legacy_v7::ids::made_twin_old_id(&memory, &source_id);
+    assert!(!without.report.ids.areas.values().any(|new| *new == with.report.ids.areas[&twin_old]));
+}
+
+#[test]
+fn a_classifier_memory_has_the_twin_its_classifier_names_and_no_other() {
+    let (class_input, named_twin, loose_twin, sample_input, sample_memory, class_memory) = (custom(1), custom(2), custom(3), custom(4), memory_id(8), memory_id(9));
+    let build = |named: bool| {
+        let mut class = area("Class", [1, 1, 1], 1);
+        feed(&mut class, &class_memory, "classifier_class");
+        let mut sample = area("Sample", [1, 1, 1], 1);
+        feed(&mut sample, &sample_memory, "episodic_memory");
+        let mut memory = memory_area("Class memory");
+        connect(&mut memory, &named_twin, rule("episodic_memory"));
+        connect(&mut memory, &loose_twin, rule("episodic_memory"));
+        let mut twin = area("Twin", [1, 1, 1], 1);
+        twin["memory_twin_of"] = json!(class_input.clone());
+        let mut loose = area("Loose", [1, 1, 1], 1);
+        loose["memory_twin_of"] = json!(class_input.clone());
+        let bindings = if named { json!([{"class_area_id": class_input.clone(), "class_output_area_id": named_twin.clone()}]) } else { json!([]) };
+        let classifiers = json!({"c1": {"sample_memory_id": sample_memory.clone(), "class_memory_id": class_memory.clone(), "class_bindings": bindings}});
+        run(&with_classifier(
+            vec![
+                (class_input.clone(), class),
+                (sample_input.clone(), sample),
+                (named_twin.clone(), twin),
+                (loose_twin.clone(), loose),
+                (sample_memory.clone(), memory_area("Sample memory")),
+                (class_memory.clone(), memory),
+            ],
+            classifiers,
+        ))
+    };
+    let named = build(true);
+    let input = named.memory_inputs.iter().find(|input| input.memory == class_memory).expect("the class input");
+    assert_eq!(input.twin.as_deref(), Some(named_twin.as_str()));
+    assert_eq!(skip_of(&named, &class_memory, &loose_twin).as_deref(), Some(SKIP_CONNECTION_REPLAY_CLASSIFIER));
+    // Not named: the area is kept, nothing plays into it, and no twin is made for the sample memory either
+    let unnamed = build(false);
+    assert!(unnamed.memory_inputs.iter().all(|input| input.twin.is_none()));
+    assert_eq!(unnamed.report.counts.twins_made, 0);
+    assert_eq!(skip_of(&unnamed, &class_memory, &named_twin).as_deref(), Some(SKIP_CONNECTION_REPLAY_CLASSIFIER));
+}
+
+#[test]
+fn feeding_rules_into_an_ordinary_area_and_other_memory_connections_are_skipped_with_their_reasons() {
+    let (source_id, ordinary, memory, other_memory) = (custom(1), custom(2), memory_id(9), memory_id(8));
+    let mut source = area("S", [1, 1, 1], 1);
+    for rule_name in FEEDING_RULES {
+        feed(&mut source, &ordinary, rule_name);
+    }
+    feed(&mut source, &memory, "associative_memory");
+    feed(&mut source, &memory, "projector");
+    let mut from_memory = memory_area("M");
+    feed(&mut from_memory, &ordinary, "associative_memory");
+    feed(&mut from_memory, &ordinary, "projector");
+    feed(&mut from_memory, &other_memory, "associative_memory");
+    let migrated = run(&genome(
+        vec![(source_id.clone(), source), (ordinary.clone(), area("O", [1, 1, 1], 1)), (memory.clone(), from_memory), (other_memory.clone(), memory_area("N"))],
+        with_all_core_rules(json!({})),
+    ));
+    let reasons = |source: &str, destination: &str| -> Vec<Option<String>> {
+        migrated.report.connections.iter().filter(|entry| entry.source == source && entry.destination == destination).map(|entry| entry.skip_reason.clone()).collect()
+    };
+    let feeding_reason = Some(SKIP_CONNECTION_FEEDING_ORDINARY.to_string());
+    assert_eq!(&reasons(&source_id, &ordinary)[..3], &[feeding_reason.clone(), feeding_reason.clone(), feeding_reason]);
+    assert_eq!(reasons(&source_id, &memory), vec![Some(SKIP_CONNECTION_ASSOCIATIVE.to_string()), Some(SKIP_CONNECTION_MEMORY_OTHER.to_string())]);
+    assert_eq!(reasons(&memory, &ordinary), vec![Some(SKIP_CONNECTION_ASSOCIATIVE.to_string()), Some(SKIP_CONNECTION_MEMORY_OTHER.to_string())]);
+    assert_eq!(reasons(&memory, &other_memory), vec![Some(SKIP_CONNECTION_ASSOCIATIVE.to_string())]);
+    // None of them made an input
+    assert!(migrated.memory_inputs.is_empty());
+}
+
+#[test]
+fn a_skipped_memory_area_takes_its_connections_with_it() {
+    let (source_id, memory) = (custom(1), memory_id(9));
+    let mut source = area("S", [1, 1, 1], 1);
+    feed(&mut source, &memory, "episodic_memory");
+    let mut off = memory_area("M");
+    off["mp_learning_enabled"] = json!(true);
+    let migrated = run(&genome(vec![(source_id.clone(), source), (memory.clone(), off)], json!({})));
+    assert_eq!(skip_of(&migrated, &source_id, &memory).as_deref(), Some(SKIP_CONNECTION_DESTINATION));
+    assert!(migrated.memory_inputs.is_empty());
+}
+
+#[test]
+fn memory_areas_inputs_and_twins_give_the_same_report_digest_and_file_twice() {
+    let (source_id, memory) = (custom(1), memory_id(9));
+    let make = || {
+        let mut source = area("S", [2, 1, 1], 1);
+        feed(&mut source, &memory, "episodic_memory");
+        run(&genome(vec![(source_id.clone(), source), (memory.clone(), memory_area("M"))], json!({})))
+    };
+    let (first, second) = (make(), make());
+    assert_eq!(first.report.digest, second.report.digest);
+    assert_eq!(first.report.to_json().unwrap(), second.report.to_json().unwrap());
+    let (first_bytes, second_bytes) = (first.genome.to_file_bytes().unwrap(), second.genome.to_file_bytes().unwrap());
+    assert!(first_bytes == second_bytes);
+    // Saved, read back and saved again
+    let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(&first_bytes).expect("the file loads");
+    assert!(loaded.to_file_bytes().unwrap() == first_bytes);
+    let GenomeStorageLiteOrFull::Lite(read_back) = &loaded else { panic!("lite") };
+    assert_eq!(read_back.get_memory_inputs().len(), 1);
+    assert!(read_back.get_memory_inputs().values().all(|input| input.twin.is_some()));
+    // A memory input is part of the digest
+    let mut without = area("S", [2, 1, 1], 1);
+    without["cortical_mapping_dst"] = json!({});
+    let alone = run(&genome(vec![(source_id.clone(), without), (memory.clone(), memory_area("M"))], json!({})));
+    assert_ne!(alone.report.digest, first.report.digest);
 }
 
 //endregion

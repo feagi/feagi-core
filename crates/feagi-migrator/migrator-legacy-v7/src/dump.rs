@@ -8,7 +8,7 @@ use crate::built::built_connections;
 use crate::constants::Fiq;
 use crate::error::MigrateError;
 use crate::rules::{neuron_place, visit_pairs};
-use crate::{ConvertedArea, Migrated};
+use crate::{ConvertedArea, ConvertedMemoryInput, Migrated};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use serde::Serialize;
@@ -20,6 +20,8 @@ use std::collections::{BTreeMap, HashMap};
 pub struct MigrationDump<'a> {
     pub areas: BTreeMap<&'a str, AreaDump<'a>>,
     pub connections: Vec<ConnectionDump<'a>>,
+    /// Every memory input with its twin, by old id
+    pub memory_inputs: &'a [ConvertedMemoryInput],
 }
 
 /// One converted area
@@ -107,6 +109,7 @@ impl Migrated {
         Ok(MigrationDump {
             areas: self.areas.iter().map(|area| (area.old_id.as_str(), area_dump(area))).collect(),
             connections,
+            memory_inputs: &self.memory_inputs,
         })
     }
 }
