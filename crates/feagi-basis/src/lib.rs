@@ -81,6 +81,8 @@ pub use feagi_basis_error::FeagiBasisError;
 
 pub use burst_index::{BurstIndex, BurstDelta};
 mod burst_index;
+pub use draw::Draw;
+mod draw;
 pub mod capabilities;
 mod feagi_basis_error;
 pub mod feagi_message;

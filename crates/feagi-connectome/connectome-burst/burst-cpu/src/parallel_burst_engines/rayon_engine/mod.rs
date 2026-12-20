@@ -9,7 +9,7 @@ use burst_basis::connectome_editing::{ConnectomeEditHandler, ConnectomeEditStep}
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::visualization::{BurstEngineVisualizationSupport, BurstEngineVisualizationWriter};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_basis::BurstIndex;
+use feagi_basis::{BurstIndex, Draw};
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
 
@@ -19,7 +19,9 @@ pub struct CPURayonBurstEngine<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisu
     rayon_data: RayonConnectome<FIQ>,
     connectome_allocator: RayonConnectomeAllocator<FIQ>,
     burst_engine_index: BurstEngineIndex,
-    burst_index: BurstIndex
+    burst_index: BurstIndex,
+    /// What every draw of neurons starts from
+    run_draw: Draw,
 }
 
 impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> BurstEngine<FIQ, VIS> for CPURayonBurstEngine<FIQ, VIS> {
@@ -35,7 +37,8 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
            rayon_data: Default::default(),
            connectome_allocator: RayonConnectomeAllocator::default(),
            burst_engine_index: engine_index,
-           burst_index: BurstIndex::default()
+           burst_index: BurstIndex::default(),
+           run_draw: Draw::from_seed(parameters.run_seed).with(DRAWS_OF_NEURONS),
        })
     }
 
@@ -46,7 +49,7 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
     async fn run_burst(&mut self, send_visualization: bool) {
 
         // TODO cortical dynamics
-        self.rayon_data.burst_phase_2_neuron_dynamics(&self.burst_index);
+        self.rayon_data.burst_phase_2_neuron_dynamics(&self.burst_index, self.run_draw);
 
         if send_visualization {
             VIS::try_write_visualization(&self.visualizer_transmitter, |visualization| {
@@ -58,6 +61,8 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
         self.rayon_data.burst_phase_5_synapse_dynamics(&self.burst_index);
         self.rayon_data.burst_phase_6_synapse_consolidation();
 
+        self.rayon_data.bursts_for_draws = self.rayon_data.bursts_for_draws.wrapping_add(1);
+
         // Increment burst at the end after we send everything, because rollovers take a while to manage
         let rolled_over = self.burst_index.increment_with_rollover();
         if rolled_over {
@@ -67,8 +72,17 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
 }
 
 
+/// Keeps the draws of neurons apart from those made for anything else with the same seed. Any number will do
+/// that nothing else is likely to add to a seed, such as a position
+const DRAWS_OF_NEURONS: u32 = 0x6E65_7572;
+
 // TODO put some thread allocation in here or something
-pub struct CPURayonBurstEngineInitParameters;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CPURayonBurstEngineInitParameters {
+    /// Decides everything that is left to chance while running, such as if an excitable neuron fires. With the
+    /// same one, a genome draws the same from its first burst on
+    pub run_seed: u64,
+}
 
 
 #[derive(Debug, thiserror::Error)]

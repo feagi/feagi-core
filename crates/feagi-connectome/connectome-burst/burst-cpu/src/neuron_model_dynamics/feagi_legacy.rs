@@ -1,11 +1,11 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use crate::shared_structs::AreaDraws;
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::NMFeagiLegacyTrait;
-use core::cell::Cell;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
 use feagi_basis::BurstDelta;
@@ -33,6 +33,7 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
         neuron_internal: &mut NM::NeuronDataInternal,
         neuron_scratch: &mut NM::NeuronDataScratch,
         neuron_variance: &mut NM::NeuronDataVariance,
+        draws: &AreaDraws,
     ) -> bool {
         // Replicates the dynamics of the previous FEAGI engine (`process_single_neuron` in its
         // `neural_dynamics.rs`), which per burst are V = V * (1 - leak) + input, firing if V is at least
@@ -64,7 +65,7 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
             && charge >= firing_threshold
             && (firing_threshold_limit == CorticalAreaNeuronPotential::QUANT_ZERO || charge <= firing_threshold_limit);
 
-        if is_within_firing_window && is_excited(cortical_properties.excitability.quant_to_f32(), neuron_linear_index.quant_to_u32_unchecked()) {
+        if is_within_firing_window && is_excited(cortical_properties.excitability.quant_to_f32(), draws, neuron_linear_index.quant_to_usize()) {
             // The charge is left as the outgoing potential, and is cleared once the synapses read it
             neuron_internal.refractory_countdown = cortical_properties.refractory_period;
             return true;
@@ -80,27 +81,7 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
 }
 
 /// If a neuron able to fire does, which it has a chance of `excitability` (0 to 1) to
-fn is_excited(excitability: f32, neuron_index: u32) -> bool {
-    // The same cut offs as the previous engine
-    if excitability >= 0.999 {
-        return true;
-    }
-    if excitability <= 0.0 {
-        return false;
-    }
-
-    // TODO use the burst index like the previous engine did once it is available here, so that the same
-    //  neurons fire every run. Until then this counts draws, which depend on how threads split the work
-    thread_local! {
-        static DRAWS: Cell<u32> = const { Cell::new(0) };
-    }
-    let draw = DRAWS.get();
-    DRAWS.set(draw.wrapping_add(1));
-
-    // PCG hash
-    let seed = neuron_index.wrapping_mul(2654435761).wrapping_add(draw.wrapping_mul(1597334677));
-    let state = seed.wrapping_mul(747796405).wrapping_add(2891336453);
-    let word = ((state >> ((state >> 28) + 4)) ^ state).wrapping_mul(277803737);
-    let random = ((word >> 22) ^ word) as f32 / 4294967296.0;
-    random < excitability
+fn is_excited(excitability: f32, draws: &AreaDraws, local_index: usize) -> bool {
+    // The same cut offs as the previous engine, and only drawing in between
+    excitability >= 0.999 || (excitability > 0.0 && draws.for_neuron(local_index).happens(excitability))
 }

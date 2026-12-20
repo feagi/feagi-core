@@ -48,7 +48,7 @@ fn layout(dimensions: [usize; 4]) -> NeuronLayoutVoxel<FIQ> {
 }
 
 fn add_area(engine: &mut Engine, neurogenesis: NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>) -> CorticalIndex {
-    let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis };
+    let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis, draw_key: 0 };
     match pollster::block_on(engine.run_connectome_edit(add.into())).unwrap() {
         ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => added.new_cortical_index,
         _ => panic!("wrong resultant"),
@@ -58,7 +58,7 @@ fn add_area(engine: &mut Engine, neurogenesis: NMEnum<NMNeurogenesisStorageOrGen
 /// A power area mapped all to all onto a Feagi Legacy area. Power fires every burst, with enough potential
 /// for every Legacy neuron to fire. Having a refractory period of 1 burst, they then do every other one
 fn power_to_feagi_legacy() -> Engine {
-    let mut engine = pollster::block_on(<Engine as BurstEngine<FIQ, ()>>::init_burst_engine(CPURayonBurstEngineInitParameters, BurstEngineIndex(0), ())).unwrap();
+    let mut engine = pollster::block_on(<Engine as BurstEngine<FIQ, ()>>::init_burst_engine(CPURayonBurstEngineInitParameters::default(), BurstEngineIndex(0), ())).unwrap();
     let zero = CorticalAreaNeuronPotential::QUANT_ZERO;
 
     let power = add_area(&mut engine, NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(

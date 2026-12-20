@@ -58,6 +58,8 @@ const NEVER_AGAIN: f32 = 1_000_000.0;
 fn add_area(engine: &mut Engine, neurogenesis: Neurogenesis, areas_before: usize) -> CorticalIndex {
     let add = ConnectomeReshapeStepCorticalAreaAdd {
         cortical_area_neurogenesis: neurogenesis,
+        // Nothing in the player is left to chance
+        draw_key: 0,
     };
     match block_on_thread(engine.run_connectome_edit(add.into())).expect("the engine refused to add an area of the player") {
         ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => {

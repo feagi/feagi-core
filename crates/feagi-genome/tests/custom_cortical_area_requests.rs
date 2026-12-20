@@ -83,7 +83,7 @@ fn custom_area_is_created_in_the_genome_and_the_connectome() {
         };
         assert!(region.areas.contains(&created.cortical_id.to_string()));
     });
-    assert_eq!(asked, [ConnectomeAsked::AddCorticalArea, ConnectomeAsked::Resume]);
+    assert!(matches!(asked[..], [ConnectomeAsked::AddCorticalArea { .. }, ConnectomeAsked::Resume]), "{asked:?}");
 }
 
 #[test]

@@ -4,6 +4,7 @@ use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::{create_wrapped_quantized_decimal, create_wrapped_quantized_unsigned_integer};
 use feagi_basis::feagi_basis_proc_common::bit_struct_builder;
 use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase};
+use feagi_basis::Draw;
 
 //region Cortical Area
 
@@ -20,6 +21,27 @@ bit_struct_builder! {
         property_is_visualizer_active, // Cortical property or config set, read during intra-neuron-synapse phase
         scratch_has_neuron_postprocessors, // set by calculation, read during neuron postprocessing
         scratch_has_neuron_spike_trains, // set by calculation, read during intra-neuron-synapse phase
+    }
+}
+
+//endregion
+
+//region Draws
+
+/// What the neurons of a cortical area draw from in a burst, for models with something left to chance
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AreaDraws(Draw);
+
+impl AreaDraws {
+    /// Areas with the same key draw the same as each other
+    pub fn new(burst: Draw, area_key: u64) -> Self {
+        Self(burst.with_id(area_key))
+    }
+
+    /// Gives the same every time for a neuron of this area in this burst. A model drawing more than once has to
+    /// tell its draws apart using [`Draw::with`]
+    pub fn for_neuron(&self, local_index: usize) -> Draw {
+        self.0.with_position(local_index)
     }
 }
 

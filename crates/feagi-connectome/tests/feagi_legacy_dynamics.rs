@@ -10,10 +10,11 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
 };
 use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
 use connectome_burst::burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use connectome_burst::burst_cpu::shared_structs::AreaDraws;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::BurstDelta;
+use feagi_basis::{BurstDelta, Draw};
 
 type FIQ = FeagiIndexQuantizationStandard;
 type NM = NMFeagiLegacyQuantStandard32Bit;
@@ -63,7 +64,7 @@ fn run_at_x(properties: &Properties, threshold_increment_x: f32, x: usize, input
     let mut charge = potential(0.0);
 
     let mut fires = String::new();
-    for input in inputs {
+    for (burst, input) in inputs.iter().enumerate() {
         charge += potential(*input);
         let is_firing = <CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> as NeuronCPUParallelDynamics<FIQ, NM>>::process_model_neuron_dynamics(
             &mut charge,
@@ -76,6 +77,7 @@ fn run_at_x(properties: &Properties, threshold_increment_x: f32, x: usize, input
             &mut internal,
             &mut Default::default(),
             &mut variance,
+            &AreaDraws::new(Draw::from_seed(1).with(burst as u32), 2),
         );
         // The burst engine clears the charge of a neuron that fired, once its synapses read it
         if is_firing {

@@ -212,7 +212,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
 
         let generator = new_area.neurogenesis.copy_neurogenesis_as_generator();
-        let added = self.add_cortical_area_to_connectome(new_area.neurogenesis.into_storage_or_generator()).await?;
+        let draw_key = u64::from_le_bytes(this_id.to_bytes());
+        let added = self.add_cortical_area_to_connectome(new_area.neurogenesis.into_storage_or_generator(), draw_key).await?;
         self.visualization_change_counter = added.visualization_change_counter;
 
         let parent_region_id = new_area.parent_region.clone();
@@ -246,8 +247,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     async fn add_cortical_area_to_connectome(
         &mut self,
         neurogenesis: CorticalTypedStorageOrGenerator<FIQ>,
+        draw_key: u64,
     ) -> Result<ConnectomeReshapeResultantCorticalAreaAdd<FIQ>, GenomeConnectomeEditError<FIQ>> {
-        let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis.into() };
+        let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis.into(), draw_key };
         match self.connectome.make_request(NeuralProcessingUnitRequest::ConnectomeEdit(SingleEngineIndexing, add.into())).await? {
             NeuralProcessingUnitResultant::ConnectomeEdit(_, result) => match result? {
                 ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => Ok(added),

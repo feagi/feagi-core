@@ -84,6 +84,9 @@ pub struct DesignerBrainServerWorkerBuilder {
     pub zenoh_configuration: ZenohConfiguration,
     /// The genome the genome manager starts with
     pub initial_genome: GenomeStorageLiteOrFull<FIQ>,
+    /// Decides everything left to chance while the genome runs. The same one at every start makes runs
+    /// comparable, another one varies them
+    pub run_seed: u64,
 }
 
 /// The brain server worker. Stopping it stops the zenoh worker, the REST server, the genome
@@ -106,7 +109,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
                 .map_err(|error| WorkerStartError::WorkerError(error.into()))?,
             initial_visualization_frequency: TargetFrequency::new_from_frequency(INITIAL_VISUALIZATION_FREQUENCY_HZ)
                 .map_err(|error| WorkerStartError::WorkerError(error.into()))?,
-            engine_init_parameters: CPURayonBurstEngineInitParameters,
+            engine_init_parameters: CPURayonBurstEngineInitParameters { run_seed: self.run_seed },
         };
         let ((visualization_transmitter, visualization_receiver), (connectome_requester, connectome_responder)) = neural_processor_builder.spawn_related_channel_pairs();
         let (neural_processor, ()) = neural_processor_builder
