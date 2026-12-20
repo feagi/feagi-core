@@ -1,0 +1,147 @@
+use core::num::NonZeroU16;
+use feagi_io_units::legacy::{code, unit_area_from_id, unit_from_code, IdLayout, LegacyIdError};
+use feagi_io_units::{AreaCoding, Frames, MotorUnit, Placement, SensorUnit, Unit, UnitAreaError, UnitAreaRole, ValueCount};
+
+/// Signed, three values, incremental, fractional: coding 7 with bits 8 and 9
+const THREE_SIGNED: AreaCoding = AreaCoding::Percentage {
+    values: ValueCount::Three,
+    signed: true,
+    frames: Frames::Incremental,
+    placement: Placement::Fractional,
+};
+
+#[test]
+fn today_the_area_is_in_the_flags_and_the_group_in_two_bytes() {
+    // Raw IMU, area 2: flags = coding 7 | area 2 << 4 | bit 8 | bit 9 = 0x0327. Group 0x0102
+    let id = [b'i', b'r', b'i', b'm', 0x27, 0x03, 0x02, 0x01];
+    let area = unit_area_from_id(id, IdLayout::Today, None, None).expect("reads");
+    assert_eq!(area.unit(), Unit::Sensor(SensorUnit::RawImu));
+    assert_eq!(area.area(), 2);
+    assert_eq!(area.group(), 0x0102);
+    assert_eq!(area.coding(), THREE_SIGNED);
+    assert_eq!(area.channels(), None);
+    assert!(area.hold_last_frame());
+}
+
+#[test]
+fn earlier_the_area_is_byte_six_and_the_group_byte_seven() {
+    // The same area: coding takes flag bits 0 to 7 (7), the area is byte 6, the group byte 7
+    let id = [b'i', b'r', b'i', b'm', 0x07, 0x03, 0x02, 0x01];
+    let area = unit_area_from_id(id, IdLayout::Earlier, None, None).expect("reads");
+    assert_eq!((area.area(), area.group()), (2, 1));
+    assert_eq!(area.coding(), THREE_SIGNED);
+    // The same bytes read as today's layout are another area of another group
+    let today = unit_area_from_id(id, IdLayout::Today, None, None).expect("reads");
+    assert_eq!((today.area(), today.group(), today.coding()), (0, 0x0102, THREE_SIGNED));
+}
+
+#[test]
+fn earlier_the_flag_bits_4_to_7_belong_to_the_coding_and_name_none() {
+    for bit in 4..=7u32 {
+        let [low, high] = (1u16 << bit).to_le_bytes();
+        // Raw IMU, coding bits 0 to 3 clear, one of the bits 4 to 7 set
+        let id = [b'i', b'r', b'i', b'm', low, high, 0, 0];
+        let number = u8::try_from(1u16 << bit).expect("fits a byte");
+        assert_eq!(
+            unit_area_from_id(id, IdLayout::Earlier, None, None).err(),
+            Some(LegacyIdError::UnknownCoding(number)),
+            "bit {bit}"
+        );
+        // The same bytes in today's layout hold the area number there: 1, 2, 4 and 8. Raw IMU has three areas
+        let today = unit_area_from_id(id, IdLayout::Today, None, None);
+        match bit {
+            4 | 5 => assert_eq!(today.expect("the area exists").area(), 1 << (bit - 4)),
+            _ => assert!(matches!(today.err(), Some(LegacyIdError::NoSuchArea(_))), "bit {bit}"),
+        }
+    }
+}
+
+#[test]
+fn channels_and_holding_are_taken_over() {
+    let id = [b'i', b'i', b'n', b'f', 0x01, 0x00, 0x00, 0x00];
+    let channels = NonZeroU16::new(4);
+    let default = unit_area_from_id(id, IdLayout::Today, channels, None).expect("reads");
+    assert_eq!(default.channels(), channels);
+    assert_eq!(
+        default.role(),
+        UnitAreaRole::Sensor {
+            unit: SensorUnit::Infrared,
+            hold_last_frame: true
+        }
+    );
+    let off = unit_area_from_id(id, IdLayout::Today, None, Some(false)).expect("reads");
+    assert!(!off.hold_last_frame());
+    // The vision unit does not hold by default, and a motor never does
+    let vision = [b'i', b'i', b'm', b'g', 0x09, 0x00, 0x00, 0x00];
+    assert!(!unit_area_from_id(vision, IdLayout::Today, None, None).expect("reads").hold_last_frame());
+    assert_eq!(
+        unit_area_from_id(vision, IdLayout::Today, None, Some(true)).expect("reads").coding(),
+        AreaCoding::Picture { frames: Frames::Absolute }
+    );
+    let motor = [b'o', b'p', b's', b'e', 0x01, 0x00, 0x00, 0x00];
+    assert!(!unit_area_from_id(motor, IdLayout::Today, None, Some(true))
+        .expect("reads")
+        .hold_last_frame());
+}
+
+#[test]
+fn what_cannot_be_read_says_why() {
+    let id = |direction: u8, code: &[u8; 3], flags: u16| {
+        let [low, high] = flags.to_le_bytes();
+        [direction, code[0], code[1], code[2], low, high, 0, 0]
+    };
+    let read = |id| unit_area_from_id(id, IdLayout::Today, None, None).err();
+    assert_eq!(read(id(b'x', b"inf", 1)), Some(LegacyIdError::WrongDirection(b'x')));
+    assert_eq!(read(id(b'i', b"zzz", 1)), Some(LegacyIdError::UnknownUnit(*b"zzz")));
+    // A motor code under the sensor direction, and the other way round
+    assert_eq!(read(id(b'i', b"mot", 1)), Some(LegacyIdError::UnknownUnit(*b"mot")));
+    assert_eq!(read(id(b'o', b"inf", 1)), Some(LegacyIdError::UnknownUnit(*b"inf")));
+    assert_eq!(read(id(b'i', b"inf", 10)), Some(LegacyIdError::UnsupportedCoding(10)));
+    assert_eq!(read(id(b'i', b"inf", 11)), Some(LegacyIdError::UnsupportedCoding(11)));
+    assert_eq!(read(id(b'i', b"inf", 12)), Some(LegacyIdError::UnknownCoding(12)));
+    // Infrared has one area: number 1 is not there
+    let error = UnitAreaError::NoSuchArea {
+        unit: Unit::Sensor(SensorUnit::Infrared),
+        area: 1,
+        areas_of_unit: 1,
+    };
+    assert_eq!(read(id(b'i', b"inf", 1 | (1 << 4))), Some(LegacyIdError::NoSuchArea(error)));
+    // In the earlier layout the coding takes all of the low byte
+    let earlier = |flags: u16| unit_area_from_id(id(b'i', b"inf", flags), IdLayout::Earlier, None, None).err();
+    assert_eq!(earlier(0x10), Some(LegacyIdError::UnknownCoding(16)));
+    assert_eq!(earlier(0x0B), Some(LegacyIdError::UnsupportedCoding(11)));
+    assert!(earlier(0x01).is_none());
+}
+
+#[test]
+fn codes_are_unique_per_direction_and_found_again() {
+    let sensors = SensorUnit::ALL.iter().map(|unit| Unit::Sensor(*unit));
+    let motors = MotorUnit::ALL.iter().map(|unit| Unit::Motor(*unit));
+    for (direction, units) in [(b'i', sensors.collect::<Vec<_>>()), (b'o', motors.collect::<Vec<_>>())] {
+        for unit in &units {
+            assert_eq!(unit_from_code(direction, code(*unit)), Some(*unit));
+            assert_eq!(units.iter().filter(|other| code(**other) == code(*unit)).count(), 1);
+        }
+    }
+    assert_eq!(unit_from_code(b'x', *b"inf"), None);
+}
+
+#[test]
+fn the_codings_of_the_numbers() {
+    let coding = |number: u16, flags: u16| {
+        let [low, high] = (number | flags).to_le_bytes();
+        unit_area_from_id([b'i', b'i', b'n', b'f', low, high, 0, 0], IdLayout::Today, None, None).map(|area| area.coding())
+    };
+    assert_eq!(coding(0, 0), Ok(AreaCoding::Boolean));
+    let linear = |values, signed| AreaCoding::Percentage {
+        values,
+        signed,
+        frames: Frames::Absolute,
+        placement: Placement::Linear,
+    };
+    assert_eq!(coding(1, 0), Ok(linear(ValueCount::One, false)));
+    assert_eq!(coding(4, 0), Ok(linear(ValueCount::Four, false)));
+    assert_eq!(coding(5, 0), Ok(linear(ValueCount::One, true)));
+    assert_eq!(coding(8, 0), Ok(linear(ValueCount::Four, true)));
+    assert_eq!(coding(9, 1 << 8), Ok(AreaCoding::Picture { frames: Frames::Incremental }));
+}

@@ -146,6 +146,8 @@ members = [
 
     "crates/feagi-genome",
 
+    "crates/feagi-io-units",
+
     "crates/feagi-interop",
 
     "crates/feagi-migrator",

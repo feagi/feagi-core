@@ -5,7 +5,7 @@ use crate::collections::spatial::SpatialIndexerError;
 use crate::quantization::prelude::QuantizedUnsignedIntegerTrait;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::marker::PhantomData;
+use core::marker::PhantomData;
 
 pub trait SpatialQuantIndexedTrait<Marker, Linear, Count, Indexer, S, const NUM_DIMS: usize>: Sized
 where

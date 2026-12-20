@@ -2,7 +2,7 @@ use crate::basis::cortical_area::cortical_identifiers::inner::inner_random::Cort
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierParseError;
-use crate::basis::cortical_area::sensor::image::CSTSensorImage;
+use crate::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
 #[cfg(feature = "alloc")]
 use crate::basis::cortical_area::CSTSpawningRequestTag;
 use crate::basis::cortical_area::{CSTConsume, CSTMap, CSTMapRef, CSTNeurogenesisTag, CSTPayloadTag, CSTRead, CorticalSubType, CorticalTypedEnum};
@@ -26,18 +26,18 @@ pub trait CorticalTypeSensor: CorticalSubType<
 /// Which subtype of the Sensor cortical type, and the neuron model / quant it is using
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CTSensorKind {
-    Image(CSTSensorImage),
+    UnitArea(CSTSensorUnitArea),
 }
 
 
 /// Data of subtype payload tag `S`, for any subtype of the Sensor cortical type
 #[derive(Serialize, Deserialize)]
 #[serde(bound(
-    serialize = "S::Of<CSTSensorImage>: Serialize",
-    deserialize = "S::Of<CSTSensorImage>: Deserialize<'de>"
+    serialize = "S::Of<CSTSensorUnitArea>: Serialize",
+    deserialize = "S::Of<CSTSensorUnitArea>: Deserialize<'de>"
 ))]
 pub enum CTSensorEnum<S: CSTPayloadTag> {
-    Image(S::Of<CSTSensorImage>),
+    UnitArea(S::Of<CSTSensorUnitArea>),
 }
 
 //region Cortical Subtype Enum Internal impls
@@ -46,50 +46,50 @@ impl<S: CSTPayloadTag> CTSensorEnum<S> {
     /// Runs `visitor` against the data held, whichever subtype it is of
     pub fn read<V: CSTRead<S>>(&self, visitor: V) -> V::Out {
         match self {
-            Self::Image(data) => visitor.visit::<CSTSensorImage>(data),
+            Self::UnitArea(data) => visitor.visit::<CSTSensorUnitArea>(data),
         }
     }
 
     /// Runs `consumer` against the data held, whichever subtype it is of
     pub fn consume<V: CSTConsume<S>>(self, consumer: V) -> V::Out {
         match self {
-            Self::Image(data) => consumer.consume::<CSTSensorImage>(data),
+            Self::UnitArea(data) => consumer.consume::<CSTSensorUnitArea>(data),
         }
     }
 
     /// Converts the data held to payload `T`, whichever subtype it is of
     pub fn map<T: CSTPayloadTag, M: CSTMap<S, T>>(self, mapper: M) -> CTSensorEnum<T> {
         match self {
-            Self::Image(data) => CTSensorEnum::Image(mapper.map::<CSTSensorImage>(data)),
+            Self::UnitArea(data) => CTSensorEnum::UnitArea(mapper.map::<CSTSensorUnitArea>(data)),
         }
     }
 
     /// [`Self::map`], without consuming the data
     pub fn map_ref<T: CSTPayloadTag, M: CSTMapRef<S, T>>(&self, mapper: M) -> CTSensorEnum<T> {
         match self {
-            Self::Image(data) => CTSensorEnum::Image(mapper.map_ref::<CSTSensorImage>(data)),
+            Self::UnitArea(data) => CTSensorEnum::UnitArea(mapper.map_ref::<CSTSensorUnitArea>(data)),
         }
     }
 }
 
 impl<S: CSTPayloadTag> Clone for CTSensorEnum<S>
 where
-    S::Of<CSTSensorImage>: Clone,
+    S::Of<CSTSensorUnitArea>: Clone,
 {
     fn clone(&self) -> Self {
         match self {
-            Self::Image(data) => Self::Image(data.clone()),
+            Self::UnitArea(data) => Self::UnitArea(data.clone()),
         }
     }
 }
 
 impl<S: CSTPayloadTag> core::fmt::Debug for CTSensorEnum<S>
 where
-    S::Of<CSTSensorImage>: core::fmt::Debug,
+    S::Of<CSTSensorUnitArea>: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::Image(data) => f.debug_tuple("Image").field(data).finish(),
+            Self::UnitArea(data) => f.debug_tuple("UnitArea").field(data).finish(),
         }
     }
 }
@@ -125,8 +125,8 @@ pub type CTSensorSpawningRequest<FIQ> = CTSensorEnum<CSTSpawningRequestTag<FIQ>>
 
 //region Cortical SubTypes
 
-/// Cortical subtype for image input
-pub mod image {
+/// Cortical subtype for an area of a sensor unit
+pub mod unit_area {
     use crate::basis::cortical_area::cortical_identifiers::inner::inner_random::CorticalIdentifierInnerEncoderRandom;
     use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
     use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, FauxCorticalIdentifier};
@@ -147,16 +147,16 @@ pub mod image {
     use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMPayloadTag};
     //region CorticalSubType
 
-    /// Cortical SubType for image input. Each variant is a neuron model (and its quantization)
+    /// Cortical SubType for an area of a sensor unit. What it carries is in its `UnitArea`. Each variant is a neuron model (and its quantization)
     /// supported by this cortical subtype
     #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-    pub enum CSTSensorImage {
+    pub enum CSTSensorUnitArea {
         FeagiAdvanced(NMFeagiAdvancedQuantKind),
         FeagiSimple(NMFeagiSimpleQuantKind),
         FeagiLegacy(NMFeagiLegacyQuantKind),
     }
 
-    impl CorticalSubType for CSTSensorImage {
+    impl CorticalSubType for CSTSensorUnitArea {
         type NeuronLayoutTag = NeuronLayoutTagVoxel;
 
         type NeuronLayoutDefault<FIQ: FeagiIndexQuantization> = SizedVoxelLayoutDefault<FIQ, SpatialIndexerWriterIncrementing, 10, 10, 10, 1>;
@@ -165,78 +165,78 @@ pub mod image {
         const ALLOWED_REGIONS: CorticalAllowedRegions = CorticalAllowedRegions::InnerOnly;
         const ALLOWED_TO_BE_ADDED_BY_AUGMENT: bool = true;
 
-        type SubTypeNMEnum<P: NMPayloadTag> = CSTSensorImageNMEnum<P>;
+        type SubTypeNMEnum<P: NMPayloadTag> = CSTSensorUnitAreaNMEnum<P>;
         type TypeEnum<S: CSTPayloadTag> = CTSensorEnum<S>;
 
         fn wrap<S: CSTPayloadTag>(data: S::Of<Self>) -> CTSensorEnum<S> {
-            CTSensorEnum::Image(data)
+            CTSensorEnum::UnitArea(data)
         }
 
         fn wrap_cortical_identifier_inner(inner: CorticalIdentifierInner<Self::InnerCorticalIDEncoder>) -> CorticalIdentifier {
-            CorticalIdentifier::Sensor(CorticalIdentifierSensor::Image(inner))
+            CorticalIdentifier::Sensor(CorticalIdentifierSensor::UnitArea(inner))
         }
 
         fn wrap_faux_cortical_identifier_inner(inner: CorticalIdentifierInner<Self::InnerCorticalIDEncoder>) -> FauxCorticalIdentifier {
-            FauxCorticalIdentifier::Sensor(CorticalIdentifierSensor::Image(inner))
+            FauxCorticalIdentifier::Sensor(CorticalIdentifierSensor::UnitArea(inner))
         }
 
         fn owns_cortical_identifier(id: &CorticalIdentifier) -> bool {
-            matches!(id, CorticalIdentifier::Sensor(CorticalIdentifierSensor::Image(_)))
+            matches!(id, CorticalIdentifier::Sensor(CorticalIdentifierSensor::UnitArea(_)))
         }
 
         fn map_nm_payload<P: NMPayloadTag, Q: NMPayloadTag, M: CSTNMMap<Self, P, Q>>(
-            data: CSTSensorImageNMEnum<P>,
+            data: CSTSensorUnitAreaNMEnum<P>,
             mapper: M,
-        ) -> CSTSensorImageNMEnum<Q> {
+        ) -> CSTSensorUnitAreaNMEnum<Q> {
             match data {
-                CSTSensorImageNMEnum::FeagiAdvanced(quant_enum) => CSTSensorImageNMEnum::FeagiAdvanced(match quant_enum {
+                CSTSensorUnitAreaNMEnum::FeagiAdvanced(quant_enum) => CSTSensorUnitAreaNMEnum::FeagiAdvanced(match quant_enum {
                     NMFeagiAdvancedQuantEnum::Standard32Bit(v) => NMFeagiAdvancedQuantEnum::Standard32Bit(mapper.map::<NMFeagiAdvancedQuantStandard32Bit>(v)),
                 }),
-                CSTSensorImageNMEnum::FeagiSimple(quant_enum) => CSTSensorImageNMEnum::FeagiSimple(match quant_enum {
+                CSTSensorUnitAreaNMEnum::FeagiSimple(quant_enum) => CSTSensorUnitAreaNMEnum::FeagiSimple(match quant_enum {
                     NMFeagiSimpleQuantEnum::Standard32Bit(v) => NMFeagiSimpleQuantEnum::Standard32Bit(mapper.map::<NMFeagiSimpleQuantStandard32Bit>(v)),
                 }),
-                CSTSensorImageNMEnum::FeagiLegacy(quant_enum) => CSTSensorImageNMEnum::FeagiLegacy(match quant_enum {
+                CSTSensorUnitAreaNMEnum::FeagiLegacy(quant_enum) => CSTSensorUnitAreaNMEnum::FeagiLegacy(match quant_enum {
                     NMFeagiLegacyQuantEnum::Standard32Bit(v) => NMFeagiLegacyQuantEnum::Standard32Bit(mapper.map::<NMFeagiLegacyQuantStandard32Bit>(v)),
                 }),
             }
         }
 
         fn map_nm_payload_ref<P: NMPayloadTag, Q: NMPayloadTag, M: CSTNMMapRef<Self, P, Q>>(
-            data: &CSTSensorImageNMEnum<P>,
+            data: &CSTSensorUnitAreaNMEnum<P>,
             mapper: M,
-        ) -> CSTSensorImageNMEnum<Q> {
+        ) -> CSTSensorUnitAreaNMEnum<Q> {
             match data {
-                CSTSensorImageNMEnum::FeagiAdvanced(quant_enum) => CSTSensorImageNMEnum::FeagiAdvanced(match quant_enum {
+                CSTSensorUnitAreaNMEnum::FeagiAdvanced(quant_enum) => CSTSensorUnitAreaNMEnum::FeagiAdvanced(match quant_enum {
                     NMFeagiAdvancedQuantEnum::Standard32Bit(v) => NMFeagiAdvancedQuantEnum::Standard32Bit(mapper.map_ref::<NMFeagiAdvancedQuantStandard32Bit>(v)),
                 }),
-                CSTSensorImageNMEnum::FeagiSimple(quant_enum) => CSTSensorImageNMEnum::FeagiSimple(match quant_enum {
+                CSTSensorUnitAreaNMEnum::FeagiSimple(quant_enum) => CSTSensorUnitAreaNMEnum::FeagiSimple(match quant_enum {
                     NMFeagiSimpleQuantEnum::Standard32Bit(v) => NMFeagiSimpleQuantEnum::Standard32Bit(mapper.map_ref::<NMFeagiSimpleQuantStandard32Bit>(v)),
                 }),
-                CSTSensorImageNMEnum::FeagiLegacy(quant_enum) => CSTSensorImageNMEnum::FeagiLegacy(match quant_enum {
+                CSTSensorUnitAreaNMEnum::FeagiLegacy(quant_enum) => CSTSensorUnitAreaNMEnum::FeagiLegacy(match quant_enum {
                     NMFeagiLegacyQuantEnum::Standard32Bit(v) => NMFeagiLegacyQuantEnum::Standard32Bit(mapper.map_ref::<NMFeagiLegacyQuantStandard32Bit>(v)),
                 }),
             }
         }
 
         fn get_layout_cortical_context<FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType<FIQ>>(
-            data: &CSTSensorImageNMEnum<P>,
+            data: &CSTSensorUnitAreaNMEnum<P>,
         ) -> CorticalLayoutContextEnum<FIQ> {
             match data {
-                CSTSensorImageNMEnum::FeagiAdvanced(quant_enum) => quant_enum.get_layout_cortical_context(),
-                CSTSensorImageNMEnum::FeagiSimple(quant_enum) => quant_enum.get_layout_cortical_context(),
-                CSTSensorImageNMEnum::FeagiLegacy(quant_enum) => quant_enum.get_layout_cortical_context(),
+                CSTSensorUnitAreaNMEnum::FeagiAdvanced(quant_enum) => quant_enum.get_layout_cortical_context(),
+                CSTSensorUnitAreaNMEnum::FeagiSimple(quant_enum) => quant_enum.get_layout_cortical_context(),
+                CSTSensorUnitAreaNMEnum::FeagiLegacy(quant_enum) => quant_enum.get_layout_cortical_context(),
             }
         }
 
-        fn spawn_default_generator<FIQ: FeagiIndexQuantization>(self) -> CSTSensorImageNMEnum<NMNeurogenesisGeneratorTag<FIQ>> {
+        fn spawn_default_generator<FIQ: FeagiIndexQuantization>(self) -> CSTSensorUnitAreaNMEnum<NMNeurogenesisGeneratorTag<FIQ>> {
             match self {
-                CSTSensorImage::FeagiAdvanced(kind) => match kind {
+                CSTSensorUnitArea::FeagiAdvanced(kind) => match kind {
                     NMFeagiAdvancedQuantKind::Standard32Bit(_) => <NMFeagiAdvancedQuantStandard32Bit as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutDefault<FIQ>>(),
                 },
-                CSTSensorImage::FeagiSimple(kind) => match kind {
+                CSTSensorUnitArea::FeagiSimple(kind) => match kind {
                     NMFeagiSimpleQuantKind::Standard32Bit(_) => <NMFeagiSimpleQuantStandard32Bit as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutDefault<FIQ>>(),
                 },
-                CSTSensorImage::FeagiLegacy(kind) => match kind {
+                CSTSensorUnitArea::FeagiLegacy(kind) => match kind {
                     NMFeagiLegacyQuantKind::Standard32Bit(_) => <NMFeagiLegacyQuantStandard32Bit as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutDefault<FIQ>>(),
                 },
             }
@@ -245,14 +245,14 @@ pub mod image {
         const CORTICAL_IDENTIFIER_SUB_TYPE_IDENTIFIER: u8 = 0;
     }
 
-    impl CorticalTypeSensor for CSTSensorImage {}
+    impl CorticalTypeSensor for CSTSensorUnitArea {}
     
-    impl From<CSTSensorImage> for NMKind {
-        fn from(value: CSTSensorImage) -> Self {
+    impl From<CSTSensorUnitArea> for NMKind {
+        fn from(value: CSTSensorUnitArea) -> Self {
             match value {
-                CSTSensorImage::FeagiAdvanced(m) => NMKind::FeagiAdvanced(m),
-                CSTSensorImage::FeagiSimple(m) => NMKind::FeagiSimple(m),
-                CSTSensorImage::FeagiLegacy(m) => NMKind::FeagiLegacy(m),
+                CSTSensorUnitArea::FeagiAdvanced(m) => NMKind::FeagiAdvanced(m),
+                CSTSensorUnitArea::FeagiSimple(m) => NMKind::FeagiSimple(m),
+                CSTSensorUnitArea::FeagiLegacy(m) => NMKind::FeagiLegacy(m),
             }
         }
     }
@@ -261,31 +261,31 @@ pub mod image {
 
     //region SubType Neuron Model Enum
 
-    /// Data of neuron model payload tag `P`, for any neuron model / quant the Image subtype
+    /// Data of neuron model payload tag `P`, for any neuron model / quant the UnitArea subtype
     /// supports
     #[derive(Serialize, Deserialize)]
     #[serde(bound(
         serialize = "NMFeagiAdvancedQuantEnum<P>: Serialize, NMFeagiSimpleQuantEnum<P>: Serialize, NMFeagiLegacyQuantEnum<P>: Serialize",
         deserialize = "NMFeagiAdvancedQuantEnum<P>: Deserialize<'de>, NMFeagiSimpleQuantEnum<P>: Deserialize<'de>, NMFeagiLegacyQuantEnum<P>: Deserialize<'de>"
     ))]
-    pub enum CSTSensorImageNMEnum<P: NMPayloadTag> {
+    pub enum CSTSensorUnitAreaNMEnum<P: NMPayloadTag> {
         FeagiAdvanced(NMFeagiAdvancedQuantEnum<P>),
         FeagiSimple(NMFeagiSimpleQuantEnum<P>),
         FeagiLegacy(NMFeagiLegacyQuantEnum<P>),
     }
 
-    impl<P: NMPayloadTag> CSTSensorImageNMEnum<P> {
+    impl<P: NMPayloadTag> CSTSensorUnitAreaNMEnum<P> {
         /// The subtype, with the neuron model / quant of the data held
-        pub const fn kind(&self) -> CSTSensorImage {
+        pub const fn kind(&self) -> CSTSensorUnitArea {
             match self {
-                Self::FeagiAdvanced(quant_enum) => CSTSensorImage::FeagiAdvanced(quant_enum.quant_kind()),
-                Self::FeagiSimple(quant_enum) => CSTSensorImage::FeagiSimple(quant_enum.quant_kind()),
-                Self::FeagiLegacy(quant_enum) => CSTSensorImage::FeagiLegacy(quant_enum.quant_kind()),
+                Self::FeagiAdvanced(quant_enum) => CSTSensorUnitArea::FeagiAdvanced(quant_enum.quant_kind()),
+                Self::FeagiSimple(quant_enum) => CSTSensorUnitArea::FeagiSimple(quant_enum.quant_kind()),
+                Self::FeagiLegacy(quant_enum) => CSTSensorUnitArea::FeagiLegacy(quant_enum.quant_kind()),
             }
         }
     }
 
-    impl<P: NMPayloadTag> Clone for CSTSensorImageNMEnum<P>
+    impl<P: NMPayloadTag> Clone for CSTSensorUnitAreaNMEnum<P>
     where
         NMFeagiAdvancedQuantEnum<P>: Clone,
         NMFeagiSimpleQuantEnum<P>: Clone,
@@ -300,7 +300,7 @@ pub mod image {
         }
     }
 
-    impl<P: NMPayloadTag> core::fmt::Debug for CSTSensorImageNMEnum<P>
+    impl<P: NMPayloadTag> core::fmt::Debug for CSTSensorUnitAreaNMEnum<P>
     where
         NMFeagiAdvancedQuantEnum<P>: core::fmt::Debug,
         NMFeagiSimpleQuantEnum<P>: core::fmt::Debug,
@@ -315,31 +315,31 @@ pub mod image {
         }
     }
 
-    impl<P: NMPayloadTag> From<CSTSensorImageNMEnum<P>> for NMEnum<P> {
-        fn from(value: CSTSensorImageNMEnum<P>) -> Self {
+    impl<P: NMPayloadTag> From<CSTSensorUnitAreaNMEnum<P>> for NMEnum<P> {
+        fn from(value: CSTSensorUnitAreaNMEnum<P>) -> Self {
             match value {
-                CSTSensorImageNMEnum::FeagiAdvanced(quant_enum) => NMEnum::FeagiAdvanced(quant_enum),
-                CSTSensorImageNMEnum::FeagiSimple(quant_enum) => NMEnum::FeagiSimple(quant_enum),
-                CSTSensorImageNMEnum::FeagiLegacy(quant_enum) => NMEnum::FeagiLegacy(quant_enum),
+                CSTSensorUnitAreaNMEnum::FeagiAdvanced(quant_enum) => NMEnum::FeagiAdvanced(quant_enum),
+                CSTSensorUnitAreaNMEnum::FeagiSimple(quant_enum) => NMEnum::FeagiSimple(quant_enum),
+                CSTSensorUnitAreaNMEnum::FeagiLegacy(quant_enum) => NMEnum::FeagiLegacy(quant_enum),
             }
         }
     }
 
-    impl<P: NMPayloadTag> From<NMFeagiAdvancedQuantEnum<P>> for CSTSensorImageNMEnum<P> {
+    impl<P: NMPayloadTag> From<NMFeagiAdvancedQuantEnum<P>> for CSTSensorUnitAreaNMEnum<P> {
         fn from(value: NMFeagiAdvancedQuantEnum<P>) -> Self {
-            CSTSensorImageNMEnum::FeagiAdvanced(value)
+            CSTSensorUnitAreaNMEnum::FeagiAdvanced(value)
         }
     }
 
-    impl<P: NMPayloadTag> From<NMFeagiSimpleQuantEnum<P>> for CSTSensorImageNMEnum<P> {
+    impl<P: NMPayloadTag> From<NMFeagiSimpleQuantEnum<P>> for CSTSensorUnitAreaNMEnum<P> {
         fn from(value: NMFeagiSimpleQuantEnum<P>) -> Self {
-            CSTSensorImageNMEnum::FeagiSimple(value)
+            CSTSensorUnitAreaNMEnum::FeagiSimple(value)
         }
     }
 
-    impl<P: NMPayloadTag> From<NMFeagiLegacyQuantEnum<P>> for CSTSensorImageNMEnum<P> {
+    impl<P: NMPayloadTag> From<NMFeagiLegacyQuantEnum<P>> for CSTSensorUnitAreaNMEnum<P> {
         fn from(value: NMFeagiLegacyQuantEnum<P>) -> Self {
-            CSTSensorImageNMEnum::FeagiLegacy(value)
+            CSTSensorUnitAreaNMEnum::FeagiLegacy(value)
         }
     }
 
@@ -349,7 +349,7 @@ pub mod image {
 
     // Neuron Model: Feagi Advanced
     pub mod feagi_advanced {
-        use crate::basis::cortical_area::sensor::image::{CSTSensorImage, CSTSensorImageNMEnum};
+        use crate::basis::cortical_area::sensor::unit_area::{CSTSensorUnitArea, CSTSensorUnitAreaNMEnum};
         use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
         use feagi_basis::neurons::CorticalAreaNeuronPotential;
         use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
@@ -363,7 +363,7 @@ pub mod image {
         use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMPayloadTag;
         use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
 
-        impl CorticalSubTypeNM<CSTSensorImage> for NMFeagiAdvancedQuantStandard32Bit {
+        impl CorticalSubTypeNM<CSTSensorUnitArea> for NMFeagiAdvancedQuantStandard32Bit {
             fn spawn_neurogenesis_generator<FIQ: FeagiIndexQuantization, Def: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout=NeuronLayoutOf<FIQ, Self>>>()
                 -> Self::NeurogenesisByGenerator<FIQ> {
                 Self::NeurogenesisByGenerator {
@@ -394,16 +394,16 @@ pub mod image {
                 }
             }
 
-            fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CSTSensorImageNMEnum<P> {
-                CSTSensorImageNMEnum::FeagiAdvanced(<Self as NeuronModel>::wrap::<P>(data))
+            fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CSTSensorUnitAreaNMEnum<P> {
+                CSTSensorUnitAreaNMEnum::FeagiAdvanced(<Self as NeuronModel>::wrap::<P>(data))
             }
 
             /// Storage is converted using this cortical subtype's default neuron internal data
             #[cfg(feature = "alloc")]
             fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self> {
-                <Self as CorticalSubTypeNM<CSTSensorImage>>::spawn_neurogenesis_generator::<
+                <Self as CorticalSubTypeNM<CSTSensorUnitArea>>::spawn_neurogenesis_generator::<
                     FIQ,
-                    <CSTSensorImage as CorticalSubType>::NeuronLayoutDefault<FIQ>,
+                    <CSTSensorUnitArea as CorticalSubType>::NeuronLayoutDefault<FIQ>,
                 >()
                 .neuron_internal
             }
@@ -412,7 +412,7 @@ pub mod image {
 
     // Neuron Model: Feagi Simple
     pub mod feagi_simple {
-        use crate::basis::cortical_area::sensor::image::{CSTSensorImage, CSTSensorImageNMEnum};
+        use crate::basis::cortical_area::sensor::unit_area::{CSTSensorUnitArea, CSTSensorUnitAreaNMEnum};
         use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
         use feagi_basis::neurons::CorticalAreaNeuronPotential;
         use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
@@ -426,7 +426,7 @@ pub mod image {
         use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMPayloadTag;
         use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
 
-        impl CorticalSubTypeNM<CSTSensorImage> for NMFeagiSimpleQuantStandard32Bit {
+        impl CorticalSubTypeNM<CSTSensorUnitArea> for NMFeagiSimpleQuantStandard32Bit {
             fn spawn_neurogenesis_generator<FIQ: FeagiIndexQuantization, Def: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout=NeuronLayoutOf<FIQ, Self>>>()
                 -> Self::NeurogenesisByGenerator<FIQ> {
                 Self::NeurogenesisByGenerator {
@@ -450,16 +450,16 @@ pub mod image {
                 }
             }
 
-            fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CSTSensorImageNMEnum<P> {
-                CSTSensorImageNMEnum::FeagiSimple(<Self as NeuronModel>::wrap::<P>(data))
+            fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CSTSensorUnitAreaNMEnum<P> {
+                CSTSensorUnitAreaNMEnum::FeagiSimple(<Self as NeuronModel>::wrap::<P>(data))
             }
 
             /// Storage is converted using this cortical subtype's default neuron internal data
             #[cfg(feature = "alloc")]
             fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self> {
-                <Self as CorticalSubTypeNM<CSTSensorImage>>::spawn_neurogenesis_generator::<
+                <Self as CorticalSubTypeNM<CSTSensorUnitArea>>::spawn_neurogenesis_generator::<
                     FIQ,
-                    <CSTSensorImage as CorticalSubType>::NeuronLayoutDefault<FIQ>,
+                    <CSTSensorUnitArea as CorticalSubType>::NeuronLayoutDefault<FIQ>,
                 >()
                 .neuron_internal
             }
@@ -468,7 +468,7 @@ pub mod image {
 
     // Neuron Model: Feagi Legacy
     pub mod feagi_legacy {
-        use crate::basis::cortical_area::sensor::image::{CSTSensorImage, CSTSensorImageNMEnum};
+        use crate::basis::cortical_area::sensor::unit_area::{CSTSensorUnitArea, CSTSensorUnitAreaNMEnum};
         use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
         use feagi_basis::neurons::CorticalAreaNeuronPotential;
         use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
@@ -482,7 +482,7 @@ pub mod image {
         use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMPayloadTag;
         use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
 
-        impl CorticalSubTypeNM<CSTSensorImage> for NMFeagiLegacyQuantStandard32Bit {
+        impl CorticalSubTypeNM<CSTSensorUnitArea> for NMFeagiLegacyQuantStandard32Bit {
             fn spawn_neurogenesis_generator<FIQ: FeagiIndexQuantization, Def: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout=NeuronLayoutOf<FIQ, Self>>>()
                 -> Self::NeurogenesisByGenerator<FIQ> {
                 Self::NeurogenesisByGenerator {
@@ -518,16 +518,16 @@ pub mod image {
                 }
             }
 
-            fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CSTSensorImageNMEnum<P> {
-                CSTSensorImageNMEnum::FeagiLegacy(<Self as NeuronModel>::wrap::<P>(data))
+            fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CSTSensorUnitAreaNMEnum<P> {
+                CSTSensorUnitAreaNMEnum::FeagiLegacy(<Self as NeuronModel>::wrap::<P>(data))
             }
 
             /// Storage is converted using this cortical subtype's default neuron internal data
             #[cfg(feature = "alloc")]
             fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self> {
-                <Self as CorticalSubTypeNM<CSTSensorImage>>::spawn_neurogenesis_generator::<
+                <Self as CorticalSubTypeNM<CSTSensorUnitArea>>::spawn_neurogenesis_generator::<
                     FIQ,
-                    <CSTSensorImage as CorticalSubType>::NeuronLayoutDefault<FIQ>,
+                    <CSTSensorUnitArea as CorticalSubType>::NeuronLayoutDefault<FIQ>,
                 >()
                 .neuron_internal
             }
@@ -544,7 +544,7 @@ pub mod image {
 #[repr(C, u8)]
 #[derive(Copy, Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CorticalIdentifierSensor {
-    Image(CorticalIdentifierInner<<CSTSensorImage as CorticalSubType>::InnerCorticalIDEncoder>)
+    UnitArea(CorticalIdentifierInner<<CSTSensorUnitArea as CorticalSubType>::InnerCorticalIDEncoder>)
 }
 
 impl CorticalIdentifierSensor {
@@ -558,7 +558,7 @@ impl CorticalIdentifierSensor {
                 0 => {
                     let [_, _, last_six @ ..] = bytes;
                     let inner = CorticalIdentifierInner::try_new_from_bytes(last_six)?;
-                    CorticalIdentifierSensor::Image(inner)
+                    CorticalIdentifierSensor::UnitArea(inner)
                 },
                 err => {
                     return Err(CorticalIdentifierParseError::InvalidCorticalSubtype(err))
@@ -571,7 +571,7 @@ impl CorticalIdentifierSensor {
     pub(crate) fn write_to_cortical_identifier_bytes(&self, bytes: &mut [u8; 8]) {
         let [_, subtype, inner_bytes @ ..] = bytes;
         match self {
-            CorticalIdentifierSensor::Image(inner) => {
+            CorticalIdentifierSensor::UnitArea(inner) => {
                 *subtype = 0;
                 inner.copy_to_bytes(inner_bytes);
             }
@@ -581,8 +581,8 @@ impl CorticalIdentifierSensor {
     /// Rerolls the inner cortical ID RNG portion of the ID, keeping the same data
     pub fn reroll_inner<RNG: CorticalIDInnerRNG>(self, rng: &RNG) -> Self {
         match self {
-            CorticalIdentifierSensor::Image(inner) => {
-                CorticalIdentifierSensor::Image(inner.reroll_inner(rng))
+            CorticalIdentifierSensor::UnitArea(inner) => {
+                CorticalIdentifierSensor::UnitArea(inner.reroll_inner(rng))
             }
         }
     }

@@ -1,5 +1,7 @@
 //! Common data types and generic structs used around FEAGI.
 
+#![cfg_attr(not(feature = "std"), no_std)]
+
 pub extern crate feagi_basis_proc_common;
 
 #[cfg(feature = "alloc")]

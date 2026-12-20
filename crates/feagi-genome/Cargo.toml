@@ -34,6 +34,7 @@ alloc = [
 # Workspace Crates
 feagi-basis = { path = "../feagi-basis", default-features = false }
 feagi-connectome = {path = "../feagi-connectome", default-features = false}
+feagi-io-units = { path = "../feagi-io-units" }
 
 # External Crates
 paste = { workspace = true }

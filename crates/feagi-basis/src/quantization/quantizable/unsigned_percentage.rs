@@ -69,7 +69,8 @@ impl<D: QuantizedDecimalTrait> QuantizedUnsignedPercentageTrait for PercentageUn
     const HUNDRED_PERCENT: Self = Self(D::QUANT_ONE);
 
     fn new_checked(value: D) -> Result<Self, DataValueQuantizationError> {
-        if value < D::QUANT_ZERO || value > D::QUANT_ONE {
+        // Written so that values that cannot be compared (not a number) are rejected
+        if !(value >= D::QUANT_ZERO && value <= D::QUANT_ONE) {
             return Err(DataValueQuantizationError::PercentageOutOfRange);
         }
         Ok(Self(value))

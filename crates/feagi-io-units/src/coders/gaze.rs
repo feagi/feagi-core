@@ -1,0 +1,189 @@
+//! Gaze: where the eye looks (a centre in two numbers) and how wide it looks (a size).
+
+use core::num::{NonZeroU16, NonZeroU32};
+
+use super::percentage::Column;
+use super::{check_depth, require_len, CoderError, Voxel};
+use crate::coding::Placement;
+
+/// Where a value starts before any voxel came.
+const START_VALUE: f32 = 0.5;
+/// Scratch columns of one channel: centre X, centre Y, size.
+const COLUMNS_PER_CHANNEL: usize = 3;
+/// Columns a centre written as two columns is wide.
+const CENTRE_COLUMNS: u32 = 2;
+
+/// What the decoder keeps of one gaze channel between bursts.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct GazeState {
+    x: f32,
+    y: f32,
+    size: f32,
+}
+
+impl GazeState {
+    pub const fn new() -> Self {
+        Self {
+            x: START_VALUE,
+            y: START_VALUE,
+            size: START_VALUE,
+        }
+    }
+
+    /// The centre across, 0 to 1.
+    pub const fn x(&self) -> f32 {
+        self.x
+    }
+
+    /// The centre down, 0 to 1.
+    pub const fn y(&self) -> f32 {
+        self.y
+    }
+
+    /// The size, 0 to 1.
+    pub const fn size(&self) -> f32 {
+        self.size
+    }
+}
+
+impl Default for GazeState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The two areas of a gaze unit.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct GazeLayout {
+    channels: NonZeroU16,
+    placement: Placement,
+    centre: [NonZeroU32; 3],
+    size_depth: NonZeroU32,
+}
+
+impl GazeLayout {
+    /// A unit's coder comes from `CheckedUnit::coder`. `centre` is width, height and depth of the centre area. A centre that is one deep and
+    /// wider than 2 or higher than 1 is a plane: the place of its voxels is the centre. Any
+    /// other centre is two columns that are read as percentages along the depth.
+    pub fn new(channels: NonZeroU16, placement: Placement, centre: [u32; 3], size_depth: u32) -> Result<Self, CoderError> {
+        let [width, height, depth] = centre;
+        Ok(Self {
+            channels,
+            placement,
+            centre: [
+                NonZeroU32::new(width).ok_or(CoderError::BadLayout)?,
+                NonZeroU32::new(height).ok_or(CoderError::BadLayout)?,
+                check_depth(depth)?,
+            ],
+            size_depth: check_depth(size_depth)?,
+        })
+    }
+
+    pub const fn channels(&self) -> NonZeroU16 {
+        self.channels
+    }
+
+    /// Whether the centre is a plane.
+    pub const fn centre_is_plane(&self) -> bool {
+        let [width, height, depth] = self.centre;
+        is_plane(width.get(), height.get(), depth.get())
+    }
+
+    /// The scratch columns a decode needs: three per channel.
+    pub const fn scratch_columns(&self) -> usize {
+        self.channels.get() as usize * COLUMNS_PER_CHANNEL
+    }
+
+    /// Reads the voxels of one burst. `scratch` needs `scratch_columns`, `states` and
+    /// `changed` one entry per channel. A centre plane is one place for the whole area, so
+    /// every channel takes it.
+    pub fn decode<'v>(
+        &self,
+        centre: impl Iterator<Item = &'v Voxel>,
+        size: impl Iterator<Item = &'v Voxel>,
+        scratch: &mut [Column],
+        states: &mut [GazeState],
+        changed: &mut [bool],
+    ) -> Result<(), CoderError> {
+        let channels = usize::from(self.channels.get());
+        require_len(scratch.len(), channels * COLUMNS_PER_CHANNEL)?;
+        require_len(states.len(), channels)?;
+        require_len(changed.len(), channels)?;
+        let scratch = scratch.get_mut(..channels * COLUMNS_PER_CHANNEL).ok_or(CoderError::BadLayout)?;
+        scratch.iter_mut().for_each(Column::clear);
+
+        let [width, height, depth] = self.centre.map(NonZeroU32::get);
+        let mut plane_centre = None;
+        if self.centre_is_plane() {
+            plane_centre = average_position(centre, width, height, depth);
+        } else {
+            for (x, z) in centre.filter_map(Voxel::live_xz) {
+                if z < depth && (x as usize) < channels * CENTRE_COLUMNS as usize {
+                    add_to(scratch, x as usize, self.placement, z);
+                }
+            }
+        }
+        for (x, z) in size.filter_map(Voxel::live_xz) {
+            if z < self.size_depth.get() && (x as usize) < channels {
+                if let Some(column) = scratch.get_mut(x as usize * COLUMNS_PER_CHANNEL + 2) {
+                    column.add(self.placement, z);
+                }
+            }
+        }
+
+        for ((columns, state), flag) in scratch.chunks(COLUMNS_PER_CHANNEL).zip(states.iter_mut()).zip(changed.iter_mut()) {
+            let [across, down, wide] = columns else { continue };
+            if plane_centre.is_none() && !across.has_voxels() && !down.has_voxels() && !wide.has_voxels() {
+                continue;
+            }
+            *flag = true;
+            if let Some((x, y)) = plane_centre {
+                state.x = x;
+                state.y = y;
+            } else {
+                if across.has_voxels() {
+                    state.x = across.unsigned_value(self.placement, depth);
+                }
+                if down.has_voxels() {
+                    state.y = down.unsigned_value(self.placement, depth);
+                }
+            }
+            if wide.has_voxels() {
+                state.size = wide.unsigned_value(self.placement, self.size_depth.get());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether a centre of this size is a plane and not two columns.
+pub(crate) const fn is_plane(width: u32, height: u32, depth: u32) -> bool {
+    depth == 1 && (width > CENTRE_COLUMNS || height > 1)
+}
+
+/// The columns of the centre sit side by side: channel 0 owns columns 0 and 1, and so on
+fn add_to(scratch: &mut [Column], x: usize, placement: Placement, z: u32) {
+    let (channel, column) = (x / CENTRE_COLUMNS as usize, x % CENTRE_COLUMNS as usize);
+    if let Some(entry) = scratch.get_mut(channel * COLUMNS_PER_CHANNEL + column) {
+        entry.add(placement, z);
+    }
+}
+
+/// The mean of the places of the firing voxels, each as a fraction of the way across and down.
+/// The sums are in 32 bits and in the order the voxels come.
+fn average_position<'v>(voxels: impl Iterator<Item = &'v Voxel>, width: u32, height: u32, depth: u32) -> Option<(f32, f32)> {
+    let (mut across, mut down, mut count) = (0.0_f32, 0.0_f32, 0.0_f32);
+    for voxel in voxels {
+        if voxel.strength_value() == 0.0 {
+            continue;
+        }
+        let [x, y, z] = voxel.xyz();
+        if x >= width || y >= height || z >= depth {
+            continue;
+        }
+        across += if width <= 1 { 0.0 } else { x as f32 / (width - 1) as f32 };
+        down += if height <= 1 { 0.0 } else { y as f32 / (height - 1) as f32 };
+        count += 1.0;
+    }
+    (count > 0.0).then(|| (across / count, down / count))
+}

@@ -22,6 +22,7 @@ use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use crate::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder, GenomeBuilderError};
 use crate::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use feagi_basis::target_frequency::TargetFrequency;
+use feagi_io_units::UnitArea;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutParameters};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
@@ -178,6 +179,7 @@ struct SavedArea<FIQ: FeagiIndexQuantization> {
     positioning: GenomeObjectPositioning,
     parent: BrainRegionID,
     neurogenesis: CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>>,
+    unit_area: Option<UnitArea>,
 }
 
 /// A connectivity rule that is not built in, as saved
@@ -307,6 +309,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
                 positioning: area.positioning,
                 parent: area.parent_region,
                 neurogenesis: area.neurogenesis.clone(),
+                unit_area: area.unit_area,
             });
         }
 
@@ -430,12 +433,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
         for area in self.areas {
             let context = area.neurogenesis.get_layout_cortical_context::<FIQ>();
             builder
-                .add_cortical_area_with_neurogenesis_and_specific_id(
+                .add_area(
                     area.metadata,
                     area.positioning,
                     area.parent,
                     area.id,
                     area.neurogenesis.into_storage_or_generator::<FIQ>(),
+                    area.unit_area,
                 )
                 .map_err(|error| GenomeFileLoadError::CorticalArea { area: area.id, error })?;
             area_contexts.insert(area.id, context);

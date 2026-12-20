@@ -3,7 +3,10 @@ use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_genera
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
 use crate::basis::cortical_area::foundation::power::CSTFoundationPower;
+use crate::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
+use crate::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
 use crate::basis::cortical_area::{CSTNeurogenesisTag, CorticalAllowedRegions, CorticalSubType, CorticalSubTypeLayoutDefault, CorticalTypedEnum, CorticalTypedSpawningRequest};
+use crate::basis::cortical_unit::{new_area, AreaCoding, CorticalUnitSpawnRequest, CorticalUnitSpawnResponse, RequestError, Unit, UnitArea, UnitAreaRole, MAX_AREAS};
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
     add_innate_connectivity_rules, ConnectivityRuleMapperUserDefined, ConnectivityRuleMappingContainerEnum,
 };
@@ -12,7 +15,7 @@ use crate::data::containers::brain_region::{
     BrainRegionContainer, BrainRegionContainerUniversal, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot,
 };
 use crate::data::containers::cortical_area::CorticalAreaContainer;
-use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::data::containers::{GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
 use crate::data::genomes::storage::sealed::{GenesisDensity, GenesisDensityGeneratorOnly, GenesisDensityStorageOrGenerator};
 use crate::data::genomes::storage::GenomeStorage;
 use feagi_basis::collections::spatial::integer_signed::SignedIntegerSpatial;
@@ -20,7 +23,7 @@ use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::{ConnectivityRuleMapperSingleVoxelMap, ConnectivityRuleSingleVoxelMapParameters};
@@ -42,6 +45,8 @@ pub struct GenomeBuilder<FIQ: FeagiIndexQuantization> {
     root_region: BrainRegionContainer<BrainRegionHierarchyContextRoot>,
     inner_regions: HashMap<BrainRegionID, BrainRegionContainer<BrainRegionHierarchyContextInner>>,
     cortical_areas: HashMap<CorticalIdentifier, CorticalAreaContainer<FIQ, NMNeurogenesisStorageOrGeneratorTag<FIQ>>>,
+    /// The unit, area, group and coding of every area that has the facts of a unit area
+    taken_places: HashSet<(Unit, u8, u16, AreaCoding)>,
     connectivity_rules: HashMap<ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<FIQ>>,
     mappings_voxel_to_voxel: HashMap<CorticalMappingVoxelToVoxelIdentifier, CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>>
 }
@@ -69,6 +74,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
             root_region,
             inner_regions: HashMap::new(),
             cortical_areas: HashMap::new(),
+            taken_places: HashSet::new(),
             connectivity_rules,
             mappings_voxel_to_voxel: HashMap::new()
         }
@@ -230,7 +236,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         self.verify_cortical_id_not_already_used(&cortical_id)?;
         let neurogenesis = spawning_request.export_internal_neurogenesis();
 
-        let container = CorticalAreaContainer::new(metadata, positioning, parent_region, neurogenesis);
+        let container = CorticalAreaContainer::new(metadata, positioning, parent_region, neurogenesis, None);
 
         _ = self.cortical_areas.insert(cortical_id.clone(), container);
 
@@ -247,16 +253,113 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         cortical_id: CorticalIdentifier,
         neurogenesis: CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisStorageOrGeneratorTag<FIQ>>>,
     ) -> Result<CorticalIdentifier, GenomeBuilderError> {
+        self.add_area(metadata, positioning, parent_region, cortical_id, neurogenesis, None)
+    }
+
+    /// Adds one area of a unit exactly as given, without comparing it with what the unit allows.
+    /// For converters
+    pub fn add_unit_area_with_neurogenesis_and_specific_id(
+        &mut self,
+        metadata: GenomeObjectMetadata,
+        positioning: GenomeObjectPositioning,
+        parent_region: BrainRegionID,
+        cortical_id: CorticalIdentifier,
+        neurogenesis: CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisStorageOrGeneratorTag<FIQ>>>,
+        unit_area: UnitArea,
+    ) -> Result<CorticalIdentifier, GenomeBuilderError> {
+        self.add_area(metadata, positioning, parent_region, cortical_id, neurogenesis, Some(unit_area))
+    }
+
+    /// Adds all areas of a unit, in the order of their numbers. Either all are added or none
+    pub fn add_cortical_unit(
+        &mut self,
+        request: CorticalUnitSpawnRequest,
+        anchor: GenomeObjectCoordinate3D,
+        parent_region: BrainRegionID,
+    ) -> Result<CorticalUnitSpawnResponse, GenomeBuilderError> {
+        let checked = request.check()?;
+        self.verify_parent_id_exists(&parent_region)?;
+        let allowed = match checked.unit() {
+            Unit::Sensor(_) => <CSTSensorUnitArea as CorticalSubType>::ALLOWED_REGIONS,
+            Unit::Motor(_) => <CSTMotorUnitArea as CorticalSubType>::ALLOWED_REGIONS,
+        };
+        self.verify_region_is_allowed(&parent_region, allowed)?;
+
+        // Nothing is added before every area has passed every check
+        let mut prepared: Vec<(CorticalIdentifier, CorticalAreaContainer<FIQ, NMNeurogenesisStorageOrGeneratorTag<FIQ>>)> = Vec::new();
+        for new in checked.areas(checked.group()) {
+            let unit_area = new.unit_area();
+            let size = new.size();
+            let voxels = size.iter().try_fold(1u64, |count, side| count.checked_mul(u64::from(*side)));
+            if !voxels.is_some_and(|count| count <= FIQ::MAX_NEURON_COUNT as u64) {
+                return Err(GenomeBuilderError::UnitAreaTooLarge { area: unit_area.area(), size });
+            }
+            // The areas of one unit differ in their numbers, so only the genome can hold the place
+            self.verify_unit_area_place_free(&unit_area)?;
+
+            let spawning_request = new_area::spawning_request::<FIQ>(unit_area.role(), size, new.firing_threshold());
+            let cortical_id = spawning_request.roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD)?;
+            if self.cortical_areas.contains_key(&cortical_id) || prepared.iter().any(|(id, _)| *id == cortical_id) {
+                return Err(GenomeBuilderError::CollidingCorticalID(cortical_id));
+            }
+
+            let [x, y, z] = *anchor.as_data_slice();
+            let [dx, dy, dz] = new.position();
+            let positioning = GenomeObjectPositioning {
+                position_3d: GenomeObjectCoordinate3D::new_from_array([x.saturating_add(i64::from(dx)), y.saturating_add(i64::from(dy)), z.saturating_add(i64::from(dz))]),
+                ..Default::default()
+            };
+            let metadata = GenomeObjectMetadata::new(new.name().to_string(), String::new());
+            let container = CorticalAreaContainer::new(metadata, positioning, parent_region, spawning_request.export_internal_neurogenesis(), Some(unit_area));
+            prepared.push((cortical_id, container));
+        }
+
+        let mut generated = heapless::Vec::<CorticalIdentifier, MAX_AREAS>::new();
+        for (cortical_id, container) in prepared {
+            // A unit has at most `MAX_AREAS` areas
+            let _ = generated.push(cortical_id);
+            if let Some(unit_area) = &container.unit_area {
+                self.taken_places.insert(unit_area.place());
+            }
+            self.cortical_areas.insert(cortical_id, container);
+        }
+        Ok(CorticalUnitSpawnResponse::new(generated))
+    }
+
+    /// Adds an area with or without the facts of a unit area. The one way in for areas of a given ID,
+    /// including those read from a file
+    pub(crate) fn add_area(
+        &mut self,
+        metadata: GenomeObjectMetadata,
+        positioning: GenomeObjectPositioning,
+        parent_region: BrainRegionID,
+        cortical_id: CorticalIdentifier,
+        neurogenesis: CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisStorageOrGeneratorTag<FIQ>>>,
+        unit_area: Option<UnitArea>,
+    ) -> Result<CorticalIdentifier, GenomeBuilderError> {
         if !neurogenesis.matches_cortical_identifier(&cortical_id) {
             return Err(GenomeBuilderError::MismatchedCorticalIDType(cortical_id));
         }
         self.verify_parent_id_exists(&parent_region)?;
         self.verify_region_is_allowed(&parent_region, neurogenesis.get_allowed_regions())?;
         self.verify_cortical_id_not_already_used(&cortical_id)?;
+        if let Some(unit_area) = &unit_area {
+            let fits = matches!(
+                (unit_area.role(), &cortical_id),
+                (UnitAreaRole::Sensor { .. }, CorticalIdentifier::Sensor(_)) | (UnitAreaRole::Motor { .. }, CorticalIdentifier::Motor(_))
+            );
+            if !fits {
+                return Err(GenomeBuilderError::UnitAreaOnWrongKindOfArea(cortical_id));
+            }
+            self.verify_unit_area_place_free(unit_area)?;
+        }
 
-        let container = CorticalAreaContainer::new(metadata, positioning, parent_region, neurogenesis);
+        if let Some(unit_area) = &unit_area {
+            self.taken_places.insert(unit_area.place());
+        }
+        let container = CorticalAreaContainer::new(metadata, positioning, parent_region, neurogenesis, unit_area);
 
-        _ = self.cortical_areas.insert(cortical_id.clone(), container);
+        _ = self.cortical_areas.insert(cortical_id, container);
 
         Ok(cortical_id)
     }
@@ -418,6 +521,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
                 area.positioning,
                 area.parent_region,
                 Density::convert_neurogenesis(area.neurogenesis),
+                area.unit_area,
             );
 
             cortical_areas.insert(cortical_id, container);
@@ -491,6 +595,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         Ok(())
     }
 
+    /// Checks no area of the genome has the same unit, area, group and coding
+    fn verify_unit_area_place_free(&self, unit_area: &UnitArea) -> Result<(), GenomeBuilderError> {
+        if self.taken_places.contains(&unit_area.place()) {
+            return Err(unit_area_place_taken(unit_area));
+        }
+        Ok(())
+    }
+
     fn verify_connectivity_id_exists(&self, id: &ConnectivityRuleIdentifier) -> Result<(), GenomeBuilderError> {
         if self.connectivity_rules.contains_key(id) {
             return Ok(())
@@ -538,6 +650,18 @@ pub enum GenomeBuilderError {
     MismatchedConnectivityRuleKind(ConnectivityRuleIdentifier),
     #[error("Cortical Voxel To Voxel Mapping already contains a Mapping Entry ID of {0}!")]
     CorticalMappingAlreadyContainsMappingEntryID(MappingEntryID),
+    #[error("Cortical area {0} cannot hold the facts of a unit area: a sensor unit goes on a sensor area, and a motor unit on a motor area!")]
+    UnitAreaOnWrongKindOfArea(CorticalIdentifier),
+    #[error("An area of {unit:?}, area {area}, group {group} with this coding is already in the genome!")]
+    UnitAreaPlaceTaken { unit: Unit, area: u8, group: u16 },
+    #[error("The request for a unit was refused: {0}")]
+    UnitRequestRefused(#[from] RequestError),
+    #[error("Area {area} of the unit, of size {size:?}, has more voxels than the genome can count!")]
+    UnitAreaTooLarge { area: u8, size: [u32; 3] },
+}
+
+fn unit_area_place_taken(unit_area: &UnitArea) -> GenomeBuilderError {
+    GenomeBuilderError::UnitAreaPlaceTaken { unit: unit_area.unit(), area: unit_area.area(), group: unit_area.group() }
 }
 
 /// If the kind of rule the ID names is the kind the container holds

@@ -23,6 +23,9 @@ pub use signed_integer::{
     QuantizedSignedIntegerTrait, QuantizedSignedIntegerUnwrappedTrait, QuantizedSignedIntegerWrappedTrait, SignedIntegerEnum,
     SignedIntegerQuantizationLevel, WrappedQuantizedSignedIntegerEnum,
 };
+pub use signed_percentage::{
+    PercentageSigned, QuantizedSignedPercentageTrait, QuantizedSignedPercentageUnwrappedTrait, QuantizedSignedPercentageWrappedTrait,
+};
 pub use unsigned_integer::{
     QuantizedUnsignedIntegerTrait, QuantizedUnsignedIntegerUnwrappedTrait, QuantizedUnsignedIntegerWrappedTrait, UnsignedIntegerEnum,
     UnsignedIntegerQuantizationLevel, WrappedQuantizedUnsignedIntegerEnum,
