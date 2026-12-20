@@ -1081,6 +1081,19 @@ fn a_custom_area_is_built_with_every_setting_where_it_belongs() {
     assert_has(&text, &period_text("refractory_countdown", 0.0));
 }
 
+/// An old fire limit of 65,535 means no limit, which the new model writes as 0. The ones next to it stay
+#[test]
+fn the_old_no_limit_fire_limit_becomes_zero() {
+    let limit_text = |limit: u32| {
+        let mut limited = area("Limited", [2, 2, 2], 1);
+        limited["consecutive_fire_cnt_max"] = json!(limit);
+        built_area_text(&run(&genome(vec![(custom(1), limited)], json!({}))))
+    };
+    assert_has(&limit_text(65_535), "consecutive_fire_count_max: 0,");
+    assert_has(&limit_text(65_534), "consecutive_fire_count_max: 65534,");
+    assert_has(&limit_text(3), "consecutive_fire_count_max: 3,");
+}
+
 #[test]
 fn power_is_built_with_its_psp_and_flags_where_they_belong() {
     let mut power = area("Power", [1, 1, 1], 1);

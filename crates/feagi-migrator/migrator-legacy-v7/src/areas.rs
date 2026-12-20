@@ -236,6 +236,7 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind) -> Result<BuiltAre
             degeneration: setting(raw.degeneration, DEFAULT_DEGENERATION)?,
             excitability,
             consecutive_fire_count_max: whole_number(raw.consecutive_fire_cnt_max.unwrap_or(DEFAULT_CONSECUTIVE_FIRE_MAX), 0.0)
+                .map(|limit| if limit == OLD_NO_FIRE_LIMIT { 0 } else { limit })
                 .ok_or(SKIP_AREA_SETTING)?,
             snooze_period: period(raw.snooze_length, DEFAULT_SNOOZE_LENGTH)?,
             is_accumulating_charge: raw.mp_charge_accumulation.unwrap_or(DEFAULT_CHARGE_ACCUMULATION),
