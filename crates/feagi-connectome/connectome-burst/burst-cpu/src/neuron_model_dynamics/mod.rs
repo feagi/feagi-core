@@ -10,7 +10,7 @@ use feagi_basis::{BurstDelta, BurstIndex};
 use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, PerNeuronUbiquitousFlags};
+use crate::shared_structs::{AreaDraws, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, PerNeuronUbiquitousFlags};
 
 pub struct CPUParallelNeuronDynamics<FIQ: FeagiIndexQuantization, Kind>(core::marker::PhantomData<(FIQ, Kind)>);
 pub trait NeuronCPUParallelDynamics<FIQ, NM>
@@ -43,6 +43,8 @@ where
         neuron_internal:&mut NM::NeuronDataInternal,
         neuron_scratch:&mut NM::NeuronDataScratch,
         neuron_variance:&mut NM::NeuronDataVariance,
+        // For anything left to chance
+        draws: &AreaDraws,
     ) -> bool; // true if firing
 
 
@@ -65,7 +67,8 @@ where
         cortical_flags: &CorticalAreaUbiquitousFlags,
         cortical_level_psp: &CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         neuron_inversed_outgoing_connection_count: &InverseOutgoingConnectionCount<NM::MembranePotentialQuant>,
-        neuron_flags: &mut PerNeuronUbiquitousFlags
+        neuron_flags: &mut PerNeuronUbiquitousFlags,
+        draws: &AreaDraws,
     ) {
         
         let burst_delta = BurstDelta::from_burst_indexes(current_burst_index, burst_index_of_last_firing);
@@ -80,7 +83,8 @@ where
             cortical_scratch,
             neuron_internal,
             neuron_scratch,
-            neuron_variance
+            neuron_variance,
+            draws,
         );
 
         // At this point processing_buffer holds the firing potential if the model fired, otherwise

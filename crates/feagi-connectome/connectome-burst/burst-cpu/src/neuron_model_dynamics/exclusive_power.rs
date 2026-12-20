@@ -1,4 +1,5 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use crate::shared_structs::AreaDraws;
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -29,6 +30,7 @@ for CPUParallelNeuronDynamics<FIQ, NMExclusivePowerQuantKind> where NM: NMExclus
         neuron_internal: &mut NM::NeuronDataInternal,
         neuron_scratch: &mut NM::NeuronDataScratch,
         neuron_variance: &mut NM::NeuronDataVariance,
+        _draws: &AreaDraws,
     ) -> bool {
         // Power type always fires. We don't care about anything else
         // TODO we should enforce ! md-psp for this, which means this enforcement needs to exist

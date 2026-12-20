@@ -115,6 +115,10 @@ create_step_and_result_enums! {
 
 pub struct ConnectomeReshapeStepCorticalAreaAdd<FIQ: FeagiIndexQuantization> {
     pub cortical_area_neurogenesis: NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>,
+    /// Tells the area from all others when its neurons draw. Areas with the same one draw the same, so those
+    /// with anything left to chance each need their own. Draws stay the same for as long as this does, so use
+    /// something that lasts, such as the ID in the genome
+    pub draw_key: u64,
 }
 
 #[derive(Debug)]

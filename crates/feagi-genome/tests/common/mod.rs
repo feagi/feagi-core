@@ -50,7 +50,7 @@ pub const VISUALIZATION_BYTES_PER_AREA: usize = 4;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ConnectomeAsked {
     BurstRate(TargetFrequency),
-    AddCorticalArea,
+    AddCorticalArea { draw_key: u64 },
     AddMappingEntry,
     EditCorticalProperties,
     Resume,
@@ -74,8 +74,8 @@ pub fn stand_in_connectome() -> (ConnectomeRequester<FIQ, SingleEngineIndexing>,
                 asked.push(ConnectomeAsked::Resume);
                 NeuralProcessingUnitResultant::Resumed
             }
-            NeuralProcessingUnitRequest::ConnectomeEdit(engine, ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaAdd(_))) => {
-                asked.push(ConnectomeAsked::AddCorticalArea);
+            NeuralProcessingUnitRequest::ConnectomeEdit(engine, ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaAdd(add))) => {
+                asked.push(ConnectomeAsked::AddCorticalArea { draw_key: add.draw_key });
                 let added = ConnectomeReshapeResultantCorticalAreaAdd {
                     new_cortical_index: EngineCorticalIndex::quant_from_usize_unchecked(number_areas),
                     visualization_start_index: NeuronVisualizationVoxelByteIndex::quant_from_usize_unchecked(number_areas * VISUALIZATION_BYTES_PER_AREA),

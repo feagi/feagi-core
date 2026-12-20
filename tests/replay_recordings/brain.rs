@@ -137,7 +137,7 @@ pub fn load(migrated: Migrated) -> Result<Brain, String> {
 
     let (transmitter, receiver) = FeagiChannelAllocBuilder::create_channels(FRAME_SLOTS);
     let engine = block_on_thread(<Engine as BurstEngine<FIQ, Visualization>>::init_burst_engine(
-        CPURayonBurstEngineInitParameters,
+        CPURayonBurstEngineInitParameters::default(),
         BurstEngineIndex(0),
         transmitter,
     ))

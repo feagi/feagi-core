@@ -242,7 +242,8 @@ mod reshaping {
     use crate::parallel_burst_engines::rayon_engine::connectome::{
         RayonConnectome, RayonDataCorticalModelElement, RayonDataNeuronModelElement, RayonNeuronModel, RayonTableCorticalElement,
     };
-    use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlots, PerNeuronUbiquitousFlags};
+    use crate::shared_structs::{AreaDraws, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlots, PerNeuronUbiquitousFlags};
+    use feagi_basis::Draw;
     use burst_basis::connectome_reshaping::{
         ConnectomeReshapeError, ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStep, ConnectomeReshapeStepCorticalAreaAdd,
         ConnectomeReshapeStepHandler, ConnectomeReshapingAllocator,
@@ -308,6 +309,12 @@ mod reshaping {
                 NMEnum::MemoryFireHashing(_) => Err(ConnectomeReshapeError::UnknownFailure), // TODO no storage for this model yet
             }?;
 
+            // Starting over with the first area of a genome makes its first burst the same one for draws, however
+            // many ran before. The worker runs no bursts until all of the genome is loaded
+            if self.cortical_areas.iter().all(Option::is_none) {
+                data.bursts_for_draws = 0;
+            }
+
             // Engine neuron slots, reusing a free range if one fits
             let engine_slot = take_first_fit(&mut self.phase_2_unit_free_slots, model.neuron_count);
             let reused_cortical_index = self.engine_cortical_area_indexes_free.pop();
@@ -354,6 +361,9 @@ mod reshaping {
                 model_neuron_quant_start: model.neuron_start,
                 model_cortical_quant_start: model.cortical_index,
                 neuron_model_quant_identifier: kind,
+                draw_key: step.draw_key,
+                // Made anew for every burst
+                draws: AreaDraws::new(Draw::from_seed(0), step.draw_key),
                 cortical_flags,
             };
             let details = CorticalAreaDetails {

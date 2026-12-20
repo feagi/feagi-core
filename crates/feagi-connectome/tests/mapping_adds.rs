@@ -44,7 +44,7 @@ fn layout() -> NeuronLayoutVoxel<FIQ> {
 
 /// An engine with 2 power areas of 4 neurons each
 fn engine_with_areas() -> Engine {
-    let mut engine: Engine = block_on_thread(<Engine as BurstEngine<FIQ, ()>>::init_burst_engine(CPURayonBurstEngineInitParameters, BurstEngineIndex(0), ())).unwrap();
+    let mut engine: Engine = block_on_thread(<Engine as BurstEngine<FIQ, ()>>::init_burst_engine(CPURayonBurstEngineInitParameters::default(), BurstEngineIndex(0), ())).unwrap();
     for _ in 0..2 {
         let generator = NeurogenesisGeneratorUniformDefault::<FIQ, NMExclusivePowerQuantFloat32> {
             universal_properties: NeuronModelUniversalCorticalProperties {
@@ -60,6 +60,7 @@ fn engine_with_areas() -> Engine {
         };
         let add = ConnectomeReshapeStepCorticalAreaAdd {
             cortical_area_neurogenesis: NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(NeurogenesisStorageOrGenerator::Generator(generator))),
+            draw_key: 0,
         };
         assert!(block_on_thread(engine.run_connectome_edit(add.into())).is_ok());
     }
