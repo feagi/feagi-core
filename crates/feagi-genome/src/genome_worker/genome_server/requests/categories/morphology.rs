@@ -5,7 +5,7 @@ use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
 use std::collections::HashMap;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
-use crate::basis::cortical_mapping::voxel_to_voxel::legacy_pattern::{LegacyPatternError, LegacyPatterns};
+use crate::genome_worker::genome_server::requests::pattern_text::{PatternTextError, PatternTexts};
 
 /// A morphology definition, as listed by `Morphologies`
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -30,7 +30,7 @@ pub(crate) enum MorphologyDefinitionParameters {
     #[serde(rename = "vectors")]
     Vectors(Vec<[i32; 3]>),
     #[serde(rename = "patterns")]
-    Patterns(LegacyPatterns)
+    Patterns(PatternTexts)
 }
 
 /// Errors that creating a morphology can respond with. Written by hand, as the generated errors
@@ -42,7 +42,7 @@ pub enum CreateMorphologyFeagiRequestMessageError {
     #[error("morphology_parameters do not match the type")]
     InvalidParameters,
     #[error("{0}")]
-    UnreadablePattern(LegacyPatternError),
+    UnreadablePattern(PatternTextError),
     #[error("The patterns have to be written as {{\"patterns\": [[[x, y, z], [x, y, z]], ...]}}, each pair as source and destination")]
     PatternsWrongShape,
     #[error("A morphology with that name already exists")]

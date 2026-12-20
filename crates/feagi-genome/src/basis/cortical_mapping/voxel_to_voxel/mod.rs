@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "alloc")]
 pub mod connectivity_rule;
 #[cfg(feature = "alloc")]
-pub mod legacy_pattern;
 
 /// Defines a directional mapping between 2 dimensional cortical areas (or to itself)
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, ::serde::Serialize, ::serde::Deserialize)]

@@ -4,7 +4,7 @@ use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::
 use std::collections::HashMap;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleMappingContainerEnum, ConnectivityRuleIdentifier, ConnectivityRuleMappingUserContainer, UserDefinedConnectivityRuleID};
-use crate::basis::cortical_mapping::voxel_to_voxel::legacy_pattern::LegacyPatterns;
+use crate::genome_worker::genome_server::requests::pattern_text::PatternTexts;
 use crate::data::containers::GenomeObjectMetadata;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::CorticalAreaVoxelLinearIndex;
@@ -192,7 +192,7 @@ fn morphology_definition<FIQ: FeagiIndexQuantization>(rule: &ConnectivityRuleMap
         ConnectivityRuleMappingContainerEnum::Vector(v) => MorphologyDefinitionParameters::Vectors(
             v.get_parameters().0.iter().map(vector_element_to_legacy::<FIQ>).collect()
         ),
-        ConnectivityRuleMappingContainerEnum::Pattern(p) => MorphologyDefinitionParameters::Patterns(LegacyPatterns::from(p.get_parameters())),
+        ConnectivityRuleMappingContainerEnum::Pattern(p) => MorphologyDefinitionParameters::Patterns(PatternTexts::from(p.get_parameters())),
         _ => MorphologyDefinitionParameters::Functions(),
     };
 

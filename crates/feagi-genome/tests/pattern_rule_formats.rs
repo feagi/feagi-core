@@ -6,7 +6,7 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::PatternElementValue::{self, *};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::{ConnectivityRulePatternPair, ConnectivityRulePatternParameters};
 use feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleMappingContainerEnum, ConnectivityRuleMappingUserContainer};
-use feagi_genome::basis::cortical_mapping::voxel_to_voxel::legacy_pattern::{LegacyPatternElement, LegacyPatternElementError, LegacyPatterns};
+use feagi_genome::genome_worker::genome_server::requests::pattern_text::{PatternTextElement, PatternTextElementError, PatternTexts};
 use feagi_genome::data::containers::GenomeObjectMetadata;
 
 /// Every kind of element, how postcard writes it, and how clients and old genomes write it
@@ -63,19 +63,19 @@ fn rules_survive_saving_and_loading() {
 #[test]
 fn legacy_json_is_read_and_written_the_same() {
     for (element, _, json) in every_element() {
-        let written = LegacyPatternElement::from(&element);
+        let written = PatternTextElement::from(&element);
         assert_eq!(serde_json::to_value(&written).unwrap(), json);
-        let read: LegacyPatternElement = serde_json::from_value(json).unwrap();
+        let read: PatternTextElement = serde_json::from_value(json).unwrap();
         assert_eq!(PatternElementValue::try_from(&read), Ok(element));
     }
     let parameters = every_element_everywhere();
-    assert_eq!(ConnectivityRulePatternParameters::try_from(&LegacyPatterns::from(&parameters)), Ok(parameters));
+    assert_eq!(ConnectivityRulePatternParameters::try_from(&PatternTexts::from(&parameters)), Ok(parameters));
 }
 
 /// Other ways to write the same, all of which the old core could load
 #[test]
 fn unusual_texts_of_the_old_core_are_read() {
-    let read = |text: &str| PatternElementValue::try_from(&LegacyPatternElement::Text(text.to_string()));
+    let read = |text: &str| PatternElementValue::try_from(&PatternTextElement::Text(text.to_string()));
     for (text, element, written) in [
         ("?+0", SourceOffset(0), "?+0"),
         ("?5", SourceOffset(5), "?+5"),
@@ -86,13 +86,13 @@ fn unusual_texts_of_the_old_core_are_read() {
         ("+1..+3", NumberRange(1, 3), "1..3"),
     ] {
         assert_eq!(read(text), Ok(element), "{text}");
-        assert_eq!(LegacyPatternElement::from(&element), LegacyPatternElement::Text(written.to_string()));
+        assert_eq!(PatternTextElement::from(&element), PatternTextElement::Text(written.to_string()));
     }
 }
 
 #[test]
 fn unreadable_values_are_refused() {
-    use LegacyPatternElementError::{Negative, TooLarge, Unreadable};
+    use PatternTextElementError::{Negative, TooLarge, Unreadable};
     for (json, reason) in [
         ("\"1-98\"", Unreadable), ("\"1:98\"", Unreadable), ("\"5\"", Unreadable), ("\"\"", Unreadable), ("\" ?\"", Unreadable), ("\"**\"", Unreadable),
         ("\"?x\"", Unreadable), ("\"?+=1\"", Unreadable), ("\"?+-1\"", Unreadable), ("\"1..\"", Unreadable), ("\"..2\"", Unreadable), ("\"1..2..3\"", Unreadable),
@@ -100,14 +100,14 @@ fn unreadable_values_are_refused() {
         ("1.5", Unreadable), ("5.0", Unreadable), ("null", Unreadable), ("true", Unreadable), ("[1]", Unreadable), ("99999999999999999999", Unreadable),
         ("-3", Negative), ("2147483648", TooLarge),
     ] {
-        let element: LegacyPatternElement = serde_json::from_str(json).unwrap();
+        let element: PatternTextElement = serde_json::from_str(json).unwrap();
         assert_eq!(PatternElementValue::try_from(&element), Err(reason), "{json}");
     }
 }
 
 #[test]
 fn the_error_names_where_it_could_not_be_read() {
-    let patterns: LegacyPatterns = serde_json::from_str(r#"[[["*", "*", "*"], ["?", "?", "?"]], [["*", "*", 0], ["?", "1-98", "?"]]]"#).unwrap();
+    let patterns: PatternTexts = serde_json::from_str(r#"[[["*", "*", "*"], ["?", "?", "?"]], [["*", "*", 0], ["?", "1-98", "?"]]]"#).unwrap();
     let error = ConnectivityRulePatternParameters::try_from(&patterns).unwrap_err();
     assert!(error.to_string().starts_with("The destination Y of pattern pair 2 is not a pattern value. Use "), "{error}");
 }

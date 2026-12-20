@@ -1,6 +1,9 @@
-//! Bridge to how pattern connectivity rules are written outside of the core: in the JSON of the REST
-//! API, and in genomes of the old core. Each axis is either a number or a text, like `"?+1"` or
-//! `"1..98"`. [`PatternElementValue`] lists the texts and what they mean.
+//! How pattern connectivity rules are written outside of the core: in the JSON of the REST API, and in genomes
+//! of the old core. Each axis is either a number or a text, like `"?+1"` or `"1..98"`. [`PatternElementValue`]
+//! lists the texts and what they mean. Inside the core, a pattern is always a [`ConnectivityRulePatternParameters`].
+//!
+//! An exception: the migrator reads the same texts and uses these types too, so that they are not written twice.
+//! Other structs of the migrator belong into the migrator.
 //!
 //! Only for JSON, as a format like postcard cannot tell a number from a text
 
@@ -12,12 +15,12 @@ use crate::basis::cortical_mapping::MappingEnd;
 
 /// The pairs of patterns of a rule: `[[source x, y, z], [destination x, y, z]]` each
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct LegacyPatterns(pub Vec<[[LegacyPatternElement; 3]; 2]>);
+pub struct PatternTexts(pub Vec<[[PatternTextElement; 3]; 2]>);
 
 /// One axis of a pattern, as written. Not checked yet: any JSON value can be read into this
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
-pub enum LegacyPatternElement {
+pub enum PatternTextElement {
     Number(i64),
     Text(String),
     /// Never valid, only kept so that the error can say where it was found
@@ -26,7 +29,7 @@ pub enum LegacyPatternElement {
 
 /// Why an axis of a pattern could not be read
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
-pub enum LegacyPatternElementError {
+pub enum PatternTextElementError {
     #[error("is not a pattern value. Use a whole number, or one of the texts *, ?, !, ?+, ?-, ?+=, ?-=, ?+N, ?-N, ?-N:?+M, N..M")]
     Unreadable,
     #[error("is negative, which is not a position")]
@@ -39,12 +42,12 @@ pub enum LegacyPatternElementError {
 /// have to be of a fixed size
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[error("The {side} {axis} of pattern pair {pair} {reason}")]
-pub struct LegacyPatternError {
+pub struct PatternTextError {
     /// Counted from 1
     pub pair: usize,
     pub side: MappingEnd,
     pub axis: PatternAxis,
-    pub reason: LegacyPatternElementError,
+    pub reason: PatternTextElementError,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,25 +69,25 @@ impl core::fmt::Display for PatternAxis {
 
 //region Reading
 
-impl TryFrom<&LegacyPatternElement> for PatternElementValue {
-    type Error = LegacyPatternElementError;
+impl TryFrom<&PatternTextElement> for PatternElementValue {
+    type Error = PatternTextElementError;
 
-    fn try_from(element: &LegacyPatternElement) -> Result<Self, Self::Error> {
+    fn try_from(element: &PatternTextElement) -> Result<Self, Self::Error> {
         match element {
-            LegacyPatternElement::Number(number) if *number < 0 => Err(LegacyPatternElementError::Negative),
-            LegacyPatternElement::Number(number) => {
-                i32::try_from(*number).map(PatternElementValue::Number).map_err(|_| LegacyPatternElementError::TooLarge)
+            PatternTextElement::Number(number) if *number < 0 => Err(PatternTextElementError::Negative),
+            PatternTextElement::Number(number) => {
+                i32::try_from(*number).map(PatternElementValue::Number).map_err(|_| PatternTextElementError::TooLarge)
             }
-            LegacyPatternElement::Text(text) => read_text(text).ok_or(LegacyPatternElementError::Unreadable),
-            LegacyPatternElement::Unreadable(_) => Err(LegacyPatternElementError::Unreadable),
+            PatternTextElement::Text(text) => read_text(text).ok_or(PatternTextElementError::Unreadable),
+            PatternTextElement::Unreadable(_) => Err(PatternTextElementError::Unreadable),
         }
     }
 }
 
-impl TryFrom<&LegacyPatterns> for ConnectivityRulePatternParameters {
-    type Error = LegacyPatternError;
+impl TryFrom<&PatternTexts> for ConnectivityRulePatternParameters {
+    type Error = PatternTextError;
 
-    fn try_from(patterns: &LegacyPatterns) -> Result<Self, Self::Error> {
+    fn try_from(patterns: &PatternTexts) -> Result<Self, Self::Error> {
         patterns.0.iter().enumerate()
             .map(|(index, [source, destination])| Ok(ConnectivityRulePatternPair {
                 source: read_pattern(index + 1, MappingEnd::Source, source)?,
@@ -95,9 +98,9 @@ impl TryFrom<&LegacyPatterns> for ConnectivityRulePatternParameters {
     }
 }
 
-fn read_pattern(pair: usize, side: MappingEnd, [x, y, z]: &[LegacyPatternElement; 3]) -> Result<[PatternElementValue; 3], LegacyPatternError> {
-    let read = |axis: PatternAxis, element: &LegacyPatternElement| {
-        PatternElementValue::try_from(element).map_err(|reason| LegacyPatternError { pair, side, axis, reason })
+fn read_pattern(pair: usize, side: MappingEnd, [x, y, z]: &[PatternTextElement; 3]) -> Result<[PatternElementValue; 3], PatternTextError> {
+    let read = |axis: PatternAxis, element: &PatternTextElement| {
+        PatternElementValue::try_from(element).map_err(|reason| PatternTextError { pair, side, axis, reason })
     };
     Ok([read(PatternAxis::X, x)?, read(PatternAxis::Y, y)?, read(PatternAxis::Z, z)?])
 }
@@ -132,10 +135,10 @@ fn read_offset(text: &str) -> Option<i32> {
 
 //region Writing
 
-impl From<&PatternElementValue> for LegacyPatternElement {
+impl From<&PatternElementValue> for PatternTextElement {
     fn from(value: &PatternElementValue) -> Self {
         let text = match *value {
-            PatternElementValue::Number(number) => return LegacyPatternElement::Number(number.into()),
+            PatternElementValue::Number(number) => return PatternTextElement::Number(number.into()),
             PatternElementValue::Wildcard => "*".to_string(),
             PatternElementValue::SameAsSource => "?".to_string(),
             PatternElementValue::NumberRange(first, last) => format!("{first}..{last}"),
@@ -147,15 +150,15 @@ impl From<&PatternElementValue> for LegacyPatternElement {
             PatternElementValue::SourceOffset(offset) => format!("?{offset:+}"),
             PatternElementValue::SourceOffsetRange(first, last) => format!("?{first:+}:?{last:+}"),
         };
-        LegacyPatternElement::Text(text)
+        PatternTextElement::Text(text)
     }
 }
 
-impl From<&ConnectivityRulePatternParameters> for LegacyPatterns {
+impl From<&ConnectivityRulePatternParameters> for PatternTexts {
     fn from(parameters: &ConnectivityRulePatternParameters) -> Self {
-        LegacyPatterns(parameters.0.iter().map(|pair| [
-            pair.source.each_ref().map(LegacyPatternElement::from),
-            pair.destination.each_ref().map(LegacyPatternElement::from),
+        PatternTexts(parameters.0.iter().map(|pair| [
+            pair.source.each_ref().map(PatternTextElement::from),
+            pair.destination.each_ref().map(PatternTextElement::from),
         ]).collect())
     }
 }

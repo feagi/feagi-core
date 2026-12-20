@@ -3,7 +3,7 @@
 //! counted and named in the report, never read.
 
 use crate::constants::OLD_MAX_SEED;
-use feagi_genome::basis::cortical_mapping::voxel_to_voxel::legacy_pattern::LegacyPatternElement;
+use feagi_genome::genome_worker::genome_server::requests::pattern_text::PatternTextElement;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use std::collections::BTreeMap;
@@ -311,9 +311,9 @@ impl MorphologyV7 {
 /// The parameters of a morphology, whichever kind it is
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct MorphologyParametersV7 {
-    /// Pairs of a source pattern and a destination pattern, axes as written. Read by the new core's own bridge (`LegacyPatternElement`), the same texts
+    /// Pairs of a source pattern and a destination pattern, axes as written. Read by the new core's own bridge (`PatternTextElement`), the same texts
     /// as the old core's loader reads
-    pub patterns: Option<Vec<(Vec<LegacyPatternElement>, Vec<LegacyPatternElement>)>>,
+    pub patterns: Option<Vec<(Vec<PatternTextElement>, Vec<PatternTextElement>)>>,
     pub vectors: Option<Vec<Vec<i64>>>,
     #[serde(flatten)]
     pub other: CatchAll,
@@ -330,8 +330,8 @@ mod tests {
         let morphology: MorphologyV7 = serde_json::from_str(r#"{"type": "patterns", "parameters": {"patterns": [[["*", 1, "?-1:?+1"], ["?", "2..3", 0.5]]]}}"#).expect("a morphology");
         let pairs = morphology.parameters.and_then(|parameters| parameters.patterns).expect("patterns");
         assert_eq!(pairs.len(), 1);
-        assert_eq!(pairs[0].0[0], LegacyPatternElement::Text("*".to_string()));
-        assert_eq!(pairs[0].0[1], LegacyPatternElement::Number(1));
-        assert!(matches!(pairs[0].1[2], LegacyPatternElement::Unreadable(_)));
+        assert_eq!(pairs[0].0[0], PatternTextElement::Text("*".to_string()));
+        assert_eq!(pairs[0].0[1], PatternTextElement::Number(1));
+        assert!(matches!(pairs[0].1[2], PatternTextElement::Unreadable(_)));
     }
 }

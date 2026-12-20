@@ -52,7 +52,7 @@ use feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
     ConnectivityRuleIdentifier, ConnectivityRuleMapperUserDefined, ConnectivityRuleMappingContainerEnum, ConnectivityRuleMappingInnateAllToAll,
     ConnectivityRuleMappingInnateFunction, ConnectivityRuleMappingInnateProjector, UserDefinedConnectivityRuleID,
 };
-use feagi_genome::basis::cortical_mapping::voxel_to_voxel::legacy_pattern::{LegacyPatternElement, LegacyPatternElementError};
+use feagi_genome::genome_worker::genome_server::requests::pattern_text::{PatternTextElement, PatternTextElementError};
 use feagi_genome::data::containers::GenomeObjectMetadata;
 use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use std::collections::{BTreeMap, BTreeSet};
@@ -369,14 +369,14 @@ fn translate_patterns(morphology: &MorphologyV7, ends: &Ends<'_>) -> Result<Tran
     let written = morphology.parameters.as_ref().and_then(|parameters| parameters.patterns.as_ref());
     let written = written.filter(|pairs| !pairs.is_empty()).ok_or(SKIP_CONNECTION_PATTERN)?;
     // Every axis is read, so that the reason named is the same whatever the order of the pairs
-    let mut errors: Vec<LegacyPatternElementError> = Vec::new();
+    let mut errors: Vec<PatternTextElementError> = Vec::new();
     let mut pairs: Vec<ConnectivityRulePatternPair> = Vec::new();
     for (source, destination) in written {
-        let (Ok(source), Ok(destination)) = (<&[LegacyPatternElement; 3]>::try_from(source.as_slice()), <&[LegacyPatternElement; 3]>::try_from(destination.as_slice()))
+        let (Ok(source), Ok(destination)) = (<&[PatternTextElement; 3]>::try_from(source.as_slice()), <&[PatternTextElement; 3]>::try_from(destination.as_slice()))
         else {
             return Err(SKIP_CONNECTION_PATTERN_UNREADABLE);
         };
-        let mut read = |axes: &[LegacyPatternElement; 3]| {
+        let mut read = |axes: &[PatternTextElement; 3]| {
             let mut out = [PatternElementValue::Wildcard; 3];
             for (slot, element) in out.iter_mut().zip(axes) {
                 match PatternElementValue::try_from(element) {
@@ -391,9 +391,9 @@ fn translate_patterns(morphology: &MorphologyV7, ends: &Ends<'_>) -> Result<Tran
     }
     // The old core refuses a negative position, and with it the whole connection
     for (error, reason) in [
-        (LegacyPatternElementError::Unreadable, SKIP_CONNECTION_PATTERN_UNREADABLE),
-        (LegacyPatternElementError::Negative, SKIP_CONNECTION_PATTERN_NEGATIVE),
-        (LegacyPatternElementError::TooLarge, SKIP_CONNECTION_PATTERN_TOO_LARGE),
+        (PatternTextElementError::Unreadable, SKIP_CONNECTION_PATTERN_UNREADABLE),
+        (PatternTextElementError::Negative, SKIP_CONNECTION_PATTERN_NEGATIVE),
+        (PatternTextElementError::TooLarge, SKIP_CONNECTION_PATTERN_TOO_LARGE),
     ] {
         if errors.contains(&error) {
             return Err(reason);
