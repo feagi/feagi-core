@@ -4,6 +4,7 @@ mod allocator;
 mod modulation;
 #[cfg(feature = "allow-reshape-edits")]
 mod mapping_allocator;
+mod neuron_history;
 
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditHandler, ConnectomeEditStep};
@@ -52,7 +53,7 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
         // Up to the level step, everything reads the levels of the burst before
         self.rayon_data.burst_phase_1_cortical_dynamics();
         self.rayon_data.burst_phase_2_neuron_dynamics(&self.burst_index, self.run_draw);
-        self.rayon_data.burst_phase_2b_firing_history(&self.burst_index);
+        self.rayon_data.burst_phase_2b_neuron_history();
 
         if send_visualization {
             VIS::try_write_visualization(&self.visualizer_transmitter, |visualization| {

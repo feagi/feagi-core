@@ -1,4 +1,5 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use crate::parallel_burst_engines::rayon_engine::neuron_history::RayonNeuronHistory;
 use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
 use crate::shared_structs::{AreaDraws, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots, PerNeuronUbiquitousFlags};
 use burst_basis::connectome_editing::EngineConnectomeData;
@@ -65,6 +66,8 @@ pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
 
     pub axon_bundle_model_data: RayonDataAxonBundleModelCollection<FIQ>,
     pub synapse_model_data: RayonDataSynapseModelCollection<FIQ>,
+
+    pub(super) neuron_history: RayonNeuronHistory<FIQ>,
 }
 
 impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
@@ -119,6 +122,7 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
             },
             axon_bundle_model_data: RayonDataAxonBundleModelCollection { voxel_multiplier_float_32: QuantIndexedVector::default() },
             synapse_model_data: RayonDataSynapseModelCollection { voxel_multiplier_float_32: QuantIndexedVector::default() },
+            neuron_history: RayonNeuronHistory::default(),
         }
     }
 }
@@ -366,10 +370,11 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         });
     }
 
-    /// Keeps which neurons fired recently, for the areas something looks back at. Must run after the neuron
+    /// Keeps what neurons did recently, for the areas something looks back at. Must run after the neuron
     /// dynamics of the same burst
-    // TODO firing history
-    pub(super) fn burst_phase_2b_firing_history(&mut self, _current_burst: &BurstIndex) {}
+    pub(super) fn burst_phase_2b_neuron_history(&mut self) {
+        self.neuron_history.record(&self.phase_2_neuron_dynamics.neuron_flags);
+    }
 
     /// The drivers of modulators that fired in this burst become the levels everything reads from now on. Must
     /// run after the synapses, which still read the levels of the burst before, and before the consolidation, as
