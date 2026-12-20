@@ -217,13 +217,56 @@ pub(crate) struct CorticalAreaResetItem {
     pub neurons_reset: u64,
 }
 
-/// What to change of a cortical area. Only what is given changes. Any other key, which includes the
-/// dimensions and neurons per voxel as those can't be changed yet, is ignored
+/// A position in 3D, as `[x, y, z]` or as `{"x", "y", "z"}`, which the Brain Visualizer sends from its properties window. Bridges the
+/// two forms of the old interface
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum CorticalPosition3d {
+    Array([i32; 3]),
+    Axes { x: i32, y: i32, z: i32 },
+}
+
+impl CorticalPosition3d {
+    pub fn as_arr(&self) -> [i32; 3] {
+        match self {
+            Self::Array(position) => *position,
+            Self::Axes { x, y, z } => [*x, *y, *z],
+        }
+    }
+}
+
+/// Dimensions, as `[x, y, z]` or as `{"x", "y", "z"}`. Whatever else is given, such as a fraction or a negative number, is kept as
+/// `Invalid`, so that the request is refused as invalid input and not as unreadable. Bridges the two forms of the old interface
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum CorticalDimensions {
+    Array([u32; 3]),
+    Axes { x: u32, y: u32, z: u32 },
+    Invalid(serde_json::Value),
+}
+
+impl CorticalDimensions {
+    /// None if they were not whole numbers
+    pub fn as_arr(&self) -> Option<[u32; 3]> {
+        match self {
+            Self::Array(dimensions) => Some(*dimensions),
+            Self::Axes { x, y, z } => Some([*x, *y, *z]),
+            Self::Invalid(_) => None,
+        }
+    }
+}
+
+/// What to change of a cortical area. Only what is given changes. Any other key is ignored
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CorticalAreaChanges {
     pub cortical_name: Option<String>,
-    /// Position [x, y, z]
-    pub coordinates_3d: Option<[i32; 3]>,
+    /// Position [x, y, z] or {"x", "y", "z"}
+    pub coordinates_3d: Option<CorticalPosition3d>,
+    /// New dimensions, [x, y, z] or {"x", "y", "z"}. The same as now changes nothing. Not for core, memory, sensor and motor areas, and
+    /// not for areas that feed a memory area
+    pub cortical_dimensions: Option<CorticalDimensions>,
+    /// Only 1 is supported
+    pub neurons_per_voxel: Option<u32>,
     /// Position [x, y] in the circuit builder. Ignored if either is null. The Brain Visualizer calls
     /// it `coordinate_2d` when moving areas there
     #[serde(alias = "coordinate_2d")]
@@ -297,6 +340,66 @@ pub struct MultiCorticalAreaEdited {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CorticalAreaIdList {
     pub cortical_id_list: Vec<CorticalIdentifierBase64>,
+}
+
+/// Why a cortical area could not be created. Written by hand, as it holds numbers the generated ones can't
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, thiserror::Error)]
+pub enum CreateCustomCorticalAreaFeagiRequestMessageError {
+    #[error("This function is not implemented!")]
+    NotImplemented,
+    #[error("A required field is missing or malformed, a dimension is zero, or there are too many neurons")]
+    InvalidInput,
+    #[error("The brain region does not exist")]
+    RegionNotFound,
+    #[error("Custom cortical areas can't be placed in the root brain region")]
+    RegionNotAllowed,
+    #[error("Memory areas can't be created yet")]
+    MemoryAreaNotSupported,
+    #[error("The brain would need {needs_mb} MB, and the most is {limit_mb} MB")]
+    BrainTooLarge { needs_mb: u64, limit_mb: u64 },
+    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    EngineDamaged,
+    #[error("The cortical area could not be added to the connectome")]
+    CreationFailed,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateCustomCorticalAreaFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+}
+
+/// Why a cortical area could not be changed. Written by hand, as it holds numbers the generated ones can't
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, thiserror::Error)]
+pub enum EditCorticalAreaFeagiRequestMessageError {
+    #[error("This function is not implemented!")]
+    NotImplemented,
+    #[error("The cortical area does not exist")]
+    CorticalAreaNotFound,
+    #[error("A value can't be represented by the neuron model, or the dimensions are not whole numbers above zero or give too many neurons")]
+    InvalidInput,
+    #[error("Neural parameters can only be changed on Feagi Legacy areas for now")]
+    UnsupportedNeuronModel,
+    #[error("The connectome could not apply the change")]
+    ConnectomeEditFailed,
+    #[error("Core areas can't be resized")]
+    CoreAreaNotResizable,
+    #[error("Memory areas, the sources of memory areas and their twins can't be resized yet")]
+    ResizeAreaFeedsMemory,
+    #[error("The size of an area of a sensor or motor unit follows from its channels")]
+    UnitAreaNotResizable,
+    #[error("Something connected to the brain uses the area")]
+    AreaUsedByAgent,
+    #[error("Only one neuron per voxel is supported")]
+    DensityNotSupported,
+    #[error("The new size needs more synapses than can be indexed")]
+    TooManySynapses,
+    #[error("The brain would need {needs_mb} MB, and the most is {limit_mb} MB")]
+    BrainTooLarge { needs_mb: u64, limit_mb: u64 },
+    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    EngineDamaged,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditCorticalAreaFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
 define_request_message_category! {
@@ -542,7 +645,7 @@ define_request_message_category! {
         },
         "CustomCorticalArea": {
             path: "custom_cortical_area",
-            description: "Create a custom (or memory, when sub_group_id is MEMORY) cortical area inside a brain region",
+            description: "Create a custom cortical area inside a brain region. Memory areas (sub_group_id MEMORY) are refused for now",
             alloc_only: true,
             payload: {
                 cortical_name: String, "Name of the new area",
@@ -551,7 +654,7 @@ define_request_message_category! {
                 coordinates_2d: Option<[Option<i32>; 2]>, "Position [x, y] in the circuit builder. Nulls (which the Brain Visualizer sends if undefined) are as if not given, placing it at [0, 0]",
                 brain_region_id: String, "Brain region the area belongs to (required)",
                 cortical_sub_group: Option<String>, "Optional sub group name",
-                sub_group_id: Option<String>, "'MEMORY' to create a memory area instead of a custom one",
+                sub_group_id: Option<String>, "'MEMORY' is refused for now",
                 cortical_group: Option<String>, "Sent by the Brain Visualizer (e.g. 'CUSTOM'), unused",
             },
             response: {
@@ -559,12 +662,7 @@ define_request_message_category! {
                 cortical_id: CorticalIdentifierBase64, "Generated base64 ID of the new area",
                 cortical_name: String,
             },
-            error: {
-                InvalidInput: "A required field is missing or malformed, a dimension is zero, or there are too many neurons",
-                RegionNotFound: "The brain region does not exist",
-                RegionNotAllowed: "Custom cortical areas can't be placed in the root brain region",
-                CreationFailed: "The cortical area could not be added to the connectome",
-            },
+            error: CreateCustomCorticalAreaFeagiRequestMessageError,
         },
         "Clone": {
             path: "clone",
@@ -627,7 +725,7 @@ define_request_message_category! {
     edit: {
         "CorticalArea": {
             path: "cortical_area",
-            description: "Update properties of a cortical area (name, position, neural parameters). Only what is given changes, and either all of it does or none. Dimensions and neurons per voxel can't be changed yet, and are ignored",
+            description: "Update properties of a cortical area (name, position, dimensions, neural parameters). Only what is given changes. Neural values are applied first, then the dimensions, then name and position",
             alloc_only: true,
             flatten: true,
             payload: {
@@ -636,16 +734,11 @@ define_request_message_category! {
             response: {
                 result: CorticalAreaEdited,
             },
-            error: {
-                CorticalAreaNotFound: "The cortical area does not exist",
-                InvalidInput: "A value can't be represented by the neuron model",
-                UnsupportedNeuronModel: "Neural parameters can only be changed on Feagi Legacy areas for now",
-                ConnectomeEditFailed: "The connectome could not apply the change",
-            },
+            error: EditCorticalAreaFeagiRequestMessageError,
         },
         "MultiCorticalArea": {
             path: "multi/cortical_area",
-            description: "Update several cortical areas at once: shared changes apply to all, per-area changes override them. Areas are updated one by one, so if the connectome fails one, those before it stay updated. Any other error changes nothing",
+            description: "Update several cortical areas at once: shared changes apply to all, per-area changes override them. Areas are updated one by one, so if the connectome fails one, those before it stay updated. A wrong value, or a size that is refused, changes nothing",
             alloc_only: true,
             flatten: true,
             payload: {
@@ -714,17 +807,36 @@ define_request_message_category! {
             response: {
                 message: String,
             },
+            error: {
+                CorticalAreaNotFound: "No cortical area has that ID",
+                CoreAreaNotDeletable: "Core areas can't be deleted",
+                TwinBelongsToMemory: "The area plays back a memory area, and goes with it",
+                AreaUsedByAgent: "Something connected to the brain uses the area",
+                EngineRefusedRemoval: "The connectome refuses to remove the area",
+                EngineDamaged: "The connectome can't be edited any more, as an earlier edit left it in an unknown state",
+                ConnectomeEditFailed: "The connectome could not remove the area",
+            },
         },
         "MultiCorticalArea": {
             path: "multi/cortical_area",
-            description: "Delete several cortical areas",
+            description: "Delete several cortical areas. All are checked first, so one that can't be deleted refuses all",
             alloc_only: true,
             payload: {
                 cortical_ids: Vec<CorticalIdentifierBase64>, "IDs of the areas to delete (non-empty)",
             },
             response: {
                 message: String,
-                cortical_ids: String, "Comma-separated IDs of the deleted areas",
+                cortical_ids: String, "IDs of the deleted areas, as asked for, separated by a comma and a space",
+            },
+            error: {
+                InvalidInput: "The list is empty",
+                CorticalAreaNotFound: "No cortical area has one of the IDs",
+                CoreAreaNotDeletable: "Core areas can't be deleted",
+                TwinBelongsToMemory: "An area plays back a memory area that is not in the list, and goes with it",
+                AreaUsedByAgent: "Something connected to the brain uses one of the areas",
+                EngineRefusedRemoval: "The connectome refuses to remove one of the areas",
+                EngineDamaged: "The connectome can't be edited any more, as an earlier edit left it in an unknown state",
+                ConnectomeEditFailed: "The connectome could not remove an area",
             },
         },
     },

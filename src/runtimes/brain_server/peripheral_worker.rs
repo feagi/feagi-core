@@ -23,7 +23,7 @@ use feagi_connectome::connectome_burst::burst_basis::neuron_io::{
     BurstInputArea, BurstLoopState, BurstOutput, BurstOutputChoice, NeuronSignal, PeripheralNeuronIo,
 };
 use feagi_genome::basis::cortical_unit::UnitAreaRole;
-use feagi_genome::genome_worker::genome_server::unit_areas::{FoundUnitArea, UnitAreasError, UnitAreasQuestion, UnitAreasRequester};
+use feagi_genome::genome_worker::genome_server::unit_areas::{FoundUnitArea, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester};
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
 use feagi_interop::transport::zenoh::zenoh_worker_builder::{ZenohStdWorker, ZenohWorkerRequests};
 use feagi_interop::transport::zenoh::zenoh_worker_requests::{
@@ -239,6 +239,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             self.next_question = self.next_question.wrapping_add(1);
             let question = UnitAreasQuestion {
                 number: self.next_question,
+                kind: UnitAreasQuestionKind::Find,
                 units: request.units.to_vec(),
             };
             if self.unit_areas.questions.try_send(question).is_err() {

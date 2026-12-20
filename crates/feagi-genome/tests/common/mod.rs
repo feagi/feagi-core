@@ -41,6 +41,8 @@ use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBu
 
 pub type FIQ = FeagiIndexQuantizationStandard;
 
+pub mod real_brain;
+
 #[allow(dead_code)] // Not every test file uses these
 pub const ROOT_NAME: &str = "Mapped Genome";
 #[allow(dead_code)]

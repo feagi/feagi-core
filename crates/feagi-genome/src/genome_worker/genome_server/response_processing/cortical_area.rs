@@ -4,7 +4,9 @@ use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
 use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
-use crate::data::genomes::designer::{CreateCorticalAreaError, GenomeDesigner, SetCorticalPropertiesError};
+use crate::data::genomes::designer::{voxel_dimensions, CreateCorticalAreaError, DeleteCorticalAreasError, GenomeConnectomeEditError, GenomeDesigner, ResizeCorticalAreaError, SetCorticalPropertiesError};
+use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditError;
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeError;
 use crate::data::containers::cortical_area::CorticalAreaContainer;
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
@@ -13,7 +15,7 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use feagi_connectome::connectome_basis::visualization::CorticalAreaVisualizationContext;
 use std::collections::HashMap;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
+use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
@@ -295,10 +297,10 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     CorticalAreaRequestCategory::not_implemented_response(&request)
                 }
                 CorticalAreaRequests::DeleteCorticalArea(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
+                    CorticalAreaResponses::DeleteCorticalArea(delete_one_cortical_area(graph, &m.cortical_id).await)
                 }
                 CorticalAreaRequests::DeleteMultiCorticalArea(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
+                    CorticalAreaResponses::DeleteMultiCorticalArea(delete_several_cortical_areas(graph, &m.cortical_ids).await)
                 }
             }
         }
@@ -306,13 +308,16 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
 }
 
 /// Creates an Interconnect area of the Feagi Legacy (32 bit) neuron model
-// TODO other types. `sub_group_id` can ask for a memory area, but every area is created as above
+// TODO other types. A memory area is refused until it can be created
 async fn create_custom_cortical_area<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     request: &CreateCustomCorticalAreaFeagiRequestMessage,
 ) -> Result<CreateCustomCorticalAreaFeagiRequestMessageResponse, CreateCustomCorticalAreaFeagiRequestMessageError> {
     use CreateCustomCorticalAreaFeagiRequestMessageError as Error;
 
+    if request.sub_group_id.as_deref() == Some("MEMORY") {
+        return Err(Error::MemoryAreaNotSupported);
+    }
     // Text that isn't even a region ID can't be the ID of any region
     let parent_region = BrainRegionID::try_from_uuid_str(&request.brain_region_id).map_err(|_| Error::RegionNotFound)?;
     let dimensions = voxel_dimensions::<FIQ>(request.cortical_dimensions).ok_or(Error::InvalidInput)?;
@@ -335,13 +340,72 @@ async fn create_custom_cortical_area<FIQ: FeagiIndexQuantization>(
         .map_err(|error| match error {
             CreateCorticalAreaError::RegionNotFound(_) => Error::RegionNotFound,
             CreateCorticalAreaError::RegionNotAllowed(_) => Error::RegionNotAllowed,
-            CreateCorticalAreaError::InvalidCorticalID(_) | CreateCorticalAreaError::CollidingCorticalID(_) | CreateCorticalAreaError::Connectome(_) => Error::CreationFailed,
+            CreateCorticalAreaError::Connectome(GenomeConnectomeEditError::EngineDamaged) => Error::EngineDamaged,
+            CreateCorticalAreaError::Connectome(error) => match too_large(&error) {
+                Some((needs_mb, limit_mb)) => Error::BrainTooLarge { needs_mb, limit_mb },
+                None => Error::CreationFailed,
+            },
+            CreateCorticalAreaError::InvalidCorticalID(_) | CreateCorticalAreaError::CollidingCorticalID(_) => Error::CreationFailed,
         })?;
 
     Ok(CreateCustomCorticalAreaFeagiRequestMessageResponse {
-        message: format!("Created cortical area {}", request.cortical_name),
+        message: "Custom cortical area created successfully".to_string(),
         cortical_id: cortical_id.to_base_64(),
         cortical_name: request.cortical_name.clone(),
+    })
+}
+
+/// Deletes one area, with its connections and the twins that go with it
+async fn delete_one_cortical_area<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    cortical_id: &CorticalIdentifierBase64,
+) -> Result<DeleteCorticalAreaFeagiRequestMessageResponse, DeleteCorticalAreaFeagiRequestMessageError> {
+    use DeleteCorticalAreaFeagiRequestMessageError as Error;
+    let id = find_cortical_id(graph, cortical_id).ok_or(Error::CorticalAreaNotFound)?;
+    graph.delete_cortical_areas(&[id]).await.map_err(|error| match error {
+        DeleteCorticalAreasError::EmptyList | DeleteCorticalAreasError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
+        DeleteCorticalAreasError::CoreAreaNotDeletable(_) => Error::CoreAreaNotDeletable,
+        DeleteCorticalAreasError::TwinBelongsToMemory(_) => Error::TwinBelongsToMemory,
+        DeleteCorticalAreasError::AreaUsedByAgent(_) => Error::AreaUsedByAgent,
+        DeleteCorticalAreasError::EngineRefusedRemoval(_) => Error::EngineRefusedRemoval,
+        DeleteCorticalAreasError::EngineDamaged => Error::EngineDamaged,
+        DeleteCorticalAreasError::Connectome(_) => Error::ConnectomeEditFailed,
+    })?;
+    Ok(DeleteCorticalAreaFeagiRequestMessageResponse { message: "Cortical area deleted".to_string() })
+}
+
+/// Deletes several areas. All are checked first, so one that can't go refuses all
+async fn delete_several_cortical_areas<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    cortical_ids: &[CorticalIdentifierBase64],
+) -> Result<DeleteMultiCorticalAreaFeagiRequestMessageResponse, DeleteMultiCorticalAreaFeagiRequestMessageError> {
+    use DeleteMultiCorticalAreaFeagiRequestMessageError as Error;
+    if cortical_ids.is_empty() {
+        return Err(Error::InvalidInput);
+    }
+    let mut asked: Vec<&CorticalIdentifierBase64> = Vec::with_capacity(cortical_ids.len());
+    let mut ids: Vec<CorticalIdentifier> = Vec::with_capacity(cortical_ids.len());
+    for cortical_id in cortical_ids {
+        let id = find_cortical_id(graph, cortical_id).ok_or(Error::CorticalAreaNotFound)?;
+        // The same area twice counts once
+        if !ids.contains(&id) {
+            ids.push(id);
+            asked.push(cortical_id);
+        }
+    }
+    graph.delete_cortical_areas(&ids).await.map_err(|error| match error {
+        DeleteCorticalAreasError::EmptyList => Error::InvalidInput,
+        DeleteCorticalAreasError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
+        DeleteCorticalAreasError::CoreAreaNotDeletable(_) => Error::CoreAreaNotDeletable,
+        DeleteCorticalAreasError::TwinBelongsToMemory(_) => Error::TwinBelongsToMemory,
+        DeleteCorticalAreasError::AreaUsedByAgent(_) => Error::AreaUsedByAgent,
+        DeleteCorticalAreasError::EngineRefusedRemoval(_) => Error::EngineRefusedRemoval,
+        DeleteCorticalAreasError::EngineDamaged => Error::EngineDamaged,
+        DeleteCorticalAreasError::Connectome(_) => Error::ConnectomeEditFailed,
+    })?;
+    Ok(DeleteMultiCorticalAreaFeagiRequestMessageResponse {
+        message: format!("Deleted {} cortical areas", asked.len()),
+        cortical_ids: asked.iter().map(|id| id.as_str()).collect::<Vec<_>>().join(", "),
     })
 }
 
@@ -365,8 +429,58 @@ fn edited_neural_properties<FIQ: FeagiIndexQuantization>(
     Ok(Some(properties))
 }
 
-/// Applies everything given. The neural parameters go first as only they can fail, so an error
-/// changes nothing
+/// Everything that can be known about a change before anything is changed, so a refusal changes nothing
+fn check_cortical_area_changes<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    cortical_id: &CorticalIdentifier,
+    changes: &CorticalAreaChanges,
+) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
+    edited_neural_properties(graph, cortical_id, changes)?;
+    if let Some(dimensions) = requested_dimensions(changes)? {
+        graph.check_resize(cortical_id, dimensions, changes.neurons_per_voxel).map_err(resize_error)?;
+    }
+    Ok(())
+}
+
+/// The dimensions asked for, if any. An error if they were not whole numbers
+fn requested_dimensions(changes: &CorticalAreaChanges) -> Result<Option<[u32; 3]>, EditCorticalAreaFeagiRequestMessageError> {
+    match &changes.cortical_dimensions {
+        None => Ok(None),
+        Some(dimensions) => dimensions.as_arr().map(Some).ok_or(EditCorticalAreaFeagiRequestMessageError::InvalidInput),
+    }
+}
+
+/// The megabytes the brain would need, and the most it may, if that is why the connectome refused
+fn too_large<FIQ: FeagiIndexQuantization>(error: &GenomeConnectomeEditError<FIQ>) -> Option<(u64, u64)> {
+    let GenomeConnectomeEditError::Edit(ConnectomeEditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { needed_bytes, most_bytes })) = error else {
+        return None;
+    };
+    // Rounded up, so a brain that is refused never shows as fitting
+    Some((needed_bytes.div_ceil(1 << 20), most_bytes.div_ceil(1 << 20)))
+}
+
+fn resize_error<FIQ: FeagiIndexQuantization>(error: ResizeCorticalAreaError<FIQ>) -> EditCorticalAreaFeagiRequestMessageError {
+    use EditCorticalAreaFeagiRequestMessageError as Error;
+    match error {
+        ResizeCorticalAreaError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
+        ResizeCorticalAreaError::CoreAreaNotResizable(_) => Error::CoreAreaNotResizable,
+        ResizeCorticalAreaError::ResizeAreaFeedsMemory(_) => Error::ResizeAreaFeedsMemory,
+        ResizeCorticalAreaError::UnitAreaNotResizable(_) => Error::UnitAreaNotResizable,
+        ResizeCorticalAreaError::AreaUsedByAgent(_) => Error::AreaUsedByAgent,
+        ResizeCorticalAreaError::InvalidDimensions | ResizeCorticalAreaError::RuleCannotSpawnMapper => Error::InvalidInput,
+        ResizeCorticalAreaError::DensityNotSupported => Error::DensityNotSupported,
+        ResizeCorticalAreaError::TooManySynapses => Error::TooManySynapses,
+        ResizeCorticalAreaError::EngineDamaged => Error::EngineDamaged,
+        ResizeCorticalAreaError::Connectome(error) => match too_large(&error) {
+            Some((needs_mb, limit_mb)) => Error::BrainTooLarge { needs_mb, limit_mb },
+            None if matches!(&error, GenomeConnectomeEditError::Edit(ConnectomeEditError::ConnectomeReshapingError(ConnectomeReshapeError::TooManySynapses))) => Error::TooManySynapses,
+            None => Error::ConnectomeEditFailed,
+        },
+    }
+}
+
+/// Applies everything given. What can be known is checked first. Then the neural parameters go, then the dimensions, then the
+/// rest, which only the genome knows of
 async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     cortical_id: &CorticalIdentifier,
@@ -374,6 +488,7 @@ async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
 ) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
     use EditCorticalAreaFeagiRequestMessageError as Error;
 
+    check_cortical_area_changes(graph, cortical_id, changes)?;
     if let Some(properties) = edited_neural_properties(graph, cortical_id, changes)? {
         graph
             .set_editable_cortical_properties(cortical_id, NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)))
@@ -381,8 +496,12 @@ async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
             .map_err(|error| match error {
                 SetCorticalPropertiesError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
                 SetCorticalPropertiesError::MismatchedNeuronModel(_) => Error::UnsupportedNeuronModel,
+                SetCorticalPropertiesError::Connectome(GenomeConnectomeEditError::EngineDamaged) => Error::EngineDamaged,
                 SetCorticalPropertiesError::Connectome(_) => Error::ConnectomeEditFailed,
             })?;
+    }
+    if let Some(dimensions) = requested_dimensions(changes)? {
+        graph.resize_cortical_area(cortical_id, dimensions, changes.neurons_per_voxel).await.map_err(resize_error)?;
     }
 
     // Only the genome knows of these
@@ -390,8 +509,8 @@ async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
     if let Some(name) = &changes.cortical_name {
         area.metadata.name = name.clone();
     }
-    if let Some(coordinates) = changes.coordinates_3d {
-        area.positioning.position_3d = GenomeObjectCoordinate3D::new_from_array(coordinates.map(i64::from));
+    if let Some(coordinates) = &changes.coordinates_3d {
+        area.positioning.position_3d = GenomeObjectCoordinate3D::new_from_array(coordinates.as_arr().map(i64::from));
     }
     if let Some(position) = position_2d_if_defined(changes.coordinates_2d) {
         area.positioning.position_2d = position;
@@ -429,7 +548,7 @@ async fn edit_multiple_cortical_areas<FIQ: FeagiIndexQuantization>(
         }
     }
     for (cortical_id, changes) in &edits {
-        edited_neural_properties(graph, cortical_id, changes)?;
+        check_cortical_area_changes(graph, cortical_id, changes)?;
     }
 
     // TODO send these to the connectome together. Currently each waits for its own reply, and resumes
@@ -647,16 +766,6 @@ fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, 
         cortical_dimensions_per_device: None,
         visualization_voxel_granularity: None,
     })
-}
-
-/// The dimensions of an area with a single neuron per voxel. None if any are zero, or if there would
-/// be more neurons than can be indexed
-fn voxel_dimensions<FIQ: FeagiIndexQuantization>([x, y, z]: [u32; 3]) -> Option<DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant>> {
-    let number_neurons = u128::from(x) * u128::from(y) * u128::from(z);
-    if number_neurons == 0 || number_neurons > FIQ::NeuronIndexCountQuant::QUANT_MAX_USIZE as u128 {
-        return None;
-    }
-    Some(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([x as usize, y as usize, z as usize, 1]))
 }
 
 fn cortical_group_and_type(cortical_id: &CorticalIdentifier) -> (&'static str, &'static str) {

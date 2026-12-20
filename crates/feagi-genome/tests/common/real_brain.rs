@@ -1,0 +1,349 @@
+//! A real burst engine behind a real genome manager, for tests that edit cortical areas through requests. The engine reports how many neurons
+//! and synapses it holds, which must be what the genome says
+#![allow(dead_code)] // Not every test file uses everything
+
+use super::FIQ;
+use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
+use feagi_basis::parallelism::block_on_thread;
+use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
+use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use feagi_basis::target_frequency::TargetFrequency;
+use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
+use feagi_connectome::connectome_burst::burst_basis::burst_engine::BurstEngine;
+use feagi_connectome::connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
+use feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstEngineNeuronIo;
+use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
+use feagi_connectome::connectome_burst::npu_workers::std_single_engine::NeuronProcessorSingleEngineWorkerBuilder;
+use feagi_genome::basis::brain_region::BrainRegionID;
+use feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
+use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
+use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
+use feagi_genome::data::containers::GenomeObjectMetadata;
+use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
+use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use feagi_genome::genome_worker::genome_server::requests::category_structs::GenomeManagerRequesters;
+use feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
+use std::collections::HashMap;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+type InnerEngine = CPURayonBurstEngine<FIQ, ()>;
+type Worker = FeagiWorker<FeagiStdThreadSpawner, FeagiRequestResponseChannelsAllocBackend, (), ()>;
+
+/// How long a test waits for a condition before it gives up. Only reached if something is broken
+pub const WAIT_LIMIT: Duration = Duration::from_secs(60);
+
+pub struct CountingEngineParameters {
+    /// How many neurons and synapses it holds, sent after a burst when they changed
+    pub counts: Sender<(usize, usize)>,
+}
+
+/// The real engine, which reports what it holds
+pub struct CountingEngine {
+    inner: InnerEngine,
+    parameters: CountingEngineParameters,
+    last_counts: (usize, usize),
+}
+
+impl BurstEngineNeuronIo<FIQ> for CountingEngine {}
+
+impl BurstEngine<FIQ, ()> for CountingEngine {
+    type InitParameters = CountingEngineParameters;
+    type InitError = CPURayonBurstEngineInitError;
+    type ConnectomeData = <InnerEngine as BurstEngine<FIQ, ()>>::ConnectomeData;
+    type ConnectomeAllocator = <InnerEngine as BurstEngine<FIQ, ()>>::ConnectomeAllocator;
+
+    async fn init_burst_engine(parameters: Self::InitParameters, engine_index: BurstEngineIndex, visualization_transmitter: ()) -> Result<Self, Self::InitError> {
+        let inner = <InnerEngine as BurstEngine<FIQ, ()>>::init_burst_engine(CPURayonBurstEngineInitParameters::default(), engine_index, visualization_transmitter).await?;
+        Ok(Self { inner, parameters, last_counts: (usize::MAX, usize::MAX) })
+    }
+
+    fn get_connectome_allocator_and_connectome_data(&mut self) -> (&mut Self::ConnectomeAllocator, &mut Self::ConnectomeData) {
+        self.inner.get_connectome_allocator_and_connectome_data()
+    }
+
+    async fn run_burst(&mut self, send_visualization: bool) {
+        self.inner.run_burst(send_visualization).await;
+        let (_, data) = self.inner.get_connectome_allocator_and_connectome_data();
+        let counts = (data.phase_2_neuron_dynamics.neuron_indexes_dynamics.len(), data.phase_5_synapse_dynamics.synapses.len());
+        if counts != self.last_counts {
+            self.last_counts = counts;
+            let _ = self.parameters.counts.send(counts);
+        }
+    }
+}
+
+pub fn layout(dimensions: [usize; 3]) -> NeuronLayoutVoxel<FIQ> {
+    NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([dimensions[0], dimensions[1], dimensions[2], 1]))
+}
+
+pub fn id<CST: CorticalSubType>(number: u8, other: u8) -> CorticalIdentifier {
+    CorticalIdentifier::try_new_id_from_bytes::<CST>([number, other, 3, 4, 5, number ^ other]).unwrap()
+}
+
+/// What a genome of the tests holds, as the ids and sizes the tests refer to
+pub struct Layout {
+    pub root: BrainRegionID,
+    pub region: BrainRegionID,
+    pub power: CorticalIdentifier,
+    /// With their dimensions
+    pub areas: Vec<(CorticalIdentifier, [usize; 3])>,
+}
+
+/// A power area, `number_areas` areas of varying small sizes in an inner region, and `number_mappings` all to all mappings between them
+/// that the generator `next` picks, onto themselves too
+pub fn genome(number_areas: usize, number_mappings: usize, mut next: impl FnMut(usize) -> usize) -> (GenomeStorageLiteOrFull<FIQ>, Layout) {
+    let mut builder = GenomeBuilder::<FIQ>::init_void(
+        GenomeObjectMetadata::new("Test genome".to_string(), String::new()),
+        TargetFrequency::new_from_frequency(1000.0).unwrap(),
+        BrainRegionIDBuilder::default(),
+    );
+    let root = *builder.get_root_region_id();
+    let region = builder.add_brain_region(GenomeObjectMetadata::new("Inner".to_string(), String::new()), Default::default(), root, BrainRegionIDBuilder::default()).unwrap();
+    let power = builder
+        .add_cortical_area_with_spawning_request(
+            GenomeObjectMetadata::new("Power".to_string(), String::new()),
+            Default::default(),
+            root,
+            CSTFoundationPower::new_default_spawning_request_for::<FIQ, NMExclusivePowerQuantFloat32>(()),
+        )
+        .unwrap();
+    let mut areas = Vec::new();
+    for number in 0..number_areas {
+        let dimensions = [1 + next(4), 1 + next(4), 1 + next(3)];
+        let mut generator = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::spawn_neurogenesis_generator::<
+            FIQ,
+            <CSTProcessingInterconnect as CorticalSubType>::NeuronLayoutDefault<FIQ>,
+        >();
+        generator.neuron_layout = layout(dimensions);
+        let neurogenesis = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::wrap_for_subtype::<NMNeurogenesisGeneratorTag<FIQ>>(generator);
+        let area = builder
+            .add_cortical_area_with_neurogenesis_and_specific_id(
+                GenomeObjectMetadata::new(format!("Area {number}"), String::new()),
+                Default::default(),
+                region,
+                id::<CSTProcessingInterconnect>(number as u8, 0),
+                CSTProcessingInterconnect::new_spawning_request::<FIQ, NMNeurogenesisGeneratorTag<FIQ>>(neurogenesis, ()).export_internal_neurogenesis(),
+            )
+            .unwrap();
+        areas.push((area, dimensions));
+    }
+    // Power feeds the first, so that something fires
+    let power_layout = <CSTFoundationPower as CorticalSubType>::NeuronLayoutDefault::<FIQ>::default_neuron_layout();
+    let mapper = ConnectivityRuleMapperAllToAll::init_generator(power_layout, layout(areas[0].1), ()).unwrap().into_enum();
+    let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
+    builder
+        .add_cortical_mapping_entry_voxel_to_voxel(power, areas[0].0, ConnectivityRuleIdentifier::AllToAll, SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(), None)
+        .unwrap();
+    let mut mapped: Vec<(usize, usize)> = Vec::new();
+    while mapped.len() < number_mappings {
+        let (from, to) = (next(number_areas), next(number_areas));
+        if mapped.contains(&(from, to)) {
+            continue;
+        }
+        mapped.push((from, to));
+        let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout(areas[from].1), layout(areas[to].1), ()).unwrap().into_enum();
+        let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
+        builder
+            .add_cortical_mapping_entry_voxel_to_voxel(areas[from].0, areas[to].0, ConnectivityRuleIdentifier::AllToAll, SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(), None)
+            .unwrap();
+    }
+    (GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite()), Layout { root, region, power, areas })
+}
+
+pub struct RealBrain {
+    processor: Worker,
+    genome_manager: Worker,
+    pub requesters: GenomeManagerRequesters<FeagiRequestResponseChannelsAllocBackend>,
+    counts: Receiver<(usize, usize)>,
+    last_counts: (usize, usize),
+}
+
+impl RealBrain {
+    pub fn start(genome: GenomeStorageLiteOrFull<FIQ>) -> Self {
+        let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
+        let (counts_sender, counts) = channel();
+        let builder = NeuronProcessorSingleEngineWorkerBuilder::<FIQ, (), CountingEngine> {
+            initial_target_frequency: frequency,
+            initial_visualization_frequency: frequency,
+            engine_init_parameters: CountingEngineParameters { counts: counts_sender },
+            neuron_io: None,
+        };
+        let (_visualization, (connectome_requester, connectome_responder)) = builder.spawn_related_channel_pairs();
+        let (processor, ()) = builder.build_worker(&FeagiStdThreadSpawner, ((), connectome_responder)).unwrap();
+        let genome_builder = GenomeManagerWorkerBuilder::with_genome(genome);
+        let (requesters, responders) = genome_builder.spawn_related_channel_pairs();
+        let (genome_manager, ()) = genome_builder.build_worker(&FeagiStdThreadSpawner, (responders, connectome_requester)).unwrap();
+        Self { processor, genome_manager, requesters, counts, last_counts: (0, 0) }
+    }
+
+    pub fn stop(mut self) {
+        block_on_thread(self.genome_manager.stop()).unwrap();
+        self.genome_manager.join().unwrap();
+        block_on_thread(self.processor.stop()).unwrap();
+        self.processor.join().unwrap();
+    }
+
+    pub fn burst_count(&mut self) -> u64 {
+        let request = BurstEngineRequests::ReadBurstCounter(ReadBurstCounterFeagiRequestMessage {});
+        let BurstEngineResponses::ReadBurstCounter(Ok(response)) = block_on_thread(self.requesters.burst_engine.make_request(request)).unwrap() else { panic!("not read") };
+        response.burst_count
+    }
+
+    pub fn is_paused(&mut self) -> bool {
+        let request = BurstEngineRequests::ReadConfig(ReadConfigFeagiRequestMessage {});
+        let BurstEngineResponses::ReadConfig(Ok(config)) = block_on_thread(self.requesters.burst_engine.make_request(request)).unwrap() else { panic!("not read") };
+        config.is_paused
+    }
+
+    /// Whether the engine runs bursts, within a time
+    pub fn is_bursting(&mut self) -> bool {
+        let before = self.burst_count();
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(5) {
+            if self.burst_count() > before + 2 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        false
+    }
+
+    /// What the engine holds, once it burst after the last edit
+    pub fn engine_counts(&mut self) -> (usize, usize) {
+        assert!(self.is_bursting(), "the engine does not burst");
+        while let Ok(counts) = self.counts.try_recv() {
+            self.last_counts = counts;
+        }
+        self.last_counts
+    }
+
+    /// The area geometry as JSON, by base 64 ID
+    pub fn geometry(&mut self) -> serde_json::Value {
+        let request = CorticalAreaRequests::ReadCorticalAreaGeometry(ReadCorticalAreaGeometryFeagiRequestMessage {});
+        let CorticalAreaResponses::ReadCorticalAreaGeometry(Ok(geometry)) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("geometry could not be read") };
+        serde_json::to_value(&geometry).unwrap()
+    }
+
+    pub fn mapping_pairs(&mut self) -> Vec<[String; 2]> {
+        let request = CorticalMappingRequests::ReadMappingList(ReadMappingListFeagiRequestMessage {});
+        let CorticalMappingResponses::ReadMappingList(Ok(list)) = block_on_thread(self.requesters.cortical_mapping.make_request(request)).unwrap() else { panic!("mappings could not be read") };
+        let mut pairs: Vec<[String; 2]> = list.mappings.iter().map(|[from, to]| [from.as_str().to_string(), to.as_str().to_string()]).collect();
+        pairs.sort();
+        pairs
+    }
+
+    pub fn region_areas(&mut self, region: &BrainRegionID) -> Vec<String> {
+        let request = RegionRequests::ReadRegion(ReadRegionFeagiRequestMessage { region_id: region.to_uuid_string() });
+        let RegionResponses::ReadRegion(Ok(region)) = block_on_thread(self.requesters.region.make_request(request)).unwrap() else { panic!("region could not be read") };
+        let mut areas = region.areas.clone();
+        areas.sort();
+        areas
+    }
+
+    /// Where each area starts in the visualization, by base 64 ID, and the change counter
+    pub fn visualization(&mut self) -> (u16, HashMap<String, u64>) {
+        let request = CorticalAreaRequests::ReadVisualizationContext(ReadVisualizationContextFeagiRequestMessage {});
+        let CorticalAreaResponses::ReadVisualizationContext(Ok(context)) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("not read") };
+        (context.change_counter, context.read_start_byte_indexes.iter().map(|(id, start)| (id.as_str().to_string(), *start)).collect())
+    }
+
+    /// Everything that can be read of the genome, as text, in an order that does not depend on the maps
+    pub fn dump(&mut self, regions: &[BrainRegionID]) -> String {
+        let geometry = self.geometry();
+        let mut areas: Vec<String> = geometry.as_object().unwrap().iter().map(|(id, area)| format!("{id} {area}")).collect();
+        areas.sort();
+        let (counter, starts) = self.visualization();
+        let mut starts: Vec<_> = starts.into_iter().collect();
+        starts.sort();
+        let in_regions: Vec<Vec<String>> = regions.iter().map(|region| self.region_areas(region)).collect();
+        format!("{areas:?}\n{:?}\n{in_regions:?}\n{counter} {starts:?}", self.mapping_pairs())
+    }
+
+    /// What the genome says the engine holds: neurons and synapses, found by the geometry and the mapping pairs, each of which is all to all
+    pub fn genome_counts(&mut self) -> (usize, usize) {
+        let geometry = self.geometry();
+        let size = |id: &str| -> usize { geometry[id]["cortical_dimensions"].as_array().unwrap().iter().map(|side| side.as_u64().unwrap() as usize).product() };
+        let neurons = geometry.as_object().unwrap().keys().map(|id| size(id)).sum();
+        let synapses = self.mapping_pairs().iter().map(|[from, to]| size(from) * size(to)).sum();
+        (neurons, synapses)
+    }
+
+    pub fn check_counts(&mut self) {
+        let genome = self.genome_counts();
+        assert_eq!(self.engine_counts(), genome, "neurons and synapses of the engine and of the genome");
+    }
+}
+
+/// The calls, answered as JSON: what the reply holds, or the name of the error
+impl RealBrain {
+    pub fn create(&mut self, region: &BrainRegionID, dimensions: [u32; 3], sub_group: Option<&str>) -> Result<serde_json::Value, serde_json::Value> {
+        let request = CorticalAreaRequests::CreateCustomCorticalArea(CreateCustomCorticalAreaFeagiRequestMessage {
+            cortical_name: "Created".to_string(),
+            cortical_dimensions: dimensions,
+            coordinates_3d: [1, 2, 3],
+            coordinates_2d: None,
+            brain_region_id: region.to_uuid_string(),
+            cortical_sub_group: None,
+            sub_group_id: sub_group.map(str::to_string),
+            cortical_group: Some("CUSTOM".to_string()),
+        });
+        let CorticalAreaResponses::CreateCustomCorticalArea(result) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("wrong response") };
+        as_json(result)
+    }
+
+    /// `changes` are the keys of the body of the call, without the ID
+    pub fn edit(&mut self, id: &str, changes: serde_json::Value) -> Result<serde_json::Value, serde_json::Value> {
+        let mut body = changes;
+        body["cortical_id"] = serde_json::Value::String(id.to_string());
+        let edit = serde_json::from_value(body).unwrap();
+        let request = CorticalAreaRequests::EditCorticalArea(EditCorticalAreaFeagiRequestMessage { edit });
+        let CorticalAreaResponses::EditCorticalArea(result) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("wrong response") };
+        as_json(result)
+    }
+
+    /// `body` is the body of the call
+    pub fn edit_multi(&mut self, body: serde_json::Value) -> Result<serde_json::Value, serde_json::Value> {
+        let edit = serde_json::from_value(body).unwrap();
+        let request = CorticalAreaRequests::EditMultiCorticalArea(EditMultiCorticalAreaFeagiRequestMessage { edit });
+        let CorticalAreaResponses::EditMultiCorticalArea(result) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("wrong response") };
+        as_json(result)
+    }
+
+    pub fn delete(&mut self, id: &str) -> Result<serde_json::Value, serde_json::Value> {
+        let cortical_id = id.parse::<CorticalIdentifierBase64>().unwrap();
+        let request = CorticalAreaRequests::DeleteCorticalArea(DeleteCorticalAreaFeagiRequestMessage { cortical_id });
+        let CorticalAreaResponses::DeleteCorticalArea(result) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("wrong response") };
+        as_json(result)
+    }
+
+    pub fn delete_many(&mut self, ids: &[&str]) -> Result<serde_json::Value, serde_json::Value> {
+        let cortical_ids = ids.iter().map(|id| id.parse::<CorticalIdentifierBase64>().unwrap()).collect();
+        let request = CorticalAreaRequests::DeleteMultiCorticalArea(DeleteMultiCorticalAreaFeagiRequestMessage { cortical_ids });
+        let CorticalAreaResponses::DeleteMultiCorticalArea(result) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("wrong response") };
+        as_json(result)
+    }
+}
+
+fn as_json<T: serde::Serialize, E: serde::Serialize>(result: Result<T, E>) -> Result<serde_json::Value, serde_json::Value> {
+    result.map(|reply| serde_json::to_value(reply).unwrap()).map_err(|error| serde_json::to_value(error).unwrap())
+}
+
+pub fn base_64(id: &CorticalIdentifier) -> CorticalIdentifierBase64 {
+    id.to_base_64()
+}

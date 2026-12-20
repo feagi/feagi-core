@@ -1,6 +1,7 @@
 //! Finds the cortical areas of sensor and motor units, for whatever connects bodies to the brain. Not a request
 //! category, as the answer is only of use next to the burst engine
 
+use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, Frames, Unit, UnitArea};
 use crate::data::genomes::designer::GenomeDesigner;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelBuilder;
@@ -19,11 +20,28 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 /// How many questions and answers can wait
 const CHANNEL_SLOTS: usize = 4;
 
-/// Asks for the areas of these units
+/// What a question is for
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UnitAreasQuestionKind {
+    /// Asks for the areas of the units. The genome manager notes them as used under the number of the question, so they can't be
+    /// deleted or resized, until the number is released
+    #[default]
+    Find,
+    /// Says the areas found under the number are not used any more. Only the number counts, nothing is answered, and an
+    /// unknown number is ignored
+    Release,
+}
+
+// TODO the peripheral worker has to send a `Release` with the number of the question when a registration ends, and when an answer
+//  came too late to be used. Until it does, every area that was found stays noted as used and can't be deleted or resized
+
+/// Asks for the areas of these units, or says they are not used any more
 #[derive(Debug, Default)]
 pub struct UnitAreasQuestion {
     /// Given back with the answer
     pub number: u32,
+    pub kind: UnitAreasQuestionKind,
+    /// Only for `Find`
     pub units: Vec<CorticalUnitSpawnRequest>,
 }
 
@@ -116,10 +134,18 @@ pub fn create_unit_areas_channels<FIQ: FeagiIndexQuantization>() -> (UnitAreasRe
 
 impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
     /// Answers the next question, if there is one. Returns whether one was answered
-    pub(crate) fn answer_next(&self, genome: &GenomeDesigner<FIQ>) -> bool {
+    pub(crate) fn answer_next(&self, genome: &mut GenomeDesigner<FIQ>) -> bool {
         let Ok(question) = self.questions.try_recv_ref() else { return false };
+        if question.kind == UnitAreasQuestionKind::Release {
+            genome.release_areas_used_by_agent(question.number);
+            return true;
+        }
         let (areas, refused) = match find_unit_areas(genome, &question.units) {
-            Ok(areas) => (areas, None),
+            Ok((areas, ids)) => {
+                // Noted before the answer is sent, and by the same loop that deletes, so nothing can delete them in between
+                genome.note_areas_used_by_agent(question.number, ids);
+                (areas, None)
+            }
             Err(error) => (Vec::new(), Some(error)),
         };
         let answer = UnitAreasAnswer {
@@ -136,8 +162,9 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
 fn find_unit_areas<FIQ: FeagiIndexQuantization>(
     genome: &GenomeDesigner<FIQ>,
     units: &[CorticalUnitSpawnRequest],
-) -> Result<Vec<FoundUnitArea<FIQ>>, UnitAreasError> {
+) -> Result<(Vec<FoundUnitArea<FIQ>>, Vec<CorticalIdentifier>), UnitAreasError> {
     let mut found = Vec::new();
+    let mut ids = Vec::new();
     for (unit, request) in units.iter().enumerate() {
         let unit = unit as u8;
         let checked = request.check().map_err(|_| UnitAreasError::UnitRefused { unit })?;
@@ -145,10 +172,10 @@ fn find_unit_areas<FIQ: FeagiIndexQuantization>(
         for asked in checked.areas(0) {
             let asked_area = asked.unit_area();
             let area = asked_area.area();
-            let (container, context) = genome
+            let (cortical_id, (container, context)) = genome
                 .get_cortical_areas()
-                .values()
-                .find(|(container, _)| {
+                .iter()
+                .find(|(_, (container, _))| {
                     container
                         .get_unit_area()
                         .is_some_and(|unit_area| unit_area.occupies_same_place(&asked_area))
@@ -184,6 +211,7 @@ fn find_unit_areas<FIQ: FeagiIndexQuantization>(
                     found: size,
                 });
             }
+            ids.push(*cortical_id);
             found.push(FoundUnitArea {
                 unit,
                 unit_area,
@@ -193,7 +221,7 @@ fn find_unit_areas<FIQ: FeagiIndexQuantization>(
             });
         }
     }
-    Ok(found)
+    Ok((found, ids))
 }
 
 /// Other codings need rules that are not there yet: changes since the last frame have to be added up, and

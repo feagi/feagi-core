@@ -1,0 +1,189 @@
+//! The real designer brain server, called over HTTP while its bursts run at 1,000 Hz: creating, moving, resizing and deleting cortical
+//! areas. Every reply has the fields of the old interface, the lists agree afterwards, and the bursts go on
+#![cfg(feature = "runtime_feagi_design_server")]
+
+use core::time::Duration;
+use feagi_basis::parallelism::block_on_thread;
+use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use feagi_basis::target_frequency::TargetFrequency;
+use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
+use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
+use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
+use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::time::Instant;
+
+type FIQ = FeagiIndexQuantizationLegacy;
+
+fn free_address() -> SocketAddr {
+    TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr()).expect("a free port")
+}
+
+/// Sends one HTTP request, and gives the status and the body of the reply as JSON, or as text if it is not JSON
+fn call(address: SocketAddr, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
+    let mut stream = TcpStream::connect(address).expect("server accepts connections");
+    let body = body.map(Value::to_string).unwrap_or_default();
+    write!(stream, "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    let status = response.split(' ').nth(1).and_then(|code| code.parse().ok()).expect("response has a status line");
+    let text = response.split_once("\r\n\r\n").map(|(_, body)| body.trim().to_string()).unwrap_or_default();
+    (status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
+}
+
+fn burst_count(address: SocketAddr) -> u64 {
+    let (status, body) = call(address, "GET", "/v1/burst_engine/burst_counter", None);
+    assert_eq!(status, 200, "{body}");
+    body["burst_count"].as_u64().unwrap()
+}
+
+/// That bursts are run, shortly after the call
+fn assert_bursting(address: SocketAddr) {
+    let before = burst_count(address);
+    let start = Instant::now();
+    while burst_count(address) < before + 3 {
+        assert!(start.elapsed() < Duration::from_secs(5), "the bursts stand still");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn geometry(address: SocketAddr) -> Value {
+    let (status, body) = call(address, "GET", "/v1/cortical_area/cortical_area/geometry", None);
+    assert_eq!(status, 200, "{body}");
+    body
+}
+
+/// Where each area starts in the visualization, and the change counter
+fn visualization(address: SocketAddr) -> (u64, Value) {
+    let (status, body) = call(address, "GET", "/v1/cortical_area/visualization_context", None);
+    assert_eq!(status, 200, "{body}");
+    (body["change_counter"].as_u64().unwrap(), body["read_start_byte_indexes"].clone())
+}
+
+fn assert_visualization_follows_areas(address: SocketAddr) {
+    let areas = geometry(address);
+    let (_, starts) = visualization(address);
+    assert_eq!(starts.as_object().unwrap().len(), areas.as_object().unwrap().len());
+    let mut places: Vec<u64> = starts.as_object().unwrap().values().map(|start| start.as_u64().unwrap()).collect();
+    places.sort();
+    assert_eq!(places[0], 0);
+    assert!(places.windows(2).all(|pair| pair[0] < pair[1]), "two areas start in the same place: {places:?}");
+}
+
+#[test]
+fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
+    let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(frequency).export_as_storage_genome_lite();
+    let region = genome.get_inner_brain_regions().keys().next().unwrap().to_uuid_string();
+    let address = free_address();
+    let mut zenoh = ZenohConfigurationBuilder::new();
+    zenoh.set_ws_server_bind(free_address());
+    let builder = DesignerBrainServerWorkerBuilder {
+        rest_server_socket: address,
+        rest_web_page_access: WebPageAccess::default(),
+        zenoh_configuration: zenoh.build().unwrap(),
+        initial_genome: GenomeStorageLiteOrFull::Lite(genome),
+        run_seed: 0,
+    };
+    let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+
+    // Waits for the first bursts
+    let start = Instant::now();
+    loop {
+        let (status, body) = call(address, "GET", "/v1/burst_engine/status", None);
+        if status == 200 && body["active"] == json!(true) && burst_count(address) > 3 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "the engine never answered: {body}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let areas_before = geometry(address).as_object().unwrap().len();
+
+    // Create
+    let create = json!({"cortical_name": "Over HTTP", "cortical_dimensions": [2, 3, 4], "coordinates_3d": [1, 2, 3], "brain_region_id": region});
+    let (status, created) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&create));
+    println!("POST custom_cortical_area {status} {created}");
+    assert_eq!(status, 200);
+    assert_eq!(created["message"], "Custom cortical area created successfully");
+    let id = created["cortical_id"].as_str().unwrap().to_string();
+    assert_eq!(geometry(address).as_object().unwrap().len(), areas_before + 1);
+    assert_visualization_follows_areas(address);
+    assert_bursting(address);
+
+    // Move, with the position as keys
+    let (status, moved) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&json!({"cortical_id": id, "coordinates_3d": {"x": 5, "y": 6, "z": 7}})));
+    println!("PUT cortical_area (move) {status} {moved}");
+    assert_eq!(status, 200);
+    assert_eq!(geometry(address)[&id]["coordinates_3d"], json!([5, 6, 7]));
+    assert_bursting(address);
+
+    // Resize, with the dimensions as keys
+    let (status, resized) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&json!({"cortical_id": id, "cortical_dimensions": {"x": 4, "y": 4, "z": 4}})));
+    println!("PUT cortical_area (resize) {status} {resized}");
+    assert_eq!(status, 200);
+    assert_eq!(geometry(address)[&id]["cortical_dimensions"], json!([4, 4, 4]));
+    assert_visualization_follows_areas(address);
+    assert_bursting(address);
+
+    // Resize one of the mapped areas of the genome, and the new one, in one call
+    let mapped = geometry(address).as_object().unwrap().iter().find(|(_, area)| area["cortical_name"] == "Marco").map(|(id, _)| id.clone()).unwrap();
+    let (status, several) = call(
+        address,
+        "PUT",
+        "/v1/cortical_area/multi/cortical_area",
+        Some(&json!({"cortical_id_list": [mapped, id], "cortical_dimensions": [5, 5, 5], id.as_str(): {"cortical_dimensions": [2, 2, 2]}})),
+    );
+    println!("PUT multi/cortical_area (resize) {status} {several}");
+    assert_eq!(status, 200);
+    assert_eq!(geometry(address)[&mapped]["cortical_dimensions"], json!([5, 5, 5]));
+    assert_eq!(geometry(address)[&id]["cortical_dimensions"], json!([2, 2, 2]));
+    assert_visualization_follows_areas(address);
+    assert_bursting(address);
+
+    // Errors: a name and the status, and nothing changes
+    let before = geometry(address);
+    let unknown = "AQDIAAMEBcg=";
+    for (method, path, body, wanted) in [
+        ("DELETE", "/v1/cortical_area/cortical_area", json!({"cortical_id": unknown}), "CorticalAreaNotFound"),
+        ("DELETE", "/v1/cortical_area/multi/cortical_area", json!({"cortical_ids": []}), "InvalidInput"),
+        ("DELETE", "/v1/cortical_area/multi/cortical_area", json!({"cortical_ids": [id, unknown]}), "CorticalAreaNotFound"),
+        ("PUT", "/v1/cortical_area/cortical_area", json!({"cortical_id": id, "cortical_dimensions": [0, 1, 1]}), "InvalidInput"),
+        ("PUT", "/v1/cortical_area/cortical_area", json!({"cortical_id": id, "cortical_dimensions": [3, 3, 3], "neurons_per_voxel": 2}), "DensityNotSupported"),
+        ("POST", "/v1/cortical_area/custom_cortical_area", json!({"cortical_name": "M", "cortical_dimensions": [1, 1, 1], "coordinates_3d": [0, 0, 0], "brain_region_id": region, "sub_group_id": "MEMORY"}), "MemoryAreaNotSupported"),
+    ] {
+        let (status, error) = call(address, method, path, Some(&body));
+        println!("{method} {path} {status} {error}");
+        assert_eq!((status, &error), (400, &json!(wanted)), "{method} {path}");
+        assert_eq!(geometry(address), before);
+        assert_bursting(address);
+    }
+
+    // Delete one, then several, one of them twice
+    let (status, deleted) = call(address, "DELETE", "/v1/cortical_area/cortical_area", Some(&json!({"cortical_id": id})));
+    println!("DELETE cortical_area {status} {deleted}");
+    assert_eq!((status, &deleted), (200, &json!({"message": "Cortical area deleted"})));
+    assert!(geometry(address).get(&id).is_none());
+    assert_visualization_follows_areas(address);
+    let mut names: Vec<String> = Vec::new();
+    for _ in 0..2 {
+        let (status, created) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&create));
+        assert_eq!(status, 200, "{created}");
+        names.push(created["cortical_id"].as_str().unwrap().to_string());
+    }
+    let (status, deleted) = call(address, "DELETE", "/v1/cortical_area/multi/cortical_area", Some(&json!({"cortical_ids": [names[0], names[1], names[0]]})));
+    println!("DELETE multi/cortical_area {status} {deleted}");
+    assert_eq!(status, 200);
+    assert_eq!(deleted, json!({"message": "Deleted 2 cortical areas", "cortical_ids": format!("{}, {}", names[0], names[1])}));
+    let after = geometry(address);
+    assert!(after.get(&names[0]).is_none() && after.get(&names[1]).is_none());
+    assert_visualization_follows_areas(address);
+    assert_bursting(address);
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}

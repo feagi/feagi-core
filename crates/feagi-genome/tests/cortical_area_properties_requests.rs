@@ -153,11 +153,18 @@ fn failed_edits_change_nothing() {
     assert!(asked.is_empty());
 }
 
+/// The same dimensions change nothing, and a density other than 1 is refused with the rest of the request not applied. Resizing to
+/// other dimensions is in `cortical_area_delete_resize_requests`, which has an engine to do it
 #[test]
-fn dimensions_and_density_are_not_edited() {
+fn the_same_dimensions_change_nothing_and_another_density_is_refused() {
     let asked = asked_by(|requester, marco, _| {
+        type Error = EditCorticalAreaFeagiRequestMessageError;
         let before = read(requester, &marco);
-        edit(requester, &marco, json!({"cortical_dimensions": [1, 2, 3], "cortical_neuron_per_vox_count": 9, "neurons_per_voxel": 9})).unwrap();
+        let dimensions = before["cortical_dimensions"].clone();
+        edit(requester, &marco, json!({"cortical_dimensions": dimensions, "cortical_neuron_per_vox_count": 9})).unwrap();
+        assert_eq!(read(requester, &marco), before);
+        let other_density = json!({"cortical_dimensions": [1, 2, 3], "neurons_per_voxel": 9, "cortical_name": "Renamed"});
+        assert!(matches!(edit(requester, &marco, other_density), Err(Error::DensityNotSupported)));
         assert_eq!(read(requester, &marco), before);
     });
     assert!(asked.is_empty());
