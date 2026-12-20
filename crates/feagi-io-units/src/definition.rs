@@ -1,4 +1,4 @@
-//! The types of a table entry for a unit, and the macro that turns a list of entries into an enum.
+//! The types of a table entry for a unit.
 
 use crate::coding::{AreaCoding, Frames, Placement, ValueCount};
 
@@ -206,37 +206,3 @@ pub(crate) const fn variant_at(frames: Frames, width: u32, x: i32, name: &'stati
         own_place: Some(OwnPlace { x, name }),
     }
 }
-
-/// Makes an enum of units from a list, with `ALL` and `definition`. The order of the list is part
-/// of the file format, so new units go last.
-macro_rules! unit_table {
-    (
-        $(#[$meta:meta])*
-        $enum:ident {
-            $( $(#[$doc:meta])* $variant:ident => $definition:expr, )+
-        }
-    ) => {
-        $(#[$meta])*
-        #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
-        pub enum $enum {
-            $( $(#[$doc])* $variant, )+
-        }
-
-        impl $enum {
-            /// Every unit, in the order of the file format.
-            pub const ALL: &'static [Self] = &[ $( Self::$variant, )+ ];
-
-            /// The table entry of this unit.
-            pub const fn definition(self) -> &'static $crate::definition::UnitDefinition {
-                match self {
-                    $( Self::$variant => {
-                        const DEFINITION: $crate::definition::UnitDefinition = $definition;
-                        &DEFINITION
-                    } )+
-                }
-            }
-        }
-    };
-}
-
-pub(crate) use unit_table;

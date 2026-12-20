@@ -54,6 +54,26 @@ fn motor_units_keep_their_numbers() {
     assert_eq!(bytes(&Unit::Motor(MotorUnit::Gaze)), [1, 3]);
 }
 
+/// The lists `ALL` are written by hand. Reading back every number finds each variant there is, so
+/// one that is missing from its list, or in another order, fails here without being named.
+#[test]
+fn the_lists_of_units_miss_none() {
+    for (position, unit) in SensorUnit::ALL.iter().enumerate() {
+        assert_eq!(postcard::from_bytes::<SensorUnit>(&[position as u8]).as_ref(), Ok(unit));
+    }
+    assert!(
+        postcard::from_bytes::<SensorUnit>(&[SensorUnit::ALL.len() as u8]).is_err(),
+        "a sensor is missing from ALL"
+    );
+    for (position, unit) in MotorUnit::ALL.iter().enumerate() {
+        assert_eq!(postcard::from_bytes::<MotorUnit>(&[position as u8]).as_ref(), Ok(unit));
+    }
+    assert!(
+        postcard::from_bytes::<MotorUnit>(&[MotorUnit::ALL.len() as u8]).is_err(),
+        "a motor is missing from ALL"
+    );
+}
+
 #[test]
 fn codings_keep_their_bytes() {
     assert_eq!(bytes(&AreaCoding::Boolean), [0]);
