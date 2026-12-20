@@ -13,6 +13,7 @@ use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizatio
 use connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::NMFeagiAdvancedQuantEnum;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
 use connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum;
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
 use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
@@ -91,6 +92,7 @@ struct NeuronModelCorticalQuantFreeSlots<FIQ: FeagiIndexQuantization> {
     pub feagi_simple_32_bit: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
     pub feagi_advanced_32_bit: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
     pub feagi_legacy_32_bit: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    pub memory_fire_hashing_32_bit: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
 }
 
 pub(super) struct CorticalAreaDetails<FIQ: FeagiIndexQuantization> {
@@ -168,8 +170,11 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCorti
             NMEnum::FeagiAdvanced(NMFeagiAdvancedQuantEnum::Standard32Bit(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
             NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
             NMEnum::FeagiSimple(NMFeagiSimpleQuantEnum::Standard32Bit(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
-            // This model can't be added, so no area can be of it
-            NMEnum::MemoryFireHashing(_) => return Err(ConnectomeEditError::MismatchedNeuronModel(edit.engine_cortical_index)),
+            NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(p)) => {
+                let temporal_depth = p.cortical_properties.temporal_depth;
+                self.set_cortical_properties(&edit.engine_cortical_index, p, data)
+                    .map(|()| data.memory_areas.after_property_edit(edit.engine_cortical_index, temporal_depth))
+            }
         }?;
         Ok(ConnectomeEditResultantCorticalAreaProperties {
             engine_cortical_index: edit.engine_cortical_index,
@@ -270,6 +275,9 @@ mod reshaping {
     use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
     use connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
     use connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum;
+    use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
+    use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
+    use crate::parallel_burst_engines::rayon_engine::connectome::RayonVisualizedAreaKind;
     use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
     use connectome_basis::quantization_levels::FeagiIndexQuantization;
     use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
@@ -307,7 +315,9 @@ mod reshaping {
                 NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(n)) => {
                     self.add_model_data::<NMFeagiLegacyQuantStandard32Bit>(n, kind, data)
                 }
-                NMEnum::MemoryFireHashing(_) => Err(ConnectomeReshapeError::UnknownFailure), // TODO no storage for this model yet
+                NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(n)) => {
+                    self.add_model_data::<NMMemoryFireHashingQuantStandard32Bit>(n, kind, data)
+                }
             }?;
 
             // Starting over with the first area of a genome makes its first burst the same one for draws, however
@@ -353,9 +363,13 @@ mod reshaping {
                 return Err(ConnectomeReshapeError::UnknownFailure);
             }
 
+            let visualization_kind = match kind {
+                NMKind::MemoryFireHashing(_) => RayonVisualizedAreaKind::AnyNeuron,
+                _ => RayonVisualizedAreaKind::EveryNeuron,
+            };
             let visualization_start_index = data
                 .phase_3_visualization
-                .add_area(engine_neuron_start, model.neuron_count)
+                .add_area(engine_neuron_start, model.neuron_count, visualization_kind)
                 .ok_or(ConnectomeReshapeError::ExceedsIndexQuantization)?;
 
             let table = RayonTableCorticalElement {
@@ -404,6 +418,17 @@ mod reshaping {
                         .map_err(|_| ConnectomeReshapeError::ExceedsIndexQuantization)?;
                     self.cortical_areas.push(Some(details));
                 }
+            }
+
+            if let NMKind::MemoryFireHashing(_) = kind {
+                self.add_memory_area(
+                    new_cortical_index,
+                    model.cortical_index,
+                    engine_neuron_start.quant_to_usize(),
+                    model.neuron_start.quant_to_usize(),
+                    model.neuron_count,
+                    data,
+                )?;
             }
 
             Ok(ConnectomeReshapeResultantCorticalAreaAdd {

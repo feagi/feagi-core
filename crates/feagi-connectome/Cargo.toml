@@ -44,6 +44,7 @@ connectome-burst = { path = "connectome-burst", default-features = false }
 
 [dev-dependencies]
 feagi-basis = { path = "../feagi-basis", features = ["std"] }
+rayon = { workspace = true }
 serde = { workspace = true, features = ["derive", "std"] }
 serde_json = { workspace = true, features = ["std"] }
 
