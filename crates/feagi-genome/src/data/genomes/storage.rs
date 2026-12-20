@@ -5,7 +5,7 @@ use crate::data::containers::cortical_area::CorticalAreaContainer;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use sealed::{GenesisDensityGeneratorOnly, GenesisDensityStorageOrGenerator};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleMappingContainerEnum, ConnectivityRuleIdentifier};
@@ -66,6 +66,34 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
 
     pub fn get_mappings_voxel_to_voxel(&self) -> &HashMap<CorticalMappingVoxelToVoxelIdentifier, CorticalMappingVoxelToVoxelContainer<FIQ, Density::SynaptogenesisTag<FIQ>>> {
         &self.mappings_voxel_to_voxel
+    }
+
+    /// Puts the given records of inner regions (all of one genome's, in any order, `root_id` being its root) in an order
+    /// where every region comes after its parent. Within one depth the given order is kept. The
+    /// first region that cannot be reached from the root, because of a loop or a missing parent,
+    /// is the error
+    pub(crate) fn inner_regions_parents_first<'a, Extra>(
+        root_id: &BrainRegionID,
+        regions: Vec<(Extra, &'a BrainRegionID, &'a BrainRegionContainer<BrainRegionHierarchyContextInner>)>,
+    ) -> Result<Vec<(Extra, &'a BrainRegionID, &'a BrainRegionContainer<BrainRegionHierarchyContextInner>)>, BrainRegionID> {
+        let mut remaining = regions;
+        let mut placed: HashSet<BrainRegionID> = HashSet::new();
+        placed.insert(*root_id);
+        let mut ordered = Vec::with_capacity(remaining.len());
+        while !remaining.is_empty() {
+            let (ready, rest): (Vec<_>, Vec<_>) = remaining
+                .into_iter()
+                .partition(|(_, _, region)| placed.contains(&region.hierarchy.parent_region));
+            if ready.is_empty() {
+                return Err(*rest[0].1);
+            }
+            for record in ready {
+                placed.insert(*record.1);
+                ordered.push(record);
+            }
+            remaining = rest;
+        }
+        Ok(ordered)
     }
 
     //region Defined
@@ -208,3 +236,39 @@ pub(crate) mod sealed {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::basis::brain_region::BrainRegionID;
+    use crate::data::containers::GenomeObjectMetadata;
+    use crate::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
+    use feagi_basis::target_frequency::TargetFrequency;
+    use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+
+    type Fiq = FeagiIndexQuantizationLegacy;
+
+    #[test]
+    fn a_region_below_a_missing_parent_is_named_as_unreachable() {
+        let mut builder = GenomeBuilder::<Fiq>::init_void(
+            GenomeObjectMetadata::new("Root".to_string(), String::new()),
+            TargetFrequency::new_from_frequency(30.0).unwrap(),
+            BrainRegionIDBuilder::default(),
+        );
+        let root = *builder.get_root_region_id();
+        let outer = builder.add_brain_region(GenomeObjectMetadata::new("Outer".to_string(), String::new()), Default::default(), root, BrainRegionIDBuilder::default()).unwrap();
+        let inner = builder.add_brain_region(GenomeObjectMetadata::new("Inner".to_string(), String::new()), Default::default(), outer, BrainRegionIDBuilder::default()).unwrap();
+        let mut genome = builder.export_as_storage_genome_lite();
+
+        fn all(genome: &GenomeStorageLite<Fiq>) -> Vec<((), &BrainRegionID, &BrainRegionContainer<BrainRegionHierarchyContextInner>)> {
+            genome.inner_brain_regions.iter().map(|(id, region)| ((), id, region)).collect()
+        }
+        let root_id = *genome.get_root_brain_region_id();
+        let ordered = GenomeStorageLite::<Fiq>::inner_regions_parents_first(&root_id, all(&genome)).unwrap();
+        assert_eq!(ordered.len(), 2);
+        assert_eq!(ordered[1].1, &inner);
+
+        genome.inner_brain_regions.retain(|id, _| *id == inner);
+        assert_eq!(GenomeStorageLite::<Fiq>::inner_regions_parents_first(&root_id, all(&genome)).err(), Some(inner));
+    }
+}

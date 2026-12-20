@@ -78,3 +78,32 @@ fn every_area_then_mapping_entry_is_added_to_the_connectome_on_load() {
     expected.push(ConnectomeAsked::Resume);
     assert_eq!(edits, expected);
 }
+
+/// Regions inside regions: the genome stores them in a hash map, so the order they are added in on
+/// start is random, and a region can only be added below one that is already there
+#[test]
+fn worker_starts_20_times_with_regions_nested_5_deep_and_siblings() {
+    for _ in 0..20 {
+        let mut builder = GenomeBuilder::<FIQ>::init_void(
+            GenomeObjectMetadata::new("Root".to_string(), String::new()),
+            TargetFrequency::new_from_frequency(30.0).unwrap(),
+            BrainRegionIDBuilder::default(),
+        );
+        let mut titles = vec!["Root".to_string()];
+        let mut add = |builder: &mut GenomeBuilder<FIQ>, title: String, parent| {
+            titles.push(title.clone());
+            builder.add_brain_region(GenomeObjectMetadata::new(title, String::new()), Default::default(), parent, BrainRegionIDBuilder::default()).unwrap()
+        };
+        let mut parent = *builder.get_root_region_id();
+        for depth in 1..=6 {
+            // Two siblings at each depth, one of them holds the next level
+            add(&mut builder, format!("Sibling {depth}"), parent);
+            parent = add(&mut builder, format!("Level {depth}"), parent);
+        }
+
+        let mut started = region_titles_of_worker_with(GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite()));
+        started.sort();
+        titles.sort();
+        assert_eq!(started, titles);
+    }
+}

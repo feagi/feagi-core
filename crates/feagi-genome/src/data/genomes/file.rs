@@ -16,7 +16,7 @@ use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
     add_innate_connectivity_rules, ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum,
 };
 use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
-use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionContainerUniversal, BrainRegionHierarchyContextInner};
+use crate::data::containers::brain_region::BrainRegionContainerUniversal;
 use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use crate::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder, GenomeBuilderError};
 use crate::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
@@ -35,7 +35,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_
 };
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 //region File Constants
 
@@ -344,33 +344,18 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
 
     /// The inner regions, parents first, and by their keys within the same depth
     fn ordered_inner_regions(genome: &GenomeStorageLite<FIQ>) -> Result<Vec<SavedInnerRegion>, GenomeFileSaveError> {
-        let mut remaining = sorted_by_key("a brain region", genome.inner_brain_regions.iter())?;
-        let mut placed: HashSet<BrainRegionID> = HashSet::new();
-        placed.insert(*genome.root_brain_region.get_root_id());
-        let mut ordered = Vec::new();
-        while !remaining.is_empty() {
-            let (ready, rest): (Vec<_>, Vec<_>) = remaining
-                .into_iter()
-                .partition(|(_, _, region): &(Vec<u8>, &BrainRegionID, &BrainRegionContainer<BrainRegionHierarchyContextInner>)| {
-                    placed.contains(&region.hierarchy.parent_region)
-                });
-            if ready.is_empty() {
-                // Only a loop or a missing parent leaves regions that never become ready
-                return Err(GenomeFileSaveError::UnreachableBrainRegion(*rest[0].1));
-            }
-            for (_, id, region) in ready {
-                placed.insert(*id);
-                ordered.push(SavedInnerRegion {
-                    id: *id,
-                    ancestor: *region.get_ancestor_id(),
-                    metadata: region.get_metadata().clone(),
-                    positioning: region.hierarchy.positioning,
-                    parent: region.hierarchy.parent_region,
-                });
-            }
-            remaining = rest;
-        }
-        Ok(ordered)
+        let by_key = sorted_by_key("a brain region", genome.inner_brain_regions.iter())?;
+        let ordered = GenomeStorageLite::<FIQ>::inner_regions_parents_first(genome.get_root_brain_region_id(), by_key).map_err(GenomeFileSaveError::UnreachableBrainRegion)?;
+        Ok(ordered
+            .into_iter()
+            .map(|(_, id, region)| SavedInnerRegion {
+                id: *id,
+                ancestor: *region.get_ancestor_id(),
+                metadata: region.get_metadata().clone(),
+                positioning: region.hierarchy.positioning,
+                parent: region.hierarchy.parent_region,
+            })
+            .collect())
     }
 
     /// The saved form of one mapping entry, after checking that its rule and its two layouts

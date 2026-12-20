@@ -92,19 +92,15 @@ pub const DEFAULT_PSP_UNIFORM: bool = true;
 pub const DEFAULT_CHARGE_ACCUMULATION: bool = false;
 /// Psp driven by the membrane potential
 pub const DEFAULT_PSP_FROM_POTENTIAL: bool = false;
-/// Attractivity of a connection, in percent (`apply_single_morphology_rule`: `unwrap_or(100)`)
-pub const DEFAULT_SYNAPSE_ATTRACTIVITY: f64 = 100.0;
 /// Multiplier of a connection (`resolve_synapse_params_for_rule`: `unwrap_or(1.0)`)
 pub const DEFAULT_MULTIPLIER: f64 = 1.0;
-/// Delay of a connection, in bursts (`resolve_synapse_params_for_rule`: `unwrap_or(1)`)
-pub const DEFAULT_SYNAPTIC_DELAY: f64 = 1.0;
 /// Seconds per burst when a genome names none (`PhysiologyConfig::default`)
 pub const DEFAULT_SIMULATION_TIMESTEP: f64 = 0.025;
 
 /// Attractivity at which the old core always creates the synapse
-pub const FULL_ATTRACTIVITY: f64 = 100.0;
+pub const FULL_ATTRACTIVITY: u8 = 100;
 /// Delay at which a synapse has no extra wait
-pub const NO_EXTRA_DELAY: f64 = 1.0;
+pub const NO_EXTRA_DELAY: u64 = 1;
 
 //endregion
 
@@ -294,8 +290,10 @@ pub const SKIP_CONNECTION_SOURCE: &str = "the source area is not converted";
 pub const SKIP_CONNECTION_DESTINATION: &str = "the destination area is not converted";
 pub const SKIP_CONNECTION_DENSITY: &str = "the destination has several neurons per voxel, which the new core wires differently";
 pub const SKIP_CONNECTION_DELAY: &str = "delay above 1 burst is not in the new core yet";
+pub const SKIP_CONNECTION_DELAY_ZERO: &str = "a delay of 0 bursts is refused by the old core, so it wires no synapse";
 pub const SKIP_CONNECTION_MODULATORS: &str = "modulators on a connection are not in the new core yet";
 pub const SKIP_CONNECTION_ATTRACTIVITY: &str = "attractivity below 100 wires a random part, which the new core does not do";
+pub const SKIP_CONNECTION_ATTRACTIVITY_WRAPS: &str = "attractivity above 255 does not fit the old core's one byte, so it wires a random part or none";
 pub const SKIP_CONNECTION_LEGACY_FORM: &str = "the connection is in the old list form";
 pub const SKIP_CONNECTION_NO_MORPHOLOGY: &str = "the connection names no morphology";
 pub const SKIP_CONNECTION_UNKNOWN_MORPHOLOGY: &str = "the morphology is not in the genome";
