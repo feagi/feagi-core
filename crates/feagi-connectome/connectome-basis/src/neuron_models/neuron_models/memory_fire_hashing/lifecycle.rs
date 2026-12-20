@@ -98,12 +98,12 @@ impl MemoryNeuron {
         matches!(self.state, MemoryNeuronState::LongTerm)
     }
 
-    /// True if the neuron was created strictly before `burst` (a clock value of the area), counted by the wrapping difference, so a
-    /// clock that wrapped still works. A neuron may only replay fires from after its creation: the slot may have held another neuron
-    /// when the fire happened
+    /// False if the neuron was created in `burst` (a clock value of the area) or in one of the 65,535 bursts after it, which is as far as
+    /// a window can reach back. A neuron may only replay fires from after its creation: the slot may have held another neuron when the
+    /// fire happened. Asks for "recently created" rather than "older", as a long-term neuron can live for more
+    /// bursts than half the clock holds
     pub const fn was_created_before(&self, burst: u32) -> bool {
-        let difference = burst.wrapping_sub(self.created);
-        difference != 0 && difference < (u32::MAX / 2)
+        self.created.wrapping_sub(burst) > u16::MAX as u32
     }
 
     /// Makes the neuron fire in `bursts_ahead` bursts (0: in the burst whose `take_due_fire` comes next). Several can be pending. A

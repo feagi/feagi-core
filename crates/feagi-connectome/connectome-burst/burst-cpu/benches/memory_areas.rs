@@ -1,13 +1,19 @@
-//! What memory areas cost the engine. The circuit of `power_to_feagi_legacy_1m` is the baseline. Then the same with 1 and with 10 memory
-//! areas of 50,000 slots that no mapping or input reaches, and with one full
-//! memory area of 50,000 long-term neurons that sees a new pattern in every burst, so that it has to make room every time
+//! What memory areas cost the engine, measured in pairs, as other builds make a machine noisy. The circuit of `power_to_feagi_legacy_1m` is
+//! the baseline. The engines are built all at once. Then, in every round, each engine runs 10 bursts in turn, so a slow moment of the
+//! machine hits all of them. Each engine is reported as the median over the rounds of its time divided by the baseline's in the same
+//! round, and by its fastest round. The baseline is in twice: if the second does not come out at 0.99 to 1.01, the run does not count
 //!
-//! cargo bench -p burst-cpu --bench memory_areas --features rayon,allow-reshape-edits
+//! cargo bench --offline -p burst-cpu --bench memory_areas --features rayon,allow-reshape-edits [-- ROUNDS]
+//!
+//! Engines: the baseline, the baseline again, plus 1 and plus 10 memory areas of 50,000 slots that no mapping or input reaches (limit: at
+//! most 2% more per unused area), plus one full memory area of 50,000 long-term neurons that makes room in every burst, and plus one memory
+//! area of 20 bursts with a twin of each of its sources, that replays in every burst. The default is 100 rounds
 
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepResultantEnum,
+    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
+    ConnectomeReshapeStepResultantEnum,
     ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use burst_basis::multi_engine::BurstEngineIndex;
@@ -48,11 +54,10 @@ use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_mul
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use core::hint::black_box;
-use criterion::{criterion_group, criterion_main, Criterion, Throughput};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use std::time::Duration;
+use std::time::Instant;
 
 type FIQ = FeagiIndexQuantizationLegacy;
 type Engine = CPURayonBurstEngine<FIQ, ()>;
@@ -60,7 +65,8 @@ type CorticalIndex = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::Cortic
 type Neurogenesis = NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>;
 type MemoryModel = NMMemoryFireHashingQuantStandard32Bit;
 
-const NUMBER_OF_BURSTS: usize = 100;
+const BURSTS_PER_ROUND: usize = 10;
+const DEFAULT_ROUNDS: usize = 100;
 const POWER_DIMENSIONS: [usize; 4] = [1, 1, 1, 1];
 const LEGACY_DIMENSIONS: [usize; 4] = [100, 100, 100, 1];
 const MEMORY_SLOTS: usize = 50_000;
@@ -150,9 +156,9 @@ fn power_to_feagi_legacy() -> (Engine, CorticalIndex) {
     (engine, power)
 }
 
-fn memory_properties() -> NMMemoryFireHashingDataCorticalProperties<MemoryModel> {
+fn memory_properties(depth: u16) -> NMMemoryFireHashingDataCorticalProperties<MemoryModel> {
     NMMemoryFireHashingDataCorticalProperties::new(
-        core::num::NonZeroU16::new(1).unwrap(),
+        core::num::NonZeroU16::new(depth).unwrap(),
         core::num::NonZeroU32::new(100).unwrap(),
         1,
         core::num::NonZeroU32::new(1).unwrap(),
@@ -184,7 +190,7 @@ fn add_empty_memory_area(engine: &mut Engine) -> CorticalIndex {
     let generator = NeurogenesisGeneratorUniformDefault::<FIQ, MemoryModel> {
         universal_properties: memory_universal(),
         neuron_layout: memory_layout(),
-        cortical_properties: memory_properties(),
+        cortical_properties: memory_properties(1),
         cortical_internal: NMMemoryFireHashingDataCorticalInternal::default(),
         cortical_variance: NMMemoryFireHashingDataCorticalVariance::new(),
         neuron_internal: NMMemoryFireHashingDataNeuronInternal::default(),
@@ -225,17 +231,9 @@ fn long_term_neurons() -> Vec<NMMemoryFireHashingDataNeuronInternal<MemoryModel>
         .collect()
 }
 
-/// A memory area full of long-term neurons, that has every source area as input
-fn add_full_memory_area(engine: &mut Engine, power: CorticalIndex) -> CorticalIndex {
-    let storage = NeurogenesisByStorage::<FIQ, MemoryModel>::new(
-        memory_layout(),
-        memory_universal(),
-        memory_properties(),
-        NMMemoryFireHashingDataCorticalInternal::default(),
-        NMMemoryFireHashingDataCorticalVariance::new(),
-        long_term_neurons(),
-    );
-    let memory = add_area(engine, NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(storage))));
+/// The areas that fire one neuron per burst each, walking through their neurons with their own period, as inputs of `memory`
+fn add_sources(engine: &mut Engine, power: CorticalIndex, memory: CorticalIndex) -> Vec<(CorticalIndex, usize)> {
+    let mut sources = Vec::new();
     for (key, period) in SOURCE_PERIODS.iter().enumerate() {
         // Neuron `n` fires in burst `n + 1` and then every `period` bursts, as its refractory period is `period - 1`. Power reaches it in burst 1
         let countdowns = (0..*period).map(|neuron| NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::new((neuron + 1) as f32) }).collect();
@@ -255,45 +253,122 @@ fn add_full_memory_area(engine: &mut Engine, power: CorticalIndex) -> CorticalIn
         map_all_to_all(engine, power, source, POWER_DIMENSIONS, [*period, 1, 1, 1]);
         let add_input = ConnectomeReshapeStepMemoryInputAdd { source_index: source, memory_index: memory, source_key: key as u64 + 1 };
         assert!(pollster::block_on(engine.run_connectome_edit(add_input.into())).is_ok());
+        sources.push((source, *period));
+    }
+    sources
+}
+
+/// A memory area full of long-term neurons, that has every source area as input
+fn add_full_memory_area(engine: &mut Engine, power: CorticalIndex) -> CorticalIndex {
+    let storage = NeurogenesisByStorage::<FIQ, MemoryModel>::new(
+        memory_layout(),
+        memory_universal(),
+        memory_properties(1),
+        NMMemoryFireHashingDataCorticalInternal::default(),
+        NMMemoryFireHashingDataCorticalVariance::new(),
+        long_term_neurons(),
+    );
+    let memory = add_area(engine, NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(storage))));
+    add_sources(engine, power, memory);
+    memory
+}
+
+/// An empty memory area of 20 bursts that has every source area as input and a twin of each. It makes a neuron in every burst (the
+/// patterns don't repeat), and each neuron fires and replays its window of 20 bursts, so it always has about as many neurons as it lives
+/// bursts. The twins have the layout of their sources
+fn add_replaying_memory_area(engine: &mut Engine, power: CorticalIndex) -> CorticalIndex {
+    let generator = NeurogenesisGeneratorUniformDefault::<FIQ, MemoryModel> {
+        universal_properties: memory_universal(),
+        neuron_layout: memory_layout(),
+        cortical_properties: memory_properties(20),
+        cortical_internal: NMMemoryFireHashingDataCorticalInternal::default(),
+        cortical_variance: NMMemoryFireHashingDataCorticalVariance::new(),
+        neuron_internal: NMMemoryFireHashingDataNeuronInternal::default(),
+    };
+    let memory = add_area(engine, NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))));
+    for (source, period) in add_sources(engine, power, memory) {
+        let twin = add_area(engine, NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(
+            NeurogenesisGeneratorUniformDefault {
+                universal_properties: NeuronModelUniversalCorticalProperties {
+                    cortical_level_psp: CorticalAreaNeuronPotential::QUANT_ONE,
+                    is_psp_uniform: true,
+                    is_psp_using_neuron_potential: false,
+                },
+                neuron_layout: layout([period, 1, 1, 1]),
+                cortical_properties: legacy_properties(0.0),
+                cortical_internal: Default::default(),
+                cortical_variance: legacy_variance(),
+                neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+            },
+        ))));
+        let add_twin = ConnectomeReshapeStepMemoryReplayAdd { source_index: source, memory_index: memory, twin_index: twin };
+        assert!(pollster::block_on(engine.run_connectome_edit(add_twin.into())).is_ok());
     }
     memory
 }
 
-fn bench_memory_areas(c: &mut Criterion) {
-    let mut group = c.benchmark_group("memory_areas");
-    // Throughput in elements/s is the average burst frequency in Hz
-    group.throughput(Throughput::Elements(NUMBER_OF_BURSTS as u64));
-    group.sample_size(20);
-    group.warm_up_time(Duration::from_secs(3));
-    group.measurement_time(Duration::from_secs(20));
+fn median(values: &mut [f64]) -> f64 {
+    values.sort_by(|a, b| a.total_cmp(b));
+    values[values.len() / 2]
+}
 
-    let mut run = |name: &str, mut engine: Engine| {
-        group.bench_function(name, |b| {
-            b.iter(|| {
-                for _ in 0..NUMBER_OF_BURSTS {
-                    pollster::block_on(engine.run_burst(black_box(false)));
-                }
-            });
-        });
+fn main() {
+    // `cargo bench` also passes `--bench`, so the first argument that is a number is the number of rounds
+    let rounds = std::env::args().skip(1).find_map(|argument| argument.parse::<usize>().ok()).unwrap_or(DEFAULT_ROUNDS).max(1);
+    let mut names: Vec<String> = Vec::new();
+    let mut engines: Vec<Engine> = Vec::new();
+    let mut add = |name: &str, engine: Engine| {
+        names.push(name.to_string());
+        engines.push(engine);
     };
-
-    // The baseline twice, to show the noise
-    run("baseline_1", power_to_feagi_legacy().0);
-    run("baseline_2", power_to_feagi_legacy().0);
+    add("baseline", power_to_feagi_legacy().0);
+    add("baseline again", power_to_feagi_legacy().0);
     for unused in [1usize, 10] {
         let (mut engine, _) = power_to_feagi_legacy();
         for _ in 0..unused {
             add_empty_memory_area(&mut engine);
         }
-        run(&format!("plus_{unused}_unused_memory_areas"), engine);
+        add(&format!("+{unused} unused memory areas"), engine);
     }
     let (mut engine, power) = power_to_feagi_legacy();
     add_full_memory_area(&mut engine, power);
-    run("plus_1_full_memory_area_making_room_every_burst", engine);
-    // The baseline once more, to show drift over the run
-    run("baseline_3", power_to_feagi_legacy().0);
-    group.finish();
-}
+    add("+1 full memory area making room every burst", engine);
+    let (mut engine, power) = power_to_feagi_legacy();
+    add_replaying_memory_area(&mut engine, power);
+    add("+1 memory area with twins, depth 20, replaying every burst", engine);
 
-criterion_group!(benches, bench_memory_areas);
-criterion_main!(benches);
+    // Everything runs once before it counts: the first bursts of an engine pay for first touches
+    for engine in engines.iter_mut() {
+        for _ in 0..BURSTS_PER_ROUND {
+            pollster::block_on(engine.run_burst(black_box(false)));
+        }
+    }
+    let mut times: Vec<Vec<f64>> = vec![Vec::with_capacity(rounds); engines.len()];
+    for _ in 0..rounds {
+        for (engine, times) in engines.iter_mut().zip(times.iter_mut()) {
+            let start = Instant::now();
+            for _ in 0..BURSTS_PER_ROUND {
+                pollster::block_on(engine.run_burst(black_box(false)));
+            }
+            times.push(start.elapsed().as_secs_f64());
+        }
+    }
+
+    println!("{rounds} rounds of {BURSTS_PER_ROUND} bursts per engine, all engines in every round");
+    println!("{:<62} {:>14} {:>16}", "engine", "median ratio", "fastest (ms/10)");
+    let mut ratios = Vec::new();
+    for (index, name) in names.iter().enumerate() {
+        let mut ratio: Vec<f64> = times[index].iter().zip(&times[0]).map(|(time, base)| time / base).collect();
+        let median_ratio = median(&mut ratio);
+        let fastest = times[index].iter().copied().fold(f64::INFINITY, f64::min);
+        println!("{name:<62} {median_ratio:>14.4} {:>16.3}", fastest * 1000.0);
+        ratios.push(median_ratio);
+    }
+    let is_valid = (0.99..=1.01).contains(&ratios[1]);
+    println!(
+        "baseline against itself: {:.4}, so the run {}",
+        ratios[1],
+        if is_valid { "counts" } else { "DOES NOT COUNT (outside 0.99 to 1.01): try again when the machine is quiet" }
+    );
+    println!("per unused memory area: +{:.2}% (1 area), +{:.2}% (10 areas), limit 2%", (ratios[2] - 1.0) * 100.0, (ratios[3] - 1.0) * 10.0);
+}

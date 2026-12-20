@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 /// How many neurons one block holds. 6 fills the block to 32 bytes, with its link, burst, source and count
 pub const REPLAY_NEURONS_PER_BLOCK: usize = 6;
 
+/// How many twins a memory area can have, as a block names the source it belongs to in one byte
+pub const MOST_REPLAY_TWINS: usize = u8::MAX as usize + 1;
+
 /// What a link holds when there is no next block, and what a slot holds when it has no blocks
 pub const NO_REPLAY_BLOCK: u32 = u32::MAX;
 

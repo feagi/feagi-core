@@ -2,10 +2,15 @@
 
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
-use crate::parallel_burst_engines::rayon_engine::memory::{RayonMemoryArea, RayonMemoryInput, RayonMemorySource};
-use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeError, ConnectomeReshapeResultantMemoryInputAdd, ConnectomeReshapeStep, ConnectomeReshapeStepHandler, ConnectomeReshapeStepMemoryInputAdd,
+use crate::parallel_burst_engines::rayon_engine::memory::{
+    RayonMemoryArea, RayonMemoryInput, RayonMemoryReplay, RayonMemorySource, RayonMemoryTwin,
 };
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::replay::MOST_REPLAY_TWINS;
+use burst_basis::connectome_reshaping::{
+    ConnectomeReshapeError, ConnectomeReshapeResultantMemoryInputAdd, ConnectomeReshapeResultantMemoryReplayAdd, ConnectomeReshapeStep, ConnectomeReshapeStepHandler,
+    ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
+};
+use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, NeuronModelCorticalQuantIndex};
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::{FiringFingerprint, PatternWindowPosition, SourceKey};
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern_index::PatternIndex;
@@ -54,6 +59,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             index: vec![PatternIndex::EMPTY; PatternIndex::table_length(slots)],
             short_term: vec![0; slots],
             removed: Vec::new(),
+            replay: None,
         };
         area.rebuild(&neuron_model_data.memory_fire_hashing_32_bit, &mut element.internal.counters);
         memory_areas.areas.push(area);
@@ -110,6 +116,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
                     cortical_index: step.source_index,
                     engine_neurons: engine_start.quant_to_usize()..engine_end.quant_to_usize(),
                     memory_neuron_start,
+                    frames: None,
                 });
                 memory_areas.fingerprints.push(FiringFingerprint::default());
                 memory_areas.sources.len() - 1
@@ -120,5 +127,97 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
             key: SourceKey::new(step.source_key),
         });
         Ok(ConnectomeReshapeResultantMemoryInputAdd)
+    }
+}
+
+/// True if two layouts are the same kind with the same size or dimensions
+fn is_same_layout<FIQ: FeagiIndexQuantization>(first: &NeuronLayoutEnum<FIQ>, second: &NeuronLayoutEnum<FIQ>) -> bool {
+    match (first, second) {
+        (NeuronLayoutEnum::Linear(first), NeuronLayoutEnum::Linear(second)) => first.get_cortical_layout_context() == second.get_cortical_layout_context(),
+        (NeuronLayoutEnum::Voxel(first), NeuronLayoutEnum::Voxel(second)) => first.get_cortical_layout_context() == second.get_cortical_layout_context(),
+        _ => false,
+    }
+}
+
+/// Makes `twin_index` the twin of `source_index` for `memory_index`: when a neuron of the memory area fires, the neurons it saw in the
+/// source fire in the twin, one burst later for the newest burst of its window and so on. Every check comes before the first change, so an
+/// error changes nothing
+impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepMemoryReplayAdd<FIQ>, RayonConnectome<FIQ>>
+    for RayonConnectomeAllocator<FIQ>
+{
+    async fn handle_reshape(
+        &mut self,
+        step: ConnectomeReshapeStepMemoryReplayAdd<FIQ>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<<ConnectomeReshapeStepMemoryReplayAdd<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
+        let details_of = |index: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>| {
+            self.cortical_areas
+                .get(index.quant_to_usize())
+                .and_then(Option::as_ref)
+                .ok_or(ConnectomeReshapeError::InvalidCorticalAreaIndex(*index))
+        };
+        let memory = details_of(&step.memory_index)?;
+        if !matches!(memory.neuron_model, NMKind::MemoryFireHashing(_)) {
+            return Err(ConnectomeReshapeError::MemoryReplayAreaNotMemory(step.memory_index));
+        }
+        let memory_areas = &data.memory_areas;
+        let Some(area_place) = memory_areas.areas.iter().position(|area| area.cortical_index == step.memory_index) else {
+            // An area of the memory model without its memory side was never added right
+            return Err(ConnectomeReshapeError::UnknownFailure);
+        };
+        let area = &memory_areas.areas[area_place];
+        let Some(input_place) = area.inputs.iter().position(|input| memory_areas.sources[input.source].cortical_index == step.source_index) else {
+            return Err(ConnectomeReshapeError::MemoryReplaySourceNotInput(step.source_index));
+        };
+        let source = details_of(&step.source_index)?;
+        if matches!(source.neuron_model, NMKind::MemoryFireHashing(_)) {
+            return Err(ConnectomeReshapeError::MemoryReplaySourceIsMemory(step.source_index));
+        }
+        let twin = details_of(&step.twin_index)?;
+        if matches!(twin.neuron_model, NMKind::MemoryFireHashing(_)) {
+            return Err(ConnectomeReshapeError::MemoryReplayTwinIsMemory(step.twin_index));
+        }
+        if step.twin_index == step.source_index {
+            return Err(ConnectomeReshapeError::MemoryReplayTwinIsSource(step.twin_index));
+        }
+        let layouts = (
+            data.table_cortical.cortical_lookups.get(step.source_index),
+            data.table_cortical.cortical_lookups.get(step.twin_index),
+        );
+        let (Some(source_table), Some(twin_table)) = layouts else {
+            return Err(ConnectomeReshapeError::UnknownFailure);
+        };
+        if !is_same_layout(&source_table.neuron_layout_enum, &twin_table.neuron_layout_enum) {
+            return Err(ConnectomeReshapeError::MemoryReplayTwinLayoutDiffers);
+        }
+        let is_taken = memory_areas
+            .areas
+            .iter()
+            .any(|other| other.replay.as_ref().is_some_and(|replay| replay.twins.iter().any(|taken| taken.twin == step.twin_index)));
+        if is_taken {
+            return Err(ConnectomeReshapeError::MemoryReplayTwinTaken(step.twin_index));
+        }
+        if area.replay.as_ref().is_some_and(|replay| replay.twins.len() >= MOST_REPLAY_TWINS) {
+            return Err(ConnectomeReshapeError::MemoryReplayTooManyTwins);
+        }
+
+        // Nothing below can fail
+        let RayonConnectome {
+            memory_areas,
+            neuron_history,
+            ..
+        } = data;
+        let area = &mut memory_areas.areas[area_place];
+        let slots = area.slots;
+        let replay = area.replay.get_or_insert_with(|| RayonMemoryReplay::new(slots));
+        replay.twins.push(RayonMemoryTwin {
+            input: input_place,
+            twin: step.twin_index,
+        });
+        // With a window of one burst the fire flags hold what is needed. Deeper windows need frames of the history
+        if let Some(depth) = core::num::NonZeroU16::new(area.window.len() as u16).filter(|depth| depth.get() > 1) {
+            area.keep_frames(&mut memory_areas.sources, neuron_history, depth);
+        }
+        Ok(ConnectomeReshapeResultantMemoryReplayAdd)
     }
 }

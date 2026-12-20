@@ -108,6 +108,7 @@ create_step_and_result_enums! {
     CorticalAreaAdd: ConnectomeReshapeStepCorticalAreaAdd<FIQ> => ConnectomeReshapeResultantCorticalAreaAdd<FIQ>,
     VoxelToVoxelMappingEntryAdd: ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ> => ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd<FIQ>,
     MemoryInputAdd: ConnectomeReshapeStepMemoryInputAdd<FIQ> => ConnectomeReshapeResultantMemoryInputAdd,
+    MemoryReplayAdd: ConnectomeReshapeStepMemoryReplayAdd<FIQ> => ConnectomeReshapeResultantMemoryReplayAdd,
 }
 
 //region Steps
@@ -169,6 +170,21 @@ pub struct ConnectomeReshapeResultantMemoryInputAdd;
 
 //endregion
 
+//region Add Memory Replay
+
+/// `twin_index` plays back what `memory_index` saw in `source_index`. `source_index` must be an input of the memory area already. Both
+/// areas must have the same layout, and the twin is written by this memory area only
+pub struct ConnectomeReshapeStepMemoryReplayAdd<FIQ: FeagiIndexQuantization> {
+    pub source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub memory_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub twin_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+}
+
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantMemoryReplayAdd;
+
+//endregion
+
 // TODO ADD Cortical Mappings
 
 // TODO DELETE Cortical Mappings
@@ -195,6 +211,22 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     MemoryInputIsOwnSource(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("The source is already an input of this memory area. Nothing was changed")]
     MemoryInputExists,
+    #[error("Cortical area {0} is not a memory area, so it can't have a replay twin. Nothing was changed")]
+    MemoryReplayAreaNotMemory(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Cortical area {0} is not an input of the memory area, so there is nothing to replay for it. Nothing was changed")]
+    MemoryReplaySourceNotInput(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Cortical area {0} is a memory area itself. Its neurons have no places to copy, so it can't have a twin. Nothing was changed")]
+    MemoryReplaySourceIsMemory(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Cortical area {0} is a memory area, so it can't be a replay twin. Nothing was changed")]
+    MemoryReplayTwinIsMemory(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Cortical area {0} is the source itself, so it can't be its own replay twin. Nothing was changed")]
+    MemoryReplayTwinIsSource(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("The twin has another layout than the source. Nothing was changed")]
+    MemoryReplayTwinLayoutDiffers,
+    #[error("Cortical area {0} is the twin of something already. Nothing was changed")]
+    MemoryReplayTwinTaken(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("The memory area has as many replay twins as it can hold. Nothing was changed")]
+    MemoryReplayTooManyTwins,
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeError<FIQ> {
