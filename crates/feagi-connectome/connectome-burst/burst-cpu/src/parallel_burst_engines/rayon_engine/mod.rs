@@ -58,7 +58,6 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
         // Up to the level step, everything reads the levels of the burst before
         self.rayon_data.burst_phase_1_cortical_dynamics();
         self.rayon_data.burst_phase_2_neuron_dynamics(&self.burst_index, self.run_draw);
-        self.rayon_data.memory_areas.note_burst_ran();
         self.rayon_data.burst_phase_2b_neuron_history();
 
         if send_visualization {

@@ -46,9 +46,10 @@ use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVox
 use connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use connectome_basis::visualization::BurstVisualizationData;
 use connectome_burst::burst_basis::burst_engine::BurstEngine;
-use connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
+use connectome_burst::burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditResultantEnum};
 use connectome_burst::burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepResultantEnum,
+    ConnectomeReshapeError, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
+    ConnectomeReshapeStepResultantEnum,
     ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
@@ -970,6 +971,505 @@ fn a_pattern_fire_scheduled_one_burst_ahead_comes_one_burst_later() {
     assert!(!dynamics(&properties, &mut internal, &mut first));
     assert!(dynamics(&properties, &mut internal, &mut second));
     assert_eq!(second.deref(), 1.5);
+}
+
+//endregion
+
+//region Replay twins
+
+type ReshapeError = ConnectomeReshapeError<FIQ>;
+
+impl Brain {
+    /// A line of neurons that fire on any input of at least `threshold` and can fire again at once. `uses_potential`: what they send is
+    /// the potential they fire with, not the strength of the area
+    fn legacy_area(&mut self, neurons: usize, threshold: f32, uses_potential: bool) -> Area {
+        let zero = CorticalAreaNeuronPotential::QUANT_ZERO;
+        let properties = NMFeagiLegacyDataCorticalProperties {
+            refractory_period: Period::QUANT_ZERO,
+            firing_threshold: potential(threshold),
+            ..Self::legacy_properties()
+        };
+        let generator = NeurogenesisGeneratorUniformDefault {
+            universal_properties: NeuronModelUniversalCorticalProperties {
+                cortical_level_psp: CorticalAreaNeuronPotential::QUANT_ONE,
+                is_psp_uniform: true,
+                is_psp_using_neuron_potential: uses_potential,
+            },
+            neuron_layout: voxel_layout(neurons),
+            cortical_properties: properties,
+            cortical_internal: Default::default(),
+            cortical_variance: NMFeagiLegacyDataCorticalVariance {
+                firing_threshold_increment_x: zero,
+                firing_threshold_increment_y: zero,
+                firing_threshold_increment_z: zero,
+            },
+            neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+        };
+        self.add_area(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))), neurons)
+    }
+
+    fn replay_step(&mut self, source: &Area, memory: &Memory, twin: &Area) -> Result<(), ReshapeError> {
+        let add = ConnectomeReshapeStepMemoryReplayAdd { source_index: source.index, memory_index: memory.area.index, twin_index: twin.index };
+        match block_on_thread(self.engine.run_connectome_edit(add.into())) {
+            Ok(_) => Ok(()),
+            Err(ConnectomeEditError::ConnectomeReshapingError(error)) => Err(error),
+            Err(other) => panic!("not a reshape error: {other:?}"),
+        }
+    }
+
+    /// `twin` plays back what `memory` saw in `source`, which must be its input already
+    fn twin(&mut self, source: &Area, memory: &Memory, twin: &Area) {
+        self.replay_step(source, memory, twin).expect("the engine refused a replay twin");
+    }
+
+    /// How many replay blocks a memory area has, and how many are free. None without a replay
+    fn pool(&mut self, memory: &Memory) -> Option<(usize, usize)> {
+        let (_, data) = self.engine.get_connectome_allocator_and_connectome_data();
+        data.memory_areas.replay_blocks(memory.area.index)
+    }
+
+    fn keeps_frames(&mut self) -> bool {
+        let (_, data) = self.engine.get_connectome_allocator_and_connectome_data();
+        data.history_keeps_frames()
+    }
+
+    /// The neurons of `area` that fired in each of `bursts` bursts
+    fn fires_of(&mut self, area: &Area, bursts: usize) -> Vec<Vec<usize>> {
+        (0..bursts).map(|_| self.burst().fired(area)).collect()
+    }
+}
+
+/// What the twin fired as `(burst, neurons)`, from a list per burst
+fn fires_in(list: &[Vec<usize>]) -> Vec<(usize, Vec<usize>)> {
+    list.iter().enumerate().filter(|(_, fired)| !fired.is_empty()).map(|(burst, fired)| (burst, fired.clone())).collect()
+}
+
+/// A memory area of `depth` bursts with a source and a twin of 4 neurons that plays `firings`
+fn twin_brain(spec: &MemorySpec, firings: &[(usize, Vec<usize>)]) -> (Brain, Area, Memory, Area) {
+    let mut brain = Brain::new();
+    let source = brain.source(4);
+    let memory = brain.memory(spec);
+    let twin = brain.legacy_area(4, 1.0, false);
+    brain.input(&source, &memory, 1);
+    brain.twin(&source, &memory, &twin);
+    brain.play(&source, firings);
+    (brain, source, memory, twin)
+}
+
+#[test]
+fn a_twin_plays_a_window_of_one_burst_three_bursts_after_the_source_once() {
+    let (mut brain, _, _, twin) = twin_brain(&ONE_MEMORY, &[(2, vec![0, 1])]);
+    // Source at 2, memory neuron at 4, twin at 5
+    assert_eq!(fires_in(&brain.fires_of(&twin, 12)), [(5, vec![0, 1])]);
+}
+
+#[test]
+fn a_window_of_three_bursts_plays_its_sets_one_burst_apart_oldest_first() {
+    let spec = MemorySpec { depth: 3, ..ONE_MEMORY };
+    let (mut brain, _, _, twin) = twin_brain(&MemorySpec { slots: 8, ..spec }, &[(2, vec![0, 1]), (3, vec![2]), (4, vec![3])]);
+    // The neuron of the window [A, B, C] fires in 6 and plays A in 7, B in 8, C in 9. The neurons of the windows around it play the
+    // same sets in the same bursts, as every one of them replays a delayed copy of what the source did
+    assert_eq!(fires_in(&brain.fires_of(&twin, 16)), [(7, vec![0, 1]), (8, vec![2]), (9, vec![3])]);
+}
+
+#[test]
+fn a_pattern_seen_again_replays_again_with_no_second_neuron_and_no_more_blocks() {
+    let (mut brain, _, memory, twin) = twin_brain(&ONE_MEMORY, &[(2, vec![0, 1]), (12, vec![0, 1])]);
+    let mut pools = Vec::new();
+    let mut fires = Vec::new();
+    for burst in 0..20 {
+        let fired = brain.burst().fired(&twin);
+        if !fired.is_empty() {
+            fires.push((burst, fired));
+        }
+        if burst == 9 || burst == 19 {
+            pools.push(brain.pool(&memory).unwrap());
+        }
+    }
+    assert_eq!(fires, [(5, vec![0, 1]), (15, vec![0, 1])]);
+    assert_eq!(pools[0], pools[1], "the pool after the first and after the second time");
+    assert_eq!(pools[0].0 - pools[0].1, 1, "one block holds the window");
+    let counters = brain.counters(&memory);
+    assert_eq!((counters.in_use(), counters.matched()), (1, 1));
+}
+
+#[test]
+fn a_twin_with_a_threshold_nothing_reaches_still_fires() {
+    let mut brain = Brain::new();
+    let source = brain.source(4);
+    let memory = brain.memory(&ONE_MEMORY);
+    let twin = brain.legacy_area(4, 1_000_000.0, false);
+    brain.input(&source, &memory, 1);
+    brain.twin(&source, &memory, &twin);
+    brain.play(&source, &[(2, vec![1, 3])]);
+    assert_eq!(fires_in(&brain.fires_of(&twin, 10)), [(5, vec![1, 3])]);
+}
+
+#[test]
+fn two_memory_neurons_playing_the_same_twin_neuron_in_one_burst_send_its_potential_once() {
+    // With a window of 3 bursts, three neurons play neuron 0 in burst 7: position 0 of the window [A, -, -], position 1 of [-, A, -] and
+    // position 2 of [-, -, A]. The twin sends its potential. One low and one high threshold tell 1 from 3 (and from 2)
+    let mut brain = Brain::new();
+    let source = brain.source(4);
+    let memory = brain.memory(&MemorySpec { depth: 3, slots: 8, ..ONE_MEMORY });
+    let twin = brain.legacy_area(4, 1.0, true);
+    let low = brain.legacy_area(1, 0.9, false);
+    let high = brain.legacy_area(1, 1.5, false);
+    brain.input(&source, &memory, 1);
+    brain.twin(&source, &memory, &twin);
+    for destination in [&low, &high] {
+        let all = ConnectivityRuleMapperAllToAll::init_generator(voxel_layout(4), voxel_layout(1), ()).unwrap().into_enum();
+        brain.map(&twin, destination, all);
+    }
+    brain.play(&source, &[(2, vec![0])]);
+    let mut seen = (Vec::new(), Vec::new(), Vec::new());
+    for burst in 0..14 {
+        let frame = brain.burst();
+        for (list, area) in [(&mut seen.0, &twin), (&mut seen.1, &low), (&mut seen.2, &high)] {
+            if !frame.fired(area).is_empty() {
+                list.push(burst);
+            }
+        }
+    }
+    assert_eq!(seen, (vec![7], vec![8], vec![]));
+}
+
+/// Depth 2, a memory area that holds one neuron. A fires in burst 2 and B in burst 5. The neuron of the window [A, -] fires in 5 and is
+/// removed at the start of burst 6, by the neuron of [-, B] that takes its slot
+fn removed_and_replaced() -> (Vec<Vec<usize>>, Option<(usize, usize)>) {
+    let spec = MemorySpec { depth: 2, initial_lifespan: 50, growth: 3, threshold: 1000, most_neurons: Some(1), slots: 4 };
+    let (mut brain, _, memory, twin) = twin_brain(&spec, &[(2, vec![0]), (5, vec![1])]);
+    let fires = brain.fires_of(&twin, 14);
+    let pool = brain.pool(&memory);
+    (fires, pool)
+}
+
+#[test]
+fn a_neuron_removed_in_the_burst_after_it_fired_still_plays_position_0_and_nothing_after() {
+    let (fires, pool) = removed_and_replaced();
+    // A comes back in 6 from position 0 of the removed neuron, which is played before the step that removes it
+    assert_eq!(fires[6], [0]);
+    // Its blocks are free again: only the block of the neuron that replaced it is in use
+    let (total, free) = pool.unwrap();
+    assert_eq!(total - free, 1);
+}
+
+#[test]
+fn a_slot_used_again_at_once_does_not_replay_the_fire_before_and_replays_its_own_window_later() {
+    let (fires, _) = removed_and_replaced();
+    // The new neuron has [-, B]. B is played at 9. In 7 the slot shows a fire of the neuron before, which must not play position 1
+    assert_eq!(fires_in(&fires), [(6, vec![0]), (9, vec![1])]);
+}
+
+#[test]
+fn known_patterns_still_replay_when_learning_is_frozen_and_new_ones_do_not() {
+    let (mut brain, _, memory, twin) = twin_brain(&ONE_MEMORY, &[(2, vec![0, 1]), (12, vec![0, 1]), (20, vec![2, 3])]);
+    let mut fires = Vec::new();
+    for burst in 0..10 {
+        let fired = brain.burst().fired(&twin);
+        if !fired.is_empty() {
+            fires.push((burst, fired));
+        }
+    }
+    brain.set_learning_frozen(&memory, true);
+    for burst in 10..30 {
+        let fired = brain.burst().fired(&twin);
+        if !fired.is_empty() {
+            fires.push((burst, fired));
+        }
+    }
+    assert_eq!(fires, [(5, vec![0, 1]), (15, vec![0, 1])]);
+    assert_eq!(brain.counters(&memory).blocked(), 1);
+}
+
+#[test]
+fn a_second_memory_area_that_watches_the_twin_makes_its_own_neuron_from_the_twin_fires() {
+    let mut brain = Brain::new();
+    let source = brain.source(4);
+    let first = brain.memory(&ONE_MEMORY);
+    let twin = brain.legacy_area(4, 1.0, false);
+    let second = brain.memory(&ONE_MEMORY);
+    brain.input(&source, &first, 1);
+    brain.twin(&source, &first, &twin);
+    brain.input(&twin, &second, 2);
+    brain.play(&source, &[(2, vec![0, 1])]);
+    let mut second_fires = Vec::new();
+    for burst in 0..12 {
+        if brain.burst().memory_fired(&second) {
+            second_fires.push(burst);
+        }
+    }
+    // The twin fires in 5, the second area sees it at the start of 6 and its neuron fires in 7
+    assert_eq!(second_fires, [7]);
+    assert_eq!(brain.listed(&second).iter().map(|neuron| neuron.0).collect::<Vec<_>>(), [0]);
+}
+
+#[test]
+fn a_window_larger_than_the_pool_makes_it_grow_and_plays_all_of_it() {
+    const NEURONS: usize = 1000;
+    let mut brain = Brain::new();
+    let source = brain.source(NEURONS);
+    let memory = brain.memory(&MemorySpec { slots: 8, ..ONE_MEMORY });
+    let twin = brain.legacy_area(NEURONS, 1.0, false);
+    brain.input(&source, &memory, 1);
+    brain.twin(&source, &memory, &twin);
+    // One small window first: the first pool holds the least it may. Then a window of 167 blocks, more than doubling it twice over
+    let big: Vec<usize> = (0..NEURONS).collect();
+    let other: Vec<usize> = (0..NEURONS).filter(|neuron| neuron % 3 != 0).collect();
+    brain.play(&source, &[(2, vec![0, 1]), (8, big.clone()), (14, other.clone())]);
+    let mut fires = Vec::new();
+    let mut pools = Vec::new();
+    for burst in 0..24 {
+        let fired = brain.burst().fired(&twin);
+        if !fired.is_empty() {
+            fires.push((burst, fired));
+        }
+        if burst == 6 || burst == 12 || burst == 18 {
+            pools.push(brain.pool(&memory).unwrap());
+        }
+    }
+    assert_eq!(fires, [(5, vec![0, 1]), (11, big), (17, other)]);
+    // 64 blocks for the first window, 256 after two doublings for 167 blocks more, 512 for the 111 of the third
+    assert_eq!(pools.iter().map(|pool| pool.0).collect::<Vec<_>>(), [64, 256, 512]);
+    assert_eq!(pools[2].0 - pools[2].1, 1 + 167 + 111);
+}
+
+#[test]
+fn memory_areas_without_a_twin_have_no_replay_and_the_history_keeps_no_frames() {
+    let mut brain = Brain::new();
+    let source = brain.source(4);
+    let memory = brain.memory(&MemorySpec { depth: 3, ..ONE_MEMORY });
+    brain.input(&source, &memory, 1);
+    brain.play(&source, &[(2, vec![0, 1]), (3, vec![2])]);
+    for _ in 0..12 {
+        brain.burst();
+    }
+    assert_eq!(brain.pool(&memory), None);
+    assert!(!brain.keeps_frames());
+}
+
+//endregion
+
+//region Replay: refusals, threads and the old recordings
+
+/// The areas of the refusal test, and the trace of the circuit that must not change
+struct Refusals {
+    brain: Brain,
+    source: Area,
+    other: Area,
+    first: Memory,
+    twin: Area,
+}
+
+fn refusal_circuit() -> Refusals {
+    let mut brain = Brain::new();
+    let source = brain.source(4);
+    let other = brain.source(4);
+    let first = brain.memory(&MemorySpec { slots: 8, ..ONE_MEMORY });
+    let twin = brain.legacy_area(4, 1.0, false);
+    brain.input(&source, &first, 1);
+    Refusals { brain, source, other, first, twin }
+}
+
+fn refusal_trace(mut circuit: Refusals, bursts: usize) -> Vec<(Vec<usize>, Vec<usize>, bool, Vec<Listed>)> {
+    circuit.brain.play(&circuit.source, &[(2, vec![0, 1]), (6, vec![2, 3])]);
+    (0..bursts)
+        .map(|_| {
+            let frame = circuit.brain.burst();
+            (frame.fired(&circuit.source), frame.fired(&circuit.twin), frame.memory_fired(&circuit.first), circuit.brain.listed(&circuit.first))
+        })
+        .collect()
+}
+
+#[test]
+fn every_refused_replay_step_gives_its_error_and_changes_nothing() {
+    let mut c = refusal_circuit();
+    let fake_memory = Memory { area: c.other, ordinal: 0, model_start: 0, slots: 0 };
+    let no_such_area = Area { index: EngineCorticalIndex::new(60_000), byte: 0, neurons: 4 };
+    // A second memory area, which watches the first one, and one that watches the same source
+    let second = c.brain.memory(&MemorySpec { slots: 8, ..ONE_MEMORY });
+    c.brain.input(&c.first.area, &second, 2);
+    let third = c.brain.memory(&MemorySpec { slots: 8, ..ONE_MEMORY });
+    c.brain.input(&c.source, &third, 3);
+    let longer = c.brain.legacy_area(5, 1.0, false);
+    let first = c.first;
+    let (source, other, twin) = (c.source, c.other, c.twin);
+
+    assert!(matches!(c.brain.replay_step(&source, &fake_memory, &twin), Err(ReshapeError::MemoryReplayAreaNotMemory(_))), "not a memory area");
+    assert!(matches!(c.brain.replay_step(&other, &first, &twin), Err(ReshapeError::MemoryReplaySourceNotInput(_))), "not an input");
+    assert!(matches!(c.brain.replay_step(&first.area, &second, &twin), Err(ReshapeError::MemoryReplaySourceIsMemory(_))), "a memory area as source");
+    assert!(matches!(c.brain.replay_step(&source, &first, &second.area), Err(ReshapeError::MemoryReplayTwinIsMemory(_))), "a memory area as twin");
+    assert!(matches!(c.brain.replay_step(&source, &first, &source), Err(ReshapeError::MemoryReplayTwinIsSource(_))), "the source as twin");
+    assert!(matches!(c.brain.replay_step(&source, &first, &no_such_area), Err(ReshapeError::InvalidCorticalAreaIndex(_))), "no such area");
+    assert!(matches!(c.brain.replay_step(&source, &first, &longer), Err(ReshapeError::MemoryReplayTwinLayoutDiffers)), "another layout");
+    // Taken by another memory area, and by the same one again
+    c.brain.twin(&source, &third, &twin);
+    assert!(matches!(c.brain.replay_step(&source, &first, &twin), Err(ReshapeError::MemoryReplayTwinTaken(_))), "taken by another area");
+    assert!(matches!(c.brain.replay_step(&source, &third, &twin), Err(ReshapeError::MemoryReplayTwinTaken(_))), "taken by the same area");
+    c.brain.replay_step(&source, &third, &twin).unwrap_err();
+    // The refused ones left no replay behind
+    assert_eq!(c.brain.pool(&first), None);
+    assert_eq!(c.brain.pool(&second), None);
+}
+
+#[test]
+fn a_memory_area_takes_256_twins_and_refuses_the_257th() {
+    let mut brain = Brain::new();
+    let memory = brain.memory(&MemorySpec { slots: 8, ..ONE_MEMORY });
+    let mut pairs = Vec::new();
+    for key in 0..257 {
+        let source = brain.legacy_area(1, 1.0, false);
+        let twin = brain.legacy_area(1, 1.0, false);
+        brain.input(&source, &memory, key);
+        pairs.push((source, twin));
+    }
+    for (source, twin) in &pairs[..256] {
+        brain.twin(source, &memory, twin);
+    }
+    let (source, twin) = &pairs[256];
+    assert!(matches!(brain.replay_step(source, &memory, twin), Err(ReshapeError::MemoryReplayTooManyTwins)));
+}
+
+#[test]
+fn a_refused_step_leaves_the_circuit_as_it_was_and_the_twin_works_on() {
+    let plain = {
+        let mut c = refusal_circuit();
+        let (source, first, twin) = (c.source, c.first, c.twin);
+        c.brain.twin(&source, &first, &twin);
+        refusal_trace(c, 14)
+    };
+    let refused = {
+        let mut c = refusal_circuit();
+        let fake = Memory { area: c.other, ordinal: 0, model_start: 0, slots: 0 };
+        let (source, other, first, twin) = (c.source, c.other, c.first, c.twin);
+        assert!(c.brain.replay_step(&source, &fake, &twin).is_err());
+        assert!(c.brain.replay_step(&other, &first, &twin).is_err());
+        assert!(c.brain.replay_step(&source, &first, &source).is_err());
+        c.brain.twin(&source, &first, &twin);
+        assert!(c.brain.replay_step(&source, &first, &twin).is_err());
+        refusal_trace(c, 14)
+    };
+    assert!(plain.iter().any(|(_, twin, _, _)| !twin.is_empty()), "the twin fired in the circuit");
+    assert!(plain == refused);
+}
+
+type TwinTrace = Vec<(Vec<usize>, Vec<usize>, Vec<bool>, Vec<Vec<Listed>>, Vec<MemoryCounters>)>;
+
+/// A source and a twin of 10,000 neurons, so that fingerprints and frames are made in several parts. A memory area of 3 bursts has the
+/// twin, and a second one watches it
+fn twin_trace() -> TwinTrace {
+    let mut brain = Brain::new();
+    let source = brain.source(10_000);
+    let first = brain.memory(&MemorySpec { depth: 3, initial_lifespan: 6, growth: 3, threshold: 100, most_neurons: Some(5), slots: 16 });
+    let twin = brain.legacy_area(10_000, 1.0, false);
+    let second = brain.memory(&ONE_MEMORY);
+    brain.input(&source, &first, 1);
+    brain.twin(&source, &first, &twin);
+    brain.input(&twin, &second, 2);
+    let pattern = |step: usize| -> Vec<usize> { (0..10_000).filter(|neuron| neuron % (step + 2) == 0).collect() };
+    let order = [0, 1, 2, 0, 1, 2, 3, 0, 1, 3, 3, 2];
+    let firings: Vec<(usize, Vec<usize>)> = order.iter().enumerate().map(|(at, step)| (at * 2 + 2, pattern(*step))).collect();
+    brain.play(&source, &firings);
+    let memories = [first, second];
+    (0..60)
+        .map(|_| {
+            let frame = brain.burst();
+            (
+                frame.fired(&source),
+                frame.fired(&twin),
+                memories.iter().map(|memory| frame.memory_fired(memory)).collect(),
+                memories.iter().map(|memory| brain.listed(memory)).collect(),
+                memories.iter().map(|memory| brain.counters(memory)).collect(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn twins_and_the_areas_that_watch_them_are_the_same_on_1_2_and_8_threads() {
+    let traces: Vec<TwinTrace> = [1, 2, 8]
+        .into_iter()
+        .map(|threads| rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(twin_trace))
+        .collect();
+    assert!(traces[0].iter().any(|row| !row.1.is_empty()), "the twin fires");
+    assert!(traces[0].iter().any(|row| row.2[1]), "the second area fires from the twin");
+    assert!(traces[0] == traces[1], "1 thread against 2");
+    assert!(traces[0] == traces[2], "1 thread against 8");
+}
+
+#[derive(serde::Deserialize)]
+struct OldSettings {
+    initial_lifespan: u32,
+    lifespan_growth_rate: f32,
+    longterm_threshold: u32,
+    memory_neuron_cap: u32,
+    temporal_depth: u16,
+}
+
+#[derive(serde::Deserialize)]
+struct OldBurst {
+    fired: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+#[derive(serde::Deserialize)]
+struct OldTrace {
+    name: String,
+    settings: OldSettings,
+    bursts: Vec<OldBurst>,
+}
+
+#[derive(serde::Deserialize)]
+struct OldRecordings {
+    traces: Vec<OldTrace>,
+}
+
+/// The old harness is one burst early on the memory neuron and on the twin, so every fire moves by 3 bursts here (2 for the source and 1
+/// for the harness)
+#[test]
+fn the_old_recordings_with_twin_fires_give_the_same_twin_fires_one_burst_later() {
+    let recordings: OldRecordings = serde_json::from_str(include_str!("../connectome-basis/tests/memory_traces/memory_regression.json")).unwrap();
+    let neurons_of = |burst: &OldBurst, key: &str, prefix: &str| -> Vec<usize> {
+        let mut found: Vec<usize> = burst.fired.get(key).into_iter().flatten().map(|name| name.strip_prefix(prefix).unwrap().parse().unwrap()).collect();
+        found.sort_unstable();
+        found
+    };
+    let mut compared = (0, 0);
+    // `formation_blocked` and `learning_freeze` are driven by a modulator neuron whose level the engine can't be given yet, so they can't
+    // be fed through it
+    for name in ["window_depth1", "window_depth3", "cap_lru"] {
+        let trace = recordings.traces.iter().find(|trace| trace.name == name).unwrap();
+        let settings = &trace.settings;
+        let spec = MemorySpec {
+            depth: settings.temporal_depth,
+            initial_lifespan: settings.initial_lifespan,
+            growth: settings.lifespan_growth_rate as u32,
+            threshold: settings.longterm_threshold,
+            most_neurons: (settings.memory_neuron_cap > 0).then_some(settings.memory_neuron_cap),
+            slots: 64,
+        };
+        let firings: Vec<(usize, Vec<usize>)> = trace
+            .bursts
+            .iter()
+            .enumerate()
+            .map(|(burst, row)| (burst + 2, neurons_of(row, "up", "up")))
+            .filter(|(_, neurons)| !neurons.is_empty())
+            .collect();
+        let (mut brain, _, memory, twin) = twin_brain(&spec, &firings);
+        for burst in 0..trace.bursts.len() + 3 {
+            let frame = brain.burst();
+            let old = burst.checked_sub(3).map(|old| &trace.bursts[old]);
+            let (twin_expected, memory_expected) = match old {
+                Some(row) => (neurons_of(row, "twin", "twin"), !neurons_of(row, "mem", "m").is_empty() || row.fired.contains_key("mem")),
+                None => (Vec::new(), false),
+            };
+            assert_eq!(frame.fired(&twin), twin_expected, "{name}: twin fires in burst {burst}");
+            assert_eq!(frame.memory_fired(&memory), memory_expected, "{name}: memory fires in burst {burst}");
+            compared.0 += usize::from(!twin_expected.is_empty());
+            compared.1 += 1;
+        }
+    }
+    println!("old recordings through the engine: {} bursts with twin fires of {} bursts, 0 differences", compared.0, compared.1);
+    assert!(compared.0 > 20);
 }
 
 //endregion

@@ -151,7 +151,13 @@ impl<FIQ: FeagiIndexQuantization> EngineConnectomeData<FIQ> for RayonConnectome<
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
 
-    /// The memory areas look at what their sources fired in the burst before
+    /// For checks: true if the neuron history keeps frames of any area. Gives false until the first burst was recorded
+    pub fn history_keeps_frames(&self) -> bool {
+        use crate::parallel_burst_engines::rayon_engine::neuron_history::FiringFramesIndex;
+        self.neuron_history.frame(FiringFramesIndex::quant_from_usize_unchecked(0), 0).is_some()
+    }
+
+    /// The memory areas look at what their sources fired in the burst before, and play back what their own neurons saw
     pub(super) fn burst_phase_1_cortical_dynamics(&mut self) {
         let RayonConnectome {
             phase_2_neuron_dynamics,
@@ -161,12 +167,20 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             neuron_potentials,
             memory_areas,
             modulation,
+            neuron_history,
             ..
         } = self;
+        // Before the first burst there is nothing to remember
+        if neuron_history.bursts_recorded() == 0 {
+            return;
+        }
         let levels = modulation.levels();
         let cortical_lookups = &table_cortical.cortical_lookups;
         memory_areas.run_phase_1(
             &phase_2_neuron_dynamics.neuron_flags,
+            &*neuron_history,
+            &*table_cortical,
+            &*neuron_potentials,
             &neuron_model_data.memory_fire_hashing_32_bit,
             &neuron_potentials.memory_fire_hashing_32_bit,
             &cortical_model_data.memory_fire_hashing_32_bit,
@@ -369,9 +383,15 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                     );
                 }
                 NMKind::MemoryFireHashing(NMMemoryFireHashingQuantKind::Standard32Bit(_)) => {
+                    let cortical_quant_data = cortical_model_data.memory_fire_hashing_32_bit.get(this_cortical_area_table.model_cortical_quant_start).unwrap();
+                    // Slots from the high water mark on never held a neuron, so they have nothing to fire. A neuron's slot is cleared when
+                    // it is made, so whatever input they collect meanwhile is not carried over. The mark never goes down while a slot above
+                    // it is in use (it only rises when a neuron is made, and `rebuild` sets it from the slots after a load)
+                    if neuron_local_index.quant_to_usize() >= cortical_quant_data.internal.counters.slots_high_water() as usize {
+                        return;
+                    }
                     let neuron_potential = unsafe { neuron_potentials.memory_fire_hashing_32_bit.get_mut_par(neuron_quant_index) };
                     let layout_data = neuron_layout_enum.as_linear().unwrap();
-                    let cortical_quant_data = cortical_model_data.memory_fire_hashing_32_bit.get(this_cortical_area_table.model_cortical_quant_start).unwrap();
                     let neuron_quant_data = unsafe { neuron_model_data.memory_fire_hashing_32_bit.get_mut_par(neuron_quant_index) };
 
                     let RayonDataNeuronModelElement {

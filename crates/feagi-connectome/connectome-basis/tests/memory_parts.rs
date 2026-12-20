@@ -83,6 +83,14 @@ fn the_creation_clock_may_wrap() {
 }
 
 #[test]
+fn a_neuron_older_than_half_the_clock_still_owns_its_fires() {
+    let mut storage = AreaStorage::new(1);
+    storage.area().step(Some(pattern_of(&[1])), &settings(5, 0, 100, None, true), MemoryGate::default(), |_| {});
+    // At 100 bursts per second this is 347 days
+    assert!(storage.neurons[0].was_created_before(3_000_000_000));
+}
+
+#[test]
 fn due_fires_move_down_once_per_burst() {
     let mut storage = AreaStorage::new(1);
     storage.area().step(Some(pattern_of(&[1])), &settings(5, 0, 100, None, true), MemoryGate::default(), |_| {});
