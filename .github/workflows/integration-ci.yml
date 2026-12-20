@@ -1,7 +1,7 @@
 # Copyright 2025 Neuraville Inc.
 # SPDX-License-Identifier: Apache-2.0
 
-# Checks for the `integration` branch, where the new core is brought up.
+# Checks for the branches `integration`, `int2` and `int-*`, where the new core is brought up.
 #
 # pre-merge.yml, verify-crates.yml and perf-microbench.yml still describe the old crates and
 # only run for pull requests into staging and main. They are replaced at the cutover.
@@ -10,9 +10,9 @@ name: Integration CI
 
 on:
   push:
-    branches: [integration, 'int-*']
+    branches: [integration, int2, 'int-*']
   pull_request:
-    branches: [integration]
+    branches: [integration, just-enums]
 
 # A newer push replaces the run of an older one on the same branch or pull request.
 concurrency:
