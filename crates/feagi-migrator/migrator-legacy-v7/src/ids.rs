@@ -1,7 +1,7 @@
 //! Old ids to new ids. Every new id is a hash of a label and the old value, cut to the length
 //! the new type needs: no clock and no random numbers, so the same file always gives the same ids.
 
-use crate::constants::{ID_LABEL_ADDED, ID_LABEL_REGION, ID_LABEL_ROOT, MADE_UP_REGION_UNIX_MILLIS};
+use crate::constants::{ID_LABEL_ADDED, ID_LABEL_REGION, ID_LABEL_ROOT, ID_LABEL_SEED, MADE_UP_REGION_UNIX_MILLIS, OLD_MAX_SEED};
 use feagi_genome::basis::brain_region::BrainRegionID;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -59,6 +59,17 @@ pub fn assign_area_ids_with(old_ids: &[&str], reserved: &[[u8; 6]], hash: impl F
         out.insert(old.to_string(), id);
     }
     out
+}
+
+/// A seed for a randomizer connection that has none, from the areas at its ends and its position between
+/// them. Within the range the old core makes
+pub fn made_up_seed(source: &str, destination: &str, position: usize) -> u64 {
+    let bytes = hash_bytes::<8>(
+        ID_LABEL_SEED,
+        &[source.as_bytes(), destination.as_bytes(), &(position as u64).to_le_bytes()],
+        0,
+    );
+    u64::from_le_bytes(bytes) & OLD_MAX_SEED
 }
 
 /// A region id from the old one: the same if it is a version 7 UUID, else made from its text.

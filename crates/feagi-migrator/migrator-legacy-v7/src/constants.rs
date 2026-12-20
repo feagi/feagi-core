@@ -137,6 +137,8 @@ pub const ID_LABEL_AREA: &str = "area";
 pub const ID_LABEL_RULE: &str = "rule";
 /// Label of a mapping entry id
 pub const ID_LABEL_ENTRY: &str = "entry";
+/// Hashed with the two area ids and the position of a randomizer connection that has no seed
+pub const ID_LABEL_SEED: &str = "seed";
 /// Label of a region id that is not a version 7 UUID
 pub const ID_LABEL_REGION: &str = "region";
 /// Label of the root region made from nothing
@@ -171,6 +173,8 @@ pub const FORM_VECTOR: &str = "vector";
 pub const FORM_PATTERN: &str = "pattern";
 pub const FORM_PROJECTOR: &str = "projector";
 pub const FORM_FUNCTION: &str = "function";
+pub const FORM_KNOWN_LIST: &str = "known list";
+pub const FORM_RANDOMIZER: &str = "randomizer";
 
 pub const ROLE_ROOT: &str = "root";
 pub const ROLE_INNER: &str = "inner";
@@ -192,6 +196,7 @@ pub const OLD_TRANSPOSE_XZ: &str = "transpose_xz";
 pub const OLD_LAST_TO_FIRST: &str = "last_to_first";
 pub const OLD_FIRST_TO_LAST: &str = "first_to_last";
 pub const OLD_SWEEPER: &str = "sweeper";
+pub const OLD_RANDOMIZER: &str = "randomizer";
 pub const OLD_ROTATOR_Z: &str = "rotator_z";
 /// The one composite the old core wires (`apply_single_morphology_rule`, type composite), and the
 /// name of a function it does not wire
@@ -252,6 +257,17 @@ pub const NOTE_CORE_RULES_REPLACED: &str =
 
 //endregion
 
+//region Limits
+
+/// The most pairs a connection is converted to a list of. That many take about 130 MB in the genome, and
+/// several times that while converting
+pub const MAX_LISTED_PAIRS: usize = 1 << 24;
+/// The largest seed the old core makes or reads from a number with a decimal point: the largest whole
+/// number that programs reading JSON as 64 bit floats keep
+pub const OLD_MAX_SEED: u64 = (1 << 53) - 1;
+
+//endregion
+
 //region Skip reasons (areas)
 
 pub const SKIP_AREA_MEMORY: &str = "memory areas are not in the new core yet";
@@ -296,6 +312,7 @@ pub const SKIP_CONNECTION_PATTERN_NEGATIVE: &str = "the pattern has a negative p
 pub const SKIP_CONNECTION_VECTOR_EMPTY: &str = "the morphology has no vectors";
 pub const SKIP_CONNECTION_VECTOR_BAD: &str = "a vector is too long for the new core";
 pub const SKIP_CONNECTION_TYPE: &str = "the morphology type is not known";
+pub const SKIP_CONNECTION_LIST_TOO_LONG: &str = "the old core rounds differently for these sizes, and there are too many pairs to list them";
 pub const SKIP_CONNECTION_TOO_MANY_SYNAPSES: &str = "the connection has more synapses than the index size allows";
 
 //endregion
@@ -316,6 +333,9 @@ pub const NOTE_SEVERAL_ROOTS: &str = "several regions have no parent; the first 
 pub const NOTE_ROOT_MADE_UP: &str = "the genome has no root region; one was made";
 pub const NOTE_TYPE_INFERRED: &str = "the morphology has no type; it was taken from the parameters, as the old core does";
 pub const NOTE_REPEATED_VECTORS: &str = "repeated vectors were removed";
+pub const NOTE_PROJECTOR_LISTED: &str =
+    "the old core rounds differently for these sizes, so the pairs are listed; the connection does not follow a change of size";
+pub const NOTE_SEED_MADE_UP: &str = "the connection has no usable seed, so the old core draws other pairs at every load; one was made up and stays the same";
 pub const NOTE_TIMESTEP_UNUSABLE: &str = "the burst time is not usable; the default was used";
 pub const NOTE_REGION_ID_DERIVED: &str = "the region id is not a version 7 UUID and was derived";
 

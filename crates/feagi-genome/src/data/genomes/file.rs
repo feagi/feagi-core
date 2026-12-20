@@ -288,6 +288,7 @@ fn mappers_connect_same_pairs<FIQ: FeagiIndexQuantization>(left: &ConnectivityRu
         ConnectivityRuleMapperEnum::Vector(l) => matches!(right, ConnectivityRuleMapperEnum::Vector(r) if same::<FIQ, _>(l, r)),
         ConnectivityRuleMapperEnum::Projector(l) => matches!(right, ConnectivityRuleMapperEnum::Projector(r) if same::<FIQ, _>(l, r)),
         ConnectivityRuleMapperEnum::Function(l) => matches!(right, ConnectivityRuleMapperEnum::Function(r) if same::<FIQ, _>(l, r)),
+        ConnectivityRuleMapperEnum::Randomizer(l) => matches!(right, ConnectivityRuleMapperEnum::Randomizer(r) if same::<FIQ, _>(l, r)),
     }
 }
 

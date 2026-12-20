@@ -1,4 +1,4 @@
-//! The projector connectivity rule and its transposes, against what the old core connected
+//! The projector connectivity rule and its transposes
 
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationMini, FeagiIndexQuantizationStandard};
@@ -19,17 +19,17 @@ type Fiq = FeagiIndexQuantizationStandard;
 const ALL_AXES: [ProjectorAxes; 4] = [ProjectorAxes::Straight, ProjectorAxes::SwappedXY, ProjectorAxes::SwappedYZ, ProjectorAxes::SwappedXZ];
 
 /// For areas of one row: the destination positions of each source position, and how many positions the
-/// destination has. Made by running `syn_projector` of the old core, not by hand. From 14 to 16, exact
-/// math would connect destination 8 to source 7 instead of 6
-const OLD_CORE: &[(&[Range<usize>], usize)] = &[
+/// destination has. Made by running `syn_projector` of the old core, not by hand, apart from 14 to 16 and
+/// back: the old core connects position 8 of 16 to position 6 of 14 there, as 32 bit floats round it down
+const ROWS: &[(&[Range<usize>], usize)] = &[
     (&[0..1, 0..1, 1..2, 1..2], 2),
     (&[0..2, 2..4], 4),
     (&[0..1, 0..1, 1..2, 1..2, 2..3], 3),
     (&[0..2, 2..4, 4..5], 5),
     (&[0..1, 0..1, 0..1, 0..1, 0..1, 0..1, 0..1], 1),
     (&[0..4, 4..7], 7),
-    (&[0..2, 2..3, 3..4, 4..5, 5..6, 6..7, 7..9, 9..10, 10..11, 11..12, 12..13, 13..14, 14..15, 15..16], 16),
-    (&[0..1, 0..1, 1..2, 2..3, 3..4, 4..5, 5..6, 6..7, 6..7, 7..8, 8..9, 9..10, 10..11, 11..12, 12..13, 13..14], 14),
+    (&[0..2, 2..3, 3..4, 4..5, 5..6, 6..7, 7..8, 8..10, 10..11, 11..12, 12..13, 13..14, 14..15, 15..16], 16),
+    (&[0..1, 0..1, 1..2, 2..3, 3..4, 4..5, 5..6, 6..7, 7..8, 7..8, 8..9, 9..10, 10..11, 11..12, 12..13, 13..14], 14),
     (&[0..1, 0..1, 0..1, 1..2, 1..2, 2..3, 2..3, 3..4, 3..4, 3..4, 4..5, 4..5, 5..6, 5..6, 6..7, 6..7, 6..7, 7..8, 7..8, 8..9, 8..9, 9..10, 9..10, 9..10, 10..11, 10..11, 11..12, 11..12], 12),
 ];
 
@@ -56,8 +56,8 @@ fn pairs_of(mapper: &impl ConnectivityRuleMapper<Fiq>) -> BTreeSet<(usize, usize
 }
 
 #[test]
-fn every_axis_is_scaled_as_in_the_old_core() {
-    for (connected, destination_length) in OLD_CORE {
+fn every_axis_is_scaled_the_same_way() {
+    for (connected, destination_length) in ROWS {
         let expected: BTreeSet<(usize, usize)> = connected.iter().enumerate().flat_map(|(from, to)| to.clone().map(move |to| (from, to))).collect();
         for axis in 0..3 {
             let (mut source, mut destination) = ([1; 4], [1; 4]);
@@ -130,16 +130,45 @@ fn every_neuron_of_a_voxel_connects_to_every_neuron_of_the_other() {
     assert_eq!(pairs_of(&mapper(ProjectorAxes::Straight, [2, 1, 1, 2], [1, 1, 1, 3])), expected);
 }
 
-/// Where rounding leaves a source position without a destination, also in the old core
+/// Straight from the definition: each position of the longer axis belongs to its position times the
+/// shorter length, divided by the longer one, rounded down
 #[test]
-fn large_areas_of_almost_the_same_size_lose_the_last_position() {
-    let uneven = mapper(ProjectorAxes::Straight, [7420, 1, 1, 1], [7421, 1, 1, 1]);
-    let connected = pairs_of(&uneven);
-    assert_eq!((connected.len(), connected.last()), (7421, Some(&(7418, 7420))));
+fn every_position_of_the_longer_axis_is_connected_once() {
+    for source_length in 1..=40 {
+        for destination_length in 1..=40 {
+            let expected: BTreeSet<(usize, usize)> = if source_length >= destination_length {
+                (0..source_length).map(|from| (from, from * destination_length / source_length)).collect()
+            } else {
+                (0..destination_length).map(|to| (to * source_length / destination_length, to)).collect()
+            };
+            let connected = pairs_of(&mapper(ProjectorAxes::Straight, [source_length, 1, 1, 1], [destination_length, 1, 1, 1]));
+            assert_eq!(connected, expected, "{source_length} to {destination_length}");
+            // No position of the shorter axis is left out
+            let (sources, destinations): (BTreeSet<usize>, BTreeSet<usize>) = connected.into_iter().unzip();
+            assert_eq!((sources.len(), destinations.len()), (source_length, destination_length));
+        }
+    }
+}
 
-    // Here the last position would be scaled to one past the end
+/// Sizes where 32 bit floats would lose the last position, as they did in the old core
+#[test]
+fn no_position_is_lost_between_large_areas_of_almost_the_same_size() {
+    let growing = pairs_of(&mapper(ProjectorAxes::Straight, [7420, 1, 1, 1], [7421, 1, 1, 1]));
+    assert_eq!((growing.len(), growing.last()), (7421, Some(&(7419, 7420))));
+
     let shrinking = mapper(ProjectorAxes::Straight, [8_857_190, 1, 1, 1], [8_857_010, 1, 1, 1]);
-    assert_eq!(shrinking.number_of_neuron_pairs().quant_to_usize(), 8_857_189);
+    assert_eq!(shrinking.number_of_neuron_pairs().quant_to_usize(), 8_857_190);
+}
+
+#[test]
+fn an_axis_without_positions_connects_nothing() {
+    for axes in ALL_AXES {
+        for empty in [[0, 3, 3, 1], [3, 0, 3, 1], [3, 3, 0, 1]] {
+            for (source, destination) in [(empty, [2, 4, 3, 1]), ([2, 4, 3, 1], empty), (empty, empty)] {
+                assert!(pairs_of(&mapper(axes, source, destination)).is_empty(), "{axes:?} from {source:?} to {destination:?}");
+            }
+        }
+    }
 }
 
 #[test]

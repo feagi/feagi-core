@@ -555,6 +555,7 @@ fn connectivity_rule_id_matches_container<FIQ: FeagiIndexQuantization>(
         ConnectivityRuleMappingContainerEnum::Vector(_) => matches!(id, ConnectivityRuleIdentifier::Vector(_)),
         ConnectivityRuleMappingContainerEnum::Projector(_) => matches!(id, ConnectivityRuleIdentifier::Projector(_)),
         ConnectivityRuleMappingContainerEnum::Function(_) => matches!(id, ConnectivityRuleIdentifier::Function(_)),
+        ConnectivityRuleMappingContainerEnum::Randomizer(_) => matches!(id, ConnectivityRuleIdentifier::Randomizer(_)),
     }
 }
 

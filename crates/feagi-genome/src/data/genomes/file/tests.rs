@@ -32,6 +32,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connecti
     ConnectivityRuleMapperPattern, ConnectivityRulePatternPair, ConnectivityRulePatternParameters, PatternElementValue,
 };
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ProjectorAxes;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::{ConnectivityRuleMapperRandomizer, ConnectivityRuleRandomizerParameters};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::{ConnectivityRuleMapperSingleVoxelMap, ConnectivityRuleSingleVoxelMapParameters};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::{ConnectivityRuleMapperVector, ConnectivityRuleVectorElement, ConnectivityRuleVectorParameters};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::{ConnectivityRuleMapperVoxelToAll, ConnectivityRuleVoxelToAllParameters};
@@ -48,6 +49,7 @@ type Fiq = FeagiIndexQuantizationLegacy;
 //region Made Up Genome
 
 const STORED_FILE: &[u8] = include_bytes!("../../../../tests/data/made_up_genome.bin");
+const STORED_FILE_BEFORE_RANDOMIZER: &[u8] = include_bytes!("../../../../tests/data/made_up_genome_before_randomizer.bin");
 const STORED_FILE_PATH: &str = "tests/data/made_up_genome.bin";
 const WRITE_STORED_FILE_VARIABLE: &str = "FEAGI_WRITE_STORED_GENOME";
 const REGION_TIME: u64 = 1_700_000_000_000;
@@ -206,6 +208,11 @@ fn built_in_rules() -> Vec<(ConnectivityRuleIdentifier, ConnectivityRuleMappingC
 /// not the order of their IDs. Not held, as no area type takes them yet: the Death and memory
 /// neuron models, and linear (memory) areas
 fn made_up_genome() -> GenomeStorageLiteOrFull<Fiq> {
+    made_up_genome_with(true)
+}
+
+/// Without the randomizer, it is the made up genome from before that rule existed
+fn made_up_genome_with(randomizer: bool) -> GenomeStorageLiteOrFull<Fiq> {
     let root = region_id(1);
     let mut builder = GenomeBuilder::<Fiq>::init_void(
         metadata("Made up root"),
@@ -273,6 +280,11 @@ fn made_up_genome() -> GenomeStorageLiteOrFull<Fiq> {
         ),
     ];
     let all_to_all = (ConnectivityRuleIdentifier::AllToAll, ConnectivityRuleMappingContainerEnum::AllToAll(ConnectivityRuleMappingInnateAllToAll));
+    if randomizer {
+        // Both halves of the seed are used
+        let rule = add_rule::<ConnectivityRuleMapperRandomizer<Fiq>>(&mut builder, 26, "Random", ConnectivityRuleRandomizerParameters { seed: (3 << 32) + 7 });
+        add_entry(&mut builder, (big, BIG), (small, SMALL), &rule, 6.5, 60);
+    }
 
     for (number, rule) in rules.iter().enumerate() {
         add_entry(&mut builder, (big, BIG), (small, SMALL), rule, 0.5 + number as f32, 30 + number as u8);
@@ -376,6 +388,14 @@ fn the_stored_file_still_loads_with_the_same_values() {
     });
     support::assert_same_genome(&made_up_genome(), &loaded);
     assert_eq!(STORED_FILE, loaded.to_file_bytes().unwrap(), "The stored file loads, but saving it gives other bytes: make the stored file again");
+}
+
+/// This one is never made again. It shows that the randomizer did not change how all else is saved
+#[test]
+fn the_stored_file_from_before_the_randomizer_still_loads_with_the_same_values() {
+    let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(STORED_FILE_BEFORE_RANDOMIZER).unwrap();
+    support::assert_same_genome(&made_up_genome_with(false), &loaded);
+    assert_eq!(STORED_FILE_BEFORE_RANDOMIZER, loaded.to_file_bytes().unwrap());
 }
 
 #[test]

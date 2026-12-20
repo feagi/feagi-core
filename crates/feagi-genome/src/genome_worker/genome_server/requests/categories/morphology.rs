@@ -118,7 +118,7 @@ define_request_message_category! {
             alloc_only: true,
             payload: {
                 morphology_name: String, "Name of the new morphology",
-                morphology_type: String, "vectors, patterns, functions or composite",
+                morphology_type: String, "vectors, patterns or randomizer. Functions are built in, composite is not implemented",
                 morphology_parameters: serde_json::Value, "Type specific parameters",
             },
             response: {

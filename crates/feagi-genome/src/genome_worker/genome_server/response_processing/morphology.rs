@@ -9,6 +9,7 @@ use crate::data::containers::GenomeObjectMetadata;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::CorticalAreaVoxelLinearIndex;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::ConnectivityRulePatternParameters;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::ConnectivityRuleRandomizerParameters;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::{ConnectivityRuleVectorElement, ConnectivityRuleVectorParameters};
 use crate::data::genomes::designer::GenomeDesigner;
 
@@ -40,13 +41,14 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                 }
                 MorphologyRequests::ReadMorphologyTypes(_) => {
 
-                    // The legacy morphology types, this is constant
+                    // The legacy morphology types, and those added since. This is constant
                     MorphologyResponses::ReadMorphologyTypes(Ok(ReadMorphologyTypesFeagiRequestMessageResponse {
                         types: vec![
                             "vectors".to_string(),
                             "patterns".to_string(),
                             "functions".to_string(),
-                            "composite".to_string()
+                            "composite".to_string(),
+                            "randomizer".to_string()
                         ],
                     }))
                 }
@@ -121,6 +123,15 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                             let container = ConnectivityRuleMappingContainerEnum::Pattern(ConnectivityRuleMappingUserContainer::new(parameters, metadata_of(&m.morphology_name)));
                             add_connectivity_rule(graph, ConnectivityRuleIdentifier::Pattern, container)
                         }
+                        "randomizer" => {
+                            let Ok(RandomizerParameters { seed }) = serde_json::from_value(m.morphology_parameters.clone()) else {
+                                return MorphologyResponses::CreateMorphology(Err(CreateMorphologyFeagiRequestMessageError::InvalidParameters));
+                            };
+
+                            let parameters = ConnectivityRuleRandomizerParameters { seed: seed.unwrap_or_else(new_seed) };
+                            let container = ConnectivityRuleMappingContainerEnum::Randomizer(ConnectivityRuleMappingUserContainer::new(parameters, metadata_of(&m.morphology_name)));
+                            add_connectivity_rule(graph, ConnectivityRuleIdentifier::Randomizer, container)
+                        }
                         // TODO composite
                         "composite" => MorphologyRequestCategory::not_implemented_response(&request),
                         // Functions are innate and cannot be created
@@ -173,7 +184,8 @@ fn morphology_definition<FIQ: FeagiIndexQuantization>(rule: &ConnectivityRuleMap
         | ConnectivityRuleMappingContainerEnum::VoxelToAll(_)
         | ConnectivityRuleMappingContainerEnum::KnownList(_)
         | ConnectivityRuleMappingContainerEnum::Projector(_)
-        | ConnectivityRuleMappingContainerEnum::Function(_) => "functions",
+        | ConnectivityRuleMappingContainerEnum::Function(_)
+        | ConnectivityRuleMappingContainerEnum::Randomizer(_) => "functions",
     };
 
     let parameters = match rule {
@@ -223,6 +235,21 @@ fn parse_pattern_parameters(value: &serde_json::Value) -> Result<ConnectivityRul
         Ok(_) => Err(CreateMorphologyFeagiRequestMessageError::InvalidParameters),
         Err(error) => Err(CreateMorphologyFeagiRequestMessageError::UnreadablePattern(error.to_string())),
     }
+}
+
+/// What a new randomizer can be given
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RandomizerParameters {
+    /// A new one is made up if it is missing
+    seed: Option<u64>,
+}
+
+/// Programs that read JSON numbers as 64 bit floats only keep whole numbers of up to 53 bits
+const SEED_BITS_SAFE_IN_JSON: u32 = 53;
+
+fn new_seed() -> u64 {
+    rand::random::<u64>() >> (u64::BITS - SEED_BITS_SAFE_IN_JSON)
 }
 
 /// A vector offset as BV expects it

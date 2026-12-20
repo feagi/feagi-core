@@ -15,6 +15,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connecti
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::ConnectivityRuleMapperKnownList;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::ConnectivityRuleMapperPattern;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::{ConnectivityRuleMapperProjector, ProjectorAxes};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::ConnectivityRuleMapperRandomizer;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::ConnectivityRuleMapperSingleVoxelMap;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::ConnectivityRuleMapperVector;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::ConnectivityRuleMapperVoxelToAll;
@@ -34,6 +35,7 @@ pub enum ConnectivityRuleIdentifier {
     KnownList(UserDefinedConnectivityRuleID),
     Projector(ProjectorAxes),
     Function(ConnectivityFunction),
+    Randomizer(UserDefinedConnectivityRuleID),
 }
 
 feagi_id! {
@@ -58,6 +60,7 @@ impl std::fmt::Display for ConnectivityRuleIdentifier {
             ConnectivityRuleIdentifier::KnownList(id) => write!(f, "KnownList({id})"),
             ConnectivityRuleIdentifier::Projector(axes) => write!(f, "Projector({axes:?})"),
             ConnectivityRuleIdentifier::Function(function) => write!(f, "Function({function:?})"),
+            ConnectivityRuleIdentifier::Randomizer(id) => write!(f, "Randomizer({id})"),
         }
     }
 }
@@ -74,7 +77,8 @@ impl ConnectivityRuleIdentifier {
             | ConnectivityRuleIdentifier::VoxelToAll(_)
             | ConnectivityRuleIdentifier::Vector(_)
             | ConnectivityRuleIdentifier::Pattern(_)
-            | ConnectivityRuleIdentifier::KnownList(_) => false,
+            | ConnectivityRuleIdentifier::KnownList(_)
+            | ConnectivityRuleIdentifier::Randomizer(_) => false,
         }
     }
 }
@@ -100,6 +104,7 @@ pub enum ConnectivityRuleMappingContainerEnum<FIQ: FeagiIndexQuantization> {
     Projector(ConnectivityRuleMappingInnateProjector),
     /// Innate, its only parameter is built in
     Function(ConnectivityRuleMappingInnateFunction),
+    Randomizer(ConnectivityRuleMappingUserContainer<FIQ, ConnectivityRuleMapperRandomizer<FIQ>>),
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMappingContainerEnum<FIQ> {
@@ -116,6 +121,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMappingContainerEnum<FIQ> {
             ConnectivityRuleMappingContainerEnum::Vector(a) => {a.get_name()}
             ConnectivityRuleMappingContainerEnum::Projector(a) => {<ConnectivityRuleMappingInnateProjector as ConnectivityRuleContainer<FIQ>>::get_name(a)}
             ConnectivityRuleMappingContainerEnum::Function(a) => {<ConnectivityRuleMappingInnateFunction as ConnectivityRuleContainer<FIQ>>::get_name(a)}
+            ConnectivityRuleMappingContainerEnum::Randomizer(a) => {a.get_name()}
         }
     }
 
@@ -131,6 +137,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMappingContainerEnum<FIQ> {
             ConnectivityRuleMappingContainerEnum::Vector(a) => {a.get_description()}
             ConnectivityRuleMappingContainerEnum::Projector(a) => {<ConnectivityRuleMappingInnateProjector as ConnectivityRuleContainer<FIQ>>::get_description(a)}
             ConnectivityRuleMappingContainerEnum::Function(a) => {<ConnectivityRuleMappingInnateFunction as ConnectivityRuleContainer<FIQ>>::get_description(a)}
+            ConnectivityRuleMappingContainerEnum::Randomizer(a) => {a.get_description()}
         }
     }
 
@@ -146,6 +153,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMappingContainerEnum<FIQ> {
             ConnectivityRuleMappingContainerEnum::Vector(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
             ConnectivityRuleMappingContainerEnum::Projector(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
             ConnectivityRuleMappingContainerEnum::Function(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
+            ConnectivityRuleMappingContainerEnum::Randomizer(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
         }
     }
 
@@ -184,6 +192,9 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMappingContainerEnum<FIQ> {
             ConnectivityRuleMappingContainerEnum::Function(a) => {
                 <ConnectivityRuleMappingInnateFunction as ConnectivityRuleContainer<FIQ>>::spawn_mapper(source_layout, destination_layout, a.0).map(Into::into)
             }
+            ConnectivityRuleMappingContainerEnum::Randomizer(a) => {
+                a.spawn_own_mapper(source_layout, destination_layout).map(Into::into)
+            }
         }
     }
 
@@ -199,6 +210,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMappingContainerEnum<FIQ> {
             ConnectivityRuleMappingContainerEnum::Vector(a) => {Some(a.edit_metadata())}
             ConnectivityRuleMappingContainerEnum::Projector(_) => {None}
             ConnectivityRuleMappingContainerEnum::Function(_) => {None}
+            ConnectivityRuleMappingContainerEnum::Randomizer(a) => {Some(a.edit_metadata())}
         }
     }
 }
@@ -411,6 +423,15 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined<FIQ> for Con
 
     fn parameters_into_container_enum(metadata: GenomeObjectMetadata, parameters: Self::InitParameters) -> ConnectivityRuleMappingContainerEnum<FIQ> {
         ConnectivityRuleMappingContainerEnum::Vector(Self::parameters_into_container(metadata, parameters))
+    }
+}
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperUserDefined<FIQ> for ConnectivityRuleMapperRandomizer<FIQ> {
+    fn custom_id_to_enum(id: UserDefinedConnectivityRuleID) -> ConnectivityRuleIdentifier {
+        ConnectivityRuleIdentifier::Randomizer(id)
+    }
+
+    fn parameters_into_container_enum(metadata: GenomeObjectMetadata, parameters: Self::InitParameters) -> ConnectivityRuleMappingContainerEnum<FIQ> {
+        ConnectivityRuleMappingContainerEnum::Randomizer(Self::parameters_into_container(metadata, parameters))
     }
 }
 
