@@ -78,6 +78,9 @@ pub const DEFAULT_LEAK_VARIABILITY: f64 = 0.0;
 pub const DEFAULT_DEGENERATION: f64 = 0.0;
 /// Consecutive fire limit
 pub const DEFAULT_CONSECUTIVE_FIRE_MAX: f64 = 0.0;
+/// A consecutive fire limit of this size means no limit in old genomes. It is the largest number the old
+/// 16 bit field holds. The new model only knows 0 for that, so the step writes 0
+pub const OLD_NO_FIRE_LIMIT: u32 = 65_535;
 /// Snooze length, in bursts
 pub const DEFAULT_SNOOZE_LENGTH: f64 = 0.0;
 /// Excitability (a fraction after `excitability_fraction`)
