@@ -11,14 +11,17 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError, ConnectivityRuleMapperInitParameters};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::ConnectivityRuleMapperAllToVoxel;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::function::{ConnectivityFunction, ConnectivityRuleMapperFunction};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::ConnectivityRuleMapperKnownList;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::ConnectivityRuleMapperPattern;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::{ConnectivityRuleMapperProjector, ProjectorAxes};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::ConnectivityRuleMapperSingleVoxelMap;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::ConnectivityRuleMapperVector;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::ConnectivityRuleMapperVoxelToAll;
 use crate::data::containers::GenomeObjectMetadata;
 
-/// Specifies some form of connectivity rule, either an innate one or a user defined one
+/// Specifies some form of connectivity rule, either an innate one or a user defined one. Saved by
+/// position in this list, so only ever append to it!
 #[derive(Clone, Debug, Hash, PartialEq, Eq, Copy, Serialize, Deserialize)]
 #[serde(bound = "")]
 pub enum ConnectivityRuleIdentifier {
@@ -29,6 +32,8 @@ pub enum ConnectivityRuleIdentifier {
     Vector(UserDefinedConnectivityRuleID),
     Pattern(UserDefinedConnectivityRuleID),
     KnownList(UserDefinedConnectivityRuleID),
+    Projector(ProjectorAxes),
+    Function(ConnectivityFunction),
 }
 
 feagi_id! {
@@ -40,7 +45,7 @@ feagi_id! {
     base64 = Base64UserDefinedConnectivityRuleID,
 }
 
-/// Writes the kind of rule, followed by the ID if it is user defined
+/// Writes the kind of rule, followed by the ID if it is user defined, or by which of the innate ones it is
 impl std::fmt::Display for ConnectivityRuleIdentifier {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -51,6 +56,8 @@ impl std::fmt::Display for ConnectivityRuleIdentifier {
             ConnectivityRuleIdentifier::Vector(id) => write!(f, "Vector({id})"),
             ConnectivityRuleIdentifier::Pattern(id) => write!(f, "Pattern({id})"),
             ConnectivityRuleIdentifier::KnownList(id) => write!(f, "KnownList({id})"),
+            ConnectivityRuleIdentifier::Projector(axes) => write!(f, "Projector({axes:?})"),
+            ConnectivityRuleIdentifier::Function(function) => write!(f, "Function({function:?})"),
         }
     }
 }
@@ -59,8 +66,15 @@ impl ConnectivityRuleIdentifier {
     /// If true, the connectivity rule is built in
     pub fn is_built_in_connectivity_rule(&self) -> bool {
         match &self {
-            ConnectivityRuleIdentifier::AllToAll => true,
-            _ => false
+            ConnectivityRuleIdentifier::AllToAll
+            | ConnectivityRuleIdentifier::Projector(_)
+            | ConnectivityRuleIdentifier::Function(_) => true,
+            ConnectivityRuleIdentifier::AllToVoxel(_)
+            | ConnectivityRuleIdentifier::SingleVoxel(_)
+            | ConnectivityRuleIdentifier::VoxelToAll(_)
+            | ConnectivityRuleIdentifier::Vector(_)
+            | ConnectivityRuleIdentifier::Pattern(_)
+            | ConnectivityRuleIdentifier::KnownList(_) => false,
         }
     }
 }
@@ -82,6 +96,10 @@ pub enum ConnectivityRuleMappingContainerEnum<FIQ: FeagiIndexQuantization> {
     SingleVoxelMap(ConnectivityRuleMappingUserContainer<FIQ, ConnectivityRuleMapperSingleVoxelMap<FIQ>>),
     VoxelToAll(ConnectivityRuleMappingUserContainer<FIQ, ConnectivityRuleMapperVoxelToAll<FIQ>>),
     Vector(ConnectivityRuleMappingUserContainer<FIQ, ConnectivityRuleMapperVector<FIQ>>),
+    /// Innate, its only parameter is built in
+    Projector(ConnectivityRuleMappingInnateProjector),
+    /// Innate, its only parameter is built in
+    Function(ConnectivityRuleMappingInnateFunction),
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMappingContainerEnum<FIQ> {
@@ -96,6 +114,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMappingContainerEnum<FIQ> {
             ConnectivityRuleMappingContainerEnum::SingleVoxelMap(a) => {a.get_name()}
             ConnectivityRuleMappingContainerEnum::VoxelToAll(a) => {a.get_name()}
             ConnectivityRuleMappingContainerEnum::Vector(a) => {a.get_name()}
+            ConnectivityRuleMappingContainerEnum::Projector(a) => {<ConnectivityRuleMappingInnateProjector as ConnectivityRuleContainer<FIQ>>::get_name(a)}
+            ConnectivityRuleMappingContainerEnum::Function(a) => {<ConnectivityRuleMappingInnateFunction as ConnectivityRuleContainer<FIQ>>::get_name(a)}
         }
     }
 
@@ -109,6 +129,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMappingContainerEnum<FIQ> {
             ConnectivityRuleMappingContainerEnum::SingleVoxelMap(a) => {a.get_description()}
             ConnectivityRuleMappingContainerEnum::VoxelToAll(a) => {a.get_description()}
             ConnectivityRuleMappingContainerEnum::Vector(a) => {a.get_description()}
+            ConnectivityRuleMappingContainerEnum::Projector(a) => {<ConnectivityRuleMappingInnateProjector as ConnectivityRuleContainer<FIQ>>::get_description(a)}
+            ConnectivityRuleMappingContainerEnum::Function(a) => {<ConnectivityRuleMappingInnateFunction as ConnectivityRuleContainer<FIQ>>::get_description(a)}
         }
     }
 
@@ -122,6 +144,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMappingContainerEnum<FIQ> {
             ConnectivityRuleMappingContainerEnum::SingleVoxelMap(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
             ConnectivityRuleMappingContainerEnum::VoxelToAll(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
             ConnectivityRuleMappingContainerEnum::Vector(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
+            ConnectivityRuleMappingContainerEnum::Projector(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
+            ConnectivityRuleMappingContainerEnum::Function(a) => {can_be_stored_in_genome::<FIQ, _>(a)}
         }
     }
 
@@ -154,6 +178,12 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMappingContainerEnum<FIQ> {
             ConnectivityRuleMappingContainerEnum::Vector(a) => {
                 a.spawn_own_mapper(source_layout, destination_layout).map(Into::into)
             }
+            ConnectivityRuleMappingContainerEnum::Projector(a) => {
+                <ConnectivityRuleMappingInnateProjector as ConnectivityRuleContainer<FIQ>>::spawn_mapper(source_layout, destination_layout, a.0).map(Into::into)
+            }
+            ConnectivityRuleMappingContainerEnum::Function(a) => {
+                <ConnectivityRuleMappingInnateFunction as ConnectivityRuleContainer<FIQ>>::spawn_mapper(source_layout, destination_layout, a.0).map(Into::into)
+            }
         }
     }
 
@@ -167,6 +197,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMappingContainerEnum<FIQ> {
             ConnectivityRuleMappingContainerEnum::SingleVoxelMap(a) => {Some(a.edit_metadata())}
             ConnectivityRuleMappingContainerEnum::VoxelToAll(a) => {Some(a.edit_metadata())}
             ConnectivityRuleMappingContainerEnum::Vector(a) => {Some(a.edit_metadata())}
+            ConnectivityRuleMappingContainerEnum::Projector(_) => {None}
+            ConnectivityRuleMappingContainerEnum::Function(_) => {None}
         }
     }
 }
@@ -225,6 +257,84 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleContainer<FIQ> for Connectivit
         parameters: <Self::Mapper as ConnectivityRuleMapper<FIQ>>::InitParameters)
         -> Result<Self::Mapper, ConnectivityRuleMapperInitError> {
         ConnectivityRuleMapperAllToAll::init_generator(
+            source_layout,
+            destination_layout,
+            parameters
+        )
+    }
+}
+
+/// Holds which axes it swaps, if any
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ConnectivityRuleMappingInnateProjector(pub ProjectorAxes);
+
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleContainer<FIQ> for ConnectivityRuleMappingInnateProjector {
+    type Mapper = ConnectivityRuleMapperProjector<FIQ>;
+
+    fn get_name(&self) -> &str {
+        match self.0 {
+            ProjectorAxes::Straight => "Projector",
+            ProjectorAxes::SwappedXY => "Transpose XY",
+            ProjectorAxes::SwappedYZ => "Transpose YZ",
+            ProjectorAxes::SwappedXZ => "Transpose XZ",
+        }
+    }
+
+    fn get_description(&self) -> &str {
+        match self.0 {
+            ProjectorAxes::Straight => "Scales the source area onto the destination area, each axis on its own.",
+            ProjectorAxes::SwappedXY => "Scales the source area onto the destination area, with X and Y swapped.",
+            ProjectorAxes::SwappedYZ => "Scales the source area onto the destination area, with Y and Z swapped.",
+            ProjectorAxes::SwappedXZ => "Scales the source area onto the destination area, with X and Z swapped.",
+        }
+    }
+
+    fn spawn_mapper(
+        source_layout: NeuronLayoutVoxel<FIQ>,
+        destination_layout: NeuronLayoutVoxel<FIQ>,
+        parameters: <Self::Mapper as ConnectivityRuleMapper<FIQ>>::InitParameters)
+        -> Result<Self::Mapper, ConnectivityRuleMapperInitError> {
+        ConnectivityRuleMapperProjector::init_generator(
+            source_layout,
+            destination_layout,
+            parameters
+        )
+    }
+}
+
+/// Holds which function it is
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ConnectivityRuleMappingInnateFunction(pub ConnectivityFunction);
+
+impl<FIQ: FeagiIndexQuantization> ConnectivityRuleContainer<FIQ> for ConnectivityRuleMappingInnateFunction {
+    type Mapper = ConnectivityRuleMapperFunction<FIQ>;
+
+    fn get_name(&self) -> &str {
+        match self.0 {
+            ConnectivityFunction::LastToFirst => "Last to First",
+            ConnectivityFunction::FirstToLast => "First to Last",
+            ConnectivityFunction::Sweeper => "Sweeper",
+            ConnectivityFunction::Tile => "Tile",
+            ConnectivityFunction::RotatorZ => "Rotator Z",
+        }
+    }
+
+    fn get_description(&self) -> &str {
+        match self.0 {
+            ConnectivityFunction::LastToFirst => "Connects only the last voxel of the source area, to the first voxel of the destination area.",
+            ConnectivityFunction::FirstToLast => "Connects only the first voxel of the source area, to the last voxel of the destination area.",
+            ConnectivityFunction::Sweeper => "Connects every voxel to the next one, along X first, then Y, then Z.",
+            ConnectivityFunction::Tile => "Folds a larger source area into the destination area, or repeats a smaller one across it.",
+            ConnectivityFunction::RotatorZ => "Shows the source area turned around its center in every Z layer of the destination area, from -90 to 90 degrees.",
+        }
+    }
+
+    fn spawn_mapper(
+        source_layout: NeuronLayoutVoxel<FIQ>,
+        destination_layout: NeuronLayoutVoxel<FIQ>,
+        parameters: <Self::Mapper as ConnectivityRuleMapper<FIQ>>::InitParameters)
+        -> Result<Self::Mapper, ConnectivityRuleMapperInitError> {
+        ConnectivityRuleMapperFunction::init_generator(
             source_layout,
             destination_layout,
             parameters
@@ -390,4 +500,10 @@ where
     F: FnMut((ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<FIQ>))
 {
     func((ConnectivityRuleIdentifier::AllToAll, ConnectivityRuleMappingContainerEnum::AllToAll(ConnectivityRuleMappingInnateAllToAll)));
+    for axes in [ProjectorAxes::Straight, ProjectorAxes::SwappedXY, ProjectorAxes::SwappedYZ, ProjectorAxes::SwappedXZ] {
+        func((ConnectivityRuleIdentifier::Projector(axes), ConnectivityRuleMappingContainerEnum::Projector(ConnectivityRuleMappingInnateProjector(axes))));
+    }
+    for function in [ConnectivityFunction::LastToFirst, ConnectivityFunction::FirstToLast, ConnectivityFunction::Sweeper, ConnectivityFunction::Tile, ConnectivityFunction::RotatorZ] {
+        func((ConnectivityRuleIdentifier::Function(function), ConnectivityRuleMappingContainerEnum::Function(ConnectivityRuleMappingInnateFunction(function))));
+    }
 }

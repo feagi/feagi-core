@@ -1,0 +1,748 @@
+//! Tests of the genome file: a made up genome holding every kind of area, neuron model and rule
+//! that `GenomeBuilder` can hold today, a stored file of it that must keep loading, and damaged
+//! files. Run with overflow checks on (the default of the test profile).
+
+use super::*;
+use crate::basis::brain_region::BrainRegionAncestryID;
+use crate::basis::cortical_area::foundation::power::CSTFoundationPower;
+use crate::basis::cortical_area::motor::binary_emitter::CSTMotorBinaryEmitter;
+use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use crate::basis::cortical_area::sensor::image::CSTSensorImage;
+use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, SizedVoxelLayoutDefault};
+use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
+    ConnectivityRuleMapperUserDefined, ConnectivityRuleMappingInnateAllToAll, ConnectivityRuleMappingInnateFunction, ConnectivityRuleMappingInnateProjector,
+    UserDefinedConnectivityRuleID,
+};
+use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, DimensionalCorticalAreaDimensions};
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex};
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_64::NMExclusivePowerQuantFloat64;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
+use feagi_connectome::connectome_basis::quantization_levels::{FeagiIndexQuantizationLegacy, FeagiIndexQuantizationStandard};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::{ConnectivityRuleAllToVoxelParameters, ConnectivityRuleMapperAllToVoxel};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::function::ConnectivityFunction;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::{
+    ConnectivityRuleMapperPattern, ConnectivityRulePatternPair, ConnectivityRulePatternParameters, PatternElementValue,
+};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ProjectorAxes;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::{ConnectivityRuleMapperSingleVoxelMap, ConnectivityRuleSingleVoxelMapParameters};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::{ConnectivityRuleMapperVector, ConnectivityRuleVectorElement, ConnectivityRuleVectorParameters};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::{ConnectivityRuleMapperVoxelToAll, ConnectivityRuleVoxelToAllParameters};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierDataAxonBundleProperties, V2VMultiplier};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+#[path = "../../../../tests/genome_file_support/mod.rs"]
+mod support;
+
+type Fiq = FeagiIndexQuantizationLegacy;
+
+//region Made Up Genome
+
+const STORED_FILE: &[u8] = include_bytes!("../../../../tests/data/made_up_genome.bin");
+const STORED_FILE_PATH: &str = "tests/data/made_up_genome.bin";
+const WRITE_STORED_FILE_VARIABLE: &str = "FEAGI_WRITE_STORED_GENOME";
+const REGION_TIME: u64 = 1_700_000_000_000;
+
+fn region_id(number: u8) -> BrainRegionID {
+    BrainRegionID::new_from_unix_millis(REGION_TIME, &[number; 10])
+}
+
+fn metadata(name: &str) -> GenomeObjectMetadata {
+    GenomeObjectMetadata::new(name.to_string(), format!("About {name}"))
+}
+
+fn position(number: i64) -> GenomeObjectPositioning {
+    GenomeObjectPositioning {
+        position_2d: feagi_basis::collections::spatial::integer_signed::SignedIntegerSpatial::new_from_array_const([number, -number]),
+        position_3d: feagi_basis::collections::spatial::integer_signed::SignedIntegerSpatial::new_from_array_const([number, 2 * number, -3 * number]),
+    }
+}
+
+fn layout(dimensions: [usize; 4]) -> NeuronLayoutVoxel<Fiq> {
+    NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked(dimensions))
+}
+
+fn neuron(number: usize) -> CorticalAreaNeuronLocalIndex<u32> {
+    CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(number)
+}
+
+fn voxel(x: usize, y: usize, z: usize) -> CorticalAreaVoxelCoordinates<u32> {
+    CorticalAreaVoxelCoordinates::new_from_usizes_unchecked([x, y, z])
+}
+
+fn step(forward: bool, size: usize) -> (bool, CorticalAreaVoxelLinearIndex<u32>) {
+    (forward, CorticalAreaVoxelLinearIndex::quant_from_usize_unchecked(size))
+}
+
+fn area_id<CST: CorticalSubType>(number: u8) -> CorticalIdentifier {
+    CorticalIdentifier::try_new_id_from_bytes::<CST>([number, 2, 3, 4, 5, number]).unwrap()
+}
+
+/// The power area has the same ID in every genome
+fn power_id() -> CorticalIdentifier {
+    use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
+    CSTFoundationPower::new_default_spawning_request_for::<Fiq, NMExclusivePowerQuantFloat32>(())
+        .roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD)
+        .unwrap()
+}
+
+const BIG: [usize; 4] = [4, 3, 2, 2];
+const SMALL: [usize; 4] = [2, 2, 1, 2];
+
+/// Adds the area of one kind and neuron model, by the layout the kind holds by default
+macro_rules! add_area {
+    ($builder:expr, $region:expr, $name:expr, $number:expr, $cst:ty, $nm:ty) => {
+        add_area!($builder, $region, $name, $number, $cst, $nm, area_id::<$cst>($number))
+    };
+    ($builder:expr, $region:expr, $name:expr, $number:expr, $cst:ty, $nm:ty, $id:expr) => {{
+        let neurogenesis = <$cst>::new_default_spawning_request_for::<Fiq, $nm>(()).export_internal_neurogenesis();
+        $builder
+            .add_cortical_area_with_neurogenesis_and_specific_id(
+                metadata($name),
+                position($number as i64),
+                $region,
+                $id,
+                neurogenesis,
+            )
+            .unwrap()
+    }};
+}
+
+/// Adds an interconnect area of the given size
+fn add_sized_area(builder: &mut GenomeBuilder<Fiq>, region: BrainRegionID, name: &str, number: u8, dimensions: [usize; 4]) -> CorticalIdentifier {
+    macro_rules! sized {
+        ($x:literal, $y:literal, $z:literal, $p:literal) => {
+            <NMFeagiSimpleQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::spawn_neurogenesis_generator_wrapped::<
+                Fiq,
+                SizedVoxelLayoutDefault<Fiq, SpatialIndexerWriterIncrementing, $x, $y, $z, $p>,
+            >()
+        };
+    }
+    let generator = match dimensions {
+        BIG => sized!(4, 3, 2, 2),
+        SMALL => sized!(2, 2, 1, 2),
+        other => panic!("no area of size {other:?} in this test"),
+    };
+    let neurogenesis = CSTProcessingInterconnect::new_spawning_request::<Fiq, NMNeurogenesisGeneratorTag<Fiq>>(generator, ()).export_internal_neurogenesis();
+    builder
+        .add_cortical_area_with_neurogenesis_and_specific_id(
+            metadata(name),
+            position(number as i64),
+            region,
+            area_id::<CSTProcessingInterconnect>(number),
+            neurogenesis,
+        )
+        .unwrap()
+}
+
+/// Adds a rule of one user defined kind, returning its ID and its container
+fn add_rule<CRM: ConnectivityRuleMapperUserDefined<Fiq>>(
+    builder: &mut GenomeBuilder<Fiq>,
+    number: u8,
+    name: &str,
+    parameters: CRM::InitParameters,
+) -> (ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<Fiq>) {
+    let container = CRM::parameters_into_container_enum(metadata(name), parameters.clone());
+    let id = builder
+        .add_connectivity_rule_with_typed_parameters::<CRM>(metadata(name), parameters, Some(UserDefinedConnectivityRuleID::from_id_bytes([number; 8])))
+        .unwrap();
+    (id, container)
+}
+
+/// Adds a mapping entry of the rule between areas of the given sizes
+fn add_entry(
+    builder: &mut GenomeBuilder<Fiq>,
+    (source, source_size): (CorticalIdentifier, [usize; 4]),
+    (destination, destination_size): (CorticalIdentifier, [usize; 4]),
+    (rule_id, rule): &(ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<Fiq>),
+    multiplier: f32,
+    entry_number: u8,
+) {
+    let mapper = rule.spawn_mapper(layout(source_size), layout(destination_size)).unwrap();
+    let generator = VoxelToVoxelSynaptogenesisGenerator::new(
+        mapper,
+        VoxelToVoxelSynaptogenesisGeneratorParameters {
+            axon_bundle_properties: SMV2VMultiplierDataAxonBundleProperties { multiplier: V2VMultiplier::new(multiplier) },
+            axon_bundle_internal: (),
+            axon_bundle_scratch: (),
+            axon_bundle_variance: (),
+        },
+    );
+    let synaptogenesis = SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()));
+    builder
+        .add_cortical_mapping_entry_voxel_to_voxel(source, destination, *rule_id, synaptogenesis, Some(MappingEntryID::from_id_bytes([entry_number; 8])))
+        .unwrap();
+}
+
+/// Every built in rule other than all to all: the four projectors and the five functions
+fn built_in_rules() -> Vec<(ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<Fiq>)> {
+    let mut rules = Vec::new();
+    for axes in [ProjectorAxes::Straight, ProjectorAxes::SwappedXY, ProjectorAxes::SwappedYZ, ProjectorAxes::SwappedXZ] {
+        rules.push((ConnectivityRuleIdentifier::Projector(axes), ConnectivityRuleMappingContainerEnum::Projector(ConnectivityRuleMappingInnateProjector(axes))));
+    }
+    for function in [
+        ConnectivityFunction::LastToFirst,
+        ConnectivityFunction::FirstToLast,
+        ConnectivityFunction::Sweeper,
+        ConnectivityFunction::Tile,
+        ConnectivityFunction::RotatorZ,
+    ] {
+        rules.push((ConnectivityRuleIdentifier::Function(function), ConnectivityRuleMappingContainerEnum::Function(ConnectivityRuleMappingInnateFunction(function))));
+    }
+    rules
+}
+
+/// A genome with fixed IDs holding an area of every type with every neuron model the builder can
+/// hold today, and every kind of rule with an entry of each. Regions are added in an order that is
+/// not the order of their IDs. Not held, as no area type takes them yet: the Death and memory
+/// neuron models, and linear (memory) areas
+fn made_up_genome() -> GenomeStorageLiteOrFull<Fiq> {
+    let root = region_id(1);
+    let mut builder = GenomeBuilder::<Fiq>::init_void(
+        metadata("Made up root"),
+        TargetFrequency::new_from_frequency(37.5).unwrap(),
+        BrainRegionIDBuilder::Specific(root, BrainRegionAncestryID::from(region_id(99))),
+    );
+    let (outer, inner, sibling) = (region_id(7), region_id(3), region_id(5));
+    builder.add_brain_region(metadata("Outer"), position(1), root, BrainRegionIDBuilder::Specific(outer, BrainRegionAncestryID::from(region_id(98)))).unwrap();
+    builder.add_brain_region(metadata("Inner"), position(2), outer, BrainRegionIDBuilder::Specific(inner, BrainRegionAncestryID::from(inner))).unwrap();
+    builder.add_brain_region(metadata("Sibling"), position(3), root, BrainRegionIDBuilder::Specific(sibling, BrainRegionAncestryID::from(sibling))).unwrap();
+
+    add_area!(builder, root, "Power", 1, CSTFoundationPower, NMExclusivePowerQuantFloat32, power_id());
+    add_area!(builder, inner, "Advanced", 2, CSTProcessingInterconnect, NMFeagiAdvancedQuantStandard32Bit);
+    add_area!(builder, inner, "Simple", 3, CSTProcessingInterconnect, NMFeagiSimpleQuantStandard32Bit);
+    add_area!(builder, sibling, "Legacy", 4, CSTProcessingInterconnect, NMFeagiLegacyQuantStandard32Bit);
+    add_area!(builder, inner, "Image advanced", 5, CSTSensorImage, NMFeagiAdvancedQuantStandard32Bit);
+    add_area!(builder, inner, "Image simple", 6, CSTSensorImage, NMFeagiSimpleQuantStandard32Bit);
+    add_area!(builder, sibling, "Image legacy", 7, CSTSensorImage, NMFeagiLegacyQuantStandard32Bit);
+    add_area!(builder, outer, "Emitter advanced", 8, CSTMotorBinaryEmitter, NMFeagiAdvancedQuantStandard32Bit);
+    add_area!(builder, outer, "Emitter simple", 9, CSTMotorBinaryEmitter, NMFeagiSimpleQuantStandard32Bit);
+    add_area!(builder, sibling, "Emitter legacy", 10, CSTMotorBinaryEmitter, NMFeagiLegacyQuantStandard32Bit);
+    let big = add_sized_area(&mut builder, inner, "Big", 11, BIG);
+    let small = add_sized_area(&mut builder, sibling, "Small", 12, SMALL);
+
+    let rules = [
+        add_rule::<ConnectivityRuleMapperAllToVoxel<Fiq>>(&mut builder, 20, "To one voxel", ConnectivityRuleAllToVoxelParameters(voxel(1, 1, 0))),
+        add_rule::<ConnectivityRuleMapperVoxelToAll<Fiq>>(&mut builder, 21, "From one voxel", ConnectivityRuleVoxelToAllParameters(voxel(2, 1, 1))),
+        add_rule::<ConnectivityRuleMapperSingleVoxelMap<Fiq>>(
+            &mut builder,
+            22,
+            "One voxel",
+            ConnectivityRuleSingleVoxelMapParameters { source: voxel(3, 2, 1), destination: voxel(1, 1, 0) },
+        ),
+        add_rule::<ConnectivityRuleMapperVector<Fiq>>(
+            &mut builder,
+            23,
+            "Offsets",
+            ConnectivityRuleVectorParameters(vec![
+                ConnectivityRuleVectorElement { x: step(true, 1), y: step(false, 0), z: step(true, 0) },
+                ConnectivityRuleVectorElement { x: step(false, 1), y: step(true, 1), z: step(true, 0) },
+            ]),
+        ),
+        // The last pair is outside both layouts, and is skipped
+        add_rule::<ConnectivityRuleMapperKnownList<Fiq>>(
+            &mut builder,
+            24,
+            "Listed pairs",
+            ConnectivityRuleKnownListParameters(vec![(neuron(0), neuron(0)), (neuron(5), neuron(3)), (neuron(47), neuron(7)), (neuron(100_000), neuron(0))]),
+        ),
+        // Two pairs with different kinds of elements, so that every part of the rule is saved
+        add_rule::<ConnectivityRuleMapperPattern<Fiq>>(
+            &mut builder,
+            25,
+            "Pattern",
+            ConnectivityRulePatternParameters(vec![
+                ConnectivityRulePatternPair {
+                    source: [PatternElementValue::Wildcard, PatternElementValue::Number(1), PatternElementValue::NumberRange(0, 1)],
+                    destination: [PatternElementValue::SameAsSource, PatternElementValue::SourceOffset(-1), PatternElementValue::Wildcard],
+                },
+                ConnectivityRulePatternPair {
+                    source: [PatternElementValue::Number(2), PatternElementValue::Wildcard, PatternElementValue::Wildcard],
+                    destination: [PatternElementValue::SourceOffsetRange(-1, 1), PatternElementValue::ExceptSource, PatternElementValue::AboveSource],
+                },
+            ]),
+        ),
+    ];
+    let all_to_all = (ConnectivityRuleIdentifier::AllToAll, ConnectivityRuleMappingContainerEnum::AllToAll(ConnectivityRuleMappingInnateAllToAll));
+
+    for (number, rule) in rules.iter().enumerate() {
+        add_entry(&mut builder, (big, BIG), (small, SMALL), rule, 0.5 + number as f32, 30 + number as u8);
+    }
+    add_entry(&mut builder, (big, BIG), (small, SMALL), &all_to_all, -1.25, 40);
+    add_entry(&mut builder, (small, SMALL), (big, BIG), &rules[4], 2.0, 41);
+    add_entry(&mut builder, (big, BIG), (big, BIG), &rules[2], -0.75, 42);
+    // The built in rules other than all to all: none is stored, and each entry names its rule
+    for (number, rule) in built_in_rules().iter().enumerate() {
+        add_entry(&mut builder, (big, BIG), (small, SMALL), rule, 1.5 + number as f32, 50 + number as u8);
+    }
+
+    GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
+}
+
+//endregion
+
+//region Round Trip
+
+#[test]
+fn made_up_genome_survives_save_and_load_with_identical_bytes() {
+    let genome = made_up_genome();
+    let first = genome.to_file_bytes().unwrap();
+    let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(&first).unwrap();
+    support::assert_same_genome(&genome, &loaded);
+    assert_eq!(first, loaded.to_file_bytes().unwrap());
+    assert_eq!(first, made_up_genome().to_file_bytes().unwrap(), "a second build of the same genome gives other bytes");
+}
+
+#[test]
+fn a_genome_that_names_every_built_in_rule_loads_with_the_same_pairs() {
+    let GenomeStorageLiteOrFull::Lite(genome) = made_up_genome() else { unreachable!() };
+    let wanted = built_in_rules().len();
+    let used: HashSet<ConnectivityRuleIdentifier> = genome
+        .get_mappings_voxel_to_voxel()
+        .values()
+        .flat_map(|mapping| mapping.get_mappings().values().map(|entry| entry.connectivity_rule_id()))
+        .filter(|id| id.is_built_in_connectivity_rule() && *id != ConnectivityRuleIdentifier::AllToAll)
+        .collect();
+    assert_eq!(used.len(), wanted, "the made up genome does not name every built in rule");
+    let genome = GenomeStorageLiteOrFull::Lite(genome);
+    let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(&genome.to_file_bytes().unwrap()).unwrap();
+    support::assert_same_genome(&genome, &loaded);
+}
+
+#[test]
+fn every_power_quantization_survives_save_and_load() {
+    macro_rules! power_genome {
+        ($nm:ty) => {{
+            let mut builder = GenomeBuilder::<Fiq>::init_void(metadata("Root"), TargetFrequency::new_from_frequency(10.0).unwrap(), BrainRegionIDBuilder::default());
+            let root = *builder.get_root_region_id();
+            add_area!(builder, root, "Power", 1, CSTFoundationPower, $nm, power_id());
+            GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
+        }};
+    }
+    for genome in [
+        power_genome!(NMExclusivePowerQuantFloat16),
+        power_genome!(NMExclusivePowerQuantBFloat16),
+        power_genome!(NMExclusivePowerQuantFloat32),
+        power_genome!(NMExclusivePowerQuantFloat64),
+    ] {
+        let bytes = genome.to_file_bytes().unwrap();
+        let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(&bytes).unwrap();
+        support::assert_same_genome(&genome, &loaded);
+    }
+}
+
+#[test]
+fn lite_genome_survives_serde_without_the_header() {
+    let GenomeStorageLiteOrFull::Lite(genome) = made_up_genome() else { unreachable!() };
+    let bytes = postcard::to_allocvec(&genome).unwrap();
+    let loaded: GenomeStorageLite<Fiq> = postcard::from_bytes(&bytes).unwrap();
+    support::assert_same_lite(&genome, &loaded);
+}
+
+#[test]
+fn an_empty_genome_survives_save_and_load() {
+    let builder = GenomeBuilder::<Fiq>::init_void(metadata("Nothing"), TargetFrequency::new_from_frequency(1.0).unwrap(), BrainRegionIDBuilder::default());
+    let genome = GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite());
+    let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(&genome.to_file_bytes().unwrap()).unwrap();
+    support::assert_same_genome(&genome, &loaded);
+}
+
+#[test]
+fn a_full_genome_cannot_be_saved_yet() {
+    let builder = GenomeBuilder::<Fiq>::init_void(metadata("Nothing"), TargetFrequency::new_from_frequency(1.0).unwrap(), BrainRegionIDBuilder::default());
+    let genome = GenomeStorageLiteOrFull::Full(builder.export_as_storage_genome_full());
+    assert!(matches!(genome.to_file_bytes(), Err(GenomeFileSaveError::FullGenomeNotSupported)));
+}
+
+//endregion
+
+//region Stored File
+
+/// The stored file is kept so that a changed layout (a reordered or inserted enum variant, as
+/// `postcard` stores no names) cannot change the meaning of old files unnoticed
+#[test]
+fn the_stored_file_still_loads_with_the_same_values() {
+    let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(STORED_FILE).unwrap_or_else(|error| {
+        panic!("The stored file no longer loads ({error}). The layout of the genome file changed: make the file again with {WRITE_STORED_FILE_VARIABLE}=1 and cargo test write_the_stored_file -- --ignored")
+    });
+    support::assert_same_genome(&made_up_genome(), &loaded);
+    assert_eq!(STORED_FILE, loaded.to_file_bytes().unwrap(), "The stored file loads, but saving it gives other bytes: make the stored file again");
+}
+
+#[test]
+#[ignore = "writes the stored file, run it after a change of the layout of the file"]
+fn write_the_stored_file() {
+    assert!(std::env::var(WRITE_STORED_FILE_VARIABLE).is_ok(), "set {WRITE_STORED_FILE_VARIABLE} to write {STORED_FILE_PATH}");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(STORED_FILE_PATH);
+    std::fs::write(path, made_up_genome().to_file_bytes().unwrap()).unwrap();
+}
+
+//endregion
+
+//region Damage
+
+/// The file with its checksum made valid again for the given content
+fn resealed(file: &[u8], content: &[u8]) -> Vec<u8> {
+    let mut bytes = file[..CHECKSUM_OFFSET].to_vec();
+    bytes.extend_from_slice(&crc32fast::hash(content).to_le_bytes());
+    bytes.extend_from_slice(content);
+    bytes
+}
+
+fn load(bytes: &[u8]) -> Result<GenomeStorageLiteOrFull<Fiq>, GenomeFileLoadError> {
+    GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(bytes)
+}
+
+fn load_without_panic(bytes: &[u8]) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        let _ = load(bytes);
+    }))
+    .is_ok()
+}
+
+#[test]
+fn damaged_headers_are_errors() {
+    let file = made_up_genome().to_file_bytes().unwrap();
+    assert!(matches!(load(&[]), Err(GenomeFileLoadError::TooShort { length: 0 })));
+    for length in 1..GENOME_FILE_HEADER_LENGTH {
+        assert!(matches!(load(&file[..length]), Err(GenomeFileLoadError::TooShort { .. })), "length {length}");
+    }
+    let mut changed = file.clone();
+    changed[0] ^= 0xFF;
+    assert!(matches!(load(&changed), Err(GenomeFileLoadError::WrongMarker)));
+    assert!(matches!(load(b"{\"blueprint\": {}, \"padding\": \"............\"}"), Err(GenomeFileLoadError::WrongMarker)));
+    let mut changed = file.clone();
+    changed[MARKER_LENGTH] += 1;
+    assert!(matches!(load(&changed), Err(GenomeFileLoadError::UnsupportedSchema { found: 9, expected: 8 })));
+    let mut changed = file.clone();
+    changed[INDEX_SIZE_OFFSET] = FeagiIndexQuantizationStandard::LEVEL as u8;
+    assert!(matches!(load(&changed), Err(GenomeFileLoadError::IndexSizeLevelMismatch { .. })));
+    assert!(matches!(
+        GenomeStorageLiteOrFull::<FeagiIndexQuantizationStandard>::from_file_bytes(&file),
+        Err(GenomeFileLoadError::IndexSizeLevelMismatch { .. })
+    ));
+    let mut changed = file.clone();
+    changed[KIND_OFFSET] = GENOME_FILE_KIND_FULL;
+    assert!(matches!(load(&changed), Err(GenomeFileLoadError::FullGenomeNotSupported)));
+    changed[KIND_OFFSET] = 77;
+    assert!(matches!(load(&changed), Err(GenomeFileLoadError::UnknownKind(77))));
+    let mut changed = file.clone();
+    changed[CHECKSUM_OFFSET] ^= 0x01;
+    assert!(matches!(load(&changed), Err(GenomeFileLoadError::ChecksumMismatch { .. })));
+    let mut changed = file.clone();
+    *changed.last_mut().unwrap() ^= 0x01;
+    assert!(matches!(load(&changed), Err(GenomeFileLoadError::ChecksumMismatch { .. })));
+}
+
+#[test]
+fn extra_bytes_are_an_error_even_with_a_valid_checksum() {
+    let file = made_up_genome().to_file_bytes().unwrap();
+    let mut content = file[GENOME_FILE_HEADER_LENGTH..].to_vec();
+    content.extend_from_slice(&[1, 2, 3]);
+    assert!(matches!(load(&resealed(&file, &content)), Err(GenomeFileLoadError::TrailingBytes(3))));
+}
+
+#[test]
+fn a_file_cut_at_any_length_is_an_error_and_never_a_panic() {
+    let file = made_up_genome().to_file_bytes().unwrap();
+    let content = &file[GENOME_FILE_HEADER_LENGTH..];
+    for length in 0..content.len() {
+        // Cut, with the checksum made valid again, and cut with the old checksum
+        assert!(matches!(load(&resealed(&file, &content[..length])), Err(GenomeFileLoadError::Decode(_))), "content cut at {length}");
+        assert!(matches!(load(&file[..GENOME_FILE_HEADER_LENGTH + length]), Err(GenomeFileLoadError::ChecksumMismatch { .. })), "file cut at {length}");
+    }
+}
+
+#[test]
+fn any_single_changed_byte_is_never_a_panic() {
+    let file = made_up_genome().to_file_bytes().unwrap();
+    let content = &file[GENOME_FILE_HEADER_LENGTH..];
+    let mut panicked = Vec::new();
+    let mut loaded_anyway = 0usize;
+    let mut tried = 0usize;
+    for position in 0..content.len() {
+        for change in [content[position] ^ 0xFF, 0x00, 0x01, 0x7F, 0x80, content[position].wrapping_add(1)] {
+            if change == content[position] {
+                continue;
+            }
+            let mut damaged = content.to_vec();
+            damaged[position] = change;
+            let bytes = resealed(&file, &damaged);
+            tried += 1;
+            match catch_unwind(AssertUnwindSafe(|| load(&bytes).is_ok())) {
+                Ok(loaded) => loaded_anyway += usize::from(loaded),
+                Err(_) => panicked.push((position, change)),
+            }
+        }
+    }
+    println!("{tried} damaged files tried, {loaded_anyway} still loaded as another valid genome");
+    assert!(panicked.is_empty(), "panics at (position, byte): {panicked:?}");
+}
+
+/// The saved form of the made up genome, changed, and written as a file with a valid checksum
+fn damaged_by(change: impl FnOnce(&mut GenomeStorageSaved<Fiq>)) -> Result<GenomeStorageLiteOrFull<Fiq>, GenomeFileLoadError> {
+    let file = made_up_genome().to_file_bytes().unwrap();
+    let mut saved = postcard::from_bytes::<GenomeStorageSaved<Fiq>>(&file[GENOME_FILE_HEADER_LENGTH..]).unwrap();
+    change(&mut saved);
+    load(&resealed(&file, &postcard::to_allocvec(&saved).unwrap()))
+}
+
+fn region_index(saved: &GenomeStorageSaved<Fiq>, name: &str) -> usize {
+    saved.inner_regions.iter().position(|region| region.metadata.name == name).unwrap()
+}
+
+fn builder_error(error: GenomeFileLoadError) -> GenomeBuilderError {
+    match error {
+        GenomeFileLoadError::BrainRegion { error, .. }
+        | GenomeFileLoadError::CorticalArea { error, .. }
+        | GenomeFileLoadError::ConnectivityRule { error, .. }
+        | GenomeFileLoadError::MappingEntry { error, .. } => error,
+        other => panic!("not a builder error: {other}"),
+    }
+}
+
+#[test]
+fn an_unchanged_saved_form_loads() {
+    damaged_by(|_| {}).unwrap();
+}
+
+#[test]
+fn a_region_with_a_missing_parent_is_an_error() {
+    let error = damaged_by(|saved| {
+        let index = region_index(saved, "Inner");
+        saved.inner_regions[index].parent = region_id(200);
+    })
+    .err()
+    .unwrap();
+    assert!(matches!(builder_error(error), GenomeBuilderError::NonexistentParentBrainRegionID(_)));
+}
+
+#[test]
+fn a_parent_that_comes_later_is_an_error() {
+    let error = damaged_by(|saved| {
+        let (outer, inner) = (region_index(saved, "Outer"), region_index(saved, "Inner"));
+        saved.inner_regions.swap(outer, inner);
+    })
+    .err()
+    .unwrap();
+    assert!(matches!(builder_error(error), GenomeBuilderError::NonexistentParentBrainRegionID(_)));
+}
+
+#[test]
+fn a_loop_of_regions_is_an_error() {
+    let error = damaged_by(|saved| {
+        let (outer, inner) = (region_index(saved, "Outer"), region_index(saved, "Inner"));
+        saved.inner_regions[outer].parent = saved.inner_regions[inner].id;
+    })
+    .err()
+    .unwrap();
+    assert!(matches!(builder_error(error), GenomeBuilderError::NonexistentParentBrainRegionID(_)));
+    // A region that is its own parent
+    let error = damaged_by(|saved| saved.inner_regions[0].parent = saved.inner_regions[0].id).err().unwrap();
+    assert!(matches!(builder_error(error), GenomeBuilderError::NonexistentParentBrainRegionID(_)));
+}
+
+#[test]
+fn a_mapping_entry_with_a_missing_rule_is_an_error() {
+    let error = damaged_by(|saved| saved.mappings[0].rule = ConnectivityRuleIdentifier::KnownList(UserDefinedConnectivityRuleID::from_id_bytes([250; 8])))
+        .err()
+        .unwrap();
+    assert!(matches!(error, GenomeFileLoadError::MappingMissingConnectivityRule { .. }));
+}
+
+#[test]
+fn a_mapping_entry_with_a_missing_area_is_an_error() {
+    let error = damaged_by(|saved| saved.mappings[0].destination = area_id::<CSTProcessingInterconnect>(250)).err().unwrap();
+    assert!(matches!(error, GenomeFileLoadError::MappingMissingCorticalArea { .. }));
+}
+
+#[test]
+fn an_area_whose_id_is_of_another_type_is_an_error() {
+    let error = damaged_by(|saved| saved.areas[0].id = area_id::<CSTMotorBinaryEmitter>(200)).err().unwrap();
+    assert!(matches!(builder_error(error), GenomeBuilderError::MismatchedCorticalIDType(_)));
+}
+
+#[test]
+fn an_area_in_a_missing_region_or_a_disallowed_one_is_an_error() {
+    let error = damaged_by(|saved| saved.areas[0].parent = region_id(200)).err().unwrap();
+    assert!(matches!(builder_error(error), GenomeBuilderError::NonexistentParentBrainRegionID(_)));
+    let root = region_id(1);
+    let error = damaged_by(|saved| {
+        let index = saved.areas.iter().position(|area| area.metadata.name == "Simple").unwrap();
+        saved.areas[index].parent = root;
+    })
+    .err()
+    .unwrap();
+    assert!(matches!(builder_error(error), GenomeBuilderError::DisallowedRegionForCorticalArea(..)));
+}
+
+#[test]
+fn duplicate_ids_are_errors() {
+    let error = damaged_by(|saved| {
+        let copy = SavedInnerRegion { id: saved.inner_regions[0].id, ..clone_region(&saved.inner_regions[0]) };
+        saved.inner_regions.push(copy);
+    })
+    .err()
+    .unwrap();
+    assert!(matches!(builder_error(error), GenomeBuilderError::CollidingBrainRegionID(_)));
+    // The root ID used again
+    let root = region_id(1);
+    let error = damaged_by(|saved| saved.inner_regions[0].id = root).err().unwrap();
+    assert!(matches!(builder_error(error), GenomeBuilderError::CollidingBrainRegionID(_)));
+    let error = damaged_by(|saved| {
+        let mut copy = SavedArea { id: saved.areas[1].id, ..clone_area(&saved.areas[1]) };
+        copy.metadata.name = "Another name".to_string();
+        saved.areas.push(copy);
+    })
+    .err()
+    .unwrap();
+    assert!(matches!(builder_error(error), GenomeBuilderError::CollidingCorticalID(_)));
+    let error = damaged_by(|saved| {
+        let mut copy = SavedRule { id: saved.rules[0].id, container: saved.rules[0].container.clone() };
+        copy.container.edit_metadata().unwrap().name = "Another rule name".to_string();
+        saved.rules.push(copy);
+    })
+    .err()
+    .unwrap();
+    assert!(matches!(builder_error(error), GenomeBuilderError::CollidingConnectivityRuleID(_)));
+    let error = damaged_by(|saved| {
+        let copy = clone_mapping(&saved.mappings[0]);
+        saved.mappings.push(copy);
+    })
+    .err()
+    .unwrap();
+    assert!(matches!(builder_error(error), GenomeBuilderError::CorticalMappingAlreadyContainsMappingEntryID(_)));
+}
+
+#[test]
+fn duplicate_rule_names_are_errors() {
+    let error = damaged_by(|saved| {
+        let mut copy = SavedRule { id: ConnectivityRuleIdentifier::AllToVoxel(UserDefinedConnectivityRuleID::from_id_bytes([201; 8])), container: saved.rules[0].container.clone() };
+        // Same name and kind, other ID
+        copy.container = saved.rules.iter().find(|rule| matches!(rule.id, ConnectivityRuleIdentifier::AllToVoxel(_))).unwrap().container.clone();
+        saved.rules.push(copy);
+    })
+    .err()
+    .unwrap();
+    assert!(matches!(builder_error(error), GenomeBuilderError::CollidingConnectivityRuleName(_)));
+}
+
+#[test]
+fn a_rule_that_is_built_in_or_of_another_kind_than_its_id_is_an_error() {
+    let error = damaged_by(|saved| {
+        saved.rules.push(SavedRule {
+            id: ConnectivityRuleIdentifier::AllToAll,
+            container: ConnectivityRuleMappingContainerEnum::AllToAll(ConnectivityRuleMappingInnateAllToAll),
+        })
+    })
+    .err()
+    .unwrap();
+    assert!(matches!(builder_error(error), GenomeBuilderError::BuiltInConnectivityRule(_)));
+    let error = damaged_by(|saved| saved.rules[0].id = ConnectivityRuleIdentifier::Vector(UserDefinedConnectivityRuleID::from_id_bytes([202; 8]))).err().unwrap();
+    assert!(matches!(builder_error(error), GenomeBuilderError::MismatchedConnectivityRuleKind(_)));
+}
+
+#[test]
+fn a_layout_without_the_dimensions_of_its_area_is_an_error() {
+    let error = damaged_by(|saved| saved.mappings[0].source_layout = layout([1, 1, 1, 1])).err().unwrap();
+    assert!(matches!(error, GenomeFileLoadError::MappingLayoutDoesNotMatchArea { end: MappingEnd::Source, .. }));
+    let error = damaged_by(|saved| saved.mappings[0].destination_layout = layout([9, 9, 9, 9])).err().unwrap();
+    assert!(matches!(error, GenomeFileLoadError::MappingLayoutDoesNotMatchArea { end: MappingEnd::Destination, .. }));
+}
+
+#[test]
+fn a_linear_area_has_no_voxel_dimensions() {
+    use feagi_basis::neurons::CorticalAreaNeuronCount;
+    let linear = CorticalLayoutContextEnum::<Fiq>::Linear(CorticalAreaNeuronCount::quant_from_usize_unchecked(10));
+    assert!(voxel_dimensions(&linear).is_none());
+    let voxel = CorticalLayoutContextEnum::<Fiq>::Voxel(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked(BIG));
+    assert!(voxel_dimensions(&voxel).is_some());
+}
+
+#[test]
+fn sizes_whose_product_overflows_are_errors() {
+    // Every occurrence of the layout of the big area in the content is made as large as can be
+    // Written by hand, as building such a layout would overflow in the unchecked product
+    let layout_bytes = |dimensions: [u32; 4]| postcard::to_allocvec(&(0u8, dimensions)).unwrap();
+    let reference = postcard::to_allocvec(&layout(BIG)).unwrap();
+    assert_eq!(reference, layout_bytes([4, 3, 2, 2]), "the layout is not written as its order and dimensions");
+    let huge = layout_bytes([u32::MAX; 4]);
+    let file = made_up_genome().to_file_bytes().unwrap();
+    let content = &file[GENOME_FILE_HEADER_LENGTH..];
+    let positions: Vec<usize> = (0..content.len() - reference.len()).filter(|&at| content[at..at + reference.len()] == reference[..]).collect();
+    assert!(positions.len() > 2, "the layout of the big area is not in the file");
+    for at in positions {
+        let mut damaged = content[..at].to_vec();
+        damaged.extend_from_slice(&huge);
+        damaged.extend_from_slice(&content[at + reference.len()..]);
+        assert!(matches!(load(&resealed(&file, &damaged)), Err(GenomeFileLoadError::Decode(_))), "layout at {at}");
+    }
+    assert!(postcard::from_bytes::<NeuronLayoutVoxel<Fiq>>(&huge).is_err());
+    // A product just over what 32 bits can count, and one just under
+    assert!(postcard::from_bytes::<NeuronLayoutVoxel<Fiq>>(&layout_bytes([65_536, 65_536, 1, 1])).is_err());
+    assert!(postcard::from_bytes::<NeuronLayoutVoxel<Fiq>>(&layout_bytes([65_535, 65_537, 1, 1])).is_ok());
+}
+
+#[test]
+fn a_mapping_entry_that_cannot_be_rebuilt_cannot_be_saved() {
+    let GenomeStorageLiteOrFull::Lite(mut genome) = made_up_genome() else { unreachable!() };
+    // The rule of an entry swapped for one that connects other pairs
+    let wrong = genome
+        .connectivity_rules
+        .iter()
+        .find(|(id, _)| matches!(id, ConnectivityRuleIdentifier::SingleVoxel(_)))
+        .map(|(_, container)| container.clone())
+        .unwrap();
+    let all_to_voxel_id = *genome.connectivity_rules.keys().find(|id| matches!(id, ConnectivityRuleIdentifier::AllToVoxel(_))).unwrap();
+    // The rule of the AllToVoxel ID is now of another kind that connects other pairs
+    genome.connectivity_rules.insert(all_to_voxel_id, wrong);
+    let result = GenomeStorageLiteOrFull::Lite(genome).to_file_bytes();
+    assert!(matches!(result, Err(GenomeFileSaveError::MapperNotReproducible { .. })), "{result:?}");
+}
+
+#[test]
+fn damage_to_the_header_alone_never_panics() {
+    let file = made_up_genome().to_file_bytes().unwrap();
+    for position in 0..GENOME_FILE_HEADER_LENGTH {
+        for change in [0x00u8, 0x01, 0x7F, 0xFF] {
+            let mut damaged = file.clone();
+            damaged[position] = change;
+            assert!(load_without_panic(&damaged), "position {position}");
+        }
+    }
+}
+
+//endregion
+
+//region Copies For The Damage Tests
+
+fn clone_region(region: &SavedInnerRegion) -> SavedInnerRegion {
+    SavedInnerRegion { id: region.id, ancestor: region.ancestor, metadata: region.metadata.clone(), positioning: region.positioning, parent: region.parent }
+}
+
+fn clone_area(area: &SavedArea<Fiq>) -> SavedArea<Fiq> {
+    SavedArea { id: area.id, metadata: area.metadata.clone(), positioning: area.positioning, parent: area.parent, neurogenesis: area.neurogenesis.clone() }
+}
+
+fn clone_mapping(mapping: &SavedMappingEntry<Fiq>) -> SavedMappingEntry<Fiq> {
+    SavedMappingEntry {
+        source: mapping.source,
+        destination: mapping.destination,
+        entry: mapping.entry,
+        rule: mapping.rule,
+        source_layout: mapping.source_layout.clone(),
+        destination_layout: mapping.destination_layout.clone(),
+        synapse: mapping.synapse.clone(),
+    }
+}
+
+//endregion

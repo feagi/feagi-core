@@ -1,6 +1,7 @@
 //! What the step did: what converted, what was skipped and why, what changed. All collections are
 //! ordered, so the same input always gives the same bytes.
 
+use crate::core_rules::CoreRulesReport;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -116,6 +117,8 @@ pub struct MigrationReport {
     pub connections: Vec<ConnectionEntry>,
     pub regions: Vec<RegionEntry>,
     pub rules: Vec<RuleEntry>,
+    /// The old core's replacement of its core rule definitions, and what it changed for this genome
+    pub core_rules: CoreRulesReport,
     /// How many areas and connections each skip reason holds
     pub skipped_by_reason: BTreeMap<String, usize>,
     pub ignored_keys: Vec<IgnoredKey>,

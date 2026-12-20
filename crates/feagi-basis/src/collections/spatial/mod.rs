@@ -23,6 +23,8 @@ pub enum SpatialIndexerError {
     },
     #[error("Given Ordering cannot be calculated, is something corrupt or wrong?")]
     UnknownOrdering,
+    #[error("The dimensions hold more elements than the index quantization can count!")]
+    ElementCountOutOfRange,
     #[error("Coordinate lies outside the dimensions!")]
     CoordinateOutOfBounds,
     #[error("Linear index lies outside the indexed space!")]
@@ -38,6 +40,19 @@ pub enum SpatialIndexerError {
 
 
 //region Internal
+
+/// Checks that the product of all axes fits the index quantization. Run when dimensions come from
+/// outside (a file or the network), since the indexers multiply the axes unchecked
+fn verify_axes_product_fits<QI: QuantizedUnsignedIntegerTrait, const NUM_DIMS: usize>(dims: &[QI; NUM_DIMS]) -> Result<(), SpatialIndexerError> {
+    let mut product = 1usize;
+    for axis in dims.iter() {
+        product = product
+            .checked_mul(axis.quant_to_usize())
+            .ok_or(SpatialIndexerError::ElementCountOutOfRange)?;
+    }
+    QI::quant_try_from_usize(product).map_err(|_| SpatialIndexerError::ElementCountOutOfRange)?;
+    Ok(())
+}
 
 fn verify_non_zero_axis<QI: QuantizedUnsignedIntegerTrait, const NUM_DIMS: usize>(dims: &[QI; NUM_DIMS]) -> Result<(), SpatialIndexerError> {
     for e in dims.iter() {

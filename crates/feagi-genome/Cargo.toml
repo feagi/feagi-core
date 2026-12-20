@@ -45,9 +45,8 @@ heapless = { workspace = true, default-features = false, features = ["serde"] }
 uuid = { workspace = true }
 rand = {workspace = true}
 serde_json = { workspace = true, optional = true}
-
-[dev-dependencies]
 postcard = { workspace = true, features = ["alloc"] }
+crc32fast = { workspace = true }
 
 [lints]
 workspace = true

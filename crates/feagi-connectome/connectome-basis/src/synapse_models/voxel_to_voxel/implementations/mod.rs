@@ -1,7 +1,9 @@
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
+use crate::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorParametersTag, SMVoxelToVoxelSynaptogenesisGeneratorTag};
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
 #[cfg(feature = "alloc")]
-use crate::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag};
+use crate::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
 use crate::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use voxel_multiplier::{SMV2VMultiplierQuantDefinition, SMV2VMultiplierQuantEnum};
 
@@ -69,6 +71,27 @@ impl<FIQ: FeagiIndexQuantization> From<SMV2VData<SMVoxelToVoxelSynaptogenesisGen
     fn from(value: SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>) -> Self {
         match value {
             SMV2VData::Multiplier(v) => Self::Multiplier(v.into()),
+        }
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>> {
+    /// Copies out the parameters of the generator, leaving its connectivity rule mapper behind
+    pub fn copy_parameters(&self) -> SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorParametersTag> {
+        match self {
+            Self::Multiplier(v) => SMV2VData::Multiplier(v.copy_parameters()),
+        }
+    }
+}
+
+impl SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorParametersTag> {
+    /// Builds the generator from these parameters and the mapper of its connectivity rule
+    pub fn into_generator_with_mapper<FIQ: FeagiIndexQuantization>(
+        self,
+        mapper: ConnectivityRuleMapperEnum<FIQ>,
+    ) -> SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>> {
+        match self {
+            Self::Multiplier(v) => SMV2VData::Multiplier(v.into_generator_with_mapper(mapper)),
         }
     }
 }

@@ -9,7 +9,11 @@ use crate::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRule
 use crate::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use crate::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseCount;
 
-#[derive(Debug)]
+/// What defines a synaptogenesis generator apart from its connectivity rule mapper: the axon bundle
+/// level data. This is what a genome file holds for a mapping entry, as the mapper is rebuilt from
+/// the rule and the two layouts
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(bound = "")]
 pub struct VoxelToVoxelSynaptogenesisGeneratorParameters<SM>
 where
     SM: SynapseV2VModelDefinition,
@@ -46,6 +50,18 @@ where
             parameters,
             _p: Default::default(),
         }
+    }
+}
+
+impl<FIQ, SM> VoxelToVoxelSynaptogenesisGenerator<FIQ, SM>
+where
+    FIQ: FeagiIndexQuantization,
+    SM: SynapseV2VModelDefinition,
+{
+    /// Copies out the parameters, leaving the connectivity rule mapper behind. Rebuilt with
+    /// [`Self::new`] and a mapper
+    pub fn copy_parameters(&self) -> VoxelToVoxelSynaptogenesisGeneratorParameters<SM> {
+        self.parameters.clone()
     }
 }
 

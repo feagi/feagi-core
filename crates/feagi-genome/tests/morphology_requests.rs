@@ -1,0 +1,128 @@
+#![cfg(feature = "std")]
+
+#[allow(dead_code)] // Only a part of it is used here
+mod common;
+
+use common::{stand_in_connectome, FIQ};
+use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
+use feagi_basis::parallelism::block_on_thread;
+use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use feagi_basis::target_frequency::TargetFrequency;
+use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
+use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
+use serde_json::{json, Value};
+
+/// Starts a worker with the essentials genome, and gives its responses to the given requests as JSON,
+/// as that is what clients rely on
+fn responses_to(requests: Vec<MorphologyRequests>) -> Vec<Value> {
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(30.0).unwrap()).export_as_storage_genome_lite();
+    let builder = GenomeManagerWorkerBuilder::with_genome(GenomeStorageLiteOrFull::Lite(genome));
+    let (requesters, responders) = builder.spawn_related_channel_pairs();
+    let (connectome_requester, _connectome) = stand_in_connectome();
+    let (mut worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, (responders, connectome_requester)).unwrap();
+
+    let mut requester: FeagiCategoryRequester<MorphologyRequestCategory, FeagiRequestResponseChannelsAllocBackend> = requesters.morphology;
+    let responses = requests.into_iter()
+        .map(|request| serde_json::to_value(block_on_thread(requester.make_request(request)).unwrap()).unwrap())
+        .collect();
+    block_on_thread(worker.stop()).unwrap();
+    responses
+}
+
+fn create(name: &str, morphology_type: &str, morphology_parameters: Value) -> MorphologyRequests {
+    MorphologyRequests::CreateMorphology(CreateMorphologyFeagiRequestMessage {
+        morphology_name: name.to_string(),
+        morphology_type: morphology_type.to_string(),
+        morphology_parameters,
+    })
+}
+
+#[test]
+fn patterns_are_created_and_read_back_unchanged() {
+    let parameters = json!({"patterns": [
+        [["*", "?", 0], ["?", "?+1", "0..3"]],
+        [["1..98", "*", "*"], ["!", "?-1:?+1", "?-="]],
+    ]});
+    let responses = responses_to(vec![
+        create("my patterns", "patterns", parameters.clone()),
+        MorphologyRequests::ReadMorphologies(ReadMorphologiesFeagiRequestMessage {}),
+        MorphologyRequests::ReadInfo(ReadInfoFeagiRequestMessage { morphology_id: "my patterns".to_string() }),
+        MorphologyRequests::CreateMorphologyProperties(CreateMorphologyPropertiesFeagiRequestMessage { morphology_name: "my patterns".to_string() }),
+        MorphologyRequests::ReadListTypes(ReadListTypesFeagiRequestMessage {}),
+        MorphologyRequests::ReadMorphologyTypes(ReadMorphologyTypesFeagiRequestMessage {}),
+        create("my patterns", "patterns", parameters.clone()),
+    ]);
+
+    assert_eq!(responses[0]["status"], "success");
+    for read in [&responses[1]["my patterns"], &responses[2], &responses[3]] {
+        assert_eq!(read["type"], "patterns");
+        assert_eq!(read["parameters"], parameters);
+    }
+    // The type is named the same wherever it is read
+    assert_eq!(responses[4]["types"]["patterns"], json!(["my patterns"]));
+    assert!(responses[5]["types"].as_array().unwrap().contains(&json!("patterns")));
+    assert_eq!(responses[6], "MorphologyNameTaken");
+}
+
+#[test]
+fn unreadable_patterns_are_refused_and_named() {
+    let pair_with = |element: Value| json!({"patterns": [[["*", "*", "*"], ["?", "?", "?"]], [["*", element, "*"], ["?", "?", "?"]]]});
+    let mut requests: Vec<MorphologyRequests> = [json!("1-98"), json!(-3), json!(2147483648u32), json!(1.5)].into_iter()
+        .map(|element| create("wrong", "patterns", pair_with(element)))
+        .collect();
+    requests.push(create("wrong", "patterns", json!({"patterns": [[["*", "*"], ["?", "?", "?"]]]})));
+    requests.push(create("wrong", "patterns", json!([[["*", "*", "*"], ["?", "?", "?"]]])));
+    requests.push(create("wrong", "patterns", json!({"vectors": [[1, 0, 0]]})));
+    requests.push(MorphologyRequests::ReadMorphologyList(ReadMorphologyListFeagiRequestMessage {}));
+    let responses = responses_to(requests);
+
+    for (response, start) in responses.iter().zip([
+        r#"pattern pair 2, source Y: "1-98" is not a pattern value"#,
+        "pattern pair 2, source Y: -3 is negative",
+        "pattern pair 2, source Y: 2147483648 is too large",
+        "pattern pair 2, source Y: 1.5 is not a pattern value",
+        "invalid length 2",
+        "", // The message for a wrong container is that of serde_json
+    ]) {
+        let message = response["UnreadablePattern"].as_str().unwrap_or_else(|| panic!("{response}"));
+        assert!(message.starts_with(start), "{message}");
+    }
+    assert_eq!(responses[6], "InvalidParameters");
+    assert!(!responses[7]["morphology_list"].as_array().unwrap().contains(&json!("wrong")), "a refused rule was stored");
+}
+
+/// They share how rules are stored and refused with patterns
+#[test]
+fn vectors_are_still_created() {
+    let responses = responses_to(vec![
+        create("my vectors", "vectors", json!({"vectors": [[1, -2, 0]]})),
+        create("wrong", "vectors", json!({"vectors": [["a", 0, 0]]})),
+        create("wrong", "nonsense", json!({})),
+        create("wrong", "composite", json!({})),
+        MorphologyRequests::ReadInfo(ReadInfoFeagiRequestMessage { morphology_id: "my vectors".to_string() }),
+    ]);
+    assert_eq!(responses[0]["status"], "success");
+    assert_eq!(responses[1], "InvalidParameters");
+    assert_eq!(responses[2], "UnknownMorphologyType");
+    assert_eq!(responses[3], "NotImplemented");
+    assert_eq!(responses[4]["parameters"], json!({"vectors": [[1, -2, 0]]}));
+}
+
+#[test]
+fn built_in_functions_are_listed_and_cannot_be_replaced() {
+    let built_in = ["All to All", "Projector", "Transpose XY", "Transpose YZ", "Transpose XZ", "Last to First", "First to Last", "Sweeper", "Tile", "Rotator Z"];
+    let mut requests = vec![MorphologyRequests::ReadMorphologies(ReadMorphologiesFeagiRequestMessage {})];
+    requests.extend(built_in.map(|name| create(name, "vectors", json!({"vectors": [[0, 0, 0]]}))));
+    requests.push(create("another", "functions", json!({"functions": []})));
+    let responses = responses_to(requests);
+
+    for (name, replaced) in built_in.iter().zip(&responses[1..]) {
+        assert_eq!(responses[0][name]["type"], "functions", "{name}");
+        assert_eq!(replaced, "MorphologyNameTaken", "{name}");
+    }
+    assert_eq!(responses[1 + built_in.len()], "UnknownMorphologyType");
+}

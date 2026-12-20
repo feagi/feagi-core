@@ -2,6 +2,7 @@
 //! structs. Every struct has a catch-all map for keys it does not name. Those keys are only ever
 //! counted and named in the report, never read.
 
+use feagi_genome::basis::cortical_mapping::voxel_to_voxel::legacy_pattern::LegacyPatternElement;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use std::collections::BTreeMap;
@@ -160,94 +161,37 @@ pub struct MorphologyV7 {
     pub other: CatchAll,
 }
 
+impl MorphologyV7 {
+    /// The type, and whether it was inferred. When `type` is missing the old core works it out from
+    /// the parameters (`infer_morphology_type_from_params`, `feagi-evolutionary` `genome/converter.rs`):
+    /// vectors, then patterns, then `src_seed` (composite), then empty or `function` (functions); no
+    /// parameters at all means functions. A type that is present is used as written, known or not.
+    /// None if there is no type and the parameters name none
+    pub fn kind_and_inferred(&self) -> Option<(&str, bool)> {
+        if let Some(kind) = self.kind.as_deref() {
+            return Some((kind, false));
+        }
+        let inferred = match &self.parameters {
+            None => crate::constants::OLD_TYPE_FUNCTIONS,
+            Some(parameters) if parameters.vectors.is_some() => crate::constants::OLD_TYPE_VECTORS,
+            Some(parameters) if parameters.patterns.is_some() => crate::constants::OLD_TYPE_PATTERNS,
+            Some(parameters) if parameters.other.contains_key("src_seed") => crate::constants::OLD_TYPE_COMPOSITE,
+            Some(parameters) if parameters.other.is_empty() || parameters.other.contains_key("function") => crate::constants::OLD_TYPE_FUNCTIONS,
+            Some(_) => return None,
+        };
+        Some((inferred, true))
+    }
+}
+
 /// The parameters of a morphology, whichever kind it is
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct MorphologyParametersV7 {
-    /// Pairs of a source pattern and a destination pattern
-    pub patterns: Option<Vec<(Vec<PatternToken>, Vec<PatternToken>)>>,
+    /// Pairs of a source pattern and a destination pattern, axes as written. Read by the new core's own bridge (`LegacyPatternElement`), the same texts
+    /// as the old core's loader reads
+    pub patterns: Option<Vec<(Vec<LegacyPatternElement>, Vec<LegacyPatternElement>)>>,
     pub vectors: Option<Vec<Vec<i64>>>,
     #[serde(flatten)]
     pub other: CatchAll,
-}
-
-/// One axis of a pattern. The same text forms as `PatternElement` of `feagi-evolutionary`
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(from = "RawToken")]
-pub enum PatternToken {
-    /// A number
-    Exact(i64),
-    /// `*`
-    Wildcard,
-    /// `?`
-    Skip,
-    /// `!`
-    Exclude,
-    /// `?+`, `?-`, `?+=` or `?-=`
-    Direction,
-    /// `?+N` or `?-N`
-    Offset(i64),
-    /// `?-A:?+B`
-    RelativeRange,
-    /// `N..M`
-    AbsoluteRange,
-    /// Text the old core does not read either
-    Unreadable,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum RawToken {
-    Number(i64),
-    Text(String),
-}
-
-impl From<RawToken> for PatternToken {
-    fn from(raw: RawToken) -> Self {
-        match raw {
-            RawToken::Number(number) => PatternToken::Exact(number),
-            RawToken::Text(text) => PatternToken::from_text(&text),
-        }
-    }
-}
-
-impl PatternToken {
-    /// The grammar of `PatternElement::parse_string` in `feagi-evolutionary` `runtime.rs`
-    fn from_text(text: &str) -> Self {
-        match text {
-            "*" => return PatternToken::Wildcard,
-            "?" => return PatternToken::Skip,
-            "!" => return PatternToken::Exclude,
-            "?+" | "?-" | "?+=" | "?-=" => return PatternToken::Direction,
-            _ => {}
-        }
-        if let Some((low, high)) = text.split_once(':')
-            && !high.contains(':')
-            && relative_offset(low).is_some()
-            && relative_offset(high).is_some()
-        {
-            return PatternToken::RelativeRange;
-        }
-        if let Some((low, high)) = text.split_once("..")
-            && !high.contains("..")
-            && low.parse::<i32>().is_ok()
-            && high.parse::<i32>().is_ok()
-        {
-            return PatternToken::AbsoluteRange;
-        }
-        match relative_offset(text) {
-            Some(offset) => PatternToken::Offset(i64::from(offset)),
-            None => PatternToken::Unreadable,
-        }
-    }
-}
-
-/// The number of `?+N` or `?-N`
-fn relative_offset(text: &str) -> Option<i32> {
-    let rest = text.strip_prefix('?')?;
-    if rest.is_empty() || matches!(rest, "+" | "-" | "+=" | "-=") {
-        return None;
-    }
-    rest.parse::<i32>().ok()
 }
 
 //endregion
@@ -256,22 +200,13 @@ fn relative_offset(text: &str) -> Option<i32> {
 mod tests {
     use super::*;
 
-    fn token(text: &str) -> PatternToken {
-        serde_json::from_str(&format!("{text:?}")).expect("a token")
-    }
-
     #[test]
-    fn tokens_read_like_the_old_core_reads_them() {
-        assert_eq!(token("*"), PatternToken::Wildcard);
-        assert_eq!(token("?"), PatternToken::Skip);
-        assert_eq!(token("!"), PatternToken::Exclude);
-        assert_eq!(token("?+="), PatternToken::Direction);
-        assert_eq!(token("?-3"), PatternToken::Offset(-3));
-        assert_eq!(token("?+2"), PatternToken::Offset(2));
-        assert_eq!(token("?-1:?+1"), PatternToken::RelativeRange);
-        assert_eq!(token("2..5"), PatternToken::AbsoluteRange);
-        assert_eq!(token("5"), PatternToken::Unreadable);
-        assert_eq!(token("nonsense"), PatternToken::Unreadable);
-        assert_eq!(serde_json::from_str::<PatternToken>("7").expect("a number"), PatternToken::Exact(7));
+    fn a_morphology_reads_patterns_as_written() {
+        let morphology: MorphologyV7 = serde_json::from_str(r#"{"type": "patterns", "parameters": {"patterns": [[["*", 1, "?-1:?+1"], ["?", "2..3", 0.5]]]}}"#).expect("a morphology");
+        let pairs = morphology.parameters.and_then(|parameters| parameters.patterns).expect("patterns");
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(pairs[0].0[0], LegacyPatternElement::Text("*".to_string()));
+        assert_eq!(pairs[0].0[1], LegacyPatternElement::Number(1));
+        assert!(matches!(pairs[0].1[2], LegacyPatternElement::Unreadable(_)));
     }
 }
