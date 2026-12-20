@@ -54,6 +54,42 @@ jobs:
       - name: Compare firing with a recording of the old core
         run: cargo test --locked --features legacy-genomes --test replay_recordings
 
+  # Measures the wait between bursts on each system and writes the numbers into the run's summary. It never
+  # fails on the numbers, as they depend on the machine. Windows also tries the whole workspace, which is new
+  # there: those two steps report what fails without failing the run
+  burst-wait-timing:
+    name: Wait between bursts (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Measure the wait between bursts
+        run: cargo test -p connectome-burst --features std --locked --lib burst_wait_timing_report -- --ignored --nocapture
+
+      - name: Build the workspace on Windows
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: cargo build --workspace --locked
+
+      - name: Run all tests on Windows
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: cargo test --workspace --locked --no-fail-fast
+
   feature-sets:
     name: Feature sets
     runs-on: ubuntu-latest
