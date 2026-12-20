@@ -162,7 +162,8 @@ pub mod unit_area {
         type NeuronLayoutDefault<FIQ: FeagiIndexQuantization> = SizedVoxelLayoutDefault<FIQ, SpatialIndexerWriterIncrementing, 10, 10, 10, 1>;
         type NeuronLayoutGateKeeper<FIQ: FeagiIndexQuantization> = NeuronLayoutGateKeeperVoxelUnbounded<FIQ, Self::NeuronLayoutDefault<FIQ>, SpatialIndexerWriterIncrementing>;
         type InnerCorticalIDEncoder = CorticalIdentifierInnerEncoderRandom;
-        const ALLOWED_REGIONS: CorticalAllowedRegions = CorticalAllowedRegions::InnerOnly;
+        // As in the old core, whose root region holds the sensor and motor areas
+        const ALLOWED_REGIONS: CorticalAllowedRegions = CorticalAllowedRegions::RootOrInner;
         const ALLOWED_TO_BE_ADDED_BY_AUGMENT: bool = true;
 
         type SubTypeNMEnum<P: NMPayloadTag> = CSTSensorUnitAreaNMEnum<P>;

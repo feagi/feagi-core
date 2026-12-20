@@ -176,17 +176,19 @@ fn a_request_with_an_error_is_refused_and_adds_nothing() {
     assert_eq!(number_of_areas(builder), 0);
 }
 
+/// As in the old core, the root region holds sensor and motor areas, and so may an inner region
 #[test]
-fn the_root_region_as_parent_is_refused_and_adds_nothing() {
-    let (mut builder, _) = builder();
+fn sensor_and_motor_units_are_allowed_in_the_root_region_and_in_an_inner_one() {
+    let (mut builder, inner) = builder();
     let root = *builder.get_root_region_id();
-    for unit in [Unit::Sensor(SensorUnit::SimpleVision), Unit::Motor(MotorUnit::RotaryMotor)] {
-        let error = builder
-            .add_cortical_unit(CorticalUnitSpawnRequest::new(unit), anchor(), root)
-            .unwrap_err();
-        assert!(matches!(error, GenomeBuilderError::DisallowedRegionForCorticalArea(..)), "{error}");
+    let units = [Unit::Sensor(SensorUnit::SimpleVision), Unit::Motor(MotorUnit::RotaryMotor)];
+    let mut expected = 0;
+    for (parent, unit) in [root, inner].into_iter().flat_map(|parent| units.into_iter().map(move |unit| (parent, unit))) {
+        let request = CorticalUnitSpawnRequest::new(unit).with_group(u16::from(parent == root));
+        builder.add_cortical_unit(request, anchor(), parent).unwrap();
+        expected += unit.definition().areas.len();
     }
-    assert_eq!(number_of_areas(builder), 0);
+    assert_eq!(number_of_areas(builder), expected);
 }
 
 #[test]

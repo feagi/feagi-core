@@ -274,6 +274,16 @@ fn a_memory_area_is_not_allowed_in_the_root_region() {
     assert!(matches!(error, GenomeBuilderError::DisallowedRegionForCorticalArea(..)));
 }
 
+#[test]
+fn power_is_allowed_in_the_root_region_only() {
+    let (mut builder, region) = builder_with_region();
+    let root = *builder.get_root_region_id();
+    let power = || CSTFoundationPower::new_default_spawning_request_for::<Fiq, NMExclusivePowerQuantFloat32>(());
+    let error = builder.add_cortical_area_with_spawning_request(meta("Power"), Default::default(), region, power()).unwrap_err();
+    assert!(matches!(error, GenomeBuilderError::DisallowedRegionForCorticalArea(..)), "{error}");
+    builder.add_cortical_area_with_spawning_request(meta("Power"), Default::default(), root, power()).unwrap();
+}
+
 //endregion
 
 //region Memory Inputs

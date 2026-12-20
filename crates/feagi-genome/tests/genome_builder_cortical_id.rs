@@ -35,9 +35,13 @@ fn requests() -> [CorticalTypedSpawningRequest<FIQ>; 4] {
     ]
 }
 
-/// The index in [`requests`] of power, the only subtype restricted to the root region. The others
-/// are restricted to inner regions
+/// The index in [`requests`] of power
 const POWER_INDEX: usize = 0;
+
+/// Whether the subtype at an index of [`requests`] may sit in the root region and in an inner one. As in
+/// the old core, the root holds Power, sensor and motor areas. Power may sit nowhere else, and processing
+/// areas stay in inner regions
+const ALLOWED_IN_ROOT_AND_INNER: [(bool, bool); 4] = [(true, false), (false, true), (true, true), (true, true)];
 
 /// A builder with its root region, and one inner region
 fn builder_with_regions() -> (GenomeBuilder<FIQ>, BrainRegionID, BrainRegionID) {
@@ -111,7 +115,8 @@ fn cortical_areas_must_be_in_an_allowed_region() {
             );
 
             for result in [request_result, specific_id_result] {
-                if in_root == (index == POWER_INDEX) {
+                let (root, inner) = ALLOWED_IN_ROOT_AND_INNER[index];
+                if (in_root && root) || (!in_root && inner) {
                     result.unwrap();
                 } else {
                     assert!(
