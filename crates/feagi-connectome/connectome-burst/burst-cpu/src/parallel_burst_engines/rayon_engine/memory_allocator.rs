@@ -214,8 +214,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
             input: input_place,
             twin: step.twin_index,
         });
-        // With a window of one burst the fire flags hold what is needed. Deeper windows need frames of the history
-        if let Some(depth) = core::num::NonZeroU16::new(area.window.len() as u16).filter(|depth| depth.get() > 1) {
+        // What a new neuron stores for its replay comes from the history
+        if let Some(depth) = core::num::NonZeroU16::new(area.window.len() as u16) {
             area.keep_frames(&mut memory_areas.sources, neuron_history, depth);
         }
         Ok(ConnectomeReshapeResultantMemoryReplayAdd)

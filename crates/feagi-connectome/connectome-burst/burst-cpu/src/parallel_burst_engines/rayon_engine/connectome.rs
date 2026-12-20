@@ -482,6 +482,13 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         self.neuron_history.record(&self.phase_2_neuron_dynamics.neuron_flags);
     }
 
+    /// What fired in this burst in the areas that memory areas watch, as one number each. Must run after the neuron dynamics of the same burst,
+    /// and before anything makes or removes a memory neuron
+    pub(super) fn burst_phase_2c_memory_sources(&mut self) {
+        self.memory_areas
+            .run_phase_2c(&self.phase_2_neuron_dynamics.neuron_flags, &self.neuron_model_data.memory_fire_hashing_32_bit);
+    }
+
     /// The drivers of modulators that fired in this burst become the levels everything reads from now on. Must
     /// run after the synapses, which still read the levels of the burst before, and before the consolidation, as
     /// a leak that changed already acts on it

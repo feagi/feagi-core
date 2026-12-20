@@ -70,6 +70,7 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
         let burst_random = self.run_random.with(self.rayon_data.measurements.bursts_for_random());
         self.rayon_data.burst_phase_2_neuron_dynamics(&self.burst_index, burst_random);
         self.rayon_data.burst_phase_2b_neuron_history();
+        self.rayon_data.burst_phase_2c_memory_sources();
 
         if send_visualization {
             let written = VIS::try_write_visualization(&self.visualizer_transmitter, |visualization| {

@@ -7,6 +7,7 @@
 //! mapped to fires in burst `c + 1`. A memory area then sees that fire at the start of burst `c + 2`, and its neuron fires in `c + 3`
 #![cfg(all(feature = "burst-cpu", feature = "allow-reshape-edits"))]
 
+use connectome_basis::modulation::{MemoryModulationIndex, ModulatorIndex, ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTiming, Subscription};
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
@@ -49,6 +50,7 @@ use connectome_burst::burst_basis::burst_engine::BurstEngine;
 use connectome_burst::burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditResultantEnum};
 use connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
+    ConnectomeReshapeStepModulationReplace, ModulatorPlacement,
     ConnectomeReshapeStepResultantEnum,
     ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
@@ -378,6 +380,19 @@ impl Brain {
         let (_, data) = self.engine.get_connectome_allocator_and_connectome_data();
         let index = NeuronModelCorticalQuantIndex::<u16>::quant_from_usize_unchecked(memory.ordinal);
         data.cortical_model_data.memory_fire_hashing_32_bit.get_mut(index).unwrap().internal.is_learning_frozen = is_frozen;
+    }
+
+    /// Subscribes the area to a `memory.formation` modulator of -100%, which follows the fires of `driver`
+    fn close_formation(&mut self, memory: &Memory, driver: &Area) {
+        let settings = ModulatorSettings::new(ModulatorKind::MemoryFormation, -100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver, None).unwrap();
+        let replace = ConnectomeReshapeStepModulationReplace {
+            modulators: vec![ModulatorPlacement { settings, driver: driver.index, previous: None }],
+            subscriptions: vec![Subscription { list: 1, modulator: ModulatorIndex::new(0) }],
+            neuron_areas: vec![],
+            memory_areas: vec![(memory.area.index, MemoryModulationIndex::new(1))],
+            mappings: vec![],
+        };
+        block_on_thread(self.engine.run_connectome_edit(replace.into())).expect("the engine refused the modulator");
     }
 }
 
@@ -727,14 +742,29 @@ fn a_frozen_area_creates_and_ages_nothing_but_known_patterns_still_fire() {
     assert_eq!((counters.blocked(), counters.matched()), (1, 1));
 }
 
-/// `memory.formation` closes only the creation of neurons. The gate comes from the modulation of the shared foundation, which the engine
-/// asks through `gate_of`, and a test has no way to set it until that is connected
+/// `memory.formation` at -100% closes only the creation of neurons, as long as its driver fires
 #[test]
-#[ignore = "needs the modulation of the shared foundation to set the gate of an area"]
 fn a_closed_formation_creates_nothing_but_known_patterns_still_fire_and_everything_ages() {
-    // With the foundation: close formation for the area after the first pattern, play the same pattern and a new one, and expect the
-    // first to fire again, the second to create nothing (`counters.blocked() == 1`), and the lifespan of the first to go down by 1 in
-    // every burst without a match
+    let mut brain = Brain::new();
+    let source = brain.source(4);
+    let memory = brain.memory(&ONE_MEMORY);
+    brain.input(&source, &memory, 1);
+    brain.play(&source, &[(2, vec![0, 1]), (8, vec![0, 1]), (12, vec![2, 3])]);
+    let driver = brain.power();
+    let mut fires: Vec<usize> = (0..=7).filter(|_| brain.burst().memory_fired(&memory)).collect();
+    let before = brain.listed(&memory);
+    assert_eq!(before.len(), 1);
+
+    // The driver fires in every burst, so formation is closed for everything seen from burst 8 on
+    brain.close_formation(&memory, &driver);
+    fires.extend((8..=17).filter(|_| brain.burst().memory_fired(&memory)));
+    // The known pattern in burst 8 fired its neuron in burst 10. The new one in burst 12 made none, so nothing fired in burst 14
+    assert_eq!(fires, [4, 10]);
+    let counters = brain.counters(&memory);
+    assert_eq!((counters.blocked(), counters.matched()), (1, 1));
+    // The match made it grow, and the 9 other bursts took 1 each. Frozen, neither would have happened
+    let (birth_number, is_long_term, lifespan, seen) = before[0];
+    assert_eq!(brain.listed(&memory), [(birth_number, is_long_term, lifespan + ONE_MEMORY.growth - 9, seen + 1)]);
 }
 
 //endregion
@@ -743,7 +773,7 @@ fn a_closed_formation_creates_nothing_but_known_patterns_still_fire_and_everythi
 
 type Trace = Vec<(Vec<usize>, Vec<bool>, Vec<Vec<Listed>>, Vec<MemoryCounters>)>;
 
-/// A source of 10,000 neurons, so that the fingerprint is made in several parts, and two memory areas, one of which watches the other
+/// A source of 10,000 neurons, and two memory areas, one of which watches the other
 fn threaded_trace() -> Trace {
     let mut brain = Brain::new();
     let source = brain.source(10_000);
@@ -1355,7 +1385,7 @@ fn a_refused_step_leaves_the_circuit_as_it_was_and_the_twin_works_on() {
 
 type TwinTrace = Vec<(Vec<usize>, Vec<usize>, Vec<bool>, Vec<Vec<Listed>>, Vec<MemoryCounters>)>;
 
-/// A source and a twin of 10,000 neurons, so that fingerprints and frames are made in several parts. A memory area of 3 bursts has the
+/// A source and a twin of 10,000 neurons, so that the frames are made in several parts. A memory area of 3 bursts has the
 /// twin, and a second one watches it
 fn twin_trace() -> TwinTrace {
     let mut brain = Brain::new();
