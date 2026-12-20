@@ -4,6 +4,7 @@
 
 use core::num::{NonZeroU16, NonZeroU32};
 
+use super::blocks::{decode_blocks, first_x};
 use super::{require_len, CoderError, SinkFull, Voxel};
 
 /// The strength of the largest byte, and the largest value a pixel can have.
@@ -200,10 +201,7 @@ impl PictureLayout {
 
     /// The column where the picture of a channel starts.
     pub(crate) fn first_x(&self, channel: u16) -> Result<u32, CoderError> {
-        if channel >= self.channels.get() {
-            return Err(CoderError::UnknownChannel { channel: u32::from(channel) });
-        }
-        Ok(u32::from(channel) * self.shape.width())
+        first_x(self.channels, self.shape.width, channel)
     }
 
     /// Reads the voxels of one burst into the pictures of the channels, one after another in
@@ -216,38 +214,27 @@ impl PictureLayout {
     /// is cleared once per burst. A channel without voxels keeps its picture.
     pub fn decode<'v>(&self, voxels: impl Iterator<Item = &'v Voxel>, pictures: &mut [u8], changed: &mut [bool]) -> Result<(), CoderError> {
         let per_picture = self.shape.bytes()?;
-        let channels = usize::from(self.channels.get());
-        let pictures = {
-            let total = self.bytes_total()?;
-            require_len(pictures.len(), total)?;
-            pictures.get_mut(..total).ok_or(CoderError::BadLayout)?
-        };
-        require_len(changed.len(), channels)?;
-        let width = self.shape.width();
+        let total = self.bytes_total()?;
+        require_len(pictures.len(), total)?;
+        let pictures = pictures.get_mut(..total).ok_or(CoderError::BadLayout)?;
         let height = self.shape.height();
-        let whole_width = u32::from(self.channels.get()).saturating_mul(width);
-        for voxel in voxels {
-            let [x, y, z] = voxel.xyz();
-            // colour 3 and up is never read, so the alpha of four colours stays 0
-            if x >= whole_width || y >= height || z >= self.shape.colours.count().min(MAX_READ_COLOUR) {
-                continue;
-            }
-            let (channel, column) = ((x / width) as usize, x % width);
-            let first = channel * per_picture;
-            let Some(picture) = pictures.get_mut(first..first + per_picture) else {
-                continue;
-            };
-            if let Some(flag) = changed.get_mut(channel) {
-                if !*flag {
-                    picture.fill(0);
-                    *flag = true;
+        // colour 3 and up is never read, so the alpha of four colours stays 0
+        let colours = self.shape.colours.count().min(MAX_READ_COLOUR);
+        decode_blocks(
+            voxels,
+            pictures,
+            per_picture,
+            self.channels,
+            self.shape.width,
+            changed,
+            |column, y, z, strength| {
+                if y >= height || z >= colours {
+                    return None;
                 }
-            }
-            if let Some(byte) = self.shape.index(height - 1 - y, column, z).and_then(|index| picture.get_mut(index)) {
-                *byte = round_to_byte(voxel.strength_value());
-            }
-        }
-        Ok(())
+                let index = self.shape.index(height - 1 - y, column, z)?;
+                Some((index, round_to_byte(strength)))
+            },
+        )
     }
 }
 

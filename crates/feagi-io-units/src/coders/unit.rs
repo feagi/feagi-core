@@ -5,11 +5,14 @@ use core::num::NonZeroU16;
 
 use super::boolean::BooleanLayout;
 use super::gaze::{is_plane, GazeLayout};
+use super::grid::GridLayout;
 use super::percentage::{columns_of, PercentageLayout};
 use super::picture::{Colours, PictureLayout, PictureShape};
 use super::pointer::{PointerForm, PointerKind, PointerLayout};
+use super::pose::PoseLayout;
 use super::servo::ServoLayout;
 use super::sliders::{self, SlidersLayout};
+use super::text::TextLayout;
 use super::CoderError;
 use crate::coding::{AreaCoding, Frames};
 use crate::definition::{CoderRule, UnitDefinition};
@@ -21,6 +24,9 @@ pub enum AreaCoder {
     Boolean(BooleanLayout),
     Percentage(PercentageLayout),
     Picture(PictureLayout),
+    Grid(GridLayout),
+    Text(TextLayout),
+    Pose(PoseLayout),
 }
 
 impl AreaCoder {
@@ -29,6 +35,9 @@ impl AreaCoder {
             Self::Boolean(layout) => layout.channels(),
             Self::Percentage(layout) => layout.channels(),
             Self::Picture(layout) => layout.channels(),
+            Self::Grid(layout) => layout.channels(),
+            Self::Text(layout) => layout.channels(),
+            Self::Pose(layout) => layout.channels(),
         }
     }
 
@@ -38,6 +47,9 @@ impl AreaCoder {
             Self::Boolean(layout) => layout.scratch_columns(),
             Self::Percentage(layout) => layout.scratch_columns(),
             Self::Picture(layout) => layout.scratch_columns(),
+            Self::Grid(layout) => layout.scratch_columns(),
+            Self::Text(layout) => layout.scratch_columns(),
+            Self::Pose(layout) => layout.scratch_columns(),
         }
     }
 }
@@ -104,7 +116,13 @@ impl CheckedUnit {
         let size = |index: usize| self.channel_size(index);
         let depth = |index: usize| size(index)[2];
         match definition.coder {
-            CoderRule::Boolean | CoderRule::Percentage | CoderRule::PercentageZeroWhenSilent | CoderRule::Picture => {
+            CoderRule::Boolean
+            | CoderRule::Percentage
+            | CoderRule::PercentageZeroWhenSilent
+            | CoderRule::Picture
+            | CoderRule::Grid
+            | CoderRule::Text
+            | CoderRule::Pose => {
                 let mut coders = [None; MAX_AREAS];
                 for (index, (slot, area)) in coders.iter_mut().zip(definition.areas).enumerate() {
                     let coding = area.coding.resolve(self.frames(), placement);
@@ -124,6 +142,16 @@ impl CheckedUnit {
                             let [width, height, colours] = size(index);
                             let colours = Colours::from_count(colours).ok_or(CoderError::BadLayout)?;
                             AreaCoder::Picture(PictureLayout::new(channels, PictureShape::new(width, height, colours)?)?)
+                        }
+                        (CoderRule::Grid, AreaCoding::Grid { .. }) => {
+                            let [width, height, depth] = size(index);
+                            AreaCoder::Grid(GridLayout::new(channels, width, height, depth)?)
+                        }
+                        (CoderRule::Text, AreaCoding::Grid { .. }) => AreaCoder::Text(TextLayout::new(channels, depth(index))?),
+                        (CoderRule::Pose, AreaCoding::Pose { .. }) => {
+                            // The depth of the area is the number of joints
+                            let [width, height, joints] = size(index);
+                            AreaCoder::Pose(PoseLayout::new(channels, width, height, joints)?)
                         }
                         _ => return Err(CoderError::BadLayout),
                     });
@@ -203,6 +231,6 @@ pub(crate) fn columns_needed(
         }
         CoderRule::Sliders => sliders::columns_of(frames) as u32,
         CoderRule::SpatialPointer | CoderRule::AngularPointer => pointer_form(frames, size[0]).map_or(0, PointerForm::columns),
-        CoderRule::Picture => 0,
+        CoderRule::Picture | CoderRule::Grid | CoderRule::Text | CoderRule::Pose => 0,
     }
 }

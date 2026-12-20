@@ -17,14 +17,17 @@ pub mod unit_area;
 
 pub use coders::boolean::BooleanLayout;
 pub use coders::gaze::{GazeLayout, GazeState};
+pub use coders::grid::GridLayout;
 pub use coders::picture::{Colours, PictureLayout, PictureShape};
 pub use coders::pointer::{PointerForm, PointerKind, PointerLayout, PointerState};
+pub use coders::pose::{Joint, JointScratch, PoseLayout};
 pub use coders::segmentation::{ColourSpace, Segmentation};
 pub use coders::servo::{ServoLayout, ServoState};
 pub use coders::sliders::{SlidersLayout, SlidersState};
+pub use coders::text::TextLayout;
 pub use coders::unit::{AreaCoder, AreaCoders, UnitCoder};
 pub use coders::{CoderError, Column, PercentageLayout, SinkFull, Voxel, MAX_DEPTH};
-pub use coding::{AreaCoding, Frames, Placement, ValueCount};
+pub use coding::{AreaCoding, Frames, Placement, PoseSchema, ValueCount};
 pub use definition::{
     AllowedFrames, AreaDefinition, AreaNameRule, AreaVariant, CoderRule, CodingRule, FramesRule, OwnPlace, SignRule, UnitDefinition,
 };

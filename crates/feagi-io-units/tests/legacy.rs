@@ -1,6 +1,6 @@
 use core::num::NonZeroU16;
 use feagi_io_units::legacy::{code, unit_area_from_id, unit_from_code, IdLayout, LegacyIdError};
-use feagi_io_units::{AreaCoding, Frames, MotorUnit, Placement, SensorUnit, Unit, UnitAreaError, UnitAreaRole, ValueCount};
+use feagi_io_units::{AreaCoding, Frames, MotorUnit, Placement, PoseSchema, SensorUnit, Unit, UnitAreaError, UnitAreaRole, ValueCount};
 
 /// Signed, three values, incremental, fractional: coding 7 with bits 8 and 9
 const THREE_SIGNED: AreaCoding = AreaCoding::Percentage {
@@ -96,8 +96,6 @@ fn what_cannot_be_read_says_why() {
     // A motor code under the sensor direction, and the other way round
     assert_eq!(read(id(b'i', b"mot", 1)), Some(LegacyIdError::UnknownUnit(*b"mot")));
     assert_eq!(read(id(b'o', b"inf", 1)), Some(LegacyIdError::UnknownUnit(*b"inf")));
-    assert_eq!(read(id(b'i', b"inf", 10)), Some(LegacyIdError::UnsupportedCoding(10)));
-    assert_eq!(read(id(b'i', b"inf", 11)), Some(LegacyIdError::UnsupportedCoding(11)));
     assert_eq!(read(id(b'i', b"inf", 12)), Some(LegacyIdError::UnknownCoding(12)));
     // Infrared has one area: number 1 is not there
     let error = UnitAreaError::NoSuchArea {
@@ -109,7 +107,6 @@ fn what_cannot_be_read_says_why() {
     // In the earlier layout the coding takes all of the low byte
     let earlier = |flags: u16| unit_area_from_id(id(b'i', b"inf", flags), IdLayout::Earlier, None, None).err();
     assert_eq!(earlier(0x10), Some(LegacyIdError::UnknownCoding(16)));
-    assert_eq!(earlier(0x0B), Some(LegacyIdError::UnsupportedCoding(11)));
     assert!(earlier(0x01).is_none());
 }
 
@@ -144,6 +141,50 @@ fn the_codings_of_the_numbers() {
     assert_eq!(coding(5, 0), Ok(linear(ValueCount::One, true)));
     assert_eq!(coding(8, 0), Ok(linear(ValueCount::Four, true)));
     assert_eq!(coding(9, 1 << 8), Ok(AreaCoding::Picture { frames: Frames::Incremental }));
+    assert_eq!(coding(10, 0), Ok(AreaCoding::Grid { frames: Frames::Absolute }));
+    assert_eq!(coding(10, 1 << 8), Ok(AreaCoding::Grid { frames: Frames::Incremental }));
+    // a pose carries its body schema in flag bits 10 to 12
+    let pose = |schema| {
+        Ok(AreaCoding::Pose {
+            frames: Frames::Absolute,
+            schema,
+        })
+    };
+    assert_eq!(coding(11, 0), pose(PoseSchema::HumanBody));
+    assert_eq!(coding(11, 1 << 10), pose(PoseSchema::HumanHand));
+    assert_eq!(coding(11, 2 << 10), pose(PoseSchema::HumanFace));
+    assert_eq!(coding(11, 3 << 10), pose(PoseSchema::Quadruped));
+    assert_eq!(coding(11, 4 << 10), pose(PoseSchema::Avian));
+    assert_eq!(coding(11, 5 << 10), pose(PoseSchema::Arthropod));
+    assert_eq!(coding(11, 6 << 10), pose(PoseSchema::Object6DoF));
+    assert_eq!(coding(11, 7 << 10), pose(PoseSchema::Custom));
+    assert_eq!(coding(12, 0), Err(LegacyIdError::UnknownCoding(12)));
+}
+
+#[test]
+fn the_grid_units_have_their_letters_and_old_ids_read() {
+    assert_eq!(code(Unit::Sensor(SensorUnit::MiscInput)), *b"mis");
+    assert_eq!(code(Unit::Sensor(SensorUnit::TextInput)), *b"ten");
+    assert_eq!(code(Unit::Sensor(SensorUnit::DepthMap)), *b"dpt");
+    assert_eq!(code(Unit::Sensor(SensorUnit::ObjectSegmentationInput)), *b"seg");
+    assert_eq!(code(Unit::Motor(MotorUnit::MiscOutput)), *b"mis");
+    assert_eq!(code(Unit::Motor(MotorUnit::TextOutput)), *b"ten");
+    assert_eq!(code(Unit::Motor(MotorUnit::ObjectSegmentationOutput)), *b"seg");
+    assert_eq!(code(Unit::Motor(MotorUnit::PoseEstimation)), *b"pos");
+    // a pose output of the hand schema, group 0x0102
+    let pose = unit_area_from_id([b'o', b'p', b'o', b's', 0x0B, 0x04, 0x02, 0x01], IdLayout::Today, None, None).expect("reads");
+    assert_eq!(pose.unit(), Unit::Motor(MotorUnit::PoseEstimation));
+    assert_eq!(pose.group(), 0x0102);
+    assert_eq!(
+        pose.coding(),
+        AreaCoding::Pose {
+            frames: Frames::Absolute,
+            schema: PoseSchema::HumanHand
+        }
+    );
+    let misc = unit_area_from_id([b'i', b'm', b'i', b's', 0x0A, 0x00, 0, 0], IdLayout::Today, None, None).expect("reads");
+    assert_eq!(misc.coding(), AreaCoding::Grid { frames: Frames::Absolute });
+    assert!(misc.hold_last_frame());
 }
 
 #[test]

@@ -1,7 +1,9 @@
 //! The bytes that go into genome files. If one of these changes, old files stop reading right.
 
 use core::num::NonZeroU16;
-use feagi_io_units::{AreaCoding, CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, SensorUnit, Unit, UnitArea, UnitAreaRole, ValueCount};
+use feagi_io_units::{
+    AreaCoding, CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, PoseSchema, SensorUnit, Unit, UnitArea, UnitAreaRole, ValueCount,
+};
 use serde::Serialize;
 
 fn bytes<T: Serialize>(value: &T) -> Vec<u8> {
@@ -26,6 +28,10 @@ fn sensor_units_keep_their_numbers() {
         (SensorUnit::CartesianPosition, 11),
         (SensorUnit::SimpleVision, 12),
         (SensorUnit::SegmentedVision, 13),
+        (SensorUnit::MiscInput, 14),
+        (SensorUnit::TextInput, 15),
+        (SensorUnit::DepthMap, 16),
+        (SensorUnit::ObjectSegmentationInput, 17),
     ];
     assert_eq!(expected.len(), SensorUnit::ALL.len());
     for (unit, number) in expected {
@@ -46,6 +52,10 @@ fn motor_units_keep_their_numbers() {
         (MotorUnit::SpatialPointer, 6),
         (MotorUnit::AngularPointer, 7),
         (MotorUnit::SimpleVisionOutput, 8),
+        (MotorUnit::MiscOutput, 9),
+        (MotorUnit::TextOutput, 10),
+        (MotorUnit::ObjectSegmentationOutput, 11),
+        (MotorUnit::PoseEstimation, 12),
     ];
     assert_eq!(expected.len(), MotorUnit::ALL.len());
     for (unit, number) in expected {
@@ -81,6 +91,34 @@ fn codings_keep_their_bytes() {
     assert_eq!(bytes(&AreaCoding::Boolean), [0]);
     assert_eq!(bytes(&AreaCoding::Picture { frames: Frames::Absolute }), [2, 0]);
     assert_eq!(bytes(&AreaCoding::Picture { frames: Frames::Incremental }), [2, 1]);
+    assert_eq!(bytes(&AreaCoding::Grid { frames: Frames::Absolute }), [3, 0]);
+    assert_eq!(bytes(&AreaCoding::Grid { frames: Frames::Incremental }), [3, 1]);
+    let schemas = [
+        (PoseSchema::HumanBody, 0u8),
+        (PoseSchema::HumanHand, 1),
+        (PoseSchema::HumanFace, 2),
+        (PoseSchema::Quadruped, 3),
+        (PoseSchema::Avian, 4),
+        (PoseSchema::Arthropod, 5),
+        (PoseSchema::Object6DoF, 6),
+        (PoseSchema::Custom, 7),
+    ];
+    for (schema, number) in schemas {
+        assert_eq!(
+            bytes(&AreaCoding::Pose {
+                frames: Frames::Absolute,
+                schema
+            }),
+            [4, 0, number]
+        );
+        assert_eq!(
+            bytes(&AreaCoding::Pose {
+                frames: Frames::Incremental,
+                schema
+            }),
+            [4, 1, number]
+        );
+    }
     let percentage = |values, signed, frames, placement| {
         bytes(&AreaCoding::Percentage {
             values,

@@ -3,8 +3,8 @@
 use feagi_io_units::coders::picture::{Colours, PictureLayout, PictureShape};
 use feagi_io_units::legacy::{code, unit_area_from_id, IdLayout};
 use feagi_io_units::{
-    AllowedFrames, ColourSpace, Column, CorticalUnitSpawnRequest, Frames, GazeLayout, GazeState, MotorUnit, PercentageLayout, Placement,
-    Segmentation, SensorUnit, SinkFull, Unit, UnitArea, UnitCoder, ValueCount, Voxel,
+    AllowedFrames, ColourSpace, Column, CorticalUnitSpawnRequest, Frames, GazeLayout, GazeState, GridLayout, JointScratch, MotorUnit,
+    PercentageLayout, Placement, PoseLayout, Segmentation, SensorUnit, SinkFull, TextLayout, Unit, UnitArea, UnitCoder, ValueCount, Voxel,
 };
 use std::fmt::Write;
 use std::num::NonZeroU16;
@@ -408,6 +408,114 @@ fn random_voxels_never_panic_in_the_other_decoders() {
         );
     }
     assert_eq!(ran, 40_000);
+}
+
+//endregion
+
+//region Grids, Text And Poses
+
+/// A side of a layout: 0, a small number, a number that makes the area too large, or the largest.
+fn random_side(random: &mut XorShift) -> u32 {
+    match random.below(12) {
+        0 => 0,
+        1 => u32::MAX,
+        2 => 70_000,
+        3 => 2000,
+        _ => random.below(7) as u32 + 1,
+    }
+}
+
+fn random_channels(random: &mut XorShift) -> NonZeroU16 {
+    NonZeroU16::new(match random.below(10) {
+        0 => u16::MAX,
+        _ => random.below(5) as u16 + 1,
+    })
+    .unwrap()
+}
+
+#[test]
+fn random_grids_tokens_poses_and_voxels_never_panic() {
+    let mut random = XorShift(0x6121_D7E8_0000_0004);
+    let (mut grids, mut texts, mut poses, mut ran) = (0usize, 0usize, 0usize, 0usize);
+    for _ in 0..30_000 {
+        let channels = random_channels(&mut random);
+        let voxels: Vec<Voxel> = (0..random.below(30)).map(|_| random_voxel(&mut random)).collect();
+        let room = random.below(30) as usize;
+        let channel = random.below(8) as u16;
+        let sink = |taken: &mut usize| {
+            *taken += 1;
+            if *taken > room {
+                Err(SinkFull)
+            } else {
+                Ok(())
+            }
+        };
+        let (width, height, depth) = (random_side(&mut random), random_side(&mut random), random_side(&mut random));
+
+        if let Ok(layout) = GridLayout::new(channels, width, height, depth) {
+            grids += 1;
+            let small = layout.values_total() < 3000;
+            // buffers that are right, short or long, a grid of the right or another length
+            let length = if layout.values() < 500 && random.below(4) != 0 {
+                layout.values()
+            } else {
+                random.below(40) as usize
+            };
+            let values: Vec<f32> = (0..length).map(|_| f32::from_bits(random.next() as u32)).collect();
+            let mut taken = 0;
+            ran += usize::from(layout.encode(channel, &values, |_| sink(&mut taken)).is_ok());
+            if small {
+                let have = layout.values_total() + random.below(3) as usize - random.below(2) as usize;
+                let mut changed = vec![false; usize::from(channels.get().min(8)) + random.below(2) as usize];
+                ran += usize::from(layout.decode(voxels.iter(), &mut vec![0.0; have], &mut changed).is_ok());
+            }
+        }
+
+        let token_depth = match random.below(8) {
+            0 => 0,
+            1 => 33,
+            2 => u32::MAX,
+            _ => random.below(32) as u32 + 1,
+        };
+        if let Ok(layout) = TextLayout::new(channels, token_depth) {
+            texts += 1;
+            let token = match random.below(4) {
+                0 => u32::MAX,
+                1 => u32::MAX - 1,
+                _ => random.next() as u32 >> random.below(32),
+            };
+            let mut taken = 0;
+            ran += usize::from(layout.encode(channel, token, |_| sink(&mut taken)).is_ok());
+            let n = usize::from(channels.get().min(8));
+            let mut changed = vec![false; n + random.below(2) as usize];
+            ran += usize::from(
+                layout
+                    .decode(voxels.iter(), &mut vec![None; n + random.below(2) as usize], &mut changed)
+                    .is_ok(),
+            );
+        }
+
+        if let Ok(layout) = PoseLayout::new(channels, width, height, depth) {
+            poses += 1;
+            if layout.joints_total() < 3000 {
+                let scratch = layout.scratch_joints() + random.below(2) as usize;
+                let joints = layout.joints_total() + random.below(2) as usize;
+                let mut changed = vec![false; usize::from(channels.get()) - random.below(2) as usize];
+                ran += usize::from(
+                    layout
+                        .decode(
+                            voxels.iter(),
+                            &mut vec![JointScratch::default(); scratch],
+                            &mut vec![None; joints],
+                            &mut changed,
+                        )
+                        .is_ok(),
+                );
+            }
+        }
+    }
+    println!("{grids} grid, {texts} text and {poses} pose layouts, {ran} calls went through");
+    assert!(grids > 500 && texts > 500 && poses > 500 && ran > 500);
 }
 
 //endregion

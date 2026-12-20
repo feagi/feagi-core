@@ -7,8 +7,9 @@ use core::num::NonZeroU16;
 use feagi_io_units::coders::picture::{Colours, PictureShape};
 use feagi_io_units::coders::pointer::{PointerForm, PointerKind};
 use feagi_io_units::{
-    AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, Frames, GazeLayout, GazeState, MotorUnit, PercentageLayout, PictureLayout, Placement,
-    PointerLayout, PointerState, RequestError, SensorUnit, ServoLayout, ServoState, SlidersLayout, SlidersState, Unit, UnitCoder, ValueCount, Voxel,
+    AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, Frames, GazeLayout, GazeState, GridLayout, Joint, JointScratch, MotorUnit,
+    PercentageLayout, PictureLayout, Placement, PointerLayout, PointerState, PoseLayout, RequestError, SensorUnit, ServoLayout, ServoState,
+    SlidersLayout, SlidersState, TextLayout, Unit, UnitCoder, ValueCount, Voxel,
 };
 
 fn channels(n: u16) -> NonZeroU16 {
@@ -27,7 +28,8 @@ fn every_unit() -> Vec<Unit> {
 
 /// The scratch entries and the bytes of kept state a decode of this unit needs for `n` channels.
 /// Kept state is what the caller holds between bursts: the values, the changed flags, and
-/// for pictures the bytes of the pictures. A unit that only writes keeps nothing.
+/// for pictures the bytes of the pictures. A unit that only writes keeps nothing. The scratch a pose
+/// needs is counted apart, since it is one per joint and not one per channel.
 fn memory(unit: Unit, n: u16) -> (usize, usize) {
     let coder = CorticalUnitSpawnRequest::new(unit)
         .with_channels(channels(n))
@@ -43,6 +45,9 @@ fn memory(unit: Unit, n: u16) -> (usize, usize) {
                 AreaCoder::Boolean(_) => 0,
                 AreaCoder::Percentage(layout) => size_of::<f32>() * layout.values_total() as usize + n,
                 AreaCoder::Picture(layout) => layout.bytes_total().expect("fits") + n,
+                AreaCoder::Grid(layout) => size_of::<f32>() * layout.values_total() + n,
+                AreaCoder::Text(_) => n * (size_of::<Option<u32>>() + 1),
+                AreaCoder::Pose(layout) => size_of::<Option<Joint>>() * layout.joints_total() + n,
             })
             .sum(),
         UnitCoder::Servo(_) => n * (size_of::<ServoState>() + 1),
@@ -72,6 +77,10 @@ const TABLE: &[(Unit, usize, usize)] = &[
     (Unit::Sensor(SensorUnit::CartesianPosition), 3, 13),
     (Unit::Sensor(SensorUnit::SimpleVision), 0, 49_153),
     (Unit::Sensor(SensorUnit::SegmentedVision), 0, 57_353),
+    (Unit::Sensor(SensorUnit::MiscInput), 0, 257),
+    (Unit::Sensor(SensorUnit::TextInput), 0, 9),
+    (Unit::Sensor(SensorUnit::DepthMap), 0, 16_385),
+    (Unit::Sensor(SensorUnit::ObjectSegmentationInput), 0, 4_097),
     (Unit::Motor(MotorUnit::RotaryMotor), 1, 5),
     (Unit::Motor(MotorUnit::PositionalServo), 4, 13),
     (Unit::Motor(MotorUnit::Muscle), 1, 5),
@@ -81,6 +90,10 @@ const TABLE: &[(Unit, usize, usize)] = &[
     (Unit::Motor(MotorUnit::SpatialPointer), 3, 13),
     (Unit::Motor(MotorUnit::AngularPointer), 3, 13),
     (Unit::Motor(MotorUnit::SimpleVisionOutput), 0, 49_153),
+    (Unit::Motor(MotorUnit::MiscOutput), 0, 257),
+    (Unit::Motor(MotorUnit::TextOutput), 0, 9),
+    (Unit::Motor(MotorUnit::ObjectSegmentationOutput), 0, 4_097),
+    (Unit::Motor(MotorUnit::PoseEstimation), 0, 273),
 ];
 
 #[test]
@@ -92,6 +105,8 @@ fn every_unit_needs_the_memory_the_table_says() {
         ("GazeState", size_of::<GazeState>(), 12),
         ("SlidersState", size_of::<SlidersState>(), 16),
         ("PointerState", size_of::<PointerState>(), 12),
+        ("Option<Joint>", size_of::<Option<Joint>>(), 16),
+        ("JointScratch", size_of::<JointScratch>(), 28),
     ];
     for (name, found, expected) in sizes {
         println!("size_of {name}: {found} bytes");
@@ -337,6 +352,56 @@ fn every_decoder_names_the_entries_a_short_buffer_lacks() {
     assert_eq!(run(bytes, n), Ok(()));
     short(run(bytes - 1, n), bytes);
     short(run(bytes, n - 1), n);
+
+    // Grids: the values of every channel, a flag per channel
+    let grids = GridLayout::new(channels(n as u16), 4, 3, 2).expect("layout");
+    let values = 4 * 3 * 2 * n;
+    let run = |v: usize, f: usize| grids.decode(none.iter(), &mut vec![0.0; v], &mut vec![false; f]);
+    assert_eq!(run(values, n), Ok(()));
+    short(run(values - 1, n), values);
+    short(run(values, n - 1), n);
+
+    // Text: a token and a flag per channel
+    let text = TextLayout::new(channels(n as u16), 16).expect("layout");
+    let run = |t: usize, f: usize| text.decode(none.iter(), &mut vec![None; t], &mut vec![false; f]);
+    assert_eq!(run(n, n), Ok(()));
+    short(run(n - 1, n), n);
+    short(run(n, n - 1), n);
+
+    // Poses: a scratch entry per joint, a joint per joint and channel, a flag per channel
+    let pose = PoseLayout::new(channels(n as u16), 4, 3, 5).expect("layout");
+    let run = |s: usize, j: usize, f: usize| {
+        pose.decode(
+            none.iter(),
+            &mut vec![JointScratch::default(); s],
+            &mut vec![None; j],
+            &mut vec![false; f],
+        )
+    };
+    assert_eq!(run(5, 5 * n, n), Ok(()));
+    short(run(4, 5 * n, n), 5);
+    short(run(5, 5 * n - 1, n), 5 * n);
+    short(run(5, 5 * n, n - 1), n);
+}
+
+/// What a pose decode keeps for one channel at the default size, the scratch of one joint apart.
+#[test]
+fn a_pose_needs_one_scratch_entry_per_joint() {
+    let pose = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PoseEstimation))
+        .check()
+        .expect("the default request passes")
+        .coder()
+        .expect("the unit has a coder");
+    let UnitCoder::Areas(coders) = pose else { panic!("areas") };
+    let Some(AreaCoder::Pose(layout)) = coders.get(0) else {
+        panic!("a pose")
+    };
+    assert_eq!((layout.joints(), layout.scratch_joints(), layout.joints_total()), (17, 17, 17));
+    println!(
+        "a pose of 17 joints: scratch {} bytes",
+        layout.scratch_joints() * size_of::<JointScratch>()
+    );
+    assert_eq!(layout.scratch_columns(), 0);
 }
 
 //endregion

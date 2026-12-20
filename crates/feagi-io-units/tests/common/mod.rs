@@ -2,8 +2,9 @@
 #![allow(dead_code)]
 
 use feagi_io_units::legacy::unit_from_code;
-use feagi_io_units::Unit;
+use feagi_io_units::{Unit, Voxel};
 use serde::Deserialize;
+use serde_json::Value;
 
 #[derive(Deserialize)]
 pub struct Fixture {
@@ -70,4 +71,26 @@ impl OldUnit {
         let code: [u8; 3] = self.code.as_bytes().try_into().expect("codes have three letters");
         unit_from_code(direction, code)
     }
+}
+
+/// A strength: `null` is not a number, and 1e39 is infinity.
+pub fn strength(value: &Value) -> f32 {
+    value.as_f64().map_or(f32::NAN, |x| x as f32)
+}
+
+pub fn voxel(value: &Value) -> Voxel {
+    let v = value.as_array().expect("a voxel is a list");
+    let at = |i: usize| v[i].as_u64().expect("a place") as u32;
+    Voxel::new(at(0), at(1), at(2), strength(&v[3]))
+}
+
+pub fn voxels(value: &Value) -> Vec<Voxel> {
+    value.as_array().expect("voxels").iter().map(voxel).collect()
+}
+
+pub fn same_voxels(a: &[Voxel], b: &[Voxel]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(x, y)| x.xyz() == y.xyz() && x.strength_value().to_bits() == y.strength_value().to_bits())
 }

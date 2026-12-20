@@ -2,23 +2,10 @@ mod common;
 
 use common::fixture;
 use feagi_io_units::legacy::{unit_area_from_id, IdLayout};
-use feagi_io_units::{AllowedFrames, Frames, Placement};
+use feagi_io_units::{AllowedFrames, AreaCoding, Frames, Placement, PoseSchema};
 
 /// Units of the old core that this crate does not hold yet: direction and code
-const NOT_PORTED_YET: &[(&str, &str)] = &[
-    ("sensor", "mis"),
-    ("sensor", "ten"),
-    ("sensor", "dpt"),
-    ("sensor", "seg"),
-    ("sensor", "aud"),
-    ("sensor", "mid"),
-    ("motor", "mis"),
-    ("motor", "ten"),
-    ("motor", "seg"),
-    ("motor", "pos"),
-    ("motor", "aud"),
-    ("motor", "mid"),
-];
+const NOT_PORTED_YET: &[(&str, &str)] = &[("sensor", "aud"), ("sensor", "mid"), ("motor", "aud"), ("motor", "mid")];
 
 /// The group that the fixture's IDs were made with
 const FIXTURE_GROUP: u16 = 0x0102;
@@ -30,6 +17,21 @@ const ANALOG_PINS_DECIDED: [(&str, &str, &str); 2] = [
     ("sensor AnalogGPIO: area 0 default size", "[1, 1, 10]", "[8, 8, 1]"),
     ("sensor AnalogGPIO: area 0 largest size", "[1024, 1024, 1024]", "[1024, 1024, 1]"),
 ];
+
+/// The schema the fixture names.
+fn schema_named(name: &str) -> PoseSchema {
+    match name {
+        "HumanBody" => PoseSchema::HumanBody,
+        "HumanHand" => PoseSchema::HumanHand,
+        "HumanFace" => PoseSchema::HumanFace,
+        "Quadruped" => PoseSchema::Quadruped,
+        "Avian" => PoseSchema::Avian,
+        "Arthropod" => PoseSchema::Arthropod,
+        "Object6DoF" => PoseSchema::Object6DoF,
+        "Custom" => PoseSchema::Custom,
+        other => panic!("no schema is called {other}"),
+    }
+}
 
 #[derive(Default)]
 struct Tally {
@@ -96,7 +98,8 @@ fn table_equals_the_old_core() {
             _ => AllowedFrames::Any,
         };
         tally.same(&what("frames"), new.frames, old_frames);
-        tally.same(&what("threshold"), f64::from(new.firing_threshold), old.firing_threshold.unwrap_or(1.0));
+        // the old threshold is a 32-bit number the fixture wrote as decimal text, so it is read back as one
+        tally.same(&what("threshold"), new.firing_threshold, old.firing_threshold.unwrap_or(1.0) as f32);
         tally.same(&what("holds last frame"), new.holds_last_frame, old.holds_last_frame.unwrap_or(false));
         tally.same(&what("number of areas"), new.areas.len(), old.areas.len());
         for (index, (new_area, old_area)) in new.areas.iter().zip(&old.areas).enumerate() {
@@ -126,7 +129,15 @@ fn table_equals_the_old_core() {
                         tally.same(&area("unit"), read.unit(), unit);
                         tally.same(&area("area number"), usize::from(read.area()), index);
                         tally.same(&area("group"), read.group(), FIXTURE_GROUP);
-                        tally.same(&area("coding"), read.coding(), new_area.coding.resolve(frames, placement));
+                        // the table gives a pose the human body, the ID says which schema it is
+                        let expected = match new_area.coding.resolve(frames, placement) {
+                            AreaCoding::Pose { frames, .. } => AreaCoding::Pose {
+                                frames,
+                                schema: schema_named(&ids.schema),
+                            },
+                            other => other,
+                        };
+                        tally.same(&area("coding"), read.coding(), expected);
                     }
                     Err(error) => tally.differences.push(format!("{}: the old ID does not read: {error}", area("id"))),
                 }

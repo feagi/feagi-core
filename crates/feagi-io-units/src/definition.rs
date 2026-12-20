@@ -1,6 +1,6 @@
 //! The types of a table entry for a unit.
 
-use crate::coding::{AreaCoding, Frames, Placement, ValueCount};
+use crate::coding::{AreaCoding, Frames, Placement, PoseSchema, ValueCount};
 
 /// Which frames a unit accepts.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -23,8 +23,13 @@ pub enum CoderRule {
     Sliders,
     SpatialPointer,
     AngularPointer,
-    /// Not coded yet
     Picture,
+    /// Each area is a grid of values
+    Grid,
+    /// Each area holds a token as bits along its depth
+    Text,
+    /// Each area is a set of joints
+    Pose,
 }
 
 /// What one kind of sensor or motor is: its areas and the settings of a new area.
@@ -86,6 +91,8 @@ pub enum CodingRule {
         frames: FramesRule,
     },
     Picture,
+    Grid,
+    Pose,
 }
 
 /// When a percentage area has a sign.
@@ -104,11 +111,16 @@ pub enum FramesRule {
 }
 
 impl CodingRule {
-    /// The coding of an area once the request has chosen frames and placement.
+    /// The coding of an area once the request has chosen frames and placement. A pose area is for a human body.
     pub const fn resolve(self, frames: Frames, placement: Placement) -> AreaCoding {
         match self {
             Self::Boolean => AreaCoding::Boolean,
             Self::Picture => AreaCoding::Picture { frames },
+            Self::Grid => AreaCoding::Grid { frames },
+            Self::Pose => AreaCoding::Pose {
+                frames,
+                schema: PoseSchema::HumanBody,
+            },
             Self::Percentage {
                 values,
                 signed,

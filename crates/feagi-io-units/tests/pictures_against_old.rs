@@ -10,32 +10,13 @@
 
 use core::num::NonZeroU16;
 
+use common::{same_voxels, strength, voxels};
 use feagi_io_units::coders::picture::{Colours, PictureLayout, PictureShape};
-use feagi_io_units::{ColourSpace, CorticalUnitSpawnRequest, GazeState, Segmentation, SensorUnit, Unit, UnitCoder, Voxel};
+use feagi_io_units::{ColourSpace, CorticalUnitSpawnRequest, GazeState, Segmentation, SensorUnit, Unit, UnitCoder};
 use serde::Deserialize;
 use serde_json::Value;
 
-/// A strength: `null` is not a number, and 1e39 is infinity.
-fn strength(value: &Value) -> f32 {
-    value.as_f64().map_or(f32::NAN, |x| x as f32)
-}
-
-fn voxel(value: &Value) -> Voxel {
-    let v = value.as_array().expect("a voxel is a list");
-    let at = |i: usize| v[i].as_u64().expect("a place") as u32;
-    Voxel::new(at(0), at(1), at(2), strength(&v[3]))
-}
-
-fn voxels(value: &Value) -> Vec<Voxel> {
-    value.as_array().expect("voxels").iter().map(voxel).collect()
-}
-
-fn same_voxels(a: &[Voxel], b: &[Voxel]) -> bool {
-    a.len() == b.len()
-        && a.iter()
-            .zip(b)
-            .all(|(x, y)| x.xyz() == y.xyz() && x.strength_value().to_bits() == y.strength_value().to_bits())
-}
+mod common;
 
 #[derive(Deserialize)]
 struct Fixture {

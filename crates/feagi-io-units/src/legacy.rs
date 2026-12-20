@@ -1,6 +1,6 @@
 //! Reading the eight-byte IDs of the old core. This is the only place that knows them.
 
-use crate::coding::{AreaCoding, Frames, Placement, ValueCount};
+use crate::coding::{AreaCoding, Frames, Placement, PoseSchema, ValueCount};
 use crate::motors::MotorUnit;
 use crate::sensors::SensorUnit;
 use crate::unit_area::{Unit, UnitArea, UnitAreaError, UnitAreaRole};
@@ -27,8 +27,6 @@ pub enum LegacyIdError {
     /// The first byte is neither of the two directions
     WrongDirection(u8),
     UnknownUnit([u8; 3]),
-    /// A coding that exists but is not read yet
-    UnsupportedCoding(u8),
     UnknownCoding(u8),
     NoSuchArea(UnitAreaError),
 }
@@ -38,7 +36,6 @@ impl fmt::Display for LegacyIdError {
         match self {
             Self::WrongDirection(byte) => write!(f, "the direction byte {byte} is neither sensor nor motor"),
             Self::UnknownUnit(code) => write!(f, "no unit has the code {code:?}"),
-            Self::UnsupportedCoding(number) => write!(f, "the coding {number} is not read yet"),
             Self::UnknownCoding(number) => write!(f, "no coding has the number {number}"),
             Self::NoSuchArea(error) => fmt::Display::fmt(error, f),
         }
@@ -71,6 +68,10 @@ pub const fn code(unit: Unit) -> [u8; 3] {
             SensorUnit::CartesianPosition => *b"cpo",
             SensorUnit::SimpleVision => *b"img",
             SensorUnit::SegmentedVision => *b"svi",
+            SensorUnit::MiscInput => *b"mis",
+            SensorUnit::TextInput => *b"ten",
+            SensorUnit::DepthMap => *b"dpt",
+            SensorUnit::ObjectSegmentationInput => *b"seg",
         },
         Unit::Motor(unit) => match unit {
             MotorUnit::RotaryMotor => *b"mot",
@@ -82,6 +83,10 @@ pub const fn code(unit: Unit) -> [u8; 3] {
             MotorUnit::SpatialPointer => *b"ptr",
             MotorUnit::AngularPointer => *b"ang",
             MotorUnit::SimpleVisionOutput => *b"img",
+            MotorUnit::MiscOutput => *b"mis",
+            MotorUnit::TextOutput => *b"ten",
+            MotorUnit::ObjectSegmentationOutput => *b"seg",
+            MotorUnit::PoseEstimation => *b"pos",
         },
     }
 }
@@ -101,7 +106,7 @@ pub fn unit_from_code(direction: u8, code_bytes: [u8; 3]) -> Option<Unit> {
     }
 }
 
-fn coding_from_number(number: u8, frames: Frames, placement: Placement) -> Result<AreaCoding, LegacyIdError> {
+fn coding_from_number(number: u8, frames: Frames, placement: Placement, schema: PoseSchema) -> Result<AreaCoding, LegacyIdError> {
     let percentage = |count: u8, signed: bool| {
         let values = match count {
             1 => ValueCount::One,
@@ -121,8 +126,23 @@ fn coding_from_number(number: u8, frames: Frames, placement: Placement) -> Resul
         1..=4 => Ok(percentage(number, false)),
         5..=8 => Ok(percentage(number - 4, true)),
         9 => Ok(AreaCoding::Picture { frames }),
-        10 | 11 => Err(LegacyIdError::UnsupportedCoding(number)),
+        10 => Ok(AreaCoding::Grid { frames }),
+        11 => Ok(AreaCoding::Pose { frames, schema }),
         _ => Err(LegacyIdError::UnknownCoding(number)),
+    }
+}
+
+/// The body schema from flag bits 10 to 12.
+const fn schema_from_bits(bits: u8) -> PoseSchema {
+    match bits {
+        0 => PoseSchema::HumanBody,
+        1 => PoseSchema::HumanHand,
+        2 => PoseSchema::HumanFace,
+        3 => PoseSchema::Quadruped,
+        4 => PoseSchema::Avian,
+        5 => PoseSchema::Arthropod,
+        6 => PoseSchema::Object6DoF,
+        _ => PoseSchema::Custom,
     }
 }
 
@@ -153,7 +173,8 @@ pub fn unit_area_from_id(
     } else {
         Placement::Fractional
     };
-    let coding = coding_from_number(coding_number, frames, placement)?;
+    let schema = schema_from_bits(((flags >> 10) & 0b111) as u8);
+    let coding = coding_from_number(coding_number, frames, placement, schema)?;
     let role = match unit {
         Unit::Sensor(unit) => UnitAreaRole::Sensor {
             unit,

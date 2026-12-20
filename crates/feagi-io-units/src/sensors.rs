@@ -48,6 +48,14 @@ pub enum SensorUnit {
     SimpleVision,
     /// A camera picture cut into nine by the gaze: the eight around the centre are small, the centre is large
     SegmentedVision,
+    /// A grid of values that fit no other unit
+    MiscInput,
+    /// One token of text at a time, as bits along the depth
+    TextInput,
+    /// A depth image: the strength is the normalized depth, and 0 means no return
+    DepthMap,
+    /// Class labels per pixel: the strength is (class + 1) / number of classes, and 0 means no label
+    ObjectSegmentationInput,
 }
 
 impl SensorUnit {
@@ -67,6 +75,10 @@ impl SensorUnit {
         Self::CartesianPosition,
         Self::SimpleVision,
         Self::SegmentedVision,
+        Self::MiscInput,
+        Self::TextInput,
+        Self::DepthMap,
+        Self::ObjectSegmentationInput,
     ];
 
     /// The table entry of this unit.
@@ -86,6 +98,10 @@ impl SensorUnit {
             Self::CartesianPosition => &CARTESIAN_POSITION,
             Self::SimpleVision => &SIMPLE_VISION,
             Self::SegmentedVision => &SEGMENTED_VISION,
+            Self::MiscInput => &MISC_INPUT,
+            Self::TextInput => &TEXT_INPUT,
+            Self::DepthMap => &DEPTH_MAP,
+            Self::ObjectSegmentationInput => &OBJECT_SEGMENTATION_INPUT,
         }
     }
 }
@@ -265,4 +281,40 @@ const SEGMENTED_VISION: UnitDefinition = UnitDefinition {
         part([60, 150, 0], PERIPHERAL),
         part([150, 150, 0], PERIPHERAL),
     ],
+};
+
+const MISC_INPUT: UnitDefinition = UnitDefinition {
+    name: "Miscellaneous Input",
+    frames: AllowedFrames::Any,
+    firing_threshold: 1.0,
+    holds_last_frame: true,
+    coder: CoderRule::Grid,
+    areas: &[area(CodingRule::Grid, [220, 0, -30], [8, 8, 1], [1, 1, 1], [1024, 1024, 1024])],
+};
+
+const TEXT_INPUT: UnitDefinition = UnitDefinition {
+    name: "Text Input (English)",
+    frames: AllowedFrames::AbsoluteOnly,
+    firing_threshold: 1.0,
+    holds_last_frame: false,
+    coder: CoderRule::Text,
+    areas: &[area(CodingRule::Grid, [70, 0, -100], [1, 1, 16], [1, 1, 1], [1, 1, 32])],
+};
+
+const DEPTH_MAP: UnitDefinition = UnitDefinition {
+    name: "Depth Map",
+    frames: AllowedFrames::Any,
+    firing_threshold: 0.0001,
+    holds_last_frame: false,
+    coder: CoderRule::Grid,
+    areas: &[area(CodingRule::Grid, [-140, 30, 0], [64, 64, 1], [1, 1, 1], [4096, 4096, 1])],
+};
+
+const OBJECT_SEGMENTATION_INPUT: UnitDefinition = UnitDefinition {
+    name: "Object Segmentation",
+    frames: AllowedFrames::AbsoluteOnly,
+    firing_threshold: 0.0001,
+    holds_last_frame: false,
+    coder: CoderRule::Grid,
+    areas: &[area(CodingRule::Grid, [-170, 0, 0], [32, 32, 1], [1, 1, 1], [4096, 4096, 1])],
 };

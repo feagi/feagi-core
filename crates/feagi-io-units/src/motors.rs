@@ -28,6 +28,14 @@ pub enum MotorUnit {
     AngularPointer,
     /// A picture the brain draws
     SimpleVisionOutput,
+    /// A grid of values that fit no other unit
+    MiscOutput,
+    /// One token of text at a time, as bits along the depth
+    TextOutput,
+    /// Class labels per pixel: the strength is (class + 1) / number of classes
+    ObjectSegmentationOutput,
+    /// The places of joints: one layer of depth per joint, and the strength is the confidence
+    PoseEstimation,
 }
 
 impl MotorUnit {
@@ -42,6 +50,10 @@ impl MotorUnit {
         Self::SpatialPointer,
         Self::AngularPointer,
         Self::SimpleVisionOutput,
+        Self::MiscOutput,
+        Self::TextOutput,
+        Self::ObjectSegmentationOutput,
+        Self::PoseEstimation,
     ];
 
     /// The table entry of this unit.
@@ -56,6 +68,10 @@ impl MotorUnit {
             Self::SpatialPointer => &SPATIAL_POINTER,
             Self::AngularPointer => &ANGULAR_POINTER,
             Self::SimpleVisionOutput => &SIMPLE_VISION_OUTPUT,
+            Self::MiscOutput => &MISC_OUTPUT,
+            Self::TextOutput => &TEXT_OUTPUT,
+            Self::ObjectSegmentationOutput => &OBJECT_SEGMENTATION_OUTPUT,
+            Self::PoseEstimation => &POSE_ESTIMATION,
         }
     }
 }
@@ -199,4 +215,40 @@ const SIMPLE_VISION_OUTPUT: UnitDefinition = UnitDefinition {
     holds_last_frame: false,
     coder: CoderRule::Picture,
     areas: &[area(CodingRule::Picture, [-240, 60, -20], [128, 128, 3], [1, 1, 1], [4096, 4096, 3])],
+};
+
+const MISC_OUTPUT: UnitDefinition = UnitDefinition {
+    name: "Miscellaneous Output",
+    frames: AllowedFrames::Any,
+    firing_threshold: 1.0,
+    holds_last_frame: false,
+    coder: CoderRule::Grid,
+    areas: &[area(CodingRule::Grid, [300, 0, -30], [8, 8, 1], [1, 1, 1], [1024, 1024, 1024])],
+};
+
+const TEXT_OUTPUT: UnitDefinition = UnitDefinition {
+    name: "Text Output (English)",
+    frames: AllowedFrames::AbsoluteOnly,
+    firing_threshold: 1.0,
+    holds_last_frame: false,
+    coder: CoderRule::Text,
+    areas: &[area(CodingRule::Grid, [85, 0, -100], [1, 1, 16], [1, 1, 1], [1, 1, 32])],
+};
+
+const OBJECT_SEGMENTATION_OUTPUT: UnitDefinition = UnitDefinition {
+    name: "Object Segmentation",
+    frames: AllowedFrames::AbsoluteOnly,
+    firing_threshold: 1.0,
+    holds_last_frame: false,
+    coder: CoderRule::Grid,
+    areas: &[area(CodingRule::Grid, [-200, 0, 0], [32, 32, 1], [1, 1, 1], [4096, 4096, 1])],
+};
+
+const POSE_ESTIMATION: UnitDefinition = UnitDefinition {
+    name: "Pose Estimation",
+    frames: AllowedFrames::AbsoluteOnly,
+    firing_threshold: 1.0,
+    holds_last_frame: false,
+    coder: CoderRule::Pose,
+    areas: &[area(CodingRule::Pose, [-200, 60, 0], [64, 64, 17], [1, 1, 1], [4096, 4096, 256])],
 };

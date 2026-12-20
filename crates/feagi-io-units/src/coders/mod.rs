@@ -6,14 +6,18 @@ use core::num::NonZeroU32;
 
 use feagi_basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex, CorticalAreaVoxelPotential};
 
+mod blocks;
 pub mod boolean;
 pub mod gaze;
+pub mod grid;
 pub mod percentage;
 pub mod picture;
 pub mod pointer;
+pub mod pose;
 pub mod segmentation;
 pub mod servo;
 pub mod sliders;
+pub mod text;
 pub mod unit;
 
 pub use percentage::{Column, PercentageLayout};
@@ -109,6 +113,12 @@ pub enum CoderError {
     TargetOutOfRange,
     /// Signed values written in two columns have no single bin
     NoSingleBin,
+    /// A grid or a pose area needs more voxels than a number of 32 bits counts
+    AreaTooLarge,
+    /// A grid has another number of values than its layout
+    WrongGridLength { expected: u32, got: u32 },
+    /// A text token is `u32::MAX`, or needs more bits than the depth has
+    TokenOutOfRange,
 }
 
 impl From<SinkFull> for CoderError {
@@ -140,6 +150,9 @@ impl fmt::Display for CoderError {
             Self::DepthOutOfRange { z, depth } => write!(f, "depth {z} is not inside an area of depth {depth}"),
             Self::TargetOutOfRange => f.write_str("the value is not a number or outside its range"),
             Self::NoSingleBin => f.write_str("a signed value in two columns has no single bin"),
+            Self::AreaTooLarge => f.write_str("the area needs more voxels than fit in 32 bits"),
+            Self::WrongGridLength { expected, got } => write!(f, "a grid has {got} values, its layout has {expected}"),
+            Self::TokenOutOfRange => f.write_str("the token does not fit the depth"),
         }
     }
 }
