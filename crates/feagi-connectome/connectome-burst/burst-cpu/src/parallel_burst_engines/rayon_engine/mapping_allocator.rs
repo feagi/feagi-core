@@ -21,7 +21,7 @@ use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::Connec
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, EngineSynapseIndex, SynapseCount, SynapseV2VModelParameter};
+use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, EngineAxonBundleIndex, EngineSynapseIndex, SynapseCount, SynapseV2VModelParameter};
 use core::ops::Range;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
@@ -89,6 +89,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             let element = RayonSynapseElement { axon_bundle, source_neuron, output_slot: NeuronInputSlotIndex::QUANT_ZERO };
             is_stored &= data.phase_5_synapse_dynamics.synapses.push(element).is_ok();
         });
+        // Counted, as a wrong number would let this axon bundle write to the synapses of another
+        let number_synapses = AxonBundleLocalSynapseCount::quant_from_usize_unchecked(data.phase_5_synapse_dynamics.synapses.len() - synapse_start);
 
         let collections = SM::collections_mut(data);
         let model_synapse_quant_start = QuantizedUnsignedIntegerTrait::quant_from_usize_unchecked(collections.synapses.len());
@@ -109,6 +111,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
                 source_cortical_index: source_index,
                 destination_cortical_index: destination_index,
                 engine_synapse_start,
+                number_synapses,
                 model_synapse_quant_start,
                 model_axon_bundle_quant_start,
                 synapse_model_quant_identifier: SM::DEFINITION,
