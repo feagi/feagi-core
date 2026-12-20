@@ -315,7 +315,7 @@ impl LeakHomeostat {
             clock.armed_bursts += 1;
         }
         LeakHomeostatBurst {
-            step_due: clock.bursts % u64::from(self.every) == 0,
+            step_due: clock.bursts.is_multiple_of(u64::from(self.every)),
             arming,
             freezing,
         }

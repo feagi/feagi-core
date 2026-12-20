@@ -193,6 +193,19 @@ pub fn reset_modulators<Q: QuantizedUnsignedIntegerUnwrappedTrait>(
     levels.combine(modulators, |_| 0.0, subscriptions);
 }
 
+/// Works the levels out again from the signals the states kept, with the plan as it is now. For after an edit
+/// of the plan: a list that got another number never reads the level of another list, and a gate that is new is
+/// closed from the start, as its modulator has not fired
+pub fn refresh_levels<Q: QuantizedUnsignedIntegerUnwrappedTrait>(
+    modulators: &[ModulatorSettings],
+    states: &[ModulatorState],
+    subscriptions: &[Subscription<Q>],
+    mut levels: LevelsMut<'_>,
+) {
+    assert_eq!(modulators.len(), states.len());
+    levels.combine(modulators, |index| states[index].signal, subscriptions);
+}
+
 /// The level step. The fires of this burst become the levels the next burst reads
 ///
 /// 1. Each modulator turns what its driver did into a signal, and says what the driver has to do
@@ -259,6 +272,12 @@ fn step_one(
             }
             state.signal = settings.signal(true, state.held_potential);
             effect_left(state, left - 1, rest)
+        }
+        Phase::Rest { .. } if firing.fired => {
+            // Stimulated while it rests: it fired, so its signal counts in this burst, as in the previous engine, where the
+            // signal depends only on whether the driver fired. No new effect starts, and the rest does not count down
+            state.signal = settings.signal(true, firing.potential);
+            DriverCommand::Rest
         }
         Phase::Rest { left } => {
             state.signal = 0.0;
