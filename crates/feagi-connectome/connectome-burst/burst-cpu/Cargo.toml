@@ -48,6 +48,11 @@ name = "power_to_feagi_legacy_1m"
 harness = false
 required-features = ["rayon", "allow-reshape-edits"]
 
+[[bench]]
+name = "memory_areas"
+harness = false
+required-features = ["rayon", "allow-reshape-edits"]
+
 [[test]]
 name = "chance_to_fire"
 required-features = ["rayon", "allow-reshape-edits"]

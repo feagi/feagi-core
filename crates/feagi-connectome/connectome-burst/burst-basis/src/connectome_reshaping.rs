@@ -107,6 +107,7 @@ pub trait ConnectomeReshapeStepHandler<FIQ: FeagiIndexQuantization, Reshape: Con
 create_step_and_result_enums! {
     CorticalAreaAdd: ConnectomeReshapeStepCorticalAreaAdd<FIQ> => ConnectomeReshapeResultantCorticalAreaAdd<FIQ>,
     VoxelToVoxelMappingEntryAdd: ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ> => ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd<FIQ>,
+    MemoryInputAdd: ConnectomeReshapeStepMemoryInputAdd<FIQ> => ConnectomeReshapeResultantMemoryInputAdd,
 }
 
 //region Steps
@@ -152,6 +153,22 @@ pub struct ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd<FIQ: FeagiIndex
 
 //endregion
 
+//region Add Memory Input
+
+/// The neurons of `source_index` that fire become patterns of `memory_index`. Makes no synapses
+pub struct ConnectomeReshapeStepMemoryInputAdd<FIQ: FeagiIndexQuantization> {
+    pub source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub memory_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    /// Tells the sources of a memory area apart in its stored patterns. From the genome (the id of the source area), so it survives
+    /// a reload and doesn't depend on the order areas were loaded in
+    pub source_key: u64,
+}
+
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantMemoryInputAdd;
+
+//endregion
+
 // TODO ADD Cortical Mappings
 
 // TODO DELETE Cortical Mappings
@@ -172,6 +189,12 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     InvalidSynaptogenesis,
     #[error("The mapping needs more synapses or axon bundles than can be indexed. Nothing was changed")]
     TooManySynapses,
+    #[error("Cortical area {0} is not a memory area, so it can't take a memory input. Nothing was changed")]
+    MemoryInputDestinationNotMemory(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Cortical area {0} can't be its own memory input. Nothing was changed")]
+    MemoryInputIsOwnSource(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("The source is already an input of this memory area. Nothing was changed")]
+    MemoryInputExists,
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeError<FIQ> {

@@ -23,9 +23,7 @@ pub mod quant_standard_32_bit {
     #[derive(Clone, Copy, PartialEq, Debug, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
     pub struct NMMemoryFireHashingQuantStandard32Bit;
 
-    impl NMMemoryFireHashingTrait for NMMemoryFireHashingQuantStandard32Bit {
-        type Period = f32;
-    }
+    impl NMMemoryFireHashingTrait for NMMemoryFireHashingQuantStandard32Bit {}
 
     impl NeuronModel for NMMemoryFireHashingQuantStandard32Bit {
         type NeuronLayoutTag = NeuronLayoutTagLinear;

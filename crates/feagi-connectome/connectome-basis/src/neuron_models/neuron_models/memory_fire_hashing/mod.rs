@@ -5,6 +5,10 @@ use crate::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMM
 pub mod data;
 pub mod neurogenesis;
 pub mod quantizations;
+pub mod pattern;
+pub mod pattern_index;
+pub mod lifecycle;
+pub mod replay;
 
 
 pub use data::*;
@@ -25,6 +29,4 @@ pub trait NMMemoryFireHashingTrait:
     QuantKind = NMMemoryFireHashingQuantKind,
 >
 {
-    #[doc = " For handling timing"]
-    type Period: ::feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
 }
