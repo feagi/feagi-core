@@ -3,4 +3,5 @@ pub mod connectome_editing;
 pub mod visualization;
 pub mod multi_engine;
 pub mod burst_engine;
+pub mod metrics;
 

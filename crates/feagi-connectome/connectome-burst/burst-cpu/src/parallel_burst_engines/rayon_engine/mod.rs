@@ -1,4 +1,5 @@
 
+mod measurements;
 mod connectome;
 mod allocator;
 mod memory;
@@ -10,12 +11,15 @@ mod mapping_allocator;
 mod neuron_history;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod plastic_synapses_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod draw_tests;
 
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditHandler, ConnectomeEditStep};
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::visualization::{BurstEngineVisualizationSupport, BurstEngineVisualizationWriter};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelTransmitError;
 use feagi_basis::{BurstIndex, Draw};
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
@@ -54,6 +58,7 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
     }
 
     async fn run_burst(&mut self, send_visualization: bool) {
+        let started = std::time::Instant::now();
 
         // Up to the level step, everything reads the levels of the burst before
         self.rayon_data.burst_phase_1_cortical_dynamics();
@@ -61,9 +66,13 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
         self.rayon_data.burst_phase_2b_neuron_history();
 
         if send_visualization {
-            VIS::try_write_visualization(&self.visualizer_transmitter, |visualization| {
+            let written = VIS::try_write_visualization(&self.visualizer_transmitter, |visualization| {
                 self.rayon_data.burst_phase_3_visualization(visualization);
             });
+            // Closed means nobody is watching, which is not a skip
+            if matches!(written, Err(FeagiChannelTransmitError::ChannelFull)) {
+                self.rayon_data.measurements.count_visualization_skipped();
+            }
         }
 
         self.rayon_data.burst_phase_4_axon_bundle_dynamics(&self.burst_index);
@@ -71,7 +80,7 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
         self.rayon_data.burst_phase_modulators();
         self.rayon_data.burst_phase_6_synapse_consolidation();
 
-        self.rayon_data.bursts_for_draws = self.rayon_data.bursts_for_draws.wrapping_add(1);
+        self.rayon_data.measurements.finish_burst(started);
 
         // Increment burst at the end after we send everything, because rollovers take a while to manage
         let rolled_over = self.burst_index.increment_with_rollover();

@@ -1,7 +1,8 @@
 use crate::parallel_burst_engines::rayon_engine::connectome::{RayonConnectome, RayonNeuronModel};
 use burst_basis::connectome_editing::{
     ConnectomeAllocator, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing,
-    ConnectomeEditResultantCorticalAreaProperties, ConnectomeEditResultantNothing, ConnectomeEditStep,
+    ConnectomeEditQueryMetrics, ConnectomeEditResultantCorticalAreaProperties, ConnectomeEditResultantNothing,
+    ConnectomeEditResultantQueryMetrics, ConnectomeEditResultantTimeBudget, ConnectomeEditStep, ConnectomeEditTimeBudget,
 };
 use connectome_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutParameters};
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
@@ -139,6 +140,29 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditNothi
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<<ConnectomeEditNothing as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
         Ok(ConnectomeEditResultantNothing)
+    }
+}
+
+/// Answers with what the engine has measured. Changes nothing
+impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditQueryMetrics, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
+    async fn handle_edit(
+        &mut self,
+        _edit: ConnectomeEditQueryMetrics,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<<ConnectomeEditQueryMetrics as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
+        Ok(ConnectomeEditResultantQueryMetrics(data.measurements.metrics))
+    }
+}
+
+/// Sets how long a burst may take
+impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditTimeBudget, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
+    async fn handle_edit(
+        &mut self,
+        edit: ConnectomeEditTimeBudget,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<<ConnectomeEditTimeBudget as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
+        data.measurements.set_time_budget(edit.0);
+        Ok(ConnectomeEditResultantTimeBudget)
     }
 }
 
@@ -321,9 +345,10 @@ mod reshaping {
             }?;
 
             // Starting over with the first area of a genome makes its first burst the same one for draws, however
-            // many ran before. The worker runs no bursts until all of the genome is loaded
+            // many ran before. The worker runs no bursts until all of the genome is loaded. The measurements share
+            // that count, so they start over with it, and nothing else may set it back
             if self.cortical_areas.iter().all(Option::is_none) {
-                data.bursts_for_draws = 0;
+                data.measurements.start_over();
                 // What happened before belongs to no neuron of it
                 data.neuron_history = Default::default();
                 data.memory_areas = Default::default();
