@@ -59,6 +59,10 @@ required-features = ["rayon", "allow-reshape-edits"]
 name = "chance_to_fire"
 required-features = ["rayon", "allow-reshape-edits"]
 
+[[test]]
+name = "neuron_io"
+required-features = ["rayon", "allow-reshape-edits"]
+
 [[bench]]
 name = "synapse_shapes"
 harness = false

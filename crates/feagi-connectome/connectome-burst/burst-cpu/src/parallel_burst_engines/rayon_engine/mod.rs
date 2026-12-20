@@ -13,6 +13,7 @@ mod mapping_allocator;
 mod area_removal;
 mod neuron_history;
 mod delayed_inputs;
+mod neuron_io;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod plastic_synapses_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
