@@ -3,8 +3,8 @@ use crate::parallel_burst_engines::rayon_engine::neuron_history::{NeuronHistoryI
 use crate::synapse_cpu_parallel_dynamics::{AxonBundleLearningInputs, CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
 use crate::shared_structs::{AreaDraws, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots, PerNeuronUbiquitousFlags};
 use burst_basis::connectome_editing::EngineConnectomeData;
-use super::modulation::RayonModulation;
-use connectome_basis::modulation::{MappingModulationIndex, MemoryModulationIndex, NeuronModulationIndex};
+use super::modulation::{scale_output, RayonModulation};
+use connectome_basis::modulation::{MappingModulationIndex, MemoryModulationIndex, ModulatedStrength, NeuronModulationIndex};
 use connectome_basis::neuron_layout::NeuronLayoutEnum;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex};
 use connectome_basis::neuron_models::model_basis::NeuronModel;
@@ -157,8 +157,15 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         self.neuron_history.frame(FiringFramesIndex::quant_from_usize_unchecked(0), 0).is_some()
     }
 
-    /// The memory areas look at what their sources fired in the burst before, and play back what their own neurons saw
+    /// What has to happen before the neurons run. Memory areas come first, as they can clear the charge of their neurons, and graded
+    /// modulators keep the charge their drivers really enter the neuron step with
     pub(super) fn burst_phase_1_cortical_dynamics(&mut self) {
+        self.run_memory_areas();
+        self.modulation.copy_graded_charges(&self.neuron_potentials);
+    }
+
+    /// The memory areas look at what their sources fired in the burst before, and play back what their own neurons saw
+    fn run_memory_areas(&mut self) {
         let RayonConnectome {
             phase_2_neuron_dynamics,
             table_cortical,
@@ -484,8 +491,12 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     /// The drivers of modulators that fired in this burst become the levels everything reads from now on. Must
     /// run after the synapses, which still read the levels of the burst before, and before the consolidation, as
     /// a leak that changed already acts on it
-    // TODO modulators
-    pub(super) fn burst_phase_modulators(&mut self) {}
+    pub(super) fn burst_phase_modulators(&mut self) {
+        if self.modulation.is_empty() {
+            return;
+        }
+        self.modulation.step(self.phase_2_neuron_dynamics.neuron_flags.store_mut().as_mut_slice());
+    }
 
     /// Axon bundles with data of their own prepare this burst for their synapses, such as how those learn.
     /// Must run after the neuron history took over the same burst
@@ -588,6 +599,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         SourceNM: RayonNeuronModel,
         DestinationQuant: RayonInputSlotQuant,
     {
+        // The levels of the burst before, the same for the whole axon bundle
+        let transmission = self.modulation.transmission(axon_bundle.modulation);
         let start = axon_bundle.engine_synapse_start;
         let end = EngineSynapseIndex::new(start.deref() + axon_bundle.number_synapses.deref());
         let synapses = self.phase_5_synapse_dynamics.synapses.subslice(start..end).expect("an axon bundle only has synapses that are stored");
@@ -599,13 +612,14 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                 axon_bundle,
                 source_area,
                 destination_area,
+                transmission,
                 current_burst,
             );
         });
     }
 
     /// [`Self::burst_phase_5_synapse_dynamics`] for a single synapse. Must not run for the same synapse
-    /// in parallel!
+    /// in parallel! `transmission` is the gate and gain of its axon bundle
     fn process_synapse<SM, Dynamics, SourceNM, DestinationQuant>(
         &self,
         synapse_index: &EngineSynapseIndex<FIQ::SynapseIndexCountQuant>,
@@ -613,6 +627,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         axon_bundle: &RayonTableAxonBundleElement<FIQ>,
         source_area: &RayonTableCorticalElement<FIQ>,
         destination_area: &RayonTableCorticalElement<FIQ>,
+        transmission: ModulatedStrength,
         current_burst: &BurstIndex,
     ) where
         SM: RayonSynapseModel,
@@ -637,7 +652,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         // SAFETY: every engine synapse maps to its own model index
         let synapse_data = unsafe { SM::synapses(&self.synapse_model_data).get_mut_par(synapse_model_index) };
 
-        if is_source_firing {
+        // A closed gate sends nothing, but what follows the sending still runs
+        if is_source_firing && !transmission.is_closed() {
             let source_index = source_area.engine_neuron_index_to_model_quant_index(&synapse.source_neuron);
             let source_potential = SourceNM::potentials(&self.neuron_potentials).get(source_index).unwrap();
             Dynamics::process_model_synapse_dynamics(
@@ -652,6 +668,9 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                 &mut synapse_data.scratch,
                 &synapse_data.variance,
             );
+            if let ModulatedStrength::Scaled(_) = transmission {
+                scale_output(output, transmission);
+            }
         }
 
         if SM::IS_TRAINABLE && Dynamics::is_axon_bundle_learning(&axon_bundle_data.scratch) {

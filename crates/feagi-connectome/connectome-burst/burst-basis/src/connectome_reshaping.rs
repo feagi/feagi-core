@@ -4,6 +4,9 @@
 #![cfg(feature = "allow-reshape-edits")]
 
 use crate::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantEnum, EngineConnectomeData};
+use connectome_basis::modulation::{
+    MappingModulationIndex, MemoryModulationIndex, ModulatorIndex, ModulatorSettings, NeuronModulationIndex, Subscription, SubscriptionError,
+};
 use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
@@ -109,6 +112,7 @@ create_step_and_result_enums! {
     VoxelToVoxelMappingEntryAdd: ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ> => ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd<FIQ>,
     MemoryInputAdd: ConnectomeReshapeStepMemoryInputAdd<FIQ> => ConnectomeReshapeResultantMemoryInputAdd,
     MemoryReplayAdd: ConnectomeReshapeStepMemoryReplayAdd<FIQ> => ConnectomeReshapeResultantMemoryReplayAdd,
+    ModulationReplace: ConnectomeReshapeStepModulationReplace<FIQ> => ConnectomeReshapeResultantModulationReplace,
 }
 
 //region Steps
@@ -185,6 +189,34 @@ pub struct ConnectomeReshapeResultantMemoryReplayAdd;
 
 //endregion
 
+//region Replace Modulators
+
+/// Replaces all modulators of the connectome, and who lists them. Everything is checked first, so an error means
+/// nothing was changed
+pub struct ConnectomeReshapeStepModulationReplace<FIQ: FeagiIndexQuantization> {
+    pub modulators: Vec<ModulatorPlacement<FIQ>>,
+    /// Sorted by list, then in the order of the genome, as that decides the last digit
+    pub subscriptions: Vec<Subscription<FIQ::CorticalAreaIndexCountQuant>>,
+    /// Which list each target uses. A target that isn't here has none. Areas of the legacy neuron model only
+    pub neuron_areas: Vec<(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, NeuronModulationIndex<FIQ::CorticalAreaIndexCountQuant>)>,
+    pub memory_areas: Vec<(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, MemoryModulationIndex<FIQ::CorticalAreaIndexCountQuant>)>,
+    pub mappings: Vec<(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, MappingModulationIndex<FIQ::AxonBundleIndexCountQuant>)>,
+}
+
+/// One modulator of a plan
+pub struct ModulatorPlacement<FIQ: FeagiIndexQuantization> {
+    pub settings: ModulatorSettings,
+    /// The area whose fires are its signal. With a timing of its own, it has exactly one neuron
+    pub driver: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    /// Its position before this edit, so that a running effect continues. None: it is new
+    pub previous: Option<ModulatorIndex<FIQ::CorticalAreaIndexCountQuant>>,
+}
+
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantModulationReplace;
+
+//endregion
+
 // TODO ADD Cortical Mappings
 
 // TODO DELETE Cortical Mappings
@@ -203,6 +235,26 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     ExceedsIndexQuantization,
     #[error("The stored synapse data does not match its connectivity rule. Nothing was changed")]
     InvalidSynaptogenesis,
+    #[error("The modulator plan is refused: {0}. Nothing was changed")]
+    ModulationSubscriptionRefused(SubscriptionError),
+    #[error("The modulator plan names mapping {0}, which does not exist. Nothing was changed")]
+    ModulationUnknownMapping(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
+    #[error("The modulator plan names a previous position {0} that does not exist. Nothing was changed")]
+    ModulationUnknownPrevious(ModulatorIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("The modulator plan names the previous position {0} twice. Nothing was changed")]
+    ModulationPreviousNamedTwice(ModulatorIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("A modulator with its own timing needs a driver of exactly one neuron, and area {0} has not. Nothing was changed")]
+    ModulationDriverNeedsOneNeuron(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Area {0} has a neuron model that has no modulators. Nothing was changed")]
+    ModulationNeuronModelHasNone(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("A driver can have the timing of one modulator only. Area {0} has two. Nothing was changed")]
+    ModulationDriverHasTwoTimings(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("A target names list 0, which holds no modulators. Nothing was changed")]
+    ModulationTargetListIsNone,
+    #[error("A target names a list that no modulator of its kind is subscribed to. Nothing was changed")]
+    ModulationTargetListHasNoSubscription,
+    #[error("The modulator plan gives one target two lists. Nothing was changed")]
+    ModulationTargetNamedTwice,
     #[error("The mapping needs more synapses or axon bundles than can be indexed. Nothing was changed")]
     TooManySynapses,
     #[error("Cortical area {0} is not a memory area, so it can't take a memory input. Nothing was changed")]
