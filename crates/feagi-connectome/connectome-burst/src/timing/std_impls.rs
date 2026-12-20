@@ -54,20 +54,23 @@ impl NPUTimings {
 }
 
 // TODO use Futures to delay instead, we dont want to std sleep in async (even though currently its fine)
-// TODO spin_sleep may also work
 
-/// How long before a tick `wait_until` stops sleeping and starts spinning. Uses normal
-/// OS sleep but swaps to hot-spin when the timing gets close
-const SPIN_MARGIN: Duration = Duration::from_millis(18); // cursory search shows windows cannot sleep shorter than this
+/// How long before a tick `wait_until` stops sleeping and starts spinning. The last sleep still has half of
+/// this left when it should wake, so it can wake 1 ms late without missing the tick. Windows needs about
+/// that much: its high resolution timer, which `std` uses since Windows 10 1803, works in steps of about 0.5 ms
+const SPIN_MARGIN: Duration = Duration::from_millis(2);
 
-/// Waits until `deadline` by sleeping until `SPIN_MARGIN` before it, then spinning the rest. The
-/// worker has its own thread, so this blocks that thread
+/// Waits until `deadline` by sleeping half of the remaining time, again and again, until `SPIN_MARGIN`
+/// before it, then spinning the rest. An OS wakes a thread late, and later the longer it sleeps (macOS up to
+/// a quarter of the time, measured), so a single long sleep would need a long and costly spin after it.
+/// The worker has its own thread, so this blocks that thread
 async fn wait_until(deadline: Instant) {
-    if let Some(sleep_for) = deadline
-        .checked_duration_since(Instant::now())
-        .and_then(|remaining| remaining.checked_sub(SPIN_MARGIN))
-    {
-        std::thread::sleep(sleep_for);
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining <= SPIN_MARGIN {
+            break;
+        }
+        std::thread::sleep(remaining / 2);
     }
     while Instant::now() < deadline {
         core::hint::spin_loop();
