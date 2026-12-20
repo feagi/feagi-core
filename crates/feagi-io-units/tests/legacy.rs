@@ -162,6 +162,12 @@ fn the_codings_of_the_numbers() {
 }
 
 #[test]
+fn the_pin_outputs_have_their_letters() {
+    assert_eq!(code(Unit::Motor(MotorUnit::DigitalGpioOutput)), *b"dgp");
+    assert_eq!(code(Unit::Motor(MotorUnit::AnalogGpioOutput)), *b"agp");
+}
+
+#[test]
 fn the_sound_units_have_their_letters_and_old_ids_read() {
     assert_eq!(code(Unit::Sensor(SensorUnit::AudioInput)), *b"aud");
     assert_eq!(code(Unit::Sensor(SensorUnit::MidiInput)), *b"mid");

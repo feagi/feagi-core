@@ -2,7 +2,7 @@ mod common;
 
 use common::fixture;
 use feagi_io_units::legacy::{unit_area_from_id, IdLayout};
-use feagi_io_units::{AllowedFrames, AreaCoding, Frames, Placement, PoseSchema};
+use feagi_io_units::{AllowedFrames, AreaCoding, Frames, MotorUnit, Placement, PoseSchema, Unit};
 
 /// The group that the fixture's IDs were made with
 const FIXTURE_GROUP: u16 = 0x0102;
@@ -14,6 +14,9 @@ const ANALOG_PINS_DECIDED: [(&str, &str, &str); 2] = [
     ("sensor AnalogGPIO: area 0 default size", "[1, 1, 10]", "[8, 8, 1]"),
     ("sensor AnalogGPIO: area 0 largest size", "[1024, 1024, 1024]", "[1024, 1024, 1]"),
 ];
+
+/// The units the old core never had, skipped by name in the comparison with it.
+const NEW_UNITS: [Unit; 2] = [Unit::Motor(MotorUnit::DigitalGpioOutput), Unit::Motor(MotorUnit::AnalogGpioOutput)];
 
 /// The schema the fixture names.
 fn schema_named(name: &str) -> PoseSchema {
@@ -63,10 +66,12 @@ fn every_old_unit_is_in_the_table() {
     for old in &fixture.units {
         assert!(old.ported().is_some(), "{} {} is not in the table", old.direction, old.code);
     }
-    assert_eq!(
-        fixture.units.len(),
-        feagi_io_units::SensorUnit::ALL.len() + feagi_io_units::MotorUnit::ALL.len()
-    );
+    let table = feagi_io_units::SensorUnit::ALL.iter().map(|unit| Unit::Sensor(*unit));
+    let table = table.chain(MotorUnit::ALL.iter().map(|unit| Unit::Motor(*unit)));
+    let from_old: Vec<Unit> = fixture.units.iter().filter_map(|old| old.ported()).collect();
+    for unit in table {
+        assert_eq!(from_old.contains(&unit), !NEW_UNITS.contains(&unit), "{unit:?}");
+    }
 }
 
 #[test]

@@ -60,6 +60,8 @@ fn motor_units_keep_their_numbers() {
         (MotorUnit::PoseEstimation, 12),
         (MotorUnit::AudioOutput, 13),
         (MotorUnit::MidiOutput, 14),
+        (MotorUnit::DigitalGpioOutput, 15),
+        (MotorUnit::AnalogGpioOutput, 16),
     ];
     assert_eq!(expected.len(), MotorUnit::ALL.len());
     for (unit, number) in expected {

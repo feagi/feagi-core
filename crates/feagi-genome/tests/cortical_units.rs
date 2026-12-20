@@ -504,6 +504,33 @@ fn sound_units_are_kept_by_a_file() {
     }
 }
 
+/// The two pin motors, made from a request, saved to a file and loaded again: the facts and sizes stay.
+#[test]
+fn pin_outputs_are_kept_by_a_file() {
+    let (mut builder, inner) = builder();
+    let units = [
+        (Unit::Motor(MotorUnit::DigitalGpioOutput), "dimensions: [2, 1, 1, 1"),
+        (Unit::Motor(MotorUnit::AnalogGpioOutput), "dimensions: [2, 1, 10, 1"),
+    ];
+    let mut ids = Vec::new();
+    for (unit, _) in units {
+        let request = CorticalUnitSpawnRequest::new(unit).with_group(4).with_channels(channels(2));
+        ids.extend_from_slice(builder.add_cortical_unit(request, anchor(), inner).unwrap().generated_cortical_identifiers());
+    }
+    assert_eq!(ids.len(), units.len());
+    let genome = GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite());
+    let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(&genome.to_file_bytes().unwrap()).unwrap();
+    let (GenomeStorageLiteOrFull::Lite(genome), GenomeStorageLiteOrFull::Lite(loaded)) = (genome, loaded) else {
+        panic!("lite genomes")
+    };
+    for (id, (unit, dimensions)) in ids.iter().zip(units) {
+        let facts = genome.get_cortical_areas()[id].get_unit_area().expect("the area has facts");
+        assert_eq!(Some(facts), loaded.get_cortical_areas()[id].get_unit_area(), "{unit:?}");
+        assert_eq!((facts.unit(), facts.group(), facts.channels()), (unit, 4, Some(channels(2))), "{unit:?}");
+        assert_eq!(dimensions_of(&loaded.get_cortical_areas()[id]), dimensions, "{unit:?}");
+    }
+}
+
 /// Old bug 4: a gaze area used as a plane was read as two columns after its registration was loaded
 /// again, because the size of the plane was not kept. The size is kept.
 #[test]

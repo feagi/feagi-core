@@ -202,8 +202,8 @@ fn every_unit_gets_the_coder_its_table_names_and_it_fits_its_areas() {
     // Force and Rotary Motor: fractional, both frames, both sizes, both channel counts = 8 each.
     // Gaze with a centre of one column: one channel, other sizes, both frames and placements = 4
     assert_eq!(refused, 20);
-    // 35 units with a coder, 16 cases each, 8 for the thirteen that take absolute frames only, less the refused
-    assert_eq!(made, 22 * 16 + 13 * 8 - 20);
+    // 37 units with a coder, 16 cases each, 8 for the fifteen that take absolute frames only, less the refused
+    assert_eq!(made, 22 * 16 + 15 * 8 - 20);
 }
 
 #[test]

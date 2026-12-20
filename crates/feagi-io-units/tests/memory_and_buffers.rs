@@ -42,7 +42,14 @@ fn memory(unit: Unit, n: u16) -> (usize, usize) {
         UnitCoder::Areas(areas) => areas
             .iter()
             .map(|area| match area {
-                AreaCoder::Boolean(_) => 0,
+                // a motor keeps the value and the changed flag of every channel, a sensor keeps nothing
+                AreaCoder::Boolean(_) => {
+                    if matches!(unit, Unit::Motor(_)) {
+                        2 * n
+                    } else {
+                        0
+                    }
+                }
                 AreaCoder::Percentage(layout) => size_of::<f32>() * layout.values_total() as usize + n,
                 AreaCoder::Picture(layout) => layout.bytes_total().expect("fits") + n,
                 AreaCoder::Grid(layout) => size_of::<f32>() * layout.values_total() + n,
@@ -100,6 +107,8 @@ const TABLE: &[(Unit, usize, usize)] = &[
     (Unit::Motor(MotorUnit::PoseEstimation), 0, 273),
     (Unit::Motor(MotorUnit::AudioOutput), 0, 4_105),
     (Unit::Motor(MotorUnit::MidiOutput), 5, 553),
+    (Unit::Motor(MotorUnit::DigitalGpioOutput), 0, 2),
+    (Unit::Motor(MotorUnit::AnalogGpioOutput), 1, 5),
 ];
 
 #[test]

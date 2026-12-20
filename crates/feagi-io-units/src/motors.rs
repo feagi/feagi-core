@@ -40,6 +40,10 @@ pub enum MotorUnit {
     AudioOutput,
     /// One instrument: its notes in one area and its controls in another
     MidiOutput,
+    /// A pin that is on while its voxel fires and off when it is silent
+    DigitalGpioOutput,
+    /// A pin with a level from 0 to 1 that is 0 when silent
+    AnalogGpioOutput,
 }
 
 impl MotorUnit {
@@ -60,6 +64,8 @@ impl MotorUnit {
         Self::PoseEstimation,
         Self::AudioOutput,
         Self::MidiOutput,
+        Self::DigitalGpioOutput,
+        Self::AnalogGpioOutput,
     ];
 
     /// The table entry of this unit.
@@ -80,6 +86,8 @@ impl MotorUnit {
             Self::PoseEstimation => &POSE_ESTIMATION,
             Self::AudioOutput => &AUDIO_OUTPUT,
             Self::MidiOutput => &MIDI_OUTPUT,
+            Self::DigitalGpioOutput => &DIGITAL_GPIO_OUTPUT,
+            Self::AnalogGpioOutput => &ANALOG_GPIO_OUTPUT,
         }
     }
 }
@@ -287,4 +295,22 @@ const MIDI_OUTPUT: UnitDefinition = UnitDefinition {
         )
         .titled("Expression"),
     ],
+};
+
+const DIGITAL_GPIO_OUTPUT: UnitDefinition = UnitDefinition {
+    name: "Digital GPIO Output",
+    frames: AllowedFrames::AbsoluteOnly,
+    firing_threshold: 1.0,
+    holds_last_frame: false,
+    coder: CoderRule::Boolean,
+    areas: &[area(CodingRule::Boolean, [30, 0, -10], [1, 1, 1], [1, 1, 1], [1, 1, 1])],
+};
+
+const ANALOG_GPIO_OUTPUT: UnitDefinition = UnitDefinition {
+    name: "Analog GPIO Output",
+    frames: AllowedFrames::AbsoluteOnly,
+    firing_threshold: 1.0,
+    holds_last_frame: false,
+    coder: CoderRule::PercentageZeroWhenSilent,
+    areas: &[area(ONE_UNSIGNED, [50, 0, -10], [1, 1, 10], [1, 1, 1], [1, 1, 1024])],
 };

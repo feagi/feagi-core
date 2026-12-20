@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU16;
 
-use super::{CoderError, SinkFull, Voxel};
+use super::{require_len, CoderError, SinkFull, Voxel};
 
 /// The strength of the voxel of a channel that is on.
 pub const STRENGTH_ON: f32 = 1.0;
@@ -25,7 +25,7 @@ impl BooleanLayout {
         self.channels
     }
 
-    /// The scratch columns a decode needs: none, as this coder only writes.
+    /// The scratch columns a decode needs: none, a channel is read straight from its voxel.
     pub const fn scratch_columns(&self) -> usize {
         0
     }
@@ -37,6 +37,27 @@ impl BooleanLayout {
         }
         let strength = if on { STRENGTH_ON } else { STRENGTH_OFF };
         write(Voxel::new(u32::from(channel), 0, 0, strength))?;
+        Ok(())
+    }
+
+    /// Reads the voxels of one burst. A channel is on when `(channel, 0, 0)` fires with a strength other than 0, and off
+    /// otherwise, so a silent burst switches every channel off. `on` and `changed` have one entry per channel, and
+    /// `changed` is set for every channel in every burst. A burst must come in one piece.
+    pub fn decode<'v>(&self, voxels: impl Iterator<Item = &'v Voxel>, on: &mut [bool], changed: &mut [bool]) -> Result<(), CoderError> {
+        let channels = usize::from(self.channels.get());
+        require_len(on.len(), channels)?;
+        require_len(changed.len(), channels)?;
+        let (on, changed) = (
+            on.get_mut(..channels).ok_or(CoderError::BadLayout)?,
+            changed.get_mut(..channels).ok_or(CoderError::BadLayout)?,
+        );
+        on.fill(false);
+        changed.fill(true);
+        for (x, z) in voxels.filter_map(Voxel::live_xz) {
+            if let (0, Some(flag)) = (z, on.get_mut(x as usize)) {
+                *flag = true;
+            }
+        }
         Ok(())
     }
 }

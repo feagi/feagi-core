@@ -91,6 +91,8 @@ pub const fn code(unit: Unit) -> [u8; 3] {
             MotorUnit::PoseEstimation => *b"pos",
             MotorUnit::AudioOutput => *b"aud",
             MotorUnit::MidiOutput => *b"mid",
+            MotorUnit::DigitalGpioOutput => *b"dgp",
+            MotorUnit::AnalogGpioOutput => *b"agp",
         },
     }
 }
