@@ -176,7 +176,7 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
 fn morphology_definition<FIQ: FeagiIndexQuantization>(rule: &ConnectivityRuleMappingContainerEnum<FIQ>) -> MorphologyDefinition {
     // TODO proper parameters per rule
     let morphology_type = match rule {
-        ConnectivityRuleMappingContainerEnum::Vector(_) => "vector",
+        ConnectivityRuleMappingContainerEnum::Vector(_) => "vectors",
         ConnectivityRuleMappingContainerEnum::Pattern(_) => "patterns",
         ConnectivityRuleMappingContainerEnum::AllToAll(_)
         | ConnectivityRuleMappingContainerEnum::AllToVoxel(_)
@@ -230,10 +230,10 @@ fn parse_vector_parameters<FIQ: FeagiIndexQuantization>(value: &serde_json::Valu
 fn parse_pattern_parameters(value: &serde_json::Value) -> Result<ConnectivityRulePatternParameters, CreateMorphologyFeagiRequestMessageError> {
     match serde_json::from_value(value.clone()) {
         Ok(MorphologyDefinitionParameters::Patterns(patterns)) => {
-            ConnectivityRulePatternParameters::try_from(&patterns).map_err(|error| CreateMorphologyFeagiRequestMessageError::UnreadablePattern(error.to_string()))
+            ConnectivityRulePatternParameters::try_from(&patterns).map_err(CreateMorphologyFeagiRequestMessageError::UnreadablePattern)
         }
         Ok(_) => Err(CreateMorphologyFeagiRequestMessageError::InvalidParameters),
-        Err(error) => Err(CreateMorphologyFeagiRequestMessageError::UnreadablePattern(error.to_string())),
+        Err(_) => Err(CreateMorphologyFeagiRequestMessageError::PatternsWrongShape),
     }
 }
 

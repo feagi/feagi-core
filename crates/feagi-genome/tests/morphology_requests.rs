@@ -80,16 +80,11 @@ fn unreadable_patterns_are_refused_and_named() {
     requests.push(MorphologyRequests::ReadMorphologyList(ReadMorphologyListFeagiRequestMessage {}));
     let responses = responses_to(requests);
 
-    for (response, start) in responses.iter().zip([
-        r#"pattern pair 2, source Y: "1-98" is not a pattern value"#,
-        "pattern pair 2, source Y: -3 is negative",
-        "pattern pair 2, source Y: 2147483648 is too large",
-        "pattern pair 2, source Y: 1.5 is not a pattern value",
-        "invalid length 2",
-        "", // The message for a wrong container is that of serde_json
-    ]) {
-        let message = response["UnreadablePattern"].as_str().unwrap_or_else(|| panic!("{response}"));
-        assert!(message.starts_with(start), "{message}");
+    for (response, reason) in responses.iter().zip(["Unreadable", "Negative", "TooLarge", "Unreadable"]) {
+        assert_eq!(*response, json!({"UnreadablePattern": {"pair": 2, "side": "Source", "axis": "Y", "reason": reason}}));
+    }
+    for response in &responses[4..6] {
+        assert_eq!(*response, "PatternsWrongShape");
     }
     assert_eq!(responses[6], "InvalidParameters");
     assert!(!responses[7]["morphology_list"].as_array().unwrap().contains(&json!("wrong")), "a refused rule was stored");
@@ -97,19 +92,27 @@ fn unreadable_patterns_are_refused_and_named() {
 
 /// They share how rules are stored and refused with patterns
 #[test]
-fn vectors_are_still_created() {
+fn vectors_are_created_and_read_back_unchanged() {
+    let parameters = json!({"vectors": [[1, -2, 0], [1, -2, 0]]});
     let responses = responses_to(vec![
-        create("my vectors", "vectors", json!({"vectors": [[1, -2, 0]]})),
+        create("my vectors", "vectors", parameters.clone()),
         create("wrong", "vectors", json!({"vectors": [["a", 0, 0]]})),
         create("wrong", "nonsense", json!({})),
         create("wrong", "composite", json!({})),
         MorphologyRequests::ReadInfo(ReadInfoFeagiRequestMessage { morphology_id: "my vectors".to_string() }),
+        MorphologyRequests::ReadMorphologies(ReadMorphologiesFeagiRequestMessage {}),
+        MorphologyRequests::ReadListTypes(ReadListTypesFeagiRequestMessage {}),
     ]);
     assert_eq!(responses[0]["status"], "success");
     assert_eq!(responses[1], "InvalidParameters");
     assert_eq!(responses[2], "UnknownMorphologyType");
     assert_eq!(responses[3], "NotImplemented");
-    assert_eq!(responses[4]["parameters"], json!({"vectors": [[1, -2, 0]]}));
+    // The type is named the same as when creating one
+    for read in [&responses[4], &responses[5]["my vectors"]] {
+        assert_eq!(read["type"], "vectors");
+        assert_eq!(read["parameters"], parameters);
+    }
+    assert_eq!(responses[6]["types"]["vectors"], json!(["my vectors"]));
 }
 
 /// Created with a type of its own, and listed as a function: programs made for the legacy types know that one
