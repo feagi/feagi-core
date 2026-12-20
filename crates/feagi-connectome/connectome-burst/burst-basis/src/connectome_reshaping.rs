@@ -4,6 +4,7 @@
 #![cfg(feature = "allow-reshape-edits")]
 
 use crate::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantEnum, EngineConnectomeData};
+use connectome_basis::leak_regulation::{LeakRegulationError, LeakRegulationSettings};
 use connectome_basis::modulation::{
     MappingModulationIndex, MemoryModulationIndex, ModulatorIndex, ModulatorSettings, NeuronModulationIndex, Subscription, SubscriptionError,
 };
@@ -113,6 +114,7 @@ create_step_and_result_enums! {
     MemoryInputAdd: ConnectomeReshapeStepMemoryInputAdd<FIQ> => ConnectomeReshapeResultantMemoryInputAdd,
     MemoryReplayAdd: ConnectomeReshapeStepMemoryReplayAdd<FIQ> => ConnectomeReshapeResultantMemoryReplayAdd,
     ModulationReplace: ConnectomeReshapeStepModulationReplace<FIQ> => ConnectomeReshapeResultantModulationReplace,
+    LeakRegulationSet: ConnectomeReshapeStepLeakRegulationSet<FIQ> => ConnectomeReshapeResultantLeakRegulationSet,
 }
 
 //region Steps
@@ -213,6 +215,20 @@ pub struct ConnectomeReshapeResultantModulationReplace;
 
 //endregion
 
+//region Set Leak Regulation
+
+/// Sets the constant leak and the self-tuning leak of one area, or takes them away (`None`). Only for areas of the legacy
+/// neuron model. Everything is checked first, so an error means nothing was changed
+pub struct ConnectomeReshapeStepLeakRegulationSet<FIQ: FeagiIndexQuantization> {
+    pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub settings: Option<LeakRegulationSettings>,
+}
+
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantLeakRegulationSet;
+
+//endregion
+
 // TODO ADD Cortical Mappings
 
 // TODO DELETE Cortical Mappings
@@ -251,6 +267,10 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     ModulationTargetListHasNoSubscription,
     #[error("The modulator plan gives one target two lists. Nothing was changed")]
     ModulationTargetNamedTwice,
+    #[error("The leak settings are refused: {0}. Nothing was changed")]
+    LeakRegulationRefused(LeakRegulationError),
+    #[error("Area {0} has a neuron model that has no regulated leak. Nothing was changed")]
+    LeakRegulationNeuronModelHasNone(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("The mapping needs more synapses or axon bundles than can be indexed. Nothing was changed")]
     TooManySynapses,
     #[error("Cortical area {0} is not a memory area, so it can't take a memory input. Nothing was changed")]

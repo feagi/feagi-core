@@ -14,7 +14,7 @@ use burst_basis::connectome_reshaping::{
 };
 #[cfg(feature = "allow-reshape-edits")]
 use connectome_basis::modulation::{
-    check_subscriptions, refresh_levels, MemoryModulationIndex, ModulatorIndex, ModulatorTarget, ModulatorTiming, NeuronModulationIndex,
+    check_subscriptions, refresh_levels, MemoryModulationIndex, ModulatorIndex, ModulatorKind, ModulatorTarget, ModulatorTiming, NeuronModulationIndex,
 };
 use connectome_basis::modulation::{
     step_modulators, DriverCommand, DriverFiring, LevelsMut, MappingModulation, MappingModulationIndex, MemoryModulation, ModulatedStrength,
@@ -381,6 +381,16 @@ pub(super) fn replace<FIQ: FeagiIndexQuantization>(
             &mut modulation.memory_levels,
         ),
     );
+
+    // An area whose list holds a modulator of its leak leaks like one with leak settings
+    let changes_leak = |list: usize| {
+        step.subscriptions.iter().any(|subscription| {
+            let kind = step.modulators[subscription.modulator.quant_to_usize()].settings.kind();
+            subscription.list.quant_to_usize() == list && matches!(kind, ModulatorKind::Leak | ModulatorKind::ConstantLeak)
+        })
+    };
+    let modulated = step.neuron_areas.iter().filter(|(_, list)| changes_leak(list.quant_to_usize())).map(|(area, _)| area.quant_to_usize()).collect();
+    super::leak_regulation::set_modulated_areas(areas, modulated, data);
     //endregion
     Ok(ConnectomeReshapeResultantModulationReplace)
 }

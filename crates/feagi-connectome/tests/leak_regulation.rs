@@ -2,7 +2,7 @@
 #![cfg(feature = "std")]
 
 use connectome_basis::leak_regulation::{
-    leak_charge, step_leak_homeostat, LeakHomeostat, LeakHomeostatClock, LeakHomeostatNeuron,
+    leak_charge, step_leak_homeostat, LeakHomeostat, LeakHomeostatNeuron,
     LeakHomeostatSettings, LeakRegulation, LeakRegulationError, LeakRule, LeakSetPoint,
     LeakTarget, SilentNeurons,
 };
@@ -101,15 +101,13 @@ fn run(
 ) -> Vec<(bool, f32, f32, f32, bool)> {
     let area = recorded_homeostat(settings, base_leak);
     let mut neuron = LeakHomeostatNeuron::new(&area);
-    let mut clock = LeakHomeostatClock::default();
     let mut potential = 0.0f32;
     let mut rows = Vec::new();
-    for _ in 0..bursts {
+    for number in 1..=bursts as u64 {
         let sum = leak_charge(potential, neuron.leak(), 0.0, 1) + drive;
         let fired = sum >= 1.0;
         potential = if fired { 0.0 } else { sum };
-        let burst = area.begin_burst(&mut clock);
-        step_leak_homeostat(&area, &burst, &mut neuron, fired);
+        step_leak_homeostat(&area, &area.burst(number), &mut neuron, fired);
         let armed = settings.set_point == LeakSetPoint::PerNeuron && !neuron.is_regulated();
         rows.push((fired, potential + 0.0, neuron.average(), neuron.leak(), armed));
     }
@@ -192,8 +190,7 @@ fn the_shares_are_the_same_on_every_platform() {
         settings.rate_ema_tau_bursts = tau;
         let area = LeakHomeostat::new(&settings, 0.1).unwrap();
         let mut neuron = LeakHomeostatNeuron::new(&area);
-        let burst = area.begin_burst(&mut LeakHomeostatClock::default());
-        step_leak_homeostat(&area, &burst, &mut neuron, true);
+        step_leak_homeostat(&area, &area.burst(1), &mut neuron, true);
         assert_eq!(neuron.average().to_bits(), share, "time constant {tau}: {:#X}", neuron.average().to_bits());
     }
     // The power only counts for an area that measures the rate of each neuron first
@@ -204,10 +201,8 @@ fn the_shares_are_the_same_on_every_platform() {
     settings.gain = 0.01;
     let area = LeakHomeostat::new(&settings, 0.1).unwrap();
     let mut neuron = LeakHomeostatNeuron::new(&area);
-    let mut clock = LeakHomeostatClock::default();
     for n in 0..60 {
-        let burst = area.begin_burst(&mut clock);
-        step_leak_homeostat(&area, &burst, &mut neuron, n % 3 == 0);
+        step_leak_homeostat(&area, &area.burst(n + 1), &mut neuron, n % 3 == 0);
     }
     assert_eq!(neuron.leak().to_bits(), 0x3DAC_FACB, "leak: {:#X}", neuron.leak().to_bits());
 }
@@ -233,9 +228,8 @@ fn threads_do_not_change_a_single_bit() {
     };
     let run_threads = |threads: usize| -> Vec<[u32; 2]> {
         let mut state = vec![LeakHomeostatNeuron::new(&area); NEURONS];
-        let mut clock = LeakHomeostatClock::default();
         for burst in 0..BURSTS {
-            let now = area.begin_burst(&mut clock);
+            let now = area.burst(burst as u64 + 1);
             let chunk = NEURONS.div_ceil(threads);
             std::thread::scope(|scope| {
                 for (part, slice) in state.chunks_mut(chunk).enumerate() {
@@ -311,7 +305,6 @@ fn sizes_of_what_is_stored() {
     println!("LeakHomeostatNeuron {}", size_of::<LeakHomeostatNeuron>());
     println!("LeakHomeostat {}", size_of::<LeakHomeostat>());
     println!("LeakRegulation {}", size_of::<LeakRegulation>());
-    println!("LeakHomeostatClock {}", size_of::<LeakHomeostatClock>());
     assert_eq!(size_of::<LeakHomeostatNeuron>(), 24);
     // Over its target of 64: the numbers that `exp` and rounding would otherwise have to work out
     // per burst are kept, and so are the checked bounds

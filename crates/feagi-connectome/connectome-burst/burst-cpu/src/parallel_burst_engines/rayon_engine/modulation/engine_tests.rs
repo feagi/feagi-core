@@ -1094,3 +1094,5 @@ fn threads_do_not_change_fires_or_levels() {
 
 #[allow(dead_code)]
 fn _unused(_: CorticalAreaNeuronLocalIndex<u32>) {}
+
+mod leak;

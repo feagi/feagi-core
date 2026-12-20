@@ -1,5 +1,5 @@
-//! What only exists with everything in one engine: modulators, memory areas, synapses that learn, the firing rules of
-//! the legacy model and the measurements. Each feature has tests of its own elsewhere, so here are only places at which
+//! What only exists with everything in one engine: modulators, memory areas, synapses that learn, the firing rules and the
+//! regulated leak of the legacy model, and the measurements. Each feature has tests of its own elsewhere, so here are only places at which
 //! two of them meet
 
 use super::plastic_synapses_tests::{
@@ -8,8 +8,12 @@ use super::plastic_synapses_tests::{
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditQueryMetrics, ConnectomeEditResultantEnum, ConnectomeEditTimeBudget};
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
+    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLeakRegulationSet, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
     ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ModulatorPlacement,
+};
+use connectome_basis::leak_regulation::{
+    leak_charge, step_leak_homeostat, LeakHomeostat, LeakHomeostatNeuron, LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint,
+    LeakTarget, SilentNeurons,
 };
 use connectome_basis::modulation::{
     MappingModulationIndex, MemoryModulationIndex, ModulatedStrength, ModulatorIndex, ModulatorKind, ModulatorSettings, ModulatorStrength,
@@ -288,6 +292,75 @@ fn a_synapse_learns_from_a_neuron_that_a_modulator_holds_silent_as_from_one_that
         learned_from(&|burst| burst >= 1),
         "the neuron was never silent as far as the synapse knows"
     );
+}
+
+/// A neuron that may fire 2 times in a row and then rests for 2 bursts, with a leak that tunes itself. The bursts it rests in are
+/// silent ones for its leak, and it leaks in them once, as in all others
+#[test]
+fn a_leak_that_tunes_itself_counts_the_bursts_in_which_a_fire_limit_makes_a_neuron_rest() {
+    const FIRE_LIMIT: u32 = 2;
+    const SNOOZE: u32 = 2;
+    const INPUT: f32 = 1.2;
+    const LEAK: f32 = 0.1;
+    const CONSTANT_LEAK: f32 = 0.05;
+    let homeostat = LeakHomeostatSettings {
+        rule: LeakRule::Proportional,
+        target: LeakTarget::Coefficient,
+        set_point: LeakSetPoint::Area,
+        silent_neurons: SilentNeurons::OneSided,
+        target_firing_per_burst: 0.3,
+        rate_ema_tau_bursts: 5.0,
+        gain: 0.1,
+        min: 0.0,
+        max: 0.5,
+        update_every_n_bursts: 1,
+        arm_bursts: 1,
+        arm_tau_bursts: None,
+        min_target_firing_per_burst: 0.001,
+        leak_levels: 2,
+        counter_timeout_bursts: 1,
+    };
+    let mut engine = new_engine();
+    let input = add_area(&mut engine, 1, INPUT);
+    let area = add_area_with(&mut engine, 1, 1.0, |properties| {
+        properties.firing_threshold = CorticalAreaNeuronPotential::QUANT_ONE;
+        properties.is_accumulating_charge = true;
+        properties.leak_coefficient = CorticalAreaNeuronPotential::new(LEAK);
+        properties.consecutive_fire_count_max = FIRE_LIMIT;
+        properties.snooze_period = Period::new(SNOOZE as f32);
+    });
+    connect(&mut engine, (input, 1), (area, 1));
+    let settings = Some(LeakRegulationSettings { constant_leak: CONSTANT_LEAK, homeostat: Some(homeostat) });
+    edit(&mut engine, ConnectomeReshapeStepLeakRegulationSet { area, settings }.into());
+
+    // The same by hand: the neuron decides, then its homeostat takes that in, then it leaks, then it gets its input
+    let homeostat = LeakHomeostat::new(&homeostat, LEAK).unwrap();
+    let mut leak = LeakHomeostatNeuron::new(&homeostat);
+    let (mut charge, mut fires_in_a_row, mut rest) = (0.0f32, 0, 0);
+    let mut number_rests = 0;
+    for burst in 1..=80 {
+        let is_resting = rest > 0;
+        let fires = !is_resting && charge >= 1.0;
+        if is_resting {
+            number_rests += 1;
+            rest -= 1;
+            charge = 0.0;
+        }
+        fires_in_a_row = if fires { fires_in_a_row + 1 } else { 0 };
+        if fires_in_a_row == FIRE_LIMIT {
+            (fires_in_a_row, rest) = (0, SNOOZE);
+        }
+        step_leak_homeostat(&homeostat, &homeostat.burst(burst), &mut leak, fires);
+        charge = leak_charge(if fires { 0.0 } else { charge }, leak.leak(), CONSTANT_LEAK, 1) + INPUT;
+
+        fire(&mut engine, &input, 0);
+        run_burst(&mut engine);
+        assert_eq!(!fired(&engine, area).is_empty(), fires, "burst {burst}");
+        let state = engine.rayon_data.leak_regulation.neuron_state(area.quant_to_usize(), 0);
+        assert_eq!(state, Some((leak.average(), leak.leak())), "burst {burst}");
+    }
+    assert!(number_rests > 30, "it rests often: {number_rests}");
+    assert_ne!(leak.leak(), LEAK, "its leak moved");
 }
 
 /// The source pauses after 3 fires in a row. The memory area sees the fires and the pauses, and its twin fires without

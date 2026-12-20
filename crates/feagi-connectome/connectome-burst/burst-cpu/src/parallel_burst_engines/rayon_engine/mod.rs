@@ -6,6 +6,7 @@ mod memory;
 #[cfg(feature = "allow-reshape-edits")]
 mod memory_allocator;
 mod modulation;
+mod leak_regulation;
 #[cfg(feature = "allow-reshape-edits")]
 mod mapping_allocator;
 mod neuron_history;

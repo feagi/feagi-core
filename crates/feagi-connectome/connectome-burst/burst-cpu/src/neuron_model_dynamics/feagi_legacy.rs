@@ -124,16 +124,16 @@ fn rest_for_a_burst<NM: NMFeagiLegacyTrait>(
 }
 
 /// What a neuron that did not fire has left of its charge: the leaked rest if it accumulates, else nothing.
-/// Takes the scratch of the area, so the leak can come from there later
+/// A neuron that leaks where its inputs are added up keeps all of it here
 fn keep_or_clear_charge<NM: NMFeagiLegacyTrait>(
     processing_buffer: &mut CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
     cortical_properties: &NM::CorticalDataProperties,
-    _cortical_scratch: &NM::CorticalDataScratch,
+    cortical_scratch: &NM::CorticalDataScratch,
 ) {
-    if cortical_properties.is_accumulating_charge {
-        *processing_buffer *= CorticalAreaNeuronPotential::QUANT_ONE - cortical_properties.leak_coefficient;
-    } else {
+    if !cortical_properties.is_accumulating_charge {
         *processing_buffer = CorticalAreaNeuronPotential::QUANT_ZERO;
+    } else if !cortical_scratch.leaks_with_inputs {
+        *processing_buffer *= CorticalAreaNeuronPotential::QUANT_ONE - cortical_properties.leak_coefficient;
     }
 }
 

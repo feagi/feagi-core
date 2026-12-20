@@ -117,6 +117,10 @@ impl<NM: NMFeagiLegacyTrait> crate::neuron_models::model_basis::model_data::Cort
 
 #[derive(Clone, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
 pub struct NMFeagiLegacyDataCorticalScratch<NM: NMFeagiLegacyTrait> {
+    /// Whether a neuron leaks where its inputs are added up and not at the end of its own step. The engine sets this for an
+    /// area whose leak can change from burst to burst, when the area is edited
+    #[serde(skip)]
+    pub leaks_with_inputs: bool,
     #[serde(skip)]
     _p: ::core::marker::PhantomData<NM>,
 }
@@ -133,7 +137,7 @@ impl<NM: NMFeagiLegacyTrait> NMFeagiLegacyDataCorticalScratch<NM> {
 
 impl<NM: NMFeagiLegacyTrait> Default for NMFeagiLegacyDataCorticalScratch<NM> {
     fn default() -> Self {
-        Self { _p: Default::default() }
+        Self { leaks_with_inputs: false, _p: Default::default() }
     }
 }
 

@@ -167,15 +167,8 @@ enum NeuronClass {
     OneSided,
 }
 
-/// Where the homeostat of one area is in time. One per area, advanced by `begin_burst`
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct LeakHomeostatClock {
-    bursts: u64,
-    armed_bursts: u32,
-}
-
 /// What every neuron of an area needs to know about this burst. Made once per burst by
-/// `LeakHomeostat::begin_burst`
+/// `LeakHomeostat::burst`
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LeakHomeostatBurst {
     /// A proportional leak moves in this burst
@@ -200,6 +193,14 @@ pub struct LeakHomeostatNeuron {
     /// Counter: bursts since the last spike or step down
     silent_bursts: u32,
     class: NeuronClass,
+}
+
+/// What the genome says about the leak of an area besides its leak share: a constant leak, and whether it tunes itself
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LeakRegulationSettings {
+    /// Charge lost per burst by every neuron, 0 or more
+    pub constant_leak: f32,
+    pub homeostat: Option<LeakHomeostatSettings>,
 }
 
 /// The leak of the neurons of one area, when it is not a fixed share
@@ -306,18 +307,15 @@ impl LeakHomeostat {
         self.base
     }
 
-    /// Call once per burst for the area, before its neurons. The first call is burst 1
-    pub fn begin_burst(&self, clock: &mut LeakHomeostatClock) -> LeakHomeostatBurst {
-        clock.bursts += 1;
-        let arming = self.set_point == LeakSetPoint::PerNeuron && clock.armed_bursts < self.arm_bursts;
-        let freezing = arming && clock.armed_bursts + 1 == self.arm_bursts;
-        if arming {
-            clock.armed_bursts += 1;
-        }
+    /// What burst number `number` means for the neurons of the area, counted from 1 since it was set up. Every neuron can
+    /// work this out, so nothing has to run per area and burst
+    pub fn burst(&self, number: u64) -> LeakHomeostatBurst {
+        let arm_bursts = u64::from(self.arm_bursts);
+        let measures_first = self.set_point == LeakSetPoint::PerNeuron;
         LeakHomeostatBurst {
-            step_due: clock.bursts.is_multiple_of(u64::from(self.every)),
-            arming,
-            freezing,
+            step_due: number.is_multiple_of(u64::from(self.every)),
+            arming: measures_first && number <= arm_bursts,
+            freezing: measures_first && number == arm_bursts,
         }
     }
 
@@ -356,6 +354,15 @@ impl LeakHomeostatNeuron {
                 NeuronClass::Unregulated
             },
         }
+    }
+
+    /// The area's base leak changed: the leak starts again from the base of the new area (`area`), and every count of
+    /// silent bursts starts again. The running average of the firing, and what was measured while arming, stay. The old
+    /// core does the same (`reseed_leak`)
+    pub fn restart_from_base(&mut self, area: &LeakHomeostat) {
+        self.leak = area.base;
+        self.level = if area.is_counter() { area.base_level } else { 0 };
+        self.silent_bursts = 0;
     }
 
     /// The leak to use in the next step: a share, or a current, as the area's target says
