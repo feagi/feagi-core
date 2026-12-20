@@ -39,44 +39,101 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
         // `neural_dynamics.rs`), which per burst are V = V * (1 - leak) + input, firing if V is at least
         // the threshold. That engine only looked at neurons getting input, while these run every burst
         // with the input already added to the charge kept from the last one. So here the leak of a burst
-        // is applied at its end.
+        // is applied at its end. Bursts without input go through `process_model_neuron_without_input`.
         //
-        // Not replicated, as nothing given to this function allows it:
-        // TODO the consecutive fire limit, and the snooze period after reaching it. Needs a per neuron
-        //  count of consecutive fires
-        // TODO an accumulating neuron ignoring its input if that is negative overall. Needs the input
-        //  separate from the charge kept
-        // TODO a neuron holding enough charge to fire, but that could not (due to its excitability or the
-        //  threshold limit), only trying again once it gets input. Needs to know if it got any
+        // An accumulating neuron ignoring an input that is negative overall is done where the inputs are
+        // added up (see `is_lowered_by_negative_input`), as that is the only place that has the sum apart
+        // from the charge kept.
         // The leak variability is not used, but neither did the previous engine
 
         // Fired recently, so all input is lost. There is no charge to keep, as firing left it at 0
-        if neuron_internal.refractory_countdown > Period::QUANT_ZERO {
-            neuron_internal.refractory_countdown -= Period::QUANT_ONE;
+        if rest_for_a_burst::<NM>(neuron_internal, neuron_scratch, cortical_properties) {
             *processing_buffer = CorticalAreaNeuronPotential::QUANT_ZERO;
             return false;
         }
 
-        // Without any charge the neuron got no input, so can't fire even if its threshold is 0 or less
         let charge = *processing_buffer;
         let firing_threshold = cortical_properties.firing_threshold + neuron_variance.firing_threshold_offset;
         let firing_threshold_limit = cortical_properties.firing_threshold_limit;
-        let is_within_firing_window = charge != CorticalAreaNeuronPotential::QUANT_ZERO
-            && charge >= firing_threshold
-            && (firing_threshold_limit == CorticalAreaNeuronPotential::QUANT_ZERO || charge <= firing_threshold_limit);
+        let is_within_firing_window =
+            charge >= firing_threshold && (firing_threshold_limit == CorticalAreaNeuronPotential::QUANT_ZERO || charge <= firing_threshold_limit);
 
-        if is_within_firing_window && is_excited(cortical_properties.excitability.quant_to_f32(), draws, neuron_linear_index.quant_to_usize()) {
-            // The charge is left as the outgoing potential, and is cleared once the synapses read it
-            neuron_internal.refractory_countdown = cortical_properties.refractory_period;
-            return true;
+        if is_within_firing_window {
+            let fire_limit = cortical_properties.consecutive_fire_count_max;
+            if fire_limit > 0 && neuron_scratch.consecutive_fires >= fire_limit {
+                // Checked before the chance, so a neuron that has to pause never draws. The pause is
+                // this one burst, and falls through to the count starting again
+            } else if is_excited(cortical_properties.excitability.quant_to_f32(), draws, neuron_linear_index.quant_to_usize()) {
+                // The charge is left as the outgoing potential, and is cleared once the synapses read it
+                neuron_internal.refractory_countdown = cortical_properties.refractory_period;
+                if fire_limit > 0 {
+                    neuron_scratch.consecutive_fires += 1;
+                    if neuron_scratch.consecutive_fires >= fire_limit {
+                        neuron_internal.refractory_countdown += cortical_properties.snooze_period;
+                    }
+                }
+                return true;
+            }
         }
 
-        if cortical_properties.is_accumulating_charge {
-            *processing_buffer *= CorticalAreaNeuronPotential::QUANT_ONE - cortical_properties.leak_coefficient;
-        } else {
-            *processing_buffer = CorticalAreaNeuronPotential::QUANT_ZERO;
-        }
+        // Not firing, with a burst in which it did not rest either, so a run of fires is over
+        neuron_scratch.consecutive_fires = 0;
+        keep_or_clear_charge::<NM>(processing_buffer, cortical_properties, cortical_scratch);
         false
+    }
+
+    const FIRES_ONLY_WITH_INPUT: bool = true;
+
+    fn process_model_neuron_without_input(
+        processing_buffer: &mut CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
+        cortical_properties: &NM::CorticalDataProperties,
+        cortical_scratch: &NM::CorticalDataScratch,
+        neuron_internal: &mut NM::NeuronDataInternal,
+        neuron_scratch: &mut NM::NeuronDataScratch,
+    ) {
+        // A resting neuron only counts down, and keeps its count of fires unless the rest ends with
+        // that count at the limit. One that is not resting has a quiet burst, which ends a run
+        if !rest_for_a_burst::<NM>(neuron_internal, neuron_scratch, cortical_properties) {
+            neuron_scratch.consecutive_fires = 0;
+            keep_or_clear_charge::<NM>(processing_buffer, cortical_properties, cortical_scratch);
+        }
+    }
+
+    fn is_lowered_by_negative_input(cortical_properties: &NM::CorticalDataProperties) -> bool {
+        // The previous engine let an accumulating neuron ignore an input that is negative overall
+        !cortical_properties.is_accumulating_charge
+    }
+}
+
+/// Counts a rest down by a burst, if the neuron is resting. Gives true if it was. A run of fires that
+/// ends its rest at the fire limit is over, as the snooze has been served
+fn rest_for_a_burst<NM: NMFeagiLegacyTrait>(
+    neuron_internal: &mut NM::NeuronDataInternal,
+    neuron_scratch: &mut NM::NeuronDataScratch,
+    cortical_properties: &NM::CorticalDataProperties,
+) -> bool {
+    if neuron_internal.refractory_countdown <= Period::QUANT_ZERO {
+        return false;
+    }
+    neuron_internal.refractory_countdown -= Period::QUANT_ONE;
+    let fire_limit = cortical_properties.consecutive_fire_count_max;
+    if neuron_internal.refractory_countdown <= Period::QUANT_ZERO && fire_limit > 0 && neuron_scratch.consecutive_fires >= fire_limit {
+        neuron_scratch.consecutive_fires = 0;
+    }
+    true
+}
+
+/// What a neuron that did not fire has left of its charge: the leaked rest if it accumulates, else nothing.
+/// Takes the scratch of the area, so the leak can come from there later
+fn keep_or_clear_charge<NM: NMFeagiLegacyTrait>(
+    processing_buffer: &mut CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
+    cortical_properties: &NM::CorticalDataProperties,
+    _cortical_scratch: &NM::CorticalDataScratch,
+) {
+    if cortical_properties.is_accumulating_charge {
+        *processing_buffer *= CorticalAreaNeuronPotential::QUANT_ONE - cortical_properties.leak_coefficient;
+    } else {
+        *processing_buffer = CorticalAreaNeuronPotential::QUANT_ZERO;
     }
 }
 

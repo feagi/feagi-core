@@ -47,6 +47,25 @@ where
         draws: &AreaDraws,
     ) -> bool; // true if firing
 
+    /// If a neuron of this model can only fire in bursts it gets input in. Power, for one, needs none
+    const FIRES_ONLY_WITH_INPUT: bool = false;
+
+    /// A burst in which the neuron got no input, so it can't fire. Only called for models that fire
+    /// only with input
+    fn process_model_neuron_without_input(
+        _processing_buffer: &mut CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
+        _cortical_properties: &NM::CorticalDataProperties,
+        _cortical_scratch: &NM::CorticalDataScratch,
+        _neuron_internal: &mut NM::NeuronDataInternal,
+        _neuron_scratch: &mut NM::NeuronDataScratch,
+    ) {
+    }
+
+    /// If inputs that add up to less than nothing lower the charge of a neuron
+    fn is_lowered_by_negative_input(_cortical_properties: &NM::CorticalDataProperties) -> bool {
+        true
+    }
+
 
     /// called per neuron, calls `process_model_neuron_dynamics`, stores if the neuron is firing in
     /// its flags, and if it is, does the psp postprocessing upon it. The caller has already summed
@@ -81,19 +100,23 @@ where
         } else {
             // The model may change the buffer, so what a forced neuron sends is kept from before
             let forced_potential = (neuron_override == NeuronOverride::Fire).then_some(*processing_buffer);
-            model_is_firing = Self::process_model_neuron_dynamics(
-                processing_buffer,
-                &burst_delta,
-                layout_context,
-                neuron_linear_index,
-                cortical_properties,
-                cortical_internal,
-                cortical_scratch,
-                neuron_internal,
-                neuron_scratch,
-                neuron_variance,
-                draws,
-            );
+            if Self::FIRES_ONLY_WITH_INPUT && !neuron_flags.scratch_is_getting_incoming_fire() {
+                Self::process_model_neuron_without_input(processing_buffer, cortical_properties, cortical_scratch, neuron_internal, neuron_scratch);
+            } else {
+                model_is_firing = Self::process_model_neuron_dynamics(
+                    processing_buffer,
+                    &burst_delta,
+                    layout_context,
+                    neuron_linear_index,
+                    cortical_properties,
+                    cortical_internal,
+                    cortical_scratch,
+                    neuron_internal,
+                    neuron_scratch,
+                    neuron_variance,
+                    draws,
+                );
+            }
             if let (Some(potential), false) = (forced_potential, model_is_firing) {
                 *processing_buffer = potential;
                 model_is_firing = true;
