@@ -23,7 +23,11 @@ type Fiq = FeagiIndexQuantizationLegacy;
 const ANCHOR: [i64; 3] = [10, 20, 30];
 
 fn every_unit() -> Vec<Unit> {
-    SensorUnit::ALL.iter().map(|unit| Unit::Sensor(*unit)).chain(MotorUnit::ALL.iter().map(|unit| Unit::Motor(*unit))).collect()
+    SensorUnit::ALL
+        .iter()
+        .map(|unit| Unit::Sensor(*unit))
+        .chain(MotorUnit::ALL.iter().map(|unit| Unit::Motor(*unit)))
+        .collect()
 }
 
 /// A builder with a root region and one inner region, which is returned too
@@ -35,7 +39,12 @@ fn builder() -> (GenomeBuilder<Fiq>, BrainRegionID) {
     );
     let root = *builder.get_root_region_id();
     let inner = builder
-        .add_brain_region(GenomeObjectMetadata::new("Inner".to_string(), String::new()), GenomeObjectPositioning::default(), root, BrainRegionIDBuilder::default())
+        .add_brain_region(
+            GenomeObjectMetadata::new("Inner".to_string(), String::new()),
+            GenomeObjectPositioning::default(),
+            root,
+            BrainRegionIDBuilder::default(),
+        )
         .unwrap();
     (builder, inner)
 }
@@ -61,7 +70,9 @@ fn every_unit_gives_the_areas_its_table_says() {
             let (mut builder, inner) = builder();
             let request = CorticalUnitSpawnRequest::new(unit).with_channels(channels(count));
             let expected: Vec<_> = request.check().unwrap().areas(0).collect();
-            let response = builder.add_cortical_unit(request, anchor(), inner).unwrap_or_else(|error| panic!("{what}: {error}"));
+            let response = builder
+                .add_cortical_unit(request, anchor(), inner)
+                .unwrap_or_else(|error| panic!("{what}: {error}"));
             assert_eq!(response.generated_cortical_identifiers().len(), expected.len(), "{what}: number of areas");
             assert!(expected.len() <= MAX_AREAS);
 
@@ -81,7 +92,12 @@ fn every_unit_gives_the_areas_its_table_says() {
                 let has = |part: String| assert!(text.contains(&part), "{what}: area {index} lacks `{part}` in {text}");
                 has(format!("name: {:?}", new.name().to_string()));
                 has("description: \"\"".to_string());
-                has(format!("data: [{}, {}, {}]", i64::from(x) + ANCHOR[0], i64::from(y) + ANCHOR[1], i64::from(z) + ANCHOR[2]));
+                has(format!(
+                    "data: [{}, {}, {}]",
+                    i64::from(x) + ANCHOR[0],
+                    i64::from(y) + ANCHOR[1],
+                    i64::from(z) + ANCHOR[2]
+                ));
                 has(format!("dimensions: [{width}, {height}, {depth}, 1]"));
                 has(format!("firing_threshold: CorticalAreaNeuronPotential({:?})", new.firing_threshold()));
                 // The settings a new unit starts with
@@ -132,9 +148,18 @@ fn the_same_group_twice_is_refused_and_adds_nothing() {
         let (mut builder, inner) = builder();
         let request = CorticalUnitSpawnRequest::new(unit).with_group(5);
         builder.add_cortical_unit(request, anchor(), inner).unwrap();
-        let error = builder.add_cortical_unit(request.with_channels(channels(2)), anchor(), inner).unwrap_err();
-        assert!(matches!(error, GenomeBuilderError::UnitAreaPlaceTaken { group: 5, .. }), "{unit:?}: {error}");
-        assert_eq!(number_of_areas(builder), unit.definition().areas.len(), "{unit:?}: the refused request added areas");
+        let error = builder
+            .add_cortical_unit(request.with_channels(channels(2)), anchor(), inner)
+            .unwrap_err();
+        assert!(
+            matches!(error, GenomeBuilderError::UnitAreaPlaceTaken { group: 5, .. }),
+            "{unit:?}: {error}"
+        );
+        assert_eq!(
+            number_of_areas(builder),
+            unit.definition().areas.len(),
+            "{unit:?}: the refused request added areas"
+        );
     }
 }
 
@@ -144,7 +169,10 @@ fn a_request_with_an_error_is_refused_and_adds_nothing() {
     let unit = Unit::Sensor(SensorUnit::SimpleVision);
     let request = CorticalUnitSpawnRequest::new(unit).with_channel_size(0, [0, 1, 3]).unwrap();
     let error = builder.add_cortical_unit(request, anchor(), inner).unwrap_err();
-    assert!(matches!(error, GenomeBuilderError::UnitRequestRefused(RequestError::SizeBelowLimit { .. })), "{error}");
+    assert!(
+        matches!(error, GenomeBuilderError::UnitRequestRefused(RequestError::SizeBelowLimit { .. })),
+        "{error}"
+    );
     assert_eq!(number_of_areas(builder), 0);
 }
 
@@ -153,7 +181,9 @@ fn the_root_region_as_parent_is_refused_and_adds_nothing() {
     let (mut builder, _) = builder();
     let root = *builder.get_root_region_id();
     for unit in [Unit::Sensor(SensorUnit::SimpleVision), Unit::Motor(MotorUnit::RotaryMotor)] {
-        let error = builder.add_cortical_unit(CorticalUnitSpawnRequest::new(unit), anchor(), root).unwrap_err();
+        let error = builder
+            .add_cortical_unit(CorticalUnitSpawnRequest::new(unit), anchor(), root)
+            .unwrap_err();
         assert!(matches!(error, GenomeBuilderError::DisallowedRegionForCorticalArea(..)), "{error}");
     }
     assert_eq!(number_of_areas(builder), 0);
@@ -163,16 +193,24 @@ fn the_root_region_as_parent_is_refused_and_adds_nothing() {
 fn a_parent_that_is_not_in_the_genome_is_refused() {
     let (mut builder, _) = builder();
     let missing = BrainRegionID::new_from_unix_millis(1_700_000_000_000, &[9; 10]);
-    let error = builder.add_cortical_unit(CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::SimpleVision)), anchor(), missing).unwrap_err();
+    let error = builder
+        .add_cortical_unit(CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::SimpleVision)), anchor(), missing)
+        .unwrap_err();
     assert!(matches!(error, GenomeBuilderError::NonexistentParentBrainRegionID(_)), "{error}");
 }
 
 #[test]
 fn a_size_above_32_bits_of_voxels_is_refused() {
     let (mut builder, inner) = builder();
-    let request = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::SimpleVision)).with_channel_size(0, [4096, 4096, 3]).unwrap().with_channels(channels(1000));
+    let request = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::SimpleVision))
+        .with_channel_size(0, [4096, 4096, 3])
+        .unwrap()
+        .with_channels(channels(1000));
     let error = builder.add_cortical_unit(request, anchor(), inner).unwrap_err();
-    assert!(matches!(error, GenomeBuilderError::UnitRequestRefused(RequestError::TooManyVoxels { .. })), "{error}");
+    assert!(
+        matches!(error, GenomeBuilderError::UnitRequestRefused(RequestError::TooManyVoxels { .. })),
+        "{error}"
+    );
     assert_eq!(number_of_areas(builder), 0);
 }
 
@@ -180,22 +218,48 @@ fn a_size_above_32_bits_of_voxels_is_refused() {
 fn a_position_at_the_edge_of_the_numbers_does_not_overflow() {
     let (mut builder, inner) = builder();
     let anchor = GenomeObjectCoordinate3D::new_from_array([i64::MAX, i64::MIN, i64::MAX]);
-    builder.add_cortical_unit(CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::SimpleVision)), anchor, inner).unwrap();
+    builder
+        .add_cortical_unit(CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::SimpleVision)), anchor, inner)
+        .unwrap();
     assert_eq!(number_of_areas(builder), 1);
 }
 
 //region Facts Given Directly
 
 fn sensor_facts(group: u16, coding: AreaCoding) -> UnitArea {
-    UnitArea::new(UnitAreaRole::Sensor { unit: SensorUnit::ServoEncoder, hold_last_frame: false }, 0, group, None, coding).unwrap()
+    UnitArea::new(
+        UnitAreaRole::Sensor {
+            unit: SensorUnit::ServoEncoder,
+            hold_last_frame: false,
+        },
+        0,
+        group,
+        None,
+        coding,
+    )
+    .unwrap()
 }
 
 fn motor_facts(group: u16) -> UnitArea {
-    UnitArea::new(UnitAreaRole::Motor { unit: MotorUnit::RotaryMotor }, 0, group, None, AreaCoding::Boolean).unwrap()
+    UnitArea::new(
+        UnitAreaRole::Motor {
+            unit: MotorUnit::RotaryMotor,
+        },
+        0,
+        group,
+        None,
+        AreaCoding::Boolean,
+    )
+    .unwrap()
 }
 
 fn percentage() -> AreaCoding {
-    AreaCoding::Percentage { values: ValueCount::One, signed: false, frames: Frames::Absolute, placement: Placement::Linear }
+    AreaCoding::Percentage {
+        values: ValueCount::One,
+        signed: false,
+        frames: Frames::Absolute,
+        placement: Placement::Linear,
+    }
 }
 
 macro_rules! add_facts {
@@ -227,9 +291,22 @@ fn a_taken_place_is_refused_but_the_same_place_with_another_coding_is_not() {
     let (mut builder, inner) = builder();
     add_facts!(builder, inner, CSTSensorUnitArea, 1, sensor_facts(3, percentage())).unwrap();
     // The number of channels and holding the last frame do not make another place
-    let other_channels = UnitArea::new(UnitAreaRole::Sensor { unit: SensorUnit::ServoEncoder, hold_last_frame: true }, 0, 3, NonZeroU16::new(8), percentage()).unwrap();
+    let other_channels = UnitArea::new(
+        UnitAreaRole::Sensor {
+            unit: SensorUnit::ServoEncoder,
+            hold_last_frame: true,
+        },
+        0,
+        3,
+        NonZeroU16::new(8),
+        percentage(),
+    )
+    .unwrap();
     let error = add_facts!(builder, inner, CSTSensorUnitArea, 2, other_channels).unwrap_err();
-    assert!(matches!(error, GenomeBuilderError::UnitAreaPlaceTaken { group: 3, area: 0, .. }), "{error}");
+    assert!(
+        matches!(error, GenomeBuilderError::UnitAreaPlaceTaken { group: 3, area: 0, .. }),
+        "{error}"
+    );
     add_facts!(builder, inner, CSTSensorUnitArea, 3, sensor_facts(3, AreaCoding::Boolean)).unwrap();
     add_facts!(builder, inner, CSTSensorUnitArea, 4, sensor_facts(4, percentage())).unwrap();
     assert_eq!(number_of_areas(builder), 3);
@@ -243,9 +320,18 @@ fn a_taken_place_is_refused_but_the_same_place_with_another_coding_is_not() {
 fn genome_with_units() -> (GenomeBuilder<Fiq>, Vec<CorticalIdentifier>) {
     let (mut builder, inner) = builder();
     let mut ids = Vec::new();
-    for unit in [Unit::Sensor(SensorUnit::RawImu), Unit::Sensor(SensorUnit::SimpleVision), Unit::Motor(MotorUnit::PositionalServo)] {
+    for unit in [
+        Unit::Sensor(SensorUnit::RawImu),
+        Unit::Sensor(SensorUnit::SimpleVision),
+        Unit::Motor(MotorUnit::PositionalServo),
+    ] {
         let request = CorticalUnitSpawnRequest::new(unit).with_group(7).with_channels(channels(3));
-        ids.extend_from_slice(builder.add_cortical_unit(request, anchor(), inner).unwrap().generated_cortical_identifiers());
+        ids.extend_from_slice(
+            builder
+                .add_cortical_unit(request, anchor(), inner)
+                .unwrap()
+                .generated_cortical_identifiers(),
+        );
     }
     (builder, ids)
 }
@@ -276,12 +362,92 @@ fn facts_are_kept_by_a_file() {
     let (builder, ids) = genome_with_units();
     let genome = GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite());
     let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(&genome.to_file_bytes().unwrap()).unwrap();
-    let (GenomeStorageLiteOrFull::Lite(genome), GenomeStorageLiteOrFull::Lite(loaded)) = (genome, loaded) else { panic!("lite genomes") };
+    let (GenomeStorageLiteOrFull::Lite(genome), GenomeStorageLiteOrFull::Lite(loaded)) = (genome, loaded) else {
+        panic!("lite genomes")
+    };
     for id in &ids {
         let facts = genome.get_cortical_areas()[id].get_unit_area();
         assert!(facts.is_some());
         assert_eq!(facts, loaded.get_cortical_areas()[id].get_unit_area());
     }
+}
+
+/// The part of an area's text that holds its dimensions
+fn dimensions_of(area: &impl core::fmt::Debug) -> String {
+    let text = format!("{area:?}");
+    let start = text.find("dimensions: [").expect("an area has dimensions");
+    text[start..].split(']').next().expect("a closing bracket").to_string()
+}
+
+/// The picture units, made from a request, saved to a file and loaded again: the facts and sizes stay.
+#[test]
+fn picture_units_are_kept_by_a_file() {
+    let (mut builder, inner) = builder();
+    let mut ids = Vec::new();
+    for (unit, group) in [
+        (Unit::Sensor(SensorUnit::SegmentedVision), 4u16),
+        (Unit::Motor(MotorUnit::SimpleVisionOutput), 4),
+        (Unit::Sensor(SensorUnit::SimpleVision), 4),
+    ] {
+        let request = CorticalUnitSpawnRequest::new(unit).with_group(group).with_channels(channels(2));
+        ids.extend_from_slice(
+            builder
+                .add_cortical_unit(request, anchor(), inner)
+                .unwrap()
+                .generated_cortical_identifiers(),
+        );
+    }
+    // nine areas of Segmented Vision, one of the picture output, one of Simple Vision
+    assert_eq!(ids.len(), 9 + 1 + 1);
+    let genome = GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite());
+    let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(&genome.to_file_bytes().unwrap()).unwrap();
+    let (GenomeStorageLiteOrFull::Lite(genome), GenomeStorageLiteOrFull::Lite(loaded)) = (genome, loaded) else {
+        panic!("lite genomes")
+    };
+    assert_eq!(loaded.get_cortical_areas().len(), 11);
+    let centre = |index: usize| dimensions_of(&loaded.get_cortical_areas()[&ids[index]]);
+    // the centre is 128 x 128 x 3 per channel, the eight around it 32 x 32 x 1, times 2 channels across
+    assert_eq!(centre(4), "dimensions: [256, 128, 3, 1");
+    assert_eq!(centre(0), "dimensions: [64, 32, 1, 1");
+    assert_eq!(centre(9), "dimensions: [256, 128, 3, 1");
+    for id in &ids {
+        let facts = genome.get_cortical_areas()[id].get_unit_area().expect("the area has facts");
+        assert_eq!(Some(facts), loaded.get_cortical_areas()[id].get_unit_area());
+        assert_eq!(facts.group(), 4);
+        assert_eq!(facts.channels(), Some(channels(2)));
+        assert_eq!(
+            dimensions_of(&genome.get_cortical_areas()[id]),
+            dimensions_of(&loaded.get_cortical_areas()[id])
+        );
+    }
+}
+
+/// Old bug 4: a gaze area used as a plane was read as two columns after its registration was loaded
+/// again, because the size of the plane was not kept. The size is kept.
+#[test]
+fn the_size_of_a_gaze_plane_is_kept_by_a_file() {
+    let (mut builder, inner) = builder();
+    let request = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::Gaze))
+        .with_channel_size(0, [8, 8, 1])
+        .unwrap()
+        .with_channels(channels(2));
+    let ids = builder
+        .add_cortical_unit(request, anchor(), inner)
+        .unwrap()
+        .generated_cortical_identifiers()
+        .to_vec();
+    let genome = GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite());
+    let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(&genome.to_file_bytes().unwrap()).unwrap();
+    let GenomeStorageLiteOrFull::Lite(loaded) = loaded else {
+        panic!("a lite genome")
+    };
+    // the plane is 8 x 8 per channel, 16 x 8 for two channels; the size area is 1 x 1 x 10 per channel
+    assert_eq!(dimensions_of(&loaded.get_cortical_areas()[&ids[0]]), "dimensions: [16, 8, 1, 1");
+    assert_eq!(dimensions_of(&loaded.get_cortical_areas()[&ids[1]]), "dimensions: [2, 1, 10, 1");
+    assert_eq!(
+        loaded.get_cortical_areas()[&ids[0]].get_unit_area().unwrap().channels(),
+        Some(channels(2))
+    );
 }
 
 //endregion
@@ -291,12 +457,22 @@ fn the_places_of_a_unit_and_of_single_areas_are_taken_together() {
     let (mut builder, inner) = builder();
     let unit = Unit::Sensor(SensorUnit::ServoEncoder);
     // A unit made from a request takes its place: a single area with the same facts is refused
-    builder.add_cortical_unit(CorticalUnitSpawnRequest::new(unit).with_group(7), anchor(), inner).unwrap();
+    builder
+        .add_cortical_unit(CorticalUnitSpawnRequest::new(unit).with_group(7), anchor(), inner)
+        .unwrap();
     let error = add_facts!(builder, inner, CSTSensorUnitArea, 1, sensor_facts(7, percentage())).unwrap_err();
-    assert!(matches!(error, GenomeBuilderError::UnitAreaPlaceTaken { group: 7, area: 0, .. }), "{error}");
+    assert!(
+        matches!(error, GenomeBuilderError::UnitAreaPlaceTaken { group: 7, area: 0, .. }),
+        "{error}"
+    );
     // And the other way round, with nothing added by the refused request
     add_facts!(builder, inner, CSTSensorUnitArea, 2, sensor_facts(8, percentage())).unwrap();
-    let error = builder.add_cortical_unit(CorticalUnitSpawnRequest::new(unit).with_group(8), anchor(), inner).unwrap_err();
-    assert!(matches!(error, GenomeBuilderError::UnitAreaPlaceTaken { group: 8, area: 0, .. }), "{error}");
+    let error = builder
+        .add_cortical_unit(CorticalUnitSpawnRequest::new(unit).with_group(8), anchor(), inner)
+        .unwrap_err();
+    assert!(
+        matches!(error, GenomeBuilderError::UnitAreaPlaceTaken { group: 8, area: 0, .. }),
+        "{error}"
+    );
     assert_eq!(number_of_areas(builder), 2);
 }

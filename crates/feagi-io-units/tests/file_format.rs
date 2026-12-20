@@ -25,6 +25,7 @@ fn sensor_units_keep_their_numbers() {
         (SensorUnit::SmartImu, 10),
         (SensorUnit::CartesianPosition, 11),
         (SensorUnit::SimpleVision, 12),
+        (SensorUnit::SegmentedVision, 13),
     ];
     assert_eq!(expected.len(), SensorUnit::ALL.len());
     for (unit, number) in expected {
@@ -44,6 +45,7 @@ fn motor_units_keep_their_numbers() {
         (MotorUnit::ImageEnhancements, 5),
         (MotorUnit::SpatialPointer, 6),
         (MotorUnit::AngularPointer, 7),
+        (MotorUnit::SimpleVisionOutput, 8),
     ];
     assert_eq!(expected.len(), MotorUnit::ALL.len());
     for (unit, number) in expected {

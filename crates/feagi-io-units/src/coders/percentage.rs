@@ -10,11 +10,6 @@ use feagi_basis::quantization::quantizable::{
 use super::{check_depth, require_len, CoderError, SinkFull, Voxel};
 use crate::coding::{Placement, ValueCount};
 
-/// Whether a fractional value also lights every voxel from Z 149 on, where `0.5^(Z+1)` is too
-/// small for a 32-bit number and weighs nothing. The old core does, so this is `true`; set it
-/// to `false` and the voxels stop where the value ends.
-pub const LIGHT_VOXELS_WITHOUT_WEIGHT: bool = true;
-
 /// The first power of one half that is below the smallest 32-bit number.
 const FIRST_WEIGHTLESS_POWER: u32 = 150;
 
@@ -278,7 +273,9 @@ impl PercentageLayout {
         let mut rest = size;
         for z in 0..self.depth.get() {
             let weight = half_power(z.saturating_add(1));
-            if weight == 0.0 && !LIGHT_VOXELS_WITHOUT_WEIGHT {
+            // From Z 149 on a weight is 0, and the old core lit every further voxel
+            // of the column. The voxels now stop where the weight is gone.
+            if weight == 0.0 {
                 break;
             }
             if rest >= weight {

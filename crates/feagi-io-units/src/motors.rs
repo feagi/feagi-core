@@ -26,6 +26,8 @@ pub enum MotorUnit {
     SpatialPointer,
     /// A pointer that turns: its attitude or its change
     AngularPointer,
+    /// A picture the brain draws
+    SimpleVisionOutput,
 }
 
 impl MotorUnit {
@@ -39,6 +41,7 @@ impl MotorUnit {
         Self::ImageEnhancements,
         Self::SpatialPointer,
         Self::AngularPointer,
+        Self::SimpleVisionOutput,
     ];
 
     /// The table entry of this unit.
@@ -52,6 +55,7 @@ impl MotorUnit {
             Self::ImageEnhancements => &IMAGE_ENHANCEMENTS,
             Self::SpatialPointer => &SPATIAL_POINTER,
             Self::AngularPointer => &ANGULAR_POINTER,
+            Self::SimpleVisionOutput => &SIMPLE_VISION_OUTPUT,
         }
     }
 }
@@ -186,4 +190,13 @@ const ANGULAR_POINTER: UnitDefinition = UnitDefinition {
         variant_at(Frames::Absolute, 3, 175, "Angular Pointer Absolute"),
         variant_at(Frames::Incremental, 6, 190, "Angular Pointer Incremental"),
     ])],
+};
+
+const SIMPLE_VISION_OUTPUT: UnitDefinition = UnitDefinition {
+    name: "Simple Vision",
+    frames: AllowedFrames::Any,
+    firing_threshold: 1.0,
+    holds_last_frame: false,
+    coder: CoderRule::Picture,
+    areas: &[area(CodingRule::Picture, [-240, 60, -20], [128, 128, 3], [1, 1, 1], [4096, 4096, 3])],
 };

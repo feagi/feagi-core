@@ -10,13 +10,11 @@ const NOT_PORTED_YET: &[(&str, &str)] = &[
     ("sensor", "ten"),
     ("sensor", "dpt"),
     ("sensor", "seg"),
-    ("sensor", "svi"),
     ("sensor", "aud"),
     ("sensor", "mid"),
     ("motor", "mis"),
     ("motor", "ten"),
     ("motor", "seg"),
-    ("motor", "img"),
     ("motor", "pos"),
     ("motor", "aud"),
     ("motor", "mid"),
@@ -25,17 +23,31 @@ const NOT_PORTED_YET: &[(&str, &str)] = &[
 /// The group that the fixture's IDs were made with
 const FIXTURE_GROUP: u16 = 0x0102;
 
+/// The two differences of the analog pin sensor that the user decided on 2026-12-20 (U3): it has
+/// ten levels by default and a depth up to 1024, where the old core had 8 x 8 x 1 and a depth of 1.
+/// Nothing else may differ. To take U3 out, remove this constant and the lines marked `U3`.
+const ANALOG_PINS_DECIDED: [(&str, &str, &str); 2] = [
+    ("sensor AnalogGPIO: area 0 default size", "[1, 1, 10]", "[8, 8, 1]"),
+    ("sensor AnalogGPIO: area 0 largest size", "[1024, 1024, 1024]", "[1024, 1024, 1]"),
+];
+
 #[derive(Default)]
 struct Tally {
     compared: usize,
     differences: Vec<String>,
+    /// U3: the differences that were decided, as what, new and old
+    decided: Vec<(String, String, String)>,
 }
 
 impl Tally {
     fn same<T: PartialEq + core::fmt::Debug>(&mut self, what: &str, new: T, old: T) {
         self.compared += 1;
         if new != old {
-            self.differences.push(format!("{what}: new {new:?}, old {old:?}"));
+            if ANALOG_PINS_DECIDED.iter().any(|(name, ..)| *name == what) {
+                self.decided.push((what.to_string(), format!("{new:?}"), format!("{old:?}")));
+            } else {
+                self.differences.push(format!("{what}: new {new:?}, old {old:?}"));
+            }
         }
     }
 }
@@ -121,7 +133,18 @@ fn table_equals_the_old_core() {
             }
         }
     }
-    println!("compared {} values, {} differences", tally.compared, tally.differences.len());
+    println!(
+        "compared {} values, {} differences, {} decided (U3)",
+        tally.compared,
+        tally.differences.len(),
+        tally.decided.len()
+    );
     assert!(tally.compared >= 600);
     assert!(tally.differences.is_empty(), "{:#?}", tally.differences);
+    // U3: exactly the two decided differences, with exactly these numbers
+    let expected: Vec<_> = ANALOG_PINS_DECIDED
+        .iter()
+        .map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string()))
+        .collect();
+    assert_eq!(tally.decided, expected);
 }

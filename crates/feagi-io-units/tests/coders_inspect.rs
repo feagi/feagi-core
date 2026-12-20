@@ -4,7 +4,7 @@ use core::num::NonZeroU16;
 
 use feagi_io_units::coders::{CoderError, PercentageLayout};
 use feagi_io_units::coding::{Placement, ValueCount};
-use feagi_io_units::inspect::{bin_for_value, voxel_meaning, KEEP_OLD_CHANNEL_FOR_SEVERAL_VALUES};
+use feagi_io_units::inspect::{bin_for_value, voxel_meaning};
 
 fn layout(n: u16, values: ValueCount, signed: bool, placement: Placement, depth: u32) -> PercentageLayout {
     PercentageLayout::new(NonZeroU16::new(n).unwrap(), values, signed, placement, depth).unwrap()
@@ -40,19 +40,31 @@ fn voxels_outside_the_area_are_refused() {
     assert_eq!(voxel_meaning(&l, 0, 8), Err(CoderError::DepthOutOfRange { z: 8, depth: 8 }));
 }
 
-/// The old answer names the wrong channel from the second channel on for areas with several
-/// values; the constant says whether that is kept.
+/// Proven by running the old core: hovering over a voxel of the second or a later channel
+/// of an area with several values named the wrong channel, because the old core divided the column by
+/// the width of a channel times the number of values (or by 2 when signed). It is divided by the
+/// columns of a channel.
 #[test]
-fn the_channel_of_a_voxel_with_several_values_follows_the_constant() {
+fn the_channel_of_a_voxel_with_several_values_is_the_right_one() {
+    // three unsigned values, three channels: column 3 is the first value of channel 1.
+    // The old core said channel 0 there, and channel 1 only at column 9.
     let l = layout(3, ValueCount::Three, false, Placement::Linear, 8);
-    // column 3 is the first value of channel 1
-    let channel = voxel_meaning(&l, 3, 0).unwrap().channel;
-    assert_eq!(channel, if KEEP_OLD_CHANNEL_FOR_SEVERAL_VALUES { 0 } else { 1 });
-    // one value per channel is right either way
+    let old_channel = |x: u32| x / (3 * 3);
+    assert_eq!(old_channel(3), 0);
+    for x in 0..9 {
+        assert_eq!(voxel_meaning(&l, x, 0).unwrap().channel, x / 3, "column {x}");
+    }
+    // signed linear, two values: four columns per channel; the old core divided by 2
+    let signed = layout(2, ValueCount::Two, true, Placement::Linear, 8);
+    let old_signed = |x: u32| x / 2;
+    assert_eq!(old_signed(2), 1);
+    assert_eq!(voxel_meaning(&signed, 2, 0).unwrap().channel, 0);
+    assert_eq!(voxel_meaning(&signed, 4, 0).unwrap().channel, 1);
+    // one value per channel was right in the old core and is the same now
     let one = layout(3, ValueCount::One, false, Placement::Linear, 8);
     assert_eq!(voxel_meaning(&one, 2, 0).unwrap().channel, 2);
-    let signed = layout(3, ValueCount::One, true, Placement::Fractional, 8);
-    assert_eq!(voxel_meaning(&signed, 5, 0).unwrap().channel, 2);
+    let signed_one = layout(3, ValueCount::One, true, Placement::Fractional, 8);
+    assert_eq!(voxel_meaning(&signed_one, 5, 0).unwrap().channel, 2);
 }
 
 #[test]

@@ -51,7 +51,7 @@ fn kind_fits(rule: CoderRule, coder: &UnitCoder) -> bool {
     matches!(
         (rule, coder),
         (
-            CoderRule::Boolean | CoderRule::Percentage | CoderRule::PercentageZeroWhenSilent,
+            CoderRule::Boolean | CoderRule::Percentage | CoderRule::PercentageZeroWhenSilent | CoderRule::Picture,
             UnitCoder::Areas(_)
         ) | (CoderRule::Servo, UnitCoder::Servo(_))
             | (CoderRule::Gaze, UnitCoder::Gaze(_))
@@ -96,17 +96,14 @@ fn every_unit_gets_the_coder_its_table_names_and_it_fits_its_areas() {
                             Err(error) => panic!("{what}: {error}"),
                         };
                         let coder = checked.coder();
-                        if definition.coder == CoderRule::Picture {
-                            assert_eq!(coder, Err(CoderError::NoCoderYet), "{what}");
-                            continue;
-                        }
                         let coder = coder.unwrap_or_else(|error| panic!("{what}: {error}"));
                         made += 1;
                         assert!(kind_fits(definition.coder, &coder), "{what}: {coder:?}");
                         let areas: Vec<_> = checked.areas(0).collect();
                         let (columns, whole_width) = (coder.scratch_columns(), areas.iter().map(|a| a.size()[0] as usize).max().unwrap_or(0));
                         assert!(
-                            columns >= 1 || matches!(&coder, UnitCoder::Areas(a) if a.iter().all(|c| matches!(c, AreaCoder::Boolean(_)))),
+                            columns >= 1
+                                || matches!(&coder, UnitCoder::Areas(a) if a.iter().all(|c| matches!(c, AreaCoder::Boolean(_) | AreaCoder::Picture(_)))),
                             "{what}"
                         );
                         match coder {
@@ -119,6 +116,12 @@ fn every_unit_gets_the_coder_its_table_names_and_it_fits_its_areas() {
                                     let per_channel = area.size()[0] / u32::from(n);
                                     match one {
                                         AreaCoder::Boolean(_) => assert!(per_channel >= 1, "{what}"),
+                                        AreaCoder::Picture(layout) => {
+                                            let size = area.size();
+                                            assert_eq!(layout.shape().width() * u32::from(n), size[0], "{what}: area {index} width");
+                                            assert_eq!(layout.shape().height(), size[1], "{what}: area {index} height");
+                                            assert_eq!(layout.shape().colours().count(), size[2], "{what}: area {index} colours");
+                                        }
                                         AreaCoder::Percentage(layout) => {
                                             assert_eq!(layout.depth(), area.size()[2], "{what}: area {index} depth");
                                             assert!(
@@ -163,17 +166,8 @@ fn every_unit_gets_the_coder_its_table_names_and_it_fits_its_areas() {
     // Force and Rotary Motor: fractional, both frames, both sizes, both channel counts = 8 each.
     // Gaze with a centre of one column: one channel, other sizes, both frames and placements = 4
     assert_eq!(refused, 20);
-    // 20 units with a coder, 16 cases each, 8 for the four that take absolute frames only, less the refused
-    assert_eq!(made, 16 * 16 + 4 * 8 - 20);
-}
-
-#[test]
-fn simple_vision_has_no_coder_yet() {
-    let checked = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::SimpleVision))
-        .check()
-        .expect("passes");
-    assert_eq!(checked.coder(), Err(CoderError::NoCoderYet));
-    assert!(!CoderError::NoCoderYet.to_string().is_empty());
+    // 23 units with a coder, 16 cases each, 8 for the four that take absolute frames only, less the refused
+    assert_eq!(made, 19 * 16 + 4 * 8 - 20);
 }
 
 #[test]
@@ -213,7 +207,7 @@ fn the_coder_takes_its_numbers_from_the_request() {
         .iter()
         .map(|c| match c {
             AreaCoder::Percentage(l) => (l.values(), l.signed(), l.depth()),
-            AreaCoder::Boolean(_) => panic!("percentage"),
+            AreaCoder::Boolean(_) | AreaCoder::Picture(_) => panic!("percentage"),
         })
         .collect();
     assert_eq!(

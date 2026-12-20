@@ -30,6 +30,12 @@ impl GazeState {
         }
     }
 
+    /// A gaze from three numbers, for a caller that has them from somewhere other than a decode.
+    /// They are not checked here: a segmentation refuses what is not a number from 0 to 1.
+    pub const fn from_numbers(x: f32, y: f32, size: f32) -> Self {
+        Self { x, y, size }
+    }
+
     /// The centre across, 0 to 1.
     pub const fn x(&self) -> f32 {
         self.x

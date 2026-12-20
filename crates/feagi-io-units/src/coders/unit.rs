@@ -6,6 +6,7 @@ use core::num::NonZeroU16;
 use super::boolean::BooleanLayout;
 use super::gaze::{is_plane, GazeLayout};
 use super::percentage::{columns_of, PercentageLayout};
+use super::picture::{Colours, PictureLayout, PictureShape};
 use super::pointer::{PointerForm, PointerKind, PointerLayout};
 use super::servo::ServoLayout;
 use super::sliders::{self, SlidersLayout};
@@ -19,6 +20,7 @@ use crate::request::{CheckedUnit, MAX_AREAS};
 pub enum AreaCoder {
     Boolean(BooleanLayout),
     Percentage(PercentageLayout),
+    Picture(PictureLayout),
 }
 
 impl AreaCoder {
@@ -26,6 +28,7 @@ impl AreaCoder {
         match self {
             Self::Boolean(layout) => layout.channels(),
             Self::Percentage(layout) => layout.channels(),
+            Self::Picture(layout) => layout.channels(),
         }
     }
 
@@ -34,6 +37,7 @@ impl AreaCoder {
         match self {
             Self::Boolean(layout) => layout.scratch_columns(),
             Self::Percentage(layout) => layout.scratch_columns(),
+            Self::Picture(layout) => layout.scratch_columns(),
         }
     }
 }
@@ -92,7 +96,7 @@ impl UnitCoder {
 
 impl CheckedUnit {
     /// The coder of the unit, from the sizes, codings, frames and channels of the checked
-    /// request. A unit that has no coder yet answers `CoderError::NoCoderYet`.
+    /// request.
     pub fn coder(&self) -> Result<UnitCoder, CoderError> {
         let definition = self.unit().definition();
         let channels = self.channels();
@@ -100,7 +104,7 @@ impl CheckedUnit {
         let size = |index: usize| self.channel_size(index);
         let depth = |index: usize| size(index)[2];
         match definition.coder {
-            CoderRule::Boolean | CoderRule::Percentage | CoderRule::PercentageZeroWhenSilent => {
+            CoderRule::Boolean | CoderRule::Percentage | CoderRule::PercentageZeroWhenSilent | CoderRule::Picture => {
                 let mut coders = [None; MAX_AREAS];
                 for (index, (slot, area)) in coders.iter_mut().zip(definition.areas).enumerate() {
                     let coding = area.coding.resolve(self.frames(), placement);
@@ -114,6 +118,12 @@ impl CheckedUnit {
                         ) => AreaCoder::Percentage(PercentageLayout::new(channels, values, signed, placement, depth(index))?),
                         (CoderRule::PercentageZeroWhenSilent, AreaCoding::Percentage { placement, .. }) => {
                             AreaCoder::Percentage(PercentageLayout::muscle(channels, placement, depth(index))?)
+                        }
+                        (CoderRule::Picture, AreaCoding::Picture { .. }) => {
+                            // The depth of the area is the number of colours
+                            let [width, height, colours] = size(index);
+                            let colours = Colours::from_count(colours).ok_or(CoderError::BadLayout)?;
+                            AreaCoder::Picture(PictureLayout::new(channels, PictureShape::new(width, height, colours)?)?)
                         }
                         _ => return Err(CoderError::BadLayout),
                     });
@@ -147,7 +157,6 @@ impl CheckedUnit {
                 let form = pointer_form(self.frames(), size(0)[0]).ok_or(CoderError::BadLayout)?;
                 Ok(UnitCoder::Pointer(PointerLayout::new(channels, kind, form, placement, depth(0))?))
             }
-            CoderRule::Picture => Err(CoderError::NoCoderYet),
         }
     }
 }

@@ -9,7 +9,9 @@ use feagi_basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearI
 pub mod boolean;
 pub mod gaze;
 pub mod percentage;
+pub mod picture;
 pub mod pointer;
+pub mod segmentation;
 pub mod servo;
 pub mod sliders;
 pub mod unit;
@@ -79,8 +81,22 @@ pub enum CoderError {
     NoDepth,
     /// The depth of an area is more than any coder reads
     TooDeep { depth: u32, largest: u32 },
-    /// The unit has no coder yet
-    NoCoderYet,
+    /// A picture or buffer of the camera has another length than its shape
+    WrongPictureLength { expected: u32, got: u32 },
+    /// A picture needs more bytes than a number of 32 bits counts
+    PictureTooLarge,
+    /// The picture of a segmentation has no such part: there are nine
+    NoSuchPart { part: u8 },
+    /// The camera of a segmentation is below 3 x 3
+    CameraTooSmall,
+    /// The camera of a segmentation has two colours, which cannot be cut
+    CameraColours,
+    /// A part of a segmentation has more colours than the camera
+    MoreColoursOut { part: u8 },
+    /// A gaze value is not a number or outside 0 to 1
+    GazeOutOfRange,
+    /// The centre of the gaze covers no pixel of the camera
+    NoCentrePixel,
     /// The settings do not describe an area of this kind
     BadLayout,
     /// The step of a servo must be above 0 and at most 1
@@ -110,7 +126,14 @@ impl fmt::Display for CoderError {
             Self::UnknownChannel { channel } => write!(f, "channel {channel} is not in the layout"),
             Self::NoDepth => f.write_str("the depth must be at least 1"),
             Self::TooDeep { depth, largest } => write!(f, "the depth {depth} is more than the largest, {largest}"),
-            Self::NoCoderYet => f.write_str("this unit has no coder yet"),
+            Self::WrongPictureLength { expected, got } => write!(f, "a picture has {got} bytes, its shape has {expected}"),
+            Self::PictureTooLarge => f.write_str("a picture needs more bytes than fit in 32 bits"),
+            Self::NoSuchPart { part } => write!(f, "part {part} does not exist, there are nine"),
+            Self::CameraTooSmall => f.write_str("the camera must be at least 3 x 3"),
+            Self::CameraColours => f.write_str("a camera of two colours cannot be cut"),
+            Self::MoreColoursOut { part } => write!(f, "part {part} has more colours than the camera"),
+            Self::GazeOutOfRange => f.write_str("a gaze value is not a number or outside 0 to 1"),
+            Self::NoCentrePixel => f.write_str("the centre of the gaze covers no pixel"),
             Self::BadLayout => f.write_str("the settings do not describe an area of this kind"),
             Self::BadStep => f.write_str("the step must be above 0 and at most 1"),
             Self::BufferTooSmall { needed } => write!(f, "a buffer is too short, it needs {needed} entries"),

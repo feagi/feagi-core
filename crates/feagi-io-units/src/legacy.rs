@@ -70,6 +70,7 @@ pub const fn code(unit: Unit) -> [u8; 3] {
             SensorUnit::SmartImu => *b"sim",
             SensorUnit::CartesianPosition => *b"cpo",
             SensorUnit::SimpleVision => *b"img",
+            SensorUnit::SegmentedVision => *b"svi",
         },
         Unit::Motor(unit) => match unit {
             MotorUnit::RotaryMotor => *b"mot",
@@ -80,6 +81,7 @@ pub const fn code(unit: Unit) -> [u8; 3] {
             MotorUnit::ImageEnhancements => *b"ifs",
             MotorUnit::SpatialPointer => *b"ptr",
             MotorUnit::AngularPointer => *b"ang",
+            MotorUnit::SimpleVisionOutput => *b"img",
         },
     }
 }

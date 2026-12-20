@@ -6,12 +6,6 @@ use crate::coders::percentage::{half_power, Column, PercentageLayout};
 use crate::coders::CoderError;
 use crate::coding::Placement;
 
-/// Whether the channel of a voxel in an area with several values per channel is worked out
-/// as the old core does. It divides the column by the width of a channel times the number of
-/// values (unsigned) or by 2 (signed), which names the wrong channel from the second value
-/// on. `false` divides by the columns of a channel.
-pub const KEEP_OLD_CHANNEL_FOR_SEVERAL_VALUES: bool = true;
-
 /// What one voxel of a percentage area stands for.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct VoxelMeaning {
@@ -27,20 +21,9 @@ pub struct VoxelMeaning {
 
 /// What the voxel at column `x` and depth `z` stands for when it is the only one that fires.
 pub fn voxel_meaning(layout: &PercentageLayout, x: u32, z: u32) -> Result<VoxelMeaning, CoderError> {
-    let columns = layout.columns_per_channel();
-    let per_channel = if KEEP_OLD_CHANNEL_FOR_SEVERAL_VALUES {
-        if layout.signed() {
-            if columns >= 2 {
-                2
-            } else {
-                columns * layout.values().count()
-            }
-        } else {
-            columns * layout.values().count()
-        }
-    } else {
-        columns
-    };
+    // The old core divided by the columns times the number of values (or by 2 when signed),
+    // which named the wrong channel from the second value on. A channel is as wide as its columns.
+    let per_channel = layout.columns_per_channel();
     let channel = x / per_channel;
     if channel >= u32::from(layout.channels().get()) {
         return Err(CoderError::UnknownChannel { channel });

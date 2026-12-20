@@ -145,3 +145,24 @@ fn the_codings_of_the_numbers() {
     assert_eq!(coding(8, 0), Ok(linear(ValueCount::Four, true)));
     assert_eq!(coding(9, 1 << 8), Ok(AreaCoding::Picture { frames: Frames::Incremental }));
 }
+
+#[test]
+fn the_picture_units_have_their_letters_and_old_ids_read() {
+    assert_eq!(code(Unit::Sensor(SensorUnit::SegmentedVision)), *b"svi");
+    assert_eq!(code(Unit::Sensor(SensorUnit::SimpleVision)), *b"img");
+    assert_eq!(code(Unit::Motor(MotorUnit::SimpleVisionOutput)), *b"img");
+    // the centre of Segmented Vision, group 0x0102: coding 9 (picture), area 4, absolute
+    let centre = unit_area_from_id([b'i', b's', b'v', b'i', 0x49, 0x00, 0x02, 0x01], IdLayout::Today, None, None).expect("reads");
+    assert_eq!(centre.unit(), Unit::Sensor(SensorUnit::SegmentedVision));
+    assert_eq!((centre.area(), centre.group()), (4, 0x0102));
+    assert_eq!(centre.coding(), AreaCoding::Picture { frames: Frames::Absolute });
+    assert!(!centre.hold_last_frame());
+    // the same area in the earlier layout has its area number in byte 6 and its group in byte 7
+    let earlier = unit_area_from_id([b'i', b's', b'v', b'i', 0x09, 0x00, 0x04, 0x07], IdLayout::Earlier, None, None).expect("reads");
+    assert_eq!((earlier.area(), earlier.group()), (4, 7));
+    // area 9 does not exist
+    assert!(unit_area_from_id([b'i', b's', b'v', b'i', 0x99, 0x00, 0, 0], IdLayout::Today, None, None).is_err());
+    // the picture output of a motor has one area
+    let motor = unit_area_from_id([b'o', b'i', b'm', b'g', 0x09, 0x00, 0, 0], IdLayout::Today, None, None).expect("reads");
+    assert_eq!(motor.unit(), Unit::Motor(MotorUnit::SimpleVisionOutput));
+}

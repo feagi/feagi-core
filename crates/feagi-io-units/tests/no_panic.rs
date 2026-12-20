@@ -1,7 +1,11 @@
 //! Nothing a robot or an old file can send may stop the program.
 
+use feagi_io_units::coders::picture::{Colours, PictureLayout, PictureShape};
 use feagi_io_units::legacy::{code, unit_area_from_id, IdLayout};
-use feagi_io_units::{AllowedFrames, CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, SensorUnit, Unit, UnitArea};
+use feagi_io_units::{
+    AllowedFrames, ColourSpace, Column, CorticalUnitSpawnRequest, Frames, GazeLayout, GazeState, MotorUnit, PercentageLayout, Placement,
+    Segmentation, SensorUnit, SinkFull, Unit, UnitArea, UnitCoder, ValueCount, Voxel,
+};
 use std::fmt::Write;
 use std::num::NonZeroU16;
 
@@ -229,3 +233,181 @@ fn requests_built_from_random_fields_list_areas_without_a_panic() {
     println!("{passed} of {TRIES} random requests passed check ({listed} areas listed)");
     assert!(passed * 4 >= TRIES, "at least a quarter should pass check: {passed} of {TRIES}");
 }
+
+//region Pictures, Shapes, Voxels And Gaze
+
+fn random_voxel(random: &mut XorShift) -> Voxel {
+    let place = |random: &mut XorShift| match random.below(6) {
+        0 => u32::MAX - random.below(3) as u32,
+        1 => 1 << 31,
+        _ => random.below(9) as u32,
+    };
+    let strength = match random.below(8) {
+        0 => f32::from_bits(random.next() as u32),
+        1 => f32::NAN,
+        2 => f32::INFINITY,
+        3 => f32::NEG_INFINITY,
+        _ => random.below(600) as f32 / 2.0,
+    };
+    Voxel::new(place(random), place(random), place(random), strength)
+}
+
+fn random_shape(random: &mut XorShift) -> Option<PictureShape> {
+    let side = |random: &mut XorShift| match random.below(12) {
+        0 => 0,
+        1 => u32::MAX,
+        2 => 70_000,
+        _ => random.below(7) as u32 + 1,
+    };
+    let colours = Colours::from_count(random.below(5) as u32 + 1)?;
+    PictureShape::new(side(random), side(random), colours).ok()
+}
+
+#[test]
+fn random_pictures_shapes_and_voxels_never_panic_in_the_picture_coder() {
+    let mut random = XorShift(0xA11C_E0FF_1CE5_0001);
+    let (mut layouts, mut encoded, mut decoded) = (0usize, 0usize, 0usize);
+    for _ in 0..30_000 {
+        let channels = NonZeroU16::new(match random.below(10) {
+            0 => u16::MAX,
+            _ => random.below(5) as u16 + 1,
+        })
+        .unwrap();
+        let Some(shape) = random_shape(&mut random) else { continue };
+        let Ok(layout) = PictureLayout::new(channels, shape) else { continue };
+        layouts += 1;
+        let bytes = shape.bytes().expect("the layout checked it");
+        // Only small pictures are filled; a huge one only gets the wrong length
+        let length = if bytes < 500 && random.below(4) != 0 {
+            bytes
+        } else {
+            random.below(40) as usize
+        };
+        let picture: Vec<u8> = (0..length).map(|_| random.byte()).collect();
+        let room = random.below(30) as usize;
+        let mut taken = 0;
+        let channel = random.below(8) as u16;
+        let result = layout.encode(channel, &picture, |_| {
+            taken += 1;
+            if taken > room {
+                Err(SinkFull)
+            } else {
+                Ok(())
+            }
+        });
+        encoded += usize::from(result.is_ok());
+        let _ = result.map_err(|e| e.to_string());
+        if bytes < 500 {
+            // buffers that are right, short or long, voxels anywhere
+            let total = layout.bytes_total().unwrap_or(0);
+            let have = if total < 5_000 {
+                total + random.below(3) as usize - random.below(2) as usize
+            } else {
+                0
+            };
+            let mut pictures = vec![0u8; have];
+            let mut changed = vec![false; usize::from(channels.get().min(8)) + random.below(2) as usize];
+            let voxels: Vec<Voxel> = (0..random.below(40)).map(|_| random_voxel(&mut random)).collect();
+            let result = layout.decode(voxels.iter(), &mut pictures, &mut changed);
+            decoded += usize::from(result.is_ok());
+        }
+    }
+    println!("{layouts} layouts, {encoded} encodes and {decoded} decodes went through");
+    assert!(layouts > 1000 && encoded > 500 && decoded > 100);
+}
+
+#[test]
+fn random_cameras_gazes_and_buffers_never_panic_in_the_segmentation() {
+    let mut random = XorShift(0x5E6_4E47_0000_0002);
+    let (mut made, mut cut, mut written, mut moved) = (0usize, 0usize, 0usize, 0usize);
+    let colours_of = |random: &mut XorShift| (random.below(3) + 1) as u32;
+    for _ in 0..4_000 {
+        let n = NonZeroU16::new(random.below(3) as u16 + 1).unwrap();
+        let mut request = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::SegmentedVision)).with_channels(n);
+        for part in 0..9u8 {
+            request = request
+                .with_channel_size(part, [random.below(9) as u32 + 1, random.below(9) as u32 + 1, colours_of(&mut random)])
+                .expect("the unit has nine areas");
+        }
+        let UnitCoder::Areas(coders) = request.check().expect("passes").coder().expect("coder") else {
+            panic!("areas")
+        };
+        // Mostly cameras a segmentation can take, now and then any shape
+        let camera = if random.below(5) == 0 {
+            let Some(shape) = random_shape(&mut random) else { continue };
+            shape
+        } else {
+            let colours = Colours::from_count(random.below(2) as u32 + 3).expect("colours");
+            PictureShape::new(random.below(60) as u32 + 1, random.below(60) as u32 + 1, colours).expect("shape")
+        };
+        let gaze = |random: &mut XorShift| match random.below(10) {
+            0 => f32::from_bits(random.next() as u32),
+            1 => [0.0, 1.0, -0.0, 0.5][random.below(4) as usize],
+            _ => random.below(17) as f32 / 16.0,
+        };
+        let start = GazeState::from_numbers(gaze(&mut random), gaze(&mut random), gaze(&mut random));
+        let space = if random.below(2) == 0 { ColourSpace::Linear } else { ColourSpace::Gamma };
+        let Ok(mut segmentation) = Segmentation::new(camera, &coders, start, space) else {
+            continue;
+        };
+        made += 1;
+        let bytes = camera.bytes().expect("the layout checked it");
+        for _ in 0..4 {
+            let length = if bytes < 3_000 && random.below(5) != 0 {
+                bytes
+            } else {
+                random.below(20) as usize
+            };
+            let picture: Vec<u8> = (0..length).map(|_| random.byte()).collect();
+            let part = random.below(11) as u8;
+            let mut out = vec![0u8; random.below(400) as usize];
+            cut += usize::from(segmentation.cut(&picture, part, &mut out).is_ok());
+            let channel = random.below(4) as u16;
+            written += usize::from(segmentation.encode(channel, &picture, part, |_| Ok(())).is_ok());
+            let next = GazeState::from_numbers(gaze(&mut random), gaze(&mut random), gaze(&mut random));
+            moved += usize::from(segmentation.set_gaze(next).is_ok());
+        }
+    }
+    println!("{made} segmentations made, {cut} cuts, {written} encodes and {moved} gazes set went through");
+    assert!(made > 200 && cut > 100 && written > 100 && moved > 100);
+}
+
+/// Any voxels into the gaze and percentage decoders, with buffers just long enough.
+#[test]
+fn random_voxels_never_panic_in_the_other_decoders() {
+    let mut random = XorShift(0xDEC0_DE00_0000_0003);
+    let mut ran = 0usize;
+    for _ in 0..20_000 {
+        let n = random.below(3) as usize + 1;
+        let channels = NonZeroU16::new(n as u16).unwrap();
+        let voxels: Vec<Voxel> = (0..random.below(30)).map(|_| random_voxel(&mut random)).collect();
+        let placement = if random.below(2) == 0 {
+            Placement::Linear
+        } else {
+            Placement::Fractional
+        };
+        let depth = random.below(40) as u32 + 1;
+        let values = [ValueCount::One, ValueCount::Two, ValueCount::Three, ValueCount::Four][random.below(4) as usize];
+        let layout = PercentageLayout::new(channels, values, random.below(2) == 0, placement, depth).expect("layout");
+        let mut columns = vec![Column::default(); layout.scratch_columns()];
+        let mut state = vec![0.0; layout.values_total() as usize];
+        let mut changed = vec![false; n];
+        ran += usize::from(layout.decode(voxels.iter(), &mut columns, &mut state, &mut changed).is_ok());
+        let width = random.below(6) as u32 + 1;
+        let gaze = GazeLayout::new(
+            channels,
+            placement,
+            [width, random.below(4) as u32 + 1, if random.below(2) == 0 { 1 } else { depth }],
+            depth,
+        )
+        .expect("layout");
+        let (mut scratch, mut states, mut flags) = (vec![Column::default(); gaze.scratch_columns()], vec![GazeState::new(); n], vec![false; n]);
+        ran += usize::from(
+            gaze.decode(voxels.iter(), voxels.iter().rev(), &mut scratch, &mut states, &mut flags)
+                .is_ok(),
+        );
+    }
+    assert_eq!(ran, 40_000);
+}
+
+//endregion

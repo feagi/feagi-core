@@ -9,6 +9,10 @@
 //! Left out because the old answer is wrong and the new code differs on purpose: signed values with 2 to
 //! 4 parts in the decoder (the old decoder reads the wrong columns), and boolean units with more than one
 //! pin (the old encoder repeats each pin once per pin).
+//!
+//! Recorded cases that hold an old bug the user decided to fix are marked as such and counted apart, never
+//! edited: a fractional value in an area deeper than 149 also lit every voxel from Z 149 on, and
+//! hovering that named the wrong channel of an area with several values per channel.
 
 use core::num::NonZeroU16;
 
@@ -77,6 +81,10 @@ struct Fixture {
     value_to_bin: Vec<ValueToBin>,
     hover: Vec<Hover>,
 }
+
+/// How many recorded cases hold each old bug. They differ on purpose; the numbers are fixed so that a case cannot slip in.
+const BUG_3_CASES: usize = 51;
+const BUG_6_CASES: usize = 120;
 
 fn fixture() -> Fixture {
     serde_json::from_str(include_str!("data/old_percentage_coders.json")).expect("the fixture is not valid")
@@ -165,20 +173,49 @@ fn the_fixture_names_its_old_commit() {
     assert!(total >= 3000, "the fixture should hold about 3400 cases, it has {total}");
 }
 
+/// The old voxels of a fractional case in an area deeper than 149 without the voxels from Z 149 on
+/// that only lit because their weight was 0. A value that is exactly 0 has one real voxel at the last Z.
+fn without_weightless(c: &EncoderCase, want: &[u32]) -> Vec<u32> {
+    let mut zero_columns = vec![];
+    for (channel, values) in c.5.iter().enumerate() {
+        for (j, value) in values.iter().enumerate() {
+            if *value == Some(0.0) {
+                let index = (channel * usize::from(c.0) + j) as u32;
+                if c.1 == 1 {
+                    zero_columns.extend([2 * index, 2 * index + 1]);
+                } else {
+                    zero_columns.push(index);
+                }
+            }
+        }
+    }
+    want.chunks(2)
+        .filter(|w| w[1] < 149 || zero_columns.contains(&w[0]))
+        .flatten()
+        .copied()
+        .collect()
+}
+
 #[test]
 fn encoders_write_what_the_old_encoders_wrote() {
     let f = fixture();
     let mut failures = vec![];
+    let mut bug_3 = 0;
     for (i, c) in f.encoders.iter().enumerate() {
         let l = layout(c.0, c.1 == 1, c.2 == 1, c.3, c.4);
         let got = encode_all(&l, &c.5);
+        let matches = |v: &[Voxel], want: &[u32]| {
+            v.len() * 2 == want.len()
+                && v.iter()
+                    .zip(want.chunks(2))
+                    .all(|(v, w)| v.xyz() == [w[0], 0, w[1]] && v.strength_value() == 1.0)
+        };
         let ok = match (&got, &c.6) {
             (None, None) => true,
-            (Some(v), Some(want)) => {
-                v.len() * 2 == want.len()
-                    && v.iter()
-                        .zip(want.chunks(2))
-                        .all(|(v, w)| v.xyz() == [w[0], 0, w[1]] && v.strength_value() == 1.0)
+            (Some(v), Some(want)) if matches(v, want) => true,
+            (Some(v), Some(want)) if c.2 == 1 && c.3 > 149 && matches(v, &without_weightless(c, want)) => {
+                bug_3 += 1;
+                true
             }
             _ => false,
         };
@@ -196,6 +233,8 @@ fn encoders_write_what_the_old_encoders_wrote() {
             ));
         }
     }
+    println!("encoders: {bug_3} cases hold the old deep-fractional behaviour and differ on purpose");
+    assert_eq!(bug_3, BUG_3_CASES, "the recorded cases that hold the old deep-fractional behaviour");
     report("encoders", f.encoders.len(), &failures);
 }
 
@@ -430,11 +469,36 @@ fn bins_and_values_match_the_tools_path() {
 fn the_channel_shown_for_a_voxel_matches() {
     let f = fixture();
     let mut failures = vec![];
+    let mut bug_6 = 0;
     for c in &f.hover {
         let l = layout(c.0, c.1 == 1, c.2 == 1, c.3, c.4);
         let got = voxel_meaning(&l, c.5, c.6).ok().map(|m| (m.channel, m.unit_interval));
+        // the right channel is the column divided by the columns of a channel
+        let columns = if c.1 == 1 {
+            if c.0 == 1 && c.2 == 0 {
+                1
+            } else {
+                2 * u32::from(c.0)
+            }
+        } else {
+            u32::from(c.0)
+        };
         let same = match (got, c.7) {
-            (Some(a), Some(b)) => a.0 == b.0 && a.1.to_bits() == b.1.to_bits(),
+            (Some(a), Some(b)) if a.0 == b.0 && a.1.to_bits() == b.1.to_bits() => true,
+            // the same value, and the channel the old core named is not the right one
+            (Some(a), Some(b)) if a.1.to_bits() == b.1.to_bits() && a.0 == c.5 / columns => {
+                bug_6 += 1;
+                true
+            }
+            (None, Some(_)) if c.5 / columns >= c.4 => {
+                bug_6 += 1;
+                true
+            }
+            // the old core refused a voxel the area has, because it named a channel past the last
+            (Some(a), None) if a.0 == c.5 / columns => {
+                bug_6 += 1;
+                true
+            }
             (None, None) => true,
             _ => false,
         };
@@ -442,5 +506,7 @@ fn the_channel_shown_for_a_voxel_matches() {
             failures.push(format!("hover {:?}: new {got:?}, old {:?}", (c.0, c.1, c.2, c.3, c.4, c.5, c.6), c.7));
         }
     }
+    println!("hover: {bug_6} cases hold the old wrong-channel behaviour and differ on purpose");
+    assert_eq!(bug_6, BUG_6_CASES, "the recorded cases that hold the old wrong-channel behaviour");
     report("the channel shown for a voxel", f.hover.len(), &failures);
 }

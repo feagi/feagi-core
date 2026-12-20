@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU16;
 
-use feagi_io_units::coders::percentage::{half_power, Column, LIGHT_VOXELS_WITHOUT_WEIGHT};
+use feagi_io_units::coders::percentage::{half_power, Column};
 use feagi_io_units::coders::{CoderError, PercentageLayout, SinkFull, Voxel};
 use feagi_io_units::coding::{Placement, ValueCount};
 
@@ -202,14 +202,30 @@ fn unsigned_fractional_adds_halves_largest_first() {
     assert_eq!(run.values, [0.75]);
 }
 
+/// Proven by running the old core: a fractional value in an area deeper than 149 also
+/// lit every voxel from Z 149 on, because `0.5^150` is 0 in 32 bits. The voxels now stop where the
+/// weight is gone.
 #[test]
-fn fractional_in_a_deep_area_lights_the_voxels_without_weight_as_the_constant_says() {
+fn fractional_in_a_deep_area_stops_where_the_weight_is_gone() {
+    // what the old core wrote for 0.5 at depth 200: Z 0, then Z 149 to 199
+    const OLD_VOXELS: usize = 1 + 51;
     let l = layout(1, ValueCount::One, false, Placement::Fractional, 200);
     let sent = encode(&l, 0, &[0.5]).unwrap();
-    // Z 0 carries the whole value; Z 149 to 199 weigh nothing
-    let expected = if LIGHT_VOXELS_WITHOUT_WEIGHT { 1 + 51 } else { 1 };
-    assert_eq!(sent.len(), expected);
-    assert_eq!(sent[0], (0, 0));
+    assert_ne!(sent.len(), OLD_VOXELS);
+    assert_eq!(sent, [(0, 0)]);
+    // the smallest weight that exists, 0.5^149, is the last voxel that can be lit
+    let tiny = f32::from_bits(1);
+    assert_eq!(half_power(149), tiny);
+    assert_eq!(encode(&l, 0, &[tiny]).unwrap(), [(0, 148)]);
+    // the most a value can light is every voxel with a weight, and none without
+    let all = encode(&l, 0, &[1.0]).unwrap();
+    assert_eq!(all.len(), 149);
+    assert!(all.iter().all(|(_, z)| *z < 149));
+    // signed fractional columns stop the same way
+    let signed = layout(1, ValueCount::One, true, Placement::Fractional, 200);
+    assert_eq!(encode(&signed, 0, &[-0.5]).unwrap(), [(1, 0)]);
+    // zero still lights the last voxel, which is deeper than 149 and is not a weight
+    assert_eq!(encode(&l, 0, &[0.0]).unwrap(), [(0, 199)]);
 }
 
 #[test]

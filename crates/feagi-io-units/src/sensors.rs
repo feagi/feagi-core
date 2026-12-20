@@ -3,9 +3,19 @@
 use serde::{Deserialize, Serialize};
 
 use crate::coding::ValueCount;
-use crate::definition::{area, percentage, AllowedFrames, CoderRule, CodingRule, SignRule, UnitDefinition};
+use crate::definition::{area, percentage, AllowedFrames, AreaDefinition, CoderRule, CodingRule, SignRule, UnitDefinition};
 
 const ONE_UNSIGNED: CodingRule = percentage(ValueCount::One, SignRule::Never);
+
+/// The default size of one channel of a part of Segmented Vision around the centre.
+const PERIPHERAL: [u32; 3] = [32, 32, 1];
+/// The default size of one channel of the centre part of Segmented Vision.
+const CENTRE: [u32; 3] = [128, 128, 3];
+
+/// One of the nine pictures of Segmented Vision.
+const fn part(position: [i32; 3], size_default: [u32; 3]) -> AreaDefinition {
+    area(CodingRule::Picture, position, size_default, [1, 1, 1], [4096, 4096, 3])
+}
 
 /// A kind of sensor. Written by hand, also its `ALL`: a new unit goes last in both, and gets an entry in `definition`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -36,6 +46,8 @@ pub enum SensorUnit {
     CartesianPosition,
     /// A camera picture
     SimpleVision,
+    /// A camera picture cut into nine by the gaze: the eight around the centre are small, the centre is large
+    SegmentedVision,
 }
 
 impl SensorUnit {
@@ -54,6 +66,7 @@ impl SensorUnit {
         Self::SmartImu,
         Self::CartesianPosition,
         Self::SimpleVision,
+        Self::SegmentedVision,
     ];
 
     /// The table entry of this unit.
@@ -72,6 +85,7 @@ impl SensorUnit {
             Self::SmartImu => &SMART_IMU,
             Self::CartesianPosition => &CARTESIAN_POSITION,
             Self::SimpleVision => &SIMPLE_VISION,
+            Self::SegmentedVision => &SEGMENTED_VISION,
         }
     }
 }
@@ -142,8 +156,7 @@ const ANALOG_GPIO: UnitDefinition = UnitDefinition {
     firing_threshold: 1.0,
     holds_last_frame: true,
     coder: CoderRule::Percentage,
-    // The size does not match the coding of one column, as in the old core
-    areas: &[area(ONE_UNSIGNED, [60, 0, -10], [8, 8, 1], [1, 1, 1], [1024, 1024, 1])],
+    areas: &[area(ONE_UNSIGNED, [60, 0, -10], [1, 1, 10], [1, 1, 1], [1024, 1024, 1024])],
 };
 
 const DIGITAL_GPIO: UnitDefinition = UnitDefinition {
@@ -233,4 +246,23 @@ const SIMPLE_VISION: UnitDefinition = UnitDefinition {
     holds_last_frame: false,
     coder: CoderRule::Picture,
     areas: &[area(CodingRule::Picture, [-100, 30, 0], [128, 128, 3], [1, 1, 1], [4096, 4096, 3])],
+};
+
+const SEGMENTED_VISION: UnitDefinition = UnitDefinition {
+    name: "Segmented Vision",
+    frames: AllowedFrames::Any,
+    firing_threshold: 150.0,
+    holds_last_frame: false,
+    coder: CoderRule::Picture,
+    areas: &[
+        part([-70, -70, 0], PERIPHERAL),
+        part([60, -70, 0], PERIPHERAL),
+        part([150, -70, 0], PERIPHERAL),
+        part([-70, 60, 0], PERIPHERAL),
+        part([0, 0, 0], CENTRE),
+        part([150, 60, 0], PERIPHERAL),
+        part([-70, 150, 0], PERIPHERAL),
+        part([60, 150, 0], PERIPHERAL),
+        part([150, 150, 0], PERIPHERAL),
+    ],
 };

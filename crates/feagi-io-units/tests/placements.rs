@@ -43,7 +43,10 @@ fn positions_names_and_sizes_equal_the_old_core() {
             }
 
             // Without sizes the table's defaults apply, which the speed form of a pointer is not
-            let widths_are_default = case.frames == "Incremental" || case.sizes.iter().zip(&old.areas).all(|(size, area)| *size == area.size_default);
+            // U3 (2026-12-20): the analog pin sensor has a new default size, so its defaults are not the old ones
+            let analog_pins_decided = old.direction == "sensor" && old.code == "agp";
+            let widths_are_default = !analog_pins_decided
+                && (case.frames == "Incremental" || case.sizes.iter().zip(&old.areas).all(|(size, area)| *size == area.size_default));
             if widths_are_default {
                 let by_default = CorticalUnitSpawnRequest::new(unit)
                     .with_group(case.row)
