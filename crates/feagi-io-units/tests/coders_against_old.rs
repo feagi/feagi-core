@@ -86,8 +86,11 @@ struct Fixture {
 const BUG_3_CASES: usize = 51;
 const BUG_6_CASES: usize = 120;
 
+/// Read as `f64` first, so that 1e39 becomes an infinite `f32`. Read directly, it is an error if any crate of the same build turns on
+/// `float_roundtrip` of `serde_json`.
 fn fixture() -> Fixture {
-    serde_json::from_str(include_str!("data/old_percentage_coders.json")).expect("the fixture is not valid")
+    let numbers: serde_json::Value = serde_json::from_str(include_str!("data/old_percentage_coders.json")).expect("the fixture is not JSON");
+    serde_json::from_value(numbers).expect("the fixture is not valid")
 }
 
 fn placement(fractional: bool) -> Placement {
