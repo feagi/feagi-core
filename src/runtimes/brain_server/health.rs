@@ -147,9 +147,9 @@ fn to_i64(number: u64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use feagi_genome::genome_worker::genome_server::change_hashes::ChangeHashes;
     use feagi_basis::parallelism::block_on_thread;
     use feagi_genome::genome_worker::genome_server::brain_summary::create_brain_summary_channels;
+    use feagi_genome::genome_worker::genome_server::change_hashes::ChangeHashes;
 
     fn summary_with(cortical_areas: u64) -> BrainSummary {
         BrainSummary {

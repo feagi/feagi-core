@@ -355,7 +355,11 @@ fn areas_move_to_other_groups_all_or_none_and_keep_their_id_and_mappings() {
     let sensor = ids(&brain.create_unit(unit_message("isvm", "IPU", 4, &[(0, UNSIGNED)])).unwrap()).remove(0);
     let custom = common::real_brain::base_64(&layout.areas[0].0).as_str().to_string();
     brain
-        .edit_mapping_properties(&custom, &first, json!([{"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1, "plasticity_flag": false}]))
+        .edit_mapping_properties(
+            &custom,
+            &first,
+            json!([{"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1, "plasticity_flag": false}]),
+        )
         .unwrap();
     let pairs = brain.mapping_pairs();
     assert!(pairs.contains(&[custom.clone(), first.clone()]));
@@ -367,7 +371,10 @@ fn areas_move_to_other_groups_all_or_none_and_keep_their_id_and_mappings() {
     let all = json!([
         {"cortical_id": first, "group_id": 1}, {"cortical_id": second, "group_id": 0}, {"cortical_id": third, "group_id": 2}, {"cortical_id": sensor, "group_id": 65535},
     ]);
-    assert_eq!(brain.move_groups(all).unwrap(), json!({"moved": [same(&first), same(&second), same(&sensor)]}));
+    assert_eq!(
+        brain.move_groups(all).unwrap(),
+        json!({"moved": [same(&first), same(&second), same(&sensor)]})
+    );
     for (id, group) in [(&first, 1), (&second, 0), (&third, 2), (&sensor, 65535)] {
         assert_has(&brain.area_properties(id), json!({"unit_id": group, "group_id": group}));
     }
@@ -385,13 +392,31 @@ fn areas_move_to_other_groups_all_or_none_and_keep_their_id_and_mappings() {
     let before = brain.dump(&[root, region]);
     for (moves, wanted) in [
         (json!([]), "InvalidInput"),
-        (json!([{"cortical_id": sensor, "group_id": 3}, {"cortical_id": "AQDIAAMEBcg=", "group_id": 3}]), "CorticalAreaNotFound"),
-        (json!([{"cortical_id": sensor, "group_id": 3}, {"cortical_id": custom, "group_id": 3}]), "NotOfAUnit"),
-        (json!([{"cortical_id": sensor, "group_id": 3}, {"cortical_id": sensor, "group_id": 4}]), "ListedTwice"),
+        (
+            json!([{"cortical_id": sensor, "group_id": 3}, {"cortical_id": "AQDIAAMEBcg=", "group_id": 3}]),
+            "CorticalAreaNotFound",
+        ),
+        (
+            json!([{"cortical_id": sensor, "group_id": 3}, {"cortical_id": custom, "group_id": 3}]),
+            "NotOfAUnit",
+        ),
+        (
+            json!([{"cortical_id": sensor, "group_id": 3}, {"cortical_id": sensor, "group_id": 4}]),
+            "ListedTwice",
+        ),
         // Taken by one that stays, by one listed that stays, and by another that moves
-        (json!([{"cortical_id": sensor, "group_id": 3}, {"cortical_id": first, "group_id": 2}]), "GroupTaken"),
-        (json!([{"cortical_id": first, "group_id": 2}, {"cortical_id": third, "group_id": 2}]), "GroupTaken"),
-        (json!([{"cortical_id": first, "group_id": 9}, {"cortical_id": second, "group_id": 9}]), "GroupTaken"),
+        (
+            json!([{"cortical_id": sensor, "group_id": 3}, {"cortical_id": first, "group_id": 2}]),
+            "GroupTaken",
+        ),
+        (
+            json!([{"cortical_id": first, "group_id": 2}, {"cortical_id": third, "group_id": 2}]),
+            "GroupTaken",
+        ),
+        (
+            json!([{"cortical_id": first, "group_id": 9}, {"cortical_id": second, "group_id": 9}]),
+            "GroupTaken",
+        ),
     ] {
         assert_eq!(brain.move_groups(moves.clone()), Err(json!(wanted)), "{moves}");
         assert_eq!(brain.dump(&[root, region]), before, "{wanted}");

@@ -32,7 +32,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         for &(id, group) in moves {
             let (area, _) = self.cortical_areas.get(&id).ok_or(Error::CorticalAreaNotFound(id))?;
             let current = area.unit_area.ok_or(Error::NotOfAUnit(id))?;
-            let unit_area = UnitArea::new(current.role(), current.area(), group, current.channels(), current.coding()).map_err(|_| Error::NotOfAUnit(id))?;
+            let unit_area =
+                UnitArea::new(current.role(), current.area(), group, current.channels(), current.coding()).map_err(|_| Error::NotOfAUnit(id))?;
             if moved.insert(id, unit_area).is_some() {
                 return Err(Error::ListedTwice(id));
             }
