@@ -995,6 +995,21 @@ fn learning_is_stopped_and_reset_and_a_memory_area_tells_what_it_holds_over_http
     learned["mapping_string"] = json!([]);
     assert_eq!(call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&learned)).0, 200);
     assert!(call(address, "GET", "/v1/cortical_area/cortical_map_detailed", None).1[&memory].is_null());
+
+    // A source of the memory area is only resized with a go, and the refusal says what would be forgotten
+    let input = json!({"src_cortical_area": from, "dst_cortical_area": memory, "mapping_string": [{"morphology_id": "episodic_memory", "morphology_scalar": [1, 1, 1],
+        "postSynapticCurrent_multiplier": 1.0, "plasticity_flag": false, "plasticity_constant": 1.0, "ltp_multiplier": 1.0, "ltd_multiplier": 1.0, "synaptic_delay_bursts": 1}]});
+    let (status, body) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&input));
+    assert_eq!(status, 200, "{body}");
+    let mut resize = json!({"cortical_id": from, "cortical_dimensions": [4, 1, 1]});
+    let (status, refused) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&resize));
+    let listed = &refused["ResizeForgetsMemories"]["memory_areas"][0];
+    assert_eq!((status, &listed["cortical_id"], &listed["memories"]), (400, &json!(memory), &json!(0)), "{refused}");
+    let twin = listed["twin"].clone();
+    resize["forget_memories"] = json!(true);
+    let (status, body) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&resize));
+    assert_eq!((status, &body["resized_twins"], &body["forgotten_memories"]), (200, &json!([twin]), &json!([{"cortical_id": memory, "memories": 0}])), "{body}");
+    assert_visualization_follows_areas(address);
     assert_bursting(address);
 
     block_on_thread(brain.stop()).expect("the brain server stops");

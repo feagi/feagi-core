@@ -14,6 +14,7 @@ use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D
 use core::num::NonZeroU16;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ResizeMemories;
 
 /// Where the new areas of a unit go
 pub(crate) struct NewUnitPlace {
@@ -106,7 +107,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 .find(|(_, (area, _))| area.unit_area.is_some_and(|other| other.occupies_same_place(&unit_area)));
             if let Some((&id, _)) = found {
                 if self
-                    .check_resize(&id, dimensions, unit_area.channels(), None)
+                    .check_resize(&id, dimensions, unit_area.channels(), None, ResizeMemories::Refuse)
                     .map_err(|error| Error::Resize { id, error })?
                     != ResizeNeeded::Nothing
                 {
@@ -155,7 +156,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
         let mut made = UnitAreasMade::default();
         for ToResize { id, dimensions, channels } in to_resize {
-            self.resize_cortical_area(&id, dimensions, channels, None)
+            self.resize_cortical_area(&id, dimensions, channels, None, None, ResizeMemories::Refuse)
                 .await
                 .map_err(|error| Error::Resize { id, error })?;
             made.resized.push(id);

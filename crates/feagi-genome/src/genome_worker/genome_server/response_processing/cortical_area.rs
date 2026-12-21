@@ -8,11 +8,11 @@ use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTy
 use crate::basis::cortical_unit::{choices_of_unit, AreaCoding, CorticalUnitSpawnRequest, Frames, Placement, SensorUnit, Unit, UnitArea};
 use crate::data::genomes::designer::{
     voxel_dimensions, CloneCorticalAreaError, CreateCorticalAreaError, CreateCorticalUnitError, DeleteCorticalAreasError, GenomeConnectomeEditError, GenomeDesigner, MoveGroupsError, NewUnitPlace, ReplaceMappingError, ResizeCorticalAreaError,
-    SetCorticalPropertiesError, UnitAreasMade,
+    ResizeNeeded, ResizedForMemories, SetCorticalPropertiesError, UnitAreasMade,
 };
 use crate::genome_worker::genome_server::requests::unit_codes;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditError;
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeError;
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeError, ResizeMemories, MOST_AREAS_PER_RESIZE};
 use crate::data::containers::cortical_area::CorticalAreaContainer;
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 // Regions can be cloned too, so these names are in the prelude twice
@@ -685,9 +685,7 @@ async fn check_cortical_area_changes<FIQ: FeagiIndexQuantization>(
     if changes.neurons_per_voxel.is_some_and(|density| density != dimensions_and_density(area).1) {
         return Err(EditCorticalAreaFeagiRequestMessageError::DensityNotSupported);
     }
-    if let Some((dimensions, channels)) = requested_size(graph, cortical_id, changes)? {
-        graph.check_resize(cortical_id, dimensions, channels, changes.neurons_per_voxel).map_err(resize_error)?;
-    }
+    check_requested_size(graph, cortical_id, changes).await?;
     Ok(())
 }
 
@@ -745,6 +743,47 @@ fn parameter_schema<FIQ: FeagiIndexQuantization>(
         parameter.current_value = Some(area.get(&parameter.key).cloned().unwrap_or_default());
     }
     Ok(ReadParameterSchemaFeagiRequestMessageResponse { cortical_id: Some(id.clone()), area_group: Some(area_group), categories, parameters })
+}
+
+/// What the size asked for comes to. None if none was. If memories would be forgotten without a go, the refusal says which
+async fn check_requested_size<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    cortical_id: &CorticalIdentifier,
+    changes: &CorticalAreaChanges,
+) -> Result<Option<(RequestedSize, ResizeNeeded)>, EditCorticalAreaFeagiRequestMessageError> {
+    let Some(size) = requested_size(graph, cortical_id, changes)? else { return Ok(None) };
+    let (dimensions, channels) = size;
+    match graph.check_resize(cortical_id, dimensions, channels, changes.neurons_per_voxel, resize_memories(changes)) {
+        Ok(needed) => Ok(Some((size, needed))),
+        Err(ResizeCorticalAreaError::ResizeForgetsMemories(_)) => Err(memories_to_forget(graph, cortical_id).await),
+        Err(error) => Err(resize_error(error)),
+    }
+}
+
+/// Memory areas only forget if the caller says so
+fn resize_memories(changes: &CorticalAreaChanges) -> ResizeMemories {
+    match changes.forget_memories {
+        Some(true) => ResizeMemories::Forget,
+        Some(false) | None => ResizeMemories::Refuse,
+    }
+}
+
+/// The refusal of a resize that makes memory areas forget, with how many memories each holds now
+async fn memories_to_forget<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, cortical_id: &CorticalIdentifier) -> EditCorticalAreaFeagiRequestMessageError {
+    use EditCorticalAreaFeagiRequestMessageError as Error;
+    let mut memory_areas = heapless::Vec::new();
+    let forgetting = graph.memories_forgotten_with(cortical_id);
+    for area in forgetting.iter().take(MOST_MEMORY_AREAS_LISTED) {
+        let Ok(Some(report)) = graph.query_memory_area(&area.memory).await else { return Error::ConnectomeEditFailed };
+        let _ = memory_areas.push(MemoryAreaToForget {
+            cortical_id: area.memory.to_base_64(),
+            memories: report.memories,
+            twin: area.twin.map(|twin| twin.to_base_64()),
+            learned_directly: area.learned_directly,
+        });
+    }
+    let not_listed = u32::try_from(forgetting.len() - memory_areas.len()).unwrap_or(u32::MAX);
+    Error::ResizeForgetsMemories { memory_areas, not_listed }
 }
 
 /// The keys of [`CorticalAreaChanges`] that only a memory area has
@@ -887,6 +926,10 @@ fn resize_error<FIQ: FeagiIndexQuantization>(error: ResizeCorticalAreaError<FIQ>
         ResizeCorticalAreaError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
         ResizeCorticalAreaError::CoreAreaNotResizable(_) => Error::CoreAreaNotResizable,
         ResizeCorticalAreaError::ResizeAreaFeedsMemory(_) => Error::ResizeAreaFeedsMemory,
+        // `memories_to_forget` says which. It is asked for whenever the check refuses, and only what passed the check is resized
+        ResizeCorticalAreaError::ResizeForgetsMemories(_) => Error::ResizeForgetsMemories { memory_areas: heapless::Vec::new(), not_listed: 0 },
+        ResizeCorticalAreaError::TooManyAreas(_) => Error::ResizeTooManyAreas { most: MOST_AREAS_PER_RESIZE as u32 },
+        ResizeCorticalAreaError::MismatchedNeuronModel(_) => Error::UnsupportedNeuronModel,
         ResizeCorticalAreaError::UnitAreaNotResizable(_) => Error::UnitAreaNotResizable,
         ResizeCorticalAreaError::AreaHasNoChannels(_) => Error::AreaHasNoChannels,
         ResizeCorticalAreaError::ChannelsUnknown(_) => Error::ChannelsUnknown,
@@ -905,17 +948,23 @@ fn resize_error<FIQ: FeagiIndexQuantization>(error: ResizeCorticalAreaError<FIQ>
     }
 }
 
-/// Applies everything given. What can be known is checked first. Then the neural parameters go, then the dimensions, then the
-/// rest, which only the genome knows of
+/// Applies everything given. What can be known is checked first. Then the neural parameters and the dimensions go, in one step if the area
+/// gets other neurons, so that the connectome takes both or none. Then the rest, which only the genome knows of
 async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     cortical_id: &CorticalIdentifier,
     changes: &CorticalAreaChanges,
-) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
+) -> Result<ResizedForMemories, EditCorticalAreaFeagiRequestMessageError> {
     use EditCorticalAreaFeagiRequestMessageError as Error;
 
     check_cortical_area_changes(graph, cortical_id, changes).await?;
-    if let Some(properties) = edited_neural_properties(graph, cortical_id, changes)? {
+    let size = check_requested_size(graph, cortical_id, changes).await?;
+    let mut properties = edited_neural_properties(graph, cortical_id, changes)?;
+    let with_the_size = match &size {
+        Some((_, ResizeNeeded::Neurons(_))) => properties.take(),
+        Some((_, ResizeNeeded::Nothing | ResizeNeeded::ChannelsOnly(_))) | None => None,
+    };
+    if let Some(properties) = properties {
         graph
             .set_editable_cortical_properties(cortical_id, properties)
             .await
@@ -926,8 +975,12 @@ async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
                 SetCorticalPropertiesError::Connectome(_) => Error::ConnectomeEditFailed,
             })?;
     }
-    if let Some((dimensions, channels)) = requested_size(graph, cortical_id, changes)? {
-        graph.resize_cortical_area(cortical_id, dimensions, channels, changes.neurons_per_voxel).await.map_err(resize_error)?;
+    let mut resized = ResizedForMemories::default();
+    if let Some(((dimensions, channels), _)) = size {
+        resized = graph
+            .resize_cortical_area(cortical_id, dimensions, channels, changes.neurons_per_voxel, with_the_size, resize_memories(changes))
+            .await
+            .map_err(resize_error)?;
     }
 
     // Only the genome knows of these
@@ -941,7 +994,13 @@ async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
     if let Some(position) = position_2d_if_defined(changes.coordinates_2d) {
         area.positioning.position_2d = position;
     }
-    Ok(())
+    Ok(resized)
+}
+
+/// What a resize did for memory areas, as the answer names it
+fn forgotten_and_twins(resized: &ResizedForMemories) -> (Vec<ForgottenMemories>, Vec<CorticalIdentifierBase64>) {
+    let forgotten = resized.forgotten.iter().map(|(memory, memories)| ForgottenMemories { cortical_id: memory.to_base_64(), memories: *memories });
+    (forgotten.collect(), resized.twins.iter().map(|twin| twin.to_base_64()).collect())
 }
 
 async fn edit_cortical_area<FIQ: FeagiIndexQuantization>(
@@ -950,12 +1009,14 @@ async fn edit_cortical_area<FIQ: FeagiIndexQuantization>(
 ) -> Result<CorticalAreaEdited, EditCorticalAreaFeagiRequestMessageError> {
     let cortical_id = find_cortical_id(graph, &edit.cortical_id).ok_or(EditCorticalAreaFeagiRequestMessageError::CorticalAreaNotFound)?;
     refuse_other_fields(graph, &cortical_id, &edit.changes, edit.others.iter())?;
-    change_cortical_area(graph, &cortical_id, &edit.changes).await?;
+    let (forgotten_memories, resized_twins) = forgotten_and_twins(&change_cortical_area(graph, &cortical_id, &edit.changes).await?);
     Ok(CorticalAreaEdited {
         // The old core's text, which programs may compare against
         message: "Cortical area updated".to_string(),
         cortical_id: edit.cortical_id.clone(),
         previous_cortical_id: edit.cortical_id.to_string(),
+        forgotten_memories,
+        resized_twins,
     })
 }
 
@@ -985,13 +1046,28 @@ async fn edit_multiple_cortical_areas<FIQ: FeagiIndexQuantization>(
 
     // TODO send these to the connectome together. Currently each waits for its own reply, and resumes
     //  the connectome after
+    let mut all = ResizedForMemories::default();
     for (cortical_id, changes) in &edits {
-        change_cortical_area(graph, cortical_id, changes).await?;
+        let resized = change_cortical_area(graph, cortical_id, changes).await?;
+        for (memory, memories) in resized.forgotten {
+            match all.forgotten.iter_mut().find(|(known, _)| *known == memory) {
+                Some((_, sum)) => *sum = sum.saturating_add(memories),
+                None => all.forgotten.push((memory, memories)),
+            }
+        }
+        for twin in resized.twins {
+            if !all.twins.contains(&twin) {
+                all.twins.push(twin);
+            }
+        }
     }
+    let (forgotten_memories, resized_twins) = forgotten_and_twins(&all);
 
     Ok(MultiCorticalAreaEdited {
         message: format!("Updated {} cortical areas", edit.cortical_id_list.len()),
         cortical_ids: edit.cortical_id_list.iter().map(|id| id.as_str()).collect::<Vec<_>>().join(", "),
+        forgotten_memories,
+        resized_twins,
     })
 }
 

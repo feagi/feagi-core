@@ -176,7 +176,7 @@ pub(super) fn area_parameters() -> Vec<AreaParameter> {
         AreaParameter {
             aliases: texts(&["dimensions"]),
             fields: items("Voxels", Integer, Some(1.0)),
-            ..structural("cortical_dimensions", "Dimensions", Array, Summary, RESIZABLE_GROUPS, "Size of the area, [x, y, z]. The width of a sensor or motor area is shared evenly by its channels. Not for areas that feed a memory area. What the synapses learned is lost.")
+            ..structural("cortical_dimensions", "Dimensions", Array, Summary, RESIZABLE_GROUPS, "Size of the area, [x, y, z]. The width of a sensor or motor area is shared evenly by its channels. Memory areas that learned from it have to forget, which the edit must allow. What the synapses learned is lost.")
         },
         AreaParameter {
             fields: items("Voxels", Integer, Some(1.0)),

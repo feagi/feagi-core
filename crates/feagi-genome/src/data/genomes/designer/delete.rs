@@ -184,7 +184,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             }
         }
 
-        self.move_visualization_starts(moved.freed_start, moved.freed_bytes, moved.visualization_change_counter, None);
+        self.move_visualization_starts(moved.freed_start, moved.freed_bytes, moved.visualization_change_counter, &[]);
     }
 
     /// Whether a mapping, a learned mapping, a memory input or the playback of a twin leads from one area to the other
@@ -194,17 +194,17 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             || self.memory_inputs.iter().any(|(input_id, input)| (input_id.source == *from && input_id.memory == *to) || (input_id.memory == *from && input.twin == Some(*to)))
     }
 
-    /// The areas that started behind the freed bytes start that many bytes earlier. `except` is an area that is placed by other means
+    /// The areas that started behind the freed bytes start that many bytes earlier. `except` are areas that are placed by other means
     pub(super) fn move_visualization_starts(
         &mut self,
         freed_start: NeuronVisualizationVoxelByteIndex<FIQ::NeuronIndexCountQuant>,
         freed_bytes: NeuronVisualizationVoxelByteIndex<FIQ::NeuronIndexCountQuant>,
         change_counter: VisualizationStructureChangeCounter,
-        except: Option<&CorticalIdentifier>,
+        except: &[CorticalIdentifier],
     ) {
         let (freed_start, freed_bytes) = (freed_start.quant_to_usize(), freed_bytes.quant_to_usize());
         for (id, (_, context)) in self.cortical_areas.iter_mut() {
-            if Some(id) == except {
+            if except.contains(id) {
                 continue;
             }
             let CorticalAreaVisualizationContext::DimensionalVoxelIndex(start) = &mut context.visualization_array_read_start_index;

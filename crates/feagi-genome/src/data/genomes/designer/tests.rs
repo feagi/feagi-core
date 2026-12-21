@@ -50,7 +50,7 @@ use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstEngineNeuronIo;
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
 use feagi_connectome::connectome_burst::npu_workers::std_single_engine::NeuronProcessorSingleEngineWorkerBuilder;
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepEnum};
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepEnum, ResizeMemories};
 use feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
@@ -480,7 +480,7 @@ impl TestBrain {
     }
 
     fn resize(&mut self, area: &CorticalIdentifier, dimensions: [u32; 3]) -> Result<(), ResizeCorticalAreaError<F>> {
-        block_on_thread(self.designer.resize_cortical_area(area, dimensions, None, None))
+        block_on_thread(self.designer.resize_cortical_area(area, dimensions, None, None, None, ResizeMemories::Refuse)).map(|_| ())
     }
 
     fn start_of(&self, area: &CorticalIdentifier) -> usize {
@@ -1036,6 +1036,64 @@ fn resizing_to_the_same_size_does_nothing_even_for_an_area_that_can_not_be_resiz
 }
 
 #[test]
+fn a_source_is_resized_with_all_its_twins_and_every_memory_area_that_hangs_on_it_forgets() {
+    // The twin of S is watched too and has a twin itself, another memory area watches the first, and S and its twin are connected
+    let (mut builder, ids) = builder_without_mappings(false, &[]);
+    let add = |builder: &mut GenomeBuilder<F>, name: &str, id, neurogenesis| {
+        builder.add_cortical_area_with_neurogenesis_and_specific_id(GenomeObjectMetadata::new(name.to_string(), String::new()), Default::default(), ids.region, id, neurogenesis).unwrap()
+    };
+    let memory = || CSTProcessingMemory::new_default_spawning_request_for::<F, NMMemoryFireHashingQuantStandard32Bit>(()).export_internal_neurogenesis();
+    let of_twin = add(&mut builder, "Of the twin", id::<CSTProcessingMemory>(20), memory());
+    let of_memory = add(&mut builder, "Of the memory", id::<CSTProcessingMemory>(21), memory());
+    let apart = add(&mut builder, "Apart", id::<CSTProcessingMemory>(22), memory());
+    let second_twin = add(&mut builder, "Second twin", id::<CSTProcessingInterconnect>(23), interconnect([2, 1, 2]));
+    builder.add_memory_input(ids.twin, of_twin, Some(second_twin)).unwrap();
+    builder.add_memory_input(ids.memory, of_memory, None).unwrap();
+    builder.add_memory_input(ids.b, apart, None).unwrap();
+    map_all_to_all(&mut builder, ids.s, [2, 1, 2], ids.twin, [2, 1, 2]);
+    map_all_to_all(&mut builder, ids.twin, [2, 1, 2], ids.s, [2, 1, 2]);
+    map_all_to_all(&mut builder, second_twin, [2, 1, 2], ids.d, [1, 1, 4]);
+    let mut brain = TestBrain::new(builder.export_as_storage_genome_lite());
+
+    let before = dump(&brain.designer);
+    assert!(matches!(brain.resize(&ids.s, [3, 1, 2]), Err(ResizeCorticalAreaError::ResizeForgetsMemories(id)) if id == ids.s));
+    assert_eq!(dump(&brain.designer), before);
+    let named = brain.designer.memories_forgotten_with(&ids.s);
+    assert_eq!(named[0].memory, ids.memory, "the one that watches the area itself comes first");
+    let named: HashMap<CorticalIdentifier, (Option<CorticalIdentifier>, bool)> = named.into_iter().map(|area| (area.memory, (area.twin, area.learned_directly))).collect();
+    assert_eq!(named, HashMap::from([(ids.memory, (Some(ids.twin), true)), (of_twin, (Some(second_twin), false)), (of_memory, (None, false))]));
+
+    brain.steps_sent();
+    for dimensions in [[3, 1, 2], [1, 1, 1], [2, 2, 2]] {
+        let resized = block_on_thread(brain.designer.resize_cortical_area(&ids.s, dimensions, None, None, None, ResizeMemories::Forget)).unwrap();
+        assert_eq!(resized.twins, [ids.twin, second_twin]);
+        let mut forgotten: Vec<CorticalIdentifier> = resized.forgotten.iter().map(|(memory, _)| *memory).collect();
+        let mut wanted = vec![ids.memory, of_twin, of_memory];
+        for list in [&mut forgotten, &mut wanted] {
+            list.sort_by_key(|id| id.to_string());
+        }
+        assert_eq!(forgotten, wanted);
+        for area in [ids.s, ids.twin, second_twin] {
+            let CorticalLayoutContextEnum::Voxel(layout) = brain.designer.cortical_areas[&area].0.neurogenesis.get_layout_cortical_context::<F>() else { panic!("not voxels") };
+            assert_eq!([0, 1, 2].map(|axis| layout.as_slice()[axis].quant_to_u32_unchecked()), dimensions);
+        }
+        brain.check_counts();
+        brain.check_visualization();
+        assert!(matches!(brain.designer.state, DesignerGenomeState::Running));
+    }
+    assert_eq!(brain.steps_sent(), 3, "each resize is one step");
+
+    // Something connected to the brain uses a twin, so the source stays as well
+    brain.designer.note_areas_used_by_agent(3, vec![second_twin]);
+    let before = dump(&brain.designer);
+    let error = block_on_thread(brain.designer.resize_cortical_area(&ids.s, [3, 1, 2], None, None, None, ResizeMemories::Forget)).unwrap_err();
+    assert!(matches!(error, ResizeCorticalAreaError::AreaUsedByAgent(area) if area == second_twin), "{error:?}");
+    assert_eq!(dump(&brain.designer), before, "nothing of the chain changed");
+    assert_eq!(brain.steps_sent(), 0, "nothing was forgotten");
+    brain.stop();
+}
+
+#[test]
 fn every_refused_resize_changes_nothing_and_leaves_the_engine_bursting() {
     let (genome, ids) = genome();
     let mut brain = TestBrain::new(genome);
@@ -1045,7 +1103,7 @@ fn every_refused_resize_changes_nothing_and_leaves_the_engine_bursting() {
         (id::<CSTProcessingInterconnect>(99), [2, 2, 2], "CorticalAreaNotFound"),
         (ids.power, [2, 2, 2], "CoreAreaNotResizable"),
         (ids.memory, [2, 2, 2], "ResizeAreaFeedsMemory"),
-        (ids.s, [3, 3, 3], "ResizeAreaFeedsMemory"),
+        (ids.s, [3, 3, 3], "ResizeForgetsMemories"),
         (ids.twin, [3, 3, 3], "ResizeAreaFeedsMemory"),
         (ids.d, [3, 3, 3], "AreaUsedByAgent"),
         (ids.c, [0, 2, 2], "InvalidDimensions"),
@@ -1058,7 +1116,7 @@ fn every_refused_resize_changes_nothing_and_leaves_the_engine_bursting() {
         assert_eq!(dump(&brain.designer), before, "{name} changed the genome");
         assert!(matches!(brain.designer.state, DesignerGenomeState::Running), "{name} left the engine paused");
     }
-    let error = block_on_thread(brain.designer.resize_cortical_area(&ids.c, [3, 3, 3], None, Some(2))).unwrap_err();
+    let error = block_on_thread(brain.designer.resize_cortical_area(&ids.c, [3, 3, 3], None, Some(2), None, ResizeMemories::Forget)).unwrap_err();
     assert!(matches!(error, ResizeCorticalAreaError::DensityNotSupported));
     assert_eq!(dump(&brain.designer), before);
     // The connectome says it would be too large: an area with no mappings, so only the neurons count
@@ -2003,7 +2061,7 @@ fn a_resized_area_keeps_its_leak_and_its_mappings_keep_their_delays() {
     let (genome, driven, targets) = leak_genome(both_leaks(), delays, 2.0);
     let mut brain = OwnedEngine::new(genome);
     // Every mapping is made again: Driven is an end of all four
-    block_on_thread(brain.designer.resize_cortical_area(&driven, [2, 1, 1], None, None)).unwrap();
+    block_on_thread(brain.designer.resize_cortical_area(&driven, [2, 1, 1], None, None, None, ResizeMemories::Refuse)).unwrap();
     assert_eq!(brain.designer.cortical_areas[&driven].0.get_leak(), Some(both_leaks()));
     for (target, delay) in targets.iter().zip(delays) {
         let pair = CorticalMappingVoxelToVoxelIdentifier { source: driven, destination: *target };

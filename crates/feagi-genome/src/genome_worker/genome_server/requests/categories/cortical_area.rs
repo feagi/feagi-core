@@ -396,11 +396,16 @@ pub struct CorticalAreaChanges {
     pub cortical_name: Option<String>,
     /// Position [x, y, z] or {"x", "y", "z"}
     pub coordinates_3d: Option<CorticalPosition3d>,
-    /// New dimensions, [x, y, z] or {"x", "y", "z"}. The same as now changes nothing. Not for core and memory areas, and not for areas that
-    /// feed a memory area. The width of a sensor or motor area is shared evenly by its channels. Has to agree with
+    /// New dimensions, [x, y, z] or {"x", "y", "z"}. The same as now changes nothing. Not for core and memory areas, and not for twins,
+    /// which get the size of their source. An area that feeds a memory area needs `forget_memories`.
+    /// The width of a sensor or motor area is shared evenly by its channels. Has to agree with
     /// `cortical_dimensions_per_device` if both are given. Neurorobotics Studio calls it `dimensions`
     #[serde(alias = "dimensions")]
     pub cortical_dimensions: Option<CorticalDimensions>,
+    /// Whether memory areas may forget all their memories for the new size given beside it, as the memories name the neurons of the area
+    /// by place. Without it, or if false, such a resize is refused as `ResizeForgetsMemories`, which says what would be forgotten
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forget_memories: Option<bool>,
     /// Sensor and motor areas only: new dimensions of one channel, which times the number of channels in x are those of the area
     pub cortical_dimensions_per_device: Option<CorticalDimensions>,
     /// Sensor and motor areas only: new number of channels. Each keeps its dimensions if no others are given
@@ -488,6 +493,20 @@ pub struct CorticalAreaEdited {
     pub cortical_id: CorticalIdentifierBase64,
     /// ID before the update
     pub previous_cortical_id: String,
+    /// The memory areas that forgot their memories for the new size. Left out if none did
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forgotten_memories: Vec<ForgottenMemories>,
+    /// The twins that got the new size of their source. Left out if none did
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resized_twins: Vec<CorticalIdentifierBase64>,
+}
+
+/// A memory area that forgot, or would forget, everything it holds
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ForgottenMemories {
+    pub cortical_id: CorticalIdentifierBase64,
+    /// How many memories it held, or holds now
+    pub memories: u32,
 }
 
 /// An edit of several cortical areas, as the flat body the Brain Visualizer sends
@@ -510,6 +529,12 @@ pub struct MultiCorticalAreaEdited {
     pub message: String,
     /// Comma-separated IDs of the updated areas
     pub cortical_ids: String,
+    /// As in [`CorticalAreaEdited`], of every edit. An area that forgot for more than one of them is there once, with all it forgot
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forgotten_memories: Vec<ForgottenMemories>,
+    /// As in [`CorticalAreaEdited`], of every edit
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resized_twins: Vec<CorticalIdentifierBase64>,
 }
 
 /// An area of a sensor or motor unit, and the group it goes to
@@ -593,6 +618,22 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 /// The names of keys of a request. A fixed size, so that the error holding it has one
 pub type FieldNames = heapless::String<96>;
 
+/// The most memory areas [`EditCorticalAreaFeagiRequestMessageError::ResizeForgetsMemories`] lists
+pub const MOST_MEMORY_AREAS_LISTED: usize = 16;
+
+/// A memory area that would forget if an area is resized
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MemoryAreaToForget {
+    pub cortical_id: CorticalIdentifierBase64,
+    /// How many memories it holds now
+    pub memories: u32,
+    /// The twin of the area that plays them back, which would get the new size too. Null if it has none
+    pub twin: Option<CorticalIdentifierBase64>,
+    /// True if it learned from the area itself. False if it did only through another memory area: from one that forgets, or from what one
+    /// plays back. Those that learned from the area come first
+    pub learned_directly: bool,
+}
+
 /// Why a cortical area could not be changed. Written by hand, as it holds numbers the generated ones can't
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, thiserror::Error)]
 pub enum EditCorticalAreaFeagiRequestMessageError {
@@ -616,8 +657,17 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     ConnectomeEditFailed,
     #[error("Core areas can't be resized")]
     CoreAreaNotResizable,
-    #[error("Memory areas, the sources of memory areas and their twins can't be resized yet")]
+    #[error("Memory areas have no size, and a twin gets the size of its source")]
     ResizeAreaFeedsMemory,
+    #[error("Memory areas would forget all their memories: {} listed, {not_listed} more. Ask again with forget_memories to go on", memory_areas.len())]
+    ResizeForgetsMemories {
+        /// A fixed size, so that the error holding it has one
+        memory_areas: heapless::Vec<MemoryAreaToForget, MOST_MEMORY_AREAS_LISTED>,
+        /// How many more there are than the list has room for
+        not_listed: u32,
+    },
+    #[error("Too many areas would be resized together, or too many memory areas would forget. The most is {most} of each")]
+    ResizeTooManyAreas { most: u32 },
     #[error("The area is a sensor or motor area, but it is not known of which unit")]
     UnitAreaNotResizable,
     #[error("dev_count and cortical_dimensions_per_device are only for areas of sensor and motor units")]

@@ -7,6 +7,7 @@ use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::processing::CTProcessingEnum;
 use crate::basis::cortical_area::sensor::CTSensorEnum;
 use crate::basis::cortical_area::{CorticalSubType, CorticalTypedEnum, CorticalTypedGenerator};
+use crate::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier;
 use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingEntryContainer;
 use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
 use crate::basis::cortical_unit::{request_of_area, RequestError, UnitArea};
@@ -32,7 +33,9 @@ use feagi_connectome::connectome_basis::visualization::CorticalAreaVisualization
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeResultantCorticalAreaResize, ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepResultantEnum, ResizeMemories,
+    MOST_AREAS_PER_RESIZE,
 };
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMCorticalPropertiesTag;
 
 /// The dimensions of an area with a single neuron per voxel. None if any are zero, or if there would be more neurons than can be
 /// indexed
@@ -51,8 +54,14 @@ pub(crate) enum ResizeCorticalAreaError<FIQ: FeagiIndexQuantization> {
     CorticalAreaNotFound(CorticalIdentifier),
     #[error("Cortical area {0} is a core area")]
     CoreAreaNotResizable(CorticalIdentifier),
-    #[error("Cortical area {0} is a memory area, a source of one or a twin")]
+    #[error("Cortical area {0} is a memory area, which has no size, or a twin, which has the size of its source")]
     ResizeAreaFeedsMemory(CorticalIdentifier),
+    #[error("Cortical area {0} is a source of a memory area, which would forget its memories")]
+    ResizeForgetsMemories(CorticalIdentifier),
+    #[error("More than {MOST_AREAS_PER_RESIZE} areas would be resized with cortical area {0}, or as many memory areas would forget")]
+    TooManyAreas(CorticalIdentifier),
+    #[error("The settings are not of the neuron model of cortical area {0}")]
+    MismatchedNeuronModel(CorticalIdentifier),
     #[error("Cortical area {0} is a sensor or motor area, but not known to be of any unit")]
     UnitAreaNotResizable(CorticalIdentifier),
     #[error("Only an area of a sensor or motor unit has channels, which {0} is not")]
@@ -99,7 +108,26 @@ pub(crate) enum ResizeNeeded {
     Neurons(Option<UnitArea>),
 }
 
-/// One mapping entry of the resized area, made again for the new size
+/// A memory area that forgets if an area is resized
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ForgettingMemoryArea {
+    pub memory: CorticalIdentifier,
+    /// The twin it has of the area, or of another twin of it
+    pub twin: Option<CorticalIdentifier>,
+    /// Whether it watches the area itself. Otherwise it watches a twin of it or another memory area that forgets
+    pub learned_directly: bool,
+}
+
+/// What was done along with the resize of an area that feeds memory areas. Empty for any other
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct ResizedForMemories {
+    /// The twins of the area, which got its size
+    pub(crate) twins: Vec<CorticalIdentifier>,
+    /// The memory areas that forgot, and how many memories each held
+    pub(crate) forgotten: Vec<(CorticalIdentifier, u32)>,
+}
+
+/// One mapping entry of a resized area, made again for the new size
 struct RebuiltEntry<FIQ: FeagiIndexQuantization> {
     mapping: CorticalMappingVoxelToVoxelIdentifier,
     entry: MappingEntryID,
@@ -116,13 +144,16 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Checks everything that can be known about resizing an area, changing nothing. If the area is as asked for already, there is nothing
     /// to do and nothing else matters.
     ///
-    /// `channels` is for the areas of units only, which keep the number they have if it is not given. Their width is shared evenly by them
+    /// `channels` is for the areas of units only, which keep the number they have if it is not given. Their width is shared evenly by them.
+    /// `memories` says whether memory areas may forget. If they may not, that is the last thing refused, so what may be asked for is
+    /// possible otherwise
     pub(crate) fn check_resize(
         &self,
         id: &CorticalIdentifier,
         dimensions: [u32; 3],
         channels: Option<NonZeroU16>,
         neurons_per_voxel: Option<u32>,
+        memories: ResizeMemories,
     ) -> Result<ResizeNeeded, ResizeCorticalAreaError<FIQ>> {
         use ResizeCorticalAreaError as Error;
         if self.is_engine_damaged {
@@ -156,16 +187,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         if matches!(id, CorticalIdentifier::Foundation(_)) {
             return Err(Error::CoreAreaNotResizable(*id));
         }
-        // TODO editing memory areas has to lift this. A twin has to be resized with its source, and what a memory area stored names
-        //  neurons by their place
-        if CSTProcessingMemory::owns_cortical_identifier(id) || self.memory_inputs.iter().any(|(input_id, input)| input_id.source == *id || input.twin == Some(*id)) {
+        if CSTProcessingMemory::owns_cortical_identifier(id) || self.memory_inputs.values().any(|input| input.twin == Some(*id)) {
             return Err(Error::ResizeAreaFeedsMemory(*id));
         }
         if unit_area.is_none() && matches!(id, CorticalIdentifier::Sensor(_) | CorticalIdentifier::Motor(_)) {
             return Err(Error::UnitAreaNotResizable(*id));
         }
-        if self.is_used_by_agent(id) {
-            return Err(Error::AreaUsedByAgent(*id));
+        let resized = self.areas_resized_with(id);
+        if let Some(used) = resized.iter().find(|area| self.is_used_by_agent(area)) {
+            return Err(Error::AreaUsedByAgent(*used));
         }
         if voxel_dimensions::<FIQ>(dimensions).is_none() {
             return Err(Error::InvalidDimensions);
@@ -177,45 +207,119 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Err(Error::InvalidDimensions);
         }
         let new_unit_area = unit_area.map(|unit_area| resized_unit_area(id, &unit_area, dimensions, channels)).transpose()?;
+        let forgetting = self.memory_areas_forgetting(&resized);
+        if resized.len() > MOST_AREAS_PER_RESIZE || forgetting.len() > MOST_AREAS_PER_RESIZE {
+            return Err(Error::TooManyAreas(*id));
+        }
+        if memories == ResizeMemories::Refuse && !forgetting.is_empty() {
+            return Err(Error::ResizeForgetsMemories(*id));
+        }
         Ok(ResizeNeeded::Neurons(new_unit_area))
+    }
+
+    /// The area, and every area that has its size: its twins, and theirs if a memory area watches them too
+    fn areas_resized_with(&self, id: &CorticalIdentifier) -> Vec<CorticalIdentifier> {
+        self.with_followers(vec![*id], |area| self.memory_inputs.iter().filter(move |(input_id, _)| input_id.source == area).filter_map(|(_, input)| input.twin).collect())
+    }
+
+    /// The memory areas whose memories can't stay once these areas have other neurons: those that watch one of them, and those that watch
+    /// one of those, as the memories they saw are gone
+    fn memory_areas_forgetting(&self, resized: &[CorticalIdentifier]) -> Vec<CorticalIdentifier> {
+        let watching = |area| self.memory_inputs.keys().filter(move |input_id| input_id.source == area).map(|input_id| input_id.memory).collect::<Vec<_>>();
+        let first = self.in_connectome_order(resized.iter().flat_map(|area| watching(*area)).collect());
+        self.with_followers(first, watching)
+    }
+
+    /// The memory areas that forget if the area is resized, those that watch the area itself first
+    pub(crate) fn memories_forgotten_with(&self, id: &CorticalIdentifier) -> Vec<ForgettingMemoryArea> {
+        let resized = self.areas_resized_with(id);
+        let twin_of = |memory: &CorticalIdentifier| {
+            let twin_from = |source: &CorticalIdentifier| self.memory_inputs.get(&CorticalMappingMemoryInputIdentifier { source: *source, memory: *memory })?.twin;
+            resized.iter().find_map(twin_from)
+        };
+        let watches_it = |memory: &CorticalIdentifier| self.memory_inputs.contains_key(&CorticalMappingMemoryInputIdentifier { source: *id, memory: *memory });
+        let mut forgetting: Vec<ForgettingMemoryArea> = self
+            .memory_areas_forgetting(&resized)
+            .into_iter()
+            .map(|memory| ForgettingMemoryArea { memory, twin: twin_of(&memory), learned_directly: watches_it(&memory) })
+            .collect();
+        forgetting.sort_by_key(|area| !area.learned_directly);
+        forgetting
+    }
+
+    /// The areas, and after them those that follow from each, and so on. Each area once, as areas can follow from each other in a ring
+    fn with_followers(&self, mut areas: Vec<CorticalIdentifier>, followers: impl Fn(CorticalIdentifier) -> Vec<CorticalIdentifier>) -> Vec<CorticalIdentifier> {
+        let mut place = 0;
+        while let Some(area) = areas.get(place).copied() {
+            for follower in self.in_connectome_order(followers(area)) {
+                if !areas.contains(&follower) {
+                    areas.push(follower);
+                }
+            }
+            place += 1;
+        }
+        areas
+    }
+
+    /// The areas in the order of the connectome, each once, so that the order doesn't depend on that of a map
+    fn in_connectome_order(&self, mut areas: Vec<CorticalIdentifier>) -> Vec<CorticalIdentifier> {
+        areas.sort_by_key(|area| self.cortical_areas.get(area).map(|(_, context)| context.cortical_area_index.quant_to_usize()));
+        areas.dedup();
+        areas
     }
 
     /// Gives a cortical area new dimensions, in the connectome then the genome, then resumes the connectome. Its neurons are made again
     /// with the settings it has, and every mapping entry from or to it is made again from its connectivity rule for the new layouts,
-    /// with what was learned in them lost. The area goes to the end of the visualization. The genome is unchanged on an error
+    /// with what was learned in them lost. The area goes to the end of the visualization. The genome is unchanged on an error.
+    ///
+    /// `properties` are new settings for the area, if it gets other neurons. If memory areas may forget, those that watch the area do, and
+    /// its twins get its size, all in the same step
     pub(crate) async fn resize_cortical_area(
         &mut self,
         id: &CorticalIdentifier,
         dimensions: [u32; 3],
         channels: Option<NonZeroU16>,
         neurons_per_voxel: Option<u32>,
-    ) -> Result<(), ResizeCorticalAreaError<FIQ>> {
+        properties: Option<NMEnum<NMCorticalPropertiesTag>>,
+        memories: ResizeMemories,
+    ) -> Result<ResizedForMemories, ResizeCorticalAreaError<FIQ>> {
         use ResizeCorticalAreaError as Error;
-        let new_unit_area = match self.check_resize(id, dimensions, channels, neurons_per_voxel)? {
-            ResizeNeeded::Nothing => return Ok(()),
+        let new_unit_area = match self.check_resize(id, dimensions, channels, neurons_per_voxel, memories)? {
+            ResizeNeeded::Nothing => return Ok(ResizedForMemories::default()),
             ResizeNeeded::ChannelsOnly(unit_area) => {
                 if let Some((area, _)) = self.cortical_areas.get_mut(id) {
                     area.unit_area = Some(unit_area);
                 }
-                return Ok(());
+                return Ok(ResizedForMemories::default());
             }
             ResizeNeeded::Neurons(unit_area) => unit_area,
         };
         let new_layout = NeuronLayoutVoxel::<FIQ>::new_with_writer::<SpatialIndexerWriterIncrementing>(voxel_dimensions::<FIQ>(dimensions).ok_or(Error::InvalidDimensions)?);
-        let (area, context) = &self.cortical_areas[id];
-        let area_index = context.cortical_area_index;
-        let new_neurogenesis = resized_neurogenesis(&area.neurogenesis, &new_layout).ok_or(Error::InvalidDimensions)?;
-        let mut rebuilt = self.rebuilt_entries(id, &new_layout)?;
+        let resized = self.areas_resized_with(id);
+        let mut new_neurogeneses: Vec<CorticalTypedGenerator<FIQ>> = Vec::with_capacity(resized.len());
+        let mut areas = Vec::with_capacity(resized.len());
+        let mut properties = properties;
+        for resized_id in &resized {
+            let (area, context) = self.cortical_areas.get(resized_id).ok_or(Error::CorticalAreaNotFound(*resized_id))?;
+            let mut neurogenesis = resized_neurogenesis(&area.neurogenesis, &new_layout).ok_or(Error::InvalidDimensions)?;
+            // The area itself is the first. Its twins keep their settings
+            if let Some(properties) = properties.take() {
+                neurogenesis = neurogenesis.with_editable_cortical_properties(properties).ok_or(Error::MismatchedNeuronModel(*resized_id))?;
+            }
+            areas.push((context.cortical_area_index, NMEnum::from(neurogenesis.clone().into_storage_or_generator::<FIQ>())));
+            new_neurogeneses.push(neurogenesis);
+        }
+        let mut rebuilt = self.rebuilt_entries(&resized, &new_layout)?;
 
         let step = ConnectomeReshapeStepCorticalAreaResize {
-            areas: vec![(area_index, NMEnum::from(new_neurogenesis.clone().into_storage_or_generator::<FIQ>()))],
+            areas,
             mappings: rebuilt.iter_mut().filter_map(|entry| Some((entry.bundle, entry.for_connectome.take()?, entry.delay))).collect(),
-            memories: ResizeMemories::Refuse,
+            memories,
         };
         let edit_paused = self.edit_will_pause();
         let sent = self.request_edit(step.into()).await;
-        let moved = match sent {
-            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaResize(ConnectomeReshapeResultantCorticalAreaResize { moved, .. }))) if moved.len() == 1 => moved,
+        let ConnectomeReshapeResultantCorticalAreaResize { moved, forgotten } = match sent {
+            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaResize(resized))) => resized,
             Ok(_) => {
                 let _ = self.resume_after_edit(edit_paused).await;
                 return Err(GenomeConnectomeEditError::from(FeagiRequestResponseError::UnexpectedResponse).into());
@@ -226,15 +330,27 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             }
         };
 
-        // Changes in maps that can't fail. One area was sent, so there is one place
-        let moved = &moved[0];
-        if let Some((area, context)) = self.cortical_areas.get_mut(id) {
-            area.neurogenesis = new_neurogenesis;
+        // Changes in maps that can't fail
+        if let Some((area, _)) = self.cortical_areas.get_mut(id) {
             area.unit_area = new_unit_area;
-            if let Some(start) = moved.new_start {
-                context.visualization_array_read_start_index = CorticalAreaVisualizationContext::DimensionalVoxelIndex(start);
-            }
         }
+        for ((resized_id, neurogenesis), moved) in resized.iter().zip(new_neurogeneses).zip(&moved) {
+            if let Some((area, context)) = self.cortical_areas.get_mut(resized_id) {
+                area.neurogenesis = neurogenesis;
+                if let Some(start) = moved.new_start {
+                    context.visualization_array_read_start_index = CorticalAreaVisualizationContext::DimensionalVoxelIndex(start);
+                }
+            }
+            // The old neurons went one area after the other, so the others move in that order
+            self.move_visualization_starts(moved.freed_start, moved.freed_bytes, moved.visualization_change_counter, &resized);
+        }
+        let forgotten = forgotten
+            .iter()
+            .filter_map(|forgot| {
+                let (memory, _) = self.cortical_areas.iter().find(|(_, (_, context))| context.cortical_area_index == forgot.memory_area)?;
+                Some((*memory, forgot.memories))
+            })
+            .collect();
         for entry in rebuilt {
             if let Some((container, _)) = self.mappings_voxel_to_voxel.get_mut(&entry.mapping) {
                 let Some(old) = container.get_mappings().get(&entry.entry) else { continue };
@@ -242,24 +358,24 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 container.get_mappings_mut().insert(entry.entry, CorticalMappingEntryContainer::new(rule, entry.for_genome, entry.delay));
             }
         }
-        self.move_visualization_starts(moved.freed_start, moved.freed_bytes, moved.visualization_change_counter, Some(id));
-        Ok(self.resume_after_edit(edit_paused).await?)
+        self.resume_after_edit(edit_paused).await?;
+        Ok(ResizedForMemories { twins: resized[1..].to_vec(), forgotten })
     }
 
-    /// Every mapping entry from or to the area, ordered by the index it has in the connectome, made again for the new layout
-    fn rebuilt_entries(&self, id: &CorticalIdentifier, new_layout: &NeuronLayoutVoxel<FIQ>) -> Result<Vec<RebuiltEntry<FIQ>>, ResizeCorticalAreaError<FIQ>> {
+    /// Every mapping entry from or to one of the areas, ordered by the index it has in the connectome, made again for their new layout
+    fn rebuilt_entries(&self, resized: &[CorticalIdentifier], new_layout: &NeuronLayoutVoxel<FIQ>) -> Result<Vec<RebuiltEntry<FIQ>>, ResizeCorticalAreaError<FIQ>> {
         use ResizeCorticalAreaError as Error;
         let mut rebuilt: Vec<RebuiltEntry<FIQ>> = Vec::new();
         for (mapping_id, (container, mapping_context)) in &self.mappings_voxel_to_voxel {
-            if mapping_id.source != *id && mapping_id.destination != *id {
+            if !resized.contains(&mapping_id.source) && !resized.contains(&mapping_id.destination) {
                 continue;
             }
             for (entry_id, entry) in container.get_mappings() {
                 let Some(bundle) = mapping_context.axon_bundle_indexes.get(entry_id) else { return Err(GenomeConnectomeEditError::from(FeagiRequestResponseError::UnexpectedResponse).into()) };
                 let rule = self.connectivity_rules.get(&entry.connectivity_rule_id()).ok_or(Error::RuleCannotSpawnMapper)?;
                 let (old_source, old_destination) = mapper_layouts(entry.synapse_model_parameters());
-                let source = if mapping_id.source == *id { new_layout.clone() } else { old_source };
-                let destination = if mapping_id.destination == *id { new_layout.clone() } else { old_destination };
+                let source = if resized.contains(&mapping_id.source) { new_layout.clone() } else { old_source };
+                let destination = if resized.contains(&mapping_id.destination) { new_layout.clone() } else { old_destination };
                 let mapper = rule.0.spawn_mapper(source, destination).map_err(|error| match error {
                     ConnectivityRuleMapperInitError::TooManySynapses => Error::TooManySynapses,
                     _ => Error::RuleCannotSpawnMapper,

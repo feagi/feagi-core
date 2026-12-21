@@ -57,7 +57,7 @@ pub(crate) use memory_edit::CreateMemoryInputError;
 pub(crate) use mapping_edit::{DeleteMappingError, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
 pub(crate) use move_groups::MoveGroupsError;
 pub(crate) use regions::{DeleteBrainRegionAndMembersError, EditBrainRegionError, MemberRelocation, RegionMember};
-pub(crate) use resize::{voxel_dimensions, ResizeCorticalAreaError};
+pub(crate) use resize::{voxel_dimensions, ResizeCorticalAreaError, ResizeNeeded, ResizedForMemories};
 pub(crate) use units::{CreateCorticalUnitError, NewUnitPlace, UnitAreasMade};
 
 pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
