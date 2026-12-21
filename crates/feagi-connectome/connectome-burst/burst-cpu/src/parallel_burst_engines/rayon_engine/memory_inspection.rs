@@ -8,8 +8,8 @@ use burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditHandler
 use burst_basis::memory_inspection::{
     ConnectomeEditQueryMemories, ConnectomeEditQueryMemory, ConnectomeEditQueryMemoryLinks, ConnectomeEditQueryMemoryNeurons,
     ConnectomeEditResultantQueryMemories, ConnectomeEditResultantQueryMemory, ConnectomeEditResultantQueryMemoryLinks,
-    ConnectomeEditResultantQueryMemoryNeurons, MOST_PER_MEMORY_PAGE, MemoriesPage, MemoryAnswer, MemoryLink, MemoryLinkDirection, MemoryLinkEnd,
-    MemoryLinksPage, MemoryNeuronsPage, MemoryPatternNeuron, MemoryReport,
+    ConnectomeEditResultantQueryMemoryNeurons, MemoriesPage, MemoryAnswer, MemoryLink, MemoryLinkDirection, MemoryLinkEnd, MemoryLinksPage,
+    MemoryNeuronsPage, MemoryPatternNeuron, MemoryReport, MOST_PER_MEMORY_PAGE,
 };
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron};

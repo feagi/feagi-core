@@ -278,7 +278,11 @@ pub(super) fn hold_learning_back(brain: &mut Brain, from: usize, to: usize, wind
 }
 
 pub(super) fn set_reward(brain: &mut Brain, is_given: bool) {
-    brain.engine.rayon_data.modulation.set_lists_for_tests(&[&[(ModulatorKind::Reward, if is_given { 1.0 } else { 0.0 })]]);
+    brain
+        .engine
+        .rayon_data
+        .modulation
+        .set_lists_for_tests(&[&[(ModulatorKind::Reward, if is_given { 1.0 } else { 0.0 })]]);
 }
 
 /// The usual scene: a source of 4 neurons that fire when told, and a memory area that watches it
@@ -1142,9 +1146,18 @@ fn a_learned_mapping_takes_its_reward_from_the_modulators_it_lists() {
     let run = |is_rewarded: bool| {
         let mut brain = ord_brain(props(3, 1, 3, 1, PlasticityMode::CoFiring));
         brain.add(DRV, 1, Kind::Input, 1.0);
-        let reward =
-            super::combined_tests::modulator(brain.area(DRV), ModulatorKind::Reward, 100.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE);
-        let target = |destination| LearnedMappingModulation { source: brain.area(MEM), destination, list: ModulatorListIndex::new(1) };
+        let reward = super::combined_tests::modulator(
+            brain.area(DRV),
+            ModulatorKind::Reward,
+            100.0,
+            ModulatorStrength::Fixed,
+            ModulatorTiming::EVERY_FIRE,
+        );
+        let target = |destination| LearnedMappingModulation {
+            source: brain.area(MEM),
+            destination,
+            list: ModulatorListIndex::new(1),
+        };
         let replace = |learned_mappings| ConnectomeReshapeStepModulationReplace {
             modulators: vec![reward],
             lists: vec![vec![ModulatorIndex::new(0)]],

@@ -109,7 +109,9 @@ impl<FIQ: FeagiIndexQuantization> AreasWithCharges<FIQ> {
         self.areas.clear();
         self.charges.clear();
         for (area, number_neurons) in areas {
-            let start = self.charges.add_area(EngineCorticalIndex::quant_from_usize_unchecked(area.quant_to_usize()), number_neurons);
+            let start = self
+                .charges
+                .add_area(EngineCorticalIndex::quant_from_usize_unchecked(area.quant_to_usize()), number_neurons);
             self.areas.push(AreaWithCharges { area, number_neurons, start });
         }
     }

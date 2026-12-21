@@ -2,18 +2,18 @@
 //! to the same bytes.
 #![cfg(feature = "legacy-genomes")]
 
-use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorStrength, ModulatorTiming};
-use feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
 use feagi_genome::basis::cortical_area::CorticalSubType;
+use feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
 use feagi_genome::data::containers::modulator::ModulatorContainer;
 use feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use migrator_legacy_v7::constants::*;
 use migrator_legacy_v7::input::{GenomeV7, OriginalHeader};
 use migrator_legacy_v7::report::{AreaEntry, ChainSummary, ConnectionEntry, ModulatorEntry};
-use migrator_legacy_v7::{migrate_to_feagi_v8_lite_or_full, Migrated};
-use serde_json::{json, Value};
+use migrator_legacy_v7::{Migrated, migrate_to_feagi_v8_lite_or_full};
+use serde_json::{Value, json};
 
 //region Helpers
 

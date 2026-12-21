@@ -181,11 +181,17 @@ fn asking_again_changes_nothing_or_completes_the_unit() {
     assert_eq!(brain.create_unit(servo(5)).unwrap_err(), refused([5, 1, 20], 5));
     let completed = brain.create_unit(servo(2)).unwrap();
     brain.check_counts();
-    assert_has(&completed, json!({"message": "Created 1 cortical areas, 2 exist already", "cortical_id": made[0], "unit_count": 3}));
+    assert_has(
+        &completed,
+        json!({"message": "Created 1 cortical areas, 2 exist already", "cortical_id": made[0], "unit_count": 3}),
+    );
     let all = ids(&completed);
     assert_eq!((&all[0], &all[2]), (&made[0], &made[2]));
     assert_eq!(completed["areas"].as_array().unwrap().len(), 1);
-    assert_has(&completed["areas"][0], json!({"cortical_id": all[1], "subunit_id": 1, "cortical_dimensions": [4, 1, 20]}));
+    assert_has(
+        &completed["areas"][0],
+        json!({"cortical_id": all[1], "subunit_id": 1, "cortical_dimensions": [4, 1, 20]}),
+    );
 
     // Another group and another coding are other units
     let mut other_group = servo(5);

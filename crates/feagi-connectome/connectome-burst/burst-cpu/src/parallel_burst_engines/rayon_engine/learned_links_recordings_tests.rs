@@ -453,7 +453,11 @@ fn play(rig: &RigRecording, spoil: Spoil, pieces: Option<usize>) -> Played {
             let level = if tick_number >= 2 { rig.bursts[tick_number - 2].reward } else { 0 };
             // List 1 has a reward and a punishment, one of which may fire
             let of_driver = |fires: bool, signal: f32| (ModulatorKind::Reward, if fires { signal } else { 0.0 });
-            brain.engine.rayon_data.modulation.set_lists_for_tests(&[&[of_driver(level == 1, 1.0), of_driver(level == -1, -1.0)]]);
+            brain
+                .engine
+                .rayon_data
+                .modulation
+                .set_lists_for_tests(&[&[of_driver(level == 1, 1.0), of_driver(level == -1, -1.0)]]);
         }
         hold_learning_back(
             &mut brain,

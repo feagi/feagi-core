@@ -197,12 +197,7 @@ fn what_a_learned_connection_does_not_have_is_refused_and_changes_nothing() {
             "LearnedConnectionMustLearn",
         ),
         (&memory, &to, json!([learned_rule(), input_rule()]), "MemoryConnectionsOneAtATime"),
-        (
-            &memory,
-            &to,
-            json!([changed(json!({"modulators": ["dopamine"]}))]),
-            "UnknownModulator",
-        ),
+        (&memory, &to, json!([changed(json!({"modulators": ["dopamine"]}))]), "UnknownModulator"),
         (
             &memory,
             &to,

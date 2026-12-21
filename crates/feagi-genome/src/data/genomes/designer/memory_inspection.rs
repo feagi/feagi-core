@@ -1,12 +1,12 @@
 //! Asks the connectome about single memories, without pausing it
 
 use super::*;
-use crate::basis::cortical_area::CorticalSubType;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::basis::cortical_area::CorticalSubType;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
 use feagi_connectome::connectome_burst::burst_basis::memory_inspection::{
     ConnectomeEditQueryMemories, ConnectomeEditQueryMemory, ConnectomeEditQueryMemoryLinks, ConnectomeEditQueryMemoryNeurons, MemoriesPage,
     MemoryAnswer, MemoryLinkDirection, MemoryLinkEnd, MemoryNeuronsPage, MemoryReport,
@@ -124,7 +124,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         };
         let memory = found(answer.0, area)?;
 
-        let mut sources: Vec<CorticalIdentifier> = self.memory_inputs.keys().filter(|input| input.memory == area).map(|input| input.source).collect();
+        let mut sources: Vec<CorticalIdentifier> = self
+            .memory_inputs
+            .keys()
+            .filter(|input| input.memory == area)
+            .map(|input| input.source)
+            .collect();
         self.sort_by_name(&mut sources);
         let mut learned_from = Vec::with_capacity(sources.len());
         for source in sources {
@@ -223,11 +228,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// By name, as people see them, and areas with the same name by ID
     fn sort_by_name(&self, areas: &mut [CorticalIdentifier]) {
         let name = |id: &CorticalIdentifier| self.cortical_areas.get(id).map(|(area, _)| area.metadata.name.as_str());
-        areas.sort_by(|a, b| {
-            name(a)
-                .cmp(&name(b))
-                .then_with(|| a.to_base_64().as_str().cmp(b.to_base_64().as_str()))
-        });
+        areas.sort_by(|a, b| name(a).cmp(&name(b)).then_with(|| a.to_base_64().as_str().cmp(b.to_base_64().as_str())));
     }
 }
 

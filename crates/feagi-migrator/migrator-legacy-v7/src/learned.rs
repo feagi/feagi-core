@@ -6,15 +6,15 @@
 use crate::constants::*;
 use crate::input::{ConnectionV7, RuleV7};
 use crate::modulators::ModulatorPlan;
-use feagi_genome::basis::modulator::ModulatorID;
-use feagi_connectome::connectome_basis::modulation::ModulatorTarget;
 use crate::plastic::properties_of;
 use crate::rules::read_delay;
+use feagi_connectome::connectome_basis::modulation::ModulatorTarget;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
     SMV2VPlasticDataAxonBundleProperties, plastic_generator_parameters,
 };
+use feagi_genome::basis::modulator::ModulatorID;
 use std::collections::BTreeMap;
 
 /// What a learned mapping is made from
@@ -54,7 +54,11 @@ fn settings_of(rule: &RuleV7, modulators: &ModulatorPlan) -> Result<LearnedSetti
     // The old connection it comes from was a memory connection
     properties.rule.is_associative = true;
     plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties.clone()).map_err(|_| SKIP_CONNECTION_LEARNED_NUMBERS_REFUSED)?;
-    Ok(LearnedSettings { properties, delay, modulators: listed.ids })
+    Ok(LearnedSettings {
+        properties,
+        delay,
+        modulators: listed.ids,
+    })
 }
 
 /// Judges the learned connections of one pair of areas, by their place in the list of the pair. The old core keeps one set of

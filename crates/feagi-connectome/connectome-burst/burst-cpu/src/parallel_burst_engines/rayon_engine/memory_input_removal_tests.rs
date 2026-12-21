@@ -11,9 +11,7 @@ use burst_basis::connectome_editing::{
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeStepMemoryInputRemove, ConnectomeReshapeStepModulationReplace, ModulatorPlacement,
 };
-use connectome_basis::modulation::{
-    ModulatorIndex, ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorListIndex, ModulatorTiming,
-};
+use connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::FiringFingerprint;
 use feagi_basis::parallelism::block_on_thread;

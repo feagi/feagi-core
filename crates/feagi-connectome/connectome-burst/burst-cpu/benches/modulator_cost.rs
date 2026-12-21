@@ -15,9 +15,7 @@ use burst_basis::connectome_reshaping::{
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
-use connectome_basis::modulation::{
-    ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming,
-};
+use connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming};
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
@@ -193,7 +191,11 @@ fn median(values: &mut [f64]) -> f64 {
 
 fn main() {
     // `cargo bench` also passes `--bench`, so the first argument that is a number is the number of rounds
-    let rounds = std::env::args().skip(1).find_map(|argument| argument.parse::<usize>().ok()).unwrap_or(DEFAULT_ROUNDS).max(1);
+    let rounds = std::env::args()
+        .skip(1)
+        .find_map(|argument| argument.parse::<usize>().ok())
+        .unwrap_or(DEFAULT_ROUNDS)
+        .max(1);
     println!("{rounds} rounds of {BURSTS_PER_ROUND} bursts per engine");
     println!("{:<52} {:>12} {:>16} {:>16}", "engine", "burst (us)", "median (+us)", "fastest (+us)");
     // The baseline of each is the same without modulators. The first is that twice, which shows how far to trust the numbers
@@ -228,6 +230,10 @@ fn main() {
             differences.push(times[1] - times[0]);
         }
         let fastest = fastest[1] - fastest[0];
-        println!("{name:<52} {:>12.2} {:>+16.3} {fastest:>+16.3}", median(&mut plain), median(&mut differences));
+        println!(
+            "{name:<52} {:>12.2} {:>+16.3} {fastest:>+16.3}",
+            median(&mut plain),
+            median(&mut differences)
+        );
     }
 }

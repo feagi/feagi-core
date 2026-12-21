@@ -1,13 +1,13 @@
 //! Looking at single memories. What the answers say is checked against scripts whose outcome is known, and against the engine's own data
 
 use super::area_removal_tests::{Brain, Kind};
-use super::learned_links_tests::{MEM, MEM2, MemorySpec, ORD, TWIN, UP, UP2, learned, links, memories, props, quiet, scene, tick, two_memories};
+use super::learned_links_tests::{learned, links, memories, props, quiet, scene, tick, two_memories, MemorySpec, MEM, MEM2, ORD, TWIN, UP, UP2};
 use super::plastic_synapses_tests::Fiq;
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantEnum};
 use burst_basis::memory_inspection::{
-    ConnectomeEditQueryMemories, ConnectomeEditQueryMemory, ConnectomeEditQueryMemoryLinks, ConnectomeEditQueryMemoryNeurons,
-    MOST_PER_MEMORY_PAGE, MemoriesPage, MemoryAnswer, MemoryLinkDirection, MemoryLinkEnd, MemoryLinksPage, MemoryNeuronsPage, MemoryReport,
+    ConnectomeEditQueryMemories, ConnectomeEditQueryMemory, ConnectomeEditQueryMemoryLinks, ConnectomeEditQueryMemoryNeurons, MemoriesPage,
+    MemoryAnswer, MemoryLinkDirection, MemoryLinkEnd, MemoryLinksPage, MemoryNeuronsPage, MemoryReport, MOST_PER_MEMORY_PAGE,
 };
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
 use feagi_basis::parallelism::block_on_thread;
@@ -51,7 +51,14 @@ fn neurons(brain: &mut Brain, area: usize, birth_number: u32, source: usize, ski
     }
 }
 
-fn linked(brain: &mut Brain, area: usize, birth_number: u32, other: usize, direction: MemoryLinkDirection, skip: u32) -> MemoryAnswer<MemoryLinksPage> {
+fn linked(
+    brain: &mut Brain,
+    area: usize,
+    birth_number: u32,
+    other: usize,
+    direction: MemoryLinkDirection,
+    skip: u32,
+) -> MemoryAnswer<MemoryLinksPage> {
     let query = ConnectomeEditQueryMemoryLinks {
         area: brain.area(area),
         birth_number,
@@ -105,18 +112,28 @@ fn a_list_has_the_memory_recalled_or_formed_last_first_with_its_ages() {
     }
     let first = page(&mut brain, MEM, 0, PAGE).unwrap();
     assert_eq!((first.area.memories, first.area.long_term), (3, 1));
-    let rows: Vec<_> = first.memories.iter().map(|m| (m.birth_number, m.recalls, m.bursts_left.is_none())).collect();
+    let rows: Vec<_> = first
+        .memories
+        .iter()
+        .map(|m| (m.birth_number, m.recalls, m.bursts_left.is_none()))
+        .collect();
     assert_eq!(rows, [(0, 2, true), (2, 0, false), (1, 0, false)]);
     let [recalled, newest, older] = [0, 1, 2].map(|at| first.memories[at]);
     assert_eq!(recalled.since_formed - recalled.since_last_recall.unwrap(), 10);
     assert_eq!((newest.since_last_recall, older.since_last_recall), (None, None));
-    assert_eq!((older.since_formed - newest.since_formed, recalled.since_formed - older.since_formed), (3, 4));
+    assert_eq!(
+        (older.since_formed - newest.since_formed, recalled.since_formed - older.since_formed),
+        (3, 4)
+    );
     assert_eq!(newest.bursts_left.unwrap() - older.bursts_left.unwrap(), 3);
 
     // A burst later all are one older, and it is there for exactly the bursts that it had left
     quiet(&mut brain, 1);
     let next = found(memory(&mut brain, MEM, 1));
-    assert_eq!((next.since_formed, next.bursts_left), (older.since_formed + 1, older.bursts_left.map(|left| left - 1)));
+    assert_eq!(
+        (next.since_formed, next.bursts_left),
+        (older.since_formed + 1, older.bursts_left.map(|left| left - 1))
+    );
     for _ in 1..next.bursts_left.unwrap() {
         quiet(&mut brain, 1);
         found(memory(&mut brain, MEM, 1));
@@ -184,7 +201,10 @@ fn a_forgotten_memory_is_never_taken_for_the_one_in_its_place() {
     quiet(&mut brain, 6);
     tick(&mut brain, &[(UP, 1)]);
     quiet(&mut brain, 1);
-    assert_eq!(memories(&brain, MEM).iter().map(|(slot, birth, _)| (*slot, *birth)).collect::<Vec<_>>(), [(0, 1)]);
+    assert_eq!(
+        memories(&brain, MEM).iter().map(|(slot, birth, _)| (*slot, *birth)).collect::<Vec<_>>(),
+        [(0, 1)]
+    );
     found(memory(&mut brain, MEM, 1));
     let out = MemoryLinkDirection::Outgoing;
     assert_eq!(memory(&mut brain, MEM, 0), MemoryAnswer::Forgotten);
@@ -262,7 +282,11 @@ fn a_memory_tells_its_links_both_ways_and_none_to_a_memory_that_is_gone() {
         let rows = links(&mut brain, MEM, MEM2);
         let to_neurons = links(&mut brain, MEM, ORD);
         for (_, birth, _) in &sources {
-            let mut wanted: Vec<_> = rows.iter().filter(|row| row.1 == *birth && is_alive(row.3)).map(|row| (row.3, row.4)).collect();
+            let mut wanted: Vec<_> = rows
+                .iter()
+                .filter(|row| row.1 == *birth && is_alive(row.3))
+                .map(|row| (row.3, row.4))
+                .collect();
             left_out += rows.iter().filter(|row| row.1 == *birth && !is_alive(row.3)).count();
             wanted.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
             let wanted: Vec<_> = wanted.into_iter().map(|(birth, weight)| (MemoryLinkEnd::Memory(birth), weight)).collect();
@@ -271,7 +295,10 @@ fn a_memory_tells_its_links_both_ways_and_none_to_a_memory_that_is_gone() {
 
             let mut wanted: Vec<_> = to_neurons.iter().filter(|row| row.1 == *birth).map(|row| (row.2, row.4)).collect();
             wanted.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-            let wanted: Vec<_> = wanted.into_iter().map(|(neuron, weight)| (MemoryLinkEnd::Neuron(neuron), weight)).collect();
+            let wanted: Vec<_> = wanted
+                .into_iter()
+                .map(|(neuron, weight)| (MemoryLinkEnd::Neuron(neuron), weight))
+                .collect();
             assert_eq!(all_links(&mut brain, MEM, *birth, ORD, MemoryLinkDirection::Outgoing), wanted);
             assert!(all_links(&mut brain, MEM, *birth, MEM2, MemoryLinkDirection::Incoming).is_empty());
         }
@@ -290,7 +317,7 @@ fn a_memory_tells_its_links_both_ways_and_none_to_a_memory_that_is_gone() {
 /// A brain that is asked everything after each burst does the same as one that is never asked
 #[test]
 fn looking_changes_nothing() {
-    use super::memory_clear_tests::{FIRST, ORDINARY, SECOND, SOURCE, brain_with_depth};
+    use super::memory_clear_tests::{brain_with_depth, FIRST, ORDINARY, SECOND, SOURCE};
     let mut asked = brain_with_depth(4, true, true, 2);
     let mut left_alone = brain_with_depth(4, true, true, 2);
     let mut memories_seen = 0;

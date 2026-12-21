@@ -3,8 +3,8 @@
 
 mod common;
 
-use common::real_brain::{Layout, RealBrain, WAIT_LIMIT, base_64, genome};
-use serde_json::{Value, json};
+use common::real_brain::{base_64, genome, Layout, RealBrain, WAIT_LIMIT};
+use serde_json::{json, Value};
 use std::time::Instant;
 
 fn brain() -> (RealBrain, Layout) {
@@ -65,7 +65,9 @@ fn a_memory_is_listed_and_shown_with_what_it_learned_from_and_its_connections() 
     }
     brain.edit_mapping_properties(&memory, &other, json!([learned_rule()])).unwrap();
     wait_until(&mut brain, "a learned connection", |brain| {
-        let Some(first) = list(brain, &memory).first().cloned() else { return false };
+        let Some(first) = list(brain, &memory).first().cloned() else {
+            return false;
+        };
         let shown = brain.memory_neuron(&memory, first["number"].as_u64().unwrap(), None);
         let shown = shown.unwrap();
         shown["outgoing"][0]["links"][0]["weight"].as_f64() > Some(0.0) && shown["memory"]["times_recalled"].as_u64() > Some(3)
@@ -79,25 +81,44 @@ fn a_memory_is_listed_and_shown_with_what_it_learned_from_and_its_connections() 
     keys.sort();
     assert_eq!(
         keys,
-        ["bursts_left", "bursts_since_formed", "bursts_since_last_recall", "is_long_term", "number", "times_recalled"]
+        [
+            "bursts_left",
+            "bursts_since_formed",
+            "bursts_since_last_recall",
+            "is_long_term",
+            "number",
+            "times_recalled"
+        ]
     );
     assert_eq!(listed["bursts_left"].is_null(), listed["is_long_term"] == true);
 
     let shown = brain.memory_neuron(&memory, number, None).unwrap();
-    assert_eq!((&shown["cortical_id"], &shown["cortical_name"]), (&json!(memory), &name(&mut brain, &memory)));
-    assert_eq!((&shown["memory"]["number"], &shown["page"], &shown["page_size"]), (&json!(number), &json!(0), &json!(32)));
+    assert_eq!(
+        (&shown["cortical_id"], &shown["cortical_name"]),
+        (&json!(memory), &name(&mut brain, &memory))
+    );
+    assert_eq!(
+        (&shown["memory"]["number"], &shown["page"], &shown["page_size"]),
+        (&json!(number), &json!(0), &json!(32))
+    );
     assert!(shown["memory"]["bursts_since_formed"].as_u64() >= listed["bursts_since_formed"].as_u64());
 
     // The source has a twin, so which neurons fired is kept
     let seen = &shown["learned_from"][0];
-    assert_eq!((&seen["cortical_id"], &seen["cortical_name"]), (&json!(source), &name(&mut brain, &source)));
+    assert_eq!(
+        (&seen["cortical_id"], &seen["cortical_name"]),
+        (&json!(source), &name(&mut brain, &source))
+    );
     assert_eq!(seen["neurons_kept"], true);
     let size = brain.area_properties(&source)["cortical_dimensions"].clone();
     let neurons = seen["neurons"].as_array().unwrap();
     assert!(!neurons.is_empty() && seen["neuron_count"].as_u64().unwrap() >= neurons.len() as u64);
     for neuron in neurons {
         assert_eq!(neuron["bursts_before_last"], 0);
-        assert!((0..3).all(|axis| neuron["voxel"][axis].as_u64().unwrap() < size[axis].as_u64().unwrap()), "{neuron}");
+        assert!(
+            (0..3).all(|axis| neuron["voxel"][axis].as_u64().unwrap() < size[axis].as_u64().unwrap()),
+            "{neuron}"
+        );
     }
     let far = brain.memory_neuron(&memory, number, Some(u32::MAX)).unwrap();
     assert_eq!(far["learned_from"][0]["neurons"], json!([]));
@@ -123,7 +144,9 @@ fn a_memory_is_listed_and_shown_with_what_it_learned_from_and_its_connections() 
 fn a_number_without_its_memory_is_a_clear_error_and_the_reads_never_stop_the_bursts() {
     let (mut brain, layout) = brain();
     let source = base_64(&layout.areas[0].0).as_str().to_string();
-    let nothing = base_64(&common::real_brain::id::<feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect>(99, 1));
+    let nothing = base_64(&common::real_brain::id::<
+        feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect,
+    >(99, 1));
     let memory = create(&mut brain, &layout, [1, 1, 1], Some("MEMORY"));
     assert_eq!(brain.memory_neuron(&memory, 1, None).unwrap_err(), "MemoryNeverFormed");
     brain.edit_mapping_properties(&source, &memory, json!([input_rule()])).unwrap();

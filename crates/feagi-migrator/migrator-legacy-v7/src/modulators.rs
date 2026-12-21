@@ -8,7 +8,7 @@
 use crate::areas::OwnDriverTiming;
 use crate::constants::*;
 use crate::ids;
-use crate::input::{read, read_text, GenomeV7, Lenient, ListEntryV7, ModulatorV7, ModulatorsV7};
+use crate::input::{GenomeV7, Lenient, ListEntryV7, ModulatorV7, ModulatorsV7, read, read_text};
 use feagi_basis::feagi_id::feagi_id::FeagiID;
 use feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTarget, ModulatorTiming};
 use feagi_genome::basis::modulator::ModulatorID;

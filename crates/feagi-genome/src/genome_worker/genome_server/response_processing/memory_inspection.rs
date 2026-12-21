@@ -3,11 +3,13 @@
 use super::cortical_mapping::find_cortical_id;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::data::genomes::designer::{GenomeDesigner, InspectMemoryError, LinkedTo, MemoryLinksWith, MemorySourceSeen};
-use crate::genome_worker::genome_server::requests::categories::connectome::{MemoryLinkItem, MemoryLinksItem, MemoryPatternNeuronItem, MemorySourceItem};
+use crate::genome_worker::genome_server::requests::categories::connectome::{
+    MemoryLinkItem, MemoryLinksItem, MemoryPatternNeuronItem, MemorySourceItem,
+};
 use crate::genome_worker::genome_server::requests::categories::cortical_area::MemoryItem;
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_burst::burst_basis::memory_inspection::{MOST_PER_MEMORY_PAGE, MemoryReport};
+use feagi_connectome::connectome_burst::burst_basis::memory_inspection::{MemoryReport, MOST_PER_MEMORY_PAGE};
 
 /// The number people see. Counts from 1, while birth numbers count from 0
 fn number_of(birth_number: u32) -> u64 {
@@ -62,7 +64,10 @@ pub(super) async fn memory_neuron<FIQ: FeagiIndexQuantization>(
 }
 
 fn name_of<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, id: &CorticalIdentifier) -> String {
-    graph.get_cortical_area(id).map(|(area, _)| area.metadata.name.clone()).unwrap_or_default()
+    graph
+        .get_cortical_area(id)
+        .map(|(area, _)| area.metadata.name.clone())
+        .unwrap_or_default()
 }
 
 fn source_item<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, seen: MemorySourceSeen) -> MemorySourceItem {

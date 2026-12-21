@@ -156,8 +156,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             };
             match answer.0 {
                 None | Some(CorticalAreaRemovalRefusal::AreaIsTwin) => {}
-                Some(CorticalAreaRemovalRefusal::AreaDrivesModulator | CorticalAreaRemovalRefusal::AreaHasModulatorList | CorticalAreaRemovalRefusal::BundleHasMappingList)
-                    if self.has_modulators(LeftOut::Areas(&[twin])) => {}
+                Some(
+                    CorticalAreaRemovalRefusal::AreaDrivesModulator
+                    | CorticalAreaRemovalRefusal::AreaHasModulatorList
+                    | CorticalAreaRemovalRefusal::BundleHasMappingList,
+                ) if self.has_modulators(LeftOut::Areas(&[twin])) => {}
                 Some(_) => return Err(DeleteMappingError::TwinRefusedRemoval(twin)),
             }
         }

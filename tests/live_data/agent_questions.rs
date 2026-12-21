@@ -2,7 +2,7 @@
 
 use super::area_locks::Brain;
 use super::*;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 fn ask(brain: &Brain, path: &str) -> Value {
     let (status, body) = brain.call("GET", path, "");

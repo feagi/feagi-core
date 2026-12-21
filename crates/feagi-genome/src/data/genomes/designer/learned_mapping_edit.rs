@@ -68,7 +68,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties.clone()).map_err(Error::Settings)?;
 
         self.check_list(&modulators, Some(ModulatorTarget::Mapping)).map_err(Error::Modulators)?;
-        if let Some(area) = self.learning_into_reward_driver(Some((CorticalMappingVoxelToVoxelIdentifier { source, destination }, &[&modulators[..]]))) {
+        if let Some(area) =
+            self.learning_into_reward_driver(Some((CorticalMappingVoxelToVoxelIdentifier { source, destination }, &[&modulators[..]])))
+        {
             return Err(Error::LearningIntoRewardDriver(area));
         }
         self.check_lists_fit(usize::from(!modulators.is_empty()))?;
@@ -145,7 +147,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             destination_index: index_of(&destination),
         };
         let edit_paused = self.edit_will_pause();
-        let result = match self.leave_out_modulators(LeftOut::Mappings(&[CorticalMappingVoxelToVoxelIdentifier { source, destination }])).await {
+        let result = match self
+            .leave_out_modulators(LeftOut::Mappings(&[CorticalMappingVoxelToVoxelIdentifier { source, destination }]))
+            .await
+        {
             Err(error) => Err(error),
             Ok(()) => match self.request_edit(step.into()).await {
                 Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::LearnedMappingRemove(_))) => Ok(()),
