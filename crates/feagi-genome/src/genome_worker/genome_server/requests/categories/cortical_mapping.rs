@@ -172,6 +172,24 @@ define_request_message_category! {
                 mappings: Vec<[CorticalIdentifierBase64; 2]>, "[source area ID, destination area ID] pairs",
             },
         },
+        "PlasticityFrozen": {
+            path: "plasticity_frozen",
+            description: "Get if the learning of a connection is stopped",
+            alloc_only: true,
+            payload: {
+                src_cortical_area: CorticalIdentifierBase64, "Source cortical area ID",
+                dst_cortical_area: CorticalIdentifierBase64, "Destination cortical area ID",
+            },
+            response: {
+                src_cortical_area: CorticalIdentifierBase64, "Source cortical area ID",
+                dst_cortical_area: CorticalIdentifierBase64, "Destination cortical area ID",
+                frozen: Option<bool>, "None if there is no connection",
+            },
+            error: {
+                CorticalAreaNotFound: "The source cortical area does not exist",
+                IntrospectionUnavailable: "The connectome did not answer",
+            },
+        },
         "RuleSchema": {
             path: "rule_schema",
             description: "Get the fields of a connection rule, and the values each accepts",
@@ -294,6 +312,50 @@ define_request_message_category! {
             alloc_only: true,
             response: {
                 message: String,
+            },
+        },
+        "PlasticityFrozen": {
+            path: "plasticity_frozen",
+            description: "Stop or start the learning of a connection. What was learned stays",
+            alloc_only: true,
+            payload: {
+                src_cortical_area: CorticalIdentifierBase64, "Source cortical area ID",
+                dst_cortical_area: CorticalIdentifierBase64, "Destination cortical area ID",
+                frozen: bool, "true stops the learning",
+            },
+            response: {
+                src_cortical_area: CorticalIdentifierBase64, "Source cortical area ID",
+                dst_cortical_area: CorticalIdentifierBase64, "Destination cortical area ID",
+                frozen: bool,
+            },
+            error: {
+                CorticalAreaNotFound: "A cortical area does not exist",
+                MappingNotFound: "There is no connection between the areas",
+                MappingDoesNotLearn: "The connection has no rule that learns",
+                ConnectomeEditFailed: "The connectome did not take the change",
+                EngineDamaged: "The connectome can't be edited any more, as an earlier edit left it in an unknown state",
+            },
+        },
+        "ResetMappingWeights": {
+            path: "reset_weights",
+            description: "Give the synapses of a connection the weight they were made with, and forget their recent activity. Learned links stay, with the weight of a new one",
+            alloc_only: true,
+            payload: {
+                src_cortical_area: CorticalIdentifierBase64, "Source cortical area ID",
+                dst_cortical_area: CorticalIdentifierBase64, "Destination cortical area ID",
+            },
+            response: {
+                src_cortical_area: CorticalIdentifierBase64, "Source cortical area ID",
+                dst_cortical_area: CorticalIdentifierBase64, "Destination cortical area ID",
+                synapses_reset: u64, "0 for a connection that does not learn",
+                weight: f32, "The weight they have now",
+            },
+            error: {
+                CorticalAreaNotFound: "A cortical area does not exist",
+                MappingNotFound: "There is no connection between the areas",
+                MemoryInputHasNoWeights: "A connection that feeds a memory area, or plays it back, has no weights",
+                ConnectomeEditFailed: "The connectome did not take the change",
+                EngineDamaged: "The connectome can't be edited any more, as an earlier edit left it in an unknown state",
             },
         },
     },

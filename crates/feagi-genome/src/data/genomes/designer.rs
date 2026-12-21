@@ -38,6 +38,7 @@ use crate::data::genomes::storage::sealed::GenesisDensity;
 
 mod clone;
 mod delete;
+mod learning_edit;
 mod mapping_edit;
 mod memory_edit;
 mod move_groups;
@@ -49,6 +50,7 @@ mod units;
 
 pub(crate) use clone::CloneCorticalAreaError;
 pub(crate) use delete::DeleteCorticalAreasError;
+pub(crate) use learning_edit::LearningEditError;
 pub(crate) use memory_edit::CreateMemoryInputError;
 pub(crate) use mapping_edit::{DeleteMappingError, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
 pub(crate) use move_groups::MoveGroupsError;

@@ -531,7 +531,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         if self.is_memory_input_pair(&source, &destination) {
             return Err(Error::MemoryInputNotEditable { from: source, to: destination });
         }
-        let prepared = self.prepare_rules(&pair, rules)?;
+        // New axon bundles of a mapping whose learning is stopped don't learn either, until it is started
+        let prepared = self.prepare_rules(&pair, rules, self.are_bundles_frozen(&pair) == Some(true))?;
 
         // The same conversion for what is stored and what is asked
         if let Some(stored) = self.stored_rules(&pair) {
@@ -614,7 +615,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             let stored = self.stored_rules(pair).ok_or(ReplaceMappingError::EngineDamaged)?;
             let rules: Vec<NewMappingRule> = stored.into_iter().map(NewMappingRule::from).collect();
             let of_copy = CorticalMappingVoxelToVoxelIdentifier { source: instead(pair.source), destination: instead(pair.destination) };
-            mappings.push((of_copy, self.prepare_rules(pair, &rules)?));
+            // The copy learns, also if the learning of the other mapping is stopped
+            mappings.push((of_copy, self.prepare_rules(pair, &rules, false)?));
         }
         Ok(mappings)
     }
@@ -636,7 +638,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             for new in rules.iter_mut().filter(|new| new.rule == rule) {
                 new.rule = other;
             }
-            mappings.push((*pair, self.prepare_rules(pair, &rules)?));
+            mappings.push((*pair, self.prepare_rules(pair, &rules, self.are_bundles_frozen(pair) == Some(true))?));
         }
         Ok(mappings)
     }
@@ -649,8 +651,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Some(stored)
     }
 
-    /// Makes every rule for the layouts of the two areas
-    fn prepare_rules(&self, pair: &CorticalMappingVoxelToVoxelIdentifier, rules: &[NewMappingRule]) -> Result<PreparedRules<FIQ>, ReplaceMappingError<FIQ>> {
+    /// Makes every rule for the layouts of the two areas. With `is_frozen` those that learn start with their learning stopped
+    fn prepare_rules(&self, pair: &CorticalMappingVoxelToVoxelIdentifier, rules: &[NewMappingRule], is_frozen: bool) -> Result<PreparedRules<FIQ>, ReplaceMappingError<FIQ>> {
         use ReplaceMappingError as Error;
         let source_layout = self.voxel_layout_of(&pair.source).ok_or(Error::NotVoxelArea(pair.source))?;
         let destination_layout = self.voxel_layout_of(&pair.destination).ok_or(Error::NotVoxelArea(pair.destination))?;
@@ -678,7 +680,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                     SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()).into()
                 }
                 NewMappingKind::Learning(properties) => {
-                    let parameters = plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties.clone()).map_err(Error::PlasticSettings)?;
+                    let mut parameters = plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties.clone()).map_err(Error::PlasticSettings)?;
+                    parameters.axon_bundle_internal.is_frozen = is_frozen;
                     let generator = VoxelToVoxelSynaptogenesisGenerator::<FIQ, SMV2VPlasticFloat32Definition>::new(mapper, parameters);
                     SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into()
                 }

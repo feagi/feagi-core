@@ -139,6 +139,18 @@ define_request_message_category! {
                 IntrospectionUnavailable: "The NPU cannot report memory neuron details",
             },
         },
+        "LearningFrozen": {
+            path: "learning_frozen",
+            description: "Get every memory area and connection whose learning is stopped",
+            alloc_only: true,
+            response: {
+                memory_areas: Vec<CorticalIdentifierBase64>,
+                mappings: Vec<[CorticalIdentifierBase64; 2]>, "[source area ID, destination area ID] pairs",
+            },
+            error: {
+                IntrospectionUnavailable: "The connectome did not answer",
+            },
+        },
         "Download": { // cannot be implemented as is, instead return the struct
             path: "download",
             description: "Export the whole connectome",

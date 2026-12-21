@@ -134,6 +134,8 @@ create_step_and_result_enums! {
     CheckAxonBundleRemoval: ConnectomeEditCheckAxonBundleRemoval<FIQ> => ConnectomeEditResultantCheckAxonBundleRemoval,
     QueryLearnedMapping: ConnectomeEditQueryLearnedMapping<FIQ> => ConnectomeEditResultantQueryLearnedMapping,
     QueryMemoryArea: ConnectomeEditQueryMemoryArea<FIQ> => ConnectomeEditResultantQueryMemoryArea,
+    LearningSwitch: ConnectomeEditLearningSwitch<FIQ> => ConnectomeEditResultantLearningSwitch,
+    ResetWeights: ConnectomeEditResetWeights<FIQ> => ConnectomeEditResultantResetWeights,
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeEditEnum<FIQ> {
@@ -143,7 +145,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditEnum<FIQ> {
             Self::QueryMetrics(_) | Self::CheckRemovals(_) | Self::CheckAxonBundleRemoval(_) | Self::QueryLearnedMapping(_) | Self::QueryMemoryArea(_) => {
                 false
             }
-            Self::Nothing(_) | Self::CorticalAreaProperties(_) | Self::TimeBudget(_) => true,
+            Self::Nothing(_) | Self::CorticalAreaProperties(_) | Self::TimeBudget(_) | Self::LearningSwitch(_) | Self::ResetWeights(_) => true,
             #[cfg(feature = "allow-reshape-edits")]
             Self::EditConnectomeStep(_) => true,
         }
@@ -269,6 +271,8 @@ pub struct LearnedMappingReport {
     /// If a new link was ever refused, which is when it is first found to be full: it is set then, not at the moment its last room is used.
     /// Once true, it stays
     pub was_ever_full: bool,
+    /// If the switch saved with the brain stops its learning. The switch of a memory area at either end stops it too, which is not said here
+    pub is_learning_frozen: bool,
 }
 
 /// None: there is no learned mapping between these two areas
@@ -309,6 +313,55 @@ pub struct MemoryAreaReport {
 /// None: there is no such area, or it is not a memory area
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectomeEditResultantQueryMemoryArea(pub Option<MemoryAreaReport>);
+
+//endregion
+
+//region Learning switch and weights
+
+/// What learns, and can be kept as it is
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LearningTarget<FIQ: FeagiIndexQuantization> {
+    /// Its memories, and every learned mapping at either end of it
+    MemoryArea(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    AxonBundle(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
+    LearnedMapping {
+        source: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        destination: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    },
+}
+
+/// Stops the learning of one target, or lets it go on. What was learned stays
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectomeEditLearningSwitch<FIQ: FeagiIndexQuantization> {
+    pub target: LearningTarget<FIQ>,
+    pub is_frozen: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectomeEditResultantLearningSwitch;
+
+/// What has weights that change
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WeightsTarget<FIQ: FeagiIndexQuantization> {
+    AxonBundle(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
+    LearnedMapping {
+        source: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        destination: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    },
+}
+
+/// Gives every synapse of one target the weight it was made with, and no trace. A learned mapping keeps its links. Works on a frozen target too
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectomeEditResetWeights<FIQ: FeagiIndexQuantization> {
+    pub target: WeightsTarget<FIQ>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ConnectomeEditResultantResetWeights {
+    /// Synapses, or links, that got the weight
+    pub synapses: u64,
+    pub weight: f32,
+}
 
 //endregion
 
@@ -355,6 +408,10 @@ pub enum ConnectomeEditError<FIQ: FeagiIndexQuantization> {
     InvalidCorticalAreaIndex(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Cortical area index {0} is not of the neuron model / quantization of the edit")]
     MismatchedNeuronModel(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("The connectome has nothing at the index or between the areas that the edit names")]
+    LearningTargetMissing,
+    #[error("What the edit names does not learn")]
+    LearningTargetDoesNotLearn,
 
     #[cfg(feature = "allow-reshape-edits")]
     #[error("Error Reshaping")]
@@ -373,6 +430,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditError<FIQ> {
             ConnectomeEditError::GeneralEngineFailure(_, c) => *c,
             ConnectomeEditError::InvalidCorticalAreaIndex(_) => false,
             ConnectomeEditError::MismatchedNeuronModel(_) => false,
+            ConnectomeEditError::LearningTargetMissing | ConnectomeEditError::LearningTargetDoesNotLearn => false,
 
             #[cfg(feature = "allow-reshape-edits")]
             ConnectomeEditError::ConnectomeReshapingError(error) => error.is_corrupted(),

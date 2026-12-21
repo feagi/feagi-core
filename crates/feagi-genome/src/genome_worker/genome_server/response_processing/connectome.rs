@@ -1,7 +1,8 @@
-//! Requests about what the brain holds: lists and counts of its areas, neurons and synapses. All are answered from the genome, which
-//! knows them without asking the connectome
+//! Requests about what the brain holds: lists and counts of its areas, neurons and synapses. All but the learning switches are answered
+//! from the genome, which knows them without asking the connectome
 
 use super::cortical_area::{cortical_area_info, neuron_count_of};
+use super::learning::learning_frozen;
 use crate::data::genomes::designer::GenomeDesigner;
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::genome_worker::genome_server::requests::unit_codes;
@@ -14,7 +15,7 @@ use std::collections::HashMap;
 
 pub(crate) async fn connectome_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<ConnectomeRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
-    graph: &GenomeDesigner<FIQ>,
+    graph: &mut GenomeDesigner<FIQ>,
 ) -> bool {
     responder
         .try_process_next(async |request: ConnectomeRequests| match &request {
@@ -52,6 +53,7 @@ pub(crate) async fn connectome_response<FIQ: FeagiIndexQuantization>(
             ConnectomeRequests::ReadSynapseCount(_) => ConnectomeResponses::ReadSynapseCount(Ok(ReadSynapseCountFeagiRequestMessageResponse {
                 count: i64::try_from(graph.total_synapse_count()).unwrap_or(i64::MAX),
             })),
+            ConnectomeRequests::ReadLearningFrozen(_) => ConnectomeResponses::ReadLearningFrozen(learning_frozen(graph).await),
             _ => ConnectomeRequestCategory::not_implemented_response(&request),
         })
         .await

@@ -19,6 +19,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::CorticalSubType;
+use super::learning::{mapping_frozen, reset_mapping_weights, set_mapping_frozen};
 use super::memory_rule::{create_memory_input, memory_input_pairs, memory_input_rule, MEMORY_INPUT_RULE};
 use std::collections::{BTreeMap, HashSet};
 
@@ -100,6 +101,9 @@ pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
                 CorticalMappingRequests::EditMapping(_) => {
                     CorticalMappingRequestCategory::not_implemented_response(&request)
                 }
+                CorticalMappingRequests::ReadPlasticityFrozen(m) => CorticalMappingResponses::ReadPlasticityFrozen(mapping_frozen(graph, m).await),
+                CorticalMappingRequests::EditPlasticityFrozen(m) => CorticalMappingResponses::EditPlasticityFrozen(set_mapping_frozen(graph, m).await),
+                CorticalMappingRequests::EditResetMappingWeights(m) => CorticalMappingResponses::EditResetMappingWeights(reset_mapping_weights(graph, m).await),
                 CorticalMappingRequests::DeleteMapping(m) => {
                     CorticalMappingResponses::DeleteMapping(delete_mapping(graph, m).await)
                 }

@@ -38,6 +38,7 @@ use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_lega
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
 use super::area_parameters::{area_parameters, narrow_to_memory_area, values_out_of_range, AREA_PARAMETER_CATEGORIES};
+use super::learning::{memory_detail, reset_incoming_weights, set_area_frozen};
 use super::cortical_mapping::{find_cortical_id, rules_between, rules_of_mapping};
 use super::memory_rule::{memory_input_pairs, memory_input_rule};
 use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
@@ -227,9 +228,7 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 CorticalAreaRequests::ReadVoxelNeurons(m) => {
                     CorticalAreaRequestCategory::not_implemented_response(&request)
                 }
-                CorticalAreaRequests::ReadMemory(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
-                }
+                CorticalAreaRequests::ReadMemory(m) => CorticalAreaResponses::ReadMemory(memory_detail(graph, m).await),
                 CorticalAreaRequests::CreateCorticalNameLocation(m) => {
 
                     // Names aren't guaranteed unique, so every area of that name is returned. The
@@ -294,6 +293,8 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 CorticalAreaRequests::EditReset(m) => {
                     CorticalAreaRequestCategory::not_implemented_response(&request)
                 }
+                CorticalAreaRequests::EditResetWeights(m) => CorticalAreaResponses::EditResetWeights(reset_incoming_weights(graph, m).await),
+                CorticalAreaRequests::EditLearningFrozen(m) => CorticalAreaResponses::EditLearningFrozen(set_area_frozen(graph, m).await),
                 CorticalAreaRequests::EditCoord2d(m) => {
                     CorticalAreaRequestCategory::not_implemented_response(&request)
                 }

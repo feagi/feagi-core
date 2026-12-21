@@ -580,6 +580,65 @@ impl RealBrain {
     }
 }
 
+impl RealBrain {
+    /// Stops or starts the learning of a memory area, by its base 64 ID
+    pub fn freeze_area(&mut self, id: &str, frozen: bool) -> Result<serde_json::Value, serde_json::Value> {
+        let request = CorticalAreaRequests::EditLearningFrozen(EditLearningFrozenFeagiRequestMessage { cortical_area: id.parse().unwrap(), frozen });
+        let CorticalAreaResponses::EditLearningFrozen(result) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("wrong response") };
+        as_json(result)
+    }
+
+    /// Stops or starts the learning of the mapping between two areas
+    pub fn freeze_mapping(&mut self, from: &str, to: &str, frozen: bool) -> Result<serde_json::Value, serde_json::Value> {
+        let request = CorticalMappingRequests::EditPlasticityFrozen(EditPlasticityFrozenFeagiRequestMessage {
+            src_cortical_area: from.parse().unwrap(),
+            dst_cortical_area: to.parse().unwrap(),
+            frozen,
+        });
+        let CorticalMappingResponses::EditPlasticityFrozen(result) = block_on_thread(self.requesters.cortical_mapping.make_request(request)).unwrap() else { panic!("wrong response") };
+        as_json(result)
+    }
+
+    /// `frozen` of the mapping between two areas: null if there is none
+    pub fn is_mapping_frozen(&mut self, from: &str, to: &str) -> serde_json::Value {
+        let request = CorticalMappingRequests::ReadPlasticityFrozen(ReadPlasticityFrozenFeagiRequestMessage {
+            src_cortical_area: from.parse().unwrap(),
+            dst_cortical_area: to.parse().unwrap(),
+        });
+        let CorticalMappingResponses::ReadPlasticityFrozen(result) = block_on_thread(self.requesters.cortical_mapping.make_request(request)).unwrap() else { panic!("wrong response") };
+        as_json(result).unwrap()["frozen"].clone()
+    }
+
+    /// Every memory area and mapping whose learning is stopped
+    pub fn frozen_learning(&mut self) -> serde_json::Value {
+        let request = ConnectomeRequests::ReadLearningFrozen(ReadLearningFrozenFeagiRequestMessage {});
+        let ConnectomeResponses::ReadLearningFrozen(result) = block_on_thread(self.requesters.connectome.make_request(request)).unwrap() else { panic!("wrong response") };
+        as_json(result).unwrap()
+    }
+
+    pub fn reset_mapping_weights(&mut self, from: &str, to: &str) -> Result<serde_json::Value, serde_json::Value> {
+        let request = CorticalMappingRequests::EditResetMappingWeights(EditResetMappingWeightsFeagiRequestMessage {
+            src_cortical_area: from.parse().unwrap(),
+            dst_cortical_area: to.parse().unwrap(),
+        });
+        let CorticalMappingResponses::EditResetMappingWeights(result) = block_on_thread(self.requesters.cortical_mapping.make_request(request)).unwrap() else { panic!("wrong response") };
+        as_json(result)
+    }
+
+    pub fn reset_incoming_weights(&mut self, ids: &[&str]) -> Result<serde_json::Value, serde_json::Value> {
+        let request = CorticalAreaRequests::EditResetWeights(EditResetWeightsFeagiRequestMessage { area_list: ids.iter().map(|id| id.parse().unwrap()).collect() });
+        let CorticalAreaResponses::EditResetWeights(result) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("wrong response") };
+        as_json(result)
+    }
+
+    /// What a memory area holds
+    pub fn memory_detail(&mut self, id: &str, page: Option<u32>, page_size: Option<u32>) -> Result<serde_json::Value, serde_json::Value> {
+        let request = CorticalAreaRequests::ReadMemory(ReadMemoryFeagiRequestMessage { cortical_id: id.parse().unwrap(), page, page_size });
+        let CorticalAreaResponses::ReadMemory(result) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("wrong response") };
+        as_json(result)
+    }
+}
+
 /// A request for a unit with this many channels, with nothing given that need not be. `codings` are pairs of an area and its number
 pub fn unit_message(key: &str, cortical_type: &str, channels: u32, codings: &[(u8, u16)]) -> CreateCorticalAreaFeagiRequestMessage {
     CreateCorticalAreaFeagiRequestMessage {

@@ -248,6 +248,15 @@ pub(crate) struct CorticalAreaResetItem {
     pub neurons_reset: u64,
 }
 
+/// Weights into one cortical area that were given back their start
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CorticalAreaResetWeightsItem {
+    pub cortical_id: CorticalIdentifierBase64,
+    /// Connections into the area that learn
+    pub mappings_reset: u64,
+    pub synapses_reset: u64,
+}
+
 /// A position in 3D, as `[x, y, z]` or as `{"x", "y", "z"}`, which the Brain Visualizer sends from its properties window. Bridges the
 /// two forms of the old interface
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -837,7 +846,7 @@ define_request_message_category! {
                 IntrospectionUnavailable: "The engine cannot inspect neurons per voxel",
             },
         },
-        "Memory": { // cannot be implemented as is  // Skip
+        "Memory": {
             path: "memory",
             description: "Get runtime stats, genome memory parameters, upstream wiring, synapse counts and paginated memory neuron IDs of a memory cortical area",
             alloc_only: true,
@@ -861,7 +870,7 @@ define_request_message_category! {
                 total_memory_neuron_ids: u64,
                 page: u32,
                 page_size: u32,
-                memory_neuron_ids: Vec<u64>, "This page of memory neuron IDs",
+                memory_neuron_ids: Vec<u64>, "This page of memory neuron IDs. Always empty: memories have no IDs yet",
                 has_more: bool, "True when further pages exist",
             },
             error: {
@@ -1075,6 +1084,42 @@ define_request_message_category! {
             error: {
                 CorticalAreaNotFound: "No cortical area has one of the IDs",
                 EmptyAreaList: "area_list is empty",
+            },
+        },
+        "ResetWeights": {
+            path: "reset_weights",
+            description: "Give the synapses of every connection into the areas the weight they were made with, and forget their recent activity. Learned links stay, with the weight of a new one",
+            alloc_only: true,
+            payload: {
+                area_list: Vec<CorticalIdentifierBase64>, "IDs of the areas (non-empty)",
+            },
+            response: {
+                results: Vec<CorticalAreaResetWeightsItem>, "What was reset per area, in the order of the request",
+            },
+            error: {
+                CorticalAreaNotFound: "No cortical area has one of the IDs. Nothing was reset",
+                EmptyAreaList: "area_list is empty",
+                ConnectomeEditFailed: "The connectome did not take the change",
+                EngineDamaged: "The connectome can't be edited any more, as an earlier edit left it in an unknown state",
+            },
+        },
+        "LearningFrozen": {
+            path: "learning_frozen",
+            description: "Stop or start the learning of a memory area: its memories and the learned connections at it. What was learned stays",
+            alloc_only: true,
+            payload: {
+                cortical_area: CorticalIdentifierBase64, "Memory area",
+                frozen: bool, "true stops the learning",
+            },
+            response: {
+                cortical_area: CorticalIdentifierBase64,
+                frozen: bool,
+            },
+            error: {
+                CorticalAreaNotFound: "No cortical area has that ID",
+                NotAMemoryArea: "The cortical area is not a memory area. The learning of a connection is stopped on the connection",
+                ConnectomeEditFailed: "The connectome did not take the change",
+                EngineDamaged: "The connectome can't be edited any more, as an earlier edit left it in an unknown state",
             },
         },
         "Coord2d": {

@@ -154,7 +154,6 @@ fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
         ("DELETE", "/v1/cortical_area/multi/cortical_area", json!({"cortical_ids": [id, unknown]}), "CorticalAreaNotFound"),
         ("PUT", "/v1/cortical_area/cortical_area", json!({"cortical_id": id, "cortical_dimensions": [0, 1, 1]}), "InvalidInput"),
         ("PUT", "/v1/cortical_area/cortical_area", json!({"cortical_id": id, "cortical_dimensions": [3, 3, 3], "neurons_per_voxel": 2}), "DensityNotSupported"),
-        ("POST", "/v1/cortical_area/custom_cortical_area", json!({"cortical_name": "M", "cortical_dimensions": [1, 1, 1], "coordinates_3d": [0, 0, 0], "brain_region_id": region, "sub_group_id": "MEMORY"}), "MemoryAreaNotSupported"),
     ] {
         let (status, error) = call(address, method, path, Some(&body));
         println!("{method} {path} {status} {error}");
@@ -204,7 +203,7 @@ fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
     let (status, refused) = call(address, "POST", "/v1/cortical_area/move_groups", Some(&json!({"moves": [{"cortical_id": id, "group_id": 7}]})));
     assert_eq!((status, refused), (400, json!("NotOfAUnit")));
 
-    // Settings of memory areas, which can't be edited yet, and a name that could be
+    // Settings that only memory areas have, and a name that could be edited
     let memory = json!({"cortical_id": motor, "cortical_name": "Renamed", "neuron_init_lifespan": 9, "temporal_depth": 3});
     let (status, refused) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&memory));
     println!("PUT cortical_area (memory settings) {status} {refused}");
@@ -938,4 +937,48 @@ fn the_health_check_says_which_part_of_the_genome_changed() {
 
 fn milliseconds_since_1970() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
+}
+
+/// Stopping learning, giving weights back their start and the counts of a memory area, with the paths and the keys of the old interface
+#[test]
+fn learning_is_stopped_and_reset_and_a_memory_area_tells_what_it_holds_over_http() {
+    let (mut brain, address) = start_server();
+    let region = call(address, "GET", "/v1/region/regions_members", None).1.as_object().unwrap().iter().find(|(_, region)| !region["parent_region_id"].is_null()).map(|(id, _)| id.clone()).unwrap();
+    let create = |body: Value| {
+        let (status, made) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&body));
+        assert_eq!(status, 200, "{made}");
+        made["cortical_id"].as_str().unwrap().to_string()
+    };
+    let from = create(json!({"cortical_name": "From", "cortical_dimensions": [2, 1, 1], "coordinates_3d": [0, 0, 0], "brain_region_id": region}));
+    let to = create(json!({"cortical_name": "To", "cortical_dimensions": [3, 1, 1], "coordinates_3d": [9, 0, 0], "brain_region_id": region}));
+    let memory = create(json!({"cortical_name": "Memory", "cortical_dimensions": [1, 1, 1], "coordinates_3d": [0, 9, 0], "brain_region_id": region, "sub_group_id": "MEMORY"}));
+    let rule = json!({"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 4.0, "plasticity_flag": true, "plasticity_constant": 1.0,
+        "ltp_multiplier": 1.0, "ltd_multiplier": 1.0, "plasticity_window": 3, "synaptic_delay_bursts": 1});
+    let mapping = json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": [rule]});
+    let (status, body) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&mapping));
+    assert_eq!(status, 200, "{body}");
+
+    // IDs in a query, with the characters of base 64 that a URL can't hold as they are
+    let query = |id: &str| id.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D");
+    let frozen = json!({"src_cortical_area": from, "dst_cortical_area": to, "frozen": true});
+    assert_eq!(call(address, "PUT", "/v1/cortical_mapping/plasticity_frozen", Some(&frozen)), (200, frozen.clone()));
+    let path = format!("/v1/cortical_mapping/plasticity_frozen?src_cortical_area={}&dst_cortical_area={}", query(&from), query(&to));
+    assert_eq!(call(address, "GET", &path, None), (200, frozen));
+    let area_frozen = json!({"cortical_area": memory, "frozen": true});
+    assert_eq!(call(address, "PUT", "/v1/cortical_area/learning_frozen", Some(&area_frozen)), (200, area_frozen));
+    assert_eq!(call(address, "GET", "/v1/connectome/learning_frozen", None), (200, json!({"memory_areas": [memory], "mappings": [[from, to]]})));
+
+    let (status, reset) = call(address, "PUT", "/v1/cortical_mapping/reset_weights", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to})));
+    assert_eq!((status, reset), (200, json!({"src_cortical_area": from, "dst_cortical_area": to, "synapses_reset": 6, "weight": 4.0})));
+    let (status, reset) = call(address, "PUT", "/v1/cortical_area/reset_weights", Some(&json!({"area_list": [to]})));
+    assert_eq!((status, reset), (200, json!({"results": [{"cortical_id": to, "mappings_reset": 1, "synapses_reset": 6}]})));
+
+    let (status, detail) = call(address, "GET", &format!("/v1/cortical_area/memory?cortical_id={}&page=0&page_size=20", query(&memory)), None);
+    assert_eq!((status, &detail["total_memory_neuron_ids"], &detail["page_size"]), (200, &json!(0), &json!(20)), "{detail}");
+    let (status, detail) = call(address, "GET", &format!("/v1/cortical_area/memory?cortical_id={}", query(&memory)), None);
+    assert_eq!((status, &detail["page_size"]), (200, &json!(50)), "{detail}");
+    assert_bursting(address);
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
 }

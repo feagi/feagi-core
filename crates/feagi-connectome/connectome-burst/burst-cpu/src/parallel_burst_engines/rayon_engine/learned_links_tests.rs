@@ -762,7 +762,7 @@ fn a_link_sends_with_the_weight_from_before_the_burst_and_inhibiting_links_send_
 pub(super) const DRV: usize = 6;
 
 /// Two memory areas that watch a source each, and a learned mapping from the first to the second
-fn two_memories(source_spec: MemorySpec, destination_spec: MemorySpec, properties: SMV2VPlasticDataAxonBundleProperties) -> Brain {
+pub(super) fn two_memories(source_spec: MemorySpec, destination_spec: MemorySpec, properties: SMV2VPlasticDataAxonBundleProperties) -> Brain {
     let mut brain = scene(source_spec);
     brain.add(UP2, 4, Kind::Input, 1.0);
     add_memory_with(&mut brain, MEM2, destination_spec);

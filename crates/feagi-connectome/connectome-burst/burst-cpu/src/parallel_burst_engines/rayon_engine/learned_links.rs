@@ -235,7 +235,26 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
             most_links: self.most_links,
             links_refused: self.links_refused,
             was_ever_full: self.was_ever_full,
+            is_learning_frozen: self.internal.is_frozen,
         }
+    }
+
+    /// Gives every link the weight of a new one, and no trace. Gives how many links there are, and that weight
+    pub(super) fn reset_weights(&mut self) -> (u64, f32) {
+        let weight = self.scratch.rule().weight_of_new_synapse();
+        let mut links = 0;
+        for piece in &mut self.pieces {
+            let number_sources = piece.sources.len() as u32;
+            let mut store = LearnedLinkStore::new(&mut piece.links, &mut piece.first_free, &mut piece.sources);
+            for source in 0..number_sources {
+                store.visit(source, |link| {
+                    link.learning = SynapseLearning::new(weight);
+                    links += 1;
+                    LearnedLinkVisit::Keep
+                });
+            }
+        }
+        (links, weight)
     }
 }
 
@@ -282,6 +301,12 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMappings<FIQ> {
     pub(super) fn find(&self, source: Area<FIQ>, destination: Area<FIQ>) -> Option<&RayonLearnedMapping<FIQ>> {
         self.mappings
             .iter()
+            .find(|mapping| mapping.source == source && mapping.destination == destination)
+    }
+
+    pub(super) fn find_mut(&mut self, source: Area<FIQ>, destination: Area<FIQ>) -> Option<&mut RayonLearnedMapping<FIQ>> {
+        self.mappings
+            .iter_mut()
             .find(|mapping| mapping.source == source && mapping.destination == destination)
     }
 

@@ -2099,6 +2099,30 @@ fn a_genome_with_learned_mappings_loads_them_into_the_engine_and_lists_the_areas
 }
 
 #[test]
+fn a_learned_mapping_is_stopped_and_reset_by_its_ends_and_keeps_its_links() {
+    let (genome, ids) = learned_genome(None, None);
+    let mut brain = TestBrain::new(genome);
+    assert!(brain.wait_for_links(ids.memory, ids.b, 1), "no link in 20 seconds");
+    // Memories don't run out while their area is stopped, and so their links stay
+    block_on_thread(brain.designer.set_memory_area_frozen(ids.memory, true)).unwrap();
+    // The switch of the area is another than that of the mapping
+    assert_eq!(block_on_thread(brain.designer.is_mapping_frozen(ids.memory, ids.b)).unwrap(), Some(false));
+    block_on_thread(brain.designer.set_mapping_frozen(ids.memory, ids.b, true)).unwrap();
+    assert!(brain.learned_report(ids.memory, ids.b).unwrap().is_learning_frozen);
+    assert!(!brain.learned_report(ids.memory, ids.c).unwrap().is_learning_frozen);
+    let frozen = block_on_thread(brain.designer.frozen_learning()).unwrap();
+    assert_eq!((frozen.memory_areas, frozen.mappings), (vec![ids.memory], vec![(ids.memory, ids.b)]));
+
+    let links = u64::from(brain.learned_report(ids.memory, ids.b).unwrap().links);
+    let reset = block_on_thread(brain.designer.reset_mapping_weights(ids.memory, ids.b)).unwrap();
+    assert_eq!(reset.synapses, links);
+    assert_eq!(u64::from(brain.learned_report(ids.memory, ids.b).unwrap().links), links);
+    let into_b = block_on_thread(brain.designer.reset_incoming_weights(&[ids.b])).unwrap()[0];
+    assert!(into_b.mappings >= 1 && into_b.synapses >= links);
+    brain.stop();
+}
+
+#[test]
 fn a_small_brain_loaded_from_a_file_learns_a_link_and_a_full_mapping_is_named_once() {
     // Made up, saved, loaded from the bytes: what the engine holds is what the file says
     let (genome, ids) = learned_genome(Some(1), None);
