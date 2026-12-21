@@ -1916,6 +1916,7 @@ dependencies = [
  "feagi-connectome",
  "feagi-evolutionary",
  "feagi-genome",
+ "feagi-io-units",
  "serde",
  "serde_json",
  "sha2",

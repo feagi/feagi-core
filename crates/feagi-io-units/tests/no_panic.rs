@@ -1,7 +1,6 @@
 //! Nothing a robot or an old file can send may stop the program.
 
 use feagi_io_units::coders::picture::{Colours, PictureLayout, PictureShape};
-use feagi_io_units::legacy::{code, unit_area_from_id, IdLayout};
 use feagi_io_units::{
     AllowedFrames, ColourSpace, Column, CorticalUnitSpawnRequest, Frames, GazeLayout, GazeState, GridLayout, JointScratch, MotorUnit,
     PercentageLayout, Placement, PoseLayout, Segmentation, SensorUnit, SinkFull, TextLayout, Unit, UnitArea, UnitCoder, ValueCount, Voxel,
@@ -81,33 +80,6 @@ fn random_bytes_decode_without_a_panic() {
     }
     println!("decoded {requests} requests ({listed} areas listed) and {areas} unit areas from 200000 strings");
     assert!(requests > 100 && areas > 100 && listed >= 50, "the strings should reach the checks");
-}
-
-#[test]
-fn every_flag_value_with_every_code_reads_without_a_panic() {
-    let mut random = XorShift(0x1234_5678_9ABC_DEF1);
-    let sensors = SensorUnit::ALL.iter().map(|unit| (b'i', code(Unit::Sensor(*unit))));
-    let motors = MotorUnit::ALL.iter().map(|unit| (b'o', code(Unit::Motor(*unit))));
-    let codes: Vec<(u8, [u8; 3])> = sensors.chain(motors).chain([(b'i', *b"???"), (b'x', *b"inf")]).collect();
-    let (mut read, mut refused) = (0u64, 0u64);
-    for flags in 0..=u16::MAX {
-        let [low, high] = flags.to_le_bytes();
-        for (direction, code) in &codes {
-            let [six, seven] = [random.byte(), random.byte()];
-            let id = [*direction, code[0], code[1], code[2], low, high, six, seven];
-            for layout in [IdLayout::Today, IdLayout::Earlier] {
-                match unit_area_from_id(id, layout, None, None) {
-                    Ok(_) => read += 1,
-                    Err(error) => {
-                        refused += 1;
-                        assert!(!error.to_string().is_empty());
-                    }
-                }
-            }
-        }
-    }
-    println!("read {read} IDs and refused {refused}");
-    assert!(read > 0 && refused > 0);
 }
 
 /// A size for one area, in the five forms the brief names: within the limits, at a limit, next to a

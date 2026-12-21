@@ -1,10 +1,49 @@
 //! The values of the old core, read from the fixture, and helpers to find a unit by its old code.
 #![allow(dead_code)]
 
-use feagi_io_units::legacy::unit_from_code;
-use feagi_io_units::{Unit, Voxel};
+use feagi_io_units::{MotorUnit, SensorUnit, Unit, Voxel};
 use serde::Deserialize;
 use serde_json::Value;
+
+/// The letters the old core's fixture names its units by. Reading old IDs is the converter's work, so
+/// this list is only for the comparison with the fixture.
+const OLD_LETTERS: [(&str, &str, Unit); 35] = [
+    ("sensor", "inf", Unit::Sensor(SensorUnit::Infrared)),
+    ("sensor", "pro", Unit::Sensor(SensorUnit::Proximity)),
+    ("sensor", "shk", Unit::Sensor(SensorUnit::Shock)),
+    ("sensor", "bat", Unit::Sensor(SensorUnit::Battery)),
+    ("sensor", "svm", Unit::Sensor(SensorUnit::ServoEncoder)),
+    ("sensor", "frc", Unit::Sensor(SensorUnit::Force)),
+    ("sensor", "agp", Unit::Sensor(SensorUnit::AnalogGpio)),
+    ("sensor", "dgp", Unit::Sensor(SensorUnit::DigitalGpio)),
+    ("sensor", "cnt", Unit::Sensor(SensorUnit::CountInput)),
+    ("sensor", "rim", Unit::Sensor(SensorUnit::RawImu)),
+    ("sensor", "sim", Unit::Sensor(SensorUnit::SmartImu)),
+    ("sensor", "cpo", Unit::Sensor(SensorUnit::CartesianPosition)),
+    ("sensor", "img", Unit::Sensor(SensorUnit::SimpleVision)),
+    ("sensor", "svi", Unit::Sensor(SensorUnit::SegmentedVision)),
+    ("sensor", "mis", Unit::Sensor(SensorUnit::MiscInput)),
+    ("sensor", "ten", Unit::Sensor(SensorUnit::TextInput)),
+    ("sensor", "dpt", Unit::Sensor(SensorUnit::DepthMap)),
+    ("sensor", "seg", Unit::Sensor(SensorUnit::ObjectSegmentationInput)),
+    ("sensor", "aud", Unit::Sensor(SensorUnit::AudioInput)),
+    ("sensor", "mid", Unit::Sensor(SensorUnit::MidiInput)),
+    ("motor", "mot", Unit::Motor(MotorUnit::RotaryMotor)),
+    ("motor", "pse", Unit::Motor(MotorUnit::PositionalServo)),
+    ("motor", "mus", Unit::Motor(MotorUnit::Muscle)),
+    ("motor", "gaz", Unit::Motor(MotorUnit::Gaze)),
+    ("motor", "cnt", Unit::Motor(MotorUnit::CountOutput)),
+    ("motor", "ifs", Unit::Motor(MotorUnit::ImageEnhancements)),
+    ("motor", "ptr", Unit::Motor(MotorUnit::SpatialPointer)),
+    ("motor", "ang", Unit::Motor(MotorUnit::AngularPointer)),
+    ("motor", "img", Unit::Motor(MotorUnit::SimpleVisionOutput)),
+    ("motor", "mis", Unit::Motor(MotorUnit::MiscOutput)),
+    ("motor", "ten", Unit::Motor(MotorUnit::TextOutput)),
+    ("motor", "seg", Unit::Motor(MotorUnit::ObjectSegmentationOutput)),
+    ("motor", "pos", Unit::Motor(MotorUnit::PoseEstimation)),
+    ("motor", "aud", Unit::Motor(MotorUnit::AudioOutput)),
+    ("motor", "mid", Unit::Motor(MotorUnit::MidiOutput)),
+];
 
 #[derive(Deserialize)]
 pub struct Fixture {
@@ -67,9 +106,10 @@ pub fn fixture() -> Fixture {
 impl OldUnit {
     /// The unit of the new table with this old unit's code, if it is ported.
     pub fn ported(&self) -> Option<Unit> {
-        let direction = if self.direction == "sensor" { b'i' } else { b'o' };
-        let code: [u8; 3] = self.code.as_bytes().try_into().expect("codes have three letters");
-        unit_from_code(direction, code)
+        OLD_LETTERS
+            .iter()
+            .find(|(direction, letters, _)| *direction == self.direction && *letters == self.code)
+            .map(|(.., unit)| *unit)
     }
 }
 

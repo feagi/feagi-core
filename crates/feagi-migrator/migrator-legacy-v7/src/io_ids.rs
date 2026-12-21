@@ -1,11 +1,8 @@
-//! Reading the eight-byte IDs of the old core. This is the only place that knows them.
+//! Reading the eight-byte sensor and motor IDs of the old core. This is the only place that knows them.
 
-use crate::coding::{AreaCoding, Frames, Placement, PoseSchema, ValueCount};
-use crate::motors::MotorUnit;
-use crate::sensors::SensorUnit;
-use crate::unit_area::{Unit, UnitArea, UnitAreaError, UnitAreaRole};
 use core::fmt;
 use core::num::NonZeroU16;
+use feagi_io_units::{AreaCoding, Frames, MotorUnit, Placement, PoseSchema, SensorUnit, Unit, UnitArea, UnitAreaError, UnitAreaRole, ValueCount};
 
 /// The direction byte of a sensor ID.
 const SENSOR: u8 = b'i';

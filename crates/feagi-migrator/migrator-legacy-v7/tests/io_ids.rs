@@ -1,6 +1,9 @@
+#![cfg(feature = "legacy-genomes")]
+
 use core::num::NonZeroU16;
-use feagi_io_units::legacy::{code, unit_area_from_id, unit_from_code, IdLayout, LegacyIdError};
 use feagi_io_units::{AreaCoding, Frames, MotorUnit, Placement, PoseSchema, SensorUnit, Unit, UnitAreaError, UnitAreaRole, ValueCount};
+use migrator_legacy_v7::io_ids::{IdLayout, LegacyIdError, code, unit_area_from_id, unit_from_code};
+use serde::Deserialize;
 
 /// Signed, three values, incremental, fractional: coding 7 with bits 8 and 9
 const THREE_SIGNED: AreaCoding = AreaCoding::Percentage {
@@ -79,9 +82,11 @@ fn channels_and_holding_are_taken_over() {
         AreaCoding::Picture { frames: Frames::Absolute }
     );
     let motor = [b'o', b'p', b's', b'e', 0x01, 0x00, 0x00, 0x00];
-    assert!(!unit_area_from_id(motor, IdLayout::Today, None, Some(true))
-        .expect("reads")
-        .hold_last_frame());
+    assert!(
+        !unit_area_from_id(motor, IdLayout::Today, None, Some(true))
+            .expect("reads")
+            .hold_last_frame()
+    );
 }
 
 #[test]
@@ -237,4 +242,152 @@ fn the_picture_units_have_their_letters_and_old_ids_read() {
     // the picture output of a motor has one area
     let motor = unit_area_from_id([b'o', b'i', b'm', b'g', 0x09, 0x00, 0, 0], IdLayout::Today, None, None).expect("reads");
     assert_eq!(motor.unit(), Unit::Motor(MotorUnit::SimpleVisionOutput));
+}
+
+// The old core's own IDs, from the fixture that `feagi-io-units` compares its table of units with
+
+/// The group that the fixture's IDs were made with
+const FIXTURE_GROUP: u16 = 0x0102;
+
+#[derive(Deserialize)]
+struct Fixture {
+    units: Vec<OldUnit>,
+}
+
+#[derive(Deserialize)]
+struct OldUnit {
+    direction: String,
+    old_variant: String,
+    code: String,
+    ids: Vec<OldIds>,
+}
+
+#[derive(Deserialize)]
+struct OldIds {
+    frames: String,
+    placement: String,
+    schema: String,
+    bytes: Vec<[u8; 8]>,
+}
+
+/// The schema the fixture names.
+fn schema_named(name: &str) -> PoseSchema {
+    match name {
+        "HumanBody" => PoseSchema::HumanBody,
+        "HumanHand" => PoseSchema::HumanHand,
+        "HumanFace" => PoseSchema::HumanFace,
+        "Quadruped" => PoseSchema::Quadruped,
+        "Avian" => PoseSchema::Avian,
+        "Arthropod" => PoseSchema::Arthropod,
+        "Object6DoF" => PoseSchema::Object6DoF,
+        "Custom" => PoseSchema::Custom,
+        other => panic!("no schema is called {other}"),
+    }
+}
+
+#[test]
+fn the_ids_of_the_old_core_read_into_the_table() {
+    let fixture: Fixture = serde_json::from_str(include_str!("../../../feagi-io-units/tests/data/old_definitions.json")).expect("the fixture reads");
+    let mut compared = 0;
+    let mut differences = Vec::new();
+    for old in &fixture.units {
+        let direction = if old.direction == "sensor" { b'i' } else { b'o' };
+        let letters: [u8; 3] = old.code.as_bytes().try_into().expect("codes have three letters");
+        let unit = unit_from_code(direction, letters).expect("every old unit is in the table");
+        let new = unit.definition();
+        for ids in &old.ids {
+            let frames = if ids.frames == "Absolute" {
+                Frames::Absolute
+            } else {
+                Frames::Incremental
+            };
+            let placement = if ids.placement == "Linear" {
+                Placement::Linear
+            } else {
+                Placement::Fractional
+            };
+            for (index, bytes) in ids.bytes.iter().enumerate() {
+                let Some(new_area) = new.areas.get(index) else { continue };
+                let what = format!("{} {}: area {index} {frames:?} {placement:?}", old.direction, old.old_variant);
+                // the table gives a pose the human body, the ID says which schema it is
+                let coding = match new_area.coding.resolve(frames, placement) {
+                    AreaCoding::Pose { frames, .. } => AreaCoding::Pose {
+                        frames,
+                        schema: schema_named(&ids.schema),
+                    },
+                    other => other,
+                };
+                match unit_area_from_id(*bytes, IdLayout::Today, None, None) {
+                    Ok(read) => {
+                        compared += 4;
+                        let read = (read.unit(), usize::from(read.area()), read.group(), read.coding());
+                        let expected = (unit, index, FIXTURE_GROUP, coding);
+                        if read != expected {
+                            differences.push(format!("{what}: new {read:?}, old {expected:?}"));
+                        }
+                    }
+                    Err(error) => differences.push(format!("{what}: the old ID does not read: {error}")),
+                }
+            }
+        }
+    }
+    println!("compared {compared} values of old IDs, {} differences", differences.len());
+    assert!(compared >= 600);
+    assert!(differences.is_empty(), "{differences:#?}");
+}
+
+// Nothing an old file can hold may stop the program
+
+/// A small generator with a fixed seed, so a failure can be repeated
+struct XorShift(u64);
+
+impl XorShift {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    /// Mostly zeros and ones, because the tags of the enums and options are made of them
+    fn byte(&mut self) -> u8 {
+        let n = self.next();
+        let more = (n >> 8) as u8;
+        match n % 10 {
+            0..=4 => 0,
+            5 | 6 => 1,
+            7 => more % 14,
+            8 => more % 5 + 2,
+            _ => more,
+        }
+    }
+}
+
+#[test]
+fn every_flag_value_with_every_code_reads_without_a_panic() {
+    let mut random = XorShift(0x1234_5678_9ABC_DEF1);
+    let sensors = SensorUnit::ALL.iter().map(|unit| (b'i', code(Unit::Sensor(*unit))));
+    let motors = MotorUnit::ALL.iter().map(|unit| (b'o', code(Unit::Motor(*unit))));
+    let codes: Vec<(u8, [u8; 3])> = sensors.chain(motors).chain([(b'i', *b"???"), (b'x', *b"inf")]).collect();
+    let (mut read, mut refused) = (0u64, 0u64);
+    for flags in 0..=u16::MAX {
+        let [low, high] = flags.to_le_bytes();
+        for (direction, code) in &codes {
+            let [six, seven] = [random.byte(), random.byte()];
+            let id = [*direction, code[0], code[1], code[2], low, high, six, seven];
+            for layout in [IdLayout::Today, IdLayout::Earlier] {
+                match unit_area_from_id(id, layout, None, None) {
+                    Ok(_) => read += 1,
+                    Err(error) => {
+                        refused += 1;
+                        assert!(!error.to_string().is_empty());
+                    }
+                }
+            }
+        }
+    }
+    println!("read {read} IDs and refused {refused}");
+    assert!(read > 0 && refused > 0);
 }

@@ -8,7 +8,6 @@ pub mod coders;
 pub mod coding;
 pub mod definition;
 pub mod inspect;
-pub mod legacy;
 pub mod motors;
 pub mod placement;
 pub mod request;
