@@ -3,5 +3,5 @@
 mod levels;
 mod step;
 
-pub use levels::{MappingModulation, MemoryModulation, ModulationLevels, ModulatorSignal, NeuronModulation};
+pub use levels::{LeakModulation, MappingModulation, MemoryModulation, ModulationLevels, ModulatorSignal};
 pub use step::step_modulator;

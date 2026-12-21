@@ -1,9 +1,9 @@
 //! What modulators do, without an engine: the golden traces of the previous engine, how the signals of a list add up, and how long
 //! effects last
 
-use burst_cpu::modulator_dynamics::{step_modulator, MappingModulation, MemoryModulation, ModulationLevels, ModulatorSignal, NeuronModulation};
+use burst_cpu::modulator_dynamics::{step_modulator, LeakModulation, MappingModulation, MemoryModulation, ModulationLevels, ModulatorSignal};
 use connectome_basis::modulation::{
-    ModulatedStrength, ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorState, ModulatorStrength, ModulatorTiming,
+    FiringFactors, ModulatedStrength, ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorState, ModulatorStrength, ModulatorTiming,
 };
 use serde::Deserialize;
 
@@ -337,10 +337,10 @@ fn learning_signal_is_reward_times_learning_rate_when_the_mapping_waits_for_rewa
 #[test]
 fn list_zero_and_kinds_for_other_targets_change_nothing() {
     let signals = active(&[(ModulatorKind::Gate, 50.0), (ModulatorKind::Leak, 50.0), (ModulatorKind::MemoryFreeze, 50.0)]);
-    let of_none = on_one_list(&signals, |levels, _| (levels.mapping(List::NONE), levels.neuron(List::NONE), levels.memory(List::NONE)));
-    assert_eq!(of_none, (MappingModulation::NONE, NeuronModulation::NONE, MemoryModulation::NONE));
-    let only_gate = on_one_list(&signals[..1], |levels, list| (levels.neuron(list), levels.memory(list)));
-    assert_eq!(only_gate, (NeuronModulation::NONE, MemoryModulation::NONE));
+    let of_none = on_one_list(&signals, |levels, _| (levels.mapping(List::NONE), levels.leak(List::NONE), levels.memory(List::NONE)));
+    assert_eq!(of_none, (MappingModulation::NONE, LeakModulation::NONE, MemoryModulation::NONE));
+    let only_gate = on_one_list(&signals[..1], |levels, list| (levels.leak(list), levels.memory(list)));
+    assert_eq!(only_gate, (LeakModulation::NONE, MemoryModulation::NONE));
     // Only a gate closes a connection. One that lists just a reward stays open, whether the reward comes or not
     for signal in [0.0, 1.0] {
         let rewarded = on_one_list(&[ModulatorSignal { kind: ModulatorKind::Reward, signal }], |levels, list| levels.mapping(list));
@@ -357,21 +357,20 @@ fn reading_a_list_that_does_not_exist_stops() {
 }
 
 #[test]
-fn neuron_factors_apply_with_the_limits_of_the_value() {
+fn factors_of_an_area_are_only_there_for_the_kinds_it_lists() {
     let signals = active(&[
         (ModulatorKind::FiringThreshold, 100.0),
         (ModulatorKind::Leak, 400.0),
         (ModulatorKind::ConstantLeak, -100.0),
-        (ModulatorKind::FiringProbability, 300.0),
+        (ModulatorKind::FiringThreshold, 50.0),
     ]);
-    let n = on_one_list(&signals, |levels, list| levels.neuron(list));
-    assert_eq!(n.modulate_threshold(0.75), 1.5);
-    assert_eq!(n.modulate_leak(0.5), 1.0);
-    assert_eq!(n.modulate_constant_leak(2.0), 0.0);
-    assert_eq!(n.modulate_excitability(0.5), 1.0);
-    // Also with a factor of 1
-    assert_eq!(NeuronModulation::NONE.modulate_leak(0.25), 0.25);
-    assert_eq!(NeuronModulation::NONE.modulate_threshold(-1.0), 0.0);
+    let (leak, firing) = on_one_list(&signals, |levels, list| (levels.leak(list), levels.firing(list)));
+    assert_eq!((leak.modulate_leak(0.1), leak.modulate_leak(0.5), leak.modulate_constant_leak(2.0)), (0.5, 1.0, 0.0));
+    assert_eq!(firing, FiringFactors { threshold: Some(3.0), chance: None });
+    // Listed and silent is a factor of 1, not none
+    let silent = [ModulatorSignal { kind: ModulatorKind::FiringProbability, signal: 0.0 }];
+    assert_eq!(on_one_list(&silent, |levels, list| levels.firing(list)), FiringFactors { threshold: None, chance: Some(1.0) });
+    assert_eq!(LeakModulation::NONE.modulate_leak(0.25), 0.25);
 }
 
 #[test]

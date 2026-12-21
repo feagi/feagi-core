@@ -1,5 +1,6 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use crate::shared_structs::NeuronRandom;
+use connectome_basis::modulation::FiringFactors;
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -16,6 +17,7 @@ impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeuronCPUParallelDynamics<FIQ
 for CPUParallelNeuronDynamics<FIQ, NMMemoryFireHashingQuantKind> where NM: NMMemoryFireHashingTrait {
     fn process_model_cortical_area_dynamics(
         layout_context: &NeuronLayoutOf<FIQ, NM>,
+        _firing_factors: FiringFactors,
         cortical_properties: &NM::CorticalDataProperties,
         cortical_internal: &mut NM::CorticalDataInternal,
         cortical_scratch: &mut NM::CorticalDataScratch,

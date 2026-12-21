@@ -132,6 +132,7 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
         self.rayon_data.burst_phase_1_cortical_dynamics();
         self.rayon_data.burst_phase_1b_kept_charges();
         self.rayon_data.burst_phase_1c_graded_drivers();
+        self.rayon_data.burst_phase_1d_area_dynamics();
         // The count of bursts and not the burst index, as that starts over every 32,769 bursts and neurons would then
         // repeat what they did by chance
         let burst_random = self.run_random.with(self.rayon_data.measurements.bursts_for_random());

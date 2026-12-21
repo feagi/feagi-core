@@ -7,6 +7,7 @@ pub mod memory_fire_hashing;
 
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::{BurstDelta, BurstIndex};
+use connectome_basis::modulation::FiringFactors;
 use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -23,6 +24,8 @@ where
     fn process_model_cortical_area_dynamics(
         // TODO does this need BurstDelta?
         layout_context: &NeuronLayoutOf<FIQ, NM>,
+        // What modulators make of the firing of its neurons in this burst. Only models that modulators can act on use it
+        firing_factors: FiringFactors,
         cortical_properties: &NM::CorticalDataProperties,
         cortical_internal: &mut NM::CorticalDataInternal,
         cortical_scratch: &mut NM::CorticalDataScratch,

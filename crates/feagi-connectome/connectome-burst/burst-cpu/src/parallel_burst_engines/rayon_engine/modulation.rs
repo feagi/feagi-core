@@ -21,6 +21,8 @@ use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCortic
 #[cfg(feature = "allow-reshape-edits")]
 use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
+#[cfg(feature = "allow-reshape-edits")]
+use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
 use feagi_basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedUnsignedIntegerUnwrappedTrait};
@@ -221,19 +223,16 @@ pub(super) fn replace<FIQ: FeagiIndexQuantization>(
         modulators.push(Modulator { settings: *settings, state, driver, graded_start });
         signals.push(ModulatorSignal { kind: settings.kind(), signal });
     }
-    // An area whose list holds a modulator of its leak leaks like one with leak settings
-    let changes_leak = |list: usize| {
-        step.lists[list - 1]
-            .iter()
-            .map(|modulator| step.modulators[modulator.quant_to_usize()].settings.kind())
-            .any(|kind| matches!(kind, ModulatorKind::Leak | ModulatorKind::ConstantLeak))
+    // The areas of the legacy neuron model that list one of these kinds
+    let areas_that_list = |kinds: [ModulatorKind; 2]| -> Vec<usize> {
+        let is_one = |modulator: &ModulatorIndex<_>| kinds.contains(&step.modulators[modulator.quant_to_usize()].settings.kind());
+        let is_legacy = |area: usize| matches!(areas[area].as_ref().unwrap().neuron_model, NMKind::FeagiLegacy(_));
+        let targets = step.areas.iter().map(|(area, list)| (area.quant_to_usize(), &step.lists[list.quant_to_usize() - 1]));
+        targets.filter(|(area, list)| is_legacy(*area) && list.iter().any(is_one)).map(|(area, _)| area).collect()
     };
-    let leaks_modulated = step
-        .areas
-        .iter()
-        .filter(|(area, list)| matches!(areas[area.quant_to_usize()].as_ref().unwrap().neuron_model, NMKind::FeagiLegacy(_)) && changes_leak(list.quant_to_usize()))
-        .map(|(area, _)| area.quant_to_usize())
-        .collect();
+    // Those leak like an area with leak settings, and those have their factors worked out once per burst
+    let leaks_modulated = areas_that_list([ModulatorKind::Leak, ModulatorKind::ConstantLeak]);
+    let firing_modulated = areas_that_list([ModulatorKind::FiringThreshold, ModulatorKind::FiringProbability]);
 
     data.modulation = RayonModulation {
         modulators,
@@ -256,6 +255,12 @@ pub(super) fn replace<FIQ: FeagiIndexQuantization>(
         data.table_axon_bundle.axon_bundle_lookups.get_mut(*mapping).unwrap().modulation = *list;
     }
     super::leak_regulation::set_modulated_areas(areas, leaks_modulated, data);
+    // An area that lost its list goes back to its own threshold and chance
+    for area in data.cortical_model_data.feagi_legacy_32_bit.iter_mut() {
+        area.scratch.firing_factors = None;
+    }
+    let firing_modulated = firing_modulated.into_iter().map(EngineCorticalIndex::quant_from_usize_unchecked).collect();
+    data.phase_1_cortical_dynamics.cortical_indexes_dynamics = QuantIndexedVector::from_vec(firing_modulated);
     //endregion
     Ok(ConnectomeReshapeResultantModulationReplace)
 }
@@ -287,14 +292,14 @@ impl RayonModulation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modulator_dynamics::{MappingModulation, MemoryModulation, NeuronModulation};
+    use crate::modulator_dynamics::{LeakModulation, MappingModulation, MemoryModulation};
 
     #[test]
     fn list_zero_is_no_modulators() {
         let modulation = RayonModulation::default();
         let levels = modulation.levels();
         assert_eq!(levels.mapping(ModulatorListIndex::<u32>::NONE), MappingModulation::NONE);
-        assert_eq!(levels.neuron(ModulatorListIndex::<u32>::NONE), NeuronModulation::NONE);
+        assert_eq!(levels.leak(ModulatorListIndex::<u32>::NONE), LeakModulation::NONE);
         assert_eq!(levels.memory(ModulatorListIndex::<u32>::NONE), MemoryModulation::NONE);
     }
 

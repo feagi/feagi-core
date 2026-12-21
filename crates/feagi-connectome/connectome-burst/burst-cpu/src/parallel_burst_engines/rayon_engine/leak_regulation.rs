@@ -20,7 +20,7 @@ use connectome_basis::leak_regulation::{
 };
 use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::modulator_dynamics::NeuronModulation;
+use crate::modulator_dynamics::LeakModulation;
 use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 use feagi_basis::create_wrapped_quantized_unsigned_integer;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
@@ -82,7 +82,7 @@ impl RayonLeakRegulation {
         index: LeakRegulationIndex<Q>,
         local_neuron: usize,
         is_firing: bool,
-        modulation: &NeuronModulation,
+        modulation: &LeakModulation,
         potential: &mut CorticalAreaNeuronPotential<P>,
     ) {
         let area = &self.areas[index.quant_to_usize() - 1];

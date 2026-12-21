@@ -1077,3 +1077,4 @@ fn _unused(_: CorticalAreaNeuronLocalIndex<u32>) {}
 
 mod drivers;
 mod leak;
+mod neuron;

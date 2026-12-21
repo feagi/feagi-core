@@ -1,6 +1,6 @@
 //! What the modulators of a list make of their targets in this burst
 
-use connectome_basis::modulation::{ModulatedStrength, ModulatorIndex, ModulatorKind, ModulatorListIndex};
+use connectome_basis::modulation::{FiringFactors, ModulatedStrength, ModulatorIndex, ModulatorKind, ModulatorListIndex};
 use feagi_basis::quantization::quantizable::{QuantizedUnsignedIntegerTrait, QuantizedUnsignedIntegerUnwrappedTrait};
 
 /// What a modulator says from the burst its signal was worked out in, until the next one is
@@ -89,28 +89,19 @@ impl MappingModulation {
     }
 }
 
-/// What the neurons of one area get from their modulators this burst. The `modulate_*` functions
+/// What the leak of the neurons of one area gets from its modulators this burst. The `modulate_*` functions
 /// apply a factor to a value with the limits of that value
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct NeuronModulation {
-    threshold: f32,
+pub struct LeakModulation {
     leak: f32,
     constant_leak: f32,
-    excitability: f32,
 }
 
-impl NeuronModulation {
+impl LeakModulation {
     pub const NONE: Self = Self {
-        threshold: 1.0,
         leak: 1.0,
         constant_leak: 1.0,
-        excitability: 1.0,
     };
-
-    /// A threshold after modulation: times the factor, and not below 0
-    pub fn modulate_threshold(&self, threshold: f32) -> f32 {
-        (threshold * self.threshold).max(0.0)
-    }
 
     /// A leak share after modulation: times the factor, kept from 0 to 1
     pub fn modulate_leak(&self, leak: f32) -> f32 {
@@ -122,18 +113,11 @@ impl NeuronModulation {
         (constant_leak * self.constant_leak).max(0.0)
     }
 
-    /// An excitability after modulation: times the factor, kept from 0 to 1
-    pub fn modulate_excitability(&self, excitability: f32) -> f32 {
-        (excitability * self.excitability).clamp(0.0, 1.0)
-    }
-
     /// Adds what one modulator of the list says. In the order of the list, as that decides the last digit
     fn add(&mut self, ModulatorSignal { kind, signal }: ModulatorSignal) {
         match kind {
-            ModulatorKind::FiringThreshold => self.threshold *= 1.0 + signal,
             ModulatorKind::Leak => self.leak *= 1.0 + signal,
             ModulatorKind::ConstantLeak => self.constant_leak *= 1.0 + signal,
-            ModulatorKind::FiringProbability => self.excitability *= 1.0 + signal,
             _ => {}
         }
     }
@@ -213,13 +197,26 @@ impl<'a> ModulationLevels<'a> {
         level
     }
 
-    /// What the neurons of an area get
-    pub fn neuron<Q: QuantizedUnsignedIntegerUnwrappedTrait>(&self, list: ModulatorListIndex<Q>) -> NeuronModulation {
-        let mut level = NeuronModulation::NONE;
+    /// What the leak of the neurons of an area gets
+    pub fn leak<Q: QuantizedUnsignedIntegerUnwrappedTrait>(&self, list: ModulatorListIndex<Q>) -> LeakModulation {
+        let mut level = LeakModulation::NONE;
         if list != ModulatorListIndex::NONE {
             self.of(list).for_each(|signal| level.add(signal));
         }
         level
+    }
+
+    /// What the threshold and the chance to fire of the neurons of an area get
+    pub fn firing<Q: QuantizedUnsignedIntegerUnwrappedTrait>(&self, list: ModulatorListIndex<Q>) -> FiringFactors {
+        let mut factors = FiringFactors::NONE;
+        for ModulatorSignal { kind, signal } in self.of(list) {
+            match kind {
+                ModulatorKind::FiringThreshold => *factors.threshold.get_or_insert(1.0) *= 1.0 + signal,
+                ModulatorKind::FiringProbability => *factors.chance.get_or_insert(1.0) *= 1.0 + signal,
+                _ => {}
+            }
+        }
+        factors
     }
 
     /// What a memory area gets

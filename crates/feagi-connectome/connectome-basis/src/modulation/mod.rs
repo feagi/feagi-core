@@ -14,6 +14,7 @@
 //!
 //! Everything here is `Copy`, needs only `core` and no heap.
 
+mod firing;
 mod settings;
 mod state;
 mod strength;
@@ -21,6 +22,7 @@ mod strength;
 use feagi_basis::create_wrapped_quantized_unsigned_integer;
 use feagi_basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
 
+pub use firing::FiringFactors;
 pub use settings::{
     ModulatorKind, ModulatorSettings, ModulatorSettingsError, ModulatorStrength, ModulatorTarget,
     ModulatorTiming,

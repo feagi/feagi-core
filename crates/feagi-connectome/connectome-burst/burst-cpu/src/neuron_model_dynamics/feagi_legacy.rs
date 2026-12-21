@@ -1,5 +1,6 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use crate::shared_structs::NeuronRandom;
+use connectome_basis::modulation::FiringFactors;
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -8,19 +9,20 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations:
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyTrait};
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::prelude::QuantizedDecimalTrait;
+use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait};
 use feagi_basis::BurstDelta;
 
 impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeuronCPUParallelDynamics<FIQ, NM>
 for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLegacyTrait {
     fn process_model_cortical_area_dynamics(
         layout_context: &NeuronLayoutOf<FIQ, NM>,
+        firing_factors: FiringFactors,
         cortical_properties: &NM::CorticalDataProperties,
         cortical_internal: &mut NM::CorticalDataInternal,
         cortical_scratch: &mut NM::CorticalDataScratch,
     ) -> () {
-        // Unused
-        ()
+        // Worked out once for the area, and used by each of its neurons
+        cortical_scratch.firing_factors = Some(firing_factors);
     }
 
     fn process_model_neuron_dynamics(
@@ -55,7 +57,11 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
         }
 
         let charge = *processing_buffer;
-        let firing_threshold = cortical_properties.firing_threshold + neuron_variance.firing_threshold_offset;
+        let mut firing_threshold = cortical_properties.firing_threshold + neuron_variance.firing_threshold_offset;
+        let mut excitability = cortical_properties.excitability.quant_to_f32();
+        if let Some(factors) = cortical_scratch.firing_factors {
+            (firing_threshold, excitability) = modulate_firing::<NM>(factors, firing_threshold, excitability);
+        }
         let firing_threshold_limit = cortical_properties.firing_threshold_limit;
         let is_within_firing_window =
             charge >= firing_threshold && (firing_threshold_limit == CorticalAreaNeuronPotential::QUANT_ZERO || charge <= firing_threshold_limit);
@@ -68,7 +74,7 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
             if fire_limit.is_some_and(|limit| fires_in_a_row >= limit.most_fires) {
                 // Checked before the chance, so a neuron that has to pause asks for nothing. The pause is
                 // this one burst, after which the train has a gap and the count starts again
-            } else if is_excited(cortical_properties.excitability.quant_to_f32(), random) {
+            } else if is_excited(excitability, random) {
                 // The charge is left as the outgoing potential, and is cleared once the synapses read it
                 neuron_internal.refractory_countdown = cortical_properties.refractory_period;
                 if fire_limit.is_some_and(|limit| fires_in_a_row + 1 >= limit.most_fires) {
@@ -104,6 +110,20 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
         // The previous engine let an accumulating neuron ignore an input that is negative overall
         !cortical_properties.is_accumulating_charge
     }
+}
+
+/// The threshold of a neuron, with its offset, and its chance to fire, as the modulators of its area make them. As in the previous engine,
+/// each is kept within its limits if a modulator of it is listed, also while the factor is 1. The upper limit of the threshold stays
+fn modulate_firing<NM: NMFeagiLegacyTrait>(
+    factors: FiringFactors,
+    threshold: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
+    excitability: f32,
+) -> (CorticalAreaNeuronPotential<NM::MembranePotentialQuant>, f32) {
+    let threshold = factors.threshold.map_or(threshold, |factor| {
+        CorticalAreaNeuronPotential::new(NM::MembranePotentialQuant::from_quantization((threshold.quant_to_f32() * factor).max(0.0)))
+    });
+    let excitability = factors.chance.map_or(excitability, |factor| (excitability * factor).clamp(0.0, 1.0));
+    (threshold, excitability)
 }
 
 /// Counts a rest down by a burst, if the neuron is resting. Gives true if it was
