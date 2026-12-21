@@ -55,6 +55,33 @@ impl FeagiMessageError for CreateMorphologyFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = CreateMorphologyFeagiRequestMessageError::NotImplemented;
 }
 
+/// Errors that changing a morphology can respond with. Written by hand, as the generated errors cannot say where exactly something was wrong
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum EditMorphologyFeagiRequestMessageError {
+    #[error("No morphology has that name")]
+    MorphologyNotFound,
+    #[error("The morphology is built in and can't be changed")]
+    MorphologyBuiltIn,
+    #[error("morphology_type is not a known type")]
+    UnknownMorphologyType,
+    #[error("morphology_parameters do not match the type")]
+    InvalidParameters,
+    #[error("{0}")]
+    UnreadablePattern(PatternTextError),
+    #[error("The patterns have to be written as {{\"patterns\": [[[x, y, z], [x, y, z]], ...]}}, each pair as source and destination")]
+    PatternsWrongShape,
+    #[error("The areas of a mapping that uses the morphology can't be connected this way")]
+    DoesNotFitMapping,
+    #[error("The connectome refused the change. The morphology is as it was")]
+    MappingConflict,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl FeagiMessageError for EditMorphologyFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = EditMorphologyFeagiRequestMessageError::NotImplemented;
+}
+
 define_request_message_category! {
     category_name: "Morphology",
     base_path: "v1/morphology",
@@ -160,29 +187,25 @@ define_request_message_category! {
     edit: {
         "Morphology": {
             path: "morphology",
-            description: "Update an existing morphology",
+            description: "Change what a morphology connects, and connect every mapping that uses it anew. What those mappings learned is lost",
             alloc_only: true,
             payload: {
                 morphology_name: String, "Name of the morphology to update",
-                morphology_type: String, "vectors, patterns, functions or composite",
+                morphology_type: String, "vectors, patterns or randomizer. Functions are built in, composite is not implemented",
                 morphology_parameters: serde_json::Value, "Type specific parameters",
             },
             response: {
                 status: String,
             },
-            error: {
-                MorphologyNotFound: "No morphology has that name",
-                UnknownMorphologyType: "morphology_type is not a known type",
-                InvalidParameters: "morphology_parameters do not match the type",
-            },
+            error: EditMorphologyFeagiRequestMessageError,
         },
         "Rename": {
             path: "rename",
             description: "Rename a morphology and update all references to it in the genome",
             alloc_only: true,
             payload: {
-                old_morphology_id: String, "Current name (alias: old_morphology_name)",
-                new_morphology_id: String, "New name (alias: new_morphology_name)",
+                old_morphology_id: String, "Current name",
+                new_morphology_id: String, "New name",
             },
             response: {
                 status: String,
@@ -191,14 +214,16 @@ define_request_message_category! {
             },
             error: {
                 MorphologyNotFound: "No morphology has the old name",
+                MorphologyBuiltIn: "The morphology is built in and can't be renamed",
                 MorphologyIdTaken: "A morphology with the new name already exists",
+                BlankName: "The new name is blank",
             },
         },
     },
     delete: {
         "Morphology": {
             path: "morphology",
-            description: "Delete a morphology by name",
+            description: "Delete a morphology that no mapping uses",
             alloc_only: true,
             payload: {
                 morphology_name: String,
@@ -208,6 +233,8 @@ define_request_message_category! {
             },
             error: {
                 MorphologyNotFound: "No morphology has that name",
+                MorphologyBuiltIn: "The morphology is built in and can't be deleted",
+                MorphologyInUse: "A mapping uses the morphology",
             },
         },
         "Delete": {

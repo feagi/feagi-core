@@ -11,7 +11,8 @@ use feagi_basis::voxels::CorticalAreaVoxelLinearIndex;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::ConnectivityRulePatternParameters;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::ConnectivityRuleRandomizerParameters;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::{ConnectivityRuleVectorElement, ConnectivityRuleVectorParameters};
-use crate::data::genomes::designer::GenomeDesigner;
+use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::data::genomes::designer::{GenomeDesigner, ReplaceMappingError};
 
 pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<MorphologyRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
@@ -105,38 +106,14 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                         return MorphologyResponses::CreateMorphology(Err(CreateMorphologyFeagiRequestMessageError::MorphologyNameTaken));
                     }
 
-                    match m.morphology_type.as_str() {
-                        "vectors" => {
-                            let Some(parameters) = parse_vector_parameters::<FIQ>(&m.morphology_parameters) else {
-                                return MorphologyResponses::CreateMorphology(Err(CreateMorphologyFeagiRequestMessageError::InvalidParameters));
-                            };
-
-                            let container = ConnectivityRuleMappingContainerEnum::Vector(ConnectivityRuleMappingUserContainer::new(parameters, metadata_of(&m.morphology_name)));
-                            add_connectivity_rule(graph, ConnectivityRuleIdentifier::Vector, container)
+                    MorphologyResponses::CreateMorphology(match rule_from_request(&m.morphology_type, &m.morphology_parameters, metadata_of(&m.morphology_name)) {
+                        Err(error) => Err(error),
+                        Ok((variant, container)) => {
+                            let identifier = new_unused_identifier(graph, variant);
+                            graph.connectivity_rules.insert(identifier, (container, Default::default()));
+                            Ok(CreateMorphologyFeagiRequestMessageResponse { status: SUCCESS.to_string() })
                         }
-                        "patterns" => {
-                            let parameters = match parse_pattern_parameters(&m.morphology_parameters) {
-                                Ok(parameters) => parameters,
-                                Err(error) => return MorphologyResponses::CreateMorphology(Err(error)),
-                            };
-
-                            let container = ConnectivityRuleMappingContainerEnum::Pattern(ConnectivityRuleMappingUserContainer::new(parameters, metadata_of(&m.morphology_name)));
-                            add_connectivity_rule(graph, ConnectivityRuleIdentifier::Pattern, container)
-                        }
-                        "randomizer" => {
-                            let Ok(RandomizerParameters { seed }) = serde_json::from_value(m.morphology_parameters.clone()) else {
-                                return MorphologyResponses::CreateMorphology(Err(CreateMorphologyFeagiRequestMessageError::InvalidParameters));
-                            };
-
-                            let parameters = ConnectivityRuleRandomizerParameters { seed: seed.unwrap_or_else(new_seed) };
-                            let container = ConnectivityRuleMappingContainerEnum::Randomizer(ConnectivityRuleMappingUserContainer::new(parameters, metadata_of(&m.morphology_name)));
-                            add_connectivity_rule(graph, ConnectivityRuleIdentifier::Randomizer, container)
-                        }
-                        // TODO composite
-                        "composite" => MorphologyRequestCategory::not_implemented_response(&request),
-                        // Functions are innate and cannot be created
-                        _ => MorphologyResponses::CreateMorphology(Err(CreateMorphologyFeagiRequestMessageError::UnknownMorphologyType)),
-                    }
+                    })
                 }
                 MorphologyRequests::CreateMorphologyProperties(m) => {
 
@@ -152,17 +129,18 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                         None => MorphologyResponses::CreateMorphologyProperties(Err(CreateMorphologyPropertiesFeagiRequestMessageError::MorphologyNotFound)),
                     }
                 }
-                MorphologyRequests::CreateMorphologyUsage(_) => {
-                    MorphologyRequestCategory::not_implemented_response(&request)
+                MorphologyRequests::CreateMorphologyUsage(m) => {
+                    let usage = find_rule(graph, &m.morphology_name).map(|rule| usage_of(graph, rule)).unwrap_or_default();
+                    MorphologyResponses::CreateMorphologyUsage(Ok(CreateMorphologyUsageFeagiRequestMessageResponse { usage }))
                 }
-                MorphologyRequests::EditMorphology(_) => {
-                    MorphologyRequestCategory::not_implemented_response(&request)
+                MorphologyRequests::EditMorphology(m) => {
+                    MorphologyResponses::EditMorphology(edit_morphology(graph, m).await)
                 }
-                MorphologyRequests::EditRename(_) => {
-                    MorphologyRequestCategory::not_implemented_response(&request)
+                MorphologyRequests::EditRename(m) => {
+                    MorphologyResponses::EditRename(rename_morphology(graph, m))
                 }
-                MorphologyRequests::DeleteMorphology(_) => {
-                    MorphologyRequestCategory::not_implemented_response(&request)
+                MorphologyRequests::DeleteMorphology(m) => {
+                    MorphologyResponses::DeleteMorphology(delete_morphology(graph, &m.morphology_name))
                 }
                 MorphologyRequests::DeleteDelete(_) => {
                     MorphologyRequestCategory::not_implemented_response(&request)
@@ -170,6 +148,155 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
             }
         }
     ).await.is_ok()
+}
+
+/// What the calls that change morphologies answer as status, as in the old core
+const SUCCESS: &str = "success";
+
+/// The identifier of a new rule, once it has an ID
+type RuleVariant = fn(UserDefinedConnectivityRuleID) -> ConnectivityRuleIdentifier;
+
+/// Reads the type and the parameters of a user defined connectivity rule
+fn rule_from_request<FIQ: FeagiIndexQuantization>(
+    morphology_type: &str,
+    parameters: &serde_json::Value,
+    metadata: GenomeObjectMetadata,
+) -> Result<(RuleVariant, ConnectivityRuleMappingContainerEnum<FIQ>), CreateMorphologyFeagiRequestMessageError> {
+    use CreateMorphologyFeagiRequestMessageError as Error;
+    match morphology_type {
+        "vectors" => {
+            let parameters = parse_vector_parameters::<FIQ>(parameters).ok_or(Error::InvalidParameters)?;
+            Ok((ConnectivityRuleIdentifier::Vector, ConnectivityRuleMappingContainerEnum::Vector(ConnectivityRuleMappingUserContainer::new(parameters, metadata))))
+        }
+        "patterns" => {
+            let parameters = parse_pattern_parameters(parameters)?;
+            Ok((ConnectivityRuleIdentifier::Pattern, ConnectivityRuleMappingContainerEnum::Pattern(ConnectivityRuleMappingUserContainer::new(parameters, metadata))))
+        }
+        "randomizer" => {
+            let RandomizerParameters { seed } = serde_json::from_value(parameters.clone()).map_err(|_| Error::InvalidParameters)?;
+            let parameters = ConnectivityRuleRandomizerParameters { seed: seed.unwrap_or_else(new_seed) };
+            Ok((ConnectivityRuleIdentifier::Randomizer, ConnectivityRuleMappingContainerEnum::Randomizer(ConnectivityRuleMappingUserContainer::new(parameters, metadata))))
+        }
+        // TODO composite
+        "composite" => Err(Error::NotImplemented),
+        // Functions are innate and cannot be created
+        _ => Err(Error::UnknownMorphologyType),
+    }
+}
+
+/// The source and destination of every mapping entry that uses the rule, in the order of their IDs
+fn usage_of<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, rule: ConnectivityRuleIdentifier) -> Vec<[CorticalIdentifierBase64; 2]> {
+    let mut usage: Vec<[CorticalIdentifierBase64; 2]> = Vec::new();
+    for (pair, (mapping, _)) in &graph.mappings_voxel_to_voxel {
+        let uses = mapping.get_mappings().values().filter(|entry| entry.connectivity_rule_id() == rule).count();
+        usage.extend(std::iter::repeat_n([pair.source.to_base_64(), pair.destination.to_base_64()], uses));
+    }
+    usage.sort_by(|[a, b], [c, d]| (a.as_str(), b.as_str()).cmp(&(c.as_str(), d.as_str())));
+    usage
+}
+
+/// Gives the rule of that name another definition, and makes the mappings that use it anew
+async fn edit_morphology<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    request: &EditMorphologyFeagiRequestMessage,
+) -> Result<EditMorphologyFeagiRequestMessageResponse, EditMorphologyFeagiRequestMessageError> {
+    use EditMorphologyFeagiRequestMessageError as Error;
+    let old_id = find_rule(graph, &request.morphology_name).ok_or(Error::MorphologyNotFound)?;
+    let user_defined = user_defined_id(&old_id).ok_or(Error::MorphologyBuiltIn)?;
+    let old = &graph.connectivity_rules[&old_id].0;
+    let metadata = GenomeObjectMetadata { name: old.get_name().to_string(), description: old.get_description().to_string() };
+    let (variant, definition) = rule_from_request(&request.morphology_type, &request.morphology_parameters, metadata).map_err(|error| match error {
+        CreateMorphologyFeagiRequestMessageError::UnknownMorphologyType => Error::UnknownMorphologyType,
+        CreateMorphologyFeagiRequestMessageError::UnreadablePattern(error) => Error::UnreadablePattern(error),
+        CreateMorphologyFeagiRequestMessageError::PatternsWrongShape => Error::PatternsWrongShape,
+        CreateMorphologyFeagiRequestMessageError::NotImplemented => Error::NotImplemented,
+        // The name is that of the morphology itself, so it can't be taken
+        CreateMorphologyFeagiRequestMessageError::InvalidParameters | CreateMorphologyFeagiRequestMessageError::MorphologyNameTaken => Error::InvalidParameters,
+    })?;
+    graph.redefine_connectivity_rule(old_id, variant(user_defined), definition).await.map_err(|error| match error {
+        ReplaceMappingError::RuleCannotSpawnMapper(_)
+        | ReplaceMappingError::TooManySynapses(_)
+        | ReplaceMappingError::NotVoxelArea(_)
+        | ReplaceMappingError::MemoryInputNotEditable { .. }
+        | ReplaceMappingError::MultiplierNotFinite
+        | ReplaceMappingError::PlasticSettings(_) => Error::DoesNotFitMapping,
+        ReplaceMappingError::UnknownRule(_) => Error::MorphologyNotFound,
+        ReplaceMappingError::CorticalAreaNotFound(_)
+        | ReplaceMappingError::EngineRefusedRemoval { .. }
+        | ReplaceMappingError::EngineDamaged
+        | ReplaceMappingError::AddRefused(_)
+        | ReplaceMappingError::Connectome(_) => Error::MappingConflict,
+    })?;
+    Ok(EditMorphologyFeagiRequestMessageResponse { status: SUCCESS.to_string() })
+}
+
+/// Mappings name their rules by ID, so only the name changes
+fn rename_morphology<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    request: &EditRenameFeagiRequestMessage,
+) -> Result<EditRenameFeagiRequestMessageResponse, EditRenameFeagiRequestMessageError> {
+    use EditRenameFeagiRequestMessageError as Error;
+    let id = find_rule(graph, &request.old_morphology_id).ok_or(Error::MorphologyNotFound)?;
+    if id.is_built_in_connectivity_rule() {
+        return Err(Error::MorphologyBuiltIn);
+    }
+    let new_name = request.new_morphology_id.trim();
+    if new_name.is_empty() {
+        return Err(Error::BlankName);
+    }
+    if find_rule(graph, new_name).is_some() {
+        return Err(Error::MorphologyIdTaken);
+    }
+    let metadata = graph.connectivity_rules.get_mut(&id).and_then(|(rule, _)| rule.edit_metadata()).ok_or(Error::MorphologyBuiltIn)?;
+    metadata.name = new_name.to_string();
+    Ok(EditRenameFeagiRequestMessageResponse {
+        status: SUCCESS.to_string(),
+        old_morphology_id: request.old_morphology_id.clone(),
+        new_morphology_id: new_name.to_string(),
+    })
+}
+
+fn delete_morphology<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    name: &str,
+) -> Result<DeleteMorphologyFeagiRequestMessageResponse, DeleteMorphologyFeagiRequestMessageError> {
+    use DeleteMorphologyFeagiRequestMessageError as Error;
+    let id = find_rule(graph, name).ok_or(Error::MorphologyNotFound)?;
+    if id.is_built_in_connectivity_rule() {
+        return Err(Error::MorphologyBuiltIn);
+    }
+    if !usage_of(graph, id).is_empty() {
+        return Err(Error::MorphologyInUse);
+    }
+    graph.connectivity_rules.remove(&id);
+    Ok(DeleteMorphologyFeagiRequestMessageResponse { status: SUCCESS.to_string() })
+}
+
+fn find_rule<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, name: &str) -> Option<ConnectivityRuleIdentifier> {
+    graph.connectivity_rules.iter().find(|(_, (rule, _))| rule.get_name() == name).map(|(id, _)| *id)
+}
+
+/// The ID in the identifier of a rule. None if it is built in
+fn user_defined_id(rule: &ConnectivityRuleIdentifier) -> Option<UserDefinedConnectivityRuleID> {
+    match rule {
+        ConnectivityRuleIdentifier::AllToVoxel(id)
+        | ConnectivityRuleIdentifier::SingleVoxel(id)
+        | ConnectivityRuleIdentifier::VoxelToAll(id)
+        | ConnectivityRuleIdentifier::Vector(id)
+        | ConnectivityRuleIdentifier::Pattern(id)
+        | ConnectivityRuleIdentifier::KnownList(id)
+        | ConnectivityRuleIdentifier::Randomizer(id) => Some(*id),
+        ConnectivityRuleIdentifier::AllToAll
+        | ConnectivityRuleIdentifier::Projector
+        | ConnectivityRuleIdentifier::TransposeXY
+        | ConnectivityRuleIdentifier::TransposeYZ
+        | ConnectivityRuleIdentifier::TransposeXZ
+        | ConnectivityRuleIdentifier::LastToFirst
+        | ConnectivityRuleIdentifier::FirstToLast
+        | ConnectivityRuleIdentifier::Sweeper
+        | ConnectivityRuleIdentifier::Tile
+        | ConnectivityRuleIdentifier::RotatorZ => None,
+    }
 }
 
 /// How BV sees a connectivity rule, as one of its morphologies
@@ -206,7 +333,8 @@ fn morphology_definition<FIQ: FeagiIndexQuantization>(rule: &ConnectivityRuleMap
     MorphologyDefinition {
         name: rule.get_name().to_string(),
         morphology_type: morphology_type.to_string(),
-        class: "core".to_string(),
+        // Programs refuse to rename and delete those of class core
+        class: if rule.can_be_stored_in_genome() { "custom" } else { "core" }.to_string(),
         parameters,
         source: "genome".to_string(),
     }
@@ -273,20 +401,6 @@ fn metadata_of(name: &str) -> GenomeObjectMetadata {
         name: name.to_string(),
         description: String::new(),
     }
-}
-
-/// Adds a user defined connectivity rule under a new ID
-fn add_connectivity_rule<FIQ: FeagiIndexQuantization>(
-    graph: &mut GenomeDesigner<FIQ>,
-    variant: fn(UserDefinedConnectivityRuleID) -> ConnectivityRuleIdentifier,
-    container: ConnectivityRuleMappingContainerEnum<FIQ>,
-) -> MorphologyResponses {
-    let identifier = new_unused_identifier(graph, variant);
-    graph.connectivity_rules.insert(identifier, (container, Default::default()));
-
-    MorphologyResponses::CreateMorphology(Ok(CreateMorphologyFeagiRequestMessageResponse {
-        status: "success".to_string(),
-    }))
 }
 
 /// Rolls user defined connectivity rule IDs until one is not already in use
