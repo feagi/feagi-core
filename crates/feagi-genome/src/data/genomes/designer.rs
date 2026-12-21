@@ -275,6 +275,20 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
     }
 
+    /// Pauses the bursts until `resume_connectome`. Edits in between leave it paused. Nothing happens if it is paused already
+    pub(crate) async fn hold_connectome(&mut self) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        if matches!(self.state, DesignerGenomeState::Paused) {
+            return Ok(());
+        }
+        match self.send(NeuralProcessingUnitRequest::Pause).await? {
+            NeuralProcessingUnitResultant::Paused => {
+                self.state = DesignerGenomeState::Paused;
+                Ok(())
+            }
+            _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+        }
+    }
+
     /// Whether an edit that starts now pauses the connectome, so has to resume it when done. One that was paused before stays so
     fn edit_will_pause(&self) -> bool {
         !matches!(self.state, DesignerGenomeState::Paused)

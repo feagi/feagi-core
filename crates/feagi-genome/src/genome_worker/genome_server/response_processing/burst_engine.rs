@@ -3,7 +3,7 @@ use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiC
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::data::genomes::designer::{DesignerGenomeState, GenomeDesigner};
+use crate::data::genomes::designer::{DesignerGenomeState, GenomeConnectomeEditError, GenomeDesigner};
 use crate::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
 // Other categories have a stats, status and so on of their own, so these names are not unique in the prelude
 use crate::genome_worker::genome_server::requests::categories::burst_engine::{
@@ -96,19 +96,47 @@ pub(crate) async fn burst_engine_response<FIQ: FeagiIndexQuantization>(
                     })
                 }
                 BurstEngineRequests::CreateControl(m) => {
-                    BurstEngineRequestCategory::not_implemented_response(&request)
+                    let done = set_bursting(graph, m.action).await;
+                    BurstEngineResponses::CreateControl(match done {
+                        Err(_) => Err(CreateControlFeagiRequestMessageError::ConnectomeNotResponding),
+                        Ok(()) => Ok(CreateControlFeagiRequestMessageResponse {
+                            message: match m.action {
+                                BurstEngineAction::Start => "Burst engine started",
+                                BurstEngineAction::Pause => "Burst engine paused",
+                                BurstEngineAction::Stop => "Burst engine stopped",
+                                BurstEngineAction::Resume => "Burst engine resumed",
+                            }
+                            .to_string(),
+                        }),
+                    })
                 }
-                BurstEngineRequests::CreateStart(m) => {
-                    BurstEngineRequestCategory::not_implemented_response(&request)
+                BurstEngineRequests::CreateStart(_) => {
+                    let done = set_bursting(graph, BurstEngineAction::Start).await;
+                    BurstEngineResponses::CreateStart(match done {
+                        Err(_) => Err(CreateStartFeagiRequestMessageError::ConnectomeNotResponding),
+                        Ok(()) => Ok(CreateStartFeagiRequestMessageResponse { message: "Burst engine started successfully".to_string() }),
+                    })
                 }
-                BurstEngineRequests::CreateStop(m) => {
-                    BurstEngineRequestCategory::not_implemented_response(&request)
+                BurstEngineRequests::CreateStop(_) => {
+                    let done = set_bursting(graph, BurstEngineAction::Stop).await;
+                    BurstEngineResponses::CreateStop(match done {
+                        Err(_) => Err(CreateStopFeagiRequestMessageError::ConnectomeNotResponding),
+                        Ok(()) => Ok(CreateStopFeagiRequestMessageResponse { message: "Burst engine stopped successfully".to_string() }),
+                    })
                 }
-                BurstEngineRequests::CreateHold(m) => {
-                    BurstEngineRequestCategory::not_implemented_response(&request)
+                BurstEngineRequests::CreateHold(_) => {
+                    let done = set_bursting(graph, BurstEngineAction::Pause).await;
+                    BurstEngineResponses::CreateHold(match done {
+                        Err(_) => Err(CreateHoldFeagiRequestMessageError::ConnectomeNotResponding),
+                        Ok(()) => Ok(CreateHoldFeagiRequestMessageResponse { message: "Burst engine paused successfully".to_string() }),
+                    })
                 }
-                BurstEngineRequests::CreateResume(m) => {
-                    BurstEngineRequestCategory::not_implemented_response(&request)
+                BurstEngineRequests::CreateResume(_) => {
+                    let done = set_bursting(graph, BurstEngineAction::Resume).await;
+                    BurstEngineResponses::CreateResume(match done {
+                        Err(_) => Err(CreateResumeFeagiRequestMessageError::ConnectomeNotResponding),
+                        Ok(()) => Ok(CreateResumeFeagiRequestMessageResponse { message: "Burst engine resumed successfully".to_string() }),
+                    })
                 }
                 BurstEngineRequests::EditConfig(m) => {
                     BurstEngineResponses::EditConfig(edit_config(graph, burst_metrics, m).await)
@@ -116,6 +144,14 @@ pub(crate) async fn burst_engine_response<FIQ: FeagiIndexQuantization>(
             }
         }
     ).await.is_ok()
+}
+
+/// Lets the bursts run or stand still. Stopping is holding and starting is resuming, as a brain without a burst engine doesn't exist here
+async fn set_bursting<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, action: BurstEngineAction) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+    match action {
+        BurstEngineAction::Start | BurstEngineAction::Resume => graph.resume_connectome().await,
+        BurstEngineAction::Pause | BurstEngineAction::Stop => graph.hold_connectome().await,
+    }
 }
 
 /// Applies the settings that were given, then gives the resulting configuration

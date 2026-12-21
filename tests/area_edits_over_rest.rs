@@ -568,3 +568,55 @@ fn rules_that_learn_are_replaced_over_http_and_only_plasticity_settings_keep_the
     block_on_thread(brain.stop()).expect("the brain server stops");
     brain.join().expect("the brain server did not panic");
 }
+
+/// The lists and counts Studio and the MCP server read, and holding the bursts, in the shapes those programs read
+#[test]
+fn the_brain_is_listed_counted_and_held_over_http() {
+    let (mut brain, address) = start_server();
+    let connectome = |path: &str| {
+        let (status, body) = call(address, "GET", &format!("/v1/connectome/{path}"), None);
+        assert_eq!(status, 200, "{path}: {body}");
+        body
+    };
+    let unit = json!({"cortical_id": "omot", "cortical_type": "OPU", "device_count": 2, "coordinates_3d": [0, 0, 0], "data_type_configs_by_subunit": {"0": 5}});
+    let (status, made) = call(address, "POST", "/v1/cortical_area/cortical_area", Some(&unit));
+    assert_eq!(status, 200, "{made}");
+    let motor = made["cortical_id"].as_str().unwrap().to_string();
+
+    let areas = geometry(address);
+    let list = connectome("cortical_areas/list/detailed");
+    assert_eq!(list.as_object().unwrap().len(), areas.as_object().unwrap().len());
+    let (_, properties) = call(address, "POST", "/v1/cortical_area/cortical_area_properties", Some(&json!({"cortical_id": motor})));
+    assert_eq!(list[&motor], properties);
+    let types = connectome("cortical_area/list/types");
+    assert_eq!(types, json!({"mot": {"title": types["mot"]["title"], "cortical_ids": [motor], "group_ids": [0]}}));
+
+    let voxels: u64 = areas.as_object().unwrap().values().map(|area| area["cortical_dimensions"].as_array().unwrap().iter().map(|side| side.as_u64().unwrap()).product::<u64>()).sum();
+    let stats = connectome("stats");
+    assert_eq!(stats, json!({"neuron_count": voxels, "cortical_area_count": areas.as_object().unwrap().len()}));
+    assert!(connectome("synapse_count")["count"].as_i64().unwrap() > 0);
+    let (_, pairs) = call(address, "GET", "/v1/cortical_mapping/mapping_list", None);
+    let mapped: usize = connectome("properties/mappings")["mappings"].as_object().unwrap().values().map(|to| to.as_array().unwrap().len()).sum();
+    assert_eq!(mapped, pairs["mappings"].as_array().unwrap().len());
+
+    for (hold, held, resume, resumed) in [
+        ("hold", None, "resume", None),
+        ("control", Some(json!({"action": "pause"})), "control", Some(json!({"action": "resume"}))),
+        ("stop", None, "start", None),
+    ] {
+        let (status, answer) = call(address, "POST", &format!("/v1/burst_engine/{hold}"), held.as_ref());
+        println!("POST {hold} {status} {answer}");
+        assert_eq!(status, 200);
+        let count = burst_count(address);
+        std::thread::sleep(Duration::from_millis(30));
+        assert_eq!(burst_count(address), count);
+        let (status, answer) = call(address, "POST", &format!("/v1/burst_engine/{resume}"), resumed.as_ref());
+        println!("POST {resume} {status} {answer}");
+        assert_eq!(status, 200);
+        assert_bursting(address);
+    }
+    assert_eq!(call(address, "POST", "/v1/burst_engine/control", Some(&json!({"action": "other"}))).0, 400);
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}

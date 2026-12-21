@@ -843,9 +843,15 @@ fn dimensions_and_density<FIQ: FeagiIndexQuantization>(area: &CorticalAreaContai
     }
 }
 
+/// How many neurons a cortical area has
+pub(super) fn neuron_count_of<FIQ: FeagiIndexQuantization>(area: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>) -> u64 {
+    let (dimensions, neurons_per_voxel) = dimensions_and_density(area);
+    dimensions.as_arr().map(u64::from).iter().product::<u64>() * u64::from(neurons_per_voxel)
+}
+
 /// Everything known of a cortical area. Neural parameters are 0 if its neuron model isn't supported
 /// here yet
-fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, cortical_id: &CorticalIdentifier) -> Option<CorticalAreaInfo> {
+pub(super) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, cortical_id: &CorticalIdentifier) -> Option<CorticalAreaInfo> {
     let (area, context) = graph.get_cortical_area(cortical_id)?;
     let (dimensions, neurons_per_voxel) = dimensions_and_density(area);
     let dimensions = dimensions.as_arr();
@@ -865,6 +871,8 @@ fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, 
         .map(|p| (p.cortical_level_psp, p.is_psp_uniform, p.is_psp_using_neuron_potential))
         .or(memory_universal.map(|p| (p.cortical_level_psp, p.is_psp_uniform, p.is_psp_using_neuron_potential)));
     let potential = |value: Option<CorticalAreaNeuronPotential<f32>>| value.map_or(0.0, |value| value.quant_to_f64());
+
+    let outgoing_synapse_count = context.outgoing_mappings.iter().map(|destination| graph.mapping_synapse_count(*cortical_id, *destination)).sum();
 
     let unit_area = area.get_unit_area();
     let behavior = unit_area.map(|unit_area| unit_codes::frames_of(unit_area.coding()).map_or(unit_codes::NOT_APPLICABLE, unit_codes::frames_text).to_string());
@@ -888,10 +896,10 @@ fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, 
         .to_string(),
         cortical_group: cortical_group.to_string(),
         cortical_type: cortical_type.to_string(),
-        neuron_count: dimensions.map(u64::from).iter().product::<u64>() * u64::from(neurons_per_voxel),
-        synapse_count: 0, // TODO the connectome has no synapses yet
-        incoming_synapse_count: 0,
-        outgoing_synapse_count: 0,
+        neuron_count: neuron_count_of(area),
+        synapse_count: outgoing_synapse_count,
+        incoming_synapse_count: context.incoming_mappings.iter().map(|source| graph.mapping_synapse_count(*source, *cortical_id)).sum(),
+        outgoing_synapse_count,
         visible: true, // TODO visibility isn't stored yet
         cortical_sub_group: None,
         neurons_per_voxel,

@@ -4,6 +4,7 @@ use crate::data::genomes::storage::GenomeStorageLiteOrFull;
 use crate::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
 use crate::genome_worker::genome_server::requests::category_structs::GenomeManagerResponders;
 use crate::genome_worker::genome_server::response_processing::burst_engine::burst_engine_response;
+use crate::genome_worker::genome_server::response_processing::connectome::connectome_response;
 use crate::genome_worker::genome_server::response_processing::cortical_area::cortical_area_response;
 use crate::genome_worker::genome_server::response_processing::cortical_mapping::cortical_mapping_response;
 use crate::genome_worker::genome_server::response_processing::genome::genome_response;
@@ -11,7 +12,6 @@ use crate::genome_worker::genome_server::response_processing::morphology::morpho
 use crate::genome_worker::genome_server::response_processing::region::region_response;
 use crate::genome_worker::genome_server::unit_areas::UnitAreasResponder;
 use core::ops::ControlFlow;
-use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
 use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
 use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
@@ -61,13 +61,12 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         // Looking is not work, or the loop would never sleep
         burst_metrics.look(std::time::Instant::now(), designer_genome.get_target_frequency().duration_between_ticks());
 
-        // TODO actually handle requests. Until then the unhandled ones are answered as not
-        // implemented, so requesters don't wait forever
+        // Requests that aren't handled yet are answered as not implemented, so requesters don't wait forever
         // Only burst requests wait for a fresh reply. The other categories are answered as usual
         if !burst_metrics.holds_burst_requests() {
             busy |= burst_engine_response(&burst_engine, &mut designer_genome, &burst_metrics).await;
         }
-        busy |= answer_not_implemented(&connectome).await;
+        busy |= connectome_response(&connectome, &designer_genome).await;
         busy |= cortical_area_response(&cortical_area, &mut designer_genome).await;
         busy |= cortical_mapping_response(&cortical_mapping, &mut designer_genome).await;
         busy |= genome_response(&genome).await;
@@ -81,13 +80,3 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
     }
 
 }
-
-/// Answers the next queued request of `Category`, if there is one, with its message's not
-/// implemented error. Returns whether a request was answered
-async fn answer_not_implemented<Category: FeagiRequestCategory>(responder: &FeagiCategoryResponder<Category, FeagiRequestResponseChannelsAllocBackend>) -> bool {
-    // An empty or closed channel just has nothing to answer
-    responder.try_answer_not_implemented().await.is_ok()
-}
-
-
-

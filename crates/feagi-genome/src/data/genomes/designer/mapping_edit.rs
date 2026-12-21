@@ -429,6 +429,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             .sum()
     }
 
+    /// How many synapses all mappings together have
+    pub(crate) fn total_synapse_count(&self) -> u64 {
+        self.mappings_voxel_to_voxel.keys().map(|pair| self.mapping_synapse_count(pair.source, pair.destination)).sum()
+    }
+
     /// The layout of the voxels of an area. None if it has none, or does not exist
     fn voxel_layout_of(&self, id: &CorticalIdentifier) -> Option<NeuronLayoutVoxel<FIQ>> {
         match self.cortical_areas.get(id)?.0.neurogenesis.get_layout_cortical_context::<FIQ>() {

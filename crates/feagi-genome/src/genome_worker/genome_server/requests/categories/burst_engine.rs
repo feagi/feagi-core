@@ -6,7 +6,7 @@ use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
 /// Action for the burst engine control message.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BurstEngineAction {
     /// Start the burst engine
@@ -112,21 +112,30 @@ define_request_message_category! {
             response: {
                 message: String, "Confirmation message",
             },
+            error: {
+                ConnectomeNotResponding: "The connectome did not confirm the change",
+            },
         },
         "Start": {
             path: "start",
-            description: "Start the burst engine to begin neural processing",
+            description: "Start the bursts. The same as resume",
             alloc_only: true,
             response: {
                 message: String, "Confirmation message",
             },
+            error: {
+                ConnectomeNotResponding: "The connectome did not confirm the change",
+            },
         },
         "Stop": {
             path: "stop",
-            description: "Stop the burst engine and halt neural processing",
+            description: "Stop the bursts. The same as hold, as the brain stays loaded",
             alloc_only: true,
             response: {
                 message: String, "Confirmation message",
+            },
+            error: {
+                ConnectomeNotResponding: "The connectome did not confirm the change",
             },
         },
         "Hold": {
@@ -136,6 +145,9 @@ define_request_message_category! {
             response: {
                 message: String, "Confirmation message",
             },
+            error: {
+                ConnectomeNotResponding: "The connectome did not confirm the change",
+            },
         },
         "Resume": {
             path: "resume",
@@ -143,6 +155,9 @@ define_request_message_category! {
             alloc_only: true,
             response: {
                 message: String, "Confirmation message",
+            },
+            error: {
+                ConnectomeNotResponding: "The connectome did not confirm the change",
             },
         },
     },

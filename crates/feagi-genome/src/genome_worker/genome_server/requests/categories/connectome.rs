@@ -4,6 +4,7 @@
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use super::cortical_area::CorticalAreaInfo;
 
 /// All cortical areas of one cortical subtype
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -13,7 +14,7 @@ pub struct ConnectomeCorticalTypeGroup {
     /// Base64 cortical IDs of this subtype, sorted
     pub cortical_ids: Vec<CorticalIdentifierBase64>,
     /// Group IDs used by this subtype, sorted
-    pub group_ids: Vec<u8>,
+    pub group_ids: Vec<u16>,
 }
 
 define_request_message_category! {
@@ -21,18 +22,20 @@ define_request_message_category! {
     base_path: "v1/connectome",
     category_description: "Inspection, statistics, export and import of the connectome (neurons, synapses and cortical areas)",
     read: {
-        "CorticalAreasListDetailed": { // move off serde_json
+        "CorticalAreasListDetailed": {
             path: "cortical_areas/list/detailed",
             description: "Get every cortical area with all its properties",
             alloc_only: true,
+            flatten: true,
             response: {
-                areas: HashMap<CorticalIdentifierBase64, serde_json::Value>, "Serialized cortical area per cortical ID",
+                areas: HashMap<CorticalIdentifierBase64, CorticalAreaInfo>, "Cortical area per cortical ID",
             },
         },
         "CorticalAreaListTypes": {
             path: "cortical_area/list/types",
             description: "Get the cortical areas grouped by cortical subtype, with their IDs and group IDs",
             alloc_only: true,
+            flatten: true,
             response: {
                 types: HashMap<String, ConnectomeCorticalTypeGroup>, "Group per cortical subtype (e.g. svi, mot)",
             },
@@ -169,6 +172,7 @@ define_request_message_category! {
 // Paths, Path, AreaNeurons: old query params were never parsed, so payloads are omitted (unknown).
 // Batch ops / UploadCorticalArea bodies were untyped maps; operation shape unknown (Value).
 // Upload / Download: connectome snapshot kept as serde_json::Value (ConnectomeSnapshot lives in feagi_services); old body was the bare snapshot, now wrapped.
-// CorticalAreasListDetailed, neuron properties, synapse lists: untyped Value maps in the old code.
+// CorticalAreasListDetailed, CorticalAreaListTypes: bare maps, as in the old code, since programs read them so.
+// Neuron properties, synapse lists: untyped Value maps in the old code.
 // AreaSynapses(:id/synapses) is a top-level path parameter and may clash with static routes in a router.
 // usize fields changed to u64.
