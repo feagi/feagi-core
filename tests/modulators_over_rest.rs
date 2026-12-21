@@ -236,7 +236,11 @@ fn modulators_are_made_changed_renamed_used_and_deleted_over_http_while_bursts_r
 
     // Every call reads the URL beside a body, not only those about modulators. What a call doesn't know is refused by name from there too
     let edit = "/v1/cortical_area/cortical_area?cortical_id=";
-    brain.ok("PUT", &format!("{edit}{}", polo.replace('+', "%2B")), Some(json!({"cortical_name": "Polo 2"})));
+    brain.ok(
+        "PUT",
+        &format!("{edit}{}", polo.replace('+', "%2B")),
+        Some(json!({"cortical_name": "Polo 2"})),
+    );
     assert_eq!(brain.areas()[&polo]["cortical_name"], "Polo 2");
     let both = json!({"cortical_id": polo, "cortical_name": "Polo 3"});
     brain.refused("PUT", &format!("{edit}{}", polo.replace('+', "%2B")), Some(both.clone()));
