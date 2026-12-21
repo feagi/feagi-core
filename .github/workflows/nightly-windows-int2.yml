@@ -87,6 +87,10 @@ jobs:
       - name: Run all tests
         run: cargo test --workspace --locked --no-fail-fast
 
+      # The converter's tests need its feature, so the tests of the workspace don't run them
+      - name: Run the converter's tests
+        run: cargo test -p migrator-legacy-v7 --features legacy-genomes --locked
+
       - name: Keep the commit that passed
         shell: bash
         run: echo "${{ needs.decide.outputs.sha }}" > sha.txt
