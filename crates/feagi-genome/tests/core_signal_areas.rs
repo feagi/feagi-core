@@ -5,8 +5,8 @@
 mod common;
 mod genome_file_support;
 
-use common::real_brain::{RealBrain, base_64, id};
-use common::{FIQ, stored_synaptogenesis};
+use common::real_brain::{base_64, id, RealBrain};
+use common::{stored_synaptogenesis, FIQ};
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
@@ -26,7 +26,7 @@ use feagi_genome::data::containers::GenomeObjectMetadata;
 use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder, GenomeBuilderError};
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 /// The IDs the areas have in the genomes and tools of the old core
 const LEGACY_IDS: [(CoreSignal, [u8; 8]); 6] = [

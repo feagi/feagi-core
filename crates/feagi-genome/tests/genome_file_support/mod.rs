@@ -5,9 +5,9 @@
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperEnum};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
@@ -140,12 +140,11 @@ pub fn assert_same_lite<FIQ: FeagiIndexQuantization>(original: &GenomeStorageLit
                 format!("{:?}", other_entry.synapse_model_parameters()),
                 "synapse data of entry {entry_id}"
             );
-            let (left, right) = (mapper_of(entry.synapse_model_parameters()), mapper_of(other_entry.synapse_model_parameters()));
-            assert_eq!(
-                pairs_fingerprint(left),
-                pairs_fingerprint(right),
-                "connected pairs of entry {entry_id}"
+            let (left, right) = (
+                mapper_of(entry.synapse_model_parameters()),
+                mapper_of(other_entry.synapse_model_parameters()),
             );
+            assert_eq!(pairs_fingerprint(left), pairs_fingerprint(right), "connected pairs of entry {entry_id}");
         }
     }
 }

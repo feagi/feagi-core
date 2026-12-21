@@ -2,8 +2,8 @@
 //! Each is one ordinary neuron. It fires from its input alone, and the core does nothing when it fires.
 //! Which signal an area stands for is in its ID only
 
-use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
 use crate::basis::cortical_area::cortical_identifiers::inner::inner_core_signal::CorticalIdentifierInnerEncoderCoreSignal;
+use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, FauxCorticalIdentifier};
 use crate::basis::cortical_area::foundation::{CTFoundationEnum, CorticalIdentifierFoundation, CorticalTypeFoundation};
 use crate::basis::cortical_area::{
@@ -11,8 +11,8 @@ use crate::basis::cortical_area::{
     SizedVoxelLayoutDefault,
 };
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
+use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMPayloadTag};
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::{NMFeagiLegacyQuantEnum, NMFeagiLegacyQuantKind};
@@ -192,17 +192,17 @@ impl<P: NMPayloadTag> From<NMFeagiLegacyQuantEnum<P>> for CSTFoundationSignalNME
 
 // Neuron Model: Feagi Legacy
 pub mod feagi_legacy {
+    use crate::basis::cortical_area::foundation::signal::{CSTFoundationSignal, CSTFoundationSignalNMEnum};
     #[cfg(feature = "alloc")]
     use crate::basis::cortical_area::CorticalSubType;
-    use crate::basis::cortical_area::foundation::signal::{CSTFoundationSignal, CSTFoundationSignalNMEnum};
     use crate::basis::cortical_area::{CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
     use feagi_basis::neurons::CorticalAreaNeuronPotential;
     use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
-    use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
     use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
     #[cfg(feature = "alloc")]
     use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
     use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMPayloadTag;
+    use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::{
