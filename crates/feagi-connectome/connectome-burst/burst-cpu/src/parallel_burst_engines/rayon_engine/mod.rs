@@ -27,6 +27,7 @@ mod memory_limit;
 mod delayed_inputs;
 mod neuron_io;
 mod firing;
+mod threads;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod plastic_synapses_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
@@ -55,6 +56,8 @@ mod learned_links_tests;
 mod learned_links_recordings_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod learned_pieces_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod threads_tests;
 
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditHandler, ConnectomeEditStep};
@@ -65,6 +68,9 @@ use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiCh
 use feagi_basis::{BurstIndex, SeededRandom};
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
+use crate::parallel_burst_engines::rayon_engine::threads::RayonThreads;
+
+pub use threads::BurstThreads;
 
 
 pub struct CPURayonBurstEngine<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport> {
@@ -75,6 +81,7 @@ pub struct CPURayonBurstEngine<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisu
     burst_index: BurstIndex,
     /// What everything that neurons leave to chance starts from
     run_random: SeededRandom,
+    threads: RayonThreads,
 }
 
 impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> BurstEngine<FIQ, VIS> for CPURayonBurstEngine<FIQ, VIS> {
@@ -93,6 +100,7 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
            burst_index: BurstIndex::default(),
            // Engines number their neurons alike, so without its own index two of them would be in step
            run_random: SeededRandom::from_seed(parameters.run_seed).with(CHANCE_OF_NEURONS).with(u32::from(engine_index.0)),
+           threads: RayonThreads::new(parameters.threads)?,
        })
     }
 
@@ -103,6 +111,18 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
     async fn run_burst(&mut self, send_visualization: bool) {
         let started = std::time::Instant::now();
 
+        let pool = self.threads.take_pool(self.rayon_data.number_neurons_and_synapses());
+        match &pool {
+            Some(pool) => pool.install(|| self.run_phases(started, send_visualization)),
+            None => self.run_phases(started, send_visualization),
+        }
+        self.threads.give_back(pool);
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> CPURayonBurstEngine<FIQ, VIS> {
+    /// A whole burst that `started` just now, on the threads of the rayon pool it is called from
+    fn run_phases(&mut self, started: std::time::Instant, send_visualization: bool) {
         // Up to the level step, everything reads the levels of the burst before
         self.rayon_data.burst_phase_1_cortical_dynamics();
         // The count of bursts and not the burst index, as that starts over every 32,769 bursts and neurons would then
@@ -149,7 +169,6 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
 /// nothing else is likely to add to a seed, such as a position
 const CHANCE_OF_NEURONS: u32 = 0x6E65_7572;
 
-// TODO put some thread allocation in here or something
 /// What the arrays of the engine may hold in all, unless the init parameters say otherwise
 pub const DEFAULT_MOST_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
@@ -161,11 +180,13 @@ pub struct CPURayonBurstEngineInitParameters {
     /// The most bytes the arrays of the engine may hold. Adding an area, adding a mapping and resizing an area are refused before the
     /// first change when they would need more. This is where a device with little memory is given less than the default
     pub most_bytes: u64,
+    /// How many threads the bursts run on
+    pub threads: BurstThreads,
 }
 
 impl Default for CPURayonBurstEngineInitParameters {
     fn default() -> Self {
-        Self { run_seed: 0, most_bytes: DEFAULT_MOST_BYTES }
+        Self { run_seed: 0, most_bytes: DEFAULT_MOST_BYTES, threads: BurstThreads::default() }
     }
 }
 

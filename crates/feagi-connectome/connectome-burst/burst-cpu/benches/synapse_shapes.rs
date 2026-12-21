@@ -7,7 +7,7 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use burst_basis::multi_engine::BurstEngineIndex;
-use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
+use burst_cpu::parallel_burst_engines::rayon_engine::{BurstThreads, CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
@@ -38,6 +38,7 @@ use core::hint::black_box;
 use criterion::{criterion_group, criterion_main, Criterion, Throughput};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
+use std::num::NonZeroUsize;
 
 type Fiq = FeagiIndexQuantizationLegacy;
 type Engine = CPURayonBurstEngine<Fiq, ()>;
@@ -50,6 +51,7 @@ const TINY_AREAS: usize = 500;
 const NEURONS_OF_TINY_AREA: usize = 8;
 /// Each tiny area sends to this many of the next ones, with 64 synapses each
 const TINY_MAPPINGS_PER_AREA: usize = 8;
+const NEURONS_OF_RING_AREA: usize = 64;
 
 // cargo bench -p burst-cpu --bench synapse_shapes --features rayon,allow-reshape-edits
 
@@ -187,5 +189,38 @@ fn bench_synapse_shapes(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_synapse_shapes);
+/// Areas in a ring, each sending from all neurons to all of the next
+fn new_ring(areas: usize, threads: BurstThreads) -> Engine {
+    let parameters = CPURayonBurstEngineInitParameters {
+        threads,
+        ..Default::default()
+    };
+    let mut engine = pollster::block_on(<Engine as BurstEngine<Fiq, ()>>::init_burst_engine(parameters, BurstEngineIndex(0), ())).unwrap();
+    let power = add_power(&mut engine);
+    let ring: Vec<Area> = (0..areas).map(|_| add_legacy(&mut engine, NEURONS_OF_RING_AREA)).collect();
+    for (number, area) in ring.iter().enumerate() {
+        connect_all(&mut engine, power, *area);
+        connect_all(&mut engine, *area, ring[(number + 1) % areas]);
+    }
+    engine
+}
+
+/// The automatic number of threads should be about as fast as the fastest of the others, for every size
+fn bench_thread_counts(c: &mut Criterion) {
+    for areas in [1, 5, 20, 75, 300, 1200] {
+        let mut group = c.benchmark_group(format!("threads_for_{}_synapses", areas * NEURONS_OF_RING_AREA * NEURONS_OF_RING_AREA));
+        group.throughput(Throughput::Elements(1));
+        let exactly = |threads| BurstThreads::Exactly(NonZeroUsize::new(threads).unwrap());
+        for threads in [BurstThreads::Automatic, exactly(1), exactly(2), exactly(4), exactly(8)] {
+            let mut engine = None;
+            group.bench_function(format!("{threads:?}"), |b| {
+                let engine = engine.get_or_insert_with(|| new_ring(areas, threads));
+                b.iter(|| pollster::block_on(engine.run_burst(black_box(false))));
+            });
+        }
+        group.finish();
+    }
+}
+
+criterion_group!(benches, bench_synapse_shapes, bench_thread_counts);
 criterion_main!(benches);

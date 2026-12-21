@@ -3,7 +3,7 @@
 //! areas and modulators of its own. So anything that mixes up the data of two of them shows
 
 #[path = "plastic_synapses_tests/recorded.rs"]
-mod recorded;
+pub(super) mod recorded;
 
 use super::connectome::{RayonSynapseElement, MIN_SYNAPSES_PER_TASK};
 use super::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
@@ -114,7 +114,7 @@ fn numbers_of_steps(step_up: u8, step_down: u8) -> (i64, i8, i8) {
 }
 
 impl Play {
-    fn properties(&self) -> SMV2VPlasticDataAxonBundleProperties {
+    pub(super) fn properties(&self) -> SMV2VPlasticDataAxonBundleProperties {
         let (constant, ltp_multiplier, ltd_multiplier) = numbers_of_steps(self.step_up, self.step_down);
         SMV2VPlasticDataAxonBundleProperties {
             start_weight: 1.0,
