@@ -1,4 +1,5 @@
 use crate::parallel_burst_engines::rayon_engine::connectome::{RayonConnectome, RayonNeuronModel};
+use crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_spike_train;
 use burst_basis::connectome_editing::{
     ConnectomeAllocator, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditCheckRemovals, ConnectomeEditResultantCheckAxonBundleRemoval, ConnectomeEditResultantCheckRemovals, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing,
     ConnectomeEditQueryMetrics, ConnectomeEditResultantCorticalAreaProperties, ConnectomeEditResultantNothing,
@@ -363,6 +364,18 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         let (engine_start, engine_end) = details.occupied_phase_2_engine_neuron_slots;
         let (model_start, model_end) = details.occupied_model_neuron_slots;
 
+        // Checked before the first change: spike trains as long as the neuron model now looks back. Shorter ones are
+        // kept as they are until the genome is loaded again
+        let spike_train_bursts = NM::spike_train_bursts(&new.cortical_properties);
+        let kept_bursts = data.firing.spike_train_bursts(index);
+        if spike_train_bursts > kept_bursts {
+            let neurons = engine_end.quant_to_usize() - engine_start.quant_to_usize();
+            data.estimate_held()
+                .items(neurons, bytes_per_spike_train(spike_train_bursts) - bytes_per_spike_train(kept_bursts))
+                .check::<FIQ>(self.most_bytes())
+                .map_err(|_| ConnectomeEditError::GeneralEngineFailure("Spike trains this long would go over the memory limit", false))?;
+        }
+
         let table = data.table_cortical.cortical_lookups.get_mut(*index).ok_or_else(missing)?;
         let layout = <NeuronLayoutOf<FIQ, NM> as NeuronLayoutParameters<FIQ>>::ref_from_enum(&table.neuron_layout_enum)
             .ok_or_else(missing)?
@@ -398,6 +411,10 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         element.cortical_level_psp = new.universal_properties.cortical_level_psp;
         element.properties = new.cortical_properties;
         element.variance = new.cortical_variance;
+        if spike_train_bursts > kept_bursts {
+            data.firing
+                .keep_spike_trains(*index, engine_end.quant_to_usize() - engine_start.quant_to_usize(), spike_train_bursts);
+        }
         Ok(())
     }
 }
@@ -411,6 +428,7 @@ mod reshaping {
     use super::CorticalAreaDetails;
     use super::RayonConnectomeAllocator;
     use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, RayonFiring};
+    use crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_spike_train;
     use crate::parallel_burst_engines::rayon_engine::connectome::{
         RayonConnectome, RayonDataCorticalModelElement, RayonDataNeuronModelElement, RayonNeuronModel, RayonTableCorticalElement,
     };
@@ -507,6 +525,10 @@ mod reshaping {
 
             let PlacedNeurons { start: engine_neuron_start, end: engine_neuron_end, first_group, visualization_start: visualization_start_index } =
                 Self::place_neurons(new_cortical_index, kind, &model, engine_slot, data)?;
+            if model.spike_train_bursts > 0 {
+                data.firing
+                    .keep_spike_trains(new_cortical_index, model.neuron_count, model.spike_train_bursts);
+            }
             let visualization_kind = Self::visualization_kind(kind);
             let mut cortical_flags = CorticalAreaUbiquitousFlags::default();
             cortical_flags.set_property_is_psp_uniform(model.is_psp_uniform);
@@ -654,6 +676,8 @@ mod reshaping {
         pub(in crate::parallel_burst_engines::rayon_engine) cortical_index: NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>,
         pub(in crate::parallel_burst_engines::rayon_engine) is_psp_uniform: bool,
         pub(in crate::parallel_burst_engines::rayon_engine) is_psp_using_neuron_potential: bool,
+        /// How far back its neuron model looks at its own fires, 0 for not at all
+        pub(in crate::parallel_burst_engines::rayon_engine) spike_train_bursts: usize,
     }
 
     impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
@@ -690,6 +714,7 @@ mod reshaping {
                 let mut needed = data
                     .estimate_held()
                     .items(neuron_count, crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_neuron::<FIQ, NM>())
+                    .items(neuron_count, bytes_per_spike_train(NM::spike_train_bursts(method.get_model_cortical_properties())))
                     .bytes(RayonFiring::<FIQ>::bytes_of_groups(neuron_count))
                     .bytes(crate::parallel_burst_engines::rayon_engine::connectome::RayonPhase3Visualization::<FIQ>::bytes_of_area(neuron_count, visualization_kind));
                 if !self.has_free_area_slot() {
@@ -731,6 +756,7 @@ mod reshaping {
             }
 
             // Cortical level data
+            let spike_train_bursts = NM::spike_train_bursts(method.get_model_cortical_properties());
             let (properties, internal) = method.into_model_cortical_data();
             let scratch = NM::generate_cortical_scratch::<FIQ>(&layout, &properties, &internal);
             let element = RayonDataCorticalModelElement {
@@ -762,6 +788,7 @@ mod reshaping {
                 cortical_index,
                 is_psp_uniform: universal_properties.is_psp_uniform,
                 is_psp_using_neuron_potential: universal_properties.is_psp_using_neuron_potential,
+                spike_train_bursts,
             })
         }
     }

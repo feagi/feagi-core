@@ -10,6 +10,7 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
     NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal,
 };
 use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
+use connectome_basis::spike_train::SpikeTrain;
 use connectome_burst::burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use connectome_burst::burst_cpu::shared_structs::{NeuronRandom, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, PerNeuronUbiquitousFlags};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
@@ -103,6 +104,7 @@ impl Neuron {
             &potential(PSP),
             &InverseOutgoingConnectionCount::new_from_count::<FIQ>(1),
             &mut self.flags,
+            SpikeTrain::new(&[]),
             NeuronRandom::new(SeededRandom::from_seed(1).with(self.burst as u32), self.index.quant_to_usize()),
         );
         self.burst += 1;

@@ -218,6 +218,15 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
         SpikeTrain::new(&self.train_words.store()[place.first_word + neuron * place.words_per_neuron..][..place.words_per_neuron])
     }
 
+    /// The spike train of a neuron, by its index in its area, or an empty one if nothing asked for trains of its area.
+    /// The neuron dynamics read their own through this
+    pub(super) fn spike_train_or_empty(&self, area: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, neuron: usize) -> SpikeTrain<'_> {
+        match self.train_places.get(area.quant_to_usize()).copied().flatten() {
+            Some(place) => SpikeTrain::new(&self.train_words.store()[place.first_word + neuron * place.words_per_neuron..][..place.words_per_neuron]),
+            None => SpikeTrain::new(&[]),
+        }
+    }
+
     /// Every group in the order of the loop, as its area, first neuron and number of neurons, and how many words of who fired there are
     #[cfg(test)]
     pub(super) fn groups_for_tests(&self) -> (Vec<(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, usize, usize)>, usize) {

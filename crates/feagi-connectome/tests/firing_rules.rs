@@ -22,6 +22,7 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
 use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
+use connectome_basis::spike_train::SpikeTrain;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
@@ -252,6 +253,8 @@ struct Neuron {
     properties: Properties,
     internal: NMFeagiLegacyDataNeuronInternal<Nm>,
     scratch: NMFeagiLegacyDataNeuronScratch<Nm>,
+    /// As the firing phase keeps it, long enough for these tests
+    train: [u32; 1],
     flags: PerNeuronUbiquitousFlags,
     cortical_flags: CorticalAreaUbiquitousFlags,
     burst: u32,
@@ -265,6 +268,7 @@ impl Neuron {
             properties,
             internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
             scratch: Default::default(),
+            train: [0],
             flags: PerNeuronUbiquitousFlags::default(),
             cortical_flags: CorticalAreaUbiquitousFlags::default(),
             burst: 0,
@@ -297,51 +301,81 @@ impl Neuron {
             &potential(1.0),
             &InverseOutgoingConnectionCount::new_from_count::<FIQ>(1),
             &mut self.flags,
+            SpikeTrain::new(&self.train),
             NeuronRandom::new(SeededRandom::from_seed(1).with(self.burst), self.index.quant_to_usize()),
         );
         self.burst += 1;
+        // What the firing phase records: what the neuron did in the end, overrides and probes included
+        self.train[0] = (self.train[0] << 1) | u32::from(self.flags.scratch_is_firing());
         self.flags.scratch_is_firing()
     }
 }
 
-/// Fires at 1 and rests for 2 bursts after a fire, up to 3 fires in a row
+/// Fires at 1, rests for 2 bursts after a fire, and after 2 fires in a row for 1 more
 fn limited_neuron() -> Neuron {
-    Neuron::new(Properties { refractory_period: Period::new(2.0), consecutive_fire_count_max: 3, ..properties() })
+    Neuron::new(Properties {
+        refractory_period: Period::new(2.0),
+        snooze_period: Period::new(1.0),
+        consecutive_fire_count_max: 2,
+        ..properties()
+    })
 }
 
+/// A forced fire starts no rest, but it is in the spike train, so it counts towards the limit where it is a rest and a burst after
+/// another fire. The count kept before left it out
 #[test]
-fn a_forced_fire_does_not_count_towards_the_limit_and_starts_no_rest() {
+fn a_forced_fire_counts_towards_the_limit_and_starts_no_rest() {
     let mut neuron = limited_neuron();
     neuron.flags.set_scratch_is_forced_to_fire(true);
     assert!(neuron.burst(0.0));
-    assert_eq!(neuron.scratch.consecutive_fires, 0);
     assert!(neuron.internal.refractory_countdown == Period::QUANT_ZERO);
-    // Not resting, so the next input makes it fire. That one is its first fire
+    // Not resting, so the next input makes it fire, 1 burst after the forced fire
     assert!(neuron.burst(1.0));
-    assert_eq!(neuron.scratch.consecutive_fires, 1);
-}
+    assert!(
+        neuron.internal.refractory_countdown == Period::new(2.0),
+        "with no rest after the forced fire, the two aren't a rest apart"
+    );
 
-#[test]
-fn a_burst_held_silent_leaves_the_count_and_the_rest_as_they_are() {
+    // A forced fire a rest and a burst after a fire does make a run of two
     let mut neuron = limited_neuron();
     assert!(neuron.burst(1.0));
-    assert_eq!(neuron.scratch.consecutive_fires, 1);
+    assert!(!neuron.burst(0.0) && !neuron.burst(0.0), "resting");
+    neuron.flags.set_scratch_is_forced_to_fire(true);
+    assert!(neuron.burst(0.0));
+    // The next fire of that run would come after another rest. Before, the bursts without input in between ended the run
+    assert!(!neuron.burst(0.0) && !neuron.burst(0.0));
+    assert!(
+        !neuron.burst(1.0),
+        "a third fire 3 bursts after two that are 3 apart, so the limit pauses it"
+    );
+}
+
+/// A burst held silent leaves the rest as it is, and no fire in the train, so it ends a run: the fire after it is the first
+/// of a new one. The count kept before went on over it, and that fire added the snooze
+#[test]
+fn a_burst_held_silent_leaves_the_rest_and_ends_the_run() {
+    let mut neuron = limited_neuron();
+    assert!(neuron.burst(1.0));
     assert!(neuron.internal.refractory_countdown == Period::new(2.0));
 
     neuron.flags.set_scratch_is_held_silent(true);
     assert!(!neuron.burst(1.0));
-    assert_eq!(neuron.scratch.consecutive_fires, 1);
     assert!(neuron.internal.refractory_countdown == Period::new(2.0));
 
     // Held without input as well
     neuron.flags.set_scratch_is_held_silent(true);
     assert!(!neuron.burst(0.0));
-    assert_eq!(neuron.scratch.consecutive_fires, 1);
     assert!(neuron.internal.refractory_countdown == Period::new(2.0));
 
-    // The next burst is a normal one, which rests
+    // The next bursts are normal ones, which rest, and then it fires as the first of a run
     assert!(!neuron.burst(1.0));
     assert!(neuron.internal.refractory_countdown == Period::new(1.0));
+    assert!(!neuron.burst(1.0));
+    assert!(neuron.burst(1.0));
+    assert!(
+        neuron.internal.refractory_countdown == Period::new(2.0),
+        "the first of a run, so no snooze"
+    );
 }
 
 //endregion

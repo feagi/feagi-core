@@ -35,6 +35,8 @@ mod firing_tests;
 mod area_resize_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod bundle_removal_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod fire_limit_tests;
 
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditHandler, ConnectomeEditStep};

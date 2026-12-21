@@ -211,10 +211,7 @@ impl<NM: NMFeagiLegacyTrait> crate::neuron_models::model_basis::model_data::Neur
 
 #[derive(Clone, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
 pub struct NMFeagiLegacyDataNeuronScratch<NM: NMFeagiLegacyTrait> {
-    /// How many times the neuron fired without a burst in between in which it neither fired nor rested.
-    /// Only counted in areas with a fire limit. Not saved, so a loaded neuron starts at 0
-    #[serde(skip)]
-    pub consecutive_fires: u32,
+    // Nothing yet. Its fires in a row are read from its spike train
     #[serde(skip)]
     _p: ::core::marker::PhantomData<NM>,
 }
@@ -225,13 +222,13 @@ impl<NM: NMFeagiLegacyTrait> NMFeagiLegacyDataNeuronScratch<NM> {
     pub fn requantize<To: NMFeagiLegacyTrait>(
         &self,
     ) -> ::core::result::Result<NMFeagiLegacyDataNeuronScratch<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
-        Ok(NMFeagiLegacyDataNeuronScratch { consecutive_fires: self.consecutive_fires, ..Default::default() })
+        Ok(NMFeagiLegacyDataNeuronScratch::default())
     }
 }
 
 impl<NM: NMFeagiLegacyTrait> Default for NMFeagiLegacyDataNeuronScratch<NM> {
     fn default() -> Self {
-        Self { consecutive_fires: 0, _p: Default::default() }
+        Self { _p: Default::default() }
     }
 }
 

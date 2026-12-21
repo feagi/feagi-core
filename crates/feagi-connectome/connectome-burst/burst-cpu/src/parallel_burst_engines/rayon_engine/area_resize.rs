@@ -335,13 +335,18 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         }
 
         // The limit: what is there, and everything the step adds. The old neurons and synapses are still there while the new are written
-        let spike_bursts = data.firing.spike_train_bursts(&area);
+        // The new properties may have the neuron model look further back
+        let model_bursts = NMK::spike_train_bursts(match &neurogenesis {
+            NeurogenesisStorageOrGenerator::Storage(storage) => storage.get_model_cortical_properties(),
+            NeurogenesisStorageOrGenerator::Generator(generator) => generator.get_model_cortical_properties(),
+        });
+        let spike_bursts = data.firing.spike_train_bursts(&area).max(model_bursts);
         let mut needed = data
             .estimate_held()
             .items(new_neurons, bytes_per_neuron::<FIQ, NMK>())
             .bytes(new_visualization)
             .bytes(RayonFiring::<FIQ>::bytes_of_groups(new_neurons));
-        // Spike trains: the area gets its own again, silent and as long as it had or a mapping needs. The areas at the other ends of the
+        // Spike trains: the area gets its own again, silent and as long as it had, or its neuron model or a mapping needs. The areas at the other ends of the
         // mappings get longer ones if a mapping needs more than they have. The old trains of the area are still held meanwhile
         let mut trains: Vec<(Area<FIQ>, usize, usize)> = vec![(area, new_neurons, spike_bursts)];
         for ((bundle, mapping, _), (_, pairs)) in mappings.iter().zip(&new_pairs) {

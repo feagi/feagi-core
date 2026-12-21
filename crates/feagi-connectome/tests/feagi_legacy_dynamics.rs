@@ -10,11 +10,13 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
     NMFeagiLegacyDataNeuronVariance,
 };
 use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
+use connectome_basis::spike_train::SpikeTrain;
+use connectome_burst::burst_cpu::neuron_model_dynamics::feagi_legacy::spike_train_bursts;
 use connectome_burst::burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use connectome_burst::burst_cpu::shared_structs::NeuronRandom;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
 use feagi_basis::{BurstDelta, SeededRandom};
 
 type FIQ = FeagiIndexQuantizationStandard;
@@ -44,13 +46,17 @@ fn properties() -> Properties {
     }
 }
 
-/// One neuron over many bursts. Keeps its scratch like the engine does, as the count of fires lives there
+/// Bursts a neuron of these tests keeps of what it did. Enough for every fire limit here
+const TRAIN_WORDS: usize = 4;
+
+/// One neuron over many bursts. Keeps its scratch, and its spike train as the firing phase does
 struct Neuron {
     layout: NeuronLayoutVoxel<FIQ>,
     index: CorticalAreaNeuronLocalIndex<u32>,
     variance: NMFeagiLegacyDataNeuronVariance<NM>,
     internal: NMFeagiLegacyDataNeuronInternal<NM>,
     scratch: NMFeagiLegacyDataNeuronScratch<NM>,
+    train: [u32; TRAIN_WORDS],
     charge: CorticalAreaNeuronPotential<f32>,
     burst: u32,
 }
@@ -74,6 +80,7 @@ impl Neuron {
             variance,
             internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
             scratch: Default::default(),
+            train: [0; TRAIN_WORDS],
             charge: potential(0.0),
             burst: 0,
         }
@@ -103,10 +110,12 @@ impl Neuron {
                 &mut self.internal,
                 &mut self.scratch,
                 &mut self.variance,
+                SpikeTrain::new(&self.train),
                 NeuronRandom::new(SeededRandom::from_seed(1).with(self.burst), self.index.quant_to_usize()),
             )
         };
         self.burst += 1;
+        push_burst(&mut self.train, is_firing);
         // The burst engine clears the charge of a neuron that fired, once its synapses read it
         if is_firing {
             self.charge = potential(0.0);
@@ -128,7 +137,17 @@ fn run_at_x(properties: &Properties, threshold_increment_x: f32, x: usize, input
     (fires, neuron.charge.deref())
 }
 
-/// [`run`], giving the count of fires in a row after each burst as well
+/// What the firing phase does with a train after a burst: the newest burst goes in at bit 0
+fn push_burst(train: &mut [u32], is_firing: bool) {
+    let mut carry = u32::from(is_firing);
+    for word in train {
+        let next = *word >> 31;
+        *word = (*word << 1) | carry;
+        carry = next;
+    }
+}
+
+/// [`run`], giving the fires in a row after each burst as well, as the next burst reads them from the train
 fn run_counting(properties: &Properties, inputs: &[f32]) -> (String, Vec<u32>) {
     let mut neuron = Neuron::at_x(0.0, 0);
     let mut counts = Vec::new();
@@ -136,7 +155,8 @@ fn run_counting(properties: &Properties, inputs: &[f32]) -> (String, Vec<u32>) {
         .iter()
         .map(|input| {
             let is_firing = neuron.burst(properties, *input);
-            counts.push(neuron.scratch.consecutive_fires);
+            let spacing = properties.refractory_period.quant_to_f32().ceil() as usize + 1;
+            counts.push(SpikeTrain::new(&neuron.train).fires_in_a_row(spacing, properties.consecutive_fire_count_max as usize) as u32);
             if is_firing { '1' } else { '_' }
         })
         .collect();
@@ -219,13 +239,37 @@ fn a_fire_limit_snoozes_after_the_rest() {
 }
 
 /// The rests between fires have no input here. They don't end the run, and a rest that ends at the limit
-/// does: the third fire is followed by a rest of 1 (no snooze), which clears the count, so it never blocks
+/// does: the third fire is followed by a rest of 1 (no snooze), which ends the run, so the limit never blocks.
+/// The area needs no spike train for it
 #[test]
-fn rests_without_input_keep_the_run_until_the_limit() {
+fn a_rest_without_a_snooze_makes_the_limit_do_nothing() {
     let limited = Properties { consecutive_fire_count_max: 3, refractory_period: Period::new(1.0), ..properties() };
-    let (fires, counts) = run_counting(&limited, &[1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0]);
-    assert_eq!(fires, "1_1_1_1");
-    assert_eq!(counts, [1, 1, 2, 2, 3, 0, 1]);
+    assert_eq!(run(&limited, &[1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0]).0, "1_1_1_1_1");
+    assert_eq!(spike_train_bursts::<NM>(&limited), 0);
+    // With a snooze it needs 3 fires, 2 bursts apart
+    assert_eq!(
+        spike_train_bursts::<NM>(&Properties {
+            snooze_period: Period::new(1.0),
+            ..limited
+        }),
+        6
+    );
+    assert_eq!(
+        spike_train_bursts::<NM>(&Properties {
+            snooze_period: Period::new(1.0),
+            refractory_period: Period::QUANT_ZERO,
+            ..limited
+        }),
+        3
+    );
+    // A rest of 1.5 lasts 2 bursts, as the countdown goes on while it is above 0. With the snooze of 1 it lasts 3
+    let fractional = Properties {
+        refractory_period: Period::new(1.5),
+        snooze_period: Period::new(1.0),
+        ..limited
+    };
+    assert_eq!(spike_train_bursts::<NM>(&fractional), 9);
+    assert_eq!(run(&fractional, &[1.0; 14]).0, "1__1__1___1__1");
 }
 
 /// A burst without input in which the neuron does not rest ends the run

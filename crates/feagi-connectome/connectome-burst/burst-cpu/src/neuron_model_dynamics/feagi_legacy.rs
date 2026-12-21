@@ -3,11 +3,12 @@ use crate::shared_structs::NeuronRandom;
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use connectome_basis::spike_train::SpikeTrain;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::NMFeagiLegacyTrait;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyTrait};
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use feagi_basis::prelude::QuantizedDecimalTrait;
 use feagi_basis::BurstDelta;
 
 impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeuronCPUParallelDynamics<FIQ, NM>
@@ -31,8 +32,9 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
         cortical_internal: &NM::CorticalDataInternal,
         cortical_scratch: &NM::CorticalDataScratch,
         neuron_internal: &mut NM::NeuronDataInternal,
-        neuron_scratch: &mut NM::NeuronDataScratch,
+        _neuron_scratch: &mut NM::NeuronDataScratch,
         neuron_variance: &mut NM::NeuronDataVariance,
+        spike_train: SpikeTrain<'_>,
         random: NeuronRandom,
     ) -> bool {
         // Replicates the dynamics of the previous FEAGI engine (`process_single_neuron` in its
@@ -47,7 +49,7 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
         // The leak variability is not used, but neither did the previous engine
 
         // Fired recently, so all input is lost. There is no charge to keep, as firing left it at 0
-        if rest_for_a_burst::<NM>(neuron_internal, neuron_scratch, cortical_properties) {
+        if rest_for_a_burst::<NM>(neuron_internal) {
             *processing_buffer = CorticalAreaNeuronPotential::QUANT_ZERO;
             return false;
         }
@@ -59,25 +61,25 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
             charge >= firing_threshold && (firing_threshold_limit == CorticalAreaNeuronPotential::QUANT_ZERO || charge <= firing_threshold_limit);
 
         if is_within_firing_window {
-            let fire_limit = cortical_properties.consecutive_fire_count_max;
-            if fire_limit > 0 && neuron_scratch.consecutive_fires >= fire_limit {
+            // The fires in a row come from the spike train, which ends with the burst before. Fires forced by
+            // stimulation or replay are in it, so they count too
+            let fire_limit = FireLimit::of::<NM>(cortical_properties);
+            let fires_in_a_row = fire_limit.map_or(0, |limit| spike_train.fires_in_a_row(limit.spacing, limit.most_fires));
+            if fire_limit.is_some_and(|limit| fires_in_a_row >= limit.most_fires) {
                 // Checked before the chance, so a neuron that has to pause asks for nothing. The pause is
-                // this one burst, and falls through to the count starting again
+                // this one burst, after which the train has a gap and the count starts again
             } else if is_excited(cortical_properties.excitability.quant_to_f32(), random) {
                 // The charge is left as the outgoing potential, and is cleared once the synapses read it
                 neuron_internal.refractory_countdown = cortical_properties.refractory_period;
-                if fire_limit > 0 {
-                    neuron_scratch.consecutive_fires += 1;
-                    if neuron_scratch.consecutive_fires >= fire_limit {
-                        neuron_internal.refractory_countdown += cortical_properties.snooze_period;
-                    }
+                if fire_limit.is_some_and(|limit| fires_in_a_row + 1 >= limit.most_fires) {
+                    neuron_internal.refractory_countdown += cortical_properties.snooze_period;
                 }
                 return true;
             }
         }
 
-        // Not firing, with a burst in which it did not rest either, so a run of fires is over
-        neuron_scratch.consecutive_fires = 0;
+        // Not firing, with a burst in which it did not rest either. It leaves no fire in the train, so a run of
+        // fires is over
         keep_or_clear_charge::<NM>(processing_buffer, cortical_properties, cortical_scratch);
         false
     }
@@ -89,12 +91,11 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
         cortical_properties: &NM::CorticalDataProperties,
         cortical_scratch: &NM::CorticalDataScratch,
         neuron_internal: &mut NM::NeuronDataInternal,
-        neuron_scratch: &mut NM::NeuronDataScratch,
+        _neuron_scratch: &mut NM::NeuronDataScratch,
     ) {
-        // A resting neuron only counts down, and keeps its count of fires unless the rest ends with
-        // that count at the limit. One that is not resting has a quiet burst, which ends a run
-        if !rest_for_a_burst::<NM>(neuron_internal, neuron_scratch, cortical_properties) {
-            neuron_scratch.consecutive_fires = 0;
+        // A resting neuron only counts down. One that is not resting has a quiet burst, which leaves a gap in
+        // its train and so ends a run
+        if !rest_for_a_burst::<NM>(neuron_internal) {
             keep_or_clear_charge::<NM>(processing_buffer, cortical_properties, cortical_scratch);
         }
     }
@@ -105,22 +106,56 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
     }
 }
 
-/// Counts a rest down by a burst, if the neuron is resting. Gives true if it was. A run of fires that
-/// ends its rest at the fire limit is over, as the snooze has been served
-fn rest_for_a_burst<NM: NMFeagiLegacyTrait>(
-    neuron_internal: &mut NM::NeuronDataInternal,
-    neuron_scratch: &mut NM::NeuronDataScratch,
-    cortical_properties: &NM::CorticalDataProperties,
-) -> bool {
+/// Counts a rest down by a burst, if the neuron is resting. Gives true if it was
+fn rest_for_a_burst<NM: NMFeagiLegacyTrait>(neuron_internal: &mut NM::NeuronDataInternal) -> bool {
     if neuron_internal.refractory_countdown <= Period::QUANT_ZERO {
         return false;
     }
     neuron_internal.refractory_countdown -= Period::QUANT_ONE;
-    let fire_limit = cortical_properties.consecutive_fire_count_max;
-    if neuron_internal.refractory_countdown <= Period::QUANT_ZERO && fire_limit > 0 && neuron_scratch.consecutive_fires >= fire_limit {
-        neuron_scratch.consecutive_fires = 0;
-    }
     true
+}
+
+/// How many bursts back a neuron of the legacy model looks at its own fires: as many as its fire limit needs. 0 where
+/// the limit does nothing
+pub fn spike_train_bursts<NM: NMFeagiLegacyTrait>(cortical_properties: &NMFeagiLegacyDataCorticalProperties<NM>) -> usize {
+    FireLimit::of::<NM>(cortical_properties).map_or(0, |limit| limit.spacing * limit.most_fires)
+}
+
+/// The fire limit of an area, as read from a spike train: at most `most_fires` fires in a row, `spacing` bursts
+/// apart. A rest after a fire doesn't end a run, but a burst in which the neuron neither rests nor fires does, so the
+/// fires of a run are exactly one rest and one burst apart
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FireLimit {
+    spacing: usize,
+    most_fires: usize,
+}
+
+impl FireLimit {
+    /// None where the limit does nothing: with no limit, and with a rest of at least a burst but no pause after the
+    /// last fire, as the run is over once that rest ends. Neurons of those areas need no spike train
+    fn of<NM: NMFeagiLegacyTrait>(properties: &NM::CorticalDataProperties) -> Option<Self> {
+        let most_fires = usize::try_from(properties.consecutive_fire_count_max).ok().filter(|limit| *limit > 0)?;
+        let rest = properties.refractory_period;
+        let rest_bursts = bursts_resting(rest);
+        let pause_bursts = bursts_resting(rest + properties.snooze_period).saturating_sub(rest_bursts);
+        if rest_bursts > 0 && pause_bursts == 0 {
+            return None;
+        }
+        Some(Self {
+            spacing: rest_bursts + 1,
+            most_fires,
+        })
+    }
+}
+
+/// How many bursts a countdown that starts at `period` rests for: it counts down by one in each until it is 0 or less
+fn bursts_resting<P: QuantizedDecimalTrait>(period: P) -> usize {
+    let period = period.quant_to_f32();
+    if period > 0.0 {
+        period.ceil() as usize
+    } else {
+        0
+    }
 }
 
 /// What a neuron that did not fire has left of its charge: the leaked rest if it accumulates, else nothing.

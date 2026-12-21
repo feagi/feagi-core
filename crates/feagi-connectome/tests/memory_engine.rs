@@ -38,6 +38,7 @@ use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
 use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
+use connectome_basis::spike_train::SpikeTrain;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList};
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
@@ -916,6 +917,7 @@ fn dynamics(
         internal,
         &mut NMMemoryFireHashingDataNeuronScratch::new(),
         &mut NMMemoryFireHashingDataNeuronVariance::new(),
+        SpikeTrain::new(&[]),
         NeuronRandom::new(SeededRandom::from_seed(0), 0),
     )
 }

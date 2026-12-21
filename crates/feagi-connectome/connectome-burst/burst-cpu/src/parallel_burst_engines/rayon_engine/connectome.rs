@@ -217,6 +217,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             cortical_model_data,
             neuron_model_data,
             neuron_potentials,
+            firing,
             ..
         } = self;
 
@@ -225,6 +226,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         let cortical_model_data = &*cortical_model_data;
         let neuron_model_data = &*neuron_model_data;
         let neuron_potentials = &*neuron_potentials;
+        let firing = &*firing;
 
         let neuron_flags = &phase_2_neuron_dynamics.neuron_flags;
 
@@ -235,6 +237,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             let neuron_local_index = this_cortical_area_table.engine_neuron_index_to_local_index(&neuron_index);
             let neuron_quant_index = this_cortical_area_table.engine_neuron_index_to_model_quant_index(&neuron_index);
             let neuron_quant_enum = this_cortical_area_table.neuron_model_quant_identifier;
+            // What the neuron did up to the burst before, if its neuron model or anything else asked for it
+            let spike_train = firing.spike_train_or_empty(cortical_index_of_neuron, neuron_local_index.quant_to_usize());
 
             // SAFETY: every engine neuron maps to its own `neuron_quant_index` (the
             // allocator must guarantee this), so no two iterations write the same element
@@ -278,6 +282,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
+                            spike_train,
                             NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
@@ -316,6 +321,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
+                            spike_train,
                             NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
@@ -351,6 +357,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
+                            spike_train,
                             NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
@@ -386,6 +393,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
+                            spike_train,
                             NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
@@ -427,6 +435,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
+                            spike_train,
                             NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
@@ -1382,10 +1391,17 @@ pub trait RayonNeuronModel: NeuronModel {
     fn cortical_data<FIQ: FeagiIndexQuantization>(
         data: &RayonDataCorticalModelCollection<FIQ>,
     ) -> &QuantIndexedVector<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>, RayonDataCorticalModelElement<Self>>;
+
+    /// How many bursts back a neuron of this model looks at what it did itself, for these properties. The engine keeps
+    /// spike trains that long for its area and passes each neuron its own. 0 for models that don't look back
+    fn spike_train_bursts(_cortical_properties: &Self::CorticalDataProperties) -> usize {
+        0
+    }
 }
 
+/// `[function]` after a model names what answers `spike_train_bursts` for it
 macro_rules! impl_rayon_neuron_model {
-    ($($nm:ty => $field:ident),* $(,)?) => {
+    ($($nm:ty => $field:ident $([$spike_train_bursts:path])?),* $(,)?) => {
         $(
             impl RayonNeuronModel for $nm {
                 fn collections_mut<FIQ: FeagiIndexQuantization>(data: &mut RayonConnectome<FIQ>) -> RayonNeuronModelCollectionsMut<'_, FIQ, Self> {
@@ -1407,6 +1423,12 @@ macro_rules! impl_rayon_neuron_model {
                 ) -> &QuantIndexedVector<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>, RayonDataCorticalModelElement<Self>> {
                     &data.$field
                 }
+
+                $(
+                    fn spike_train_bursts(cortical_properties: &Self::CorticalDataProperties) -> usize {
+                        $spike_train_bursts(cortical_properties)
+                    }
+                )?
             }
         )*
     };
@@ -1481,7 +1503,7 @@ impl_rayon_neuron_model!(
     NMExclusivePowerQuantFloat64 => exclusive_power_float_64,
     NMFeagiSimpleQuantStandard32Bit => feagi_simple_32_bit,
     NMFeagiAdvancedQuantStandard32Bit => feagi_advanced_32_bit,
-    NMFeagiLegacyQuantStandard32Bit => feagi_legacy_32_bit,
+    NMFeagiLegacyQuantStandard32Bit => feagi_legacy_32_bit [crate::neuron_model_dynamics::feagi_legacy::spike_train_bursts],
     NMMemoryFireHashingQuantStandard32Bit => memory_fire_hashing_32_bit,
 );
 

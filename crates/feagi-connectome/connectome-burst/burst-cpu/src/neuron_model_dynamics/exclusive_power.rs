@@ -3,6 +3,7 @@ use crate::shared_structs::NeuronRandom;
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use connectome_basis::spike_train::SpikeTrain;
 use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
 use connectome_basis::neuron_models::neuron_models::exclusive_power::NMExclusivePowerTrait;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
@@ -30,6 +31,7 @@ for CPUParallelNeuronDynamics<FIQ, NMExclusivePowerQuantKind> where NM: NMExclus
         neuron_internal: &mut NM::NeuronDataInternal,
         neuron_scratch: &mut NM::NeuronDataScratch,
         neuron_variance: &mut NM::NeuronDataVariance,
+        _spike_train: SpikeTrain<'_>,
         _random: NeuronRandom,
     ) -> bool {
         // Power type always fires. We don't care about anything else

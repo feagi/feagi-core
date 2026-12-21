@@ -10,6 +10,7 @@ use feagi_basis::{BurstDelta, BurstIndex};
 use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use connectome_basis::spike_train::SpikeTrain;
 use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronOverride, NeuronRandom, PerNeuronUbiquitousFlags};
 
 pub struct CPUParallelNeuronDynamics<FIQ: FeagiIndexQuantization, Kind>(core::marker::PhantomData<(FIQ, Kind)>);
@@ -43,6 +44,9 @@ where
         neuron_internal:&mut NM::NeuronDataInternal,
         neuron_scratch:&mut NM::NeuronDataScratch,
         neuron_variance:&mut NM::NeuronDataVariance,
+        // What the neuron did up to the burst before, as far back as its model or anything else asked for. Empty if
+        // nothing asked (`RayonNeuronModel::spike_train_bursts`)
+        spike_train: SpikeTrain<'_>,
         // For anything left to chance
         random: NeuronRandom,
     ) -> bool; // true if firing
@@ -87,6 +91,7 @@ where
         cortical_level_psp: &CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         neuron_inversed_outgoing_connection_count: &InverseOutgoingConnectionCount<NM::MembranePotentialQuant>,
         neuron_flags: &mut PerNeuronUbiquitousFlags,
+        spike_train: SpikeTrain<'_>,
         random: NeuronRandom,
     ) {
         
@@ -114,6 +119,7 @@ where
                     neuron_internal,
                     neuron_scratch,
                     neuron_variance,
+                    spike_train,
                     random,
                 );
             }
