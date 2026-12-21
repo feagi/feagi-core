@@ -227,6 +227,27 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
         }
     }
 
+    /// Empties the spike train of one neuron, by its index in its area, so a neuron that takes its place doesn't read as having fired when
+    /// the one before did. Does nothing for an area without trains. Only in phase 1, which writes no trains otherwise
+    ///
+    /// # Safety
+    /// Nothing may read or write the train of this neuron at the same time. In phase 1 that holds for a memory area's own neurons: only the
+    /// area itself reads the trains of its own neurons, its replay ran before in the same task, and a source with a twin is never a memory
+    /// area (`memory_allocator.rs` refuses it), so no other area reads them. The firing phase, which writes them, doesn't run now
+    pub(super) unsafe fn forget_spike_train(&self, area: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, neuron: usize) {
+        let Some(place) = self.train_places.get(area.quant_to_usize()).copied().flatten() else {
+            return;
+        };
+        if neuron >= place.neurons {
+            return;
+        }
+        let first = place.first_word + neuron * place.words_per_neuron;
+        for word in first..first + place.words_per_neuron {
+            // SAFETY: the words of a neuron belong to it only, and the caller makes sure nothing else reads or writes them
+            unsafe { *self.train_words.get_mut_par(SpikeTrainWordIndex::quant_from_usize_unchecked(word)) = 0 };
+        }
+    }
+
     /// Every group in the order of the loop, as its area, first neuron and number of neurons, and how many words of who fired there are
     #[cfg(test)]
     pub(super) fn groups_for_tests(&self) -> (Vec<(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, usize, usize)>, usize) {

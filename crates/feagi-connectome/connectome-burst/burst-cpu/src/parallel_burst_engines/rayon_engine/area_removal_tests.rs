@@ -738,7 +738,9 @@ impl Brain {
                 .iter()
                 .map(|bundle| lookups.get(*bundle).unwrap().number_synapses.quant_to_usize())
                 .sum();
-            assert_eq!(total, incoming, "a slot for every synapse that enters an area");
+            // Each learned mapping into the area takes one slot of every neuron
+            let learned = details.learned_incoming.len() * (end - start);
+            assert_eq!(total, incoming + learned, "a slot for every synapse that enters an area, and for every learned mapping of every neuron");
         }
         for (_, details) in &live {
             for bundle in &details.incoming_axon_bundles {

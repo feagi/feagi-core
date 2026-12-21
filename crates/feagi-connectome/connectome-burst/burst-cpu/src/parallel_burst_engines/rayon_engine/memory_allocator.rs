@@ -60,6 +60,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             short_term: vec![0; slots],
             removed: Vec::new(),
             replay: None,
+            pattern_fires: Vec::new(),
+            count_again: false,
         };
         area.rebuild(&neuron_model_data.memory_fire_hashing_32_bit, &mut element.internal.counters);
         memory_areas.areas.push(area);

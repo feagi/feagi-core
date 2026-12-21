@@ -120,7 +120,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         sum = vector(sum, &synapses.voxel_multiplier_float_32);
         sum = vector(sum, &synapses.voxel_plastic_float_32);
         sum = vector(sum, &synapses.voxel_plastic_float_32_destination_neurons);
-        sum.bytes(self.delayed_inputs.bytes_held()).bytes(self.firing.bytes_held())
+        sum.bytes(self.delayed_inputs.bytes_held()).bytes(self.firing.bytes_held()).bytes(self.learned_mappings.bytes_held())
     }
 }
 

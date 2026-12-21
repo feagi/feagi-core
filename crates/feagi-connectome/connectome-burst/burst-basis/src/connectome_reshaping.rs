@@ -13,12 +13,15 @@ use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCortic
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{SMV2VPlasticPropertiesError, SMV2VPlasticQuantEnum};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+    SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError, SMV2VPlasticQuantEnum,
+};
 use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisPropertiesTag;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
 use connectome_basis::visualization::{NeuronVisualizationVoxelByteIndex, VisualizationStructureChangeCounter};
+use core::num::NonZeroU32;
 
 macro_rules! create_step_and_result_enums {
     {
@@ -122,6 +125,7 @@ create_step_and_result_enums! {
     CorticalAreaResize: ConnectomeReshapeStepCorticalAreaResize<FIQ> => ConnectomeReshapeResultantCorticalAreaResize<FIQ>,
     AxonBundleRemove: ConnectomeReshapeStepAxonBundleRemove<FIQ> => ConnectomeReshapeResultantAxonBundleRemove,
     AxonBundlePlasticityReplace: ConnectomeReshapeStepAxonBundlePlasticityReplace<FIQ> => ConnectomeReshapeResultantAxonBundlePlasticityReplace,
+    LearnedMappingAdd: ConnectomeReshapeStepLearnedMappingAdd<FIQ> => ConnectomeReshapeResultantLearnedMappingAdd,
 }
 
 //region Steps
@@ -315,6 +319,31 @@ pub struct ConnectomeReshapeResultantLeakRegulationSet;
 
 //endregion
 
+//region Add Learned Mapping
+
+/// Adds a learned mapping from a memory area to another area. It starts without links: the engine makes them while the brain runs, when
+/// memories of the source and neurons of the destination fire together, and they learn like the synapses of a plastic axon bundle. It is no
+/// axon bundle and has no connectivity rule. Takes one input slot of every neuron of the destination. A pair of areas has at most one.
+/// Every check comes before the first change, so an error changes nothing
+pub struct ConnectomeReshapeStepLearnedMappingAdd<FIQ: FeagiIndexQuantization> {
+    /// Must be a memory area
+    pub source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    /// The settings of a plastic axon bundle. `is_associative` must be on, and `start_weight` does nothing here: a new link starts with the
+    /// size of one learning step
+    pub properties: SMV2VPlasticDataAxonBundleProperties,
+    /// When what its links pass on arrives
+    pub delay: SynapticDelay,
+    /// The most links it holds. None: the default, which is in `learned_links.rs`
+    pub most_links: Option<NonZeroU32>,
+}
+
+/// Nothing to tell: the mapping is there
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantLearnedMappingAdd;
+
+//endregion
+
 // TODO ADD Cortical Mappings
 
 // TODO DELETE Cortical Mappings
@@ -427,6 +456,16 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     ResizeInvalidNeurogenesis(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Area {0} would have more neurons than can be indexed. Nothing was changed")]
     ResizeTooManyNeurons(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Cortical area {0} is a memory area, which only learned mappings and patterns of other memory areas leave. Nothing was changed")]
+    MappingSourceIsMemory(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Cortical area {0} is not a memory area, so it can't be the source of a learned mapping. Nothing was changed")]
+    LearnedMappingSourceNotMemory(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("A learned mapping only works with associative settings, and these are not. Nothing was changed")]
+    LearnedMappingNotAssociative,
+    #[error("The settings of the learned mapping are refused: {0}. Nothing was changed")]
+    LearnedMappingSettingsRefused(SMV2VPlasticPropertiesError),
+    #[error("These two areas have a learned mapping already. Nothing was changed")]
+    LearnedMappingExists,
     #[error("The brain would need {needed_bytes} bytes, and the most is {most_bytes}. Nothing was changed")]
     WouldExceedMemory { needed_bytes: u64, most_bytes: u64 },
 }

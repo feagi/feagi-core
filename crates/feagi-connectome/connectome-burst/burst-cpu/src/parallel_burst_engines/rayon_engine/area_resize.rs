@@ -292,8 +292,10 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
                 NM => <NM as MembranePotentialQuantization>::MEMBRANE_POTENTIAL_QUANT_LEVEL,
                 _ => return Err(ConnectomeReshapeError::UnknownFailure)
             );
-            let mut needed = 0usize;
-            let mut longest = SynapticDelay::SHORTEST;
+            // The learned mappings into an area keep their slots, one for every neuron it will have
+            let destination_neurons = if *destination == area { new_neurons } else { number_neurons(destination_details) };
+            let mut needed = destination_details.learned_incoming.len().saturating_mul(destination_neurons);
+            let mut longest = destination_details.learned_incoming.iter().copied().fold(SynapticDelay::SHORTEST, SynapticDelay::max);
             for bundle in &destination_details.incoming_axon_bundles {
                 needed += match new_pairs.iter().find(|(named, _)| named == bundle) {
                     Some((_, pairs)) => *pairs,
@@ -325,7 +327,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             slot_bytes = slot_bytes.items(additional, bytes_per_input_slot(level));
 
             // The rings of the area are laid out again with the longest delay into it, and only get longer. The old ones are still there
-            let destination_neurons = if *destination == area { new_neurons } else { number_neurons(destination_details) };
             let old_ring = data.delayed_inputs.ring_length_of(data.table_cortical.cortical_lookups.get(*destination).and_then(|table| table.delayed_inputs));
             let ring = if longest > SynapticDelay::SHORTEST { usize::from(longest.bursts()) } else { 0 }.max(old_ring);
             if ring > 1 && !fits::<FIQ::SynapseIndexCountQuant>(destination_neurons.saturating_mul(ring), 0) {
@@ -386,6 +387,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             .and_then(Option::take)
             .ok_or(ConnectomeReshapeError::UnknownFailure)?;
         let model_slot = details.neuron_model_cortical_level_data_index.ok_or(ConnectomeReshapeError::UnknownFailure)?;
+        // Learned links end at neurons by place, which the new neurons don't have
+        self.empty_learned_mappings_into(area, new_neurons, data);
 
         // The synapses of every axon bundle of the area are cut out in one pass. The axon bundles keep their slots, unless the synapse
         // model changes, and their place in the lists of their areas

@@ -17,6 +17,9 @@ pub struct BurstEngineMetrics {
     pub late_by_longest: Duration,
     /// Visualizations that were due, but found no free slot
     pub visualizations_skipped: u64,
+    /// How many times a learned mapping first refused a new link for lack of room, which is when it is found to be full. It counts events, so it never goes down, also not when a mapping is
+    /// removed. Worked out when the metrics are asked for, not in a burst
+    pub learned_mappings_filled: u32,
     /// The last full second, or `None` until there was one
     pub last_second: Option<BurstWindow>,
     /// What has been measured since then

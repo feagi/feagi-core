@@ -12,7 +12,11 @@ use crate::parallel_burst_engines::rayon_engine::connectome::{
     with_neuron_model, RayonDataCorticalModelElement, RayonDataNeuronMembranePotentialsCollection, RayonDataNeuronModelElement, RayonNeuronModel,
     RayonTableCorticalCollection, RayonTableCorticalElement,
 };
+use crate::parallel_burst_engines::rayon_engine::delayed_inputs::RayonDelayedInputs;
 use crate::parallel_burst_engines::rayon_engine::firing::{FiredNeurons, RayonFiring};
+use crate::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMappings;
+use crate::shared_structs::InverseOutgoingConnectionCount;
+use connectome_basis::modulation::ModulationLevels;
 use crate::shared_structs::PerNeuronUbiquitousFlags;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{
     EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex,
@@ -56,6 +60,35 @@ pub struct RayonMemorySource<FIQ: FeagiIndexQuantization> {
     pub(super) memory_neuron_start: Option<usize>,
 }
 
+/// If the learning of a memory area is stopped: by the switch saved with the brain, or by a modulator through the list of the area. Phase 1
+/// (the area itself) and phase 5b (the step of learned mappings at either end, which 5c and 5d then follow) both ask this
+pub(super) fn is_learning_frozen<FIQ: FeagiIndexQuantization>(
+    area: &RayonTableCorticalElement<FIQ>,
+    saved: &MemoryCorticalData<FIQ>,
+    levels: &ModulationLevels<'_>,
+) -> bool {
+    saved.get(area.model_cortical_quant_start).is_some_and(|element| element.internal.is_learning_frozen) || levels.memory(area.memory_modulation).is_frozen()
+}
+
+/// A memory that a pattern made fire, for the burst the fire happens in. Learned mappings read these only for an end whose window is not longer
+/// than the temporal depth of its area; for a longer window every fire counts, recalled ones too (`learned_links.rs`, `counts_recalled_fires`)
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PatternFire {
+    /// The clock of the area in the burst of the fire
+    pub(super) clock: u32,
+    pub(super) slot: u32,
+    pub(super) birth: u32,
+}
+
+impl PatternFire {
+    pub(super) const NONE: Self = Self { clock: 0, slot: u32::MAX, birth: 0 };
+
+    /// If it holds a fire, and that of the burst with this clock
+    pub(super) fn is_at(&self, clock: u32) -> bool {
+        self.slot != u32::MAX && self.clock == clock
+    }
+}
+
 /// A source of a memory area
 pub struct RayonMemoryInput {
     /// Place in `RayonMemoryAreas::sources`
@@ -84,6 +117,11 @@ pub struct RayonMemoryArea<FIQ: FeagiIndexQuantization> {
     pub(super) removed: Vec<MemoryNeuronRemoved>,
     /// Only in memory areas with a twin
     pub(super) replay: Option<RayonMemoryReplay<FIQ>>,
+    /// Which memory a pattern makes fire, by clock modulo its length. One longer than the longest window of the learned mappings at either
+    /// end, as a fire is scheduled one burst ahead. Empty without learned mappings, and it only gets longer
+    pub(super) pattern_fires: Vec<PatternFire>,
+    /// Set between bursts when every number of links must be worked out again. Read and cleared in phase 1
+    pub(super) count_again: bool,
 }
 
 /// A twin of a source: an area with the same layout that plays back what the memory area saw there. Only this memory area writes to it
@@ -192,6 +230,30 @@ impl<FIQ: FeagiIndexQuantization> RayonMemorySource<FIQ> {
 }
 
 impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
+    /// Makes room in the ring of pattern fires for a window of `bursts`. Between bursts only
+    pub(super) fn keep_pattern_fires(&mut self, bursts: usize) {
+        let length = bursts + 1;
+        if self.pattern_fires.len() >= length {
+            return;
+        }
+        let mut ring = vec![PatternFire::NONE; length];
+        for fire in self.pattern_fires.iter().filter(|fire| fire.slot != u32::MAX) {
+            let place = &mut ring[fire.clock as usize % length];
+            if place.slot == u32::MAX || place.clock.wrapping_sub(fire.clock) > u32::MAX / 2 {
+                *place = *fire;
+            }
+        }
+        self.pattern_fires = ring;
+    }
+
+    /// The inverse of the number of links that leave a neuron, for the neurons of this area
+    fn write_inverse_count(&self, neurons: &MemoryNeuronData<FIQ>, slot: u32, count: u32) {
+        let index = NeuronModelNeuronQuantIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(self.model_neuron_start + slot as usize);
+        let inverse = InverseOutgoingConnectionCount::<f32>::new_from_count::<FIQ>(FIQ::SynapseIndexCountQuant::quant_from_usize_unchecked(count as usize));
+        // SAFETY: as in `clear_slot`: the slot is one of this area's, and only this area's task touches its neurons in phase 1
+        unsafe { neurons.get_mut_par(index).inversed_outgoing_connection_count = inverse };
+    }
+
     /// Sets the neuron's slot back to nothing it collected: recall state, and the input waiting for it
     fn clear_slot(&self, neurons: &MemoryNeuronData<FIQ>, potentials: &MemoryPotentialData<FIQ>, slot: u32) {
         let index = NeuronModelNeuronQuantIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(self.model_neuron_start + slot as usize);
@@ -200,6 +262,22 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
         unsafe {
             neurons.get_mut_par(index).internal.reset_recall();
             *potentials.get_mut_par(index) = CorticalAreaNeuronPotential::QUANT_ZERO;
+        }
+    }
+
+    /// Empties what the slot's neuron before it left in the places that look back: its spike train, and the ring of delayed input on its
+    /// way. A slot that is reused must not count as having fired, or receive, what the neuron before it did
+    fn forget_history(&self, fires: &PastFires<'_, FIQ>, delayed: &RayonDelayedInputs<FIQ>, slot: u32) {
+        let neuron = slot as usize;
+        // SAFETY: the neuron is one of this area's. In phase 1 only the area itself reads its own spike trains (its replay ran before, in
+        // this task), and no other area reads them: a source with a twin is never a memory area (`memory_allocator.rs` refuses it). The
+        // firing phase, which writes them, doesn't run now
+        unsafe { fires.firing.forget_spike_train(&self.cortical_index, neuron) };
+        if let Some(rings) = fires.table.cortical_lookups.get(self.cortical_index).and_then(|area| area.delayed_inputs) {
+            // SAFETY: only phase 6 reads or writes a ring (`take_arriving`), and it doesn't run now. Rings are per neuron, the neuron is
+            // one of this area's, and only this area's task touches its neurons in phase 1. Nothing else writes rings in phase 1:
+            // phase 5 writes the input slots, not the rings, and layout changes happen between bursts
+            unsafe { delayed.forget_neuron::<f32>(rings, neuron) };
         }
     }
 
@@ -222,6 +300,8 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
         gate_of: &G,
         sources: &[RayonMemorySource<FIQ>],
         fires: &PastFires<'_, FIQ>,
+        delayed: &RayonDelayedInputs<FIQ>,
+        learned: &RayonLearnedMappings<FIQ>,
     ) where
         G: Fn(&EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>) -> MemoryGate,
     {
@@ -231,14 +311,22 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
         }
         let pattern = PatternWindow::new(&mut self.window, &mut self.window_position).push(burst);
 
+        // Asked before the element is borrowed, as it reads the same element
+        let gate = gate_of(&self.cortical_index);
         // SAFETY: every area has its own cortical element of the memory model (the allocator gives each its own index), and only this
         // area's task touches it in phase 1. Phase 2 reads it, but it doesn't run now
         let element = unsafe { cortical.get_mut_par(self.cortical_quant_index) };
         let RayonDataCorticalModelElement { properties, internal, .. } = element;
         let settings = properties.lifecycle_settings();
-        let mut gate = gate_of(&self.cortical_index);
-        // The learning switch of the area, saved with the brain
-        gate.is_frozen |= internal.is_learning_frozen;
+
+        // What the learned mappings noted in the burst before: the number of links of the sources, then the memories to keep
+        if self.pattern_fires.is_empty() {
+            self.count_again = false;
+        } else {
+            let high_water = internal.counters.slots_high_water() as usize;
+            let everything = core::mem::take(&mut self.count_again);
+            learned.for_each_count(self.cortical_index, high_water, everything, |slot, count| self.write_inverse_count(neurons, slot, count));
+        }
 
         self.removed.clear();
         let outcome = {
@@ -256,12 +344,19 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
                 debug_assert!(false, "the parts of a memory area fit its slots");
                 return;
             };
+            if !gate.is_frozen {
+                learned.for_each_long_term_note(self.cortical_index, |slot| {
+                    memory.promote(slot);
+                });
+            }
             memory.step(pattern, &settings, gate, |gone| removed.push(gone))
         };
+        let clock = internal.counters.clock();
 
         // A neuron that went takes what was meant for it, and what it collected, with it
         for gone in &self.removed {
             self.clear_slot(neurons, potentials, gone.slot);
+            self.forget_history(fires, delayed, gone.slot);
         }
         // Its replay goes too. The removed are forgotten before the new one is stored, as it may take the same slot
         if let Some(replay) = self.replay.as_mut() {
@@ -274,12 +369,32 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
             MemoryStepOutcome::Created(slot) => {
                 // A reused slot must not recall with the charge of the neuron before
                 self.clear_slot(neurons, potentials, slot);
+                self.forget_history(fires, delayed, slot);
                 self.schedule_fire(neurons, slot);
                 self.store_window(slot, sources, fires);
+                if !self.pattern_fires.is_empty() {
+                    // A new memory has no links, whatever the one before it in the slot had
+                    self.write_inverse_count(neurons, slot, 0);
+                    self.note_pattern_fire(neurons, clock, slot);
+                }
             }
-            MemoryStepOutcome::Matched(slot) => self.schedule_fire(neurons, slot),
+            MemoryStepOutcome::Matched(slot) => {
+                self.schedule_fire(neurons, slot);
+                if !self.pattern_fires.is_empty() {
+                    self.note_pattern_fire(neurons, clock, slot);
+                }
+            }
             MemoryStepOutcome::NoPattern | MemoryStepOutcome::Blocked | MemoryStepOutcome::NoRoom => {}
         }
+    }
+
+    /// Notes that the memory in `slot` fires by its pattern in the next burst, whose clock is one more than `clock`
+    fn note_pattern_fire(&mut self, neurons: &MemoryNeuronData<FIQ>, clock: u32, slot: u32) {
+        let slots: SharedMemoryNeurons<'_, FIQ> = SharedMemoryNeurons { neurons, start: self.model_neuron_start, slots: self.slots };
+        let birth = slots.neuron(slot).birth_number();
+        let at = clock.wrapping_add(1);
+        let length = self.pattern_fires.len();
+        self.pattern_fires[at as usize % length] = PatternFire { clock: at, slot, birth };
     }
 
     /// Plays back, in every twin, what the neurons of this area that fired in the last `depth` bursts saw: a neuron that fired `k` bursts
@@ -499,6 +614,8 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
         neurons: &MemoryNeuronData<FIQ>,
         potentials: &MemoryPotentialData<FIQ>,
         cortical: &MemoryCorticalData<FIQ>,
+        delayed: &RayonDelayedInputs<FIQ>,
+        learned: &RayonLearnedMappings<FIQ>,
         gate_of: G,
     ) where
         G: Fn(&EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>) -> MemoryGate + Sync,
@@ -522,7 +639,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
         areas.par_iter_mut().for_each(|area| {
             // First, as the step can remove a neuron that fired in the burst before
             area.replay(&reads);
-            area.step(fingerprints, neurons, potentials, cortical, &gate_of, sources, &fires);
+            area.step(fingerprints, neurons, potentials, cortical, &gate_of, sources, &fires, delayed, learned);
         });
     }
 

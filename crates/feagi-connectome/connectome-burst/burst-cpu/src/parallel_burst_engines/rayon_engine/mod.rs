@@ -3,12 +3,18 @@ mod measurements;
 mod connectome;
 mod allocator;
 mod memory;
+mod learned_links;
+mod learned_pieces;
+#[cfg(feature = "allow-reshape-edits")]
+mod learned_link_allocator;
 #[cfg(feature = "allow-reshape-edits")]
 mod memory_allocator;
 mod modulation;
 mod leak_regulation;
 #[cfg(feature = "allow-reshape-edits")]
 mod mapping_allocator;
+#[cfg(feature = "allow-reshape-edits")]
+mod learned_slots;
 #[cfg(feature = "allow-reshape-edits")]
 mod area_removal;
 #[cfg(feature = "allow-reshape-edits")]
@@ -41,6 +47,14 @@ mod bundle_removal_tests;
 mod bundle_plasticity_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod fire_limit_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod learned_slots_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod learned_links_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod learned_links_recordings_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod learned_pieces_tests;
 
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditHandler, ConnectomeEditStep};
@@ -114,6 +128,9 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
 
         self.rayon_data.burst_phase_4_axon_bundle_dynamics(&self.burst_index);
         self.rayon_data.burst_phase_5_synapse_dynamics(&self.burst_index);
+        self.rayon_data.burst_phase_5b_learned_links(&self.burst_index);
+        self.rayon_data.burst_phase_5c_learned_links(&self.burst_index);
+        self.rayon_data.burst_phase_5d_learned_links();
         self.rayon_data.burst_phase_modulators();
         self.rayon_data.burst_phase_6_synapse_consolidation();
 

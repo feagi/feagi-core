@@ -2,7 +2,7 @@ use crate::parallel_burst_engines::rayon_engine::connectome::{RayonConnectome, R
 use crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_spike_train;
 use burst_basis::connectome_editing::{
     ConnectomeAllocator, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditCheckRemovals, ConnectomeEditResultantCheckAxonBundleRemoval, ConnectomeEditResultantCheckRemovals, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing,
-    ConnectomeEditQueryMetrics, ConnectomeEditResultantCorticalAreaProperties, ConnectomeEditResultantNothing,
+    ConnectomeEditQueryLearnedMapping, ConnectomeEditQueryMetrics, ConnectomeEditResultantCorticalAreaProperties, ConnectomeEditResultantQueryLearnedMapping, ConnectomeEditResultantNothing,
     ConnectomeEditResultantQueryMetrics, ConnectomeEditResultantTimeBudget, ConnectomeEditStep, ConnectomeEditTimeBudget,
 };
 use connectome_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutParameters};
@@ -211,6 +211,9 @@ pub(super) struct CorticalAreaDetails<FIQ: FeagiIndexQuantization> {
     /// The input slots of all neurons of this area, within those of its membrane potential
     /// quantization. One for every synapse of the incoming axon bundles
     pub occupied_input_slots: Range<usize>,
+    /// The delay of each learned mapping into this area, in order. Each takes one input slot of every neuron, ahead of those of the
+    /// synapses: slot `k` of a neuron is that of entry `k`
+    pub learned_incoming: Vec<SynapticDelay>,
     // TODO add other info like ranges of where data is stored
 }
 
@@ -247,7 +250,20 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditQuery
         _edit: ConnectomeEditQueryMetrics,
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<<ConnectomeEditQueryMetrics as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
-        Ok(ConnectomeEditResultantQueryMetrics(data.measurements.metrics))
+        let mut metrics = data.measurements.metrics;
+        metrics.learned_mappings_filled = data.learned_mappings.filled_total();
+        Ok(ConnectomeEditResultantQueryMetrics(metrics))
+    }
+}
+
+/// Answers what one learned mapping holds. Changes nothing
+impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditQueryLearnedMapping<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
+    async fn handle_edit(
+        &mut self,
+        edit: ConnectomeEditQueryLearnedMapping<FIQ>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<<ConnectomeEditQueryLearnedMapping<FIQ> as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
+        Ok(ConnectomeEditResultantQueryLearnedMapping(data.learned_mappings.report_of(edit.source, edit.destination)))
     }
 }
 
@@ -513,6 +529,7 @@ mod reshaping {
                 data.measurements.start_over();
                 // What happened before belongs to no neuron of it
                 data.memory_areas = Default::default();
+                data.learned_mappings = Default::default();
                 data.delayed_inputs = Default::default();
                 data.firing = Default::default();
             }
@@ -560,6 +577,7 @@ mod reshaping {
                 incoming_axon_bundles: vec![],
                 outgoing_axon_bundles: vec![],
                 occupied_input_slots: 0..0,
+                learned_incoming: vec![],
             };
 
             match reused_cortical_index {

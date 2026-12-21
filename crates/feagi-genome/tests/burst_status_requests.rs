@@ -104,6 +104,7 @@ fn running_metrics() -> BurstEngineMetrics {
         late_by_total: Duration::from_millis(3),
         late_by_longest: Duration::from_millis(2),
         visualizations_skipped: 4,
+        learned_mappings_filled: 0,
         last_second: Some(BurstWindow { bursts: 30, burst_time: Duration::from_millis(60), running_time: Duration::from_secs(1) }),
         current_second: BurstWindow { bursts: 5, burst_time: Duration::from_millis(5), running_time: Duration::from_millis(200) },
     }

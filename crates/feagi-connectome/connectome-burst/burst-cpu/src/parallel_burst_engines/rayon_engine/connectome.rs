@@ -39,7 +39,8 @@ use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPoten
 use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
 use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
 use feagi_basis::{BurstIndex, SeededRandom};
-use crate::parallel_burst_engines::rayon_engine::memory::RayonMemoryAreas;
+use crate::parallel_burst_engines::rayon_engine::memory::{is_learning_frozen, RayonMemoryAreas};
+use crate::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMappings;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::MemoryGate;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
@@ -68,6 +69,8 @@ pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
     pub phase_5_synapse_dynamics: RayonPhase5SynapseDynamics<FIQ>,
     pub phase_6_consolidator_dynamics: RayonPhase6Consolidator<FIQ>,
     pub memory_areas: RayonMemoryAreas<FIQ>,
+    /// The links memory areas make while the brain runs, one record per learned mapping
+    pub learned_mappings: RayonLearnedMappings<FIQ>,
     
     pub table_cortical: RayonTableCorticalCollection<FIQ>,
     pub table_axon_bundle: RayonTableAxonBundleCollection<FIQ>,
@@ -101,6 +104,7 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
             phase_5_synapse_dynamics: RayonPhase5SynapseDynamics { synapses: QuantIndexedVector::default() },
             phase_6_consolidator_dynamics: RayonPhase6Consolidator { neuron_inputs: QuantIndexedVector::default() },
             memory_areas: Default::default(),
+            learned_mappings: Default::default(),
             table_cortical: RayonTableCorticalCollection { cortical_lookups: QuantIndexedVector::default() },
             table_axon_bundle: RayonTableAxonBundleCollection { axon_bundle_lookups: QuantIndexedVector::default() },
             cortical_model_data: Default::default(),
@@ -182,6 +186,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             memory_areas,
             modulation,
             firing,
+            delayed_inputs,
+            learned_mappings,
             ..
         } = self;
         // Before the first burst there is nothing to remember
@@ -198,11 +204,13 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             &neuron_model_data.memory_fire_hashing_32_bit,
             &neuron_potentials.memory_fire_hashing_32_bit,
             &cortical_model_data.memory_fire_hashing_32_bit,
+            &*delayed_inputs,
+            &*learned_mappings,
             |area| {
-                let modulation = levels.memory(cortical_lookups[*area].memory_modulation);
+                let table = &cortical_lookups[*area];
                 MemoryGate {
-                    is_frozen: modulation.is_frozen(),
-                    is_formation_blocked: modulation.formation().is_closed(),
+                    is_frozen: is_learning_frozen(table, &cortical_model_data.memory_fire_hashing_32_bit, &levels),
+                    is_formation_blocked: levels.memory(table.memory_modulation).formation().is_closed(),
                 }
             },
         );

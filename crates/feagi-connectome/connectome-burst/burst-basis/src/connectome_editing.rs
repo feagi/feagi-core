@@ -132,13 +132,14 @@ create_step_and_result_enums! {
     TimeBudget: ConnectomeEditTimeBudget => ConnectomeEditResultantTimeBudget,
     CheckRemovals: ConnectomeEditCheckRemovals<FIQ> => ConnectomeEditResultantCheckRemovals,
     CheckAxonBundleRemoval: ConnectomeEditCheckAxonBundleRemoval<FIQ> => ConnectomeEditResultantCheckAxonBundleRemoval,
+    QueryLearnedMapping: ConnectomeEditQueryLearnedMapping<FIQ> => ConnectomeEditResultantQueryLearnedMapping,
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeEditEnum<FIQ> {
     /// Only commands that change nothing may return false. Lists every command, so a new one has to decide
     pub fn pauses_bursting(&self) -> bool {
         match self {
-            Self::QueryMetrics(_) | Self::CheckRemovals(_) | Self::CheckAxonBundleRemoval(_) => false,
+            Self::QueryMetrics(_) | Self::CheckRemovals(_) | Self::CheckAxonBundleRemoval(_) | Self::QueryLearnedMapping(_) => false,
             Self::Nothing(_) | Self::CorticalAreaProperties(_) | Self::TimeBudget(_) => true,
             #[cfg(feature = "allow-reshape-edits")]
             Self::EditConnectomeStep(_) => true,
@@ -240,6 +241,36 @@ pub struct ConnectomeEditCheckAxonBundleRemoval<FIQ: FeagiIndexQuantization> {
 /// None: the engine would remove it
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectomeEditResultantCheckAxonBundleRemoval(pub Option<AxonBundleRemovalRefusal>);
+
+//endregion
+
+//region Query a learned mapping
+
+/// Asks about the learned mapping between two areas: how many links it holds, its limit, and how many it refused. Changes nothing, so
+/// bursting does not pause for it
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectomeEditQueryLearnedMapping<FIQ: FeagiIndexQuantization> {
+    pub source: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub destination: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+}
+
+/// What a learned mapping holds
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LearnedMappingReport {
+    /// Links it holds now
+    pub links: u32,
+    /// The most it holds. A new link beyond it is refused
+    pub most_links: u32,
+    /// New links that were refused for lack of room, since the mapping was made
+    pub links_refused: u64,
+    /// If a new link was ever refused, which is when it is first found to be full: it is set then, not at the moment its last room is used.
+    /// Once true, it stays
+    pub was_ever_full: bool,
+}
+
+/// None: there is no learned mapping between these two areas
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectomeEditResultantQueryLearnedMapping(pub Option<LearnedMappingReport>);
 
 //endregion
 

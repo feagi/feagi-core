@@ -19,6 +19,7 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelNeuronQuantIndex};
+use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
@@ -56,15 +57,17 @@ pub(super) struct Endpoint<FIQ: FeagiIndexQuantization> {
 /// Where the input slots of an area will be
 pub(super) struct InputSlotsPlan {
     pub(super) level: DecimalQuantizationLevel,
-    /// Synapses entering each neuron of the area, by local index
-    inputs_per_neuron: Vec<usize>,
-    slots: Range<usize>,
+    /// Slots of each neuron of the area, by local index: those of learned mappings and one for every synapse entering it
+    pub(super) inputs_per_neuron: Vec<usize>,
+    pub(super) slots: Range<usize>,
     /// How many slots must be added for `slots` to exist
     pub(super) additional_slots: usize,
     /// The free slots of this quantization once `slots` is in use
     free_after: Vec<Range<usize>>,
-    /// Of all mappings into the area
-    longest_delay: SynapticDelay,
+    /// Of all mappings into the area, learned ones included
+    pub(super) longest_delay: SynapticDelay,
+    /// The delay of each learned mapping into the area. Slot `k` of every neuron is the one of entry `k`
+    pub(super) learned: Vec<SynapticDelay>,
 }
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
@@ -80,6 +83,10 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, ConnectomeReshapeError<FIQ>> {
         synaptogenesis.check_against_rule().map_err(|_| ConnectomeReshapeError::InvalidSynaptogenesis)?;
+        // A memory area sends only through learned mappings, so the outgoing count of its neurons has one owner
+        if matches!(self.area_details(&source_index)?.neuron_model, NMKind::MemoryFireHashing(_)) {
+            return Err(ConnectomeReshapeError::MappingSourceIsMemory(source_index));
+        }
         let mapper = synaptogenesis.connectivity_rule().clone();
         let source_neuron_start = self.area_details(&source_index)?.occupied_phase_2_engine_neuron_slots.0.quant_to_usize();
         let destination_neuron_start = self.area_details(&destination_index)?.occupied_phase_2_engine_neuron_slots.0.quant_to_usize();
@@ -261,6 +268,18 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         new_mapping: Option<(&ConnectivityRuleMapperEnum<FIQ>, SynapticDelay)>,
         data: &RayonConnectome<FIQ>,
     ) -> Result<InputSlotsPlan, ConnectomeReshapeError<FIQ>> {
+        let learned = &self.area_details(destination_index)?.learned_incoming;
+        self.plan_input_slots_with(destination_index, new_mapping, learned, data)
+    }
+
+    /// [`Self::plan_input_slots`] for an area that has `learned` as its learned mappings, which may differ from what it has now
+    pub(super) fn plan_input_slots_with(
+        &self,
+        destination_index: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        new_mapping: Option<(&ConnectivityRuleMapperEnum<FIQ>, SynapticDelay)>,
+        learned: &[SynapticDelay],
+        data: &RayonConnectome<FIQ>,
+    ) -> Result<InputSlotsPlan, ConnectomeReshapeError<FIQ>> {
         let details = self.area_details(destination_index)?;
         let level = with_neuron_model!(
             details.neuron_model,
@@ -269,11 +288,14 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         );
         let number_slots = data.neuron_input_slots.len_of(level).ok_or(ConnectomeReshapeError::UnknownFailure)?;
 
-        let mut inputs_per_neuron = vec![0; number_neurons(details)];
+        let mut inputs_per_neuron = vec![learned.len(); number_neurons(details)];
         let mut count_inputs = |mapper: &ConnectivityRuleMapperEnum<FIQ>| {
             mapper.for_each_synapse(|synapse| inputs_per_neuron[synapse.destination_neuron_index.quant_to_usize()] += 1);
         };
         let mut longest_delay = new_mapping.map_or(SynapticDelay::SHORTEST, |(_, delay)| delay);
+        for delay in learned {
+            longest_delay = longest_delay.max(*delay);
+        }
         for axon_bundle in &details.incoming_axon_bundles {
             let bundle = self.bundle_details(axon_bundle)?;
             count_inputs(&bundle.mapper);
@@ -296,10 +318,11 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         if !fits::<FIQ::SynapseIndexCountQuant>(number_slots, additional_slots) {
             return Err(ConnectomeReshapeError::TooManySynapses);
         }
-        Ok(InputSlotsPlan { level, inputs_per_neuron, slots, additional_slots, free_after, longest_delay })
+        Ok(InputSlotsPlan { level, inputs_per_neuron, slots, additional_slots, free_after, longest_delay, learned: learned.to_vec() })
     }
 
-    /// Gives every neuron of an area its input slots, and every synapse entering it one of those
+    /// Gives every neuron of an area its input slots, and every synapse entering it one of those. The slots of learned mappings come
+    /// first, so slot `k` of neuron `n` is `neuron_inputs[n].start + k`, and the synapses entering the neuron follow
     pub(super) fn lay_out_input_slots(
         &mut self,
         destination_index: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
@@ -313,6 +336,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         }
         let details = self.area_details_mut(destination_index)?;
         details.occupied_input_slots = plan.slots.clone();
+        details.learned_incoming = plan.learned.clone();
+        let learned_slots = plan.learned.len();
         let engine_neuron_start = details.occupied_phase_2_engine_neuron_slots.0.quant_to_usize();
 
         // Where the next synapse entering each neuron goes
@@ -330,8 +355,17 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
                 .neuron_inputs
                 .set(EngineNeuronIndex::quant_from_usize_unchecked(engine_neuron_start + neuron), inputs)
                 .ok_or(ConnectomeReshapeError::UnknownFailure)?;
-            next_slots.push(start);
+            next_slots.push(start + learned_slots);
             start += count;
+        }
+
+        // A learned slot starts at 0: a new layout leaves what the slot held before, and a memory destination is only written below its
+        // high water mark
+        if learned_slots > 0 {
+            for next in &next_slots {
+                let first = next - learned_slots;
+                data.neuron_input_slots.zero_slots(plan.level, first..first + learned_slots);
+            }
         }
 
         // Of the synapse writing to each slot. Only needed if any is longer than the shortest, or if one was: an area keeps its
@@ -339,6 +373,12 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         let has_rings = data.table_cortical.cortical_lookups.get(*destination_index).is_some_and(|area| area.delayed_inputs.is_some());
         let is_delayed = plan.longest_delay > SynapticDelay::SHORTEST || has_rings;
         let mut delays = vec![SynapticDelay::SHORTEST; if is_delayed { plan.slots.len() } else { 0 }];
+        if is_delayed {
+            for first_synapse_slot in &next_slots {
+                let first_learned = first_synapse_slot - learned_slots - plan.slots.start;
+                delays[first_learned..first_learned + learned_slots].copy_from_slice(&plan.learned);
+            }
+        }
 
         for axon_bundle in &self.area_details(destination_index)?.incoming_axon_bundles {
             let bundle = self.bundle_details(axon_bundle)?;

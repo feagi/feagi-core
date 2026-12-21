@@ -96,6 +96,30 @@ impl<FIQ: FeagiIndexQuantization> RayonDelayedInputs<FIQ> {
         )
     }
 
+    /// Empties the ring of one neuron, its places and their flags, so what was on its way to the neuron before doesn't reach one that takes
+    /// its slot. `neuron` is its index within the area. Does nothing for a neuron the area has no places for
+    ///
+    /// # Safety
+    /// Nothing may read or write the ring of this neuron at the same time. `take_arriving` does both, in phase 6 only, and the caller has
+    /// to be in a phase where no neuron of the area takes its input, with no other task touching this neuron
+    pub unsafe fn forget_neuron<Q: RayonInputSlotQuant>(&self, area: DelayedInputsIndex<FIQ::CorticalAreaIndexCountQuant>, neuron: usize) {
+        let Some(area) = self.areas.get(area) else {
+            return;
+        };
+        let ring_start = neuron * area.ring_length;
+        if ring_start + area.ring_length > area.has_pending.len() {
+            return;
+        }
+        for place in ring_start..ring_start + area.ring_length {
+            let place = NeuronInputSlotIndex::<FIQ::SynapseIndexCountQuant>::quant_from_usize_unchecked(place);
+            // SAFETY: every neuron has places of its own, and the caller makes sure nothing else uses them now
+            unsafe {
+                *Q::input_slots(&area.pending).get_mut_par(place) = CorticalAreaNeuronPotential::QUANT_ZERO;
+                *area.has_pending.get_mut_par(place) = false;
+            }
+        }
+    }
+
     /// Adds an area, or changes the input slots of one. What is on its way to it stays so, which is why its
     /// rings only ever get longer. Does not check if all places of its neurons can be indexed!
     pub fn lay_out_area(

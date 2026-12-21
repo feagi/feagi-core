@@ -2,6 +2,7 @@
 //!
 //! The neurons of a window go into blocks of 32 bytes from a pool with a free list. Everything is a borrowed slice, so the same code runs
 //! on a chip, where the pool never grows, and on a desktop, where the caller may give it a larger slice and link the new blocks in.
+use crate::record_pool::{PoolRecord, RecordPool, NO_RECORD};
 use serde::{Deserialize, Serialize};
 
 /// How many neurons one block holds. 6 fills the block to 32 bytes, with its link, burst, source and count
@@ -11,7 +12,7 @@ pub const REPLAY_NEURONS_PER_BLOCK: usize = 6;
 pub const MOST_REPLAY_TWINS: usize = u8::MAX as usize + 1;
 
 /// What a link holds when there is no next block, and what a slot holds when it has no blocks
-pub const NO_REPLAY_BLOCK: u32 = u32::MAX;
+pub const NO_REPLAY_BLOCK: u32 = NO_RECORD;
 
 /// A piece of a stored window: some neurons of one source, seen at one position of the window. 32 bytes
 #[repr(C)]
@@ -40,6 +41,18 @@ impl ReplayBlock {
     };
 }
 
+impl PoolRecord for ReplayBlock {
+    const EMPTY: Self = Self::EMPTY;
+
+    fn next(&self) -> u32 {
+        self.next
+    }
+
+    fn set_next(&mut self, next: u32) {
+        self.next = next;
+    }
+}
+
 impl Default for ReplayBlock {
     fn default() -> Self {
         Self::EMPTY
@@ -53,8 +66,7 @@ pub struct ReplayPoolFull;
 /// The blocks of one memory area. `first_free` must start as `NO_REPLAY_BLOCK` and every entry of `first_of_slot` too, and
 /// `link_new_blocks(0)` puts the blocks into the free list
 pub struct ReplayPool<'a> {
-    blocks: &'a mut [ReplayBlock],
-    first_free: &'a mut u32,
+    blocks: RecordPool<'a, ReplayBlock>,
     first_of_slot: &'a mut [u32],
 }
 
@@ -62,8 +74,7 @@ impl<'a> ReplayPool<'a> {
     /// Borrows the parts of a pool
     pub fn new(blocks: &'a mut [ReplayBlock], first_free: &'a mut u32, first_of_slot: &'a mut [u32]) -> Self {
         Self {
-            blocks,
-            first_free,
+            blocks: RecordPool::new(blocks, first_free),
             first_of_slot,
         }
     }
@@ -71,16 +82,7 @@ impl<'a> ReplayPool<'a> {
     /// Puts the blocks from `from` to the end into the free list: for the first use (0), and after the caller gave the pool a longer
     /// slice (the old length). Blocks before `from` are not touched
     pub fn link_new_blocks(&mut self, from: usize) {
-        let end = self.blocks.len();
-        // The last link of a block is an index, so a pool can't have more blocks than that
-        let end = end.min(NO_REPLAY_BLOCK as usize);
-        for place in from..end {
-            self.blocks[place] = ReplayBlock::EMPTY;
-            self.blocks[place].next = if place + 1 < end { (place + 1) as u32 } else { *self.first_free };
-        }
-        if from < end {
-            *self.first_free = from as u32;
-        }
+        self.blocks.link_new_records(from);
     }
 
     /// How many blocks `neurons` neurons of one burst and source take
@@ -90,13 +92,7 @@ impl<'a> ReplayPool<'a> {
 
     /// How many blocks are free. Walks the free list, so it is for checks, not for every burst
     pub fn free_blocks(&self) -> usize {
-        let mut count = 0;
-        let mut at = *self.first_free;
-        while at != NO_REPLAY_BLOCK && count <= self.blocks.len() {
-            count += 1;
-            at = self.blocks[at as usize].next;
-        }
-        count
+        self.blocks.free_records()
     }
 
     /// Adds one burst of one source to a slot. `burst` is the position in the window. On `ReplayPoolFull` the slot keeps **nothing**, not
@@ -108,13 +104,13 @@ impl<'a> ReplayPool<'a> {
         }
         let mut current = NO_REPLAY_BLOCK;
         for neuron in neurons {
-            if current == NO_REPLAY_BLOCK || usize::from(self.blocks[current as usize].used) == REPLAY_NEURONS_PER_BLOCK {
-                let Some(taken) = self.take_free_block() else {
+            if current == NO_REPLAY_BLOCK || usize::from(self.blocks.records()[current as usize].used) == REPLAY_NEURONS_PER_BLOCK {
+                let Some(taken) = self.blocks.take() else {
                     self.forget(slot);
                     return Err(ReplayPoolFull);
                 };
                 // New blocks go to the front of the slot's chain, so nothing has to walk it
-                let block = &mut self.blocks[taken as usize];
+                let block = &mut self.blocks.records_mut()[taken as usize];
                 *block = ReplayBlock::EMPTY;
                 block.burst = burst;
                 block.source = source;
@@ -122,7 +118,7 @@ impl<'a> ReplayPool<'a> {
                 self.first_of_slot[slot as usize] = taken;
                 current = taken;
             }
-            let block = &mut self.blocks[current as usize];
+            let block = &mut self.blocks.records_mut()[current as usize];
             block.neurons[usize::from(block.used)] = neuron;
             block.used += 1;
         }
@@ -137,7 +133,7 @@ impl<'a> ReplayPool<'a> {
         };
         let mut at = first;
         while at != NO_REPLAY_BLOCK {
-            let block = &self.blocks[at as usize];
+            let block = &self.blocks.records()[at as usize];
             if block.burst == burst {
                 for &neuron in &block.neurons[..usize::from(block.used)] {
                     on_neuron(block.source, neuron);
@@ -154,9 +150,8 @@ impl<'a> ReplayPool<'a> {
         };
         let mut at = core::mem::replace(first, NO_REPLAY_BLOCK);
         while at != NO_REPLAY_BLOCK {
-            let following = self.blocks[at as usize].next;
-            self.blocks[at as usize].next = *self.first_free;
-            *self.first_free = at;
+            let following = self.blocks.records()[at as usize].next;
+            self.blocks.give(at);
             at = following;
         }
     }
@@ -168,34 +163,23 @@ impl<'a> ReplayPool<'a> {
             let mut previous = NO_REPLAY_BLOCK;
             let mut at = self.first_of_slot[slot];
             while at != NO_REPLAY_BLOCK {
-                let following = self.blocks[at as usize].next;
-                let source = self.blocks[at as usize].source;
+                let following = self.blocks.records()[at as usize].next;
+                let source = self.blocks.records()[at as usize].source;
                 if source == place {
                     if previous == NO_REPLAY_BLOCK {
                         self.first_of_slot[slot] = following;
                     } else {
-                        self.blocks[previous as usize].next = following;
+                        self.blocks.records_mut()[previous as usize].next = following;
                     }
-                    self.blocks[at as usize].next = *self.first_free;
-                    *self.first_free = at;
+                    self.blocks.give(at);
                 } else {
                     if source > place {
-                        self.blocks[at as usize].source -= 1;
+                        self.blocks.records_mut()[at as usize].source -= 1;
                     }
                     previous = at;
                 }
                 at = following;
             }
         }
-    }
-
-    fn take_free_block(&mut self) -> Option<u32> {
-        let taken = *self.first_free;
-        if taken == NO_REPLAY_BLOCK {
-            return None;
-        }
-        *self.first_free = self.blocks[taken as usize].next;
-        self.blocks[taken as usize].next = NO_REPLAY_BLOCK;
-        Some(taken)
     }
 }

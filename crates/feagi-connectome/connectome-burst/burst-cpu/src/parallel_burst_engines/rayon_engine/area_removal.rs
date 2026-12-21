@@ -71,7 +71,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
                 .get(*bundle)
                 .is_some_and(|table| table.modulation != MappingModulationIndex::NONE)
         };
-        if details.incoming_axon_bundles.iter().chain(&details.outgoing_axon_bundles).any(has_list) {
+        if details.incoming_axon_bundles.iter().chain(&details.outgoing_axon_bundles).any(has_list) || self.has_learned_mapping_list(*index, data) {
             return Some(CorticalAreaRemovalRefusal::BundleHasMappingList);
         }
         None
@@ -138,6 +138,9 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         data.drop_delayed_inputs_of(area);
         self.give_free_area(area, kind, model_slot);
         //endregion
+
+        // Its learned mappings go with it. Those into areas that stay give back their slots there, and the sources count again
+        self.remove_learned_mappings_of(area, data)?;
 
         // Areas that lost an input have their input slots laid out again, and those that lost an output count theirs again
         for destination in &lost_input {

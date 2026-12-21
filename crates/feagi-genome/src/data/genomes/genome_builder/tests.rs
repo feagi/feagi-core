@@ -419,6 +419,12 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             | Error::ModulationTargetListIsNone
             | Error::ModulationTargetListHasNoSubscription
             | Error::ModulationTargetNamedTwice => None,
+            // Genomes hold no learned mappings yet, and the builder gets its own refusal of a memory source with them (stage C3, commit 2)
+            Error::MappingSourceIsMemory(_)
+            | Error::LearnedMappingSourceNotMemory(_)
+            | Error::LearnedMappingNotAssociative
+            | Error::LearnedMappingSettingsRefused(_)
+            | Error::LearnedMappingExists => None,
             // A builder only adds
             Error::RemoveAreaMissing(_)
             | Error::RemoveAreaIsTwin(_)
