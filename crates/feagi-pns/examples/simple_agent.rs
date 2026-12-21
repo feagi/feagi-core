@@ -46,7 +46,12 @@ fn main() -> Result<(), ExampleError> {
         CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity)).with_channel_size(0, [1, 1, DEPTH])?,
         CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo)).with_channel_size(0, [1, 1, DEPTH])?,
     ];
-    let mut agent = FeagiAgent::new(zenoh_config.build()?, FeagiAgentIdentifier::try_new(&agent_name)?, &units, SafeStop::LeftToController)?;
+    let mut agent = FeagiAgent::new(
+        zenoh_config.build()?,
+        FeagiAgentIdentifier::try_new(&agent_name)?,
+        &units,
+        SafeStop::LeftToController,
+    )?;
 
     let mut step = 0u32;
     loop {
