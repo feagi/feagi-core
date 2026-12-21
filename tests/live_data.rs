@@ -7,10 +7,10 @@ mod area_kinds;
 mod area_locks;
 #[path = "live_data/genome.rs"]
 mod genome;
-#[path = "live_data/motor_strengths.rs"]
-mod motor_strengths;
 #[path = "live_data/manual_stimulation.rs"]
 mod manual_stimulation;
+#[path = "live_data/motor_strengths.rs"]
+mod motor_strengths;
 #[path = "live_data/slow_genome_manager.rs"]
 mod slow_genome_manager;
 #[path = "live_data/stimulation.rs"]

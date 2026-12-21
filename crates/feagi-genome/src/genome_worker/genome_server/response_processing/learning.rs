@@ -2,9 +2,9 @@
 
 use super::cortical_area::cortical_area_info;
 use super::cortical_mapping::find_cortical_id;
-use crate::basis::cortical_area::CorticalSubType;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::basis::cortical_area::CorticalSubType;
 use crate::data::genomes::designer::{GenomeConnectomeEditError, GenomeDesigner, LearningEditError};
 use crate::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaResetWeightsItem, MemoryCorticalAreaParameters};
 use crate::genome_worker::genome_server::requests::categories::prelude::*;

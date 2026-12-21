@@ -2,7 +2,7 @@
 //! before a resize could take several areas, so they show that a resize of an area that no memory area watches did not change with it.
 //! `state` holds every value of every neuron, synapse, link and memory. A change that is meant to give another result writes them down anew
 
-use super::area_removal_tests::{Brain, Kind, id, world};
+use super::area_removal_tests::{id, world, Brain, Kind};
 use core::fmt::Debug;
 
 #[derive(Clone, Copy, Debug)]

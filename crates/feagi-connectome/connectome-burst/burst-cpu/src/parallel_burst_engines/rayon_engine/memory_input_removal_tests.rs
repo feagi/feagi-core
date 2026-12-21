@@ -1,7 +1,7 @@
 //! Taking an input from a memory area while its source stays. The check that matters most is the one of `area_removal_tests`: the brain
 //! goes on as one that never had the input
 
-use super::area_removal_tests::{Brain, Kind, empty_windows, id, memory_case};
+use super::area_removal_tests::{empty_windows, id, memory_case, Brain, Kind};
 use super::combined_tests::edit;
 use super::plastic_synapses_tests::Area;
 use burst_basis::burst_engine::BurstEngine;

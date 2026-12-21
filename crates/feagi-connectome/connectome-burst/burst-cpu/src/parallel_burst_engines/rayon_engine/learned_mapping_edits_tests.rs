@@ -1,11 +1,11 @@
 //! Removing one learned mapping, and giving one other settings. What is expected comes from a brain that never had the mapping, from one that
 //! had the new settings from its start, or from the rules of learning
 
-use super::area_removal_tests::{Brain, Kind, RemoveError, compare_runs};
+use super::area_removal_tests::{compare_runs, Brain, Kind, RemoveError};
 use super::combined_tests::fired;
 use super::learned_links_tests::{
-    MEM, MEM2, MemorySpec, ORD, UP, UP2, add_memory_with, give_reward_list, links, memories, memory_fires, props, quiet, report, scene, tick,
-    try_learned,
+    add_memory_with, give_reward_list, links, memories, memory_fires, props, quiet, report, scene, tick, try_learned, MemorySpec, MEM, MEM2, ORD, UP,
+    UP2,
 };
 use super::plastic_synapses_tests::Fiq;
 use burst_basis::burst_engine::BurstEngine;

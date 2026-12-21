@@ -1,17 +1,17 @@
 //! Stopping learning and giving weights back their start, each for one target while its neighbours go on
 
-use super::area_removal_tests::{Brain, Kind, id};
-use super::learned_links_tests::{MEM, MEM2, MemorySpec, UP, UP2, links, props, quiet, report, tick, two_memories};
-use super::plastic_synapses_tests::{Fiq, PlasticMapping, add_plastic_mapping_by, all_to_all};
+use super::area_removal_tests::{id, Brain, Kind};
+use super::learned_links_tests::{links, props, quiet, report, tick, two_memories, MemorySpec, MEM, MEM2, UP, UP2};
+use super::plastic_synapses_tests::{add_plastic_mapping_by, all_to_all, Fiq, PlasticMapping};
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{
     ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditLearningSwitch, ConnectomeEditQueryMemoryArea, ConnectomeEditResetWeights,
     ConnectomeEditResultantEnum, LearningTarget, WeightsTarget,
 };
 use connectome_basis::synapse_models::plasticity::SynapseLearning;
-use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
+use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
@@ -48,7 +48,7 @@ fn two_plastic_mappings() -> (Brain, [PlasticMapping; 2]) {
         properties.rule.is_associative = false;
         add_plastic_mapping_by(
             &mut brain.engine,
-            ends.0.0,
+            ends.0 .0,
             ends.1,
             all_to_all(NEURONS.0, NEURONS.1),
             properties,
@@ -167,21 +167,17 @@ fn what_is_not_there_or_does_not_learn_is_refused_without_corruption() {
         switch(&mut brain, LearningTarget::MemoryArea(source), true).unwrap_err(),
         reset(&mut brain, WeightsTarget::AxonBundle(fixed)).unwrap_err(),
     ];
-    assert!(
-        errors
-            .iter()
-            .all(|error| matches!(error, ConnectomeEditError::LearningTargetDoesNotLearn) && !error.is_connectome_corrupted())
-    );
+    assert!(errors
+        .iter()
+        .all(|error| matches!(error, ConnectomeEditError::LearningTargetDoesNotLearn) && !error.is_connectome_corrupted()));
     let errors = [
         switch(&mut brain, LearningTarget::AxonBundle(nothing), true).unwrap_err(),
         switch(&mut brain, LearningTarget::LearnedMapping { source, destination }, true).unwrap_err(),
         reset(&mut brain, WeightsTarget::AxonBundle(nothing)).unwrap_err(),
         reset(&mut brain, WeightsTarget::LearnedMapping { source, destination }).unwrap_err(),
     ];
-    assert!(
-        errors
-            .iter()
-            .all(|error| matches!(error, ConnectomeEditError::LearningTargetMissing) && !error.is_connectome_corrupted())
-    );
+    assert!(errors
+        .iter()
+        .all(|error| matches!(error, ConnectomeEditError::LearningTargetMissing) && !error.is_connectome_corrupted()));
     assert_eq!(brain.state(), state);
 }

@@ -1,15 +1,15 @@
 //! Stopping and starting what learns while the brain runs, and giving learned weights back their start
 
 use super::*;
-use crate::basis::cortical_area::CorticalSubType;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::basis::cortical_area::CorticalSubType;
 use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingEntryContainer;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
     ConnectomeEditLearningSwitch, ConnectomeEditResetWeights, ConnectomeEditResultantResetWeights, LearningTarget, WeightsTarget,
 };

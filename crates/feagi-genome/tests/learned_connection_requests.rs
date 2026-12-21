@@ -4,8 +4,8 @@
 
 mod common;
 
-use common::real_brain::{Layout, RealBrain, WAIT_LIMIT, base_64, genome};
-use serde_json::{Value, json};
+use common::real_brain::{base_64, genome, Layout, RealBrain, WAIT_LIMIT};
+use serde_json::{json, Value};
 use std::time::Instant;
 
 struct Scene {

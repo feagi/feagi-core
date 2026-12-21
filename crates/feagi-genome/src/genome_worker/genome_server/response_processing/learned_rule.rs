@@ -2,7 +2,7 @@
 //! a connectivity rule: the memory area makes the links itself while the brain runs
 
 use super::cortical_mapping::{asked_properties, asked_settings, plastic_rule};
-use super::memory_rule::{MEMORY_INPUT_RULE, asks_for_nothing_else, built_in_morphology, memory_input_pairs};
+use super::memory_rule::{asks_for_nothing_else, built_in_morphology, memory_input_pairs, MEMORY_INPUT_RULE};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::data::genomes::designer::{GenomeDesigner, MappingApplied, SetLearnedMappingError};
 use crate::genome_worker::genome_server::requests::categories::prelude::*;

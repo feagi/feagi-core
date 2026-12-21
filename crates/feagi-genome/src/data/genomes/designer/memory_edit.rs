@@ -2,9 +2,9 @@
 
 use super::mapping_edit::DeleteMappingError;
 use super::*;
-use crate::basis::cortical_area::CorticalSubType;
 use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::basis::cortical_area::CorticalSubType;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::replay::MOST_REPLAY_TWINS;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
     ConnectomeEditCheckRemovals, ConnectomeEditQueryMemoryArea, CorticalAreaRemovalRefusal, MemoryAreaReport,

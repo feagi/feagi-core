@@ -107,7 +107,10 @@ fn an_area_gets_what_an_edit_of_it_accepts() {
     let expected: Vec<&str> = keys(&everywhere).into_iter().filter(|key| !MEMORY_KEYS.contains(key)).collect();
     assert_eq!(keys(&of_motor), expected);
     let of_area = parameters(&mut brain, Some(&area));
-    let expected: Vec<&str> = keys(&everywhere).into_iter().filter(|key| !of_units.contains(key) && !MEMORY_KEYS.contains(key)).collect();
+    let expected: Vec<&str> = keys(&everywhere)
+        .into_iter()
+        .filter(|key| !of_units.contains(key) && !MEMORY_KEYS.contains(key))
+        .collect();
     assert_eq!(keys(&of_area), expected);
     let of_power = parameters(&mut brain, Some(&power));
     assert_eq!(keys(&of_power), [&place[..], &["neurons_per_voxel"]].concat());
@@ -243,7 +246,9 @@ fn a_memory_area_accepts_its_limits_and_refuses_what_is_past_them() {
         }
         for (limit, step) in [(&parameter["min"], -1), (&parameter["max"], 1)] {
             let limit = limit.as_f64().unwrap() as i64;
-            brain.edit(&memory, json!({key: limit})).unwrap_or_else(|error| panic!("{key} = {limit}: {error}"));
+            brain
+                .edit(&memory, json!({key: limit}))
+                .unwrap_or_else(|error| panic!("{key} = {limit}: {error}"));
             assert_eq!(brain.area_properties(&memory)[key].as_f64(), Some(limit as f64), "{key}");
             // What doesn't fit 32 bits is refused with the call
             if u32::try_from(limit + step).is_ok() {

@@ -4,8 +4,8 @@
 
 mod common;
 
-use common::real_brain::{RealBrain, base_64, genome};
-use serde_json::{Value, json};
+use common::real_brain::{base_64, genome, RealBrain};
+use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
 /// The same numbers every run
@@ -275,7 +275,9 @@ fn a_memory_input_that_asks_for_more_is_refused_and_changes_nothing() {
 fn wait_for_memories(brain: &mut RealBrain, memory: &str) -> u64 {
     let end = Instant::now() + Duration::from_secs(20);
     loop {
-        let held = brain.memory_detail(memory, None, None).unwrap()["total_memory_neuron_ids"].as_u64().unwrap();
+        let held = brain.memory_detail(memory, None, None).unwrap()["total_memory_neuron_ids"]
+            .as_u64()
+            .unwrap();
         if held > 0 {
             return held;
         }
@@ -295,17 +297,26 @@ fn check_counts_with_memory(brain: &mut RealBrain, voxels: usize) {
 fn a_source_is_only_resized_once_the_caller_lets_the_memories_go() {
     let (genome, layout) = genome(4, 3, numbers(7));
     let mut brain = RealBrain::start(genome);
-    let memory = brain.create(&layout.region, [1, 1, 1], Some("MEMORY")).unwrap()["cortical_id"].as_str().unwrap().to_string();
+    let memory = brain.create(&layout.region, [1, 1, 1], Some("MEMORY")).unwrap()["cortical_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     // Power feeds it, so it fires
     let source = base_64(&layout.areas[0].0).as_str().to_string();
     let other = base_64(&layout.areas[1].0).as_str().to_string();
     let areas = brain.region_areas(&layout.region);
     brain.edit_mapping_properties(&source, &memory, json!([memory_rule()])).unwrap();
-    let twin = brain.region_areas(&layout.region).into_iter().find(|id| !areas.contains(id)).expect("the source has no twin");
+    let twin = brain
+        .region_areas(&layout.region)
+        .into_iter()
+        .find(|id| !areas.contains(id))
+        .expect("the source has no twin");
     wait_for_memories(&mut brain, &memory);
     // No new ones, so that the counts below are known
     brain.freeze_area(&memory, true).unwrap();
-    let held = brain.memory_detail(&memory, None, None).unwrap()["total_memory_neuron_ids"].as_u64().unwrap();
+    let held = brain.memory_detail(&memory, None, None).unwrap()["total_memory_neuron_ids"]
+        .as_u64()
+        .unwrap();
 
     let everything = |brain: &mut RealBrain| {
         let held = brain.memory_detail(&memory, None, None).unwrap()["total_memory_neuron_ids"].clone();
@@ -318,12 +329,28 @@ fn a_source_is_only_resized_once_the_caller_lets_the_memories_go() {
         // A program that doesn't know the field, or says no. The other change goes with the size, or not at all
         (&source, json!({"cortical_dimensions": [5, 2, 1]}), asked.clone()),
         (&source, json!({"cortical_dimensions": [5, 2, 1], "forget_memories": null}), asked.clone()),
-        (&source, json!({"cortical_dimensions": [5, 2, 1], "forget_memories": false, "neuron_fire_threshold": 0.5}), asked),
+        (
+            &source,
+            json!({"cortical_dimensions": [5, 2, 1], "forget_memories": false, "neuron_fire_threshold": 0.5}),
+            asked,
+        ),
         // What can't be done with a go either says so at once
         (&source, json!({"cortical_dimensions": [0, 2, 1]}), json!("InvalidInput")),
-        (&source, json!({"cortical_dimensions": [5, 2, 1], "neurons_per_voxel": 2}), json!("DensityNotSupported")),
-        (&twin, json!({"cortical_dimensions": [5, 2, 1], "forget_memories": true}), json!("ResizeAreaFeedsMemory")),
-        (&memory, json!({"cortical_dimensions": [5, 2, 1], "forget_memories": true}), json!("ResizeAreaFeedsMemory")),
+        (
+            &source,
+            json!({"cortical_dimensions": [5, 2, 1], "neurons_per_voxel": 2}),
+            json!("DensityNotSupported"),
+        ),
+        (
+            &twin,
+            json!({"cortical_dimensions": [5, 2, 1], "forget_memories": true}),
+            json!("ResizeAreaFeedsMemory"),
+        ),
+        (
+            &memory,
+            json!({"cortical_dimensions": [5, 2, 1], "forget_memories": true}),
+            json!("ResizeAreaFeedsMemory"),
+        ),
     ] {
         assert_eq!(brain.edit(id, changes.clone()).unwrap_err(), wanted, "{changes}");
         assert_eq!(everything(&mut brain), before, "{changes}");
@@ -335,7 +362,10 @@ fn a_source_is_only_resized_once_the_caller_lets_the_memories_go() {
     // The size it has asks for nothing, with or without a go
     let same = json!({"cortical_dimensions": before.1[0]["cortical_dimensions"], "forget_memories": true});
     let reply = brain.edit(&source, same).unwrap();
-    assert!(reply.get("forgotten_memories").is_none() && reply.get("resized_twins").is_none(), "{reply}");
+    assert!(
+        reply.get("forgotten_memories").is_none() && reply.get("resized_twins").is_none(),
+        "{reply}"
+    );
     assert_eq!(everything(&mut brain), before);
 
     // With the go, the size and the threshold go in one step
@@ -346,7 +376,10 @@ fn a_source_is_only_resized_once_the_caller_lets_the_memories_go() {
     assert_eq!(reply["forgotten_memories"], json!([{"cortical_id": memory, "memories": held}]));
     assert_eq!(reply["resized_twins"], json!([twin]));
     assert_eq!(brain.area_properties(&source)["neuron_fire_threshold"].as_f64(), Some(0.5));
-    assert_eq!(brain.area_properties(&twin)["neuron_fire_threshold"], before.1[1]["neuron_fire_threshold"]);
+    assert_eq!(
+        brain.area_properties(&twin)["neuron_fire_threshold"],
+        before.1[1]["neuron_fire_threshold"]
+    );
     for id in [&source, &twin] {
         assert_eq!(brain.area_properties(id)["cortical_dimensions"], json!([5, 2, 1]));
     }
@@ -375,13 +408,22 @@ fn a_source_is_only_resized_once_the_caller_lets_the_memories_go() {
     assert!(brain.is_bursting() && !brain.is_paused());
 
     // One that watches the memory area forgets too, and is marked as one that never learned from the area itself
-    let behind = brain.create(&layout.region, [1, 1, 1], Some("MEMORY")).unwrap()["cortical_id"].as_str().unwrap().to_string();
+    let behind = brain.create(&layout.region, [1, 1, 1], Some("MEMORY")).unwrap()["cortical_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     brain.edit_mapping_properties(&memory, &behind, json!([memory_rule()])).unwrap();
     let refused = brain.edit(&source, json!({"cortical_dimensions": [3, 2, 1]})).unwrap_err();
-    let named: Vec<(&Value, &Value)> =
-        refused["ResizeForgetsMemories"]["memory_areas"].as_array().unwrap().iter().map(|area| (&area["cortical_id"], &area["learned_directly"])).collect();
+    let named: Vec<(&Value, &Value)> = refused["ResizeForgetsMemories"]["memory_areas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|area| (&area["cortical_id"], &area["learned_directly"]))
+        .collect();
     assert_eq!(named, [(&json!(memory), &json!(true)), (&json!(behind), &json!(false))]);
-    let reply = brain.edit(&source, json!({"cortical_dimensions": [3, 2, 1], "forget_memories": true})).unwrap();
+    let reply = brain
+        .edit(&source, json!({"cortical_dimensions": [3, 2, 1], "forget_memories": true}))
+        .unwrap();
     assert_eq!(reply["forgotten_memories"].as_array().unwrap().len(), 2);
     brain.stop();
 }
@@ -394,7 +436,10 @@ fn a_refusal_lists_as_many_memory_areas_as_it_has_room_for_and_counts_the_others
     let mut made = 0;
     let mut watch = |brain: &mut RealBrain, count: usize| {
         for _ in 0..count {
-            let memory = brain.create(&layout.region, [1, 1, 1], Some("MEMORY")).unwrap()["cortical_id"].as_str().unwrap().to_string();
+            let memory = brain.create(&layout.region, [1, 1, 1], Some("MEMORY")).unwrap()["cortical_id"]
+                .as_str()
+                .unwrap()
+                .to_string();
             brain.edit_mapping_properties(&source, &memory, json!([memory_rule()])).unwrap();
             made += 1;
         }
@@ -403,13 +448,17 @@ fn a_refusal_lists_as_many_memory_areas_as_it_has_room_for_and_counts_the_others
     let refused = brain.edit(&source, json!({"cortical_dimensions": [1, 1, 1]})).unwrap_err();
     assert_eq!(refused["ResizeForgetsMemories"]["memory_areas"].as_array().unwrap().len(), 16);
     assert_eq!(refused["ResizeForgetsMemories"]["not_listed"], 2);
-    let reply = brain.edit(&source, json!({"cortical_dimensions": [1, 1, 1], "forget_memories": true})).unwrap();
+    let reply = brain
+        .edit(&source, json!({"cortical_dimensions": [1, 1, 1], "forget_memories": true}))
+        .unwrap();
     assert_eq!(reply["forgotten_memories"].as_array().unwrap().len(), 18);
     assert_eq!(reply["resized_twins"].as_array().unwrap().len(), 18);
 
     // With 32 twins there are 33 areas to resize, one more than a step takes
     watch(&mut brain, 14);
-    let refused = brain.edit(&source, json!({"cortical_dimensions": [2, 1, 1], "forget_memories": true})).unwrap_err();
+    let refused = brain
+        .edit(&source, json!({"cortical_dimensions": [2, 1, 1], "forget_memories": true}))
+        .unwrap_err();
     assert_eq!(refused, json!({"ResizeTooManyAreas": {"most": 32}}));
     assert!(brain.is_bursting() && !brain.is_paused());
     brain.stop();

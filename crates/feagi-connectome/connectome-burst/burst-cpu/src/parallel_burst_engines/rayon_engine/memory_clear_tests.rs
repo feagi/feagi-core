@@ -1,10 +1,10 @@
 //! Resizing areas that memory areas watch, with their twins, in one step. The memory areas forget, and then go on as those of a brain that
 //! was made with the new sizes. The helpers are those of the tests of removing and resizing an area, and of learned mappings
 
-use super::area_removal_tests::{Brain, Kind, RemoveError, compare_runs, memory_neurogenesis, some_fire_everywhere};
+use super::area_removal_tests::{compare_runs, memory_neurogenesis, some_fire_everywhere, Brain, Kind, RemoveError};
 use super::combined_tests::{modulate, modulator};
 use super::learned_links_tests::{links, memories, props, try_learned};
-use burst_basis::connectome_reshaping::{ConnectomeReshapeError, MOST_AREAS_PER_RESIZE, ResizeMemories};
+use burst_basis::connectome_reshaping::{ConnectomeReshapeError, ResizeMemories, MOST_AREAS_PER_RESIZE};
 use connectome_basis::modulation::{ModulatorKind, ModulatorStrength, ModulatorTiming};
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;

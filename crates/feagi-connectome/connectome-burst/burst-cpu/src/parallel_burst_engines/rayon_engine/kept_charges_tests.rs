@@ -3,7 +3,7 @@
 use super::combined_tests::{add_memory, add_twin, connect, edit, fired};
 use super::plastic_synapses_tests::{add_area, add_area_with, area_neurogenesis_with, fire, new_engine, run_burst, Area, Engine, Fiq};
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepCorticalAreaResize, ResizeMemories, ConnectomeReshapeStepLeakRegulationSet,
+    ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepLeakRegulationSet, ResizeMemories,
 };
 use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronIoError, NeuronSignal};
 use connectome_basis::leak_regulation::LeakRegulationSettings;

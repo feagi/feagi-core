@@ -1,11 +1,11 @@
 //! Adding, changing and removing learned mappings while the brain runs
 
 use super::*;
-use crate::basis::cortical_area::CorticalSubType;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::basis::cortical_area::CorticalSubType;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
-    SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError, plastic_generator_parameters,
+    plastic_generator_parameters, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError,
 };
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepLearnedMappingRemove, ConnectomeReshapeStepLearnedMappingSettingsReplace,

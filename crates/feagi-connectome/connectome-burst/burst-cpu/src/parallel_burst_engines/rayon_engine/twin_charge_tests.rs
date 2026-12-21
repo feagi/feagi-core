@@ -3,7 +3,7 @@
 
 use super::combined_tests::{add_memory, edit};
 use super::kept_charges_tests::{burst, input};
-use super::plastic_synapses_tests::{Fiq, add_area, add_area_with, fire, new_engine, run_burst};
+use super::plastic_synapses_tests::{add_area, add_area_with, fire, new_engine, run_burst, Fiq};
 use burst_basis::connectome_reshaping::ConnectomeReshapeStepMemoryReplayAdd;
 use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronSignal};
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;

@@ -35,7 +35,9 @@ const TOO_LARGE: [usize; 4] = [2000, 2000, 100, 1];
 const WAIT_LIMIT: Duration = Duration::from_secs(20);
 
 fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr()).expect("a free port")
+    TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("a free port")
 }
 
 /// Sends one HTTP request, and gives the status and the body of the reply
@@ -44,23 +46,50 @@ fn get(address: SocketAddr, path: &str) -> (u16, String) {
     stream.set_read_timeout(Some(WAIT_LIMIT)).unwrap();
     write!(stream, "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
     let mut response = String::new();
-    stream.read_to_string(&mut response).unwrap_or_else(|error| panic!("no answer to {path}: {error}"));
-    let status = response.split(' ').nth(1).and_then(|code| code.parse().ok()).expect("response has a status line");
-    (status, response.split_once("\r\n\r\n").map(|(_, body)| body.to_string()).unwrap_or_default())
+    stream
+        .read_to_string(&mut response)
+        .unwrap_or_else(|error| panic!("no answer to {path}: {error}"));
+    let status = response
+        .split(' ')
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .expect("response has a status line");
+    (
+        status,
+        response.split_once("\r\n\r\n").map(|(_, body)| body.to_string()).unwrap_or_default(),
+    )
 }
 
 fn genome_with_an_area_that_is_too_large() -> GenomeStorageLiteOrFull<FIQ> {
     let mut builder = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(30.0).unwrap());
     let root = *builder.get_root_region_id();
-    let region = builder.add_brain_region(GenomeObjectMetadata::new("Inner".to_string(), String::new()), Default::default(), root, BrainRegionIDBuilder::default()).unwrap();
+    let region = builder
+        .add_brain_region(
+            GenomeObjectMetadata::new("Inner".to_string(), String::new()),
+            Default::default(),
+            root,
+            BrainRegionIDBuilder::default(),
+        )
+        .unwrap();
     let mut generator = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::spawn_neurogenesis_generator::<
         FIQ,
         <CSTProcessingInterconnect as CorticalSubType>::NeuronLayoutDefault<FIQ>,
     >();
-    generator.neuron_layout = NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked(TOO_LARGE));
-    let neurogenesis = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::wrap_for_subtype::<NMNeurogenesisGeneratorTag<FIQ>>(generator);
+    generator.neuron_layout = NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(
+        DimensionalCorticalAreaDimensions::new_from_usizes_unchecked(TOO_LARGE),
+    );
+    let neurogenesis = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::wrap_for_subtype::<
+        NMNeurogenesisGeneratorTag<FIQ>,
+    >(generator);
     let request = CSTProcessingInterconnect::new_spawning_request::<FIQ, NMNeurogenesisGeneratorTag<FIQ>>(neurogenesis, ());
-    builder.add_cortical_area_with_spawning_request(GenomeObjectMetadata::new("Too large".to_string(), String::new()), Default::default(), region, request).unwrap();
+    builder
+        .add_cortical_area_with_spawning_request(
+            GenomeObjectMetadata::new("Too large".to_string(), String::new()),
+            Default::default(),
+            region,
+            request,
+        )
+        .unwrap();
     GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
 }
 
@@ -85,10 +114,17 @@ fn a_genome_the_engine_refuses_gives_errors_instead_of_waiting_forever() {
         if health.contains("\"genome_state\":\"error\"") {
             break;
         }
-        assert!(start.elapsed() < WAIT_LIMIT, "the health check never said that the genome failed: {health}");
+        assert!(
+            start.elapsed() < WAIT_LIMIT,
+            "the health check never said that the genome failed: {health}"
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
-    for path in ["/v1/region/regions_members", "/v1/cortical_area/cortical_area_id_list", "/v1/burst_engine/burst_counter"] {
+    for path in [
+        "/v1/region/regions_members",
+        "/v1/cortical_area/cortical_area_id_list",
+        "/v1/burst_engine/burst_counter",
+    ] {
         let (status, body) = get(address, path);
         println!("GET {path} {status} {body}");
         assert!(status >= 500, "{path} answered {status}: {body}");

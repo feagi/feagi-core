@@ -115,7 +115,11 @@ pub(super) fn area_parameters() -> Vec<AreaParameter> {
     use MappingRuleFieldType::{Array, Boolean, Enum, Integer, Number, String};
 
     let neural = |key, label, parameter_type, category, description| AreaParameter {
-        applies_to: texts(if NEURAL_KEYS_OF_MEMORY_AREAS.contains(&key) { EVERY_GROUP } else { NEURAL_GROUPS }),
+        applies_to: texts(if NEURAL_KEYS_OF_MEMORY_AREAS.contains(&key) {
+            EVERY_GROUP
+        } else {
+            NEURAL_GROUPS
+        }),
         ..parameter(key, label, parameter_type, category, description)
     };
     let fraction = |key, label, description| AreaParameter {
