@@ -1,8 +1,8 @@
 //! Plays the input recorded from the old core on the new core, with the converted genome the old
 //! core ran, and compares every fire of every burst, both ways.
 //!
-//! Two kinds of replay. The small made-up circuits in `replay_recordings/circuit/` and
-//! `replay_recordings/firing_rules/` are in the repository and always run, with controls that must find a difference. The four reference
+//! Two kinds of replay. The small made-up circuits in `replay_recordings/circuit/`,
+//! `replay_recordings/firing_rules/` and `replay_recordings/core_areas/` are in the repository and always run, with controls that must find a difference. The four reference
 //! genomes are not in the repository: `FEAGI_REFERENCE_SET` names the folder that holds them,
 //! `genomes/`, and a folder of `recordings/` for every replay below.
 
@@ -318,6 +318,8 @@ const HAND_WORKED_FIRES: [(&str, usize); 5] = [
 /// The folder of the first circuit, and of the one that has the firing rules
 const FIRST_CIRCUIT: &str = "circuit";
 const FIRING_RULES_CIRCUIT: &str = "firing_rules";
+/// The circuit with the six core areas besides Power
+const CORE_AREAS_CIRCUIT: &str = "core_areas";
 
 fn circuit_folder(circuit: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/replay_recordings").join(circuit)
@@ -469,7 +471,12 @@ fn a_circuit_of_the_firing_rules_fires_as_recorded() {
 
 /// Plays the recording of the circuit of the firing rules on its genome after one change, which must make the cores differ first in `area`
 fn assert_first_difference(from: &str, to: &str, area: &str, burst: usize) {
-    let difference = control_of(FIRING_RULES_CIRCUIT, from, to);
+    assert_first_difference_in(FIRING_RULES_CIRCUIT, from, to, area, burst);
+}
+
+/// Plays the recording of a circuit on its genome after one change, which must make the cores differ first in `area`
+fn assert_first_difference_in(circuit: &str, from: &str, to: &str, area: &str, burst: usize) {
+    let difference = control_of(circuit, from, to);
     assert_eq!(
         (difference.old_area.as_str(), difference.first_burst),
         (area, burst),
@@ -535,6 +542,66 @@ fn control_without_a_leak_the_charge_reaches_the_threshold_sooner() {
         r#""_____10c-Y0xlYWtfX18=-nx-leak_c-f": 0.0"#,
         LEAK,
         6,
+    );
+}
+
+//endregion
+
+//region The circuit of the core areas
+
+// The old ids of the core areas under test, which are the base 64 text of their names
+const DEATH: &str = "X19fZGVhdGg=";
+const PLEASURE: &str = "X19fcGxlYXM=";
+
+/// The fires of the circuit worked out by hand from the old rules, by the name of the area. Power fires every burst, from 0 to 200. The
+/// core areas have input like any other area and nothing else happens when one fires, so every number follows from the settings.
+/// - Every second burst (helper): refractory period 1, bursts 1, 3 and so on to 199: 100
+/// - Death: input 1 from the helper in bursts 2, 4 and so on, threshold 3, leak 0.1, as Leak above: every 10th burst from 10 to 200: 20
+/// - Fear: one burst after Death, 11 to 191: 19
+/// - Fatigue: input every burst from 1, refractory period 2: 1, 4 and so on to 199: 67
+/// - Pain: one burst after Fatigue, 2 to 200: 67. Hope: one after Pain, 3 to 198: 66. After hope: its 6 neurons one after Hope: 66 * 6
+/// - Held back by pain: 6 neurons with 1 from Power in the 200 bursts from 1, and -1 in the 66 bursts after Pain: 134 * 6
+/// - Pleasure: input every burst from 1, a limit of 3 fires in a row: 200 bursts less the 50 multiples of 4
+/// - Shared by six: the 6 of Pleasure is split between 6 neurons, each just reaching its threshold of 1: 150 * 6
+const CORE_AREAS_HAND_WORKED_FIRES: [(&str, usize); 11] = [
+    ("Every second burst", 100),
+    ("Death", 20),
+    ("Fear", 19),
+    ("Fatigue", 67),
+    ("Pain", 67),
+    ("Hope", 66),
+    ("After hope", 396),
+    ("Held back by pain", 804),
+    ("Pleasure", 150),
+    ("Shared by six", 900),
+    ("Brain_Power", 201),
+];
+
+#[test]
+fn a_circuit_of_the_core_areas_fires_as_recorded() {
+    // 2589 fires outside Power
+    assert_fires_as_recorded(CORE_AREAS_CIRCUIT, &CORE_AREAS_HAND_WORKED_FIRES, 2589);
+}
+
+#[test]
+fn control_a_higher_threshold_of_death_loses_its_first_fire() {
+    assert_first_difference_in(
+        CORE_AREAS_CIRCUIT,
+        r#""_____10c-X19fZGVhdGg=-nx-fire_t-f": 3.0"#,
+        r#""_____10c-X19fZGVhdGg=-nx-fire_t-f": 300.0"#,
+        DEATH,
+        10,
+    );
+}
+
+#[test]
+fn control_no_fire_limit_stops_pausing_pleasure() {
+    assert_first_difference_in(
+        CORE_AREAS_CIRCUIT,
+        r#""_____10c-X19fcGxlYXM=-nx-c_fr_c-i": 3"#,
+        r#""_____10c-X19fcGxlYXM=-nx-c_fr_c-i": 0"#,
+        PLEASURE,
+        4,
     );
 }
 

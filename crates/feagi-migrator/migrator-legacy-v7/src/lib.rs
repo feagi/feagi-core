@@ -55,6 +55,7 @@ use feagi_connectome::connectome_basis::leak_regulation::LeakRegulationSettings;
 use feagi_genome::basis::brain_region::BrainRegionID;
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
+use feagi_genome::basis::cortical_area::foundation::signal::CSTFoundationSignal;
 use feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
 use feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
 use feagi_io_units::UnitAreaRole;
@@ -173,6 +174,12 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
         }
         let new_id = match (&built, new_bytes.get(old_id.as_str())) {
             (Ok(area), Some(_)) if area.is_power => Some(CorticalIdentifier::try_new_id_from_bytes::<CSTFoundationPower>(NEW_POWER_ID_BYTES)?),
+            (
+                Ok(BuiltArea {
+                    signal: Some(signal), ..
+                }),
+                Some(_),
+            ) => Some(CorticalIdentifier::try_new_id_from_bytes::<CSTFoundationSignal>(signal.inner_bytes())?),
             (Ok(area), Some(bytes)) if area.is_memory => Some(CorticalIdentifier::try_new_id_from_bytes::<CSTProcessingMemory>(*bytes)?),
             (Ok(area), Some(bytes)) if area.own_driver.is_some() => {
                 Some(CorticalIdentifier::try_new_id_from_bytes::<CSTProcessingModulatorDriver>(*bytes)?)
@@ -269,6 +276,9 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                 let parent = parent_region(&plan, area, place);
                 if area.is_power && place != Place::RootOrNone {
                     entry_notes.push(NOTE_POWER_MOVED.to_string());
+                }
+                if area.signal.is_some() && place != Place::RootOrNone {
+                    entry_notes.push(NOTE_SIGNAL_MOVED.to_string());
                 }
                 if !may_sit_in_root(area) && place == Place::RootOrNone {
                     entry_notes.push(NOTE_AREA_IN_ROOT.to_string());
@@ -850,6 +860,12 @@ fn memory_connection(
             entry.notes.push(NOTE_SECOND_FEEDING_RULE.to_string());
         } else if outcome.twin_made {
             entry.notes.push(NOTE_TWIN_MADE.to_string());
+        } else if outcome.twin.is_none()
+            && matches!(source.kind, AreaKind::CoreSignal(_))
+            && connection.rule_name() == Some(FEEDING_RULE_WITH_TWIN)
+            && !plan.classifier_memories.contains(destination_old)
+        {
+            entry.notes.push(NOTE_TWIN_NOT_OF_SIGNAL.to_string());
         }
         entry.converted = true;
         return Some(Attempt::ConvertedMemory);
@@ -952,16 +968,16 @@ fn add_region(builder: &mut GenomeBuilder<Fiq>, region: &InnerRegion) -> Result<
     Ok(())
 }
 
-/// Power, sensor and motor areas, and the drivers of modulators, may sit in the root region
+/// Core, sensor and motor areas, and the drivers of modulators, may sit in the root region
 fn may_sit_in_root(area: &BuiltArea) -> bool {
-    area.is_power || area.settings.unit_area.is_some() || area.own_driver.is_some()
+    area.is_power || area.signal.is_some() || area.settings.unit_area.is_some() || area.own_driver.is_some()
 }
 
-/// Power goes to the root region. A sensor or motor area keeps its region, the root included.
+/// Power and the other core areas go to the root region. A sensor or motor area keeps its region, the root included.
 /// Every other area sits in an inner region
 fn parent_region(plan: &RegionsPlan, area: &BuiltArea, place: Place) -> BrainRegionID {
     match place {
-        _ if area.is_power => plan.root_id,
+        _ if area.is_power || area.signal.is_some() => plan.root_id,
         Place::Inner(id) => id,
         Place::RootOrNone if may_sit_in_root(area) => plan.root_id,
         Place::RootOrNone => plan.added.id,

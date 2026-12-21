@@ -3,7 +3,8 @@
 //! setting written out, because the defaults of the two cores differ (refractory 0 against 1,
 //! charge accumulation off against on). Sensor and motor areas are built the same way, as
 //! `CSTSensorUnitArea` and `CSTMotorUnitArea`, and keep what their old id says about them
-//! (`UnitArea`). Power becomes a `CSTFoundationPower` area.
+//! (`UnitArea`). Power becomes a `CSTFoundationPower` area, and the core areas that stand for a signal
+//! (Death, Fatigue, Pain, Pleasure, Fear, Hope) a `CSTFoundationSignal` area with the settings of the file.
 
 use crate::constants::*;
 use crate::input::{AreaV7, Lenient, read, read_text};
@@ -40,6 +41,7 @@ use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_lega
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use feagi_evolutionary::units::excitability_fraction;
 use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
+use feagi_genome::basis::cortical_area::foundation::signal::{CSTFoundationSignal, CoreSignal};
 use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
 use feagi_genome::basis::cortical_area::{CorticalSubTypeNM, CorticalTypedStorageOrGenerator};
@@ -53,6 +55,9 @@ use serde::Serialize;
 pub enum AreaKind {
     Custom,
     Power,
+    /// Death, Fatigue, Pain, Pleasure, Fear or Hope: an ordinary neuron in the old core
+    CoreSignal(CoreSignal),
+    /// A core id the old core has no area for
     OtherCore,
     Memory,
     Sensor,
@@ -68,7 +73,7 @@ impl AreaKind {
         match self {
             AreaKind::Custom => KIND_CUSTOM,
             AreaKind::Power => KIND_POWER,
-            AreaKind::OtherCore => KIND_OTHER_CORE,
+            AreaKind::CoreSignal(_) | AreaKind::OtherCore => KIND_CORE,
             AreaKind::Memory => KIND_MEMORY,
             AreaKind::Sensor => KIND_SENSOR,
             AreaKind::Motor => KIND_MOTOR,
@@ -81,7 +86,13 @@ impl AreaKind {
     /// Why this kind is not converted, if it is not
     pub fn skip_reason(self) -> Option<&'static str> {
         match self {
-            AreaKind::Custom | AreaKind::Power | AreaKind::Memory | AreaKind::Sensor | AreaKind::Motor | AreaKind::Modulator => None,
+            AreaKind::Custom
+            | AreaKind::Power
+            | AreaKind::CoreSignal(_)
+            | AreaKind::Memory
+            | AreaKind::Sensor
+            | AreaKind::Motor
+            | AreaKind::Modulator => None,
             AreaKind::OtherCore => Some(SKIP_AREA_CORE),
             AreaKind::Unknown => Some(SKIP_AREA_UNKNOWN_KIND),
             AreaKind::BadId => Some(SKIP_AREA_BAD_ID),
@@ -100,6 +111,14 @@ pub fn is_unflagged_memory_id(old_id: &str, raw: &AreaV7) -> bool {
     raw.is_mem_type != Some(true) && old_id_bytes(old_id).is_some_and(|bytes| bytes[0] == OLD_KIND_MEMORY)
 }
 
+/// The signal of an old core id: `__` and the 6 bytes the new id has too
+fn core_signal_of(bytes: &[u8; OLD_ID_BYTES]) -> Option<CoreSignal> {
+    let [OLD_KIND_CORE, OLD_KIND_CORE, inner @ ..] = bytes else {
+        return None;
+    };
+    CoreSignal::from_inner_bytes(inner)
+}
+
 /// The kind an old id says, from its 8 bytes of standard base64, and the area's own switch: only an
 /// area with `is_mem_type` on, whose id starts with `m` or `c`, works as memory in the old core
 /// (`plasticity_detector.rs:375`). With the switch off, an `m` area runs as an ordinary one
@@ -114,7 +133,7 @@ pub fn classify(old_id: &str, raw: &AreaV7) -> AreaKind {
     match bytes[0] {
         OLD_KIND_CUSTOM | OLD_KIND_MEMORY if is_memory => AreaKind::Memory,
         OLD_KIND_CUSTOM | OLD_KIND_MEMORY => AreaKind::Custom,
-        OLD_KIND_CORE => AreaKind::OtherCore,
+        OLD_KIND_CORE => core_signal_of(&bytes).map_or(AreaKind::OtherCore, AreaKind::CoreSignal),
         OLD_KIND_SENSOR => AreaKind::Sensor,
         OLD_KIND_MOTOR => AreaKind::Motor,
         OLD_KIND_MODULATOR => AreaKind::Modulator,
@@ -197,6 +216,8 @@ pub struct BuiltArea {
     pub neurons_per_voxel: u32,
     pub settings: AreaSettings,
     pub is_power: bool,
+    /// Which signal, if it is a core area that stands for one
+    pub signal: Option<CoreSignal>,
     pub notes: Vec<String>,
     /// A memory area. Its `layout` is made up and no connection may read it
     pub is_memory: bool,
@@ -231,7 +252,9 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayou
         _ => (None, None),
     };
     let leak = match kind {
-        AreaKind::Custom | AreaKind::Sensor | AreaKind::Motor | AreaKind::Modulator => convert_leak(raw.neuron_constant_leak, raw.rate_modulated_leak.as_ref())?,
+        AreaKind::Custom | AreaKind::CoreSignal(_) | AreaKind::Sensor | AreaKind::Motor | AreaKind::Modulator => {
+            convert_leak(raw.neuron_constant_leak, raw.rate_modulated_leak.as_ref())?
+        }
         _ => ConvertedLeak {
             settings: None,
             notes: note_of_leak_left_out(raw).into_iter().collect(),
@@ -246,6 +269,13 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayou
     }
     if kind == AreaKind::Modulator && (x, y, z, density) != (1, 1, 1, 1) {
         return Err(SKIP_AREA_MODULATOR_SIZE);
+    }
+    let signal = match kind {
+        AreaKind::CoreSignal(signal) => Some(signal),
+        _ => None,
+    };
+    if signal.is_some() && (x, y, z, density) != (1, 1, 1, 1) {
+        return Err(SKIP_SIGNAL_SIZE);
     }
     let layout = make_layout([x, y, z, density])?;
 
@@ -377,6 +407,9 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayou
         let neurogenesis = match unit_area.map(|unit_area| unit_area.role()) {
             None if kind == AreaKind::Modulator => <ProcessingNeuronModel as CorticalSubTypeNM<CSTProcessingModulatorDriver>>::wrap_generator::<Fiq>(generator)
                 .into_storage_or_generator::<Fiq>(),
+            None if signal.is_some() => {
+                <ProcessingNeuronModel as CorticalSubTypeNM<CSTFoundationSignal>>::wrap_generator::<Fiq>(generator).into_storage_or_generator::<Fiq>()
+            }
             None => <ProcessingNeuronModel as CorticalSubTypeNM<CSTProcessingInterconnect>>::wrap_generator::<Fiq>(generator)
                 .into_storage_or_generator::<Fiq>(),
             Some(UnitAreaRole::Sensor { .. }) => {
@@ -398,6 +431,7 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayou
         neurons_per_voxel: density,
         settings,
         is_power,
+        signal,
         notes,
         is_memory: false,
         own_driver,
@@ -547,6 +581,7 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
         neurons_per_voxel: 1,
         settings,
         is_power: false,
+        signal: None,
         notes,
         is_memory: true,
         own_driver: None,

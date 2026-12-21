@@ -179,7 +179,7 @@ pub const MADE_UP_REGION_UNIX_MILLIS: u64 = 1_767_225_600_000;
 
 pub const KIND_CUSTOM: &str = "custom";
 pub const KIND_POWER: &str = "power";
-pub const KIND_OTHER_CORE: &str = "core";
+pub const KIND_CORE: &str = "core";
 pub const KIND_MEMORY: &str = "memory";
 pub const KIND_SENSOR: &str = "sensor";
 pub const KIND_MOTOR: &str = "motor";
@@ -297,7 +297,7 @@ pub const SKIP_AREA_IO_CODING: &str = "the id has a coding the new core does not
 pub const SKIP_AREA_IO_AREA_NUMBER: &str = "the id names an area that its unit does not have";
 pub const SKIP_AREA_MODULATOR_UNUSED: &str = "the driver area of a modulator, and no modulator that is carried names it";
 pub const SKIP_AREA_MODULATOR_SIZE: &str = "the driver area of a modulator is not 1x1x1 with one neuron";
-pub const SKIP_AREA_CORE: &str = "core areas other than Power are not in the new core yet";
+pub const SKIP_AREA_CORE: &str = "the id is of a core area that neither core knows";
 pub const SKIP_AREA_UNKNOWN_KIND: &str = "the id does not start with a known area kind";
 pub const SKIP_AREA_BAD_ID: &str = "the id is not 8 bytes of base64";
 pub const SKIP_AREA_NO_SIZE: &str = "block_boundaries is missing or not 3 positive whole numbers";
@@ -305,6 +305,7 @@ pub const SKIP_AREA_TOO_BIG: &str = "the size does not fit the index size of the
 pub const SKIP_AREA_DENSITY: &str = "per_voxel_neuron_cnt is not a positive whole number";
 pub const SKIP_AREA_SETTING: &str = "a setting is not a finite number in range";
 pub const SKIP_POWER_SIZE: &str = "Power is not 1x1x1 with one neuron";
+pub const SKIP_SIGNAL_SIZE: &str = "a core area (Death, Fatigue, Pain, Pleasure, Fear, Hope) is not 1x1x1 with one neuron";
 
 //endregion
 
@@ -378,6 +379,7 @@ pub const NOTE_SECOND_FEEDING_RULE: &str = "a second feeding rule for the same p
 pub const NOTE_SECOND_LEARNED_RULE: &str = "another learned connection of the same pair has the same settings: one learned mapping";
 pub const NOTE_TWIN_OF_INPUT: &str = "the replay twin of the input from the area it copies";
 pub const NOTE_TWIN_MADE: &str = "the file has no twin for this input; the converter made one, as the old core does when it loads";
+pub const NOTE_TWIN_NOT_OF_SIGNAL: &str = "the file has no twin for this input and none is made: the new core makes twins of ordinary areas only";
 pub const NOTE_TWIN_OLD_ID: &str = "the old id of a twin made here is made up: <memory area id>/<source id>/memory_twin (the old core's hash is not available)";
 
 //endregion
@@ -460,6 +462,7 @@ pub const NOTE_LEAK_NOT_OF_THIS_KIND: &str = "its leak settings are not carried,
 pub const NOTE_SPIKE_TRAIN: &str = "its spike train is not carried: only the driver of a modulator has one, and there the modulator counts";
 pub const NOTE_POSITIONS: &str = "positions are copied unchanged: the new type says relative to the parent region, the old one absolute";
 pub const NOTE_POWER_MOVED: &str = "Power moved into the root region, the only place it may be";
+pub const NOTE_SIGNAL_MOVED: &str = "the core area moved into the root region, the only place it may be";
 pub const NOTE_POWER_PSP: &str = "Power keeps the post synaptic current of the file in cortical_level_psp";
 pub const NOTE_PERCENT_EXCITABILITY: &str = "excitability was a percent and is now a fraction";
 pub const NOTE_AREA_IN_ROOT: &str = "the area was in the root region or in no region and is in the added region";

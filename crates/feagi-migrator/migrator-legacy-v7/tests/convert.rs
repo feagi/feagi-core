@@ -882,6 +882,61 @@ fn power_that_is_not_one_neuron_is_skipped() {
     assert_eq!(migrated.areas[0].settings.cortical_level_psp, 3.0);
 }
 
+/// The core areas that stand for a signal, by the ids the old core gives them
+const OLD_SIGNAL_IDS: [&[u8; 8]; 6] = [b"___death", b"___fatig", b"___pain_", b"___pleas", b"___fear_", b"___hope_"];
+
+#[test]
+fn the_core_areas_keep_their_ids_and_the_settings_of_the_file() {
+    let areas = OLD_SIGNAL_IDS.iter().map(|id| (STANDARD.encode(id), area("Signal", [1, 1, 1], 1))).collect();
+    let migrated = run(&genome(areas, json!({})));
+    assert_eq!((migrated.report.counts.areas_total, migrated.report.counts.areas_converted), (6, 6));
+    for old_id in OLD_SIGNAL_IDS.map(|id| STANDARD.encode(id)) {
+        let entry = migrated.report.areas.iter().find(|entry| entry.old_id == old_id).expect("the area");
+        assert_eq!((entry.kind.as_str(), entry.name.as_str()), (KIND_CORE, "Signal"));
+        // The base 64 text of the id is the same in both cores
+        assert_eq!(entry.new_id.as_deref(), Some(old_id.as_str()));
+        assert!(!entry.notes.iter().any(|note| note == NOTE_AREA_IN_ROOT || note == NOTE_SIGNAL_MOVED));
+        let converted = migrated.areas.iter().find(|area| area.old_id == old_id).expect("the converted area");
+        let model = converted.settings.model.as_ref().expect("a core area has the model");
+        assert_eq!((converted.settings.cortical_level_psp, model.firing_threshold, model.refractory_period), (3.0, 1.5, 2.0));
+        assert_eq!((model.leak_coefficient, model.is_accumulating_charge), (0.5, true));
+    }
+    // They sit in the root, so no region is added for them
+    let roles: Vec<&str> = migrated.report.regions.iter().map(|region| region.role.as_str()).collect();
+    assert_eq!(roles, vec!["root"]);
+}
+
+#[test]
+fn a_core_area_that_is_not_one_neuron_or_not_known_is_skipped() {
+    let pain = STANDARD.encode(b"___pain_");
+    for raw in [area("Pain", [1, 2, 1], 1), area("Pain", [1, 1, 1], 2)] {
+        let migrated = run(&genome(vec![(pain.clone(), raw)], json!({})));
+        assert_eq!(migrated.report.areas[0].skip_reason.as_deref(), Some(SKIP_SIGNAL_SIZE));
+    }
+    for id in [b"___other", b"_a_pain_"] {
+        let migrated = run(&genome(vec![(STANDARD.encode(id), area("Other", [1, 1, 1], 1))], json!({})));
+        assert_eq!(migrated.report.areas[0].skip_reason.as_deref(), Some(SKIP_AREA_CORE));
+    }
+}
+
+#[test]
+fn a_core_area_is_connected_and_feeds_a_memory_area_without_a_new_twin() {
+    let (pain, ordinary, memory) = (STANDARD.encode(b"___pain_"), custom(1), old_id(b'm', 2));
+    let mut from = area("Pain", [1, 1, 1], 1);
+    connect(&mut from, &ordinary, rule("any"));
+    connect(&mut from, &memory, rule(FEEDING_RULE_WITH_TWIN));
+    let mut back = area("Ordinary", [1, 1, 1], 1);
+    connect(&mut back, &pain, rule("any"));
+    let mut remembers = area("Memory", [1, 1, 1], 1);
+    remembers["is_mem_type"] = json!(true);
+    let everything = patterns(json!([[["*", "*", "*"], ["*", "*", "*"]]]));
+    let migrated = run(&genome(vec![(pain.clone(), from), (ordinary, back), (memory.clone(), remembers)], json!({"any": everything})));
+    assert!(migrated.report.connections.iter().all(|connection| connection.converted), "{:?}", migrated.report.connections);
+    assert_eq!((migrated.report.connections.len(), migrated.report.counts.memory_inputs, migrated.report.counts.twins_made), (3, 1, 0));
+    let fed = migrated.report.connections.iter().find(|connection| connection.destination == memory).expect("the input");
+    assert!(fed.source == pain && fed.notes.iter().any(|note| note == NOTE_TWIN_NOT_OF_SIGNAL), "{:?}", fed.notes);
+}
+
 #[test]
 fn unknown_units_and_other_core_areas_are_skipped_and_a_memory_id_without_its_switch_is_ordinary() {
     let areas = vec![
@@ -982,6 +1037,19 @@ fn power_in_an_inner_region_goes_to_the_root() {
     let migrated = run(&genome_with_regions(vec![(power_id(), area("Power", [1, 1, 1], 1))], json!({}), regions));
     assert!(migrated.report.areas[0].converted);
     assert!(migrated.report.areas[0].notes.iter().any(|note| note == NOTE_POWER_MOVED));
+}
+
+#[test]
+fn a_core_area_in_an_inner_region_goes_to_the_root() {
+    let v7 = "01a275eb-3362-77b9-9a49-f21e368e2c19";
+    let death = STANDARD.encode(b"___death");
+    let regions = json!({
+        "root-region": {"region_id": "root-region", "name": "Root", "cortical_areas": [], "properties": {}},
+        v7: {"region_id": v7, "name": "Inner", "cortical_areas": [death], "properties": {"parent_region_id": "root-region"}}
+    });
+    let migrated = run(&genome_with_regions(vec![(death, area("Death", [1, 1, 1], 1))], json!({}), regions));
+    assert!(migrated.report.areas[0].converted);
+    assert!(migrated.report.areas[0].notes.iter().any(|note| note == NOTE_SIGNAL_MOVED));
 }
 
 //endregion

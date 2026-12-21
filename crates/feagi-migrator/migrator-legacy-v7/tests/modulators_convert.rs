@@ -464,6 +464,23 @@ fn an_existing_area_counts_every_fire_and_keeps_its_own_settings() {
     );
 }
 
+/// A core area is an area like any other here: it keeps its fixed ID, and the modulator counts each of its fires
+#[test]
+fn a_core_area_drives_a_modulator_and_has_one_on_its_list() {
+    let pleasure = STANDARD.encode(b"___pleas");
+    let converted = Old::new()
+        .area(pleasure.clone(), with(area("Pleasure"), &[("modulators", json!(["leak"]))]))
+        .modulator("reward", modulator("synaptic.reward", 100.0, &pleasure))
+        .modulator("leak", modulator("neuro.leak", 50.0, &custom(C)))
+        .connect(&custom(A), &custom(B), rule(&["reward"]))
+        .convert();
+    let reward = converted.modulator("reward");
+    assert_eq!(reward.get_settings().timing(), ModulatorTiming::EVERY_FIRE);
+    assert_eq!(reward.get_driver().map(|driver| driver.to_string()), Some(pleasure.clone()));
+    assert_eq!(converted.new_id(&pleasure), Some(pleasure.as_str()));
+    assert_eq!(converted.names_on_area(&pleasure), ["leak"]);
+}
+
 #[test]
 fn a_driver_that_is_not_there_leaves_the_modulator_without_one() {
     let bad_area = with(area("Bad"), &[("block_boundaries", json!(null))]);

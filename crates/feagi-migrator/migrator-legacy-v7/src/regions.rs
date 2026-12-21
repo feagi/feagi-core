@@ -1,7 +1,7 @@
 //! Brain regions: the new region tree, and the region each area goes into.
 //!
 //! The new genome has one root. Its name and description are the genome's title and description.
-//! Power, sensor and motor areas that the old file put in the root region, or in no region, go
+//! Core, sensor and motor areas that the old file put in the root region, or in no region, go
 //! into the root. Other areas of the root or of no region go into one added region.
 
 use crate::areas::{AreaKind, classify, pair_or_zero, triple_or_zero};
