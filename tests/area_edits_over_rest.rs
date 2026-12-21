@@ -195,6 +195,15 @@ fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
     assert_eq!(status, 200, "{resized}");
     assert_eq!(geometry(address)[&motor]["cortical_dimensions"], json!([4, 1, 11]));
 
+    // To another group. The ID stays, unlike in the old core
+    let (status, moved) = call(address, "POST", "/v1/cortical_area/move_groups", Some(&json!({"requester_agent_id": "a program", "moves": [{"cortical_id": motor, "group_id": 7}]})));
+    println!("POST move_groups {status} {moved}");
+    assert_eq!((status, moved), (200, json!({"moved": [{"old_id": motor, "new_id": motor}]})));
+    let (_, properties) = call(address, "POST", "/v1/cortical_area/cortical_area_properties", Some(&json!({"cortical_id": motor})));
+    assert_eq!(properties["group_id"], json!(7), "{properties}");
+    let (status, refused) = call(address, "POST", "/v1/cortical_area/move_groups", Some(&json!({"moves": [{"cortical_id": id, "group_id": 7}]})));
+    assert_eq!((status, refused), (400, json!("NotOfAUnit")));
+
     // Settings of memory areas, which can't be edited yet, and a name that could be
     let memory = json!({"cortical_id": motor, "cortical_name": "Renamed", "neuron_init_lifespan": 9, "temporal_depth": 3});
     let (status, refused) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&memory));

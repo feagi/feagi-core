@@ -457,6 +457,20 @@ pub struct MultiCorticalAreaEdited {
     pub cortical_ids: String,
 }
 
+/// An area of a sensor or motor unit, and the group it goes to
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct GroupMove {
+    pub cortical_id: CorticalIdentifierBase64,
+    pub group_id: u16,
+}
+
+/// An area that went to another group. The old core made a new ID from the group. Here the ID stays, so both are the same
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MovedGroupArea {
+    pub old_id: CorticalIdentifierBase64,
+    pub new_id: CorticalIdentifierBase64,
+}
+
 /// One cortical area, as the body `{"cortical_id": ...}`
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CorticalAreaIdOnly {
@@ -912,6 +926,26 @@ define_request_message_category! {
                 new_area_id: String, "Base64 ID of the clone",
             },
             error: CreateCloneFeagiRequestMessageError,
+        },
+        "MoveGroups": {
+            path: "move_groups",
+            description: "Move areas of sensor and motor units to other groups, all or none. All move at once, so two areas can swap. IDs, neurons and mappings stay",
+            alloc_only: true,
+            payload: {
+                moves: Vec<GroupMove>, "The areas, each with its new group (non-empty)",
+                requester_agent_id: Option<String>, "Accepted for older programs, and changes nothing. An area in use can't move, whoever asks",
+            },
+            response: {
+                moved: Vec<MovedGroupArea>, "The areas whose group changed, in the order asked for",
+            },
+            error: {
+                InvalidInput: "The list is empty",
+                CorticalAreaNotFound: "No cortical area has one of the IDs",
+                NotOfAUnit: "One of the areas is not of a sensor or motor unit",
+                ListedTwice: "One of the areas is listed more than once",
+                GroupTaken: "Another area of the same kind has one of the groups",
+                AreaUsedByAgent: "Something connected to the brain uses one of the areas",
+            },
         },
         "VoxelNeurons": { // cannot be implemented as is
             path: "voxel_neurons",

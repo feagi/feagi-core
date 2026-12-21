@@ -2179,3 +2179,30 @@ fn a_genome_loaded_again_adds_up_the_inputs_of_its_neurons_in_the_same_order() {
 }
 
 //endregion
+
+#[test]
+fn an_area_in_use_does_not_move_to_another_group_until_it_is_released() {
+    use crate::basis::cortical_unit::{CorticalUnitSpawnRequest, MotorUnit, Unit};
+    use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D};
+    let (genome, _) = genome();
+    let mut brain = TestBrain::new(genome);
+    let place = NewUnitPlace {
+        parent_region: *brain.designer.get_root_brain_region_id(),
+        anchor: GenomeObjectCoordinate3D::new_from_array([0, 0, 0]),
+        position_2d: GenomeObjectCoordinate2D::new_from_array([0, 0]),
+    };
+    let request = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::RotaryMotor));
+    let area = block_on_thread(brain.designer.create_cortical_unit(request, place, None)).unwrap().created[0];
+    let group = |brain: &TestBrain| brain.designer.cortical_areas[&area].0.get_unit_area().unwrap().group();
+    let before = group(&brain);
+
+    brain.designer.note_areas_used_by_agent(7, vec![area]);
+    assert_eq!(brain.designer.move_unit_areas_to_groups(&[(area, 5)]), Err(MoveGroupsError::AreaUsedByAgent(area)));
+    assert_eq!(group(&brain), before);
+    // Staying where it is changes nothing for whoever uses it
+    assert_eq!(brain.designer.move_unit_areas_to_groups(&[(area, before)]), Ok(vec![]));
+    brain.designer.release_areas_used_by_agent(7);
+    assert_eq!(brain.designer.move_unit_areas_to_groups(&[(area, 5)]), Ok(vec![area]));
+    assert_eq!(group(&brain), 5);
+    brain.stop();
+}

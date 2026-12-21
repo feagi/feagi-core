@@ -454,6 +454,16 @@ impl RealBrain {
         as_json(result)
     }
 
+    /// Moves areas to groups, with the list of moves as JSON
+    pub fn move_groups(&mut self, moves: serde_json::Value) -> Result<serde_json::Value, serde_json::Value> {
+        let request = CorticalAreaRequests::CreateMoveGroups(CreateMoveGroupsFeagiRequestMessage {
+            moves: serde_json::from_value(moves).unwrap(),
+            requester_agent_id: None,
+        });
+        let CorticalAreaResponses::CreateMoveGroups(result) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("wrong response") };
+        as_json(result)
+    }
+
     pub fn delete(&mut self, id: &str) -> Result<serde_json::Value, serde_json::Value> {
         let cortical_id = id.parse::<CorticalIdentifierBase64>().unwrap();
         let request = CorticalAreaRequests::DeleteCorticalArea(DeleteCorticalAreaFeagiRequestMessage { cortical_id });

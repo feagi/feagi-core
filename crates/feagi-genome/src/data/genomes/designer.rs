@@ -39,6 +39,7 @@ use crate::data::genomes::storage::sealed::GenesisDensity;
 mod clone;
 mod delete;
 mod mapping_edit;
+mod move_groups;
 mod regions;
 mod resize;
 #[cfg(all(test, feature = "std"))]
@@ -48,6 +49,7 @@ mod units;
 pub(crate) use clone::CloneCorticalAreaError;
 pub(crate) use delete::DeleteCorticalAreasError;
 pub(crate) use mapping_edit::{DeleteMappingError, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
+pub(crate) use move_groups::MoveGroupsError;
 pub(crate) use regions::{DeleteBrainRegionAndMembersError, EditBrainRegionError, MemberRelocation, RegionMember};
 pub(crate) use resize::{voxel_dimensions, ResizeCorticalAreaError};
 pub(crate) use units::{CreateCorticalUnitError, NewUnitPlace, UnitAreasMade};

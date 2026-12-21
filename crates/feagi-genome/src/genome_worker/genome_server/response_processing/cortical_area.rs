@@ -6,7 +6,7 @@ use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fir
 use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
 use crate::basis::cortical_unit::{choices_of_unit, AreaCoding, CorticalUnitSpawnRequest, Frames, Placement, SensorUnit, Unit, UnitArea};
 use crate::data::genomes::designer::{
-    voxel_dimensions, CloneCorticalAreaError, CreateCorticalAreaError, CreateCorticalUnitError, DeleteCorticalAreasError, GenomeConnectomeEditError, GenomeDesigner, NewUnitPlace, ReplaceMappingError, ResizeCorticalAreaError,
+    voxel_dimensions, CloneCorticalAreaError, CreateCorticalAreaError, CreateCorticalUnitError, DeleteCorticalAreasError, GenomeConnectomeEditError, GenomeDesigner, MoveGroupsError, NewUnitPlace, ReplaceMappingError, ResizeCorticalAreaError,
     SetCorticalPropertiesError, UnitAreasMade,
 };
 use crate::genome_worker::genome_server::requests::unit_codes;
@@ -266,6 +266,9 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 }
                 CorticalAreaRequests::CreateClone(m) => {
                     CorticalAreaResponses::CreateClone(clone_cortical_area(graph, m).await)
+                }
+                CorticalAreaRequests::CreateMoveGroups(m) => {
+                    CorticalAreaResponses::CreateMoveGroups(move_groups(graph, m))
                 }
                 CorticalAreaRequests::CreateVoxelNeurons(m) => {
                     CorticalAreaRequestCategory::not_implemented_response(&request)
@@ -583,6 +586,31 @@ async fn delete_several_cortical_areas<FIQ: FeagiIndexQuantization>(
     Ok(DeleteMultiCorticalAreaFeagiRequestMessageResponse {
         message: format!("Deleted {} cortical areas", asked.len()),
         cortical_ids: asked.iter().map(|id| id.as_str()).collect::<Vec<_>>().join(", "),
+    })
+}
+
+fn move_groups<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    request: &CreateMoveGroupsFeagiRequestMessage,
+) -> Result<CreateMoveGroupsFeagiRequestMessageResponse, CreateMoveGroupsFeagiRequestMessageError> {
+    use CreateMoveGroupsFeagiRequestMessageError as Error;
+    if request.moves.is_empty() {
+        return Err(Error::InvalidInput);
+    }
+    let moves = request
+        .moves
+        .iter()
+        .map(|area| Ok((find_cortical_id(graph, &area.cortical_id).ok_or(Error::CorticalAreaNotFound)?, area.group_id)))
+        .collect::<Result<Vec<(CorticalIdentifier, u16)>, Error>>()?;
+    let changed = graph.move_unit_areas_to_groups(&moves).map_err(|error| match error {
+        MoveGroupsError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
+        MoveGroupsError::NotOfAUnit(_) => Error::NotOfAUnit,
+        MoveGroupsError::ListedTwice(_) => Error::ListedTwice,
+        MoveGroupsError::GroupTaken(_) => Error::GroupTaken,
+        MoveGroupsError::AreaUsedByAgent(_) => Error::AreaUsedByAgent,
+    })?;
+    Ok(CreateMoveGroupsFeagiRequestMessageResponse {
+        moved: changed.iter().map(|id| MovedGroupArea { old_id: id.to_base_64(), new_id: id.to_base_64() }).collect(),
     })
 }
 
