@@ -68,6 +68,9 @@ pub struct WeightsOfBurst {
     pub synapses: usize,
     pub before: u64,
     pub after: u64,
+    /// How many steps that change the connectome the engine had run when the burst started. Tells the bursts before an edit from those
+    /// after it, however long the edit took to arrive
+    pub steps_run: usize,
 }
 
 /// FNV-1a over the bits of every weight and trace of the synapses that learn
@@ -87,6 +90,7 @@ pub struct CountingEngine {
     inner: InnerEngine,
     parameters: CountingEngineParameters,
     last_counts: (usize, usize),
+    steps_run: usize,
 }
 
 impl BurstEngineNeuronIo<FIQ> for CountingEngine {}
@@ -99,7 +103,7 @@ impl BurstEngine<FIQ, ()> for CountingEngine {
 
     async fn init_burst_engine(parameters: Self::InitParameters, engine_index: BurstEngineIndex, visualization_transmitter: ()) -> Result<Self, Self::InitError> {
         let inner = <InnerEngine as BurstEngine<FIQ, ()>>::init_burst_engine(CPURayonBurstEngineInitParameters::default(), engine_index, visualization_transmitter).await?;
-        Ok(Self { inner, parameters, last_counts: (usize::MAX, usize::MAX) })
+        Ok(Self { inner, parameters, last_counts: (usize::MAX, usize::MAX), steps_run: 0 })
     }
 
     fn get_connectome_allocator_and_connectome_data(&mut self) -> (&mut Self::ConnectomeAllocator, &mut Self::ConnectomeData) {
@@ -109,6 +113,7 @@ impl BurstEngine<FIQ, ()> for CountingEngine {
     async fn run_connectome_edit(&mut self, edit: ConnectomeEditEnum<FIQ>) -> Result<ConnectomeEditResultantEnum<FIQ>, ConnectomeEditError<FIQ>> {
         if matches!(edit, ConnectomeEditEnum::EditConnectomeStep(_)) {
             let _ = self.parameters.steps.send(());
+            self.steps_run += 1;
         }
         self.inner.run_connectome_edit(edit).await
     }
@@ -119,7 +124,7 @@ impl BurstEngine<FIQ, ()> for CountingEngine {
         let (_, data) = self.inner.get_connectome_allocator_and_connectome_data();
         if synapses > 0 {
             let (after_synapses, after) = learned_checksum(data);
-            let _ = self.parameters.weights.send(WeightsOfBurst { synapses: after_synapses, before, after });
+            let _ = self.parameters.weights.send(WeightsOfBurst { synapses: after_synapses, before, after, steps_run: self.steps_run });
         }
         let counts = (data.phase_2_neuron_dynamics.neuron_indexes_dynamics.len(), data.phase_5_synapse_dynamics.synapses.len());
         if counts != self.last_counts {
@@ -232,6 +237,8 @@ pub struct RealBrain {
     counts: Receiver<(usize, usize)>,
     last_counts: (usize, usize),
     steps: Receiver<()>,
+    /// All steps that [`Self::steps_sent`] has counted so far
+    steps_counted: usize,
     weights: Receiver<WeightsOfBurst>,
 }
 
@@ -252,7 +259,7 @@ impl RealBrain {
         let genome_builder = GenomeManagerWorkerBuilder::with_genome(genome);
         let (requesters, responders) = genome_builder.spawn_related_channel_pairs();
         let (genome_manager, ()) = genome_builder.build_worker(&FeagiStdThreadSpawner, (responders, connectome_requester)).unwrap();
-        Self { processor, genome_manager, requesters, counts, last_counts: (0, 0), steps, weights }
+        Self { processor, genome_manager, requesters, counts, last_counts: (0, 0), steps, steps_counted: 0, weights }
     }
 
     pub fn stop(mut self) {
@@ -302,6 +309,7 @@ impl RealBrain {
         while self.steps.try_recv().is_ok() {
             steps += 1;
         }
+        self.steps_counted += steps;
         steps
     }
 
@@ -324,6 +332,23 @@ impl RealBrain {
             std::thread::sleep(Duration::from_millis(1));
         }
         bursts
+    }
+
+    /// Waits until at least `count` bursts with learning synapses went by after the last step that [`Self::steps_sent`] counted. Gives the
+    /// weights of all bursts since this was last asked, and from which one on the step counts: an edit takes a while to reach the engine,
+    /// which goes on with bursts until then
+    pub fn weights_around_last_step(&mut self, count: usize) -> (Vec<WeightsOfBurst>, usize) {
+        let start = Instant::now();
+        let mut bursts = Vec::new();
+        loop {
+            bursts.extend(self.weights_since_last_asked());
+            let first_after = bursts.iter().position(|burst| burst.steps_run >= self.steps_counted).unwrap_or(bursts.len());
+            if bursts.len() - first_after >= count {
+                return (bursts, first_after);
+            }
+            assert!(start.elapsed() < WAIT_LIMIT, "no learning bursts after the step: {} of {count}", bursts.len() - first_after);
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// The area geometry as JSON, by base 64 ID

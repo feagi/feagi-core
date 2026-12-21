@@ -222,13 +222,14 @@ fn a_change_of_only_plasticity_settings_keeps_what_was_learned_and_learning_goes
             .unwrap_or_else(|error| panic!("{name}: {error}"));
         assert_eq!(reply["apply_mode"], "in_place", "{name}");
         assert_eq!(brain.steps_sent(), 1, "{name}: one step");
-        let bursts = brain.weights_of_next_bursts(60);
+        let (bursts, first_after) = brain.weights_around_last_step(60);
         assert_weights_continue(&bursts, name);
-        let moved = bursts.iter().filter(|burst| burst.before != burst.after).count();
+        // Only bursts after the edit reached the engine show what it did
+        let moved = bursts[first_after..].iter().filter(|burst| burst.before != burst.after).count();
         if goes_on {
             assert!(moved > 0, "{name}: the weights stopped moving");
         } else {
-            // With learning off, the weights stay as they are from the burst after the call on
+            // With learning off, the weights stay as they are from the burst after the edit on
             assert_eq!(moved, 0, "{name}: the weights moved while off");
         }
         let read = brain.mapping_rules(&from, &to);
