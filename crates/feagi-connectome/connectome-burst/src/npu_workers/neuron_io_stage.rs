@@ -53,7 +53,7 @@ impl<FIQ: FeagiIndexQuantization> NeuronIoStage<FIQ> {
     /// Gives the engine all input that waits. Must run right before the burst that uses it
     pub fn before_burst(&mut self, engine: &mut impl BurstEngineNeuronIo<FIQ>) {
         self.next_pause_report = None;
-        self.receive(true);
+        self.receive(engine, true);
         for staged in &mut self.staged {
             if staged.waiting == Waiting::No {
                 continue;
@@ -81,9 +81,10 @@ impl<FIQ: FeagiIndexQuantization> NeuronIoStage<FIQ> {
         });
     }
 
-    /// Throws input away, so that nothing old is used once bursts run again. Must run often while paused
-    pub fn while_paused(&mut self, burst_frequency: TargetFrequency) {
-        self.receive(false);
+    /// Throws input away, so that nothing old is used once bursts run again. Only forced neurons are kept, by the engine.
+    /// Must run often while paused
+    pub fn while_paused(&mut self, engine: &mut impl BurstEngineNeuronIo<FIQ>, burst_frequency: TargetFrequency) {
+        self.receive(engine, false);
         self.staged.clear();
         if self.watched.is_none() {
             return;
@@ -96,7 +97,7 @@ impl<FIQ: FeagiIndexQuantization> NeuronIoStage<FIQ> {
         }
     }
 
-    fn receive(&mut self, is_used: bool) {
+    fn receive(&mut self, engine: &mut impl BurstEngineNeuronIo<FIQ>, is_used: bool) {
         // Taken out while the rest of self is changed
         let Some(channels) = self.channels.take() else { return };
         // Fails once empty, or if whatever sends is gone
@@ -109,6 +110,7 @@ impl<FIQ: FeagiIndexQuantization> NeuronIoStage<FIQ> {
                 }
                 BurstOutputChoice::Watched => self.watched = Some(core::mem::take(&mut input.watched)),
             }
+            force(&input, engine);
             if is_used {
                 self.stage(&input);
                 self.newest_input = input.number;
@@ -124,6 +126,9 @@ impl<FIQ: FeagiIndexQuantization> NeuronIoStage<FIQ> {
                 return;
             };
             signals = rest;
+            if area.is_forced {
+                continue;
+            }
             let index = match self.staged.iter().position(|staged| staged.area == area.area) {
                 Some(index) => index,
                 None => {
@@ -162,5 +167,20 @@ impl<FIQ: FeagiIndexQuantization> NeuronIoStage<FIQ> {
         output.areas.clear();
         output.fired.clear();
         write(watched, output);
+    }
+}
+
+/// Gives the engine the neurons that must fire. Right when they come, as only the engine keeps them through a pause
+fn force<FIQ: FeagiIndexQuantization>(input: &BurstInput<FIQ>, engine: &mut impl BurstEngineNeuronIo<FIQ>) {
+    let mut signals = input.signals.as_slice();
+    for area in &input.areas {
+        let Some((of_area, rest)) = signals.split_at_checked(area.number_signals) else {
+            return;
+        };
+        signals = rest;
+        if area.is_forced {
+            // As with other input, only fails if the connectome changed since
+            let _ = engine.force_neurons_to_fire(area.area, of_area);
+        }
     }
 }

@@ -22,6 +22,15 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport> BurstEng
         self.rayon_data.add_neuron_input(area, input)
     }
 
+    fn force_neurons_to_fire(
+        &mut self,
+        area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        neurons: &[NeuronSignal<FIQ>],
+    ) -> Result<(), NeuronIoError> {
+        self.check_area_exists(area)?;
+        self.rayon_data.force_neurons_to_fire(area, neurons)
+    }
+
     fn for_each_fired_neuron(
         &self,
         area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
@@ -105,6 +114,49 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                     .unwrap();
                 *potential += CorticalAreaNeuronPotential::new(NM::MembranePotentialQuant::from_quantization(signal.potential));
             }
+        }
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
+    fn force_neurons_to_fire(
+        &mut self,
+        area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        neurons: &[NeuronSignal<FIQ>],
+    ) -> Result<(), NeuronIoError> {
+        let element = self.table_cortical.cortical_lookups.get(area).ok_or(NeuronIoError::UnknownArea)?;
+        let number_neurons = number_neurons(element)?;
+        if neurons.iter().any(|signal| signal.neuron.quant_to_usize() >= number_neurons) {
+            return Err(NeuronIoError::UnknownNeuron);
+        }
+        let engine_start = element.engine_neuron_start.quant_to_usize();
+        let model_start = element.model_neuron_quant_start.quant_to_usize();
+        with_neuron_model!(
+            element.neuron_model_quant_identifier,
+            NM => self.force_checked_neurons::<NM>(engine_start, model_start, neurons),
+            _ => return Err(NeuronIoError::UnsupportedNeuronModel)
+        );
+        Ok(())
+    }
+
+    fn force_checked_neurons<NM: RayonNeuronModel>(&mut self, engine_start: usize, model_start: usize, neurons: &[NeuronSignal<FIQ>]) {
+        for signal in neurons {
+            let local = signal.neuron.quant_to_usize();
+            let flags = self
+                .phase_2_neuron_dynamics
+                .neuron_flags
+                .get_mut(EngineNeuronIndex::quant_from_usize_unchecked(engine_start + local))
+                .unwrap();
+            if flags.scratch_is_forced_to_fire() {
+                continue;
+            }
+            flags.set_scratch_is_forced_to_fire(true);
+            // What came through synapses is replaced too. Left on, the model would take the potential for input, and rest after it
+            flags.set_scratch_is_getting_incoming_fire(false);
+            let potentials = NM::collections_mut(self).potentials;
+            *potentials
+                .get_mut(NeuronModelNeuronQuantIndex::quant_from_usize_unchecked(model_start + local))
+                .unwrap() = CorticalAreaNeuronPotential::new(NM::MembranePotentialQuant::from_quantization(signal.potential));
         }
     }
 }

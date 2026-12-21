@@ -123,6 +123,7 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
                 number_signals: input.signals.len() - before,
                 // The stimulus would be given twice
                 is_held_for_a_burst: false,
+                is_forced: false,
             });
         }
         for sensor in self.sensors.iter_mut().filter(|sensor| sensor.is_new) {
@@ -135,6 +136,7 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
                 area: sensor.area,
                 number_signals: sensor.signals.len(),
                 is_held_for_a_burst: sensor.is_held_for_a_burst,
+                is_forced: false,
             });
             input.signals.extend_from_slice(&sensor.signals);
         }

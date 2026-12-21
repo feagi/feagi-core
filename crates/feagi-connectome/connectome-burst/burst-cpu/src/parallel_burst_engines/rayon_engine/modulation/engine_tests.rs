@@ -10,6 +10,7 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ModulatorPlacement,
 };
 use burst_basis::multi_engine::BurstEngineIndex;
+use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronSignal};
 use burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
 use connectome_basis::modulation::{ModulatorKind, ModulatorTiming, SubscriptionError};
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
@@ -950,13 +951,12 @@ fn a_driver_stimulated_while_it_rests_counts_for_that_burst_only() {
     let driver = rig.add_driver_fed_by_power();
     let gate = settings(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::Own { duration_bursts: 2, rest_bursts: 3 });
     rig.replace(plan(vec![placement(gate, driver, None)], vec![subscription(1, 0)], vec![(bundle, 1)])).unwrap();
-    let start = rig.engine.rayon_data.table_cortical.cortical_lookups.get(driver).unwrap().engine_neuron_start;
     let mut fired = Vec::new();
     let mut open = Vec::new();
     for burst in 0..11 {
         if burst == 4 {
-            let flags = rig.engine.rayon_data.phase_2_neuron_dynamics.neuron_flags.get_mut(start).unwrap();
-            flags.set_scratch_is_forced_to_fire(true);
+            let neuron = NeuronSignal { neuron: CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(0), potential: 1.0 };
+            rig.engine.force_neurons_to_fire(driver, &[neuron]).unwrap();
         }
         rig.run_burst();
         fired.push(rig.fires(driver)[0]);

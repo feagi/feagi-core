@@ -31,7 +31,7 @@ type Visualization = BurstEngineVisualizationFull<Fiq, AllocVisualizationTransmi
 type Real = CPURayonBurstEngine<Fiq, Visualization>;
 type Worker = FeagiWorker<FeagiStdThreadSpawner, FeagiRequestResponseChannelsAllocBackend, (), ()>;
 
-/// The neurons that got input fire in the same burst. Everything else is done by a real engine without any
+/// The neurons that got input, or were forced, fire in the same burst. Everything else is done by a real engine without any
 /// area
 struct Mirror {
     real: Real,
@@ -70,6 +70,10 @@ impl BurstEngineNeuronIo<Fiq> for Mirror {
     fn add_neuron_input(&mut self, area: EngineCorticalIndex<u16>, input: &[NeuronSignal<Fiq>]) -> Result<(), NeuronIoError> {
         self.input.extend(input.iter().map(|signal| (area.quant_to_usize(), *signal)));
         Ok(())
+    }
+
+    fn force_neurons_to_fire(&mut self, area: EngineCorticalIndex<u16>, neurons: &[NeuronSignal<Fiq>]) -> Result<(), NeuronIoError> {
+        self.add_neuron_input(area, neurons)
     }
 
     fn for_each_fired_neuron(
@@ -135,6 +139,14 @@ impl Rig {
 
     /// Input for the same neuron of all these areas
     fn send(&mut self, areas: &[usize], neuron: usize, is_held_for_a_burst: bool) -> bool {
+        self.send_as(areas, neuron, is_held_for_a_burst, false)
+    }
+
+    fn force(&mut self, area: usize, neuron: usize) {
+        assert!(self.send_as(&[area], neuron, false, true));
+    }
+
+    fn send_as(&mut self, areas: &[usize], neuron: usize, is_held_for_a_burst: bool, is_forced: bool) -> bool {
         let Ok(mut input) = self.io.input.try_send_ref() else { return false };
         self.number += 1;
         input.number = self.number;
@@ -143,6 +155,7 @@ impl Rig {
                 area: index(*area),
                 number_signals: 1,
                 is_held_for_a_burst,
+                is_forced,
             });
             input.signals.push(NeuronSignal {
                 neuron: CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron),
@@ -314,5 +327,38 @@ fn a_short_pause_is_not_reported() {
             assert_eq!(rig.next().state, BurstLoopState::Running);
         }
     }
+    rig.stop();
+}
+
+/// It is neither replaced by input for the same area, nor replaces it
+#[test]
+fn forced_neurons_fire_once_beside_other_input() {
+    let mut rig = Rig::start(10.0);
+    rig.watch(&[0]);
+    rig.next();
+    rig.force(0, 1);
+    rig.send(&[0], 2, false);
+    rig.force(0, 3);
+    let mut fired = rig.next().fired.remove(0);
+    fired.sort_unstable();
+    assert_eq!(fired, [1, 2, 3]);
+    assert_eq!(rig.next().fired, [Vec::<usize>::new()]);
+    rig.stop();
+}
+
+#[test]
+fn neurons_forced_during_a_pause_fire_in_the_first_burst_after_it() {
+    let mut rig = Rig::start(50.0);
+    rig.watch(&[0]);
+    rig.next();
+    rig.request(NeuralProcessingUnitRequest::Pause);
+    while rig.next_within(Duration::from_millis(50)).is_some() {}
+    rig.force(0, 4);
+    rig.send(&[0], 5, false);
+    std::thread::sleep(Duration::from_millis(50));
+    rig.request(NeuralProcessingUnitRequest::Resume);
+    let after: Vec<Seen> = (0..8).map(|_| rig.next()).filter(|seen| seen.state == BurstLoopState::Running).collect();
+    assert_eq!(after[0].fired, [vec![4]], "not the other input, which is only for its moment");
+    assert!(after[1..].iter().all(|seen| seen.fired[0].is_empty()));
     rig.stop();
 }

@@ -27,7 +27,7 @@ impl<FIQ: FeagiIndexQuantization> Clone for NeuronSignal<FIQ> {
 impl<FIQ: FeagiIndexQuantization> Copy for NeuronSignal<FIQ> {}
 
 /// How a burst engine lets bodies be connected to it. All of it happens between bursts, in place. An engine that
-/// doesn't offer it leaves both functions as they are
+/// doesn't offer it leaves the functions as they are
 pub trait BurstEngineNeuronIo<FIQ: FeagiIndexQuantization> {
     /// Adds to what neurons of an area start the next burst with, by the same rules as input through
     /// synapses: a potential of 0 is no input, and the model decides if a negative one counts. The same neuron
@@ -36,6 +36,17 @@ pub trait BurstEngineNeuronIo<FIQ: FeagiIndexQuantization> {
         &mut self,
         _area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
         _input: &[NeuronSignal<FIQ>],
+    ) -> Result<(), NeuronIoError> {
+        Err(NeuronIoError::NotOffered)
+    }
+
+    /// Makes neurons of an area fire in the next burst, whatever their model says, and send this potential. It takes the
+    /// place of the charge they had. A neuron something already forced for that burst stays as it is. Changes nothing on
+    /// an error
+    fn force_neurons_to_fire(
+        &mut self,
+        _area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        _neurons: &[NeuronSignal<FIQ>],
     ) -> Result<(), NeuronIoError> {
         Err(NeuronIoError::NotOffered)
     }
@@ -87,6 +98,9 @@ pub struct BurstInputArea<FIQ: FeagiIndexQuantization> {
     pub number_signals: usize,
     /// In a burst nothing new came for, the area gets the same once more
     pub is_held_for_a_burst: bool,
+    /// The neurons fire in the next burst whatever their model says. If the burst loop is paused, that is the first one
+    /// after it. Replaces nothing that came for the area
+    pub is_forced: bool,
 }
 
 /// What the burst loop sends after every burst

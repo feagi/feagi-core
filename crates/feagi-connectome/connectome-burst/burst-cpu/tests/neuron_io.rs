@@ -3,7 +3,8 @@
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
+    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepCorticalAreaResize,
+    ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronIoError, NeuronSignal};
@@ -23,9 +24,9 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
 use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
+use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
@@ -72,35 +73,87 @@ fn add_legacy_area(engine: &mut Engine, threshold: f32, rests_for: f32, keeps_ch
 }
 
 fn legacy_neurogenesis(neurons: usize, threshold: f32, rests_for: f32, keeps_charge: bool) -> NMEnum<NMNeurogenesisStorageOrGeneratorTag<Fiq>> {
-    let zero = CorticalAreaNeuronPotential::QUANT_ZERO;
-    let generator = NeurogenesisGeneratorUniformDefault {
-        universal_properties: universal_properties(1.0),
-        neuron_layout: layout(neurons),
-        cortical_properties: NMFeagiLegacyDataCorticalProperties {
-            refractory_period: Period::new(rests_for),
-            firing_threshold: CorticalAreaNeuronPotential::new(threshold),
-            leak_coefficient: zero,
-            leak_variability: zero,
-            postsynaptic_current: zero,
-            postsynaptic_current_max: zero,
-            degeneration: zero,
-            firing_threshold_limit: zero,
-            excitability: CorticalAreaNeuronPotential::QUANT_ONE,
-            consecutive_fire_count_max: 0,
-            snooze_period: Period::QUANT_ZERO,
-            is_accumulating_charge: keeps_charge,
-        },
-        cortical_internal: Default::default(),
-        cortical_variance: NMFeagiLegacyDataCorticalVariance {
-            firing_threshold_increment_x: zero,
-            firing_threshold_increment_y: zero,
-            firing_threshold_increment_z: zero,
-        },
-        neuron_internal: NMFeagiLegacyDataNeuronInternal {
-            refractory_countdown: Period::QUANT_ZERO,
-        },
+    let area = LegacyArea {
+        neurons,
+        threshold,
+        rests_for,
+        keeps_charge,
+        ..PLAIN
     };
-    NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator)))
+    area.neurogenesis()
+}
+
+#[derive(Clone, Copy)]
+struct LegacyArea {
+    neurons: usize,
+    threshold: f32,
+    rests_for: f32,
+    keeps_charge: bool,
+    excitability: f32,
+    /// In a row. 0 for no limit
+    most_fires: u32,
+    /// What its neurons send, instead of the potential they fire with
+    own_charge: Option<f32>,
+}
+
+/// Fires with a charge of 1, and sends it
+const PLAIN: LegacyArea = LegacyArea {
+    neurons: NEURONS,
+    threshold: 1.0,
+    rests_for: 0.0,
+    keeps_charge: false,
+    excitability: 1.0,
+    most_fires: 0,
+    own_charge: None,
+};
+
+impl LegacyArea {
+    fn neurogenesis(self) -> NMEnum<NMNeurogenesisStorageOrGeneratorTag<Fiq>> {
+        let Self {
+            neurons,
+            threshold,
+            rests_for,
+            keeps_charge,
+            excitability,
+            most_fires,
+            own_charge,
+        } = self;
+        let zero = CorticalAreaNeuronPotential::QUANT_ZERO;
+        let generator = NeurogenesisGeneratorUniformDefault {
+            universal_properties: NeuronModelUniversalCorticalProperties {
+                is_psp_using_neuron_potential: own_charge.is_none(),
+                ..universal_properties(own_charge.unwrap_or(1.0))
+            },
+            neuron_layout: layout(neurons),
+            cortical_properties: NMFeagiLegacyDataCorticalProperties {
+                refractory_period: Period::new(rests_for),
+                firing_threshold: CorticalAreaNeuronPotential::new(threshold),
+                leak_coefficient: zero,
+                leak_variability: zero,
+                postsynaptic_current: zero,
+                postsynaptic_current_max: zero,
+                degeneration: zero,
+                firing_threshold_limit: zero,
+                excitability: CorticalAreaNeuronPotential::new(excitability),
+                consecutive_fire_count_max: most_fires,
+                // After the last fire in a row
+                snooze_period: Period::new(if most_fires > 0 { 3.0 } else { 0.0 }),
+                is_accumulating_charge: keeps_charge,
+            },
+            cortical_internal: Default::default(),
+            cortical_variance: NMFeagiLegacyDataCorticalVariance {
+                firing_threshold_increment_x: zero,
+                firing_threshold_increment_y: zero,
+                firing_threshold_increment_z: zero,
+            },
+            neuron_internal: NMFeagiLegacyDataNeuronInternal {
+                refractory_countdown: Period::QUANT_ZERO,
+            },
+        };
+        NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(
+            generator,
+        )))
+    }
 }
 
 /// Every neuron of `source` sends to every neuron of `destination`
@@ -121,7 +174,10 @@ fn connect(engine: &mut Engine, source: EngineCorticalIndex<u16>, destination: E
 fn engine() -> Engine {
     let (transmitter, _) = FeagiChannelAllocBuilder::create_channels(2);
     block_on_thread(<Engine as BurstEngine<Fiq, Visualization>>::init_burst_engine(
-        CPURayonBurstEngineInitParameters { run_seed: 1, ..Default::default() },
+        CPURayonBurstEngineInitParameters {
+            run_seed: 1,
+            ..Default::default()
+        },
         BurstEngineIndex(0),
         transmitter,
     ))
@@ -277,10 +333,17 @@ fn a_resized_area_takes_input_for_its_new_neurons() {
     assert_eq!(engine.add_neuron_input(resized, &signals(&[(5, 5.0)])), Err(NeuronIoError::UnknownNeuron));
 
     for neurons in [6, 2] {
-        let step = ConnectomeReshapeStepCorticalAreaResize { area: resized, cortical_area_neurogenesis: legacy_neurogenesis(neurons, 1.0, 0.0, false), mappings: vec![] };
+        let step = ConnectomeReshapeStepCorticalAreaResize {
+            area: resized,
+            cortical_area_neurogenesis: legacy_neurogenesis(neurons, 1.0, 0.0, false),
+            mappings: vec![],
+        };
         assert!(block_on_thread(engine.run_connectome_edit(step.into())).is_ok());
         // Neurons of the new size take input, and the next one does not
-        assert_eq!(engine.add_neuron_input(resized, &signals(&[(neurons, 5.0)])), Err(NeuronIoError::UnknownNeuron));
+        assert_eq!(
+            engine.add_neuron_input(resized, &signals(&[(neurons, 5.0)])),
+            Err(NeuronIoError::UnknownNeuron)
+        );
         engine.add_neuron_input(resized, &signals(&[(neurons - 1, 5.0)])).unwrap();
         engine.add_neuron_input(behind, &signals(&[(0, 5.0)])).unwrap();
         let [fired_resized, fired_behind] = burst(&mut engine, [resized, behind]);
@@ -289,3 +352,158 @@ fn a_resized_area_takes_input_for_its_new_neurons() {
         assert_eq!(burst(&mut engine, [resized, behind]), [NOTHING, NOTHING], "nothing else was set off");
     }
 }
+
+//region Forced neurons
+
+/// The potential a forced neuron gets in these tests. Far from any threshold here
+const FORCED: f32 = 100.0;
+
+/// An area, and one behind it that fires if a neuron of the first sends at least `sent_at_least`
+fn area_and_receiver(engine: &mut Engine, area: LegacyArea, sent_at_least: f32) -> [EngineCorticalIndex<u16>; 2] {
+    let area = add_area(engine, area.neurogenesis()).0;
+    let receiver = add_legacy_area(engine, sent_at_least, 0.0, false);
+    connect(engine, area, receiver);
+    [area, receiver]
+}
+
+#[test]
+fn a_forced_neuron_fires_once_and_sends_its_potential() {
+    for (sent_at_least, received) in [(FORCED, [0, 1, 2, 3].as_slice()), (FORCED + 0.5, NOTHING)] {
+        let mut engine = engine();
+        // Its own threshold is higher than the potential
+        let areas = area_and_receiver(&mut engine, LegacyArea { threshold: 1000.0, ..PLAIN }, sent_at_least);
+        engine.force_neurons_to_fire(areas[0], &signals(&[(2, FORCED)])).unwrap();
+        assert_eq!(burst(&mut engine, areas), [&[2], NOTHING]);
+        assert_eq!(burst(&mut engine, areas), [NOTHING, received]);
+        assert_eq!(burst(&mut engine, areas), [NOTHING, NOTHING]);
+    }
+}
+
+/// As for any other fire of such an area
+#[test]
+fn a_forced_neuron_sends_the_charge_of_its_area_if_that_has_one() {
+    for (sent_at_least, received) in [(7.0, [0, 1, 2, 3].as_slice()), (7.5, NOTHING)] {
+        let mut engine = engine();
+        let area = LegacyArea {
+            own_charge: Some(7.0),
+            ..PLAIN
+        };
+        let areas = area_and_receiver(&mut engine, area, sent_at_least);
+        engine.force_neurons_to_fire(areas[0], &signals(&[(0, FORCED)])).unwrap();
+        burst(&mut engine, areas);
+        assert_eq!(burst(&mut engine, areas), [NOTHING, received]);
+    }
+}
+
+#[test]
+fn a_resting_neuron_fires_when_forced_and_rests_no_longer_for_it() {
+    let mut engine = engine();
+    let area = add_legacy_area(&mut engine, 1.0, 3.0, false);
+    engine.add_neuron_input(area, &signals(&[(0, 1.0)])).unwrap();
+    assert_eq!(burst(&mut engine, [area]), [&[0]]);
+    // The first of three bursts it rests for
+    engine.force_neurons_to_fire(area, &signals(&[(0, FORCED)])).unwrap();
+    assert_eq!(burst(&mut engine, [area]), [&[0]]);
+    for expected in [NOTHING, NOTHING, &[0]] {
+        engine.add_neuron_input(area, &signals(&[(0, 1.0)])).unwrap();
+        assert_eq!(burst(&mut engine, [area]), [expected]);
+    }
+}
+
+/// Also if something fired into the neuron in the burst before, which would let its model run
+#[test]
+fn a_forced_fire_does_not_start_a_rest() {
+    for gets_fired_into in [false, true] {
+        let mut engine = engine();
+        let source = add_legacy_area(&mut engine, 1.0, 0.0, false);
+        let area = add_legacy_area(&mut engine, 1.0, 5.0, false);
+        connect(&mut engine, source, area);
+        if gets_fired_into {
+            // Too little for the neurons behind it to fire
+            engine.force_neurons_to_fire(source, &signals(&[(0, 0.25)])).unwrap();
+        }
+        burst(&mut engine, [source]);
+        engine.force_neurons_to_fire(area, &signals(&[(1, FORCED)])).unwrap();
+        assert_eq!(burst(&mut engine, [area]), [&[1]], "fired into: {gets_fired_into}");
+        engine.add_neuron_input(area, &signals(&[(1, 1.0)])).unwrap();
+        assert_eq!(burst(&mut engine, [area]), [&[1]], "fired into: {gets_fired_into}");
+    }
+}
+
+#[test]
+fn neither_excitability_nor_a_fire_limit_holds_a_forced_neuron_back() {
+    let mut engine = engine();
+    let never = add_area(&mut engine, LegacyArea { excitability: 0.0, ..PLAIN }.neurogenesis()).0;
+    let limited = add_area(&mut engine, LegacyArea { most_fires: 2, ..PLAIN }.neurogenesis()).0;
+    let input = signals(&[(3, 5.0)]);
+    for expected in [[NOTHING, &[3]], [NOTHING, &[3]], [NOTHING, NOTHING]] {
+        engine.add_neuron_input(never, &input).unwrap();
+        engine.add_neuron_input(limited, &input).unwrap();
+        assert_eq!(burst(&mut engine, [never, limited]), expected);
+    }
+    for _ in 0..4 {
+        engine.force_neurons_to_fire(never, &signals(&[(3, FORCED)])).unwrap();
+        engine.force_neurons_to_fire(limited, &signals(&[(3, FORCED)])).unwrap();
+        assert_eq!(burst(&mut engine, [never, limited]), [&[3], &[3]]);
+    }
+}
+
+/// Forced twice, a neuron sends the first potential. The charge it had is not added either
+#[test]
+fn a_neuron_forced_twice_before_a_burst_fires_once() {
+    for (sent_at_least, received) in [(2.0, [0, 1, 2, 3].as_slice()), (2.5, NOTHING)] {
+        let mut engine = engine();
+        let area = LegacyArea {
+            threshold: 10.0,
+            keeps_charge: true,
+            ..PLAIN
+        };
+        let areas = area_and_receiver(&mut engine, area, sent_at_least);
+        engine.add_neuron_input(areas[0], &signals(&[(1, 5.0)])).unwrap();
+        assert_eq!(burst(&mut engine, areas), [NOTHING, NOTHING], "it keeps this charge");
+        engine.force_neurons_to_fire(areas[0], &signals(&[(1, 2.0), (1, 50.0)])).unwrap();
+        engine.force_neurons_to_fire(areas[0], &signals(&[(1, 50.0)])).unwrap();
+        assert_eq!(burst(&mut engine, areas), [&[1], NOTHING]);
+        assert_eq!(burst(&mut engine, areas), [NOTHING, received]);
+    }
+}
+
+#[test]
+fn forcing_wrong_neurons_changes_nothing() {
+    let mut engine = engine();
+    let area = add_legacy_area(&mut engine, 1.0, 0.0, false);
+    let unknown = EngineCorticalIndex::quant_from_usize_unchecked(7);
+    assert_eq!(
+        engine.force_neurons_to_fire(unknown, &signals(&[(0, FORCED)])),
+        Err(NeuronIoError::UnknownArea)
+    );
+    assert_eq!(
+        engine.force_neurons_to_fire(area, &signals(&[(0, FORCED), (NEURONS, FORCED)])),
+        Err(NeuronIoError::UnknownNeuron)
+    );
+    assert_eq!(burst(&mut engine, [area]), [NOTHING]);
+}
+
+/// As when the brain is edited while it is paused. A fire is lost with its neuron, and never goes to another one
+#[test]
+fn forced_neurons_follow_their_area_through_edits() {
+    let mut engine = engine();
+    let removed = add_legacy_area(&mut engine, 1.0, 0.0, false);
+    let resized = add_legacy_area(&mut engine, 1.0, 0.0, false);
+    let behind = add_legacy_area(&mut engine, 1.0, 0.0, false);
+    for area in [removed, resized, behind] {
+        engine.force_neurons_to_fire(area, &signals(&[(1, FORCED)])).unwrap();
+    }
+    assert!(block_on_thread(engine.run_connectome_edit(ConnectomeReshapeStepCorticalAreaRemove { area: removed }.into())).is_ok());
+    let step = ConnectomeReshapeStepCorticalAreaResize {
+        area: resized,
+        cortical_area_neurogenesis: legacy_neurogenesis(6, 1.0, 0.0, false),
+        mappings: vec![],
+    };
+    assert!(block_on_thread(engine.run_connectome_edit(step.into())).is_ok());
+    let added = add_legacy_area(&mut engine, 1.0, 0.0, false);
+    assert_eq!(burst(&mut engine, [resized, behind, added]), [NOTHING, &[1], NOTHING]);
+    assert_eq!(burst(&mut engine, [resized, behind, added]), [NOTHING, NOTHING, NOTHING]);
+}
+
+//endregion

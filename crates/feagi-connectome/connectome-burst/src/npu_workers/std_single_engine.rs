@@ -293,7 +293,8 @@ async fn burst_loop<FIQ, VIS, Engine>(
         // requests as they arrive
         if command_router.processor_mut().paused {
             while command_router.processor_mut().paused {
-                neuron_io.while_paused(command_router.processor_mut().burst_frequency);
+                let processor = command_router.processor_mut();
+                neuron_io.while_paused(&mut processor.burst_engine, processor.burst_frequency);
                 match try_handle_next(&mut command_router, &connectome_responder).await {
                     ControlFlow::Continue(true) => {}
                     ControlFlow::Continue(false) => std::thread::sleep(PAUSED_POLL_INTERVAL),
