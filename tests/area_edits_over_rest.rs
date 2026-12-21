@@ -862,6 +862,75 @@ fn the_health_check_gives_the_real_numbers_and_follows_edits() {
     brain.join().expect("the brain server did not panic");
 }
 
+const CHANGE_HASHES: [&str; 5] = ["brain_regions_hash", "cortical_areas_hash", "brain_geometry_hash", "morphologies_hash", "cortical_mappings_hash"];
+
+/// The hashes of the health check say which part of the genome an edit changed, so that other programs read it again. Nothing else
+/// changes them
+#[test]
+fn the_health_check_says_which_part_of_the_genome_changed() {
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(1000.0).unwrap()).export_as_storage_genome_lite();
+    let region = genome.get_inner_brain_regions().keys().next().unwrap().to_uuid_string();
+    let address = free_address();
+    let mut zenoh = ZenohConfigurationBuilder::new();
+    zenoh.set_ws_server_bind(free_address());
+    let builder = DesignerBrainServerWorkerBuilder {
+        rest_server_socket: address,
+        rest_web_page_access: WebPageAccess::default(),
+        zenoh_configuration: zenoh.build().unwrap(),
+        initial_genome: GenomeStorageLiteOrFull::Lite(genome),
+        run_seed: 0,
+    };
+    let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+    let hashes = || {
+        let (_, body) = call(address, "GET", "/v1/system/health_check", None);
+        CHANGE_HASHES.map(|name| body[name].as_u64())
+    };
+    let start = Instant::now();
+    while hashes().contains(&None) {
+        assert!(start.elapsed() < Duration::from_secs(60), "the brain never got ready");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let first = hashes();
+    // Exact as a 64 bit floating point number, and never the 0 that means not known
+    assert!(first.iter().flatten().all(|hash| (1..1 << 53).contains(hash)), "{first:?}");
+    let mut before = first;
+    let mut changes = |what: &str, method: &str, path: &str, body: Value, wanted: &[&str]| {
+        let (status, reply) = call(address, method, path, Some(&body));
+        assert_eq!(status, 200, "{what}: {reply}");
+        let after = hashes();
+        let changed: Vec<&str> = (0..CHANGE_HASHES.len()).filter(|&index| before[index] != after[index]).map(|index| CHANGE_HASHES[index]).collect();
+        assert_eq!(changed, wanted, "{what}");
+        before = after;
+        reply
+    };
+
+    let create = json!({"cortical_name": "Watched", "cortical_dimensions": [2, 3, 4], "coordinates_3d": [1, 2, 3], "brain_region_id": region});
+    let created = changes("a new area", "POST", "/v1/cortical_area/custom_cortical_area", create, &["brain_regions_hash", "cortical_areas_hash", "brain_geometry_hash"]);
+    let id = created["cortical_id"].as_str().unwrap().to_string();
+    let area = |changes: Value| {
+        let mut body = changes;
+        body["cortical_id"] = json!(id);
+        body
+    };
+    let path = "/v1/cortical_area/cortical_area";
+    changes("a name", "PUT", path, area(json!({"cortical_name": "Renamed"})), &["cortical_areas_hash"]);
+    changes("the same name", "PUT", path, area(json!({"cortical_name": "Renamed"})), &[]);
+    changes("a threshold", "PUT", path, area(json!({"neuron_fire_threshold": 2.5})), &["cortical_areas_hash"]);
+    changes("a position", "PUT", path, area(json!({"coordinates_3d": [7, 8, 9]})), &["brain_geometry_hash"]);
+    changes("a size", "PUT", path, area(json!({"cortical_dimensions": [3, 3, 3]})), &["brain_geometry_hash"]);
+    let rule = json!([{"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1, "plasticity_flag": false}]);
+    let mapping = |rules: Value| json!({"src_cortical_area": id, "dst_cortical_area": id, "mapping_string": rules});
+    changes("a mapping", "PUT", "/v1/cortical_mapping/mapping_properties", mapping(rule), &["cortical_mappings_hash"]);
+    changes("no mapping", "PUT", "/v1/cortical_mapping/mapping_properties", mapping(json!([])), &["cortical_mappings_hash"]);
+    let morphology = json!({"morphology_name": "Next", "morphology_type": "vectors", "morphology_parameters": {"vectors": [[1, 0, 0]]}});
+    changes("a morphology", "POST", "/v1/morphology/morphology", morphology, &["morphologies_hash"]);
+    changes("a region", "PUT", "/v1/region/region", json!({"region_id": region, "title": "Renamed"}), &["brain_regions_hash"]);
+    changes("a rate", "POST", "/v1/burst_engine/simulation_timestep", json!({"simulation_timestep": 0.002}), &[]);
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
 fn milliseconds_since_1970() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
 }

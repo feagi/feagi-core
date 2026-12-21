@@ -1039,7 +1039,7 @@ pub(crate) fn neuron_count_of<FIQ: FeagiIndexQuantization>(area: &CorticalAreaCo
 
 /// Everything known of a cortical area. Neural parameters are 0 if its neuron model isn't supported
 /// here yet
-pub(super) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, cortical_id: &CorticalIdentifier) -> Option<CorticalAreaInfo> {
+pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, cortical_id: &CorticalIdentifier) -> Option<CorticalAreaInfo> {
     let (area, context) = graph.get_cortical_area(cortical_id)?;
     let (dimensions, neurons_per_voxel) = dimensions_and_density(area);
     let dimensions = dimensions.as_arr();

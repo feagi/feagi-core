@@ -4,6 +4,7 @@
 use crate::basis::brain_region::BrainRegionID;
 use crate::data::genomes::designer::GenomeDesigner;
 use crate::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
+use crate::genome_worker::genome_server::change_hashes::ChangeHashes;
 use crate::genome_worker::genome_server::response_processing::cortical_area::neuron_count_of;
 use core::time::Duration;
 use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
@@ -35,6 +36,7 @@ pub struct BrainSummary {
     pub genome_loaded_at: SystemTime,
     /// Only `None` in a slot that was never written
     pub root_region: Option<BrainRegionID>,
+    pub change_hashes: ChangeHashes,
 }
 
 impl Recyclable for BrainSummaryQuestion {
@@ -53,6 +55,7 @@ impl Recyclable for BrainSummary {
             burst_engine_answers: false,
             genome_loaded_at: SystemTime::UNIX_EPOCH,
             root_region: None,
+            change_hashes: ChangeHashes::default(),
         }
     }
 }
@@ -82,6 +85,7 @@ pub(crate) async fn answer_brain_summary<FIQ: FeagiIndexQuantization>(
             burst_engine_answers: burst_metrics.engine_answers(),
             genome_loaded_at,
             root_region: Some(*genome.get_root_brain_region_id()),
+            change_hashes: ChangeHashes::of(genome),
         })
         .await
         .is_ok()

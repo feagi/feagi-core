@@ -90,11 +90,11 @@ impl HealthReporter {
             simulation_timestep: summary.map(|summary| summary.simulation_timestep.as_secs_f64()),
             memory_area_stats: None,
             amalgamation_pending: None,
-            brain_regions_hash: None,
-            cortical_areas_hash: None,
-            brain_geometry_hash: None,
-            morphologies_hash: None,
-            cortical_mappings_hash: None,
+            brain_regions_hash: summary.map(|summary| summary.change_hashes.brain_regions),
+            cortical_areas_hash: summary.map(|summary| summary.change_hashes.cortical_areas),
+            brain_geometry_hash: summary.map(|summary| summary.change_hashes.brain_geometry),
+            morphologies_hash: summary.map(|summary| summary.change_hashes.morphologies),
+            cortical_mappings_hash: summary.map(|summary| summary.change_hashes.cortical_mappings),
             agent_data_hash: None,
             brain_regions_root: summary.and_then(|summary| summary.root_region).map(|region| region.to_uuid_string()),
             fatigue: None,
@@ -147,6 +147,7 @@ fn to_i64(number: u64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use feagi_genome::genome_worker::genome_server::change_hashes::ChangeHashes;
     use feagi_basis::parallelism::block_on_thread;
     use feagi_genome::genome_worker::genome_server::brain_summary::create_brain_summary_channels;
 
@@ -159,6 +160,7 @@ mod tests {
             burst_engine_answers: true,
             genome_loaded_at: UNIX_EPOCH + Duration::from_secs(56),
             root_region: None,
+            change_hashes: ChangeHashes::default(),
         }
     }
 

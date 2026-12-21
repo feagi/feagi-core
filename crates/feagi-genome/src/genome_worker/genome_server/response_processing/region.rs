@@ -22,45 +22,8 @@ pub(crate) async fn region_response<FIQ: FeagiIndexQuantization>(
                     RegionResponses::Nothing
                 }
                 RegionRequests::ReadRegionsMembers(_) => {
-
-                    let root_region = &graph.root_brain_region;
-                    let root_region_entry = RegionMembersEntry {
-                        title: root_region.0.metadata.name.clone(),
-                        description: root_region.0.metadata.description.clone(),
-                        parent_region_id: None,
-                        coordinate_2d: [0, 0],
-                        coordinate_3d: [0, 0, 0], // Required even though the container here doesnt have em
-                        areas: root_region.1.contained_cortical_areas.iter().map(|id| id.to_base_64()).collect(),
-                        regions: root_region.1.contained_brain_regions.iter().map(|id| id.to_uuid_string()).collect() ,
-                        inputs: vec![], // TODO
-                        outputs: vec![],
-                        designated_inputs: vec![],
-                        designated_outputs: vec![],
-                    };
-
-                    let mut regions = HashMap::from([(root_region.0.hierarchy.root_id.to_uuid_string(), root_region_entry)]);
-
-                    for (id, inner_region) in &graph.inner_brain_regions {
-                        let positioning = inner_region.0.get_positioning();
-                        let entry = RegionMembersEntry {
-                            title: inner_region.0.metadata.name.clone(),
-                            description: inner_region.0.metadata.description.clone(),
-                            parent_region_id: Some(inner_region.0.hierarchy.parent_region.to_uuid_string()),
-                            coordinate_2d: coord_2d_to_array(&positioning.position_2d),
-                            coordinate_3d: coord_3d_to_array(&positioning.position_3d),
-                            areas: inner_region.1.contained_cortical_areas.iter().map(|id| id.to_base_64()).collect(),
-                            regions: inner_region.1.contained_brain_regions.iter().map(|id| id.to_uuid_string()).collect(),
-                            inputs: vec![], // TODO
-                            outputs: vec![],
-                            designated_inputs: vec![],
-                            designated_outputs: vec![],
-                        };
-
-                        regions.insert(id.to_uuid_string(), entry);
-                    }
-
                     RegionResponses::ReadRegionsMembers(Ok(ReadRegionsMembersFeagiRequestMessageResponse {
-                        regions,
+                        regions: region_entries(graph),
                     }))
                 }
                 RegionRequests::ReadRegions(_) => {
@@ -165,6 +128,47 @@ pub(crate) async fn region_response<FIQ: FeagiIndexQuantization>(
             }
         }
     ).await.is_ok()
+}
+
+/// Every brain region by its ID, with what it holds
+pub(crate) fn region_entries<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>) -> HashMap<String, RegionMembersEntry> {
+    let root_region = &graph.root_brain_region;
+    let root_region_entry = RegionMembersEntry {
+        title: root_region.0.metadata.name.clone(),
+        description: root_region.0.metadata.description.clone(),
+        parent_region_id: None,
+        coordinate_2d: [0, 0],
+        coordinate_3d: [0, 0, 0], // Required even though the container here doesnt have em
+        areas: root_region.1.contained_cortical_areas.iter().map(|id| id.to_base_64()).collect(),
+        regions: root_region.1.contained_brain_regions.iter().map(|id| id.to_uuid_string()).collect() ,
+        inputs: vec![], // TODO
+        outputs: vec![],
+        designated_inputs: vec![],
+        designated_outputs: vec![],
+    };
+
+    let mut regions = HashMap::from([(root_region.0.hierarchy.root_id.to_uuid_string(), root_region_entry)]);
+
+    for (id, inner_region) in &graph.inner_brain_regions {
+        let positioning = inner_region.0.get_positioning();
+        let entry = RegionMembersEntry {
+            title: inner_region.0.metadata.name.clone(),
+            description: inner_region.0.metadata.description.clone(),
+            parent_region_id: Some(inner_region.0.hierarchy.parent_region.to_uuid_string()),
+            coordinate_2d: coord_2d_to_array(&positioning.position_2d),
+            coordinate_3d: coord_3d_to_array(&positioning.position_3d),
+            areas: inner_region.1.contained_cortical_areas.iter().map(|id| id.to_base_64()).collect(),
+            regions: inner_region.1.contained_brain_regions.iter().map(|id| id.to_uuid_string()).collect(),
+            inputs: vec![], // TODO
+            outputs: vec![],
+            designated_inputs: vec![],
+            designated_outputs: vec![],
+        };
+
+        regions.insert(id.to_uuid_string(), entry);
+    }
+
+    regions
 }
 
 /// Text that isn't even a region ID can't be the ID of any region

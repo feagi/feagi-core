@@ -300,7 +300,7 @@ fn user_defined_id(rule: &ConnectivityRuleIdentifier) -> Option<UserDefinedConne
 }
 
 /// How BV sees a connectivity rule, as one of its morphologies
-fn morphology_definition<FIQ: FeagiIndexQuantization>(rule: &ConnectivityRuleMappingContainerEnum<FIQ>) -> MorphologyDefinition {
+pub(crate) fn morphology_definition<FIQ: FeagiIndexQuantization>(rule: &ConnectivityRuleMappingContainerEnum<FIQ>) -> MorphologyDefinition {
     // TODO proper parameters per rule
     let morphology_type = match rule {
         ConnectivityRuleMappingContainerEnum::Vector(_) => "vectors",
