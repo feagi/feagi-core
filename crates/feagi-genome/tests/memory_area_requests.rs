@@ -434,6 +434,22 @@ fn memories_held(brain: &mut RealBrain, memory: &str) -> u64 {
         .unwrap()
 }
 
+/// Freezes the memory area while it holds memories, and gives how many. A memory that is not seen again ages away within bursts, and a
+/// frozen area neither ages nor learns, so the count is read after the freeze: if it is none, the area learns again and the freeze is retried
+fn freeze_holding_memories(brain: &mut RealBrain, memory: &str) -> u64 {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        wait_for_memories(brain, memory);
+        brain.freeze_area(memory, true).unwrap();
+        let held = memories_held(brain, memory);
+        if held > 0 {
+            return held;
+        }
+        brain.freeze_area(memory, false).unwrap();
+        assert!(Instant::now() < end, "the memories never held long enough to be frozen");
+    }
+}
+
 #[test]
 fn another_temporal_depth_is_only_set_once_the_caller_lets_the_memories_go() {
     let (genome, layout) = genome(4, 3, numbers(7));
@@ -451,12 +467,9 @@ fn another_temporal_depth_is_only_set_once_the_caller_lets_the_memories_go() {
         brain.edit_mapping_properties(from, to, json!([memory_rule()])).unwrap();
     }
     let all = [&memory, &behind, &further, &apart];
-    for id in all {
-        wait_for_memories(&mut brain, id);
-    }
     // No new ones, so that the counts below are known
     for id in all {
-        brain.freeze_area(id, true).unwrap();
+        freeze_holding_memories(&mut brain, id);
     }
     let everything = |brain: &mut RealBrain| {
         let areas = all.map(|id| (memories_held(brain, id), brain.area_properties(id)));
@@ -536,11 +549,7 @@ fn another_temporal_depth_is_only_set_once_the_caller_lets_the_memories_go() {
         brain.freeze_area(id, false).unwrap();
     }
     for id in all {
-        wait_for_memories(&mut brain, id);
-    }
-    // A memory that is not seen again ages away within bursts, and then its area is not named
-    for id in all {
-        brain.freeze_area(id, true).unwrap();
+        freeze_holding_memories(&mut brain, id);
     }
     let reply = brain
         .edit_multi(json!({"cortical_id_list": [memory, apart], "temporal_depth": 3, "forget_memories": true}))
@@ -585,9 +594,8 @@ fn a_refusal_of_a_temporal_depth_counts_the_memory_areas_it_has_no_room_for() {
         }
     };
     watch(&mut brain, 17);
-    wait_for_memories(&mut brain, &memory);
     // So that its memories don't age away between the calls: an area that holds none forgets nothing
-    brain.freeze_area(&memory, true).unwrap();
+    freeze_holding_memories(&mut brain, &memory);
     let refused = brain.edit(&memory, json!({"temporal_depth": 3})).unwrap_err();
     assert_eq!(refused["TemporalDepthForgetsMemories"]["memory_areas"].as_array().unwrap().len(), 16);
     assert_eq!(refused["TemporalDepthForgetsMemories"]["not_listed"], 2);
@@ -597,8 +605,7 @@ fn a_refusal_of_a_temporal_depth_counts_the_memory_areas_it_has_no_room_for() {
     // With 32 behind it there are 33 that would forget, one more than a step takes
     brain.freeze_area(&memory, false).unwrap();
     watch(&mut brain, 15);
-    wait_for_memories(&mut brain, &memory);
-    brain.freeze_area(&memory, true).unwrap();
+    freeze_holding_memories(&mut brain, &memory);
     let refused = brain.edit(&memory, json!({"temporal_depth": 1, "forget_memories": true})).unwrap_err();
     assert_eq!(refused, json!({"ResizeTooManyAreas": {"most": 32}}));
     assert_eq!(brain.area_properties(&memory)["temporal_depth"], 3);
