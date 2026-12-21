@@ -2,7 +2,7 @@
 //! here on free ports, and the runtime a remote run uses.
 //!
 //! The brain has a Count Input area and a Count Output area, and every voxel of the first drives
-//! the same voxel of the second. The frames are made by the Count Input coder.
+//! the same voxel of the second. The frames are made by the Count Input coder. Pleasure drives the last voxel of the output.
 
 use std::net::{SocketAddr, TcpListener};
 use std::num::NonZeroU16;
@@ -15,7 +15,9 @@ use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBui
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::first_to_last::ConnectivityRuleMapperFirstToLast;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ConnectivityRuleMapperProjector;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
@@ -24,6 +26,8 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implemen
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
+use feagi_genome::basis::cortical_area::foundation::signal::{CSTFoundationSignal, CoreSignal};
+use feagi_genome::basis::cortical_area::CorticalSubType;
 use feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
 use feagi_genome::data::containers::{GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
@@ -97,20 +101,34 @@ fn genome() -> GenomeStorageLiteOrFull<Fiq> {
         let size = [usize::from(CLASSES), 1, BINS as usize, 1];
         NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked(size))
     };
-    let mapper = ConnectivityRuleMapperProjector::init_generator(layout(), layout(), ())
+    let sensor_to_motor = ConnectivityRuleMapperProjector::init_generator(layout(), layout(), ())
         .unwrap()
         .into_enum();
-    let synapses = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum();
-    builder
-        .add_cortical_mapping_entry_voxel_to_voxel(
-            sensor,
-            motor,
-            ConnectivityRuleIdentifier::Projector,
-            SMV2VMultiplierQuantEnum::Float32(synapses).into(),
-            None,
-            SynapticDelay::SHORTEST,
-        )
+    let pleasure = CSTFoundationSignal::new_default_spawning_request_for::<Fiq, NMFeagiLegacyQuantStandard32Bit>(CoreSignal::Pleasure);
+    let pleasure = builder
+        .add_cortical_area_with_spawning_request(metadata("Pleasure"), Default::default(), root, pleasure)
         .unwrap();
+    let one_neuron =
+        NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([1; 4]));
+    let pleasure_to_motor = ConnectivityRuleMapperFirstToLast::init_generator(one_neuron, layout(), ())
+        .unwrap()
+        .into_enum();
+    for (from, rule, mapper) in [
+        (sensor, ConnectivityRuleIdentifier::Projector, sensor_to_motor),
+        (pleasure, ConnectivityRuleIdentifier::FirstToLast, pleasure_to_motor),
+    ] {
+        let synapses = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum();
+        builder
+            .add_cortical_mapping_entry_voxel_to_voxel(
+                from,
+                motor,
+                rule,
+                SMV2VMultiplierQuantEnum::Float32(synapses).into(),
+                None,
+                SynapticDelay::SHORTEST,
+            )
+            .unwrap();
+    }
     GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
 }
 
@@ -138,15 +156,22 @@ fn stop_brain(mut brain: DesignerBrainServerWorker) {
 
 /// The timing a run gives, see `RunConfig::execute_remote_with_data_from`.
 fn connect(address: SocketAddr, units: Vec<CorticalUnitSpawnRequest>) -> Result<RemoteFeagiRuntime, TrainerError> {
-    connect_as("trainer-test", address, units)
+    connect_as("trainer-test", address, units, &[])
 }
 
-fn connect_as(name: &str, address: SocketAddr, units: Vec<CorticalUnitSpawnRequest>) -> Result<RemoteFeagiRuntime, TrainerError> {
+fn connect_as(
+    name: &str,
+    address: SocketAddr,
+    units: Vec<CorticalUnitSpawnRequest>,
+    rewards: &[AffectChannel],
+) -> Result<RemoteFeagiRuntime, TrainerError> {
     let burst_period = Duration::from_secs_f64(1.0 / BURSTS_PER_SECOND);
     RemoteFeagiRuntime::connect_and_register(RemoteRuntimeConfig {
         server: address,
         agent_name: name.to_string(),
         units,
+        reward_channels: rewards.to_vec(),
+        reward_targets: RewardTargets::core_affect(),
         burst_period,
         registration_timeout: burst_period * 200,
         motor_poll_interval: burst_period / 2,
@@ -243,6 +268,43 @@ fn every_sample_gets_its_own_answer() {
 }
 
 #[test]
+fn a_reward_reaches_the_brain_once() {
+    let address = free_address();
+    let brain = start_brain(address);
+    let mut runtime = connect_as("trainer-test", address, vec![count_input(), count_output()], &[AffectChannel::Pleasure]).unwrap();
+    let rewarded = [u32::from(CLASSES) - 1, 0, BINS - 1];
+    let place = AreaPlace::first_of(Unit::Motor(MotorUnit::CountOutput), 0);
+    let reward = |magnitude| RewardSignal {
+        channel: AffectChannel::Pleasure,
+        magnitude,
+    };
+    // How many outputs of the brain show the reward
+    let present = |runtime: &mut RemoteFeagiRuntime, index: Option<usize>, rewards: &[RewardSignal]| {
+        runtime.submit_reward(rewards).unwrap();
+        if let Some(index) = index {
+            runtime.submit_sensory(sample(values(index).0)).unwrap();
+        }
+        let mut shown = 0;
+        for _ in 0..4 {
+            runtime.step(1).unwrap();
+            let motor = runtime.collect_motor().unwrap();
+            let voxels = motor.as_ref().and_then(|motor| motor.voxels_of(&place)).unwrap_or_default();
+            shown += usize::from(voxels.iter().any(|voxel| voxel.xyz() == rewarded));
+        }
+        shown
+    };
+    // Few, as each wait for an output that does not come takes a second
+    for index in 0..2 {
+        assert_eq!(present(&mut runtime, Some(index), &[]), 0, "sample {index}, no reward");
+        assert_eq!(present(&mut runtime, Some(index), &[reward(1.0)]), 1, "sample {index}, with its frame");
+        assert_eq!(present(&mut runtime, None, &[reward(0.5), reward(0.5)]), 1, "sample {index}, in silence");
+    }
+    assert_eq!(runtime.rewards_lost(), 0);
+    runtime.shutdown().unwrap();
+    stop_brain(brain);
+}
+
+#[test]
 fn a_brain_that_stops_ends_the_run() {
     let address = free_address();
     let brain = start_brain(address);
@@ -264,18 +326,11 @@ fn what_this_feagi_cannot_do_is_refused_before_the_run() {
     println!("misc unit: {error}");
     assert!(error.to_string().contains("MiscInput"), "{error}");
 
-    let mut runtime = connect(address, vec![count_input(), count_output()]).unwrap();
-    assert!(matches!(
-        runtime.set_reward_targets(RewardTargets::core_affect()),
-        Err(TrainerError::Unsupported(_))
-    ));
-    let reward = RewardSignal {
-        channel: AffectChannel::Pleasure,
-        magnitude: 1.0,
-    };
-    assert!(matches!(runtime.submit_reward(&[reward]), Err(TrainerError::Unsupported(_))));
-    runtime.submit_reward(&[]).unwrap();
-    runtime.shutdown().unwrap();
+    let error = connect_as("trainer-test", address, vec![count_input()], &[AffectChannel::Pain])
+        .err()
+        .expect("this genome has no Pain area");
+    println!("reward area: {error}");
+    assert!(error.to_string().contains("stimulated area 0"), "{error}");
     stop_brain(brain);
 }
 
@@ -285,7 +340,7 @@ fn a_sensor_another_program_feeds_is_refused_until_it_leaves() {
     let brain = start_brain(address);
     let units = || vec![count_input(), count_output()];
 
-    let mut other = connect_as("other-program", address, units()).unwrap();
+    let mut other = connect_as("other-program", address, units(), &[]).unwrap();
     let error = connect(address, units()).err().expect("the sensor is in use");
     println!("sensor in use: {error}");
     assert!(error.to_string().contains("other-program"), "{error}");

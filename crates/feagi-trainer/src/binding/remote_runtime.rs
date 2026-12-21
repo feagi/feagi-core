@@ -12,7 +12,12 @@
 //!
 //! A [`Connection`] of `feagi-pns`, the same one an embodiment uses. It registers the units of
 //! [`RemoteRuntimeConfig::units`], sends sensor frames and receives a brain frame every burst.
-//! FEAGI has no way yet to take a reward from an agent, so rewards are refused.
+//!
+//! # Rewards
+//!
+//! A reward is extra charge for the areas of [`RemoteRuntimeConfig::reward_targets`], given once.
+//! FEAGI has to know these areas at registration. A reward goes with the next sensor frame, and
+//! only with that one: a frame that is sent again comes without it, or it would count twice.
 //!
 //! All addresses and timeouts of a run come from [`RemoteRuntimeConfig`].
 
@@ -22,14 +27,18 @@ use std::num::NonZeroU32;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfiguration, ZenohConfigurationBuilder};
 use feagi_io_units::CorticalUnitSpawnRequest;
 use feagi_pns::connection::{Connection, ConnectionError};
-use feagi_pns::frames::{place_of, FrameWriter, SensorHeader, SENSOR_HEADER_BYTES};
-use feagi_pns::registration::{check_units, AcceptedRegistration, FeagiAgentIdentifier, RegisteredArea, RegistrationRefusal, MAX_UNITS_OF_AGENT};
+use feagi_pns::frames::{areas_bytes, place_of, FrameWriter, SensorHeader, SENSOR_HEADER_BYTES};
+use feagi_pns::registration::{
+    check_units, AcceptedRegistration, CorticalIdBytes, FeagiAgentIdentifier, RegisteredArea, RegistrationRefusal, StimulatedAreas,
+    MAX_STIMULATED_AREAS_OF_AGENT, MAX_UNITS_OF_AGENT,
+};
 
 use crate::binding::motor_watch::MotorWatch;
-use crate::binding::reward::RewardSignal;
+use crate::binding::reward::{AffectChannel, RewardSignal};
 use crate::binding::reward_targets::RewardTargets;
 use crate::binding::run_units::unit_name;
 use crate::binding::runtime::FeagiRuntime;
@@ -64,6 +73,11 @@ pub struct RemoteRuntimeConfig {
     pub agent_name: String,
     /// Every sensor and motor unit the run uses. See [`run_units`](crate::binding::run_units).
     pub units: Vec<CorticalUnitSpawnRequest>,
+    /// The channels the run gives rewards on, none if it gives none. FEAGI refuses the run if one
+    /// of their areas is missing.
+    pub reward_channels: Vec<AffectChannel>,
+    /// Which areas each of these channels stimulates.
+    pub reward_targets: RewardTargets,
     /// How long one burst takes, `1 / burst_frequency`. Bursts are counted, so this only sizes
     /// the pauses between looks, the wait for a brain that went silent, and steps while paused.
     pub burst_period: Duration,
@@ -86,6 +100,7 @@ pub struct RemoteFeagiRuntime {
     session: NonZeroU32,
     watch: MotorWatch,
     last_sequence: u32,
+    rewards: LiveRewards,
     /// Frame of the sample, presented on every burst of the next `step`, then silenced.
     held_sensory: Option<HeldFrame>,
     /// The areas of the last sample, without voxels. Sent when a silence step follows, because
@@ -105,13 +120,86 @@ struct HeldFrame {
     sequence: u32,
 }
 
+/// The voxel of an area that gets a reward.
+const REWARDED_VOXEL: [u32; 3] = [0, 0, 0];
+
+/// The areas that get rewards, and what waits for the next frame.
+struct LiveRewards {
+    channels: Vec<AffectChannel>,
+    targets: RewardTargets,
+    /// Every area of `targets` once, in the order they were registered.
+    areas: StimulatedAreas,
+    /// Charge for the area at the same place in `areas`, 0 if there is none.
+    waiting: Vec<f32>,
+    /// The frame the last reward went with, until a burst used it.
+    sent_in: Option<u32>,
+    lost: u32,
+}
+
+impl LiveRewards {
+    fn new(channels: Vec<AffectChannel>, targets: RewardTargets) -> Result<Self, TrainerError> {
+        let mut areas = StimulatedAreas::new();
+        for channel in &channels {
+            for id in targets.cortical_ids_for(*channel)? {
+                let id: CorticalIdBytes = id.to_bytes();
+                if !areas.contains(&id) {
+                    areas
+                        .push(id)
+                        .map_err(|_| TrainerError::Config(format!("the rewards of a run can go to at most {MAX_STIMULATED_AREAS_OF_AGENT} areas")))?;
+                }
+            }
+        }
+        Ok(Self {
+            channels,
+            targets,
+            waiting: vec![0.0; areas.len()],
+            areas,
+            sent_in: None,
+            lost: 0,
+        })
+    }
+
+    /// Adds to what waits already.
+    fn add(&mut self, signal: &RewardSignal) -> Result<(), TrainerError> {
+        if !self.channels.contains(&signal.channel) {
+            return Err(TrainerError::Config(format!(
+                "the run gives a reward on {:?}, but registered without that channel",
+                signal.channel
+            )));
+        }
+        for id in self.targets.cortical_ids_for(signal.channel)? {
+            let place = self.areas.iter().position(|area| *area == id.to_bytes());
+            if let Some(charge) = place.and_then(|place| self.waiting.get_mut(place)) {
+                *charge += signal.magnitude as f32;
+            }
+        }
+        Ok(())
+    }
+
+    fn is_waiting(&self) -> bool {
+        self.waiting.iter().any(|charge| *charge != 0.0)
+    }
+
+    /// The frame `sequence` was sent. If it carried a reward, it is the only one that did.
+    fn note_sent(&mut self, sequence: u32) {
+        if self.is_waiting() {
+            self.waiting.fill(0.0);
+            self.sent_in = Some(sequence);
+        }
+    }
+
+    /// No burst used the frame `sequence`.
+    fn note_lost(&mut self, sequence: u32) {
+        if self.sent_in == Some(sequence) {
+            self.sent_in = None;
+            self.lost += 1;
+        }
+    }
+}
+
 /// Maps any foreign error onto a [`TrainerError::Runtime`].
 fn rt<E: Display>(error: E) -> TrainerError {
     TrainerError::Runtime(error.to_string())
-}
-
-fn rewards_unsupported() -> TrainerError {
-    TrainerError::Unsupported("this FEAGI can't receive rewards from the Trainer yet; use a run without affect rewards".to_string())
 }
 
 /// What a step does, in order.
@@ -164,16 +252,17 @@ impl LiveAreas {
         Some((place, area.size))
     }
 
-    /// Writes a sensor frame. An error when an area isn't registered or a voxel is outside of it.
-    fn write(&mut self, header: SensorHeader, frame: &VoxelFrame) -> Result<&[u8], TrainerError> {
+    /// Writes a sensor frame with the charge for each rewarded area. An error when an area isn't
+    /// registered or a voxel is outside of it.
+    fn write(&mut self, header: SensorHeader, frame: &VoxelFrame, rewards: &[f32]) -> Result<&[u8], TrainerError> {
         let mut buffer = std::mem::take(&mut self.buffer);
-        let written = self.write_into(&mut buffer, header, frame);
+        let written = self.write_into(&mut buffer, header, frame, rewards);
         self.buffer = buffer;
         let length = written?;
         Ok(&self.buffer[..length])
     }
 
-    fn write_into(&self, buffer: &mut [u8], header: SensorHeader, frame: &VoxelFrame) -> Result<usize, TrainerError> {
+    fn write_into(&self, buffer: &mut [u8], header: SensorHeader, frame: &VoxelFrame, rewards: &[f32]) -> Result<usize, TrainerError> {
         let mut writer = FrameWriter::new_sensor(buffer, header).map_err(rt)?;
         for (place, voxels) in frame.areas() {
             let (number, area) = self
@@ -188,6 +277,16 @@ impl LiveAreas {
                 })?;
                 writer.write_voxel(voxel_place, voxel.strength_value()).map_err(rt)?;
             }
+        }
+        for (place, charge) in rewards.iter().enumerate().filter(|(_, charge)| **charge != 0.0) {
+            let size = self.registration.stimulated_areas.get(place);
+            let voxel = size.and_then(|size| place_of(REWARDED_VOXEL, *size));
+            let number = self.registration.number_of_stimulated_area(place);
+            let (Some(voxel), Some(number)) = (voxel, number) else {
+                return Err(TrainerError::Runtime(format!("FEAGI accepted the run without rewarded area {place}")));
+            };
+            writer.start_area(number).map_err(rt)?;
+            writer.write_voxel(voxel, *charge).map_err(rt)?;
         }
         Ok(writer.finish().len())
     }
@@ -206,6 +305,20 @@ fn unit_list(units: &[CorticalUnitSpawnRequest]) -> String {
         .map(|(number, unit)| format!("unit {number} ({} group {})", unit_name(unit.unit()), unit.group()))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// The rewarded areas with the numbers FEAGI's refusals use. Empty if there are none.
+fn rewarded_area_list(areas: &[CorticalIdBytes]) -> String {
+    let names = areas.iter().enumerate().map(|(place, id)| {
+        let name = CorticalIdentifier::try_from_bytes(*id).map_or_else(|_| "?".to_string(), |id| id.to_string());
+        format!("stimulated area {place} ({name}, for rewards)")
+    });
+    names.fold(String::new(), |list, name| list + ", " + &name)
+}
+
+/// The most bytes the rewards take in a frame, one voxel for each area.
+fn reward_bytes(rewards: &LiveRewards) -> usize {
+    areas_bytes(rewards.areas.iter().map(|_| 1)) as usize
 }
 
 /// Whether trying again can help: the brain may still be starting.
@@ -232,20 +345,22 @@ impl RemoteFeagiRuntime {
         let area_bytes = check_units(&config.units).map_err(|error| TrainerError::Config(error.to_string()))?;
         let area_bytes = usize::try_from(area_bytes).map_err(rt)?;
         let units: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT> = config.units.iter().copied().collect();
+        let rewards = LiveRewards::new(config.reward_channels, config.reward_targets)?;
 
         let deadline = Instant::now() + config.registration_timeout;
         let connection = loop {
-            match Connection::open(network(config.server)?, &agent, &units) {
+            match Connection::open(network(config.server)?, &agent, &units, &rewards.areas) {
                 Ok(connection) => break connection,
                 Err(error) if is_worth_another_try(&error) && Instant::now() < deadline => {
                     sleep(REGISTRATION_RETRY_PAUSE);
                 }
                 Err(error) => {
                     return Err(TrainerError::Runtime(format!(
-                        "could not register {} with FEAGI at {}: {error}",
+                        "could not register {}{} with FEAGI at {}: {error}",
                         unit_list(&config.units),
+                        rewarded_area_list(&rewards.areas),
                         config.server
-                    )))
+                    )));
                 }
             }
         };
@@ -255,8 +370,9 @@ impl RemoteFeagiRuntime {
             areas: LiveAreas {
                 units: config.units,
                 registration,
-                buffer: vec![0; SENSOR_HEADER_BYTES + area_bytes],
+                buffer: vec![0; SENSOR_HEADER_BYTES + area_bytes + reward_bytes(&rewards)],
             },
+            rewards,
             connection: Some(connection),
             watch: MotorWatch::default(),
             last_sequence: 0,
@@ -270,10 +386,9 @@ impl RemoteFeagiRuntime {
         })
     }
 
-    /// Always an error: FEAGI has no way yet to take a reward from an agent. Call it before a run
-    /// that rewards, so that the run doesn't start.
-    pub fn set_reward_targets(&mut self, _targets: RewardTargets) -> Result<(), TrainerError> {
-        Err(rewards_unsupported())
+    /// How many rewards never reached the brain, as the frame they went with got lost.
+    pub fn rewards_lost(&self) -> u32 {
+        self.rewards.lost
     }
 
     /// The session number FEAGI gave at registration.
@@ -295,7 +410,7 @@ impl RemoteFeagiRuntime {
             .ok_or_else(|| TrainerError::Runtime("the connection to FEAGI is closed".to_string()))
     }
 
-    /// Sends a sensor frame and returns its number.
+    /// Sends a sensor frame, with the reward that waits, and returns its number.
     fn publish(&mut self, frame: &VoxelFrame) -> Result<u32, TrainerError> {
         let sequence = self.last_sequence.wrapping_add(1).max(1);
         let header = SensorHeader {
@@ -306,8 +421,9 @@ impl RemoteFeagiRuntime {
             .connection
             .as_ref()
             .ok_or_else(|| TrainerError::Runtime("the connection to FEAGI is closed".to_string()))?;
-        connection.send_sensor_frame(self.areas.write(header, frame)?);
+        connection.send_sensor_frame(self.areas.write(header, frame, &self.rewards.waiting)?);
         self.last_sequence = sequence;
+        self.rewards.note_sent(sequence);
         Ok(sequence)
     }
 
@@ -371,6 +487,7 @@ impl RemoteFeagiRuntime {
             }
             self.check_not_silent()?;
             if self.watch.bursts_seen() - sent_at >= BURSTS_UNTIL_SENT_AGAIN {
+                self.rewards.note_lost(sequence);
                 sequence = self.publish(frame)?;
                 sent_at = self.watch.bursts_seen();
             }
@@ -408,9 +525,13 @@ impl RemoteFeagiRuntime {
         Ok(())
     }
 
-    /// Lets `ticks` bursts pass without input. The first one tells the areas that they are silent.
+    /// Lets `ticks` bursts pass without input. The first one tells the areas that they are silent,
+    /// and brings a reward that waits.
     fn step_in_silence(&mut self, ticks: u32) -> Result<(), TrainerError> {
         let mut silence = if ticks > 0 { self.silence.take() } else { None };
+        if ticks > 0 && self.rewards.is_waiting() {
+            silence.get_or_insert_default();
+        }
         for _burst in step_actions(false, ticks) {
             match silence.take() {
                 Some(frame) => {
@@ -438,10 +559,7 @@ impl FeagiRuntime for RemoteFeagiRuntime {
     }
 
     fn submit_reward(&mut self, signals: &[RewardSignal]) -> Result<(), TrainerError> {
-        if signals.is_empty() {
-            return Ok(());
-        }
-        Err(rewards_unsupported())
+        signals.iter().try_for_each(|signal| self.rewards.add(signal))
     }
 
     fn step(&mut self, ticks: u32) -> Result<(), TrainerError> {
@@ -522,11 +640,12 @@ mod tests {
             })
             .unwrap();
         LiveAreas {
-            buffer: vec![0; SENSOR_HEADER_BYTES + check_units(&[unit]).unwrap() as usize],
+            buffer: vec![0; SENSOR_HEADER_BYTES + (check_units(&[unit]).unwrap() + areas_bytes([1, 1].into_iter())) as usize],
             units: vec![unit],
             registration: AcceptedRegistration {
                 session: NonZeroU32::MIN,
                 areas: registered,
+                stimulated_areas: heapless::Vec::from_slice(&[[1, 1, 1], [2, 1, 1]]).unwrap(),
             },
         }
     }
@@ -542,7 +661,7 @@ mod tests {
         let mut frame = VoxelFrame::new();
         frame.insert(count_input(2), vec![Voxel::new(2, 0, 3, 0.5)]);
         let mut areas = areas();
-        let bytes = areas.write(HEADER, &frame).unwrap();
+        let bytes = areas.write(HEADER, &frame, &[]).unwrap();
         let (_, mut read) = feagi_pns::frames::read_sensor_frame(bytes).unwrap();
         let area = read.next().unwrap();
         assert_eq!(area.number, 0);
@@ -555,7 +674,7 @@ mod tests {
     fn an_area_that_is_not_registered_is_an_error() {
         let mut frame = VoxelFrame::new();
         frame.insert(count_input(0), Vec::new());
-        let error = areas().write(HEADER, &frame).unwrap_err().to_string();
+        let error = areas().write(HEADER, &frame, &[]).unwrap_err().to_string();
         assert!(error.contains("CountInput group 0"), "{error}");
     }
 
@@ -563,8 +682,51 @@ mod tests {
     fn a_voxel_outside_its_area_is_an_error() {
         let mut frame = VoxelFrame::new();
         frame.insert(count_input(2), vec![Voxel::new(3, 0, 0, 1.0)]);
-        let error = areas().write(HEADER, &frame).unwrap_err().to_string();
+        let error = areas().write(HEADER, &frame, &[]).unwrap_err().to_string();
         assert!(error.contains("outside 3x1x4"), "{error}");
+    }
+
+    fn pleasure(magnitude: f64) -> RewardSignal {
+        RewardSignal {
+            channel: AffectChannel::Pleasure,
+            magnitude,
+        }
+    }
+
+    fn rewards(channels: &[AffectChannel]) -> LiveRewards {
+        LiveRewards::new(channels.to_vec(), RewardTargets::core_affect()).unwrap()
+    }
+
+    #[test]
+    fn a_reward_goes_with_one_frame_only() {
+        let mut rewards = rewards(&[AffectChannel::Pain, AffectChannel::Pleasure]);
+        assert_eq!(rewards.areas[..], [*b"___pain_", *b"___pleas"]);
+        rewards.add(&pleasure(0.5)).unwrap();
+        rewards.add(&pleasure(0.25)).unwrap();
+
+        let mut areas = areas();
+        let bytes = areas.write(HEADER, &VoxelFrame::new(), &rewards.waiting).unwrap();
+        let (_, mut read) = feagi_pns::frames::read_sensor_frame(bytes).unwrap();
+        // Numbered after the one area of the units
+        let area = read.next().unwrap();
+        assert_eq!((area.number, area.voxels().collect::<Vec<_>>()), (2, vec![(0, 0.75)]));
+        assert!(read.next().is_none());
+
+        rewards.note_sent(1);
+        assert!(!rewards.is_waiting());
+        rewards.note_sent(2);
+        rewards.note_lost(2);
+        assert_eq!(rewards.lost, 0);
+        rewards.note_lost(1);
+        assert_eq!(rewards.lost, 1);
+    }
+
+    #[test]
+    fn a_reward_on_a_channel_that_was_not_registered_is_an_error() {
+        assert!(matches!(
+            rewards(&[AffectChannel::Pain]).add(&pleasure(1.0)),
+            Err(TrainerError::Config(_))
+        ));
     }
 
     #[test]

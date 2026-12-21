@@ -682,7 +682,7 @@ impl RunConfig {
         use crate::adapters::{ImageFolderSegmentationAdapter, TimeSeriesPackageAdapter};
         use crate::binding::{
             ClassDecoder, ImageFrameEncoder, MiscClassDecoder, MiscStreamEncoder, NoAffectReward, PopulationEncoder, RemoteFeagiRuntime,
-            RemoteRuntimeConfig, SegmentationMaskDecoder,
+            RemoteRuntimeConfig, RewardTargets, SegmentationMaskDecoder,
         };
         use crate::contracts::ExecutionMode;
         use crate::executor::{assemble_scorecard_with_skip, run_rollout_with_events_from, scorecard_skip_from_summary};
@@ -709,6 +709,9 @@ impl RunConfig {
             server: connection.server()?,
             agent_name: identity.agent_name.clone(),
             units: self.units()?,
+            // Dataset runs give none, see `NoAffectReward` below
+            reward_channels: Vec::new(),
+            reward_targets: RewardTargets::core_affect(),
             burst_period,
             registration_timeout: burst_period * 200,
             motor_poll_interval: burst_period / 2,
