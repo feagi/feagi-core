@@ -2,7 +2,7 @@ pub mod voxel_multiplier;
 pub mod voxel_plastic;
 
 use connectome_basis::spike_train::SpikeTrain;
-use connectome_basis::modulation::MappingModulation;
+use crate::modulator_dynamics::MappingModulation;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseIndex, SynapseV2VModelDefinition};
 use feagi_basis::neurons::CorticalAreaNeuronPotential;

@@ -1,6 +1,9 @@
 //! What a modulator is: its kind, how strong its signal is and how long it lasts
 
 /// What a modulator changes. Each kind acts on one kind of target
+///
+/// The previous engine has two more, which wait for what they act on: recording in memory areas, and forgetting. They go at the end, so
+/// that the numbers of the others stay
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModulatorKind {
     /// Threshold of the neurons of an area
@@ -23,13 +26,9 @@ pub enum ModulatorKind {
     MemoryFormation,
     /// Freezes a memory area
     MemoryFreeze,
-    /// A memory area records
-    MemoryCapture,
-    /// A memory area forgets
-    MemoryForget,
 }
 
-/// What a kind of modulator acts on, and so which table of levels it lands in
+/// What a kind of modulator acts on
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModulatorTarget {
     /// A mapping entry
@@ -50,10 +49,7 @@ impl ModulatorKind {
             Self::TransmissionGain | Self::Gate | Self::Reward | Self::LearningRate => {
                 ModulatorTarget::Mapping
             }
-            Self::MemoryFormation
-            | Self::MemoryFreeze
-            | Self::MemoryCapture
-            | Self::MemoryForget => ModulatorTarget::MemoryArea,
+            Self::MemoryFormation | Self::MemoryFreeze => ModulatorTarget::MemoryArea,
         }
     }
 }
@@ -92,21 +88,12 @@ pub enum ModulatorSettingsError {
     /// A freeze needs a magnitude above 0
     #[error("a freeze needs a magnitude above 0")]
     FreezeMagnitudeNotPositive,
-    /// A capture or forget needs a magnitude from 1 to 100
-    #[error("a capture or forget needs a magnitude from 1 to 100")]
-    MagnitudeOutOfRange,
     /// A duration of 0 bursts would never fire
     #[error("duration must be at least 1 burst")]
     DurationZero,
     /// A graded modulator needs a full scale above 0
     #[error("a graded modulator needs a full scale above 0")]
     FullScaleNotPositive,
-    /// Only a forget has a recall window
-    #[error("only a forget has a recall window")]
-    WindowOnOtherKind,
-    /// A recall window of 0 bursts recalls nothing
-    #[error("a recall window must be at least 1 burst")]
-    WindowZero,
 }
 
 /// One modulator, checked. Which area drives it, and who lists it, are kept elsewhere
@@ -116,18 +103,15 @@ pub struct ModulatorSettings {
     magnitude_percent: f32,
     strength: ModulatorStrength,
     timing: ModulatorTiming,
-    recency_window_bursts: Option<u32>,
 }
 
 impl ModulatorSettings {
-    /// Checks the settings. `recency_window_bursts` is the recall window of a forget (at least 1).
-    /// No other kind has one
+    /// Checks the settings
     pub fn new(
         kind: ModulatorKind,
         magnitude_percent: f32,
         strength: ModulatorStrength,
         timing: ModulatorTiming,
-        recency_window_bursts: Option<u32>,
     ) -> Result<Self, ModulatorSettingsError> {
         if !magnitude_percent.is_finite() {
             return Err(ModulatorSettingsError::MagnitudeNotFinite);
@@ -135,16 +119,8 @@ impl ModulatorSettings {
         if magnitude_percent < -100.0 {
             return Err(ModulatorSettingsError::MagnitudeBelowMinus100);
         }
-        match kind {
-            ModulatorKind::MemoryFreeze if magnitude_percent <= 0.0 => {
-                return Err(ModulatorSettingsError::FreezeMagnitudeNotPositive);
-            }
-            ModulatorKind::MemoryCapture | ModulatorKind::MemoryForget
-                if !(1.0..=100.0).contains(&magnitude_percent) =>
-            {
-                return Err(ModulatorSettingsError::MagnitudeOutOfRange);
-            }
-            _ => {}
+        if kind == ModulatorKind::MemoryFreeze && magnitude_percent <= 0.0 {
+            return Err(ModulatorSettingsError::FreezeMagnitudeNotPositive);
         }
         if let ModulatorTiming::Own {
             duration_bursts: 0, ..
@@ -157,20 +133,11 @@ impl ModulatorSettings {
                 return Err(ModulatorSettingsError::FullScaleNotPositive);
             }
         }
-        if let Some(window) = recency_window_bursts {
-            if kind != ModulatorKind::MemoryForget {
-                return Err(ModulatorSettingsError::WindowOnOtherKind);
-            }
-            if window == 0 {
-                return Err(ModulatorSettingsError::WindowZero);
-            }
-        }
         Ok(Self {
             kind,
             magnitude_percent,
             strength,
             timing,
-            recency_window_bursts,
         })
     }
 
@@ -189,12 +156,6 @@ impl ModulatorSettings {
 
     pub const fn timing(&self) -> ModulatorTiming {
         self.timing
-    }
-
-    /// Recall window of a forget. None for every other kind, and for a forget that uses the
-    /// initial lifespan of its area
-    pub const fn recency_window_bursts(&self) -> Option<u32> {
-        self.recency_window_bursts
     }
 
     /// The signal of one burst: the magnitude as a fraction, times the strength. 0 if the driver

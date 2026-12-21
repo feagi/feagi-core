@@ -1,24 +1,24 @@
-//! The modulators of the CPU engine: the level step, the gate and gain of synapses, and what drivers are told to do
+//! The modulators of the CPU engine: the phase that works out their signals, the gate and gain of synapses, and what drivers are told
+//! to do
 //!
-//! Everything that reads the levels reads the ones the last level step made. Only [`RayonModulation::step`] and an
-//! edit of the plan write them, between bursts or between the synapses and the consolidation. No locks, no atomics
-//! and no allocation per burst: every buffer is made when the plan is replaced.
+//! Everything that reads the signals reads the ones the phase wrote last. Only [`RayonModulation::step`] and the edit that replaces the
+//! modulators write them, between bursts or between the synapses and the consolidation. No locks, no atomics and no allocation per
+//! burst: every buffer is made when the modulators are replaced.
 
 #[cfg(feature = "allow-reshape-edits")]
 use super::connectome::RayonConnectome;
 use super::connectome::{with_neuron_model, RayonNeuronModel};
+use crate::modulator_dynamics::{ModulationLevels, ModulatorSignal};
 use crate::shared_structs::PerNeuronUbiquitousFlags;
 #[cfg(feature = "allow-reshape-edits")]
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantModulationReplace, ConnectomeReshapeStepModulationReplace,
 };
 #[cfg(feature = "allow-reshape-edits")]
+use connectome_basis::modulation::{ModulatorKind, ModulatorTarget, ModulatorTiming};
 use connectome_basis::modulation::{
-    check_subscriptions, refresh_levels, MemoryModulationIndex, ModulatorIndex, ModulatorKind, ModulatorTarget, ModulatorTiming, NeuronModulationIndex,
-};
-use connectome_basis::modulation::{
-    step_modulators, DriverCommand, DriverFiring, LevelsMut, MappingModulation, MappingModulationIndex, MemoryModulation, ModulatedStrength,
-    ModulationLevels, ModulatorSettings, ModulatorState, ModulatorStrength, NeuronModulation, Subscription,
+    step_modulator, DriverCommand, DriverFiring, ModulatedStrength, ModulatorIndex, ModulatorListIndex, ModulatorSettings, ModulatorState,
+    ModulatorStrength,
 };
 #[cfg(feature = "allow-reshape-edits")]
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
@@ -42,44 +42,40 @@ struct DriverArea {
     model_start: usize,
     /// Where its charges start in `charges`, if a graded modulator has it as a driver
     charges_start: Option<usize>,
-    /// The lowest neuron that fired in this burst, set by the level step
+    /// The lowest neuron that fired in this burst, set by the phase
     first_fired: Option<usize>,
 }
 
-/// The modulators of a connectome, and what they make of their targets in this burst. Written only by the
-/// level step, between the synapses and the consolidation. Everything else reads `levels`
+/// The modulators of a connectome with their signals, and who is on which list. Everything else reads it through `levels`
 pub struct RayonModulation {
-    mapping_levels: Vec<MappingModulation>,
-    neuron_levels: Vec<NeuronModulation>,
-    memory_levels: Vec<MemoryModulation>,
     modulators: Vec<ModulatorSettings>,
     states: Vec<ModulatorState>,
-    subscriptions: Vec<Subscription<u32>>,
     /// Per modulator, the index in `driver_areas` of its driver
     drivers: Vec<usize>,
     driver_areas: Vec<DriverArea>,
-    /// What the level step hands over, per modulator
-    firing: Vec<DriverFiring>,
-    commands: Vec<DriverCommand>,
     /// The charge, as it enters the neuron step, of every neuron of the driver areas of graded modulators
     charges: Vec<f32>,
+    /// What the phase writes and targets read, one per modulator
+    signals: Vec<ModulatorSignal>,
+    /// List `i` is `entries[list_starts[i]..list_starts[i + 1]]`. List 0 is empty and stands for no modulators
+    list_starts: Vec<u32>,
+    entries: Vec<ModulatorIndex<u32>>,
 }
 
+/// The table of lists while there are none, apart from list 0
+const NO_LISTS: [u32; 2] = [0, 0];
+
 impl Default for RayonModulation {
-    /// Each table has one entry, `NONE`, at index 0
     fn default() -> Self {
         Self {
-            mapping_levels: vec![MappingModulation::NONE],
-            neuron_levels: vec![NeuronModulation::NONE],
-            memory_levels: vec![MemoryModulation::NONE],
             modulators: Vec::new(),
             states: Vec::new(),
-            subscriptions: Vec::new(),
             drivers: Vec::new(),
             driver_areas: Vec::new(),
-            firing: Vec::new(),
-            commands: Vec::new(),
             charges: Vec::new(),
+            signals: Vec::new(),
+            list_starts: NO_LISTS.to_vec(),
+            entries: Vec::new(),
         }
     }
 }
@@ -111,19 +107,19 @@ impl RayonModulation {
         }
     }
 
-    /// The levels of the three tables, for reading
+    /// What every target gets from its list
     pub fn levels(&self) -> ModulationLevels<'_> {
-        ModulationLevels::new(&self.mapping_levels, &self.neuron_levels, &self.memory_levels)
+        ModulationLevels::new(&self.signals, &self.list_starts, &self.entries)
     }
 
-    /// Whether the connectome has no modulators at all, in which case the level step has nothing to do
+    /// Whether the connectome has no modulators at all, in which case their phase has nothing to do
     pub fn is_empty(&self) -> bool {
         self.modulators.is_empty()
     }
 
     /// What a mapping entry passes on in this burst. One comparison for an entry without a list
-    pub fn transmission<Q: QuantizedUnsignedIntegerUnwrappedTrait>(&self, list: MappingModulationIndex<Q>) -> ModulatedStrength {
-        if list == MappingModulationIndex::NONE {
+    pub fn transmission<Q: QuantizedUnsignedIntegerUnwrappedTrait>(&self, list: ModulatorListIndex<Q>) -> ModulatedStrength {
+        if list == ModulatorListIndex::NONE {
             return ModulatedStrength::Open;
         }
         self.levels().mapping(list).transmission()
@@ -155,8 +151,8 @@ impl RayonModulation {
         }
     }
 
-    /// The level step: what the drivers did in this burst becomes the levels of the next one, and drivers with a
-    /// timing of their own are told what to do. `flags` are those of all neurons of the engine
+    /// The phase: what the driver of each modulator did in this burst becomes its signal, and drivers with a timing of their own are
+    /// told what to do. `flags` are those of all neurons of the engine
     pub(super) fn step(&mut self, flags: &mut [PerNeuronUbiquitousFlags]) {
         // Each driver area is looked at once, however many modulators it drives
         for area in &mut self.driver_areas {
@@ -164,9 +160,9 @@ impl RayonModulation {
                 .iter()
                 .position(PerNeuronUbiquitousFlags::scratch_is_firing);
         }
-        for ((firing, &driver), settings) in self.firing.iter_mut().zip(&self.drivers).zip(&self.modulators) {
+        for (((settings, state), &driver), signal) in self.modulators.iter().zip(&mut self.states).zip(&self.drivers).zip(&mut self.signals) {
             let area = &self.driver_areas[driver];
-            *firing = match (area.first_fired, settings.strength(), area.charges_start) {
+            let firing = match (area.first_fired, settings.strength(), area.charges_start) {
                 (None, _, _) => DriverFiring::SILENT,
                 (Some(local), ModulatorStrength::Graded { .. }, Some(start)) => DriverFiring {
                     fired: true,
@@ -174,18 +170,10 @@ impl RayonModulation {
                 },
                 (Some(_), _, _) => DriverFiring { fired: true, potential: 0.0 },
             };
-        }
-        step_modulators(
-            &self.modulators,
-            &mut self.states,
-            &self.firing,
-            &self.subscriptions,
-            LevelsMut::new(&mut self.mapping_levels, &mut self.neuron_levels, &mut self.memory_levels),
-            &mut self.commands,
-        );
-        for (&command, &driver) in self.commands.iter().zip(&self.drivers) {
+            let command;
+            (signal.signal, command) = step_modulator(settings, state, &firing);
             // Only drivers with a timing of their own are ever told anything, and they have one neuron
-            let flags = &mut flags[self.driver_areas[driver].engine_start];
+            let flags = &mut flags[area.engine_start];
             match command {
                 DriverCommand::Free => {}
                 DriverCommand::Fire => flags.set_scratch_is_forced_to_fire(true),
@@ -242,82 +230,47 @@ pub(super) fn replace<FIQ: FeagiIndexQuantization>(
         }
     }
 
-    // One table of levels per kind of target, as long as the highest list that has a subscription. List 0 is `NONE`
-    let (mut mapping_length, mut neuron_length, mut memory_length) = (1usize, 1usize, 1usize);
-    for subscription in &step.subscriptions {
-        let Some(placement) = step.modulators.get(subscription.modulator.quant_to_usize()) else {
-            continue; // `check_subscriptions` refuses it
-        };
-        let length = match placement.settings.kind().target() {
-            ModulatorTarget::Mapping => &mut mapping_length,
-            ModulatorTarget::NeuronArea => &mut neuron_length,
-            ModulatorTarget::MemoryArea => &mut memory_length,
-        };
-        *length = (*length).max(subscription.list.quant_to_usize() + 1);
+    if let Some(unknown) = step.lists.iter().flatten().find(|modulator| modulator.quant_to_usize() >= step.modulators.len()) {
+        return Err(ConnectomeReshapeError::ModulationListUnknownModulator(*unknown));
     }
-    // Which lists have a subscription, by kind of target. A target on any other would silently be open
-    let mut subscribed = [vec![false; mapping_length], vec![false; neuron_length], vec![false; memory_length]];
-    for subscription in &step.subscriptions {
-        if let Some(placement) = step.modulators.get(subscription.modulator.quant_to_usize()) {
-            let table = match placement.settings.kind().target() {
-                ModulatorTarget::Mapping => 0,
-                ModulatorTarget::NeuronArea => 1,
-                ModulatorTarget::MemoryArea => 2,
-            };
-            subscribed[table][subscription.list.quant_to_usize()] = true;
-        }
-    }
-    let check_list = |table: usize, list: usize| -> Result<(), ConnectomeReshapeError<FIQ>> {
-        if list == 0 {
+    // A list without any modulator that acts on its target would leave the target as if it had none, such as a gated mapping open
+    let check_list = |target: ModulatorTarget, list: usize| -> Result<(), ConnectomeReshapeError<FIQ>> {
+        let Some(place) = list.checked_sub(1) else {
             return Err(ConnectomeReshapeError::ModulationTargetListIsNone);
+        };
+        let acts_on_target = |modulator: &ModulatorIndex<_>| step.modulators[modulator.quant_to_usize()].settings.kind().target() == target;
+        match step.lists.get(place) {
+            Some(list) if list.iter().any(acts_on_target) => Ok(()),
+            _ => Err(ConnectomeReshapeError::ModulationTargetListDoesNotFit),
         }
-        if !subscribed[table].get(list).copied().unwrap_or(false) {
-            return Err(ConnectomeReshapeError::ModulationTargetListHasNoSubscription);
-        }
-        Ok(())
     };
-    for (area, list) in &step.neuron_areas {
-        let details = area_of(area)?;
-        if !matches!(details.neuron_model, NMKind::FeagiLegacy(_)) {
-            return Err(ConnectomeReshapeError::ModulationNeuronModelHasNone(*area));
-        }
-        check_list(1, list.quant_to_usize())?;
-    }
-    for (area, list) in &step.memory_areas {
-        let details = area_of(area)?;
-        if !matches!(details.neuron_model, NMKind::MemoryFireHashing(_)) {
-            return Err(ConnectomeReshapeError::ModulationNeuronModelHasNone(*area));
-        }
-        check_list(2, list.quant_to_usize())?;
+    for (area, list) in &step.areas {
+        let target = match area_of(area)?.neuron_model {
+            NMKind::FeagiLegacy(_) => ModulatorTarget::NeuronArea,
+            NMKind::MemoryFireHashing(_) => ModulatorTarget::MemoryArea,
+            _ => return Err(ConnectomeReshapeError::ModulationNeuronModelHasNone(*area)),
+        };
+        check_list(target, list.quant_to_usize())?;
     }
     for (mapping, list) in &step.mappings {
         // The allocator knows which slots hold an axon bundle. The table keeps what a removed one left in its slot
         if bundles.get(mapping.quant_to_usize()).and_then(Option::as_ref).is_none() {
             return Err(ConnectomeReshapeError::ModulationUnknownMapping(*mapping));
         }
-        check_list(0, list.quant_to_usize())?;
+        check_list(ModulatorTarget::Mapping, list.quant_to_usize())?;
     }
-    let settings: Vec<ModulatorSettings> = step.modulators.iter().map(|placement| placement.settings).collect();
-    check_subscriptions(&settings, &step.subscriptions, mapping_length, neuron_length, memory_length)
-        .map_err(ConnectomeReshapeError::ModulationSubscriptionRefused)?;
     // A target with two lists would leave it to the order which one counts
-    if has_duplicates(step.neuron_areas.iter().map(|(area, _)| area.quant_to_usize()))
-        || has_duplicates(step.memory_areas.iter().map(|(area, _)| area.quant_to_usize()))
+    if has_duplicates(step.areas.iter().map(|(area, _)| area.quant_to_usize()))
         || has_duplicates(step.mappings.iter().map(|(mapping, _)| mapping.quant_to_usize()))
     {
         return Err(ConnectomeReshapeError::ModulationTargetNamedTwice);
     }
-    let subscriptions = step
-        .subscriptions
-        .iter()
-        .map(|subscription| {
-            let to_u32 = |value: usize| u32::try_from(value).map_err(|_| ConnectomeReshapeError::ExceedsIndexQuantization);
-            Ok(Subscription {
-                list: to_u32(subscription.list.quant_to_usize())?,
-                modulator: ModulatorIndex::new(to_u32(subscription.modulator.quant_to_usize())?),
-            })
-        })
-        .collect::<Result<Vec<_>, ConnectomeReshapeError<FIQ>>>()?;
+    let mut list_starts = NO_LISTS.to_vec();
+    let mut entries = Vec::new();
+    for list in &step.lists {
+        entries.extend(list.iter().map(|modulator| ModulatorIndex::quant_from_usize_unchecked(modulator.quant_to_usize())));
+        list_starts.push(u32::try_from(entries.len()).map_err(|_| ConnectomeReshapeError::ExceedsIndexQuantization)?);
+    }
     //endregion
 
     //region Changes. Nothing below can fail
@@ -354,71 +307,57 @@ pub(super) fn replace<FIQ: FeagiIndexQuantization>(
         drivers.push(position);
     }
 
-    let states: Vec<ModulatorState> = step
+    // What was running goes on, with the signal it had, as phases 1, 4 and 5 of the next burst still read that one. A new one is silent,
+    // so a new gate is closed from the start
+    let (states, signals) = step
         .modulators
         .iter()
         .map(|placement| {
-            placement
-                .previous
-                .map_or(ModulatorState::IDLE, |previous| old.states[previous.quant_to_usize()])
+            let kind = placement.settings.kind();
+            match placement.previous.map(|previous| previous.quant_to_usize()) {
+                Some(previous) => (old.states[previous], ModulatorSignal { kind, signal: old.signals[previous].signal }),
+                None => (ModulatorState::IDLE, ModulatorSignal { kind, signal: 0.0 }),
+            }
         })
+        .unzip();
+    // An area whose list holds a modulator of its leak leaks like one with leak settings
+    let changes_leak = |list: usize| {
+        step.lists[list - 1]
+            .iter()
+            .map(|modulator| step.modulators[modulator.quant_to_usize()].settings.kind())
+            .any(|kind| matches!(kind, ModulatorKind::Leak | ModulatorKind::ConstantLeak))
+    };
+    let leaks_modulated = step
+        .areas
+        .iter()
+        .filter(|(area, list)| matches!(areas[area.quant_to_usize()].as_ref().unwrap().neuron_model, NMKind::FeagiLegacy(_)) && changes_leak(list.quant_to_usize()))
+        .map(|(area, _)| area.quant_to_usize())
         .collect();
 
+    data.modulation = RayonModulation {
+        modulators: step.modulators.iter().map(|placement| placement.settings).collect(),
+        states,
+        drivers,
+        driver_areas,
+        charges: vec![0.0; charges],
+        signals,
+        list_starts,
+        entries,
+    };
     // Every target goes back to no list, then gets the one named
     for area in data.table_cortical.cortical_lookups.iter_mut() {
-        area.neuron_modulation = NeuronModulationIndex::NONE;
-        area.memory_modulation = MemoryModulationIndex::NONE;
+        area.modulation = ModulatorListIndex::NONE;
     }
     for mapping in data.table_axon_bundle.axon_bundle_lookups.iter_mut() {
-        mapping.modulation = MappingModulationIndex::NONE;
+        mapping.modulation = ModulatorListIndex::NONE;
     }
-    for (area, list) in &step.neuron_areas {
-        data.table_cortical.cortical_lookups.get_mut(*area).unwrap().neuron_modulation = *list;
-    }
-    for (area, list) in &step.memory_areas {
-        data.table_cortical.cortical_lookups.get_mut(*area).unwrap().memory_modulation = *list;
+    for (area, list) in &step.areas {
+        data.table_cortical.cortical_lookups.get_mut(*area).unwrap().modulation = *list;
     }
     for (mapping, list) in &step.mappings {
         data.table_axon_bundle.axon_bundle_lookups.get_mut(*mapping).unwrap().modulation = *list;
     }
-
-    let number_modulators = settings.len();
-    let modulation = &mut data.modulation;
-    modulation.mapping_levels.clear();
-    modulation.mapping_levels.resize(mapping_length, MappingModulation::NONE);
-    modulation.neuron_levels.clear();
-    modulation.neuron_levels.resize(neuron_length, NeuronModulation::NONE);
-    modulation.memory_levels.clear();
-    modulation.memory_levels.resize(memory_length, MemoryModulation::NONE);
-    modulation.modulators = settings;
-    modulation.states = states;
-    modulation.subscriptions = subscriptions;
-    modulation.drivers = drivers;
-    modulation.driver_areas = driver_areas;
-    modulation.firing = vec![DriverFiring::SILENT; number_modulators];
-    modulation.commands = vec![DriverCommand::Free; number_modulators];
-    modulation.charges = vec![0.0; charges];
-    // From the signals that were kept, so a new gate is closed from the start
-    refresh_levels(
-        &modulation.modulators,
-        &modulation.states,
-        &modulation.subscriptions,
-        LevelsMut::new(
-            &mut modulation.mapping_levels,
-            &mut modulation.neuron_levels,
-            &mut modulation.memory_levels,
-        ),
-    );
-
-    // An area whose list holds a modulator of its leak leaks like one with leak settings
-    let changes_leak = |list: usize| {
-        step.subscriptions.iter().any(|subscription| {
-            let kind = step.modulators[subscription.modulator.quant_to_usize()].settings.kind();
-            subscription.list.quant_to_usize() == list && matches!(kind, ModulatorKind::Leak | ModulatorKind::ConstantLeak)
-        })
-    };
-    let modulated = step.neuron_areas.iter().filter(|(_, list)| changes_leak(list.quant_to_usize())).map(|(area, _)| area.quant_to_usize()).collect();
-    super::leak_regulation::set_modulated_areas(areas, modulated, data);
+    super::leak_regulation::set_modulated_areas(areas, leaks_modulated, data);
     //endregion
     Ok(ConnectomeReshapeResultantModulationReplace)
 }
@@ -433,31 +372,39 @@ fn has_duplicates(numbers: impl Iterator<Item = usize>) -> bool {
 
 #[cfg(test)]
 impl RayonModulation {
-    /// Sets the levels of every list of mappings by hand, for testing what reads them
-    pub(super) fn set_mapping_levels(&mut self, levels: Vec<MappingModulation>) {
-        self.mapping_levels = levels;
+    /// Sets the lists by hand, from list 1 on, with what each modulator on them says, for testing what reads them. The phase leaves
+    /// this alone, as there are no modulators
+    pub(super) fn set_lists_for_tests(&mut self, lists: &[&[(ModulatorKind, f32)]]) {
+        *self = Self::default();
+        for list in lists {
+            for &(kind, signal) in *list {
+                self.entries.push(ModulatorIndex::quant_from_usize_unchecked(self.signals.len()));
+                self.signals.push(ModulatorSignal { kind, signal });
+            }
+            self.list_starts.push(self.entries.len() as u32);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use connectome_basis::modulation::{MappingModulationIndex, MemoryModulationIndex, NeuronModulationIndex};
+    use crate::modulator_dynamics::{MappingModulation, MemoryModulation, NeuronModulation};
 
     #[test]
-    fn default_levels_hold_none_at_index_zero() {
+    fn list_zero_is_no_modulators() {
         let modulation = RayonModulation::default();
         let levels = modulation.levels();
-        assert_eq!(levels.mapping(MappingModulationIndex::<u32>::NONE), MappingModulation::NONE);
-        assert_eq!(levels.neuron(NeuronModulationIndex::<u32>::NONE), NeuronModulation::NONE);
-        assert_eq!(levels.memory(MemoryModulationIndex::<u32>::NONE), MemoryModulation::NONE);
+        assert_eq!(levels.mapping(ModulatorListIndex::<u32>::NONE), MappingModulation::NONE);
+        assert_eq!(levels.neuron(ModulatorListIndex::<u32>::NONE), NeuronModulation::NONE);
+        assert_eq!(levels.memory(ModulatorListIndex::<u32>::NONE), MemoryModulation::NONE);
     }
 
     #[test]
-    fn a_mapping_without_a_list_is_open_and_an_empty_plan_has_nothing_to_do() {
+    fn a_mapping_without_a_list_is_open_and_without_modulators_there_is_nothing_to_do() {
         let modulation = RayonModulation::default();
         assert!(modulation.is_empty());
-        assert_eq!(modulation.transmission(MappingModulationIndex::<u16>::NONE), ModulatedStrength::Open);
+        assert_eq!(modulation.transmission(ModulatorListIndex::<u16>::NONE), ModulatedStrength::Open);
     }
 
     #[test]

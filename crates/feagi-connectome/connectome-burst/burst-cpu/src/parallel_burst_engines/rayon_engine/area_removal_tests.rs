@@ -18,8 +18,7 @@ use burst_basis::connectome_reshaping::{
 };
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::modulation::{
-    MappingModulationIndex, MemoryModulationIndex, ModulatorIndex, ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTiming,
-    NeuronModulationIndex, Subscription,
+    ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming,
 };
 use burst_basis::connectome_reshaping::{ConnectomeReshapeStepLeakRegulationSet, ModulatorPlacement};
 use connectome_basis::leak_regulation::{LeakHomeostatSettings, LeakRegulationIndex, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons};
@@ -1119,9 +1118,8 @@ pub(super) fn a_brain_emptied_of_every_area_takes_a_new_area_as_a_new_brain() {
 pub(super) fn clear_modulators(brain: &mut Brain) {
     let replace = ConnectomeReshapeStepModulationReplace {
         modulators: vec![],
-        subscriptions: vec![],
-        neuron_areas: vec![],
-        memory_areas: vec![],
+        lists: vec![],
+        areas: vec![],
         mappings: vec![],
     };
     edit(&mut brain.engine, replace.into());
@@ -1255,7 +1253,7 @@ pub(super) fn refusals() -> Refusals {
     brain.add_twin(id::TWIN_S, FREE_SOURCE, id::MEMORY);
 
     let placement = |driver: usize, kind: ModulatorKind| ModulatorPlacement::<Fiq> {
-        settings: ModulatorSettings::new(kind, 50.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver, None).unwrap(),
+        settings: ModulatorSettings::new(kind, 50.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver).unwrap(),
         driver: brain.area(driver),
         previous: None,
     };
@@ -1265,10 +1263,10 @@ pub(super) fn refusals() -> Refusals {
             placement(FORMATION_DRIVER, ModulatorKind::MemoryFormation),
             placement(LEAK_DRIVER, ModulatorKind::Leak),
         ],
-        subscriptions: (0..3).map(|modulator| Subscription { list: 1, modulator: ModulatorIndex::new(modulator) }).collect(),
-        neuron_areas: vec![(brain.area(LEAK_AREA), NeuronModulationIndex::new(1))],
-        memory_areas: vec![(brain.area(id::MEMORY), MemoryModulationIndex::new(1))],
-        mappings: vec![(brain.bundle_of(GAIN_FROM, GAIN_TO), MappingModulationIndex::new(1))],
+        // Each target takes what acts on it
+        lists: vec![(0..3).map(ModulatorIndex::new).collect()],
+        areas: vec![(brain.area(LEAK_AREA), ModulatorListIndex::new(1)), (brain.area(id::MEMORY), ModulatorListIndex::new(1))],
+        mappings: vec![(brain.bundle_of(GAIN_FROM, GAIN_TO), ModulatorListIndex::new(1))],
     };
     edit(&mut brain.engine, plan.into());
     Refusals { brain }

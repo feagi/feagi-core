@@ -9,7 +9,7 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStep, ConnectomeReshapeStepHandler, ConnectomeReshapeStepLearnedMappingRemove,
     ConnectomeReshapeStepLearnedMappingSettingsReplace,
 };
-use connectome_basis::modulation::MappingModulationIndex;
+use connectome_basis::modulation::ModulatorListIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::plastic_generator_parameters;
@@ -29,7 +29,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
             .learned_mappings
             .find(source, destination)
             .ok_or(ConnectomeReshapeError::LearnedMappingMissing)?;
-        if mapping.modulation != MappingModulationIndex::NONE {
+        if mapping.modulation != ModulatorListIndex::NONE {
             return Err(ConnectomeReshapeError::LearnedMappingHasModulatorList);
         }
 

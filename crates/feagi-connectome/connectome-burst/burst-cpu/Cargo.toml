@@ -69,6 +69,10 @@ harness = false
 required-features = ["rayon", "allow-reshape-edits"]
 
 [[test]]
+name = "modulator_dynamics"
+required-features = ["rayon"]
+
+[[test]]
 name = "modulator_recordings"
 required-features = ["rayon", "allow-reshape-edits"]
 

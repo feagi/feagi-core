@@ -128,7 +128,7 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
     async fn run_burst(&mut self, send_visualization: bool) {
         let started = std::time::Instant::now();
 
-        // Up to the level step, everything reads the levels of the burst before
+        // Up to the phase of the modulators, everything reads their signals of the burst before
         self.rayon_data.burst_phase_1_cortical_dynamics();
         self.rayon_data.burst_phase_1b_kept_charges();
         // The count of bursts and not the burst index, as that starts over every 32,769 bursts and neurons would then

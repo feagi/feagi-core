@@ -16,8 +16,7 @@ use connectome_basis::leak_regulation::{
     LeakTarget, SilentNeurons,
 };
 use connectome_basis::modulation::{
-    MappingModulationIndex, MemoryModulationIndex, ModulatedStrength, ModulatorIndex, ModulatorKind, ModulatorSettings, ModulatorStrength,
-    ModulatorTiming, Subscription,
+    ModulatedStrength, ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming,
 };
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
@@ -148,7 +147,7 @@ pub(super) fn add_twin(engine: &mut Engine, source: (Area, usize), memory: Area)
 
 pub(super) fn modulator(driver: Area, kind: ModulatorKind, magnitude: f32, strength: ModulatorStrength, timing: ModulatorTiming) -> ModulatorPlacement<Fiq> {
     ModulatorPlacement {
-        settings: ModulatorSettings::new(kind, magnitude, strength, timing, None).unwrap(),
+        settings: ModulatorSettings::new(kind, magnitude, strength, timing).unwrap(),
         driver,
         previous: None,
     }
@@ -156,33 +155,20 @@ pub(super) fn modulator(driver: Area, kind: ModulatorKind, magnitude: f32, stren
 
 /// One modulator per mapping, and then one for the memory area, if there is one
 pub(super) fn modulate(engine: &mut Engine, of_mappings: Vec<(ModulatorPlacement<Fiq>, Bundle)>, of_memory: Option<(ModulatorPlacement<Fiq>, Area)>) {
-    // Lists count from 1, and those of mappings and of memory areas don't share their numbers. Subscriptions go by list
-    let mut subscriptions = vec![];
+    // One list per target, from list 1 on
+    let mut lists = vec![];
     let mut modulators = vec![];
-    let mut mappings = vec![];
-    for (number, (modulator, mapping)) in of_mappings.into_iter().enumerate() {
-        subscriptions.push(Subscription {
-            list: number as u32 + 1,
-            modulator: ModulatorIndex::new(modulators.len() as u32),
-        });
-        mappings.push((mapping, MappingModulationIndex::new(number as u32 + 1)));
+    let mut new_list = |modulator| {
+        lists.push(vec![ModulatorIndex::new(modulators.len() as u32)]);
         modulators.push(modulator);
-    }
-    let mut memory_areas = vec![];
-    if let Some((modulator, memory)) = of_memory {
-        subscriptions.push(Subscription {
-            list: 1,
-            modulator: ModulatorIndex::new(modulators.len() as u32),
-        });
-        subscriptions.sort_by_key(|subscription| subscription.list);
-        memory_areas.push((memory, MemoryModulationIndex::new(1)));
-        modulators.push(modulator);
-    }
+        ModulatorListIndex::new(lists.len() as u32)
+    };
+    let mappings = of_mappings.into_iter().map(|(modulator, mapping)| (mapping, new_list(modulator))).collect();
+    let areas = of_memory.into_iter().map(|(modulator, memory)| (memory, new_list(modulator))).collect();
     let replace = ConnectomeReshapeStepModulationReplace {
         modulators,
-        subscriptions,
-        neuron_areas: vec![],
-        memory_areas,
+        lists,
+        areas,
         mappings,
     };
     edit(engine, replace.into());
@@ -435,7 +421,7 @@ fn a_graded_modulator_takes_the_charge_a_replay_gives_its_driver() {
             .rayon_data
             .modulation
             .levels()
-            .mapping(MappingModulationIndex::<u32>::new(1))
+            .mapping(ModulatorListIndex::<u32>::new(1))
             .transmission();
         // A replay gives a charge of 1, half of the full scale
         let expected = if burst == twin_burst {

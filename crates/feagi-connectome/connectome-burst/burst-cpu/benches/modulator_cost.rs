@@ -7,7 +7,7 @@ use burst_basis::connectome_reshaping::{
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
 use connectome_basis::modulation::{
-    MappingModulationIndex, ModulatorIndex, ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTiming, Subscription,
+    ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming,
 };
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
@@ -158,7 +158,7 @@ fn circuit(modulators: usize, driver_neurons: usize) -> Engine {
     if modulators == 0 {
         return engine;
     }
-    let gate = ModulatorSettings::new(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver, None).unwrap();
+    let gate = ModulatorSettings::new(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver).unwrap();
     let mut placements = Vec::new();
     for _ in 0..modulators {
         // Never fires: its threshold is out of reach
@@ -169,18 +169,11 @@ fn circuit(modulators: usize, driver_neurons: usize) -> Engine {
             previous: None,
         });
     }
-    let subscriptions = (0..modulators)
-        .map(|index| Subscription {
-            list: 1,
-            modulator: ModulatorIndex::new(index as _),
-        })
-        .collect();
     let plan = ConnectomeReshapeStepModulationReplace {
         modulators: placements,
-        subscriptions,
-        neuron_areas: vec![],
-        memory_areas: vec![],
-        mappings: vec![(bundle, MappingModulationIndex::new(1))],
+        lists: vec![(0..modulators).map(|index| ModulatorIndex::new(index as _)).collect()],
+        areas: vec![],
+        mappings: vec![(bundle, ModulatorListIndex::new(1))],
     };
     assert!(pollster::block_on(engine.run_connectome_edit(plan.into())).is_ok());
     engine

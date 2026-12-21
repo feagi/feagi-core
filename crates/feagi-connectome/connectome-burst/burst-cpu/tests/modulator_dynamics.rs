@@ -1,0 +1,354 @@
+//! What modulators do, without an engine: the golden traces of the previous engine, how the signals of a list add up, and how long
+//! effects last
+
+use burst_cpu::modulator_dynamics::{MappingModulation, MemoryModulation, ModulationLevels, ModulatorSignal, NeuronModulation};
+use connectome_basis::modulation::{
+    step_modulator, DriverCommand, DriverFiring, ModulatedStrength, ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorState,
+    ModulatorStrength, ModulatorTiming,
+};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Golden {
+    traces: Vec<Trace>,
+}
+
+#[derive(Deserialize)]
+struct Trace {
+    name: String,
+    settings: TraceSettings,
+    rows: Vec<Row>,
+}
+
+#[derive(Deserialize)]
+struct TraceSettings {
+    source_psp: f32,
+    modulators: Vec<TraceModulator>,
+}
+
+#[derive(Deserialize)]
+struct TraceModulator {
+    kind: String,
+    magnitude_percent: f32,
+    graded: bool,
+    full_scale_potential: f32,
+    driver_potential: f32,
+    fire_bursts: Vec<u64>,
+}
+
+#[derive(Deserialize)]
+struct Row {
+    burst: u64,
+    transmission_factor: f32,
+    reward: f32,
+    learning_factor: f32,
+    contribution: f32,
+}
+
+fn kind_of(name: &str) -> ModulatorKind {
+    match name {
+        "synaptic.gate" => ModulatorKind::Gate,
+        "synaptic.transmission_gain" => ModulatorKind::TransmissionGain,
+        "synaptic.reward" => ModulatorKind::Reward,
+        "synaptic.learning_rate" => ModulatorKind::LearningRate,
+        other => panic!("unsupported modulator kind {other}"),
+    }
+}
+
+fn settings_of(m: &TraceModulator) -> ModulatorSettings {
+    let strength = if m.graded {
+        ModulatorStrength::Graded {
+            full_scale: m.full_scale_potential,
+        }
+    } else {
+        ModulatorStrength::Fixed
+    };
+    ModulatorSettings::new(
+        kind_of(&m.kind),
+        m.magnitude_percent,
+        strength,
+        ModulatorTiming::FollowsDriver,
+    )
+    .unwrap()
+}
+
+type List = ModulatorListIndex<u32>;
+const FIRED: DriverFiring = DriverFiring { fired: true, potential: 1.0 };
+
+/// The levels of list 1, which holds all of these, in their order
+fn on_one_list<T>(signals: &[ModulatorSignal], read: impl Fn(ModulationLevels<'_>, List) -> T) -> T {
+    let entries: Vec<ModulatorIndex<u32>> = (0..signals.len() as u32).map(ModulatorIndex::new).collect();
+    read(ModulationLevels::new(signals, &[0, 0, entries.len() as u32], &entries), List::new(1))
+}
+
+/// Modulators whose drivers all fire
+fn active(modulators: &[(ModulatorKind, f32)]) -> Vec<ModulatorSignal> {
+    let signal = |&(kind, percent): &(ModulatorKind, f32)| ModulatorSignal { kind, signal: plain(kind, percent).signal(true, 1.0) };
+    modulators.iter().map(signal).collect()
+}
+
+/// What one trace of the old core says should happen, and what the new code makes of it
+fn run_trace(trace: &Trace) -> Vec<(u32, u32, u32, u32)> {
+    let modulators: Vec<ModulatorSettings> = trace.settings.modulators.iter().map(settings_of).collect();
+    let mut states = vec![ModulatorState::IDLE; modulators.len()];
+    let mut signals: Vec<ModulatorSignal> = modulators.iter().map(|m| ModulatorSignal { kind: m.kind(), signal: 0.0 }).collect();
+    let mut out = Vec::new();
+    for burst in 0..trace.rows.len() as u64 {
+        // The signals in force during this burst were made in the one before
+        let level = on_one_list(&signals, |levels, list| levels.mapping(list));
+        let transmission = level.transmission();
+        out.push((
+            transmission.factor().to_bits(),
+            level.reward().unwrap_or(0.0).to_bits(),
+            level.learning_rate().factor().to_bits(),
+            transmission.apply(trace.settings.source_psp).to_bits(),
+        ));
+        for (((settings, state), signal), m) in modulators.iter().zip(&mut states).zip(&mut signals).zip(&trace.settings.modulators) {
+            let firing = DriverFiring { fired: m.fire_bursts.contains(&burst), potential: m.driver_potential };
+            signal.signal = step_modulator(settings, state, &firing).0;
+        }
+    }
+    out
+}
+
+#[test]
+fn modulator_levels_match_the_golden_traces_bit_for_bit() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/modulators-golden-traces.json");
+    let golden: Golden = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(golden.traces.len(), 4);
+    let mut compared = 0;
+    for trace in &golden.traces {
+        let got = run_trace(trace);
+        assert_eq!(got.len(), trace.rows.len(), "{}", trace.name);
+        for (row, got) in trace.rows.iter().zip(got) {
+            let want = (
+                row.transmission_factor.to_bits(),
+                row.reward.to_bits(),
+                row.learning_factor.to_bits(),
+                row.contribution.to_bits(),
+            );
+            assert_eq!(got, want, "trace {} burst {}", trace.name, row.burst);
+            compared += 4;
+        }
+    }
+    assert_eq!(compared, 4 * 16 * 4);
+}
+
+fn plain(kind: ModulatorKind, magnitude: f32) -> ModulatorSettings {
+    ModulatorSettings::new(kind, magnitude, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver).unwrap()
+}
+
+#[test]
+fn strength_from_factor() {
+    assert_eq!(ModulatedStrength::from_factor(1.0), ModulatedStrength::Open);
+    assert_eq!(ModulatedStrength::from_factor(0.0), ModulatedStrength::Closed);
+    assert_eq!(ModulatedStrength::from_factor(-0.5), ModulatedStrength::Closed);
+    assert_eq!(ModulatedStrength::from_factor(f32::NAN), ModulatedStrength::Closed);
+    assert_eq!(ModulatedStrength::from_factor(1.5), ModulatedStrength::Scaled(1.5));
+    assert_eq!(ModulatedStrength::Scaled(1.5).apply(2.0), 3.0);
+    assert_eq!(ModulatedStrength::Closed.apply(2.0), 0.0);
+    assert!(ModulatedStrength::Closed.is_closed());
+}
+
+#[test]
+fn settings_are_checked() {
+    use connectome_basis::modulation::ModulatorSettingsError as E;
+    let fixed = ModulatorStrength::Fixed;
+    let follows = ModulatorTiming::FollowsDriver;
+    let make = |kind, magnitude, strength, timing| ModulatorSettings::new(kind, magnitude, strength, timing);
+    assert_eq!(make(ModulatorKind::Gate, -100.1, fixed, follows), Err(E::MagnitudeBelowMinus100));
+    assert!(make(ModulatorKind::Gate, -100.0, fixed, follows).is_ok());
+    assert_eq!(make(ModulatorKind::Gate, f32::NAN, fixed, follows), Err(E::MagnitudeNotFinite));
+    assert_eq!(make(ModulatorKind::MemoryFreeze, 0.0, fixed, follows), Err(E::FreezeMagnitudeNotPositive));
+    assert_eq!(
+        make(ModulatorKind::Gate, 50.0, fixed, ModulatorTiming::Own { duration_bursts: 0, rest_bursts: 0 }),
+        Err(E::DurationZero)
+    );
+    assert_eq!(
+        make(ModulatorKind::Gate, 50.0, ModulatorStrength::Graded { full_scale: 0.0 }, follows),
+        Err(E::FullScaleNotPositive)
+    );
+}
+
+#[test]
+fn signal_is_magnitude_times_strength() {
+    let m = plain(ModulatorKind::Reward, 30.0);
+    assert_eq!(m.signal(false, 5.0), 0.0);
+    assert_eq!(m.signal(true, 5.0).to_bits(), (30.0f32 / 100.0).to_bits());
+    let graded = ModulatorSettings::new(
+        ModulatorKind::Reward,
+        30.0,
+        ModulatorStrength::Graded { full_scale: 10.0 },
+        ModulatorTiming::FollowsDriver,
+    )
+    .unwrap();
+    assert_eq!(graded.signal(true, 5.0).to_bits(), ((30.0f32 / 100.0) * (5.0f32 / 10.0)).to_bits());
+    assert_eq!(graded.signal(true, 40.0).to_bits(), (30.0f32 / 100.0).to_bits());
+}
+
+fn with_timing(strength: ModulatorStrength, duration_bursts: u16, rest_bursts: u16) -> ModulatorSettings {
+    ModulatorSettings::new(ModulatorKind::Reward, 100.0, strength, ModulatorTiming::Own { duration_bursts, rest_bursts }).unwrap()
+}
+
+/// Runs a single modulator with its own timing against a neuron that obeys the commands
+fn own_pattern(duration: u16, rest: u16, inputs: &[bool]) -> String {
+    let settings = with_timing(ModulatorStrength::Fixed, duration, rest);
+    let mut state = ModulatorState::IDLE;
+    let mut command = DriverCommand::Free;
+    let burst = |&input: &bool| {
+        let fired = match command {
+            DriverCommand::Free => input,
+            DriverCommand::Fire => true,
+            DriverCommand::Rest => false,
+        };
+        command = step_modulator(&settings, &mut state, &DriverFiring { fired, potential: 1.0 }).1;
+        if fired { '1' } else { '_' }
+    };
+    inputs.iter().map(burst).collect()
+}
+
+#[test]
+fn a_driver_with_its_own_timing_fires_for_its_duration_then_rests_at_least_one_burst() {
+    let always = [true; 12];
+    // The golden trace "refractory_0_limit_3_snooze_0" is 111_111_
+    assert_eq!(own_pattern(3, 0, &always), "111_111_111_");
+    assert_eq!(own_pattern(3, 1, &always), "111_111_111_");
+    assert_eq!(own_pattern(3, 2, &always), "111__111__11");
+    assert_eq!(own_pattern(1, 0, &always), "1_1_1_1_1_1_");
+    // A trigger during the rest is dropped, one right after it starts the effect
+    let sparse = [true, false, true, true, false, false, false, false];
+    assert_eq!(own_pattern(2, 1, &sparse), "11_11___");
+}
+
+#[test]
+fn an_own_timing_holds_the_strength_of_its_first_burst() {
+    let settings = with_timing(ModulatorStrength::Graded { full_scale: 1.0 }, 3, 1);
+    let mut state = ModulatorState::IDLE;
+    let seen = [0.25f32, 1.0, 0.5].map(|potential| step_modulator(&settings, &mut state, &DriverFiring { fired: true, potential }));
+    assert_eq!(seen.map(|(signal, _)| signal), [0.25, 0.25, 0.25]);
+    assert_eq!(seen[2].1, DriverCommand::Rest);
+}
+
+#[test]
+fn a_driver_that_was_told_to_fire_and_did_not_ends_the_effect() {
+    let settings = with_timing(ModulatorStrength::Fixed, 3, 1);
+    let mut state = ModulatorState::IDLE;
+    assert_eq!(step_modulator(&settings, &mut state, &FIRED), (1.0, DriverCommand::Fire));
+    assert_eq!(step_modulator(&settings, &mut state, &DriverFiring::SILENT), (0.0, DriverCommand::Free));
+}
+
+#[test]
+fn an_edit_of_the_magnitude_in_the_middle_of_an_effect_acts_at_once() {
+    let make = |magnitude: f32| {
+        let timing = ModulatorTiming::Own { duration_bursts: 4, rest_bursts: 1 };
+        ModulatorSettings::new(ModulatorKind::Reward, magnitude, ModulatorStrength::Graded { full_scale: 1.0 }, timing).unwrap()
+    };
+    let mut state = ModulatorState::IDLE;
+    let mut reward_after = |magnitude: f32, potential: f32| step_modulator(&make(magnitude), &mut state, &DriverFiring { fired: true, potential }).0;
+    // The first burst sets the potential. Later bursts hold it, whatever the driver reports now
+    assert_eq!(reward_after(100.0, 0.5).to_bits(), 0.5f32.to_bits());
+    assert_eq!(reward_after(100.0, 0.9).to_bits(), 0.5f32.to_bits());
+    // The magnitude is edited in the middle of the effect: the next burst uses it
+    assert_eq!(reward_after(40.0, 0.9).to_bits(), ((40.0f32 / 100.0) * 0.5).to_bits());
+}
+
+//region What a list makes of its signals
+
+#[test]
+fn learning_signal_is_reward_times_learning_rate_when_the_mapping_waits_for_reward() {
+    let read = |signals: &[ModulatorSignal]| on_one_list(signals, |levels, list| levels.mapping(list));
+    let both = read(&active(&[(ModulatorKind::Reward, 100.0), (ModulatorKind::LearningRate, 50.0)]));
+    assert_eq!(both.learning_signal(false), 1.5);
+    let rate_only = read(&active(&[(ModulatorKind::LearningRate, 50.0)]));
+    assert_eq!(rate_only.learning_signal(false), 1.5);
+    // Lists no reward: waiting for reward by mode means no reward arrived
+    assert_eq!(rate_only.learning_signal(true), 0.0);
+    assert_eq!(MappingModulation::NONE.learning_signal(false), 1.0);
+    assert_eq!(MappingModulation::NONE.reward(), None);
+}
+
+#[test]
+fn list_zero_and_kinds_for_other_targets_change_nothing() {
+    let signals = active(&[(ModulatorKind::Gate, 50.0), (ModulatorKind::Leak, 50.0), (ModulatorKind::MemoryFreeze, 50.0)]);
+    let of_none = on_one_list(&signals, |levels, _| (levels.mapping(List::NONE), levels.neuron(List::NONE), levels.memory(List::NONE)));
+    assert_eq!(of_none, (MappingModulation::NONE, NeuronModulation::NONE, MemoryModulation::NONE));
+    let only_gate = on_one_list(&signals[..1], |levels, list| (levels.neuron(list), levels.memory(list)));
+    assert_eq!(only_gate, (NeuronModulation::NONE, MemoryModulation::NONE));
+    // Only a gate closes a connection. One that lists just a reward stays open, whether the reward comes or not
+    for signal in [0.0, 1.0] {
+        let rewarded = on_one_list(&[ModulatorSignal { kind: ModulatorKind::Reward, signal }], |levels, list| levels.mapping(list));
+        assert_eq!(rewarded.transmission(), ModulatedStrength::Open);
+    }
+    let silent_gate = on_one_list(&[ModulatorSignal { kind: ModulatorKind::Gate, signal: 0.0 }], |levels, list| levels.mapping(list));
+    assert!(silent_gate.transmission().is_closed());
+}
+
+#[test]
+#[should_panic]
+fn reading_a_list_that_does_not_exist_stops() {
+    on_one_list(&[], |levels, _| levels.memory(List::new(9)));
+}
+
+#[test]
+fn neuron_factors_apply_with_the_limits_of_the_value() {
+    let signals = active(&[
+        (ModulatorKind::FiringThreshold, 100.0),
+        (ModulatorKind::Leak, 400.0),
+        (ModulatorKind::ConstantLeak, -100.0),
+        (ModulatorKind::FiringProbability, 300.0),
+    ]);
+    let n = on_one_list(&signals, |levels, list| levels.neuron(list));
+    assert_eq!(n.modulate_threshold(0.75), 1.5);
+    assert_eq!(n.modulate_leak(0.5), 1.0);
+    assert_eq!(n.modulate_constant_leak(2.0), 0.0);
+    assert_eq!(n.modulate_excitability(0.5), 1.0);
+    // Also with a factor of 1
+    assert_eq!(NeuronModulation::NONE.modulate_leak(0.25), 0.25);
+    assert_eq!(NeuronModulation::NONE.modulate_threshold(-1.0), 0.0);
+}
+
+#[test]
+fn two_gains_on_one_list_multiply() {
+    // 1.5 * 2.0 = 3.0; added they would be 2.5
+    let gains = active(&[(ModulatorKind::TransmissionGain, 50.0), (ModulatorKind::TransmissionGain, 100.0)]);
+    let mapping = on_one_list(&gains, |levels, list| levels.mapping(list));
+    assert_eq!(mapping.transmission().apply(1.0).to_bits(), 3.0f32.to_bits());
+}
+
+#[test]
+fn two_gates_on_one_list_give_the_larger_signal() {
+    // The larger of 0.3 and 0.8, in either order. Their product would be 0.24 and their sum 1.1
+    for percents in [[30.0, 80.0], [80.0, 30.0]] {
+        let gates = active(&percents.map(|percent| (ModulatorKind::Gate, percent)));
+        let mapping = on_one_list(&gates, |levels, list| levels.mapping(list));
+        assert_eq!(mapping.transmission().apply(1.0).to_bits(), (80.0f32 / 100.0).to_bits());
+    }
+}
+
+#[test]
+fn memory_formations_multiply_and_freezes_add_up() {
+    let read = |modulators: &[(ModulatorKind, f32)]| on_one_list(&active(modulators), |levels, list| levels.memory(list));
+    // (1 - 0.5) * (1 - 0.5) = 0.25; added they would close it (0), and the larger alone would give 0.5
+    let halved_twice = read(&[(ModulatorKind::MemoryFormation, -50.0), (ModulatorKind::MemoryFormation, -50.0)]);
+    assert_eq!(halved_twice.formation().apply(1.0).to_bits(), 0.25f32.to_bits());
+    assert!(!halved_twice.is_frozen());
+    let closed = read(&[(ModulatorKind::MemoryFormation, -100.0), (ModulatorKind::MemoryFreeze, 10.0)]);
+    assert!(closed.formation().is_closed() && closed.is_frozen());
+}
+
+/// The order of a list decides the last digit of a product, so it must be kept
+#[test]
+fn a_list_is_read_in_its_order() {
+    let percents = [10.0f32, 20.0, 30.0];
+    let product = |percents: [f32; 3]| {
+        let gains = active(&percents.map(|percent| (ModulatorKind::TransmissionGain, percent)));
+        on_one_list(&gains, |levels, list| levels.mapping(list)).transmission().factor()
+    };
+    let expected = |percents: [f32; 3]| percents.iter().fold(1.0f32, |product, percent| product * (1.0 + percent / 100.0));
+    let backwards = [percents[2], percents[1], percents[0]];
+    assert_ne!(expected(percents).to_bits(), expected(backwards).to_bits(), "an example in which the order shows");
+    assert_eq!(product(percents).to_bits(), expected(percents).to_bits());
+    assert_eq!(product(backwards).to_bits(), expected(backwards).to_bits());
+}
+
+//endregion

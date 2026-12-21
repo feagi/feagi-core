@@ -19,10 +19,7 @@ use super::learned_links_tests::{
 };
 use super::plastic_synapses_tests::{add_cortical_area, add_mapping, area_neurogenesis_with, layout};
 use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
-use connectome_basis::modulation::{
-    step_modulators, DriverCommand, DriverFiring, LevelsMut, MappingModulation, MemoryModulation, ModulatorIndex, ModulatorKind, ModulatorSettings,
-    ModulatorState, ModulatorStrength, ModulatorTiming, NeuronModulation, Subscription,
-};
+use connectome_basis::modulation::ModulatorKind;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{
     ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList,
 };
@@ -145,55 +142,6 @@ impl OldState {
 //endregion
 
 //region The engine
-
-/// The levels of the reward list of a mapping, with a reward modulator and a punishment, one of which may fire. List 1 has both
-fn reward_and_punishment(level: i32) -> Vec<MappingModulation> {
-    let settings = [
-        ModulatorSettings::new(
-            ModulatorKind::Reward,
-            100.0,
-            ModulatorStrength::Fixed,
-            ModulatorTiming::FollowsDriver,
-            None,
-        )
-        .unwrap(),
-        ModulatorSettings::new(
-            ModulatorKind::Reward,
-            -100.0,
-            ModulatorStrength::Fixed,
-            ModulatorTiming::FollowsDriver,
-            None,
-        )
-        .unwrap(),
-    ];
-    let mut states = vec![ModulatorState::IDLE; 2];
-    let mut commands = vec![DriverCommand::Free; 2];
-    let firing = [
-        DriverFiring {
-            fired: level == 1,
-            potential: 1.0,
-        },
-        DriverFiring {
-            fired: level == -1,
-            potential: 1.0,
-        },
-    ];
-    let subscriptions = [
-        Subscription {
-            list: 1u32,
-            modulator: ModulatorIndex::new(0),
-        },
-        Subscription {
-            list: 1u32,
-            modulator: ModulatorIndex::new(1),
-        },
-    ];
-    let mut levels = vec![MappingModulation::NONE; 2];
-    let (mut of_neurons, mut of_memory) = ([NeuronModulation::NONE], [MemoryModulation::NONE]);
-    let tables = LevelsMut::new(&mut levels, &mut of_neurons, &mut of_memory);
-    step_modulators(&settings, &mut states, &firing, &subscriptions, tables, &mut commands);
-    levels
-}
 
 /// An ordinary destination that keeps its charge and fires at 2, as the old core's rig makes it
 fn add_accumulating(brain: &mut Brain, id: usize, neurons: usize) {
@@ -503,7 +451,9 @@ fn play(rig: &RigRecording, spoil: Spoil, pieces: Option<usize>) -> Played {
         }
         if plan.rewards > 0 {
             let level = if tick_number >= 2 { rig.bursts[tick_number - 2].reward } else { 0 };
-            brain.engine.rayon_data.modulation.set_mapping_levels(reward_and_punishment(level));
+            // List 1 has a reward and a punishment, one of which may fire
+            let of_driver = |fires: bool, signal: f32| (ModulatorKind::Reward, if fires { signal } else { 0.0 });
+            brain.engine.rayon_data.modulation.set_lists_for_tests(&[&[of_driver(level == 1, 1.0), of_driver(level == -1, -1.0)]]);
         }
         hold_learning_back(
             &mut brain,

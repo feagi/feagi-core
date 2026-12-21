@@ -12,7 +12,8 @@ use burst_basis::connectome_reshaping::{
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronSignal};
 use burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
-use connectome_basis::modulation::{ModulatorKind, ModulatorTiming, SubscriptionError};
+use crate::modulator_dynamics::MappingModulation;
+use connectome_basis::modulation::{ModulatorKind, ModulatorTiming};
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
@@ -344,23 +345,18 @@ impl Rig {
             .rayon_data
             .modulation
             .levels()
-            .mapping(MappingModulationIndex::<u16>::quant_from_usize_unchecked(list as usize))
+            .mapping(ModulatorListIndex::<u16>::new(list))
     }
 
     /// Everything an edit that was refused must leave as it was
     fn fingerprint(&self) -> String {
         let data = &self.engine.rayon_data;
         let mut text = format!(
-            "{:?} {:?} {:?} {:?} {:?} {:?}",
-            data.modulation.modulators,
-            data.modulation.subscriptions,
-            data.modulation.mapping_levels,
-            data.modulation.neuron_levels,
-            data.modulation.memory_levels,
-            data.modulation.drivers
+            "{:?} {:?} {:?} {:?} {:?}",
+            data.modulation.modulators, data.modulation.signals, data.modulation.list_starts, data.modulation.entries, data.modulation.drivers
         );
         for area in data.table_cortical.cortical_lookups.iter() {
-            text += &format!(" {:?} {:?}", area.neuron_modulation, area.memory_modulation);
+            text += &format!(" {:?}", area.modulation);
         }
         for mapping in data.table_axon_bundle.axon_bundle_lookups.iter() {
             text += &format!(" {:?}", mapping.modulation);
@@ -370,7 +366,7 @@ impl Rig {
 }
 
 fn settings(kind: ModulatorKind, magnitude: f32, strength: ModulatorStrength, timing: ModulatorTiming) -> ModulatorSettings {
-    ModulatorSettings::new(kind, magnitude, strength, timing, None).unwrap()
+    ModulatorSettings::new(kind, magnitude, strength, timing).unwrap()
 }
 
 fn placement(settings: ModulatorSettings, driver: Area, previous: Option<u16>) -> Placement {
@@ -381,23 +377,13 @@ fn placement(settings: ModulatorSettings, driver: Area, previous: Option<u16>) -
     }
 }
 
-fn subscription(list: u16, modulator: u16) -> Subscription<u16> {
-    Subscription {
-        list,
-        modulator: ModulatorIndex::new(modulator),
-    }
-}
-
-fn plan(modulators: Vec<Placement>, subscriptions: Vec<Subscription<u16>>, mappings: Vec<(Bundle, u16)>) -> Replace {
+/// `lists` start with list 1, and hold the positions of modulators
+fn plan(modulators: Vec<Placement>, lists: Vec<Vec<u16>>, mappings: Vec<(Bundle, u16)>) -> Replace {
     Replace {
         modulators,
-        subscriptions,
-        neuron_areas: vec![],
-        memory_areas: vec![],
-        mappings: mappings
-            .into_iter()
-            .map(|(bundle, list)| (bundle, MappingModulationIndex::new(list)))
-            .collect(),
+        lists: lists.into_iter().map(|list| list.into_iter().map(ModulatorIndex::new).collect()).collect(),
+        areas: vec![],
+        mappings: mappings.into_iter().map(|(bundle, list)| (bundle, ModulatorListIndex::new(list))).collect(),
     }
 }
 
@@ -491,8 +477,8 @@ fn the_golden_traces_come_out_bit_for_bit_through_real_bursts() {
                 None,
             ));
         }
-        let subscriptions = (0..placements.len() as u16).map(|modulator| subscription(1, modulator)).collect();
-        rig.replace(plan(placements, subscriptions, vec![(bundle, 1)])).unwrap();
+        let list = (0..placements.len() as u16).collect();
+        rig.replace(plan(placements, vec![list], vec![(bundle, 1)])).unwrap();
 
         for _ in 0..FIRST_DRIVER_BURST {
             rig.run_burst();
@@ -551,7 +537,7 @@ fn driver_fires_with_timing(duration: u16, rest: u16, bursts: usize) -> (Vec<boo
             rest_bursts: rest,
         },
     );
-    rig.replace(plan(vec![placement(gate, driver, None)], vec![subscription(1, 0)], vec![(bundle, 1)]))
+    rig.replace(plan(vec![placement(gate, driver, None)], vec![vec![0]], vec![(bundle, 1)]))
         .unwrap();
     let mut fired = Vec::new();
     let mut received = Vec::new();
@@ -610,7 +596,7 @@ fn a_gate_is_closed_in_the_first_burst_after_it_is_set() {
     // While loading: the plan is set before any burst
     let gate = settings(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver);
     assert_eq!(rig.mapping_level(0).transmission(), ModulatedStrength::Open);
-    rig.replace(plan(vec![placement(gate, driver, None)], vec![subscription(1, 0)], vec![(bundle, 1)]))
+    rig.replace(plan(vec![placement(gate, driver, None)], vec![vec![0]], vec![(bundle, 1)]))
         .unwrap();
     assert!(rig.mapping_level(1).transmission().is_closed(), "closed right after the plan was set");
     rig.run_burst();
@@ -631,7 +617,7 @@ fn a_gate_is_closed_in_the_first_burst_after_it_is_set() {
         rig.run_burst();
     }
     assert_eq!(rig.charge(target), 0.5, "open without a plan");
-    rig.replace(plan(vec![placement(gate, driver, None)], vec![subscription(1, 0)], vec![(bundle, 1)]))
+    rig.replace(plan(vec![placement(gate, driver, None)], vec![vec![0]], vec![(bundle, 1)]))
         .unwrap();
     rig.run_burst();
     assert_eq!(rig.charge(target), 0.0, "closed in the first burst after the edit");
@@ -662,7 +648,7 @@ fn a_replace_in_the_middle_of_an_effect_keeps_it_running() {
                 rest_bursts: 3,
             },
         );
-        rig.replace(plan(vec![placement(timed, driver, None)], vec![subscription(1, 0)], vec![(bundle, 1)]))
+        rig.replace(plan(vec![placement(timed, driver, None)], vec![vec![0]], vec![(bundle, 1)]))
             .unwrap();
         let mut history = Vec::new();
         for burst in 0..60 {
@@ -676,7 +662,7 @@ fn a_replace_in_the_middle_of_an_effect_keeps_it_running() {
                 );
                 let result = rig.replace(plan(
                     vec![placement(extra, other, None), placement(timed, driver, Some(0))],
-                    vec![subscription(1, 1), subscription(2, 0)],
+                    vec![vec![1], vec![0]],
                     vec![(bundle, 1)],
                 ));
                 result.unwrap();
@@ -717,7 +703,7 @@ fn only_the_gated_mapping_stops() {
     let _free = rig.connect(source, target, 0.25);
     let driver = rig.add_driver_that_fires_in(&[6], 1.0);
     let gate = settings(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver);
-    rig.replace(plan(vec![placement(gate, driver, None)], vec![subscription(1, 0)], vec![(gated, 1)]))
+    rig.replace(plan(vec![placement(gate, driver, None)], vec![vec![0]], vec![(gated, 1)]))
         .unwrap();
     let mut received = Vec::new();
     for _ in 0..10 {
@@ -740,7 +726,7 @@ fn a_mapping_that_closes_delivers_nothing_and_not_the_burst_before() {
     let bundle = rig.connect(source, target, 1.0);
     let driver = rig.add_driver_that_fires_in(&[6], 1.0);
     let gate = settings(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver);
-    rig.replace(plan(vec![placement(gate, driver, None)], vec![subscription(1, 0)], vec![(bundle, 1)])).unwrap();
+    rig.replace(plan(vec![placement(gate, driver, None)], vec![vec![0]], vec![(bundle, 1)])).unwrap();
     let received: Vec<f32> = (0..11)
         .map(|_| {
             rig.run_burst();
@@ -788,7 +774,7 @@ fn every_refusal_changes_nothing() {
             rest_bursts: 1,
         },
     );
-    rig.replace(plan(vec![placement(gate, driver, None)], vec![subscription(1, 0)], vec![(bundle, 1)]))
+    rig.replace(plan(vec![placement(gate, driver, None)], vec![vec![0]], vec![(bundle, 1)]))
         .unwrap();
     rig.run_burst();
     let before = rig.fingerprint();
@@ -798,75 +784,65 @@ fn every_refusal_changes_nothing() {
 
     let mut refused: Vec<(&str, Replace, fn(&ConnectomeReshapeError<Fiq>) -> bool)> = Vec::new();
     refused.push((
-        "list 0",
-        plan(vec![placement(gate, driver, None)], vec![subscription(0, 0)], vec![]),
-        |e| {
-            matches!(
-                e,
-                ConnectomeReshapeError::ModulationSubscriptionRefused(SubscriptionError::ListZero { index: 0 })
-            )
-        },
-    ));
-    refused.push((
         "a modulator that does not exist",
-        plan(vec![placement(gate, driver, None)], vec![subscription(1, 4)], vec![]),
-        |e| {
-            matches!(
-                e,
-                ConnectomeReshapeError::ModulationSubscriptionRefused(SubscriptionError::ModulatorOutOfRange { index: 0 })
-            )
-        },
+        plan(vec![placement(gate, driver, None)], vec![vec![4]], vec![]),
+        |e| matches!(e, ConnectomeReshapeError::ModulationListUnknownModulator(unknown) if unknown.quant_to_usize() == 4),
     ));
     refused.push((
         "a mapping that does not exist",
-        plan(vec![placement(gate, driver, None)], vec![subscription(1, 0)], vec![(missing_bundle, 1)]),
+        plan(vec![placement(gate, driver, None)], vec![vec![0]], vec![(missing_bundle, 1)]),
         |e| matches!(e, ConnectomeReshapeError::ModulationUnknownMapping(_)),
     ));
     refused.push((
         "a previous position that does not exist",
-        plan(vec![placement(gate, driver, Some(3))], vec![subscription(1, 0)], vec![(bundle, 1)]),
+        plan(vec![placement(gate, driver, Some(3))], vec![vec![0]], vec![(bundle, 1)]),
         |e| matches!(e, ConnectomeReshapeError::ModulationUnknownPrevious(_)),
     ));
     refused.push((
         "a previous position named twice",
         plan(
             vec![placement(gate, driver, Some(0)), placement(gate, driver, Some(0))],
-            vec![subscription(1, 0)],
+            vec![vec![0]],
             vec![(bundle, 1)],
         ),
         |e| matches!(e, ConnectomeReshapeError::ModulationPreviousNamedTwice(_)),
     ));
     refused.push((
         "a timing of its own on a driver of two neurons",
-        plan(vec![placement(timed, wide, None)], vec![subscription(1, 0)], vec![(bundle, 1)]),
+        plan(vec![placement(timed, wide, None)], vec![vec![0]], vec![(bundle, 1)]),
         |e| matches!(e, ConnectomeReshapeError::ModulationDriverNeedsOneNeuron(_)),
     ));
     refused.push((
         "a mapping on list 0",
-        plan(vec![placement(gate, driver, None)], vec![subscription(1, 0)], vec![(bundle, 0)]),
+        plan(vec![placement(gate, driver, None)], vec![vec![0]], vec![(bundle, 0)]),
         |e| matches!(e, ConnectomeReshapeError::ModulationTargetListIsNone),
     ));
     refused.push((
-        "a mapping on a list nobody is subscribed to",
-        plan(vec![placement(gate, driver, None)], vec![subscription(1, 0)], vec![(bundle, 2)]),
-        |e| matches!(e, ConnectomeReshapeError::ModulationTargetListHasNoSubscription),
+        "a mapping on a list that does not exist",
+        plan(vec![placement(gate, driver, None)], vec![vec![0]], vec![(bundle, 2)]),
+        |e| matches!(e, ConnectomeReshapeError::ModulationTargetListDoesNotFit),
     ));
-    let mut memory_area_of_another_model = plan(vec![placement(memory_freeze, driver, None)], vec![subscription(1, 0)], vec![]);
-    memory_area_of_another_model.memory_areas = vec![(target, MemoryModulationIndex::new(1))];
     refused.push((
-        "a memory area that is not of the memory neuron model",
-        memory_area_of_another_model,
-        |e| matches!(e, ConnectomeReshapeError::ModulationNeuronModelHasNone(_)),
+        "a mapping on a list that holds no kind that acts on mappings",
+        plan(vec![placement(memory_freeze, driver, None)], vec![vec![0]], vec![(bundle, 1)]),
+        |e| matches!(e, ConnectomeReshapeError::ModulationTargetListDoesNotFit),
+    ));
+    let mut ordinary_area_with_a_freeze = plan(vec![placement(memory_freeze, driver, None)], vec![vec![0]], vec![]);
+    ordinary_area_with_a_freeze.areas = vec![(target, ModulatorListIndex::new(1))];
+    refused.push((
+        "an ordinary area on a list for memory areas",
+        ordinary_area_with_a_freeze,
+        |e| matches!(e, ConnectomeReshapeError::ModulationTargetListDoesNotFit),
     ));
     let single = settings(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::Own { duration_bursts: 2, rest_bursts: 1 });
     refused.push((
         "two timings of their own on one driver",
-        plan(vec![placement(single, driver, None), placement(timed, driver, None)], vec![subscription(1, 0), subscription(1, 1)], vec![(bundle, 1)]),
+        plan(vec![placement(single, driver, None), placement(timed, driver, None)], vec![vec![0, 1]], vec![(bundle, 1)]),
         |e| matches!(e, ConnectomeReshapeError::ModulationDriverHasTwoTimings(_)),
     ));
     refused.push((
         "a driver that does not exist",
-        plan(vec![placement(gate, missing_area, None)], vec![subscription(1, 0)], vec![(bundle, 1)]),
+        plan(vec![placement(gate, missing_area, None)], vec![vec![0]], vec![(bundle, 1)]),
         |e| matches!(e, ConnectomeReshapeError::InvalidCorticalAreaIndex(_)),
     ));
     let mut area_of_another_model = plan(vec![placement(gate, driver, None)], vec![], vec![]);
@@ -877,15 +853,15 @@ fn every_refusal_changes_nothing() {
         ModulatorTiming::FollowsDriver,
     );
     area_of_another_model.modulators = vec![placement(threshold, driver, None)];
-    area_of_another_model.subscriptions = vec![subscription(1, 0)];
-    area_of_another_model.neuron_areas = vec![(power_area, NeuronModulationIndex::new(1))];
+    area_of_another_model.lists = vec![vec![ModulatorIndex::new(0)]];
+    area_of_another_model.areas = vec![(power_area, ModulatorListIndex::new(1))];
     refused.push((
         "a target of a neuron model without modulators",
         area_of_another_model,
         |e| matches!(e, ConnectomeReshapeError::ModulationNeuronModelHasNone(_)),
     ));
-    let mut target_that_does_not_exist = plan(vec![placement(threshold, driver, None)], vec![subscription(1, 0)], vec![]);
-    target_that_does_not_exist.neuron_areas = vec![(missing_area, NeuronModulationIndex::new(1))];
+    let mut target_that_does_not_exist = plan(vec![placement(threshold, driver, None)], vec![vec![0]], vec![]);
+    target_that_does_not_exist.areas = vec![(missing_area, ModulatorListIndex::new(1))];
     refused.push((
         "a target area that does not exist",
         target_that_does_not_exist,
@@ -895,7 +871,7 @@ fn every_refusal_changes_nothing() {
         "a mapping with two lists",
         plan(
             vec![placement(gate, driver, None)],
-            vec![subscription(1, 0), subscription(2, 0)],
+            vec![vec![0], vec![0]],
             vec![(bundle, 1), (bundle, 2)],
         ),
         |e| matches!(e, ConnectomeReshapeError::ModulationTargetNamedTwice),
@@ -908,9 +884,9 @@ fn every_refusal_changes_nothing() {
         assert_eq!(rig.fingerprint(), before, "{what} changed something");
     }
     // A modulator without a timing of its own may share the driver of one with a timing
-    let shared = plan(vec![placement(gate, driver, None), placement(single, driver, None)], vec![subscription(1, 0), subscription(1, 1)], vec![(bundle, 1)]);
+    let shared = plan(vec![placement(gate, driver, None), placement(single, driver, None)], vec![vec![0, 1]], vec![(bundle, 1)]);
     rig.replace(shared).unwrap();
-    rig.replace(plan(vec![placement(gate, driver, None)], vec![subscription(1, 0)], vec![(bundle, 1)])).unwrap();
+    rig.replace(plan(vec![placement(gate, driver, None)], vec![vec![0]], vec![(bundle, 1)])).unwrap();
     // And the engine still does what it did: the level of the burst after the driver fired in burst 3 is read after burst 3 ran
     let mut open = Vec::new();
     for _ in 0..5 {
@@ -929,11 +905,11 @@ fn memory_levels_follow_their_drivers_without_a_memory_area() {
     let mut rig = Rig::new(1);
     let driver = rig.add_driver_that_fires_in(&[4], 1.0);
     let freeze = settings(ModulatorKind::MemoryFreeze, 100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver);
-    rig.replace(plan(vec![placement(freeze, driver, None)], vec![subscription(1, 0)], vec![])).unwrap();
+    rig.replace(plan(vec![placement(freeze, driver, None)], vec![vec![0]], vec![])).unwrap();
     let frozen: Vec<bool> = (0..7)
         .map(|_| {
             rig.run_burst();
-            rig.engine.rayon_data.modulation.levels().memory(MemoryModulationIndex::<u16>::quant_from_usize_unchecked(1)).is_frozen()
+            rig.engine.rayon_data.modulation.levels().memory(ModulatorListIndex::<u16>::new(1)).is_frozen()
         })
         .collect();
     // The driver fires in burst 4, so the level of that burst is frozen
@@ -950,7 +926,7 @@ fn a_driver_stimulated_while_it_rests_counts_for_that_burst_only() {
     let bundle = rig.connect(source, target, 1.0);
     let driver = rig.add_driver_fed_by_power();
     let gate = settings(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::Own { duration_bursts: 2, rest_bursts: 3 });
-    rig.replace(plan(vec![placement(gate, driver, None)], vec![subscription(1, 0)], vec![(bundle, 1)])).unwrap();
+    rig.replace(plan(vec![placement(gate, driver, None)], vec![vec![0]], vec![(bundle, 1)])).unwrap();
     let mut fired = Vec::new();
     let mut open = Vec::new();
     for burst in 0..11 {
@@ -1058,14 +1034,7 @@ fn threads_do_not_change_fires_or_levels() {
                     None,
                 ),
             ];
-            let subscriptions = vec![
-                subscription(1, 0),
-                subscription(1, 1),
-                subscription(2, 2),
-                subscription(2, 1),
-                subscription(2, 3),
-            ];
-            rig.replace(plan(plans, subscriptions, vec![(a, 1), (b, 2), (c, 2)])).unwrap();
+            rig.replace(plan(plans, vec![vec![0, 1], vec![2, 1, 3]], vec![(a, 1), (b, 2), (c, 2)])).unwrap();
             let mut history: Vec<Vec<u32>> = Vec::new();
             for _ in 0..200 {
                 rig.run_burst();

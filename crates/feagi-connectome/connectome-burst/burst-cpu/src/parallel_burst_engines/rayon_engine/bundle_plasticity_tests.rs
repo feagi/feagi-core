@@ -11,7 +11,7 @@ use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, C
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeStepAxonBundlePlasticityReplace, ConnectomeReshapeStepResultantEnum,
 };
-use connectome_basis::modulation::{MappingModulationIndex, ModulatorKind, ModulatorStrength, ModulatorTiming};
+use connectome_basis::modulation::{ModulatorKind, ModulatorListIndex, ModulatorStrength, ModulatorTiming};
 use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleError, PlasticityRuleSettings, PlasticityWindow};
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
@@ -540,7 +540,7 @@ fn a_bundle_with_a_list_of_modulators_keeps_it() {
         .get(target)
         .unwrap()
         .modulation;
-    assert!(modulation != MappingModulationIndex::NONE, "it has a list");
+    assert!(modulation != ModulatorListIndex::NONE, "it has a list");
     brain.replaced(target, with_rule(&gentle(), |rule| rule.window = window(40)));
     let after = brain
         .engine

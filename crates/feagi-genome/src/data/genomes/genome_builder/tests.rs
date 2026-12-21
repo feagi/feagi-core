@@ -411,7 +411,7 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             Error::LeakRegulationRefused(_) => Some("LeakRefused"),
             Error::LeakRegulationNeuronModelHasNone(_) => Some("LeakNotOfThisNeuronModel"),
             // Genomes hold no modulators yet
-            Error::ModulationSubscriptionRefused(_)
+            Error::ModulationListUnknownModulator(_)
             | Error::ModulationUnknownMapping(_)
             | Error::ModulationUnknownPrevious(_)
             | Error::ModulationPreviousNamedTwice(_)
@@ -419,7 +419,7 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             | Error::ModulationNeuronModelHasNone(_)
             | Error::ModulationDriverHasTwoTimings(_)
             | Error::ModulationTargetListIsNone
-            | Error::ModulationTargetListHasNoSubscription
+            | Error::ModulationTargetListDoesNotFit
             | Error::ModulationTargetNamedTwice => None,
             Error::MappingSourceIsMemory(_) => Some("MappingSourceIsMemory"),
             Error::LearnedMappingSourceNotMemory(_) => Some("LearnedMappingSourceNotMemory"),

@@ -8,10 +8,7 @@ use super::plastic_synapses_tests::{add_cortical_area, fire, run_burst, Area, Fi
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditQueryLearnedMapping, ConnectomeEditResultantEnum, LearnedMappingReport};
 use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLearnedMappingAdd};
-use connectome_basis::modulation::{
-    step_modulators, DriverCommand, DriverFiring, LevelsMut, MappingModulation, MappingModulationIndex, MemoryModulation, ModulatorIndex,
-    ModulatorKind, ModulatorSettings, ModulatorState, ModulatorStrength, ModulatorTiming, NeuronModulation, Subscription,
-};
+use connectome_basis::modulation::{ModulatorKind, ModulatorListIndex, ModulatorStrength, ModulatorTiming};
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
@@ -249,33 +246,6 @@ pub(super) fn input_of(brain: &Brain, destination: usize, neuron: usize, place: 
     data.neuron_input_slots.float_32.store()[inputs.start.quant_to_usize() + place].deref()
 }
 
-/// A reward modulator that fires or not, as the levels of the lists of mappings: list 1 has the reward
-pub(super) fn reward_levels(is_given: bool) -> Vec<MappingModulation> {
-    let settings = [ModulatorSettings::new(
-        ModulatorKind::Reward,
-        100.0,
-        ModulatorStrength::Fixed,
-        ModulatorTiming::FollowsDriver,
-        None,
-    )
-    .unwrap()];
-    let mut states = vec![ModulatorState::IDLE];
-    let mut commands = vec![DriverCommand::Free];
-    let firing = [DriverFiring {
-        fired: is_given,
-        potential: 1.0,
-    }];
-    let subscriptions = [Subscription {
-        list: 1u32,
-        modulator: ModulatorIndex::new(0),
-    }];
-    let mut levels = vec![MappingModulation::NONE; 2];
-    let (mut of_neurons, mut of_memory) = ([NeuronModulation::NONE], [MemoryModulation::NONE]);
-    let tables = LevelsMut::new(&mut levels, &mut of_neurons, &mut of_memory);
-    step_modulators(&settings, &mut states, &firing, &subscriptions, tables, &mut commands);
-    levels
-}
-
 /// Gives the learned mapping the list with the reward, and sets what the reward is now
 pub(super) fn give_reward_list(brain: &mut Brain, from: usize, to: usize) {
     let (from, to) = (brain.area(from), brain.area(to));
@@ -287,7 +257,7 @@ pub(super) fn give_reward_list(brain: &mut Brain, from: usize, to: usize) {
         .iter_mut()
         .find(|m| m.source == from && m.destination == to)
         .unwrap();
-    mapping.modulation = MappingModulationIndex::new(1);
+    mapping.modulation = ModulatorListIndex::new(1);
 }
 
 /// The window of a mapping is covered in the new engine one burst before the old core's is, as the engine runs a burst later than the harness.
@@ -308,7 +278,7 @@ pub(super) fn hold_learning_back(brain: &mut Brain, from: usize, to: usize, wind
 }
 
 pub(super) fn set_reward(brain: &mut Brain, is_given: bool) {
-    brain.engine.rayon_data.modulation.set_mapping_levels(reward_levels(is_given));
+    brain.engine.rayon_data.modulation.set_lists_for_tests(&[&[(ModulatorKind::Reward, if is_given { 1.0 } else { 0.0 })]]);
 }
 
 /// The usual scene: a source of 4 neurons that fire when told, and a memory area that watches it

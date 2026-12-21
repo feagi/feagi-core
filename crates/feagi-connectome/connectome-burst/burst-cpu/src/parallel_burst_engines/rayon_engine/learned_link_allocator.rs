@@ -136,11 +136,11 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 
     /// If a learned mapping at either end of this area has a list of modulators
     pub(super) fn has_learned_mapping_list(&self, area: Area<FIQ>, data: &RayonConnectome<FIQ>) -> bool {
-        use connectome_basis::modulation::MappingModulationIndex;
+        use connectome_basis::modulation::ModulatorListIndex;
         data.learned_mappings
             .mappings
             .iter()
-            .any(|mapping| (mapping.source == area || mapping.destination == area) && mapping.modulation != MappingModulationIndex::NONE)
+            .any(|mapping| (mapping.source == area || mapping.destination == area) && mapping.modulation != ModulatorListIndex::NONE)
     }
 
     /// Takes the learned mappings at either end of the area, which is not in the allocator any more. The slots they took at a destination that

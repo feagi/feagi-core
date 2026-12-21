@@ -450,7 +450,7 @@ mod reshaping {
     };
     use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlots, PerNeuronUbiquitousFlags};
     use connectome_basis::leak_regulation::LeakRegulationIndex;
-    use connectome_basis::modulation::{MemoryModulationIndex, NeuronModulationIndex};
+    use connectome_basis::modulation::ModulatorListIndex;
     use burst_basis::connectome_reshaping::{
         ConnectomeReshapeError, ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStep, ConnectomeReshapeStepCorticalAreaAdd,
         ConnectomeReshapeStepHandler, ConnectomeReshapeStepLeakRegulationSet, ConnectomeReshapeStepModulationReplace, ConnectomeReshapingAllocator,
@@ -559,8 +559,7 @@ mod reshaping {
                 neuron_model_quant_identifier: kind,
                 cortical_flags,
                 leak_regulation: LeakRegulationIndex::NONE,
-                neuron_modulation: NeuronModulationIndex::NONE,
-                memory_modulation: MemoryModulationIndex::NONE,
+                modulation: ModulatorListIndex::NONE,
                 delayed_inputs: None,
                 first_group,
                 visualization_start: (visualization_kind == RayonVisualizedAreaKind::EveryNeuron).then_some(visualization_start_index),

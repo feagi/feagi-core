@@ -9,7 +9,7 @@ use super::leak_regulation::RayonLeakRegulation;
 use super::kept_charges::AreasWithCharges;
 use super::modulation::{scale_output, RayonModulation};
 use connectome_basis::leak_regulation::LeakRegulationIndex;
-use connectome_basis::modulation::{MappingModulationIndex, MemoryModulationIndex, ModulatedStrength, NeuronModulationIndex};
+use connectome_basis::modulation::{ModulatedStrength, ModulatorListIndex};
 use connectome_basis::neuron_layout::NeuronLayoutEnum;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex};
 use connectome_basis::neuron_models::model_basis::NeuronModel;
@@ -62,7 +62,7 @@ pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
     pub phase_1_cortical_dynamics: RayonPhase1CorticalDynamics<FIQ>,
     pub phase_2_neuron_dynamics: RayonPhase2NeuronDynamics<FIQ>,
     pub phase_3_visualization: RayonPhase3Visualization<FIQ>,
-    /// The levels of the modulators, written only by the level step
+    /// The modulators and their signals, written only by the phase of the modulators
     pub modulation: RayonModulation,
     /// The areas whose leak is not just a fixed share, and the state of their homeostats
     pub leak_regulation: RayonLeakRegulation,
@@ -219,7 +219,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                 let table = &cortical_lookups[*area];
                 MemoryGate {
                     is_frozen: is_learning_frozen(table, &cortical_model_data.memory_fire_hashing_32_bit, &levels),
-                    is_formation_blocked: levels.memory(table.memory_modulation).formation().is_closed(),
+                    is_formation_blocked: levels.memory(table.modulation).formation().is_closed(),
                 }
             },
         );
@@ -505,8 +505,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             .run_phase_2c(&self.phase_2_neuron_dynamics.neuron_flags, &self.neuron_model_data.memory_fire_hashing_32_bit);
     }
 
-    /// The drivers of modulators that fired in this burst become the levels everything reads from now on. Must
-    /// run after the synapses, which still read the levels of the burst before, and before the consolidation, as
+    /// What the drivers of modulators did in this burst becomes the signals everything reads from now on. Must
+    /// run after the synapses, which still read those of the burst before, and before the consolidation, as
     /// a leak that changed already acts on it
     pub(super) fn burst_phase_modulators(&mut self) {
         self.leak_regulation.count_burst();
@@ -617,7 +617,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         SourceNM: RayonNeuronModel,
         DestinationQuant: RayonInputSlotQuant,
     {
-        // The levels of the burst before, the same for the whole axon bundle
+        // From the burst before, the same for the whole axon bundle
         let transmission = self.modulation.transmission(axon_bundle.modulation);
         let start = axon_bundle.engine_synapse_start;
         let end = EngineSynapseIndex::new(start.deref() + axon_bundle.number_synapses.deref());
@@ -787,7 +787,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         if area.leak_regulation != LeakRegulationIndex::NONE {
             // Its leak can change with this burst, so it leaks here and not at the end of its own step
             let local_index = area.engine_neuron_index_to_local_index(neuron_index).quant_to_usize();
-            let modulation = self.modulation.levels().neuron(area.neuron_modulation);
+            let modulation = self.modulation.levels().neuron(area.modulation);
             self.leak_regulation.leak(area.leak_regulation, local_index, flags.scratch_is_firing(), &modulation, potential);
         }
         if takes_input {
@@ -998,10 +998,8 @@ pub struct RayonTableCorticalElement<FIQ: FeagiIndexQuantization> {
     pub cortical_flags: CorticalAreaUbiquitousFlags,
     /// Set if the leak of the area is not just a fixed share. Its neurons then leak in phase 6, and not in phase 2
     pub leak_regulation: LeakRegulationIndex<FIQ::CorticalAreaIndexCountQuant>,
-    /// Which list of modulators the neurons of the area use. `NONE` for no modulators
-    pub neuron_modulation: NeuronModulationIndex<FIQ::CorticalAreaIndexCountQuant>,
-    /// Which list of modulators the memory area uses. `NONE` for no modulators
-    pub memory_modulation: MemoryModulationIndex<FIQ::CorticalAreaIndexCountQuant>,
+    /// Which list of modulators the area uses, for its neurons or as a memory area. `NONE` for no modulators
+    pub modulation: ModulatorListIndex<FIQ::CorticalAreaIndexCountQuant>,
     /// The first of its groups of neurons in the firing phase
     pub first_group: NeuronGroupIndex<FIQ::NeuronIndexCountQuant>,
     /// Where its first group goes in the visualization. None if the area shows as a single voxel
@@ -1048,7 +1046,7 @@ pub struct RayonTableAxonBundleElement<FIQ: FeagiIndexQuantization> {
     pub model_axon_bundle_quant_start: SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>,
     pub synapse_model_quant_identifier: SMV2VDefinition,
     /// Which list of modulators this mapping entry uses. `NONE` for no modulators
-    pub modulation: MappingModulationIndex<FIQ::AxonBundleIndexCountQuant>,
+    pub modulation: ModulatorListIndex<FIQ::AxonBundleIndexCountQuant>,
     // axon bundle flags
 }
 

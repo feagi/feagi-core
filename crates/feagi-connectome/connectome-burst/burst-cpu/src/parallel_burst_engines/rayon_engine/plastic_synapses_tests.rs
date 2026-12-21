@@ -13,10 +13,7 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use burst_basis::multi_engine::BurstEngineIndex;
-use connectome_basis::modulation::{
-    step_modulators, DriverCommand, DriverFiring, LevelsMut, MappingModulation, MappingModulationIndex, MemoryModulation, ModulatorIndex,
-    ModulatorKind, ModulatorSettings, ModulatorState, ModulatorStrength, ModulatorTiming, NeuronModulation, Subscription,
-};
+use connectome_basis::modulation::{ModulatorKind, ModulatorListIndex};
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
@@ -142,13 +139,10 @@ impl Play {
         }
     }
 
-    /// The modulators of the mapping in their order, and the fires of their drivers
-    fn modulators(&self) -> Vec<(ModulatorSettings, &'static str)> {
+    /// The modulators of the mapping in their order, with what they say while their driver fires, and the fires of their drivers
+    fn modulators(&self) -> Vec<(ModulatorKind, f32, &'static str)> {
         let of_kind = |kind, percents: &'static [f32], drivers: &'static [&'static str]| {
-            percents.iter().zip(drivers).map(move |(percent, driver)| {
-                let settings = ModulatorSettings::new(kind, *percent, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver, None);
-                (settings.unwrap(), *driver)
-            })
+            percents.iter().zip(drivers).map(move |(percent, driver)| (kind, percent / 100.0, *driver))
         };
         of_kind(ModulatorKind::Reward, self.reward_percents, self.reward_drivers)
             .chain(of_kind(
@@ -421,8 +415,6 @@ fn run_all_plays() -> Vec<Vec<u64>> {
     add_mapping(&mut engine, fixed);
 
     let mut mappings = vec![];
-    let mut modulators = vec![];
-    let mut subscriptions = vec![];
     for (number, play) in recorded::PLAYS.iter().enumerate() {
         // Sending 0, so that the synapses themselves make nothing fire, as in the recording
         let destination = add_area(&mut engine, play.destinations.len(), 0.0);
@@ -431,45 +423,31 @@ fn run_all_plays() -> Vec<Vec<u64>> {
         let weights = |place: usize| play.start_weights[place % play.start_weights.len()];
         let mapping = add_plastic_mapping(&mut engine, ends.0, ends.1, play.properties(), weights);
 
-        let list = number as u32 + 1;
+        // List 1 belongs to the first one
         engine
             .rayon_data
             .table_axon_bundle
             .axon_bundle_lookups
             .get_mut(mapping.axon_bundle)
             .unwrap()
-            .modulation = MappingModulationIndex::new(list);
-        for modulator in play.modulators() {
-            subscriptions.push(Subscription {
-                list,
-                modulator: ModulatorIndex::new(modulators.len() as u32),
-            });
-            modulators.push(modulator);
-        }
+            .modulation = ModulatorListIndex::new(number as u32 + 1);
         mappings.push((play, source, destination, mapping));
     }
 
-    let settings: Vec<ModulatorSettings> = modulators.iter().map(|(settings, _)| *settings).collect();
-    let mut states = vec![ModulatorState::IDLE; settings.len()];
-    let mut commands = vec![DriverCommand::Free; settings.len()];
-    let mut step = |fired: &dyn Fn(&str) -> bool| {
-        let firing: Vec<DriverFiring> = modulators
-            .iter()
-            .map(|(_, driver)| DriverFiring {
-                fired: fired(driver),
-                potential: 1.0,
-            })
-            .collect();
-        let mut levels = vec![MappingModulation::NONE; recorded::PLAYS.len() + 1];
-        let (mut of_neurons, mut of_memory) = ([NeuronModulation::NONE], [MemoryModulation::NONE]);
-        let tables = LevelsMut::new(&mut levels, &mut of_neurons, &mut of_memory);
-        step_modulators(&settings, &mut states, &firing, &subscriptions, tables, &mut commands);
-        levels
+    let modulators: Vec<_> = recorded::PLAYS.iter().map(Play::modulators).collect();
+    let signals = |burst: Option<usize>| -> Vec<Vec<(ModulatorKind, f32)>> {
+        let fires = |driver: &str| burst.is_some_and(|burst| happens(driver, burst));
+        let signal = |&(kind, signal, driver): &(ModulatorKind, f32, &str)| (kind, if fires(driver) { signal } else { 0.0 });
+        modulators.iter().map(|list| list.iter().map(signal).collect()).collect()
     };
 
     let bursts = recorded::PLAYS[0].digests.len();
     let mut digests = vec![vec![]; recorded::PLAYS.len()];
-    engine.rayon_data.modulation.set_mapping_levels(step(&|_| false));
+    let set_signals = |engine: &mut Engine, burst| {
+        let lists = signals(burst);
+        engine.rayon_data.modulation.set_lists_for_tests(&lists.iter().map(Vec::as_slice).collect::<Vec<_>>());
+    };
+    set_signals(&mut engine, None);
     for burst in 0..bursts {
         for (play, source, destination, mapping) in &mappings {
             for (area, lines) in [(source, play.sources), (destination, play.destinations)] {
@@ -484,7 +462,7 @@ fn run_all_plays() -> Vec<Vec<u64>> {
             digests.push(digest(&mapping.synapses(&engine)));
         }
         // What fires in a burst counts from the next one on
-        engine.rayon_data.modulation.set_mapping_levels(step(&|driver| happens(driver, burst)));
+        set_signals(&mut engine, Some(burst));
     }
     digests
 }

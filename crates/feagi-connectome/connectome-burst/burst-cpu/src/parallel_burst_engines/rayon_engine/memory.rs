@@ -16,7 +16,7 @@ use crate::parallel_burst_engines::rayon_engine::delayed_inputs::RayonDelayedInp
 use crate::parallel_burst_engines::rayon_engine::firing::{FiredNeurons, RayonFiring};
 use crate::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMappings;
 use crate::shared_structs::InverseOutgoingConnectionCount;
-use connectome_basis::modulation::ModulationLevels;
+use crate::modulator_dynamics::ModulationLevels;
 use crate::shared_structs::PerNeuronUbiquitousFlags;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{
     EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex,
@@ -71,7 +71,7 @@ pub(super) fn is_learning_frozen<FIQ: FeagiIndexQuantization>(
     saved: &MemoryCorticalData<FIQ>,
     levels: &ModulationLevels<'_>,
 ) -> bool {
-    saved.get(area.model_cortical_quant_start).is_some_and(|element| element.internal.is_learning_frozen) || levels.memory(area.memory_modulation).is_frozen()
+    saved.get(area.model_cortical_quant_start).is_some_and(|element| element.internal.is_learning_frozen) || levels.memory(area.modulation).is_frozen()
 }
 
 /// A memory that a pattern made fire, for the burst the fire happens in. Learned mappings read these only for an end whose window is not longer

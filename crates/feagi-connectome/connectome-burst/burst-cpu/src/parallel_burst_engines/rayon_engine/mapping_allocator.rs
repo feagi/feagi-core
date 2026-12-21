@@ -13,7 +13,7 @@ use crate::parallel_burst_engines::rayon_engine::memory_limit::{
     bytes_of_bundle_table_element, bytes_per_input_slot, bytes_per_spike_train, bytes_per_synapse, Estimate,
 };
 use crate::shared_structs::{InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots};
-use connectome_basis::modulation::MappingModulationIndex;
+use connectome_basis::modulation::ModulatorListIndex;
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd, ConnectomeReshapeStep, ConnectomeReshapeStepHandler,
     ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
@@ -238,7 +238,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             model_synapse_quant_start,
             model_axon_bundle_quant_start,
             synapse_model_quant_identifier: SM::DEFINITION,
-            modulation: MappingModulationIndex::NONE,
+            modulation: ModulatorListIndex::NONE,
         };
         is_stored &= match reused_axon_bundle {
             Some(slot) => data.table_axon_bundle.axon_bundle_lookups.set(slot, table_element).is_some(),

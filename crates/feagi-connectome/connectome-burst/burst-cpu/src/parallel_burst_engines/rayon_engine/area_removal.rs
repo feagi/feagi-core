@@ -13,7 +13,7 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantVisualizationMoved, ConnectomeReshapeStep, ConnectomeReshapeStepCorticalAreaRemove,
     ConnectomeReshapeStepHandler,
 };
-use connectome_basis::modulation::{MappingModulationIndex, MemoryModulationIndex, NeuronModulationIndex};
+use connectome_basis::modulation::ModulatorListIndex;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelNeuronQuantIndex};
 use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
@@ -59,14 +59,14 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         let Some(table) = data.table_cortical.cortical_lookups.get(*index) else {
             return Some(CorticalAreaRemovalRefusal::AreaMissing);
         };
-        if table.neuron_modulation != NeuronModulationIndex::NONE || table.memory_modulation != MemoryModulationIndex::NONE {
+        if table.modulation != ModulatorListIndex::NONE {
             return Some(CorticalAreaRemovalRefusal::AreaHasModulatorList);
         }
         let has_list = |bundle: &EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>| {
             data.table_axon_bundle
                 .axon_bundle_lookups
                 .get(*bundle)
-                .is_some_and(|table| table.modulation != MappingModulationIndex::NONE)
+                .is_some_and(|table| table.modulation != ModulatorListIndex::NONE)
         };
         if details.incoming_axon_bundles.iter().chain(&details.outgoing_axon_bundles).any(has_list) || self.has_learned_mapping_list(*index, data) {
             return Some(CorticalAreaRemovalRefusal::BundleHasMappingList);

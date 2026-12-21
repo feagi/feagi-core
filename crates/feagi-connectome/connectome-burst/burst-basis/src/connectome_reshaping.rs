@@ -5,9 +5,7 @@
 
 use crate::connectome_editing::{AxonBundleRemovalRefusal, CorticalAreaRemovalRefusal, ConnectomeEditEnum, ConnectomeEditResultantEnum, EngineConnectomeData};
 use connectome_basis::leak_regulation::{LeakRegulationError, LeakRegulationSettings};
-use connectome_basis::modulation::{
-    MappingModulationIndex, MemoryModulationIndex, ModulatorIndex, ModulatorSettings, NeuronModulationIndex, Subscription, SubscriptionError,
-};
+use connectome_basis::modulation::{ModulatorIndex, ModulatorListIndex, ModulatorSettings};
 use connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMNeurogenesisStorageOrGeneratorTag};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
@@ -350,12 +348,12 @@ pub struct ConnectomeReshapeResultantMemoryInputRemove;
 /// nothing was changed
 pub struct ConnectomeReshapeStepModulationReplace<FIQ: FeagiIndexQuantization> {
     pub modulators: Vec<ModulatorPlacement<FIQ>>,
-    /// Sorted by list, then in the order of the genome, as that decides the last digit
-    pub subscriptions: Vec<Subscription<FIQ::CorticalAreaIndexCountQuant>>,
-    /// Which list each target uses. A target that isn't here has none. Areas of the legacy neuron model only
-    pub neuron_areas: Vec<(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, NeuronModulationIndex<FIQ::CorticalAreaIndexCountQuant>)>,
-    pub memory_areas: Vec<(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, MemoryModulationIndex<FIQ::CorticalAreaIndexCountQuant>)>,
-    pub mappings: Vec<(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, MappingModulationIndex<FIQ::AxonBundleIndexCountQuant>)>,
+    /// The first is list 1, as list 0 holds no modulators. Each in the order of the genome, as that decides the last digit. Several
+    /// targets may use the same one
+    pub lists: Vec<Vec<ModulatorIndex<FIQ::CorticalAreaIndexCountQuant>>>,
+    /// Which list each target uses. A target that isn't here has none. Areas of the legacy neuron model and memory areas only
+    pub areas: Vec<(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, ModulatorListIndex<FIQ::CorticalAreaIndexCountQuant>)>,
+    pub mappings: Vec<(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, ModulatorListIndex<FIQ::AxonBundleIndexCountQuant>)>,
 }
 
 /// One modulator of a plan
@@ -463,8 +461,8 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     ExceedsIndexQuantization,
     #[error("The stored synapse data does not match its connectivity rule. Nothing was changed")]
     InvalidSynaptogenesis,
-    #[error("The modulator plan is refused: {0}. Nothing was changed")]
-    ModulationSubscriptionRefused(SubscriptionError),
+    #[error("A list of modulators names modulator {0}, which does not exist. Nothing was changed")]
+    ModulationListUnknownModulator(ModulatorIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("The modulator plan names mapping {0}, which does not exist. Nothing was changed")]
     ModulationUnknownMapping(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
     #[error("The modulator plan names a previous position {0} that does not exist. Nothing was changed")]
@@ -479,8 +477,8 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     ModulationDriverHasTwoTimings(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("A target names list 0, which holds no modulators. Nothing was changed")]
     ModulationTargetListIsNone,
-    #[error("A target names a list that no modulator of its kind is subscribed to. Nothing was changed")]
-    ModulationTargetListHasNoSubscription,
+    #[error("A target names a list that does not exist, or that holds no modulator of a kind that acts on it. Nothing was changed")]
+    ModulationTargetListDoesNotFit,
     #[error("The modulator plan gives one target two lists. Nothing was changed")]
     ModulationTargetNamedTwice,
     #[error("The leak settings are refused: {0}. Nothing was changed")]

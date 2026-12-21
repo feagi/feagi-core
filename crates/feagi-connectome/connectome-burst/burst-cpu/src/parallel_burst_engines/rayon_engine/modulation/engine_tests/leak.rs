@@ -10,7 +10,6 @@ use connectome_basis::leak_regulation::{
     leak_charge, step_leak_homeostat, LeakHomeostat, LeakHomeostatNeuron, LeakHomeostatSettings, LeakRegulationIndex,
     LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
-use connectome_basis::modulation::NeuronModulationIndex;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 
 fn defaults() -> LeakHomeostatSettings {
@@ -227,14 +226,14 @@ fn a_leak_modulator_on_a_homeostat_multiplies_the_leak_of_the_burst_after_its_dr
     rig.run_burst();
     set_leak(&mut rig, target, 0.02, Some(settings)).unwrap();
     // The leak doubles (+100%) and the constant leak triples (+200%) while the driver fires; the constant leak has its own modulator
-    let leak = ModulatorSettings::new(ModulatorKind::Leak, 100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver, None).unwrap();
-    let constant = ModulatorSettings::new(ModulatorKind::ConstantLeak, 200.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver, None).unwrap();
+    let leak = ModulatorSettings::new(ModulatorKind::Leak, 100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver).unwrap();
+    let constant = ModulatorSettings::new(ModulatorKind::ConstantLeak, 200.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver).unwrap();
     let mut step = plan(
         vec![placement(leak, driver, None), placement(constant, driver, None)],
-        vec![subscription(1, 0), subscription(1, 1)],
+        vec![vec![0, 1]],
         vec![],
     );
-    step.neuron_areas = vec![(target, NeuronModulationIndex::new(1))];
+    step.areas = vec![(target, ModulatorListIndex::new(1))];
     rig.replace(step).unwrap();
 
     let mut driver_fired = [false; 61];
@@ -293,10 +292,10 @@ fn taking_each_leak_away_again_gives_the_area_back_to_phase_2() {
     settings.rate_ema_tau_bursts = 10.0;
     let (mut rig, target) = driven_neuron(0.3, 0.1, 1.0e9);
     let driver = rig.add_driver_that_fires_in(&[3], 1.0);
-    let leak = ModulatorSettings::new(ModulatorKind::Leak, 100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver, None).unwrap();
+    let leak = ModulatorSettings::new(ModulatorKind::Leak, 100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver).unwrap();
     // Only a list: an area with a modulator of the leak is regulated without any settings
-    let mut step = plan(vec![placement(leak, driver, None)], vec![subscription(1, 0)], vec![]);
-    step.neuron_areas = vec![(target, NeuronModulationIndex::new(1))];
+    let mut step = plan(vec![placement(leak, driver, None)], vec![vec![0]], vec![]);
+    step.areas = vec![(target, ModulatorListIndex::new(1))];
     rig.replace(step).unwrap();
     assert_ne!(regulation_of(&rig, target), LeakRegulationIndex::NONE, "a modulator of the leak is enough");
     set_leak(&mut rig, target, 0.0, Some(settings)).unwrap();
@@ -305,8 +304,8 @@ fn taking_each_leak_away_again_gives_the_area_back_to_phase_2() {
         rig.run_burst();
     }
     // The list goes: the settings stay
-    let mut gone = plan(vec![placement(leak, driver, Some(0))], vec![subscription(1, 0)], vec![]);
-    gone.neuron_areas = vec![];
+    let mut gone = plan(vec![placement(leak, driver, Some(0))], vec![vec![0]], vec![]);
+    gone.areas = vec![];
     rig.replace(gone).unwrap();
     assert_ne!(regulation_of(&rig, target), LeakRegulationIndex::NONE, "its settings keep it regulated");
     let (average, _) = state(&rig, target, 0).unwrap();
@@ -437,9 +436,9 @@ fn threads_do_not_change_a_single_bit_of_a_regulated_area() {
             homeostat.arm_bursts = 20;
             homeostat.rate_ema_tau_bursts = 8.0;
             set_leak(&mut rig, target, 0.01, Some(homeostat)).unwrap();
-            let leak = ModulatorSettings::new(ModulatorKind::Leak, 50.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver, None).unwrap();
-            let mut step = plan(vec![placement(leak, driver, None)], vec![subscription(1, 0)], vec![]);
-            step.neuron_areas = vec![(target, NeuronModulationIndex::new(1))];
+            let leak = ModulatorSettings::new(ModulatorKind::Leak, 50.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver).unwrap();
+            let mut step = plan(vec![placement(leak, driver, None)], vec![vec![0]], vec![]);
+            step.areas = vec![(target, ModulatorListIndex::new(1))];
             rig.replace(step).unwrap();
             let mut trace = Vec::new();
             for _ in 0..80 {

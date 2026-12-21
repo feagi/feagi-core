@@ -8,7 +8,7 @@ use burst_basis::connectome_editing::AxonBundleRemovalRefusal;
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantAxonBundleRemove, ConnectomeReshapeStep, ConnectomeReshapeStepAxonBundleRemove, ConnectomeReshapeStepHandler,
 };
-use connectome_basis::modulation::MappingModulationIndex;
+use connectome_basis::modulation::ModulatorListIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
@@ -42,7 +42,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         let Some(table) = data.table_axon_bundle.axon_bundle_lookups.get(*bundle) else {
             return Some(AxonBundleRemovalRefusal::Missing);
         };
-        if table.modulation != MappingModulationIndex::NONE {
+        if table.modulation != ModulatorListIndex::NONE {
             return Some(AxonBundleRemovalRefusal::HasMappingList);
         }
         None

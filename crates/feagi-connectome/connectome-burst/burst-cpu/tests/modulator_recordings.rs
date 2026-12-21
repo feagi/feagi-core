@@ -15,7 +15,7 @@ use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
 use connectome_basis::modulation::{
-    MappingModulationIndex, ModulatorIndex, ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTiming, Subscription,
+    ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming,
 };
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
@@ -354,40 +354,26 @@ fn run_new(spec: &Spec) -> Vec<Vec<bool>> {
                     },
                     None => ModulatorTiming::FollowsDriver,
                 },
-                None,
             )
             .unwrap(),
             driver: drivers[index],
             previous: None,
         })
         .collect();
-    let mut subscriptions = Vec::new();
+    let mut lists: Vec<Vec<ModulatorIndex<u16>>> = Vec::new();
     let mut mappings = Vec::new();
     for (mapping, bundle) in bundles.iter().enumerate() {
-        let listed: Vec<u16> = spec
-            .modulators
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| m.mappings.contains(&mapping))
-            .map(|(i, _)| i as u16)
-            .collect();
-        if listed.is_empty() {
-            continue;
-        }
-        let list = mappings.len() as u16 + 1;
-        mappings.push((*bundle, MappingModulationIndex::new(list)));
-        for modulator in listed {
-            subscriptions.push(Subscription {
-                list,
-                modulator: ModulatorIndex::new(modulator),
-            });
+        let listed = spec.modulators.iter().enumerate().filter(|(_, m)| m.mappings.contains(&mapping));
+        let listed: Vec<_> = listed.map(|(index, _)| ModulatorIndex::new(index as u16)).collect();
+        if !listed.is_empty() {
+            lists.push(listed);
+            mappings.push((*bundle, ModulatorListIndex::new(lists.len() as u16)));
         }
     }
     let plan = ConnectomeReshapeStepModulationReplace {
         modulators: placements,
-        subscriptions,
-        neuron_areas: vec![],
-        memory_areas: vec![],
+        lists,
+        areas: vec![],
         mappings,
     };
     new.edit(plan.into());

@@ -7,7 +7,7 @@
 //! mapped to fires in burst `c + 1`. A memory area then sees that fire at the start of burst `c + 2`, and its neuron fires in `c + 3`
 #![cfg(all(feature = "burst-cpu", feature = "allow-reshape-edits"))]
 
-use connectome_basis::modulation::{MemoryModulationIndex, ModulatorIndex, ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTiming, Subscription};
+use connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming};
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
@@ -387,12 +387,11 @@ impl Brain {
 
     /// Subscribes the area to a `memory.formation` modulator of -100%, which follows the fires of `driver`
     fn close_formation(&mut self, memory: &Memory, driver: &Area) {
-        let settings = ModulatorSettings::new(ModulatorKind::MemoryFormation, -100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver, None).unwrap();
+        let settings = ModulatorSettings::new(ModulatorKind::MemoryFormation, -100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver).unwrap();
         let replace = ConnectomeReshapeStepModulationReplace {
             modulators: vec![ModulatorPlacement { settings, driver: driver.index, previous: None }],
-            subscriptions: vec![Subscription { list: 1, modulator: ModulatorIndex::new(0) }],
-            neuron_areas: vec![],
-            memory_areas: vec![(memory.area.index, MemoryModulationIndex::new(1))],
+            lists: vec![vec![ModulatorIndex::new(0)]],
+            areas: vec![(memory.area.index, ModulatorListIndex::new(1))],
             mappings: vec![],
         };
         block_on_thread(self.engine.run_connectome_edit(replace.into())).expect("the engine refused the modulator");

@@ -12,7 +12,7 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeStepMemoryInputRemove, ConnectomeReshapeStepModulationReplace, ModulatorPlacement,
 };
 use connectome_basis::modulation::{
-    ModulatorIndex, ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTiming, NeuronModulationIndex, Subscription,
+    ModulatorIndex, ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorListIndex, ModulatorTiming,
 };
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::FiringFingerprint;
@@ -162,16 +162,12 @@ fn a_twin_with_a_list_of_modulators_is_refused_for_the_list() {
     brain.add_twin(id::TWIN_S, SOURCE, id::MEMORY);
     let plan = ConnectomeReshapeStepModulationReplace {
         modulators: vec![ModulatorPlacement {
-            settings: ModulatorSettings::new(ModulatorKind::Leak, 50.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver, None).unwrap(),
+            settings: ModulatorSettings::new(ModulatorKind::Leak, 50.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver).unwrap(),
             driver: brain.area(id::INPUT),
             previous: None,
         }],
-        subscriptions: vec![Subscription {
-            list: 1,
-            modulator: ModulatorIndex::new(0),
-        }],
-        neuron_areas: vec![(brain.area(id::TWIN_S), NeuronModulationIndex::new(1))],
-        memory_areas: vec![],
+        lists: vec![vec![ModulatorIndex::new(0)]],
+        areas: vec![(brain.area(id::TWIN_S), ModulatorListIndex::new(1))],
         mappings: vec![],
     };
     edit(&mut brain.engine, plan.into());

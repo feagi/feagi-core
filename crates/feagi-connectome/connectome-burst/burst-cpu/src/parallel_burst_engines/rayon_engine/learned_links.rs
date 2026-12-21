@@ -27,7 +27,7 @@ use crate::parallel_burst_engines::rayon_engine::modulation::{scale_output, Rayo
 use crate::shared_structs::{NeuronInputSlots, PerNeuronUbiquitousFlags};
 use crate::synapse_cpu_parallel_dynamics::{AxonBundleLearningInputs, CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
 use burst_basis::connectome_editing::LearnedMappingReport;
-use connectome_basis::modulation::{MappingModulationIndex, ModulatedStrength};
+use connectome_basis::modulation::{ModulatorListIndex, ModulatedStrength};
 use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelNeuronQuantIndex};
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::MemoryNeuron;
@@ -132,7 +132,7 @@ pub(super) struct RayonLearnedMapping<FIQ: FeagiIndexQuantization> {
     pub(super) scratch: SMV2VPlasticDataAxonBundleScratch<SMV2VPlasticFloat32Definition>,
     /// Always `NONE` in product code, as modulators of mappings are not set for learned mappings yet. Phase 5b reads the step and the signal, and 5c the gate
     /// and gain, only through the functions that take it
-    pub(super) modulation: MappingModulationIndex<FIQ::AxonBundleIndexCountQuant>,
+    pub(super) modulation: ModulatorListIndex<FIQ::AxonBundleIndexCountQuant>,
     pub(super) source_slots: usize,
     /// Which piece a destination neuron belongs to
     pub(super) map: PieceMap,
@@ -172,7 +172,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
             properties,
             internal: SMV2VPlasticDataAxonBundleInternal::default(),
             scratch,
-            modulation: MappingModulationIndex::NONE,
+            modulation: ModulatorListIndex::NONE,
             source_slots,
             map,
             pieces: (0..map.pieces).map(|_| LearnedPiece::new(source_slots, destination_slots)).collect(),
