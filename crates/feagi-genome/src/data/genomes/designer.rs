@@ -20,6 +20,7 @@ use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
+use feagi_basis::feagi_id::feagi_id::FeagiID;
 use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
 use feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
@@ -151,7 +152,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             // TODO actual error handling. A genome missing areas isn't usable, as mappings refer to them
             designer.insert_cortical_area(cortical_id, area).await.expect("Failed to add a cortical area of the genome to the connectome");
         }
-        // Must be after the cortical areas and connectivity rules, as mappings refer to them
+        // Must be after the cortical areas and connectivity rules, as mappings refer to them. In the order of their IDs, as
+        // a neuron adds up its inputs in the order its axon bundles were added, and the order of a sum of floats changes it
+        let mut mappings_voxel_to_voxel: Vec<(CorticalMappingVoxelToVoxelIdentifier, _)> = mappings_voxel_to_voxel.into_iter().collect();
+        mappings_voxel_to_voxel.sort_by_key(|(mapping_id, _)| (mapping_id.source.to_bytes(), mapping_id.destination.to_bytes()));
         for (mapping_id, mapping) in mappings_voxel_to_voxel {
             let mapping = mapping.convert_synaptogenesis(Density::synaptogenesis_into_storage_or_generator);
             // TODO actual error handling
@@ -530,7 +534,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
         let mut genome_entries = HashMap::new();
         let mut context = CorticalMappingDesignerContext { axon_bundle_indexes: HashMap::new() };
-        for (entry_id, entry) in new_mapping.into_mappings() {
+        // In the order of their IDs, for the same reason as the mappings of a genome that is loaded
+        let mut new_entries: Vec<(MappingEntryID, _)> = new_mapping.into_mappings().into_iter().collect();
+        new_entries.sort_by_key(|(entry_id, _)| entry_id.into_id_bytes());
+        for (entry_id, entry) in new_entries {
             let connectivity_rule_id = entry.connectivity_rule_id();
             let delay = entry.delay();
             let synaptogenesis = entry.into_synapse_model_parameters();

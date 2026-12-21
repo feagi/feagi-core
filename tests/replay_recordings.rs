@@ -30,8 +30,8 @@ use std::time::Instant;
 /// The recordings to replay, by the name of their folder in `recordings/`
 const RECORDINGS: [&str; 4] = ["and", "colour", "pose", "dist"];
 
-/// How many times each genome is loaded afresh and replayed. The genome manager loads its areas in
-/// no fixed order, and the order an input sums in must not change what fires
+/// How many times each genome is loaded afresh and replayed. The genome manager loads areas and mappings
+/// in the order of their IDs, so every replay must fire alike
 const RUNS: usize = 10;
 
 /// The id the old core gives its Power area, which is the base 64 text of its name

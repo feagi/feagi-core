@@ -2074,3 +2074,108 @@ fn a_pair_with_a_learned_mapping_is_not_editable_like_a_memory_input() {
 }
 
 //endregion
+
+//region The order of the inputs of a neuron
+
+// Power drives eight areas with one neuron each in every burst, and each of those drives Target through three entries. Target
+// never fires and leaks nothing, so its charge is the sum of everything it got. The strengths are so far apart that the sum
+// depends on the order they are added in.
+
+const SOURCES: u8 = 8;
+const STRENGTHS: [f32; 3] = [0.1, 3.0e5, 0.7];
+const LOADS: usize = 8;
+const ORDER_BURSTS: usize = 20;
+
+fn many_inputs_genome() -> Vec<u8> {
+    let mut builder = GenomeBuilder::<F>::init_void(
+        GenomeObjectMetadata::new("Many inputs".to_string(), String::new()),
+        TargetFrequency::new_from_frequency(1000.0).unwrap(),
+        BrainRegionIDBuilder::default(),
+    );
+    let root = *builder.get_root_region_id();
+    let region = builder.add_brain_region(GenomeObjectMetadata::new("Inner".to_string(), String::new()), Default::default(), root, BrainRegionIDBuilder::default()).unwrap();
+    let power = builder
+        .add_cortical_area_with_spawning_request(
+            GenomeObjectMetadata::new("Power".to_string(), String::new()),
+            Default::default(),
+            root,
+            CSTFoundationPower::new_default_spawning_request_for::<F, NMExclusivePowerQuantFloat32>(()),
+        )
+        .unwrap();
+    let power_layout = <CSTFoundationPower as CorticalSubType>::NeuronLayoutDefault::<F>::default_neuron_layout();
+    let add = |builder: &mut GenomeBuilder<F>, name: &str, number: u8, threshold: f32| {
+        let name = GenomeObjectMetadata::new(name.to_string(), String::new());
+        builder
+            .add_cortical_area_with_neurogenesis_and_specific_id(name, Default::default(), region, id::<CSTProcessingInterconnect>(number), one_neuron(threshold))
+            .unwrap()
+    };
+    let map = |builder: &mut GenomeBuilder<F>, from, from_layout: NeuronLayoutVoxel<F>, to, strength: f32| {
+        let mapper = ConnectivityRuleMapperAllToAll::init_generator(from_layout, layout([1, 1, 1]), ()).unwrap().into_enum();
+        let synaptogenesis = VoxelToVoxelSynaptogenesisGenerator::<F, SMV2VMultiplierFloat32Definition>::new(
+            mapper,
+            VoxelToVoxelSynaptogenesisGeneratorParameters {
+                axon_bundle_properties: SMV2VMultiplierDataAxonBundleProperties { multiplier: V2VMultiplier::new(strength) },
+                axon_bundle_internal: (),
+                axon_bundle_scratch: (),
+                axon_bundle_variance: (),
+            },
+        );
+        builder
+            .add_cortical_mapping_entry_voxel_to_voxel(
+                from,
+                to,
+                ConnectivityRuleIdentifier::AllToAll,
+                SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(),
+                None,
+                SynapticDelay::SHORTEST,
+            )
+            .unwrap();
+    };
+    let target = add(&mut builder, "Target", 100, 1.0e30);
+    for number in 1..=SOURCES {
+        let source = add(&mut builder, &format!("Source {number}"), number, 1.0);
+        map(&mut builder, power, power_layout.clone(), source, 100.0);
+        for strength in STRENGTHS {
+            map(&mut builder, source, layout([1, 1, 1]), target, strength * f32::from(number));
+        }
+    }
+    GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite()).to_file_bytes().unwrap()
+}
+
+/// The entries of all mappings in the order the engine got them, and the bits of the charge of every neuron after each burst
+fn order_and_charges(file: &[u8]) -> (Vec<(CorticalMappingVoxelToVoxelIdentifier, MappingEntryID)>, Vec<Vec<u32>>) {
+    // Every load makes its hash maps anew, which gives them another order
+    let GenomeStorageLiteOrFull::Lite(genome) = GenomeStorageLiteOrFull::<F>::from_file_bytes(file).unwrap() else { panic!("not a lite genome") };
+    let OwnedEngine { designer, engine, frames: _frames } = OwnedEngine::new(genome);
+    let mut entries: Vec<(usize, CorticalMappingVoxelToVoxelIdentifier, MappingEntryID)> = Vec::new();
+    for (mapping_id, (_, context)) in &designer.mappings_voxel_to_voxel {
+        for (entry_id, bundle) in &context.axon_bundle_indexes {
+            entries.push((bundle.quant_to_usize(), mapping_id.clone(), *entry_id));
+        }
+    }
+    entries.sort_by_key(|(bundle, ..)| *bundle);
+    drop(designer);
+    let mut engine = engine.join().unwrap();
+    let mut charges = Vec::new();
+    for _ in 0..ORDER_BURSTS {
+        block_on_thread(engine.run_burst(false));
+        let (_, connectome) = engine.get_connectome_allocator_and_connectome_data();
+        charges.push(connectome.neuron_potentials.feagi_legacy_32_bit.store().iter().map(|charge| charge.deref().to_bits()).collect());
+    }
+    (entries.into_iter().map(|(_, mapping_id, entry_id)| (mapping_id, entry_id)).collect(), charges)
+}
+
+#[test]
+fn a_genome_loaded_again_adds_up_the_inputs_of_its_neurons_in_the_same_order() {
+    let file = many_inputs_genome();
+    let (order, charges) = order_and_charges(&file);
+    assert_eq!(order.len(), usize::from(SOURCES) * (1 + STRENGTHS.len()));
+    assert!(charges.last().unwrap().iter().any(|bits| f32::from_bits(*bits) > 1.0e6), "the target got no input");
+    for load in 1..LOADS {
+        let (order_again, charges_again) = order_and_charges(&file);
+        assert!(order == order_again, "load {load} gave the engine the mappings in another order");
+        assert_eq!(charges, charges_again, "load {load} gave other charges");
+    }
+}
+
+//endregion
