@@ -343,7 +343,12 @@ fn a_sensor_another_program_feeds_is_refused_until_it_leaves() {
     let mut other = connect_as("other-program", address, units(), &[]).unwrap();
     let error = connect(address, units()).err().expect("the sensor is in use");
     println!("sensor in use: {error}");
-    assert!(error.to_string().contains("other-program"), "{error}");
+    let text = error.to_string();
+    assert!(
+        text.contains("The program \"other-program\" already feeds this run's input (Count Input, unit 0)"),
+        "{text}"
+    );
+    assert!(text.contains("Stop that program, or give the run its own input area."), "{text}");
     other.step(1).unwrap();
 
     other.shutdown().unwrap();

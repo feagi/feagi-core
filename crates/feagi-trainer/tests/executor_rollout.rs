@@ -179,6 +179,7 @@ fn full_pipeline_produces_summary_and_scorecard() {
         &mut encoder,
         &EncoderBindingProfile {
             cortical_area_id: "iv00_C".to_string(),
+            input_unit: 0,
             channels: 3,
             scheme: EncodingScheme::PopulationSingleSpike {
                 bins: 1,

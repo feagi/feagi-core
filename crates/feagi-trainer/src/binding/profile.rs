@@ -195,6 +195,11 @@ pub struct EncoderBindingProfile {
     /// Operator-visible genome title applied when Trainer creates this IPU.
     #[serde(default)]
     pub cortical_name: Option<String>,
+    /// The unit whose area takes the features or pictures. 0, unless the brain already has an area with the name of
+    /// this run's input. The host finds that for each run, so it isn't saved. A streamed run has
+    /// [`StreamBinding::amplitude_unit`] instead.
+    #[serde(skip)]
+    pub input_unit: u16,
     /// Number of channels (e.g. one per scalar feature, or `1` for a single vision channel).
     pub channels: u32,
     /// The neural encoding scheme to apply.
@@ -277,6 +282,7 @@ mod tests {
         let encoder = EncoderBindingProfile {
             cortical_area_id: "misc_input".to_string(),
             cortical_name: Some("ECG Amplitude IPU".to_string()),
+            input_unit: 0,
             channels: 1,
             scheme: EncodingScheme::Value,
             image_width: None,

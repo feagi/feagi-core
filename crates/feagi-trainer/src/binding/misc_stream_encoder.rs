@@ -135,6 +135,7 @@ mod tests {
     fn profile(width: u32) -> EncoderBindingProfile {
         EncoderBindingProfile {
             cortical_area_id: "misc_amp".to_string(),
+            input_unit: 0,
             channels: width,
             scheme: EncodingScheme::Value,
             image_width: None,

@@ -84,6 +84,7 @@ pub struct SpectralCase {
 
 fn encoder_profile(channels: u32, scheme: EncodingScheme) -> EncoderBindingProfile {
     EncoderBindingProfile {
+        input_unit: 0,
         cortical_area_id: "input".to_string(),
         cortical_name: None,
         channels,

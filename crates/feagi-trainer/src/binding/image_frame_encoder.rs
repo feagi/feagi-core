@@ -23,8 +23,6 @@ use crate::contracts::common::{PluginId, PluginRef};
 use crate::contracts::ir_sample::{IRSample, Payload, TypedTarget};
 use crate::error::TrainerError;
 
-/// Sensory cortical unit index this encoder writes to for the vision slice.
-const VISION_SENSORY_UNIT: u16 = 0;
 /// Sensory unit index for the iseg mask teacher. Distinct type from vision, same group 0.
 const ISEG_SENSORY_UNIT: u16 = 0;
 /// Areas of a segmented vision unit: a sharp center and eight areas around it.
@@ -47,10 +45,10 @@ impl ImageFrameEncoder {
         AreaPlace::first_of(Unit::Sensor(SensorUnit::ObjectSegmentationInput), ISEG_SENSORY_UNIT)
     }
 
-    fn vision_area(unit: SensorUnit, area: u8) -> AreaPlace {
+    fn vision_area(profile: &EncoderBindingProfile, unit: SensorUnit, area: u8) -> AreaPlace {
         AreaPlace {
             unit: Unit::Sensor(unit),
-            group: VISION_SENSORY_UNIT,
+            group: profile.input_unit,
             area,
         }
     }
@@ -73,7 +71,7 @@ impl ImageFrameEncoder {
         let channels = unit_channels(profile.channels)?;
         let request = |unit| {
             CorticalUnitSpawnRequest::new(Unit::Sensor(unit))
-                .with_group(VISION_SENSORY_UNIT)
+                .with_group(profile.input_unit)
                 .with_channels(channels)
                 .with_frames(Frames::Absolute)
         };
@@ -167,7 +165,7 @@ fn write_vision(frame: &mut VoxelFrame, picture: &[u8], shape: PictureShape, pro
                     Ok(())
                 })
                 .map_err(config_error)?;
-            frame.insert(ImageFrameEncoder::vision_area(SensorUnit::SimpleVision, 0), voxels);
+            frame.insert(ImageFrameEncoder::vision_area(profile, SensorUnit::SimpleVision, 0), voxels);
         }
         VisionLayout::Segmented => {
             let segmented = segmented_vision(profile)?;
@@ -194,7 +192,7 @@ fn write_vision(frame: &mut VoxelFrame, picture: &[u8], shape: PictureShape, pro
                         Ok(())
                     })
                     .map_err(config_error)?;
-                frame.insert(ImageFrameEncoder::vision_area(SensorUnit::SegmentedVision, part), voxels);
+                frame.insert(ImageFrameEncoder::vision_area(profile, SensorUnit::SegmentedVision, part), voxels);
             }
         }
     }
@@ -280,6 +278,7 @@ mod tests {
         EncoderBindingProfile {
             cortical_area_id: "simple_vision".to_string(),
             cortical_name: Some("Image Vision IPU".to_string()),
+            input_unit: 0,
             channels: 1,
             scheme: EncodingScheme::PopulationSingleSpike {
                 bins: 1,
@@ -327,8 +326,14 @@ mod tests {
         });
         let mut encoder = ImageFrameEncoder::new();
         let frame = encoder.encode(&sample(rgb_png(8, 8), None), &profile).expect("encode");
-        let center = ImageFrameEncoder::vision_area(SensorUnit::SegmentedVision, 4);
+        let center = ImageFrameEncoder::vision_area(&profile, SensorUnit::SegmentedVision, 4);
         assert!(frame.voxels_of(&center).is_some(), "segmented vision must write the center tile");
+
+        // An input of its own takes all of the picture
+        profile.input_unit = 3;
+        let frame = encoder.encode(&sample(rgb_png(8, 8), None), &profile).expect("encode");
+        assert_eq!(ImageFrameEncoder::vision_unit(&profile).unwrap().group(), 3);
+        assert!(frame.areas().all(|(place, _)| place.group == 3));
     }
 
     #[test]

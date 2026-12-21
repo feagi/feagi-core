@@ -36,6 +36,7 @@ fn tabular_sample(features: Vec<f64>) -> IRSample {
 
 fn population_profile(channels: u32) -> EncoderBindingProfile {
     EncoderBindingProfile {
+        input_unit: 0,
         cortical_area_id: "iris_ipu".to_string(),
         channels,
         scheme: EncodingScheme::PopulationSingleSpike {

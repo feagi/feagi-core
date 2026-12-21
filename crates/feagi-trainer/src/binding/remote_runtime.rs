@@ -307,6 +307,17 @@ fn unit_list(units: &[CorticalUnitSpawnRequest]) -> String {
         .join(", ")
 }
 
+/// For the person who started the run: who has the input, and what to do. `unit` is its place in the request.
+fn input_in_use(units: &[CorticalUnitSpawnRequest], unit: u8, used_by: &str) -> String {
+    let input = units
+        .get(usize::from(unit))
+        .map_or_else(String::new, |unit| format!(" ({}, unit {})", unit.unit().definition().name, unit.group()));
+    format!(
+        "The program \"{used_by}\" already feeds this run's input{input}, so the run did not start. \
+         Stop that program, or give the run its own input area."
+    )
+}
+
 /// The rewarded areas with the numbers FEAGI's refusals use. Empty if there are none.
 fn rewarded_area_list(areas: &[CorticalIdBytes]) -> String {
     let names = areas.iter().enumerate().map(|(place, id)| {
@@ -353,6 +364,9 @@ impl RemoteFeagiRuntime {
                 Ok(connection) => break connection,
                 Err(error) if is_worth_another_try(&error) && Instant::now() < deadline => {
                     sleep(REGISTRATION_RETRY_PAUSE);
+                }
+                Err(ConnectionError::Refused(RegistrationRefusal::SensorInUse { unit, used_by, .. })) => {
+                    return Err(TrainerError::Runtime(input_in_use(&config.units, unit, used_by.as_str())));
                 }
                 Err(error) => {
                     return Err(TrainerError::Runtime(format!(

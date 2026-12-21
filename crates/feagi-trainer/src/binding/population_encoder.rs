@@ -158,9 +158,9 @@ impl PopulationEncoder {
         Ok(frame)
     }
 
-    /// Snapshot path. Writes Miscellaneous IPU unit 0.
+    /// Snapshot path. Writes the input unit of the profile.
     fn encode_features(&self, features: &[f64], profile: &EncoderBindingProfile) -> Result<VoxelFrame, TrainerError> {
-        self.encode_features_on_unit(features, profile, SNAPSHOT_MISC_UNIT)
+        self.encode_features_on_unit(features, profile, profile.input_unit)
     }
 }
 
@@ -220,6 +220,7 @@ mod tests {
 
     fn profile(channels: u32, bins: u32) -> EncoderBindingProfile {
         EncoderBindingProfile {
+            input_unit: 0,
             cortical_area_id: "misc_input".to_string(),
             channels,
             scheme: EncodingScheme::PopulationSingleSpike {
@@ -276,6 +277,7 @@ mod tests {
     fn rejects_fractional_spacing() {
         let profile = EncoderBindingProfile {
             cortical_area_id: "misc_input".to_string(),
+            input_unit: 0,
             channels: 1,
             scheme: EncodingScheme::PopulationSingleSpike {
                 bins: 4,
@@ -381,6 +383,7 @@ mod tests {
     fn value_scheme_writes_physical_p() {
         let profile = EncoderBindingProfile {
             cortical_area_id: "misc_input".to_string(),
+            input_unit: 0,
             channels: 3,
             scheme: EncodingScheme::Value,
             image_width: None,

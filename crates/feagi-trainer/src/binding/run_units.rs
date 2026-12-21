@@ -75,10 +75,10 @@ pub fn feature_unit(profile: &EncoderBindingProfile, group: u16) -> Result<Corti
     misc_input(group, [profile.channels, 1, depth_of(&profile.scheme)?])
 }
 
-/// The units of a [`PopulationEncoder`](crate::binding::PopulationEncoder): the features on misc
-/// group 0, and the class teacher if the profile has one.
+/// The units of a [`PopulationEncoder`](crate::binding::PopulationEncoder): the features on the
+/// input unit of the profile, and the class teacher if the profile has one.
 pub fn population_encoder_units(profile: &EncoderBindingProfile) -> Result<Vec<CorticalUnitSpawnRequest>, TrainerError> {
-    let mut units = vec![feature_unit(profile, 0)?];
+    let mut units = vec![feature_unit(profile, profile.input_unit)?];
     if let Some(teacher) = &profile.teacher {
         units.push(class_teacher(teacher)?);
     }
@@ -158,6 +158,7 @@ mod tests {
 
     fn encoder(channels: u32, scheme: EncodingScheme) -> EncoderBindingProfile {
         EncoderBindingProfile {
+            input_unit: 0,
             cortical_area_id: "misc_input".to_string(),
             cortical_name: None,
             channels,
@@ -210,5 +211,17 @@ mod tests {
         let error = join_units([units(), units()]).unwrap_err().to_string();
         assert!(error.contains("CountOutput group 0 twice"), "{error}");
         assert_eq!(join_units([units()]).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_input_unit_of_its_own_moves_the_features_and_is_not_saved() {
+        let mut profile: EncoderBindingProfile = serde_json::from_value(serde_json::json!({
+            "cortical_area_id": "misc", "channels": 2, "scheme": {"scheme": "value"}, "input_unit": 9
+        }))
+        .unwrap();
+        assert_eq!(profile.input_unit, 0, "the unit isn't read from a saved profile");
+        profile.input_unit = 4;
+        assert_eq!(population_encoder_units(&profile).unwrap()[0].group(), 4);
+        assert!(!serde_json::to_string(&profile).unwrap().contains("input_unit"));
     }
 }

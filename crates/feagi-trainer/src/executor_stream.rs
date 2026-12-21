@@ -693,6 +693,7 @@ mod tests {
     fn stream_profile(mode: StreamMode) -> EncoderBindingProfile {
         EncoderBindingProfile {
             cortical_area_id: "misc_amp".to_string(),
+            input_unit: 0,
             channels: 1,
             scheme: EncodingScheme::Value,
             image_width: None,
