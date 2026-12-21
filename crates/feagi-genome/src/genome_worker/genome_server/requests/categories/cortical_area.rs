@@ -69,6 +69,24 @@ pub(crate) struct CorticalAreaExtraProperties {
     pub cortical_mapping_dst: HashMap<CorticalIdentifierBase64, Vec<MappingRule>>,
 }
 
+/// What a full memory area does with a new pattern
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum LongTermEviction {
+    /// The memory that was seen longest ago goes
+    #[serde(rename = "lru")]
+    LeastRecentlyUsed,
+    /// The new pattern is not stored
+    #[serde(rename = "none")]
+    Never,
+}
+
+/// If a memory area learns from changes of the membrane potential. This core knows of no other value, so a request with one is refused
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum MembraneChangeMode {
+    #[serde(rename = "none")]
+    Never,
+}
+
 /// Full properties of one cortical area, as serialized by the old service layer
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CorticalAreaInfo {
@@ -117,8 +135,14 @@ pub(crate) struct CorticalAreaInfo {
     pub neuron_longterm_mem_threshold: u32,
     /// Memory areas only
     pub temporal_depth: Option<u32>,
+    /// Memory areas only: the most memories, 0 for as many as it has room for
+    pub memory_neuron_cap: Option<u32>,
     /// Memory areas only
+    pub ltm_eviction: Option<LongTermEviction>,
+    /// Memory areas only. Always false, as learning from membrane potentials is not in this core
     pub mp_learning_enabled: Option<bool>,
+    /// Memory areas only. Always "none", as learning from changes of the membrane potential is not in this core
+    pub mp_change_mode: Option<MembraneChangeMode>,
     pub properties: CorticalAreaExtraProperties,
     /// IPU/OPU only: 4-character subtype (e.g. "isvi"), the key of the unit in `ipu/types` or `opu/types`
     pub cortical_subtype: Option<String>,
@@ -285,6 +309,8 @@ pub enum AreaParameterCategory {
     Summary,
     #[serde(rename = "Neural Coding")]
     NeuralCoding,
+    #[serde(rename = "Memory Tunables")]
+    Memory,
     #[serde(rename = "Neuron Firing Parameters")]
     NeuronFiring,
     #[serde(rename = "Post Synaptic Potential Parameters")]
@@ -341,6 +367,9 @@ pub struct AreaParameter {
     /// For a list, the one kind of item it has
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fields: Option<Vec<AreaParameterItem>>,
+    /// For a choice, the values it can have
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enum_values: Option<Vec<String>>,
     pub category: AreaParameterCategory,
     /// The groups of areas that have it, as the property `cortical_group`
     pub applies_to: Vec<String>,
@@ -401,6 +430,23 @@ pub struct CorticalAreaChanges {
     pub neuron_degeneracy_coefficient: Option<f64>,
     pub neuron_psp_uniform_distribution: Option<bool>,
     pub neuron_mp_driven_psp: Option<bool>,
+    /// Memory areas only: the lifespan of a new memory, in bursts. At least 1
+    #[serde(default, deserialize_with = "read_whole_number")]
+    pub neuron_init_lifespan: Option<u32>,
+    /// Memory areas only: what the lifespan of a new memory grows by each time its pattern is seen again
+    #[serde(default, deserialize_with = "read_whole_number")]
+    pub neuron_lifespan_growth_rate: Option<u32>,
+    /// Memory areas only: the lifespan at which a memory becomes long-term. At least 1
+    #[serde(default, deserialize_with = "read_whole_number")]
+    pub neuron_longterm_mem_threshold: Option<u32>,
+    /// Memory areas only: how many bursts a pattern lasts, 1 to 65535. Can only change while the area holds no memories
+    #[serde(default, deserialize_with = "read_whole_number")]
+    pub temporal_depth: Option<u32>,
+    /// Memory areas only: the most memories, 0 for as many as it has room for
+    #[serde(default, deserialize_with = "read_whole_number")]
+    pub memory_neuron_cap: Option<u32>,
+    /// Memory areas only: "lru" or "none"
+    pub ltm_eviction: Option<LongTermEviction>,
 }
 
 /// An edit of a cortical area, as the flat body the Brain Visualizer sends
@@ -494,8 +540,8 @@ pub enum CreateCustomCorticalAreaFeagiRequestMessageError {
     RegionNotFound,
     #[error("Custom cortical areas can't be placed in the root brain region")]
     RegionNotAllowed,
-    #[error("Memory areas can't be created yet")]
-    MemoryAreaNotSupported,
+    #[error("The dimensions of a memory area have to be 1 x 1 x 1")]
+    MemoryAreaHasNoDimensions,
     #[error("The brain would need {needs_mb} MB, and the most is {limit_mb} MB")]
     BrainTooLarge { needs_mb: u64, limit_mb: u64 },
     #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
@@ -551,8 +597,12 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     FieldsNotSupported(FieldNames),
     #[error("The dimensions of the area are not those of a channel times the number of channels")]
     SizesDisagree,
-    #[error("Neural parameters can only be changed on Feagi Legacy areas for now")]
+    #[error("Neural parameters can only be changed on Feagi Legacy and memory areas for now")]
     UnsupportedNeuronModel,
+    #[error("The temporal depth can only change while the memory area holds no memories, as it would never recognise them again")]
+    TemporalDepthForgetsMemories,
+    #[error("The memory area has room for {most} memories. It can't get more room while the brain runs")]
+    NoRoomForMemoryCap { most: u32 },
     #[error("The connectome could not apply the change")]
     ConnectomeEditFailed,
     #[error("Core areas can't be resized")]
@@ -890,7 +940,7 @@ define_request_message_category! {
         },
         "CustomCorticalArea": {
             path: "custom_cortical_area",
-            description: "Create a custom cortical area inside a brain region. Memory areas (sub_group_id MEMORY) are refused for now",
+            description: "Create a custom cortical area, or a memory area (sub_group_id MEMORY), inside a brain region. A memory area gets the default settings, which an edit can change",
             alloc_only: true,
             payload: {
                 cortical_name: String, "Name of the new area",
@@ -899,7 +949,7 @@ define_request_message_category! {
                 coordinates_2d: Option<[Option<i32>; 2]>, "Position [x, y] in the circuit builder. Nulls (which the Brain Visualizer sends if undefined) are as if not given, placing it at [0, 0]",
                 brain_region_id: String, "Brain region the area belongs to (required)",
                 cortical_sub_group: Option<String>, "Optional sub group name",
-                sub_group_id: Option<String>, "'MEMORY' is refused for now",
+                sub_group_id: Option<String>, "'MEMORY' for a memory area, whose dimensions have to be [1, 1, 1]",
                 cortical_group: Option<String>, "Sent by the Brain Visualizer (e.g. 'CUSTOM'), unused",
             },
             response: {

@@ -3,7 +3,8 @@ use crate::basis::cortical_area::processing::interconnect::CSTProcessingIntercon
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
-use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
+use crate::basis::cortical_area::processing::memory::MEMORIES_OF_AN_UNCAPPED_AREA;
+use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedSpawningRequest};
 use crate::basis::cortical_unit::{choices_of_unit, AreaCoding, CorticalUnitSpawnRequest, Frames, Placement, SensorUnit, Unit, UnitArea};
 use crate::data::genomes::designer::{
     voxel_dimensions, CloneCorticalAreaError, CreateCorticalAreaError, CreateCorticalUnitError, DeleteCorticalAreasError, GenomeConnectomeEditError, GenomeDesigner, MoveGroupsError, NewUnitPlace, ReplaceMappingError, ResizeCorticalAreaError,
@@ -21,10 +22,10 @@ use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_basis::visualization::CorticalAreaVisualizationContext;
 use core::fmt::Write;
-use core::num::NonZeroU16;
+use core::num::{NonZeroU16, NonZeroU32};
 use std::collections::{HashMap, HashSet};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
+use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
@@ -32,12 +33,12 @@ use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_lega
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMNeurogenesisGeneratorTag};
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
-use super::area_parameters::{area_parameters, values_out_of_range, AREA_PARAMETER_CATEGORIES};
 use super::cortical_mapping::{find_cortical_id, rules_of_mapping};
+use super::area_parameters::{area_parameters, narrow_to_memory_area, values_out_of_range, AREA_PARAMETER_CATEGORIES};
 use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
 
 pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
@@ -312,36 +313,48 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
     ).await.is_ok()
 }
 
-/// Creates an Interconnect area of the Feagi Legacy (32 bit) neuron model
-// TODO other types. A memory area is refused until it can be created
-async fn create_custom_cortical_area<FIQ: FeagiIndexQuantization>(
-    graph: &mut GenomeDesigner<FIQ>,
-    request: &CreateCustomCorticalAreaFeagiRequestMessage,
-) -> Result<CreateCustomCorticalAreaFeagiRequestMessageResponse, CreateCustomCorticalAreaFeagiRequestMessageError> {
-    use CreateCustomCorticalAreaFeagiRequestMessageError as Error;
+/// What the old interface calls memory areas when one is created
+const MEMORY_SUB_GROUP: &str = "MEMORY";
 
-    if request.sub_group_id.as_deref() == Some("MEMORY") {
-        return Err(Error::MemoryAreaNotSupported);
-    }
-    // Text that isn't even a region ID can't be the ID of any region
-    let parent_region = BrainRegionID::try_from_uuid_str(&request.brain_region_id).map_err(|_| Error::RegionNotFound)?;
-    let dimensions = voxel_dimensions::<FIQ>(request.cortical_dimensions).ok_or(Error::InvalidInput)?;
-
+/// An ordinary area of this size, with the default neural parameters
+fn interconnect_request<FIQ: FeagiIndexQuantization>(
+    dimensions: DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant>,
+) -> CorticalTypedSpawningRequest<FIQ> {
     let mut generator = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::spawn_neurogenesis_generator::<
         FIQ,
         <CSTProcessingInterconnect as CorticalSubType>::NeuronLayoutDefault<FIQ>,
     >();
     generator.neuron_layout = NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(dimensions);
     let neurogenesis = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::wrap_for_subtype::<NMNeurogenesisGeneratorTag<FIQ>>(generator);
-    let spawning_request = CSTProcessingInterconnect::new_spawning_request::<FIQ, NMNeurogenesisGeneratorTag<FIQ>>(neurogenesis, ());
+    CSTProcessingInterconnect::new_spawning_request::<FIQ, NMNeurogenesisGeneratorTag<FIQ>>(neurogenesis, ())
+}
 
+/// Creates an Interconnect area of the Feagi Legacy (32 bit) neuron model, or a memory area with the default settings
+async fn create_custom_cortical_area<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    request: &CreateCustomCorticalAreaFeagiRequestMessage,
+) -> Result<CreateCustomCorticalAreaFeagiRequestMessageResponse, CreateCustomCorticalAreaFeagiRequestMessageError> {
+    use CreateCustomCorticalAreaFeagiRequestMessageError as Error;
+
+    // Text that isn't even a region ID can't be the ID of any region
+    let parent_region = BrainRegionID::try_from_uuid_str(&request.brain_region_id).map_err(|_| Error::RegionNotFound)?;
     let positioning = GenomeObjectPositioning {
         position_2d: position_2d_if_defined(request.coordinates_2d).unwrap_or(GenomeObjectCoordinate2D::new_zero()),
         position_3d: GenomeObjectCoordinate3D::new_from_array(request.coordinates_3d.map(i64::from)),
     };
-    let cortical_id = graph
-        .create_cortical_area(GenomeObjectMetadata::new(request.cortical_name.clone(), String::new()), positioning, parent_region, spawning_request)
-        .await
+    let metadata = GenomeObjectMetadata::new(request.cortical_name.clone(), String::new());
+
+    let created = if request.sub_group_id.as_deref() == Some(MEMORY_SUB_GROUP) {
+        if request.cortical_dimensions != [1, 1, 1] {
+            return Err(Error::MemoryAreaHasNoDimensions);
+        }
+        let spawning_request = CSTProcessingMemory::new_default_spawning_request_for::<FIQ, NMMemoryFireHashingQuantStandard32Bit>(());
+        graph.create_cortical_area(metadata, positioning, parent_region, spawning_request).await
+    } else {
+        let dimensions = voxel_dimensions::<FIQ>(request.cortical_dimensions).ok_or(Error::InvalidInput)?;
+        graph.create_cortical_area(metadata, positioning, parent_region, interconnect_request(dimensions)).await
+    };
+    let cortical_id = created
         .map_err(|error| match error {
             CreateCorticalAreaError::RegionNotFound(_) => Error::RegionNotFound,
             CreateCorticalAreaError::RegionNotAllowed(_) => Error::RegionNotAllowed,
@@ -625,23 +638,42 @@ fn edited_neural_properties<FIQ: FeagiIndexQuantization>(
     graph: &GenomeDesigner<FIQ>,
     cortical_id: &CorticalIdentifier,
     changes: &CorticalAreaChanges,
-) -> Result<Option<NeuronModelEditableCorticalProperties<NMFeagiLegacyQuantStandard32Bit>>, EditCorticalAreaFeagiRequestMessageError> {
+) -> Result<Option<NMEnum<NMCorticalPropertiesTag>>, EditCorticalAreaFeagiRequestMessageError> {
+    use EditCorticalAreaFeagiRequestMessageError as Error;
+    if let Some(mut properties) = memory_properties(graph, cortical_id) {
+        if !has_neural_changes(changes) && !has_memory_changes(changes) {
+            return Ok(None);
+        }
+        let (area, _) = graph.get_cortical_area(cortical_id).ok_or(Error::CorticalAreaNotFound)?;
+        apply_memory_changes(&mut properties, changes, memory_slots(area))?;
+        return Ok(Some(NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(properties))));
+    }
     if !has_neural_changes(changes) {
         return Ok(None);
     }
-    let mut properties = legacy_properties(graph, cortical_id).ok_or(EditCorticalAreaFeagiRequestMessageError::UnsupportedNeuronModel)?;
-    apply_neural_changes(&mut properties, changes).ok_or(EditCorticalAreaFeagiRequestMessageError::InvalidInput)?;
-    Ok(Some(properties))
+    let mut properties = legacy_properties(graph, cortical_id).ok_or(Error::UnsupportedNeuronModel)?;
+    apply_neural_changes(&mut properties, changes).ok_or(Error::InvalidInput)?;
+    Ok(Some(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties))))
 }
 
 /// Everything that can be known about a change before anything is changed, so a refusal changes nothing
-fn check_cortical_area_changes<FIQ: FeagiIndexQuantization>(
-    graph: &GenomeDesigner<FIQ>,
+async fn check_cortical_area_changes<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
     cortical_id: &CorticalIdentifier,
     changes: &CorticalAreaChanges,
 ) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
     edited_neural_properties(graph, cortical_id, changes)?;
     refuse_out_of_range(graph, cortical_id, changes)?;
+    // Patterns of another length never match again, so no memory may be there yet
+    if let (Some(depth), Some(properties)) = (changes.temporal_depth, memory_properties(graph, cortical_id)) {
+        if depth != u32::from(properties.cortical_properties.temporal_depth.get()) {
+            // One learned between this answer and the edit is kept, but never recalled: nothing worse than a pattern seen once
+            let report = graph.query_memory_area(cortical_id).await.map_err(|_| EditCorticalAreaFeagiRequestMessageError::ConnectomeEditFailed)?;
+            if report.is_none_or(|report| report.memories > 0) {
+                return Err(EditCorticalAreaFeagiRequestMessageError::TemporalDepthForgetsMemories);
+            }
+        }
+    }
     let (area, _) = graph.get_cortical_area(cortical_id).ok_or(EditCorticalAreaFeagiRequestMessageError::CorticalAreaNotFound)?;
     if changes.neurons_per_voxel.is_some_and(|density| density != dimensions_and_density(area).1) {
         return Err(EditCorticalAreaFeagiRequestMessageError::DensityNotSupported);
@@ -690,33 +722,60 @@ fn parameter_schema<FIQ: FeagiIndexQuantization>(
     let area = cortical_area_info(graph, &cortical_id).ok_or(Error::CorticalAreaNotFound)?;
     let area_group = area.cortical_group.clone();
     // Not every core area has neurons of the kind these are for
-    let has_neural = legacy_properties(graph, &cortical_id).is_some();
+    let memory = memory_properties(graph, &cortical_id);
+    let has_neural = memory.is_some() || legacy_properties(graph, &cortical_id).is_some();
     let area = serde_json::to_value(&area).unwrap_or_default();
     parameters.retain(|parameter| {
         let is_neural = matches!(parameter.category, AreaParameterCategory::NeuronFiring | AreaParameterCategory::PostSynapticPotential);
         parameter.applies_to.contains(&area_group) && (has_neural || !is_neural)
     });
+    if let (Some(memory), Some((area, _))) = (memory, graph.get_cortical_area(&cortical_id)) {
+        let slots = memory_slots(area);
+        let is_uncapped = memory.cortical_properties.most_neurons.is_none();
+        narrow_to_memory_area(&mut parameters, slots, is_uncapped || slots as usize >= MEMORIES_OF_AN_UNCAPPED_AREA);
+    }
     for parameter in &mut parameters {
         parameter.current_value = Some(area.get(&parameter.key).cloned().unwrap_or_default());
     }
     Ok(ReadParameterSchemaFeagiRequestMessageResponse { cortical_id: Some(id.clone()), area_group: Some(area_group), categories, parameters })
 }
 
-/// Refuses keys that can't be changed, naming them. Programs send some along that ask for nothing: those that are null, and those that
-/// repeat what reading the area gives
+/// The keys of [`CorticalAreaChanges`] that only a memory area has
+const MEMORY_AREA_KEYS: [&str; 6] =
+    ["neuron_init_lifespan", "neuron_lifespan_growth_rate", "neuron_longterm_mem_threshold", "temporal_depth", "memory_neuron_cap", "ltm_eviction"];
+
+/// The neural parameters of [`CorticalAreaChanges`] that a memory area doesn't have
+const KEYS_NOT_OF_MEMORY_AREAS: [&str; 7] = [
+    "neuron_fire_threshold_increment",
+    "neuron_leak_coefficient",
+    "neuron_leak_variability",
+    "neuron_mp_charge_accumulation",
+    "neuron_excitability",
+    "neuron_post_synaptic_potential_max",
+    "neuron_degeneracy_coefficient",
+];
+
+/// Refuses keys that can't be changed, naming them: `others`, and those of `changes` that this kind of area doesn't have. Programs send some
+/// along that ask for nothing: those that are null, and those that repeat what reading the area gives
 fn refuse_other_fields<'a, FIQ: FeagiIndexQuantization>(
     graph: &GenomeDesigner<FIQ>,
     cortical_id: &CorticalIdentifier,
+    changes: &CorticalAreaChanges,
     others: impl Iterator<Item = (&'a String, &'a serde_json::Value)>,
 ) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
     use EditCorticalAreaFeagiRequestMessageError as Error;
-    let mut others = others.filter(|(_, value)| !value.is_null()).peekable();
-    if others.peek().is_none() {
+    let foreign: &[&str] = if memory_properties(graph, cortical_id).is_some() { &KEYS_NOT_OF_MEMORY_AREAS } else { &MEMORY_AREA_KEYS };
+    let changes = serde_json::to_value(changes).map_err(|_| Error::InvalidInput)?;
+    let mut asked: Vec<(&String, &serde_json::Value)> = others.collect();
+    asked.extend(changes.as_object().into_iter().flatten().filter(|(key, _)| foreign.contains(&key.as_str())));
+    asked.retain(|(_, value)| !value.is_null());
+    if asked.is_empty() {
         return Ok(());
     }
     let area = cortical_area_info(graph, cortical_id).ok_or(Error::CorticalAreaNotFound)?;
     let area = serde_json::to_value(&area).map_err(|_| Error::InvalidInput)?;
-    let mut names: Vec<&str> = others.filter(|(key, value)| !area.get(key.as_str()).is_some_and(|now| is_same_value(now, value))).map(|(key, _)| key.as_str()).collect();
+    asked.retain(|(key, value)| !area.get(key.as_str()).is_some_and(|now| is_same_value(now, value)));
+    let mut names: Vec<&str> = asked.iter().map(|(key, _)| key.as_str()).collect();
     if names.is_empty() {
         return Ok(());
     }
@@ -848,10 +907,10 @@ async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
 ) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
     use EditCorticalAreaFeagiRequestMessageError as Error;
 
-    check_cortical_area_changes(graph, cortical_id, changes)?;
+    check_cortical_area_changes(graph, cortical_id, changes).await?;
     if let Some(properties) = edited_neural_properties(graph, cortical_id, changes)? {
         graph
-            .set_editable_cortical_properties(cortical_id, NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)))
+            .set_editable_cortical_properties(cortical_id, properties)
             .await
             .map_err(|error| match error {
                 SetCorticalPropertiesError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
@@ -883,7 +942,7 @@ async fn edit_cortical_area<FIQ: FeagiIndexQuantization>(
     edit: &CorticalAreaEdit,
 ) -> Result<CorticalAreaEdited, EditCorticalAreaFeagiRequestMessageError> {
     let cortical_id = find_cortical_id(graph, &edit.cortical_id).ok_or(EditCorticalAreaFeagiRequestMessageError::CorticalAreaNotFound)?;
-    refuse_other_fields(graph, &cortical_id, edit.others.iter())?;
+    refuse_other_fields(graph, &cortical_id, &edit.changes, edit.others.iter())?;
     change_cortical_area(graph, &cortical_id, &edit.changes).await?;
     Ok(CorticalAreaEdited {
         // The old core's text, which programs may compare against
@@ -904,17 +963,17 @@ async fn edit_multiple_cortical_areas<FIQ: FeagiIndexQuantization>(
     for id in &edit.cortical_id_list {
         let cortical_id = find_cortical_id(graph, id).ok_or(Error::CorticalAreaNotFound)?;
         let shared_others = edit.per_area_changes.iter().filter(|(key, _)| !edit.cortical_id_list.iter().any(|id| id.as_str() == key.as_str()));
-        refuse_other_fields(graph, &cortical_id, shared_others)?;
+        refuse_other_fields(graph, &cortical_id, &edit.shared_changes, shared_others)?;
         edits.push((cortical_id, edit.shared_changes.clone()));
         // After the shared changes, so that these override them
         if let Some(changes) = edit.per_area_changes.get(id.as_str()) {
             let own: OwnCorticalAreaChanges = serde_json::from_value(changes.clone()).map_err(|_| Error::InvalidInput)?;
-            refuse_other_fields(graph, &cortical_id, own.others.iter())?;
+            refuse_other_fields(graph, &cortical_id, &own.changes, own.others.iter())?;
             edits.push((cortical_id, own.changes));
         }
     }
     for (cortical_id, changes) in &edits {
-        check_cortical_area_changes(graph, cortical_id, changes)?;
+        check_cortical_area_changes(graph, cortical_id, changes).await?;
     }
 
     // TODO send these to the connectome together. Currently each waits for its own reply, and resumes
@@ -946,6 +1005,95 @@ fn has_neural_changes(changes: &CorticalAreaChanges) -> bool {
         || changes.neuron_degeneracy_coefficient.is_some()
         || changes.neuron_psp_uniform_distribution.is_some()
         || changes.neuron_mp_driven_psp.is_some()
+}
+
+/// If anything given is a setting only memory areas have
+fn has_memory_changes(changes: &CorticalAreaChanges) -> bool {
+    changes.neuron_init_lifespan.is_some()
+        || changes.neuron_lifespan_growth_rate.is_some()
+        || changes.neuron_longterm_mem_threshold.is_some()
+        || changes.temporal_depth.is_some()
+        || changes.memory_neuron_cap.is_some()
+        || changes.ltm_eviction.is_some()
+}
+
+/// How many memories an area has room for
+fn memory_slots<FIQ: FeagiIndexQuantization>(area: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>) -> u32 {
+    match area.neurogenesis.get_layout_cortical_context() {
+        CorticalLayoutContextEnum::Linear(slots) => slots.quant_to_u32_unchecked(),
+        CorticalLayoutContextEnum::Voxel(_) => 0,
+    }
+}
+
+/// Writes the settings given over those of a memory area with room for `slots` memories. What a memory area doesn't have is left out, as
+/// [`refuse_other_fields`] found it to ask for nothing
+fn apply_memory_changes(
+    properties: &mut NeuronModelEditableCorticalProperties<NMMemoryFireHashingQuantStandard32Bit>,
+    changes: &CorticalAreaChanges,
+    slots: u32,
+) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
+    use EditCorticalAreaFeagiRequestMessageError as Error;
+    let potential = |value: f64| {
+        let value = value as f32;
+        value.is_finite().then(|| CorticalAreaNeuronPotential::new(value)).ok_or(Error::InvalidInput)
+    };
+    let bursts = |value: u32| u16::try_from(value).map_err(|_| Error::InvalidInput);
+    let at_least_1 = |value: u32| NonZeroU32::new(value).ok_or(Error::InvalidInput);
+
+    let NeuronModelEditableCorticalProperties { universal_properties: universal, cortical_properties: model, .. } = properties;
+    if let Some(psp) = changes.neuron_post_synaptic_potential {
+        universal.cortical_level_psp = potential(psp)?;
+    }
+    if let Some(is_uniform) = changes.neuron_psp_uniform_distribution {
+        universal.is_psp_uniform = is_uniform;
+    }
+    if let Some(is_driven) = changes.neuron_mp_driven_psp {
+        universal.is_psp_using_neuron_potential = is_driven;
+    }
+
+    if let Some(threshold) = changes.neuron_fire_threshold {
+        model.recall_threshold = potential(threshold)?;
+    }
+    if let Some(limit) = changes.neuron_firing_threshold_limit {
+        model.recall_threshold_limit = potential(limit)?;
+    }
+    if let Some(period) = changes.neuron_refractory_period {
+        model.refractory_period = bursts(period)?;
+    }
+    if let Some(count) = changes.neuron_consecutive_fire_count {
+        model.consecutive_fire_limit = bursts(count)?;
+    }
+    if let Some(period) = changes.neuron_snooze_period {
+        model.snooze_period = bursts(period)?;
+    }
+
+    if let Some(lifespan) = changes.neuron_init_lifespan {
+        model.initial_lifespan = at_least_1(lifespan)?;
+    }
+    if let Some(growth) = changes.neuron_lifespan_growth_rate {
+        model.lifespan_growth = growth;
+    }
+    if let Some(threshold) = changes.neuron_longterm_mem_threshold {
+        model.longterm_threshold = at_least_1(threshold)?;
+    }
+    if let Some(depth) = changes.temporal_depth {
+        model.temporal_depth = NonZeroU16::new(bursts(depth)?).ok_or(Error::InvalidInput)?;
+    }
+    if let Some(cap) = changes.memory_neuron_cap.map(NonZeroU32::new) {
+        // An area made with a cap has room for no more than that, so "no cap" would still be one
+        let needs = cap.map_or(MEMORIES_OF_AN_UNCAPPED_AREA, |cap| cap.get() as usize);
+        if cap != model.most_neurons && needs > slots as usize {
+            return Err(Error::NoRoomForMemoryCap { most: slots });
+        }
+        model.most_neurons = cap;
+    }
+    if let Some(eviction) = changes.ltm_eviction {
+        model.makes_room = match eviction {
+            LongTermEviction::LeastRecentlyUsed => true,
+            LongTermEviction::Never => false,
+        };
+    }
+    Ok(())
 }
 
 /// Writes the neural parameters given over `properties`. None if a value is too large for 32 bits
@@ -1126,7 +1274,10 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
         neuron_lifespan_growth_rate: memory_model.map_or(0.0, |p| f64::from(p.lifespan_growth)),
         neuron_longterm_mem_threshold: memory_model.map_or(0, |p| p.longterm_threshold.get()),
         temporal_depth: memory_model.map(|p| u32::from(p.temporal_depth.get())),
-        mp_learning_enabled: None,
+        memory_neuron_cap: memory_model.map(|p| p.most_neurons.map_or(0, NonZeroU32::get)),
+        ltm_eviction: memory_model.map(|p| if p.makes_room { LongTermEviction::LeastRecentlyUsed } else { LongTermEviction::Never }),
+        mp_learning_enabled: memory_model.map(|_| false),
+        mp_change_mode: memory_model.map(|_| MembraneChangeMode::Never),
         properties: CorticalAreaExtraProperties { cortical_mapping_dst: rules_by_destination(graph, *cortical_id, &context.outgoing_mappings) },
         // Inputs / outputs only
         cortical_subtype: unit_area.map(|unit_area| unit_codes::unit_key(unit_area.unit()).to_string()),

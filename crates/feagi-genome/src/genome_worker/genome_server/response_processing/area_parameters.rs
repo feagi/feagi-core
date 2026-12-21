@@ -15,6 +15,7 @@ const MOST_CONSECUTIVE_FIRES: u32 = u16::MAX as u32;
 const EVERY_GROUP: &[&str] = &["IPU", "OPU", "CORE", "CUSTOM", "MEMORY"];
 /// Those with neurons of the Feagi Legacy model. Of the core areas not all have them
 const NEURAL_GROUPS: &[&str] = &["IPU", "OPU", "CORE", "CUSTOM"];
+const MEMORY_GROUP: &[&str] = &["MEMORY"];
 const RESIZABLE_GROUPS: &[&str] = &["IPU", "OPU", "CUSTOM"];
 const UNIT_GROUPS: &[&str] = &["IPU", "OPU"];
 
@@ -22,6 +23,7 @@ const UNIT_GROUPS: &[&str] = &["IPU", "OPU"];
 pub(super) const AREA_PARAMETER_CATEGORIES: &[AreaParameterCategory] = &[
     AreaParameterCategory::Summary,
     AreaParameterCategory::NeuralCoding,
+    AreaParameterCategory::Memory,
     AreaParameterCategory::NeuronFiring,
     AreaParameterCategory::PostSynapticPotential,
 ];
@@ -66,6 +68,7 @@ fn parameter(key: &str, label: &str, parameter_type: MappingRuleFieldType, categ
         suggested_min: None,
         suggested_max: None,
         fields: None,
+        enum_values: None,
         category,
         applies_to: texts(EVERY_GROUP),
         live_updatable: true,
@@ -78,14 +81,41 @@ fn texts(texts: &[&str]) -> Vec<String> {
     texts.iter().map(|text| text.to_string()).collect()
 }
 
+/// Those of the parameters for neurons that a memory area has too
+const NEURAL_KEYS_OF_MEMORY_AREAS: [&str; 8] = [
+    "neuron_fire_threshold",
+    "neuron_firing_threshold_limit",
+    "neuron_refractory_period",
+    "neuron_consecutive_fire_count",
+    "neuron_snooze_period",
+    "neuron_post_synaptic_potential",
+    "neuron_psp_uniform_distribution",
+    "neuron_mp_driven_psp",
+];
+
+/// Narrows the limits to those of one memory area. It holds its periods in 16 bits, and has room for `slots` memories. `may_be_uncapped` is
+/// whether it accepts 0 as its cap
+pub(super) fn narrow_to_memory_area(parameters: &mut [AreaParameter], slots: u32, may_be_uncapped: bool) {
+    for parameter in parameters {
+        match parameter.key.as_str() {
+            "neuron_refractory_period" | "neuron_consecutive_fire_count" | "neuron_snooze_period" => parameter.max = Some(f64::from(u16::MAX)),
+            "memory_neuron_cap" => {
+                parameter.min = Some(if may_be_uncapped { 0.0 } else { 1.0 });
+                parameter.max = Some(f64::from(slots));
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Every parameter an edit accepts. Decimals have to fit 32 bits too, which is not given as a limit
 pub(super) fn area_parameters() -> Vec<AreaParameter> {
-    use AreaParameterCategory::{NeuralCoding, NeuronFiring, PostSynapticPotential, Summary};
+    use AreaParameterCategory::{Memory, NeuralCoding, NeuronFiring, PostSynapticPotential, Summary};
     use AreaParameterUpdateClass::{Metadata, Structural};
-    use MappingRuleFieldType::{Array, Boolean, Integer, Number, String};
+    use MappingRuleFieldType::{Array, Boolean, Enum, Integer, Number, String};
 
     let neural = |key, label, parameter_type, category, description| AreaParameter {
-        applies_to: texts(NEURAL_GROUPS),
+        applies_to: texts(if NEURAL_KEYS_OF_MEMORY_AREAS.contains(&key) { EVERY_GROUP } else { NEURAL_GROUPS }),
         ..parameter(key, label, parameter_type, category, description)
     };
     let fraction = |key, label, description| AreaParameter {
@@ -107,6 +137,12 @@ pub(super) fn area_parameters() -> Vec<AreaParameter> {
         suggested_min: Some(suggested[0]),
         suggested_max: Some(suggested[1]),
         ..neural(key, label, Number, category, description)
+    };
+    let memory = |key, label, min: u32, max: u32, description| AreaParameter {
+        applies_to: texts(MEMORY_GROUP),
+        min: Some(f64::from(min)),
+        max: Some(f64::from(max)),
+        ..parameter(key, label, Integer, Memory, description)
     };
     let metadata = |key, label, parameter_type, description| AreaParameter {
         update_class: Metadata,
@@ -156,6 +192,24 @@ pub(super) fn area_parameters() -> Vec<AreaParameter> {
             min: Some(1.0),
             max: Some(1.0),
             ..structural("neurons_per_voxel", "Neurons per voxel", Integer, Summary, EVERY_GROUP, "Only 1 is supported.")
+        },
+        AreaParameter {
+            unit: Some("bursts".to_string()),
+            ..memory("neuron_init_lifespan", "Initial lifespan", 1, u32::MAX, "Bursts a new memory lasts if its pattern isn't seen again.")
+        },
+        memory("neuron_lifespan_growth_rate", "Lifespan growth rate", 0, u32::MAX, "How much the lifespan of a memory grows each time its pattern is seen again."),
+        memory("neuron_longterm_mem_threshold", "Long-term threshold", 1, u32::MAX, "Lifespan at which a memory becomes long-term."),
+        AreaParameter {
+            unit: Some("bursts".to_string()),
+            ..memory("temporal_depth", "Temporal depth", 1, u32::from(u16::MAX), "Number of bursts a pattern spans. Can only change while the area holds no memories.")
+        },
+        memory("memory_neuron_cap", "Memory neuron cap", 0, u32::MAX, "Most memories the area keeps. 0 for as many as it has room for. An area accepts no more than it has room for."),
+        AreaParameter {
+            parameter_type: Enum,
+            min: None,
+            max: None,
+            enum_values: Some(texts(&["lru", "none"])),
+            ..memory("ltm_eviction", "Long-term eviction", 0, 0, "What a full area does with a new pattern: lru lets go of the memory seen longest ago, none doesn't store the pattern.")
         },
         potential("neuron_fire_threshold", "Fire threshold", NeuronFiring, [0.0, 20.0], "Membrane potential a neuron must reach to fire."),
         AreaParameter {

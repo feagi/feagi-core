@@ -742,7 +742,12 @@ fn the_brain_is_listed_counted_and_held_over_http() {
     let escaped = motor.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D");
     let (status, of_motor) = schema(&format!("?cortical_id={escaped}"));
     assert_eq!(status, 200, "{of_motor}");
-    assert_eq!(of_motor["parameters"].as_array().unwrap().len(), every_area["parameters"].as_array().unwrap().len());
+    // Those of memory areas are not among those of a motor area
+    let keys_of = |schema: &Value, with_memory: bool| -> Vec<Value> {
+        schema["parameters"].as_array().unwrap().iter().filter(|parameter| with_memory || parameter["category"] != "Memory Tunables").map(|parameter| parameter["key"].clone()).collect()
+    };
+    assert_eq!(keys_of(&of_motor, true), keys_of(&every_area, false));
+    assert_eq!(keys_of(&every_area, true).len() - keys_of(&every_area, false).len(), 6);
     let channels = of_motor["parameters"].as_array().unwrap().iter().find(|parameter| parameter["key"] == "dev_count").unwrap();
     assert_eq!(channels["current_value"], 2);
     println!("parameter_schema has {} bytes", every_area.to_string().len());

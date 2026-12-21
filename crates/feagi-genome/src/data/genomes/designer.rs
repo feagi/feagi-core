@@ -39,6 +39,7 @@ use crate::data::genomes::storage::sealed::GenesisDensity;
 mod clone;
 mod delete;
 mod mapping_edit;
+mod memory_edit;
 mod move_groups;
 mod regions;
 mod resize;

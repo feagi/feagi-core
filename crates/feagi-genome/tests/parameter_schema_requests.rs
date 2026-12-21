@@ -9,16 +9,34 @@ use serde_json::{json, Value};
 
 /// A brain, an area of processing and the power area
 fn brain() -> (RealBrain, String, String) {
+    let (brain, area, power, _) = brain_with_memory_area();
+    (brain, area, power)
+}
+
+/// As `brain`, and an empty memory area
+fn brain_with_memory_area() -> (RealBrain, String, String, String) {
     let (genome, layout) = genome(2, 1, |below| 1 % below);
     let text = |id| base_64(id).as_str().to_string();
     let (area, power) = (text(&layout.areas[1].0), text(&layout.power));
-    (RealBrain::start(genome), area, power)
+    let mut brain = RealBrain::start(genome);
+    let made = brain.create(&layout.region, [1, 1, 1], Some("MEMORY")).unwrap();
+    (brain, area, power, made["cortical_id"].as_str().unwrap().to_string())
 }
 
 fn motor(brain: &mut RealBrain) -> String {
     let made = brain.create_unit(unit_message("omot", "OPU", 2, &[(0, 5)])).unwrap();
     made["cortical_id"].as_str().unwrap().to_string()
 }
+
+/// Only memory areas have these
+const MEMORY_KEYS: [&str; 6] = [
+    "neuron_init_lifespan",
+    "neuron_lifespan_growth_rate",
+    "neuron_longterm_mem_threshold",
+    "temporal_depth",
+    "memory_neuron_cap",
+    "ltm_eviction",
+];
 
 fn parameters(brain: &mut RealBrain, id: Option<&str>) -> Vec<Value> {
     brain.parameter_schema(id).unwrap()["parameters"].as_array().unwrap().clone()
@@ -38,6 +56,7 @@ fn the_schema_has_the_shape_the_trainer_reads() {
         json!([
             "Summary",
             "Neural Coding",
+            "Memory Tunables",
             "Neuron Firing Parameters",
             "Post Synaptic Potential Parameters"
         ])
@@ -78,21 +97,24 @@ fn the_schema_has_the_shape_the_trainer_reads() {
 /// Each area gets its own, and an edit accepts every one of them with the value the area has, by any of its names
 #[test]
 fn an_area_gets_what_an_edit_of_it_accepts() {
-    let (mut brain, area, power) = brain();
+    let (mut brain, area, power, memory) = brain_with_memory_area();
     let motor = motor(&mut brain);
     let everywhere = parameters(&mut brain, None);
     let place = ["cortical_name", "coordinates_3d", "coordinates_2d"];
     let of_units = ["cortical_dimensions_per_device", "dev_count"];
 
     let of_motor = parameters(&mut brain, Some(&motor));
-    assert_eq!(keys(&of_motor), keys(&everywhere));
+    let expected: Vec<&str> = keys(&everywhere).into_iter().filter(|key| !MEMORY_KEYS.contains(key)).collect();
+    assert_eq!(keys(&of_motor), expected);
     let of_area = parameters(&mut brain, Some(&area));
-    let expected: Vec<&str> = keys(&everywhere).into_iter().filter(|key| !of_units.contains(key)).collect();
+    let expected: Vec<&str> = keys(&everywhere).into_iter().filter(|key| !of_units.contains(key) && !MEMORY_KEYS.contains(key)).collect();
     assert_eq!(keys(&of_area), expected);
     let of_power = parameters(&mut brain, Some(&power));
     assert_eq!(keys(&of_power), [&place[..], &["neurons_per_voxel"]].concat());
+    let of_memory = parameters(&mut brain, Some(&memory));
+    assert!(MEMORY_KEYS.iter().all(|key| keys(&of_memory).contains(key)));
 
-    for (id, parameters) in [(&motor, of_motor), (&area, of_area), (&power, of_power)] {
+    for (id, parameters) in [(&motor, of_motor), (&area, of_area), (&power, of_power), (&memory, of_memory)] {
         let before = brain.area_properties(id);
         for parameter in &parameters {
             let key = parameter["key"].as_str().unwrap();
@@ -121,11 +143,13 @@ fn an_area_gets_what_an_edit_of_it_accepts() {
                 "boolean" => json!(true),
                 "array" if key == "neuron_fire_threshold_increment" => json!([0.5, 0.5, 0.5]),
                 "array" => json!([3, 2, 1]),
+                "enum" => other["enum_values"][1].clone(),
                 _ => json!(1),
             };
             assert!(brain.edit(id, json!({key: value})).is_err(), "{key} was accepted");
         }
     }
+    brain.delete(&memory).unwrap();
     brain.check_counts();
     brain.stop();
 }
@@ -199,6 +223,39 @@ fn an_edit_accepts_the_limits_and_refuses_what_is_past_them() {
         brain.edit(&area, several).unwrap_err(),
         json!({"OutOfRange": "neuron_leak_coefficient, neuron_excitability"})
     );
+    brain.stop();
+}
+
+/// The limits of a memory area are its own: it holds its periods in 16 bits, and has room for a number of memories
+#[test]
+fn a_memory_area_accepts_its_limits_and_refuses_what_is_past_them() {
+    let (mut brain, _, _, memory) = brain_with_memory_area();
+    let mut checked = 0;
+    for parameter in parameters(&mut brain, Some(&memory)) {
+        let key = parameter["key"].as_str().unwrap();
+        let choices = parameter["enum_values"].as_array().cloned().unwrap_or_default();
+        for choice in &choices {
+            brain.edit(&memory, json!({key: choice})).unwrap();
+            assert_eq!(&brain.area_properties(&memory)[key], choice);
+        }
+        if parameter["type"] != "integer" || key == "neurons_per_voxel" {
+            continue;
+        }
+        for (limit, step) in [(&parameter["min"], -1), (&parameter["max"], 1)] {
+            let limit = limit.as_f64().unwrap() as i64;
+            brain.edit(&memory, json!({key: limit})).unwrap_or_else(|error| panic!("{key} = {limit}: {error}"));
+            assert_eq!(brain.area_properties(&memory)[key].as_f64(), Some(limit as f64), "{key}");
+            // What doesn't fit 32 bits is refused with the call
+            if u32::try_from(limit + step).is_ok() {
+                let before = brain.area_properties(&memory);
+                brain.edit(&memory, json!({"cortical_name": "Renamed", key: limit + step})).unwrap_err();
+                assert_eq!(brain.area_properties(&memory), before);
+                checked += 1;
+            }
+        }
+        brain.edit(&memory, json!({key: parameter["current_value"]})).unwrap();
+    }
+    assert_eq!(checked, 3 + 2 + 2 + 1, "periods, lifespans, the temporal depth and the cap");
     brain.stop();
 }
 

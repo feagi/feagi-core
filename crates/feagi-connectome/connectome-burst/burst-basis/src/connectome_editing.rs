@@ -133,13 +133,16 @@ create_step_and_result_enums! {
     CheckRemovals: ConnectomeEditCheckRemovals<FIQ> => ConnectomeEditResultantCheckRemovals,
     CheckAxonBundleRemoval: ConnectomeEditCheckAxonBundleRemoval<FIQ> => ConnectomeEditResultantCheckAxonBundleRemoval,
     QueryLearnedMapping: ConnectomeEditQueryLearnedMapping<FIQ> => ConnectomeEditResultantQueryLearnedMapping,
+    QueryMemoryArea: ConnectomeEditQueryMemoryArea<FIQ> => ConnectomeEditResultantQueryMemoryArea,
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeEditEnum<FIQ> {
     /// Only commands that change nothing may return false. Lists every command, so a new one has to decide
     pub fn pauses_bursting(&self) -> bool {
         match self {
-            Self::QueryMetrics(_) | Self::CheckRemovals(_) | Self::CheckAxonBundleRemoval(_) | Self::QueryLearnedMapping(_) => false,
+            Self::QueryMetrics(_) | Self::CheckRemovals(_) | Self::CheckAxonBundleRemoval(_) | Self::QueryLearnedMapping(_) | Self::QueryMemoryArea(_) => {
+                false
+            }
             Self::Nothing(_) | Self::CorticalAreaProperties(_) | Self::TimeBudget(_) => true,
             #[cfg(feature = "allow-reshape-edits")]
             Self::EditConnectomeStep(_) => true,
@@ -271,6 +274,41 @@ pub struct LearnedMappingReport {
 /// None: there is no learned mapping between these two areas
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectomeEditResultantQueryLearnedMapping(pub Option<LearnedMappingReport>);
+
+//endregion
+
+//region Query a memory area
+
+/// Asks how many memories a memory area holds, and what became of the patterns it saw. Changes nothing, so bursting does not pause for it
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectomeEditQueryMemoryArea<FIQ: FeagiIndexQuantization> {
+    pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+}
+
+/// What a memory area holds. The totals count since the area was added
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemoryAreaReport {
+    /// Memories it holds now, short-term and long-term
+    pub memories: u32,
+    /// Those of them that are long-term
+    pub long_term: u32,
+    /// The most it has room for, whatever its cap
+    pub slots: u32,
+    /// Memories that went to make room for a new one
+    pub evicted: u64,
+    /// New patterns that were not stored for lack of room
+    pub no_room: u64,
+    /// New patterns that were not stored because learning was stopped
+    pub blocked: u64,
+    /// Patterns that matched a memory
+    pub matched: u64,
+    /// If the switch saved with the brain stops its learning. A modulator can stop it too, which is not said here
+    pub is_learning_frozen: bool,
+}
+
+/// None: there is no such area, or it is not a memory area
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectomeEditResultantQueryMemoryArea(pub Option<MemoryAreaReport>);
 
 //endregion
 

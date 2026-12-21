@@ -98,6 +98,8 @@ pub enum MappingRuleFieldType {
     Number,
     String,
     Array,
+    /// One of a few texts
+    Enum,
 }
 
 /// What a field of a `MappingRule` is when it is left out

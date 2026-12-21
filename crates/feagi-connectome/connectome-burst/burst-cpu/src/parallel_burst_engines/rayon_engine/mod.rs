@@ -3,6 +3,7 @@ mod measurements;
 mod connectome;
 mod allocator;
 mod memory;
+mod memory_edits;
 mod learned_links;
 mod learned_pieces;
 #[cfg(feature = "allow-reshape-edits")]

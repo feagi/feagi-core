@@ -137,10 +137,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         if channels.is_some() && unit_area.is_none() {
             return Err(Error::AreaHasNoChannels(*id));
         }
-        let is_same_size = current.as_ref().is_some_and(|current| {
-            let current = current.as_slice();
-            (0..3).all(|axis| current[axis].quant_to_u32_unchecked() == dimensions[axis])
-        });
+        let is_same_size = match &current {
+            Some(current) => (0..3).all(|axis| current.as_slice()[axis].quant_to_u32_unchecked() == dimensions[axis]),
+            // A memory area is drawn as one voxel, whatever it has room for
+            None => dimensions == [1, 1, 1],
+        };
         let are_same_channels = channels.is_none() || channels == unit_area.and_then(|unit_area| unit_area.channels());
         if is_same_size && are_same_channels {
             return Ok(ResizeNeeded::Nothing);

@@ -74,7 +74,7 @@ fn a_thousand_edits_in_a_row_keep_the_genome_and_the_engine_the_same() {
                 2 => (brain.edit(&pick(&mut numbers), json!({"cortical_dimensions": [0, 2, 2]})), false, 0),
                 3 => (brain.edit(&pick(&mut numbers), json!({"cortical_dimensions": [u32::MAX, u32::MAX, u32::MAX]})), false, 0),
                 4 => (brain.create(&layout.region, [0, 1, 1], None), false, 0),
-                5 => (brain.create(&layout.region, [1, 1, 1], Some("MEMORY")), false, 0),
+                5 => (brain.create(&layout.region, [2, 1, 1], Some("MEMORY")), false, 0),
                 6 => (brain.delete_many(&[&pick(&mut numbers), &unknown]), false, 0),
                 7 => (brain.edit(&unknown, json!({"cortical_dimensions": [2, 2, 2]})), false, 0),
                 _ => (brain.edit(&pick(&mut numbers), json!({"cortical_dimensions": [7, 7, 7], "neurons_per_voxel": 2})), false, 0),
