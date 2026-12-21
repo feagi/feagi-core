@@ -31,6 +31,8 @@ use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::Conne
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierDataAxonBundleProperties, V2VMultiplier};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{PlasticityMode, SMV2VPlasticPropertiesError};
 use serde::Serialize;
 use std::collections::HashSet;
 
@@ -419,12 +421,11 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             | Error::ModulationTargetListIsNone
             | Error::ModulationTargetListHasNoSubscription
             | Error::ModulationTargetNamedTwice => None,
-            // Genomes hold no learned mappings yet, and the builder gets its own refusal of a memory source with them (stage C3, commit 2)
-            Error::MappingSourceIsMemory(_)
-            | Error::LearnedMappingSourceNotMemory(_)
-            | Error::LearnedMappingNotAssociative
-            | Error::LearnedMappingSettingsRefused(_)
-            | Error::LearnedMappingExists => None,
+            Error::MappingSourceIsMemory(_) => Some("MappingSourceIsMemory"),
+            Error::LearnedMappingSourceNotMemory(_) => Some("LearnedMappingSourceNotMemory"),
+            Error::LearnedMappingNotAssociative => Some("LearnedMappingNotAssociative"),
+            Error::LearnedMappingSettingsRefused(_) => Some("LearnedMappingSettingsRefused"),
+            Error::LearnedMappingExists => Some("LearnedMappingExists"),
             // A builder only adds
             Error::RemoveAreaMissing(_)
             | Error::RemoveAreaIsTwin(_)
@@ -490,6 +491,11 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             Error::MemoryReplayTwinLayoutDiffers,
             Error::MemoryReplayTwinTaken(index(0)),
             Error::MemoryReplayTooManyTwins,
+            Error::MappingSourceIsMemory(index(0)),
+            Error::LearnedMappingSourceNotMemory(index(0)),
+            Error::LearnedMappingNotAssociative,
+            Error::LearnedMappingSettingsRefused(SMV2VPlasticPropertiesError::InvalidStartWeight(-1.0)),
+            Error::LearnedMappingExists,
         ]
     };
 
@@ -497,6 +503,8 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
     let mut refused: HashSet<String> = refusals().iter().map(variant_name).collect();
     refused.insert("MemoryReplayTooManyTwins".to_string()); // `a_memory_area_has_at_most_256_twins`
     refused.extend(leak_refusals().iter().map(variant_name));
+    refused.extend(learned_refusals().iter().map(variant_name));
+    refused.insert("MappingSourceIsMemory".to_string()); // `a_voxel_mapping_out_of_a_memory_area_is_refused_with_its_own_error`
     for error in &engine_errors {
         if let Some(name) = builder_error_before(error) {
             assert!(name == BY_CONSTRUCTION || refused.contains(name), "no test makes the builder refuse with {name} for {error:?}");
@@ -524,8 +532,9 @@ fn a_voxel_mapping_to_or_from_a_memory_area_is_refused() {
     };
     let error = builder.add_cortical_mapping_entry_voxel_to_voxel(a, m1, rule, synaptogenesis(), None, SynapticDelay::SHORTEST).unwrap_err();
     assert!(matches!(error, GenomeBuilderError::LinearAreaInVoxelMapping(id) if id == m1), "{error:?}");
+    // Out of a memory area is its own refusal: a memory area sends through learned mappings only
     let error = builder.add_cortical_mapping_entry_voxel_to_voxel(m1, b, rule, synaptogenesis(), None, SynapticDelay::SHORTEST).unwrap_err();
-    assert!(matches!(error, GenomeBuilderError::LinearAreaInVoxelMapping(id) if id == m1), "{error:?}");
+    assert!(matches!(error, GenomeBuilderError::MappingSourceIsMemory(id) if id == m1), "{error:?}");
     assert!(builder.mappings_voxel_to_voxel.is_empty());
     // The same mapping between areas with voxels is fine
     builder.add_cortical_mapping_entry_voxel_to_voxel(a, b, rule, synaptogenesis(), None, SynapticDelay::SHORTEST).unwrap();
@@ -540,6 +549,122 @@ impl ConnectivityRuleMapperEnumForTest {
         use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
         ConnectivityRuleMapperAllToAll::init_generator(source, destination, ()).unwrap().into_enum()
     }
+}
+
+//endregion
+
+//region Learned Mappings
+
+/// The settings of a learned mapping that the rule takes, with `is_associative` on
+fn associative() -> SMV2VPlasticDataAxonBundleProperties {
+    SMV2VPlasticDataAxonBundleProperties {
+        start_weight: 1.5,
+        is_inhibitory: false,
+        mode: PlasticityMode::CoFiring,
+        rule: PlasticityRuleSettings {
+            window: PlasticityWindow::new(4).unwrap(),
+            constant: 2,
+            ltp_multiplier: 3,
+            ltd_multiplier: 1,
+            learning_rate: 0.5,
+            trace_decay_bursts: 6,
+            max_weight: Some(9.0),
+            one_sided_firing: OneSidedFiring::Weakens,
+            is_associative: true,
+        },
+    }
+}
+
+/// Every refusal of `add_learned_mapping` once, in the order they are tried, each from a builder that holds what the ones before added
+fn learned_refusals() -> Vec<GenomeBuilderError> {
+    let Areas { mut builder, a, small, m1, m2, missing, .. } = areas();
+    let mut errors = Vec::new();
+    let mut refuse = |builder: &mut GenomeBuilder<Fiq>, source, destination, properties: SMV2VPlasticDataAxonBundleProperties| {
+        let before = builder.learned_mappings.len();
+        errors.push(builder.add_learned_mapping(source, destination, properties, SynapticDelay::SHORTEST, None).unwrap_err());
+        assert_eq!(builder.learned_mappings.len(), before, "a refusal added a mapping");
+    };
+    refuse(&mut builder, missing, small, associative()); // an unknown source
+    refuse(&mut builder, m1, missing, associative()); // an unknown destination
+    refuse(&mut builder, a, small, associative()); // not from a memory area
+    builder.add_learned_mapping(m1, small, associative(), SynapticDelay::SHORTEST, None).unwrap();
+    refuse(&mut builder, m1, small, associative()); // twice
+    let mut plain = associative();
+    plain.rule.is_associative = false;
+    refuse(&mut builder, m1, a, plain.clone()); // not associative
+    refuse(&mut builder, m1, m2, SMV2VPlasticDataAxonBundleProperties { start_weight: -1.0, ..associative() }); // a start weight the rule refuses
+    let mut slow = associative();
+    slow.rule.learning_rate = 0.0;
+    refuse(&mut builder, m1, m2, slow); // a learning rate the rule refuses
+    errors
+}
+
+#[test]
+fn every_refusal_of_a_learned_mapping_is_its_own_error_that_holds_ids_only() {
+    let Areas { a, small, m1, m2, missing, .. } = areas();
+    let errors = learned_refusals();
+    let names: Vec<String> = errors.iter().map(variant_name).collect();
+    assert_eq!(
+        names,
+        [
+            "MissingCorticalID",
+            "MissingCorticalID",
+            "LearnedMappingSourceNotMemory",
+            "LearnedMappingExists",
+            "LearnedMappingNotAssociative",
+            "LearnedMappingSettingsRefused",
+            "LearnedMappingSettingsRefused",
+        ],
+        "{errors:?}"
+    );
+    assert!(matches!(errors[0], GenomeBuilderError::MissingCorticalID(id) if id == missing));
+    assert!(matches!(errors[1], GenomeBuilderError::MissingCorticalID(id) if id == missing));
+    assert!(matches!(errors[2], GenomeBuilderError::LearnedMappingSourceNotMemory(id) if id == a));
+    assert!(matches!(errors[3], GenomeBuilderError::LearnedMappingExists(source, destination) if source == m1 && destination == small));
+    assert!(matches!(errors[4], GenomeBuilderError::LearnedMappingNotAssociative(source, destination) if source == m1 && destination == a));
+    assert!(matches!(errors[5], GenomeBuilderError::LearnedMappingSettingsRefused(source, destination, SMV2VPlasticPropertiesError::InvalidStartWeight(_)) if source == m1 && destination == m2));
+    assert!(matches!(errors[6], GenomeBuilderError::LearnedMappingSettingsRefused(_, _, SMV2VPlasticPropertiesError::Rule(_))));
+}
+
+#[test]
+fn a_learned_mapping_is_kept_as_given_and_a_memory_area_may_map_to_itself_and_to_another() {
+    let Areas { mut builder, a, small, m1, m2, .. } = areas();
+    let properties = associative();
+    for (destination, delay, most) in [(small, 1, None), (m2, 3, NonZeroU32::new(5)), (m1, 255, NonZeroU32::new(u32::MAX)), (a, 2, NonZeroU32::new(1))] {
+        builder.add_learned_mapping(m1, destination, properties.clone(), SynapticDelay::new(delay).unwrap(), most).unwrap();
+    }
+    // The other direction is another pair
+    builder.add_learned_mapping(m2, m1, properties.clone(), SynapticDelay::SHORTEST, None).unwrap();
+    assert_eq!(builder.learned_mappings.len(), 5);
+    let kept = &builder.learned_mappings[&CorticalMappingLearnedMappingIdentifier { source: m1, destination: m2 }];
+    assert_eq!((kept.properties.clone(), kept.delay.bursts(), kept.most_links), (properties, 3, NonZeroU32::new(5)));
+    // The storage holds them too
+    assert_eq!(builder.export_as_storage_genome_lite().get_learned_mappings().len(), 5);
+}
+
+#[test]
+fn a_voxel_mapping_out_of_a_memory_area_is_refused_with_its_own_error() {
+    let Areas { mut builder, a, m1, m2, .. } = areas();
+    let rule = ConnectivityRuleIdentifier::AllToAll;
+    let layout = || NeuronLayoutVoxel::<Fiq>::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([4, 3, 2, 1]));
+    let synaptogenesis = || {
+        let mapper = ConnectivityRuleMapperEnumForTest::spawn(layout(), layout());
+        let generator = VoxelToVoxelSynaptogenesisGenerator::new(
+            mapper,
+            VoxelToVoxelSynaptogenesisGeneratorParameters {
+                axon_bundle_properties: SMV2VMultiplierDataAxonBundleProperties { multiplier: V2VMultiplier::new(1.0) },
+                axon_bundle_internal: (),
+                axon_bundle_scratch: (),
+                axon_bundle_variance: (),
+            },
+        );
+        SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()))
+    };
+    for destination in [a, m2, m1] {
+        let error = builder.add_cortical_mapping_entry_voxel_to_voxel(m1, destination, rule, synaptogenesis(), None, SynapticDelay::SHORTEST).unwrap_err();
+        assert!(matches!(error, GenomeBuilderError::MappingSourceIsMemory(id) if id == m1), "{error:?}");
+    }
+    assert!(builder.mappings_voxel_to_voxel.is_empty());
 }
 
 //endregion

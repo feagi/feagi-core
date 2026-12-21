@@ -2,6 +2,7 @@ use crate::data::containers::GenomeObjectMetadata;
 use crate::data::genomes::designer::GenomeDesigner;
 use crate::data::genomes::storage::GenomeStorageLiteOrFull;
 use crate::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
+use crate::genome_worker::genome_server::learned_mapping_log::LearnedMappingLog;
 use crate::genome_worker::genome_server::requests::category_structs::GenomeManagerResponders;
 use crate::genome_worker::genome_server::response_processing::burst_engine::burst_engine_response;
 use crate::genome_worker::genome_server::response_processing::connectome::connectome_response;
@@ -49,6 +50,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
     // Its own clone, used for nothing else. Made before the genome loads, which the first look comes after
     let mut burst_metrics = BurstMetricsAsker::new(connectome.clone());
     let mut designer_genome = GenomeDesigner::new_from_lite_or_full(initial_genome, connectome).await;
+    let mut learned_mapping_log = LearnedMappingLog::default();
 
     let mut commands = FeagiWorkerCommandRouter::new(GenomeManagerCommandHandler, responder);
     let GenomeManagerResponders { burst_engine, connectome, cortical_area, cortical_mapping, genome, morphology, region } = genome_request_responders;
@@ -60,6 +62,8 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
 
         // Looking is not work, or the loop would never sleep
         burst_metrics.look(std::time::Instant::now(), designer_genome.get_target_frequency().duration_between_ticks());
+        // Asks the engine, through the requester of the designer, only when the number of mappings that ran full changed
+        learned_mapping_log.look(burst_metrics.newest().map(|metrics| metrics.learned_mappings_filled), &mut designer_genome).await;
 
         // Requests that aren't handled yet are answered as not implemented, so requesters don't wait forever
         // Only burst requests wait for a fresh reply. The other categories are answered as usual

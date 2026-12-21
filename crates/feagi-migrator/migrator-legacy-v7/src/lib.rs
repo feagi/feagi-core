@@ -24,6 +24,7 @@ pub mod io_layout;
 pub mod input;
 pub mod leak;
 mod keys;
+pub mod learned;
 pub mod memory;
 mod old_projector;
 pub mod plastic;
@@ -43,6 +44,7 @@ use crate::keys::KeyLedger;
 use crate::regions::{InnerRegion, Place, RegionsPlan, plan_regions};
 use crate::report::{AreaEntry, ChainSummary, ConnectionEntry, Counts, IdList, MigrationReport};
 use crate::built::built_connections;
+use crate::learned::{LearnedVerdict, judge_learned_pair};
 use crate::plastic::{PairLearning, judge_pair, plastic_synaptogenesis_of, properties_of};
 use crate::rules::{Ends, RuleBook, RuleRequest, Seed, check_connection, spawn_mapper, spec_of, synaptogenesis_of, translate, visit_pairs};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
@@ -412,6 +414,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
         };
         for (destination_old, connections) in destinations {
             let pair = judge_pair(connections);
+            let learned_verdicts = judge_learned_pair(connections);
             for (position, connection) in connections.iter().enumerate() {
                 counts.connections_total += 1;
                 let mut entry = ConnectionEntry {
@@ -426,7 +429,11 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                     pairs: None,
                     notes: Vec::new(),
                 };
-                let memory_attempt = memory_connection(&memory_plan, &inputs, &mut seen_pairs, &mut ledger, &by_old_id, source, destination_old, connection, &mut entry);
+                let memory_attempt = if connection.rule_name() == Some(ASSOCIATIVE_RULE) {
+                    Some(learned_connection(&mut builder, &mut ledger, &by_old_id, source, destination_old, connection, learned_verdicts.get(&position), &mut entry)?)
+                } else {
+                    memory_connection(&memory_plan, &inputs, &mut seen_pairs, &mut ledger, &by_old_id, source, destination_old, connection, &mut entry)
+                };
                 let attempt = match memory_attempt {
                     Some(attempt) => attempt,
                     None => convert_connection(
@@ -499,6 +506,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
 
     let built_genome = builder.export_as_storage_genome_lite();
     counts.plastic_connections = built_connections(&built_genome)?.values().filter(|built| built.learning.is_some()).count();
+    counts.learned_mappings = built_genome.get_learned_mappings().len();
     let digest = digest_of(&converted_areas, &converted_connections, &memory_inputs, &built_genome, &plan, needs_added_region)?;
     let (ignored_keys, unaccounted_keys) = ledger.finish();
     let rules = rule_book.into_entries();
@@ -724,8 +732,7 @@ fn memory_connection(
     if destination.built.is_err() {
         return Some(Attempt::Skipped(SKIP_CONNECTION_DESTINATION));
     }
-    let associative = connection.rule_name() == Some(ASSOCIATIVE_RULE);
-    let other = if associative { SKIP_CONNECTION_ASSOCIATIVE } else { SKIP_CONNECTION_MEMORY_OTHER };
+    let other = SKIP_CONNECTION_MEMORY_OTHER;
     let pair = (source.old_id.to_string(), destination_old.to_string());
     if destination_is_memory {
         if !feeding {
@@ -776,6 +783,53 @@ fn memory_connection(
     entry.notes.push(NOTE_TWIN_OF_INPUT.to_string());
     entry.converted = true;
     Some(Attempt::ConvertedMemory)
+}
+
+/// A learned connection (`associative_memory`): a learned mapping from a memory area. What the settings of its pair say was
+/// judged before (`judge_learned_pair`). The two areas must be converted, and the source a memory area that is switched on
+#[allow(clippy::too_many_arguments)]
+fn learned_connection(
+    builder: &mut GenomeBuilder<Fiq>,
+    ledger: &mut KeyLedger,
+    by_old_id: &BTreeMap<&str, &AreaRow<'_>>,
+    source: &AreaRow<'_>,
+    destination_old: &str,
+    connection: &ConnectionV7,
+    verdict: Option<&LearnedVerdict>,
+    entry: &mut ConnectionEntry,
+) -> Result<Attempt, MigrateError> {
+    if let ConnectionV7::Rule(rule) = connection {
+        ledger.note_all(SCOPE_CONNECTION, &rule.other);
+        entry.morphology_id = rule.morphology_id.clone();
+    }
+    let (Ok(_), Some(source_id)) = (&source.built, source.new_id) else {
+        return Ok(Attempt::Skipped(SKIP_CONNECTION_SOURCE));
+    };
+    let destination = by_old_id.get(destination_old);
+    let (Some(Ok(_)), Some(destination_id)) = (destination.map(|row| &row.built).map(|built| built.as_ref()), destination.and_then(|row| row.new_id)) else {
+        return Ok(Attempt::Skipped(SKIP_CONNECTION_DESTINATION));
+    };
+    if source.kind != AreaKind::Memory {
+        return Ok(Attempt::Skipped(SKIP_CONNECTION_LEARNED_SOURCE_NOT_MEMORY));
+    }
+    match verdict {
+        Some(LearnedVerdict::Skip(reason)) => Ok(Attempt::Skipped(reason)),
+        Some(LearnedVerdict::SameAsEarlier) => {
+            entry.notes.push(NOTE_SECOND_LEARNED_RULE.to_string());
+            entry.converted = true;
+            Ok(Attempt::ConvertedMemory)
+        }
+        Some(LearnedVerdict::Make { properties, delay }) => {
+            // The settings were checked against the learning rule, so the builder refuses only what is wrong in the plan itself
+            builder
+                .add_learned_mapping(source_id, destination_id, properties.clone(), *delay, None)
+                .map_err(|error| MigrateError::Builder { what: "a learned mapping", source: error })?;
+            entry.converted = true;
+            Ok(Attempt::ConvertedMemory)
+        }
+        // Every learned connection was judged
+        None => Err(MigrateError::NewCore("a learned connection was not judged".to_string())),
+    }
 }
 
 /// A feeding rule says nothing the old core reads besides its name. These are the values a
@@ -999,6 +1053,18 @@ fn digest_of(
             digest.number(from as u64);
             digest.number(to as u64);
         });
+    }
+    // Nothing is added for a genome without learned mappings, so its digest is the one it had
+    let mut learned: Vec<(String, String, String)> = genome
+        .get_learned_mappings()
+        .iter()
+        .map(|(id, mapping)| (id.source.to_string(), id.destination.to_string(), format!("{:?}", (&mapping.properties, mapping.delay.bursts(), mapping.most_links))))
+        .collect();
+    learned.sort();
+    for (source, destination, settings) in &learned {
+        digest.text(source);
+        digest.text(destination);
+        digest.text(settings);
     }
     Ok(digest.finish())
 }

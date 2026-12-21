@@ -116,6 +116,15 @@ pub fn assert_same_lite<FIQ: FeagiIndexQuantization>(original: &GenomeStorageLit
     }
 
     same_keys(
+        "learned mappings",
+        original.get_learned_mappings().keys().map(|k| key(k)),
+        loaded.get_learned_mappings().keys().map(|k| key(k)),
+    );
+    for (id, learned) in original.get_learned_mappings() {
+        assert_eq!(learned, &loaded.get_learned_mappings()[id], "learned mapping {id:?}");
+    }
+
+    same_keys(
         "mapped area pairs",
         original.get_mappings_voxel_to_voxel().keys().map(|k| key(k)),
         loaded.get_mappings_voxel_to_voxel().keys().map(|k| key(k)),

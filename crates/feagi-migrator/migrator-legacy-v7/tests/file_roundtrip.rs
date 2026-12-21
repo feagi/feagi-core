@@ -56,7 +56,7 @@ fn every_reference_genome_survives_save_and_load() {
 fn every_listed_genome_survives_save_and_load_and_counts_its_learning_connections() {
     use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull as Storage;
     use migrator_legacy_v7::built::built_connections;
-    use migrator_legacy_v7::constants::{ASSOCIATIVE_RULE, FEEDING_RULES, REPLAY_RULES};
+    use migrator_legacy_v7::constants::{ASSOCIATIVE_RULE, FEEDING_RULES, NOTE_SECOND_LEARNED_RULE, REPLAY_RULES};
     use migrator_legacy_v7::input::ConnectionV7;
     use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -100,9 +100,31 @@ fn every_listed_genome_survives_save_and_load_and_counts_its_learning_connection
                             };
                             let built = built_connections(lite).map_err(|error| format!("read back: {error}"))?;
                             let mut converted_learning = 0usize;
+                            let mut made_learned = 0usize;
                             for (source_id, area) in &upgraded.genome.blueprint {
                                 for (destination, connections) in area.cortical_mapping_dst.iter().flatten() {
                                     for (position, connection) in connections.iter().enumerate() {
+                                        // Learned connections: made, the same settings as another that made it, or skipped by a reason
+                                        if connection.rule_name() == Some(ASSOCIATIVE_RULE) {
+                                            let Some(entry) = migrated.report.connections.iter().find(|entry| {
+                                                &entry.source == source_id && &entry.destination == destination && entry.position == position
+                                            }) else {
+                                                *tally.entry("learned: no report entry".to_string()).or_insert(0) += 1;
+                                                continue;
+                                            };
+                                            let key = match &entry.skip_reason {
+                                                Some(reason) => format!("learned: skipped: {reason}"),
+                                                None if entry.notes.iter().any(|note| note == NOTE_SECOND_LEARNED_RULE) => {
+                                                    "learned: converted, the same settings as another of its pair".to_string()
+                                                }
+                                                None => {
+                                                    made_learned += 1;
+                                                    "learned: made".to_string()
+                                                }
+                                            };
+                                            *tally.entry(key).or_insert(0) += 1;
+                                            continue;
+                                        }
                                         let ConnectionV7::Rule(rule) = connection else {
                                             // The list form: not counted as ordinary learning, shown apart
                                             let reason = migrated
@@ -168,6 +190,13 @@ fn every_listed_genome_survives_save_and_load_and_counts_its_learning_connection
                                     }
                                 }
                             }
+                            if migrated.report.counts.learned_mappings != made_learned || lite.get_learned_mappings().len() != made_learned {
+                                return Err(format!(
+                                    "the report counts {} learned mappings, the genome holds {}, the connections that made one are {made_learned}",
+                                    migrated.report.counts.learned_mappings,
+                                    lite.get_learned_mappings().len()
+                                ));
+                            }
                             if migrated.report.counts.plastic_connections != converted_learning {
                                 return Err(format!(
                                     "the report counts {} plastic connections, the connections converted are {converted_learning}",
@@ -190,6 +219,8 @@ fn every_listed_genome_survives_save_and_load_and_counts_its_learning_connection
     let mut results = results.into_inner().unwrap();
     results.sort_by_key(|(line, _, _)| *line);
     let (mut total, mut by_outcome, mut failures, mut with_learning) = (0usize, BTreeMap::<String, usize>::new(), Vec::new(), 0usize);
+    let mut learned_total = 0usize;
+    let mut with_learned_mappings = 0usize;
     for (line, outcome, tally) in &results {
         if outcome != "ok" {
             failures.push(format!("LINE {line}: {outcome}"));
@@ -197,8 +228,13 @@ fn every_listed_genome_survives_save_and_load_and_counts_its_learning_connection
         if !tally.is_empty() {
             with_learning += 1;
         }
+        if tally.contains_key("learned: made") {
+            with_learned_mappings += 1;
+        }
         for (key, count) in tally {
-            if !key.starts_with("facts:") {
+            if key.starts_with("learned:") {
+                learned_total += count;
+            } else if !key.starts_with("facts:") {
                 total += count;
             }
             *by_outcome.entry(key.clone()).or_insert(0) += count;
@@ -211,6 +247,7 @@ fn every_listed_genome_survives_save_and_load_and_counts_its_learning_connection
         with_learning
     );
     println!("LEARNING CONNECTIONS {total}");
+    println!("LEARNED CONNECTIONS {learned_total}, {with_learned_mappings} genomes make a learned mapping");
     for (key, count) in &by_outcome {
         println!("COUNT {count:5}  {key}");
     }

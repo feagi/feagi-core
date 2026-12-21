@@ -10,8 +10,12 @@ use crate::basis::cortical_area::{
     CSTNeurogenesisTag, CorticalAllowedRegions, CorticalSubType, CorticalSubTypeLayoutDefault, CorticalTypedEnum, CorticalTypedSpawningRequest, CorticalTypedStorageOrGenerator,
 };
 use crate::basis::cortical_unit::{new_area, AreaCoding, CorticalUnitSpawnRequest, CorticalUnitSpawnResponse, RequestError, Unit, UnitArea, UnitAreaRole, MAX_AREAS};
+use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
 use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
+use core::num::NonZeroU32;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{plastic_generator_parameters, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError};
 use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::replay::MOST_REPLAY_TWINS;
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
@@ -62,6 +66,7 @@ pub struct GenomeBuilder<FIQ: FeagiIndexQuantization> {
     connectivity_rules: HashMap<ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<FIQ>>,
     mappings_voxel_to_voxel: HashMap<CorticalMappingVoxelToVoxelIdentifier, CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>>,
     memory_inputs: HashMap<CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput>,
+    learned_mappings: HashMap<CorticalMappingLearnedMappingIdentifier, CorticalMappingLearnedMapping>,
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
@@ -91,6 +96,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
             connectivity_rules,
             mappings_voxel_to_voxel: HashMap::new(),
             memory_inputs: HashMap::new(),
+            learned_mappings: HashMap::new(),
         }
     }
 
@@ -438,6 +444,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         self.verify_cortical_id_exists(&source_id)?;
         self.verify_cortical_id_exists(&destination_id)?;
 
+        // A memory area sends only through learned mappings, so the outgoing count of its neurons has one owner
+        if CSTProcessingMemory::owns_cortical_identifier(&source_id) {
+            return Err(GenomeBuilderError::MappingSourceIsMemory(source_id));
+        }
         // A linear area (a memory area) has no voxels to map from or to
         for id in [&source_id, &destination_id] {
             if matches!(self.cortical_areas[id].neurogenesis.get_layout_cortical_context::<FIQ>(), CorticalLayoutContextEnum::Linear(_)) {
@@ -581,6 +591,40 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
 
     //endregion
 
+    //region Learned Mappings
+
+    /// Adds a learned mapping from the memory area `source` to `destination`: a connection that starts with no links, which the
+    /// engine makes while the brain runs. A pair has at most one. The settings are those of a plastic axon bundle, with
+    /// `is_associative` on. `most_links` is the most links it holds, `None` for the engine's default of 1 million. Every refusal of the
+    /// engine is one here first, so a genome that passes can be loaded. Nothing is added on an error
+    pub fn add_learned_mapping(
+        &mut self,
+        source: CorticalIdentifier,
+        destination: CorticalIdentifier,
+        properties: SMV2VPlasticDataAxonBundleProperties,
+        delay: SynapticDelay,
+        most_links: Option<NonZeroU32>,
+    ) -> Result<(), GenomeBuilderError> {
+        self.verify_cortical_id_exists(&source)?;
+        self.verify_cortical_id_exists(&destination)?;
+        if !CSTProcessingMemory::owns_cortical_identifier(&source) {
+            return Err(GenomeBuilderError::LearnedMappingSourceNotMemory(source));
+        }
+        let identifier = CorticalMappingLearnedMappingIdentifier { source, destination };
+        if self.learned_mappings.contains_key(&identifier) {
+            return Err(GenomeBuilderError::LearnedMappingExists(source, destination));
+        }
+        if !properties.rule.is_associative {
+            return Err(GenomeBuilderError::LearnedMappingNotAssociative(source, destination));
+        }
+        plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties.clone())
+            .map_err(|error| GenomeBuilderError::LearnedMappingSettingsRefused(source, destination, error))?;
+        self.learned_mappings.insert(identifier, CorticalMappingLearnedMapping { properties, delay, most_links });
+        Ok(())
+    }
+
+    //endregion
+
     //region Voxel To Voxel Rules
 
     /// Adds a connectivity rule for voxel -> voxel mapping entries. If no identifier is given, a random one is generated. Disallows existing names
@@ -692,6 +736,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
             connectivity_rules: self.connectivity_rules,
             mappings_voxel_to_voxel,
             memory_inputs: self.memory_inputs,
+            learned_mappings: self.learned_mappings,
         }
     }
 
@@ -834,6 +879,16 @@ pub enum GenomeBuilderError {
     MemoryInputIsOwnSource(CorticalIdentifier),
     #[error("Cortical area {0} is already an input of memory area {1}!")]
     MemoryInputExists(CorticalIdentifier, CorticalIdentifier),
+    #[error("Cortical area {0} is a memory area, so it can't be the source of an ordinary mapping: it sends through learned mappings!")]
+    MappingSourceIsMemory(CorticalIdentifier),
+    #[error("Cortical area {0} is not a memory area, so it can't be the source of a learned mapping!")]
+    LearnedMappingSourceNotMemory(CorticalIdentifier),
+    #[error("Cortical area {0} already has a learned mapping to cortical area {1}!")]
+    LearnedMappingExists(CorticalIdentifier, CorticalIdentifier),
+    #[error("The learned mapping from cortical area {0} to cortical area {1} does not learn as memory connections do, which it must!")]
+    LearnedMappingNotAssociative(CorticalIdentifier, CorticalIdentifier),
+    #[error("The settings of the learned mapping from cortical area {0} to cortical area {1} are not possible: {2}!")]
+    LearnedMappingSettingsRefused(CorticalIdentifier, CorticalIdentifier, SMV2VPlasticPropertiesError),
     #[error("Cortical area {0} is a memory area, so it can't have a replay twin!")]
     MemoryReplaySourceIsMemory(CorticalIdentifier),
     #[error("Cortical area {0} is not an Interconnect area, so it can't be a replay twin!")]

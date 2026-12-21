@@ -2,6 +2,7 @@
 
 use super::{ConnectivityRulesDesignerContext, CorticalMappingDesignerContext, GenomeConnectomeEditError, GenomeDesigner};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum};
 use crate::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
 use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
@@ -38,8 +39,8 @@ use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
 pub(crate) enum DeleteMappingError<FIQ: FeagiIndexQuantization> {
     #[error("Cortical area of ID {0} does not exist")]
     CorticalAreaNotFound(CorticalIdentifier),
-    /// A memory input holds no synapses, and the connectome has no step yet that takes one away
-    #[error("The connection from {from} to {to} is a memory input, and memory inputs can't be edited yet")]
+    /// A memory input and a learned mapping hold no synapses of a mapping, and the connectome has no step yet that takes one away
+    #[error("The connection from {from} to {to} is a memory input or a learned mapping, and those can't be edited yet")]
     MemoryInputNotEditable { from: CorticalIdentifier, to: CorticalIdentifier },
     #[error("The connectome refuses to remove an axon bundle of the mapping from {from} to {to}")]
     EngineRefusedRemoval { from: CorticalIdentifier, to: CorticalIdentifier },
@@ -120,11 +121,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(true)
     }
 
-    /// Whether the connection from one area to another is a memory input, or the playback of a twin, and not a mapping
+    /// Whether the connection from one area to another is a memory input, the playback of a twin, or a learned mapping, and not a mapping.
+    /// Until they can be edited over REST, none of them can
     fn is_memory_input_pair(&self, source: &CorticalIdentifier, destination: &CorticalIdentifier) -> bool {
         self.memory_inputs
             .iter()
             .any(|(input_id, input)| (input_id.source == *source && input_id.memory == *destination) || (input_id.memory == *source && input.twin == Some(*destination)))
+            || self.learned_mappings.contains_key(&CorticalMappingLearnedMappingIdentifier { source: *source, destination: *destination })
     }
 
     /// Removes one axon bundle from the connectome only
@@ -219,8 +222,8 @@ pub(crate) enum MappingApplied {
 pub(crate) enum ReplaceMappingError<FIQ: FeagiIndexQuantization> {
     #[error("Cortical area of ID {0} does not exist")]
     CorticalAreaNotFound(CorticalIdentifier),
-    /// A memory input holds no synapses, and the connectome has no step yet that takes one away
-    #[error("The connection from {from} to {to} is a memory input, and memory inputs can't be edited yet")]
+    /// A memory input and a learned mapping hold no synapses of a mapping, and the connectome has no step yet that takes one away
+    #[error("The connection from {from} to {to} is a memory input or a learned mapping, and those can't be edited yet")]
     MemoryInputNotEditable { from: CorticalIdentifier, to: CorticalIdentifier },
     #[error("Cortical area {0} has no voxels to connect, as it is a memory area")]
     NotVoxelArea(CorticalIdentifier),

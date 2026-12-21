@@ -47,6 +47,7 @@ use crate::data::genomes::genome_builder::tests::{
     add_interconnect, add_memory_area, builder_with_region, id_of, linear, memory_generator, memory_generator_with_memories, meta,
 };
 use core::num::NonZeroU32;
+use crate::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMapping;
 use feagi_connectome::connectome_basis::leak_regulation::{
     LeakHomeostatSettings, LeakRegulationError, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
@@ -315,6 +316,61 @@ fn made_up_plastic_properties() -> [(u8, SMV2VPlasticDataAxonBundleProperties); 
     ]
 }
 
+/// The three learned mappings of the made up genome: from the memory area to the small area, from the capped area to the big area, and from the
+/// capped area to the memory area. Every field of each holds a number that is not the default, and no two share a number, so that swapped fields
+/// show. The limit is set on two of them, and the third has none
+fn made_up_learned_mappings() -> [(&'static str, &'static str, SMV2VPlasticDataAxonBundleProperties, u8, Option<NonZeroU32>); 3] {
+    let settings = |window, constant, ltp_multiplier, ltd_multiplier, learning_rate, trace_decay_bursts, max_weight, one_sided_firing| PlasticityRuleSettings {
+        window: PlasticityWindow::new(window).unwrap(),
+        constant,
+        ltp_multiplier,
+        ltd_multiplier,
+        learning_rate,
+        trace_decay_bursts,
+        max_weight,
+        one_sided_firing,
+        is_associative: true,
+    };
+    [
+        (
+            "memory",
+            "small",
+            SMV2VPlasticDataAxonBundleProperties {
+                start_weight: 0.625,
+                is_inhibitory: false,
+                mode: PlasticityMode::CoFiring,
+                rule: settings(9, 13, 6, 4, 0.1875, 12, Some(7.75), OneSidedFiring::Weakens),
+            },
+            4,
+            NonZeroU32::new(77),
+        ),
+        (
+            "capped",
+            "big",
+            SMV2VPlasticDataAxonBundleProperties {
+                start_weight: 3.5,
+                is_inhibitory: true,
+                mode: PlasticityMode::RewardGated,
+                rule: settings(21, -9, 5, -3, 0.4375, 58, None, OneSidedFiring::IsIgnored),
+            },
+            6,
+            None,
+        ),
+        (
+            "capped",
+            "memory",
+            SMV2VPlasticDataAxonBundleProperties {
+                start_weight: 1.75,
+                is_inhibitory: false,
+                mode: PlasticityMode::Off,
+                rule: settings(PlasticityWindow::MAX_BURSTS, 1 << 41, 100, 27, 0.03125, 3, Some(55.5), OneSidedFiring::Weakens),
+            },
+            255,
+            NonZeroU32::new(4_000_000_000),
+        ),
+    ]
+}
+
 /// The data of a mapping entry that learns, with the part that belongs to a brain as it is given
 fn plastic_synaptogenesis(
     mapper: ConnectivityRuleMapperEnum<Fiq>,
@@ -517,6 +573,18 @@ fn made_up_genome() -> GenomeStorageLiteOrFull<Fiq> {
         add_plastic_entry(&mut builder, (big, BIG), (small, SMALL), &rules[1], properties, number);
     }
 
+    // Learned mappings: out of a memory area, onto an ordinary area and onto a memory area
+    let named = |name: &str| match name {
+        "memory" => memory,
+        "capped" => capped,
+        "big" => big,
+        "small" => small,
+        other => panic!("no area called {other}"),
+    };
+    for (source, destination, properties, delay, most_links) in made_up_learned_mappings() {
+        builder.add_learned_mapping(named(source), named(destination), properties, SynapticDelay::new(delay).unwrap(), most_links).unwrap();
+    }
+
     GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
 }
 
@@ -610,12 +678,13 @@ fn the_stored_file_still_loads_with_the_same_values() {
     assert_eq!(STORED_FILE, loaded.to_file_bytes().unwrap(), "The stored file loads, but saving it gives other bytes: make the stored file again");
 }
 
-/// This one is never made again. It is the stored file from before mappings could learn, and it holds multiplier entries only. It
-/// must keep loading, and saving what it loads must give the same bytes
+/// This one is never made again. It is the stored file from before mappings could learn, and it holds multiplier entries only. After it was
+/// made, the file got its list of learned mappings at the end. So it can't be read any more: it is refused with an error, and never loads with
+/// other values
 #[test]
-fn the_stored_file_from_before_plasticity_still_loads_and_saves_the_same_bytes() {
-    let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(STORED_FILE_BEFORE_PLASTICITY).expect("the file from before plasticity no longer loads");
-    assert_eq!(STORED_FILE_BEFORE_PLASTICITY, loaded.to_file_bytes().unwrap());
+fn the_stored_file_from_before_plasticity_is_refused_since_the_file_got_its_list_of_learned_mappings() {
+    let error = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(STORED_FILE_BEFORE_PLASTICITY).err().expect("an older file loaded");
+    assert!(matches!(error, GenomeFileLoadError::Decode(_)), "{error}");
 }
 
 /// This one is never made again. After it was made, the area record got its last field and the file its list of memory inputs. So it
@@ -754,7 +823,8 @@ fn builder_error(error: GenomeFileLoadError) -> GenomeBuilderError {
         | GenomeFileLoadError::CorticalArea { error, .. }
         | GenomeFileLoadError::ConnectivityRule { error, .. }
         | GenomeFileLoadError::MappingEntry { error, .. }
-        | GenomeFileLoadError::MemoryInput { error, .. } => error,
+        | GenomeFileLoadError::MemoryInput { error, .. }
+        | GenomeFileLoadError::LearnedMapping { error, .. } => error,
         other => panic!("not a builder error: {other}"),
     }
 }
@@ -1092,6 +1162,133 @@ fn plastic_entry_of(saved: &mut GenomeStorageSaved<Fiq>) -> &mut SMV2VPlasticDat
     let mapping = saved.mappings.iter_mut().find(|mapping| mapping.entry == MappingEntryID::from_id_bytes([70; 8])).unwrap();
     let SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(properties)) = &mut mapping.synapse else { panic!("not a mapping that learns") };
     properties
+}
+
+//endregion
+
+//region Learned Mappings
+
+/// The learned mappings of a loaded genome, by the names of the areas of the made up genome
+fn learned_of(genome: &GenomeStorageLiteOrFull<Fiq>) -> Vec<(CorticalIdentifier, CorticalIdentifier, CorticalMappingLearnedMapping)> {
+    let GenomeStorageLiteOrFull::Lite(genome) = genome else { unreachable!() };
+    let mut found: Vec<_> = genome.get_learned_mappings().iter().map(|(id, learned)| (id.source, id.destination, learned.clone())).collect();
+    found.sort_by_key(|(source, destination, _)| (source.to_bytes(), destination.to_bytes()));
+    found
+}
+
+fn made_up_area(name: &str) -> CorticalIdentifier {
+    match name {
+        "memory" => id_of::<CSTProcessingMemory>(MEMORY),
+        "capped" => id_of::<CSTProcessingMemory>(CAPPED),
+        "big" => area_id::<CSTProcessingInterconnect>(11),
+        "small" => area_id::<CSTProcessingInterconnect>(12),
+        other => panic!("no area called {other}"),
+    }
+}
+
+#[test]
+fn every_field_of_every_learned_mapping_survives_a_save_and_a_load() {
+    let loaded = load(&made_up_genome().to_file_bytes().unwrap()).unwrap();
+    let found = learned_of(&loaded);
+    assert_eq!(found.len(), 3);
+    for (source, destination, properties, delay, most_links) in made_up_learned_mappings() {
+        let (_, _, learned) = found
+            .iter()
+            .find(|(from, to, _)| *from == made_up_area(source) && *to == made_up_area(destination))
+            .unwrap_or_else(|| panic!("the mapping from {source} to {destination} is gone"));
+        // Field by field, so that the failure names the one that moved
+        assert_eq!(learned.properties.start_weight, properties.start_weight, "start weight {source} {destination}");
+        assert_eq!(learned.properties.is_inhibitory, properties.is_inhibitory, "inhibitory {source} {destination}");
+        assert_eq!(learned.properties.mode, properties.mode, "mode {source} {destination}");
+        let (kept, wanted) = (&learned.properties.rule, &properties.rule);
+        assert_eq!(kept.window, wanted.window, "window {source} {destination}");
+        assert_eq!(kept.constant, wanted.constant, "constant {source} {destination}");
+        assert_eq!(kept.ltp_multiplier, wanted.ltp_multiplier, "ltp {source} {destination}");
+        assert_eq!(kept.ltd_multiplier, wanted.ltd_multiplier, "ltd {source} {destination}");
+        assert_eq!(kept.learning_rate, wanted.learning_rate, "learning rate {source} {destination}");
+        assert_eq!(kept.trace_decay_bursts, wanted.trace_decay_bursts, "trace decay {source} {destination}");
+        assert_eq!(kept.max_weight, wanted.max_weight, "maximum weight {source} {destination}");
+        assert_eq!(kept.one_sided_firing, wanted.one_sided_firing, "one sided firing {source} {destination}");
+        assert!(kept.is_associative, "associative {source} {destination}");
+        assert_eq!(learned.delay.bursts(), delay, "delay {source} {destination}");
+        assert_eq!(learned.most_links, most_links, "limit {source} {destination}");
+    }
+    // Saved again, the same bytes
+    assert!(loaded.to_file_bytes().unwrap() == made_up_genome().to_file_bytes().unwrap());
+}
+
+#[test]
+fn the_stored_file_holds_the_learned_mappings_in_the_order_of_their_ids() {
+    let GenomeStorageLiteOrFull::Lite(genome) = load(STORED_FILE).unwrap() else { unreachable!() };
+    assert_eq!(genome.get_learned_mappings().len(), 3);
+    let file = made_up_genome().to_file_bytes().unwrap();
+    let saved = postcard::from_bytes::<GenomeStorageSaved<Fiq>>(&file[GENOME_FILE_HEADER_LENGTH..]).unwrap();
+    let keys: Vec<Vec<u8>> = saved.learned_mappings.iter().map(|learned| postcard::to_allocvec(&(learned.source, learned.destination)).unwrap()).collect();
+    assert!(keys.windows(2).all(|two| two[0] < two[1]), "not sorted by their IDs");
+    // The list is the last one, so a list that is cut off is an error and never a genome with fewer mappings
+    let mut shorter = saved;
+    shorter.learned_mappings.pop();
+    assert!(load(&resealed(&file, &postcard::to_allocvec(&shorter).unwrap())).is_ok());
+    let without_the_list = postcard::to_allocvec(&shorter).unwrap();
+    assert!(matches!(load(&resealed(&file, &without_the_list[..without_the_list.len() - 1])), Err(GenomeFileLoadError::Decode(_))));
+}
+
+#[test]
+fn the_order_the_learned_mappings_were_added_in_does_not_change_the_file() {
+    let GenomeStorageLiteOrFull::Lite(genome) = made_up_genome() else { unreachable!() };
+    let first = GenomeStorageLiteOrFull::Lite(genome).to_file_bytes().unwrap();
+    let file = made_up_genome().to_file_bytes().unwrap();
+    let mut saved = postcard::from_bytes::<GenomeStorageSaved<Fiq>>(&file[GENOME_FILE_HEADER_LENGTH..]).unwrap();
+    saved.learned_mappings.reverse();
+    // A list in another order is no error, and saving what loads gives the sorted list again
+    let reordered = load(&resealed(&file, &postcard::to_allocvec(&saved).unwrap())).unwrap();
+    assert!(reordered.to_file_bytes().unwrap() == first);
+}
+
+#[test]
+fn a_learned_mapping_the_builder_would_refuse_is_an_error_at_load_and_names_its_ends() {
+    let (memory, small, big) = (made_up_area("memory"), made_up_area("small"), made_up_area("big"));
+    // The one from the memory area to the small area, found by its ends as the saved list is in the order of the IDs
+    let place = |saved: &GenomeStorageSaved<Fiq>| saved.learned_mappings.iter().position(|learned| learned.source == memory && learned.destination == small).unwrap();
+    fn load_error(
+        place: impl FnOnce(&GenomeStorageSaved<Fiq>) -> usize,
+        change: impl FnOnce(&mut SavedLearnedMapping),
+    ) -> (CorticalIdentifier, CorticalIdentifier, GenomeBuilderError) {
+        let result = damaged_by(|saved| {
+            let first = place(saved);
+            change(&mut saved.learned_mappings[first]);
+        });
+        let Err(GenomeFileLoadError::LearnedMapping { source_area, destination, error }) = result else { panic!("{:?}", result.err()) };
+        (source_area, destination, error)
+    }
+    // A source that is not a memory area, and the error names the ends of the record as they were saved
+    let (source_area, destination, error) = load_error(place, |learned| learned.source = big);
+    assert_eq!((source_area, destination), (big, small));
+    assert!(matches!(error, GenomeBuilderError::LearnedMappingSourceNotMemory(id) if id == big), "{error}");
+    // An area that is not in the genome
+    let (_, _, error) = load_error(place, |learned| learned.destination = id_of::<CSTProcessingInterconnect>(60_000));
+    assert!(matches!(error, GenomeBuilderError::MissingCorticalID(_)), "{error}");
+    // Settings that are not associative, and settings the rule refuses
+    let (_, _, error) = load_error(place, |learned| learned.properties.rule.is_associative = false);
+    assert!(matches!(error, GenomeBuilderError::LearnedMappingNotAssociative(..)), "{error}");
+    let (_, _, error) = load_error(place, |learned| learned.properties.start_weight = -1.0);
+    assert!(matches!(error, GenomeBuilderError::LearnedMappingSettingsRefused(..)), "{error}");
+    let (_, _, error) = load_error(place, |learned| learned.properties.rule.learning_rate = 0.0);
+    assert!(matches!(error, GenomeBuilderError::LearnedMappingSettingsRefused(..)), "{error}");
+    // A pair twice
+    let result = damaged_by(|saved| {
+        let first = place(saved);
+        let copy = SavedLearnedMapping {
+            source: saved.learned_mappings[first].source,
+            destination: saved.learned_mappings[first].destination,
+            properties: saved.learned_mappings[first].properties.clone(),
+            delay: saved.learned_mappings[first].delay,
+            most_links: saved.learned_mappings[first].most_links,
+        };
+        saved.learned_mappings.push(copy);
+    });
+    let Err(GenomeFileLoadError::LearnedMapping { error, .. }) = result else { panic!("{:?}", result.err()) };
+    assert!(matches!(error, GenomeBuilderError::LearnedMappingExists(..)), "{error}");
 }
 
 //endregion

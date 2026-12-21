@@ -2,6 +2,7 @@
 
 use super::{GenomeConnectomeEditError, GenomeDesigner};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
 use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
@@ -161,6 +162,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             }
         }
         self.memory_inputs.retain(|input_id, _| input_id.source != *id && input_id.memory != *id);
+        // The engine drops the learned mappings of an area with it
+        self.learned_mappings.retain(|learned_id, _| learned_id.source != *id && learned_id.destination != *id);
 
         let Some((area, context)) = self.cortical_areas.remove(id) else { return };
         if area.parent_region == self.root_brain_region.0.hierarchy.root_id {
@@ -184,9 +187,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.move_visualization_starts(moved.freed_start, moved.freed_bytes, moved.visualization_change_counter, None);
     }
 
-    /// Whether a mapping, a memory input or the playback of a twin leads from one area to the other
+    /// Whether a mapping, a learned mapping, a memory input or the playback of a twin leads from one area to the other
     pub(super) fn is_connected(&self, from: &CorticalIdentifier, to: &CorticalIdentifier) -> bool {
         self.mappings_voxel_to_voxel.contains_key(&CorticalMappingVoxelToVoxelIdentifier { source: *from, destination: *to })
+            || self.learned_mappings.contains_key(&CorticalMappingLearnedMappingIdentifier { source: *from, destination: *to })
             || self.memory_inputs.iter().any(|(input_id, input)| (input_id.source == *from && input_id.memory == *to) || (input_id.memory == *from && input.twin == Some(*to)))
     }
 

@@ -3,6 +3,7 @@
 
 
 pub(crate) mod burst_metrics;
+pub(crate) mod learned_mapping_log;
 pub mod requests;
 pub mod worker_builder;
 pub mod worker_loop;

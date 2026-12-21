@@ -352,7 +352,12 @@ pub const SKIP_AREA_MEMORY_MP_LEARNING: &str = "the memory area stores potential
 pub const SKIP_AREA_MEMORY_REPLAY_TRIGGER: &str = "the memory area replays on other fires than any fire (replay_trigger), which the new core does not do";
 pub const SKIP_AREA_MEMORY_DRIVEN_PSP: &str = "the memory area sends the potential of its neurons (mp_driven_psp), which the replay would need and the new core does not keep";
 pub const SKIP_AREA_MEMORY_WINDOW_ACTIVITY: &str = "the memory area wants more than 1 fired voxel in a window (min_window_activity), which the new core does not check";
-pub const SKIP_CONNECTION_ASSOCIATIVE: &str = "learned connections (associative_memory) are not in the new core yet";
+pub const SKIP_CONNECTION_LEARNED_SOURCE_NOT_MEMORY: &str = "a learned connection (associative_memory) leaves a memory area in the old core, and this source is not a memory area that is switched on";
+pub const SKIP_CONNECTION_LEARNED_NO_WINDOW: &str = "the learned connection names no plasticity window, or one of 0 bursts, so the old core leaves it out";
+pub const SKIP_CONNECTION_LEARNED_NUMBERS_REFUSED: &str =
+    "a number of the learned connection is one the old core or the new learning rule refuses (a missing constant or multiplier, an unknown mode, a multiplier outside -128 to 127, an eta or maximum weight that is not above 0, an option that does not fit the mode, a window above 32767 bursts)";
+pub const SKIP_CONNECTION_LEARNED_PAIR_DIFFERS: &str =
+    "the learned connections between these two areas have different settings, and the old core uses the last one's for the pair";
 pub const SKIP_CONNECTION_MEMORY_OTHER: &str = "the old core connects a memory area only by feeding rules, replay to its twins and learned connections; this connection does nothing there either";
 pub const SKIP_CONNECTION_FEEDING_ORDINARY: &str = "a feeding rule into an area that is not a memory area makes no synapses and no input in the old core either";
 pub const SKIP_CONNECTION_MEMORY_SOURCE_POWER: &str = "the old core makes a twin of Power, which the new core cannot (a twin must be an ordinary area)";
@@ -367,6 +372,7 @@ pub const NOTE_MEMORY_EXCITABILITY: &str = "neuron_excitability is not used by m
 pub const NOTE_FEEDING_IGNORED: &str = "delay, strength, attractivity and modulators of a feeding rule mean nothing to the old core, and are not carried";
 pub const NOTE_FEEDING_LIST_FORM: &str = "the connection is in the list form; the old core reads its first entry";
 pub const NOTE_SECOND_FEEDING_RULE: &str = "a second feeding rule for the same pair: one input";
+pub const NOTE_SECOND_LEARNED_RULE: &str = "another learned connection of the same pair has the same settings: one learned mapping";
 pub const NOTE_TWIN_OF_INPUT: &str = "the replay twin of the input from the area it copies";
 pub const NOTE_TWIN_MADE: &str = "the file has no twin for this input; the converter made one, as the old core does when it loads";
 pub const NOTE_TWIN_OLD_ID: &str = "the old id of a twin made here is made up: <memory area id>/<source id>/memory_twin (the old core's hash is not available)";

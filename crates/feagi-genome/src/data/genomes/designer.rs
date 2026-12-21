@@ -12,11 +12,14 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use std::collections::{HashMap, HashSet};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, VisualizationStructureChangeCounter};
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditResultantEnum};
+use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
+    ConnectomeEditEnum, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditQueryLearnedMapping, ConnectomeEditResultantEnum, LearnedMappingReport,
+};
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
-    ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLeakRegulationSet, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
+    ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLeakRegulationSet, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
     ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
+use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
 use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
 use feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
@@ -61,6 +64,7 @@ pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     pub connectivity_rules:  HashMap<ConnectivityRuleIdentifier, (ConnectivityRuleMappingContainerEnum<FIQ>, ConnectivityRulesDesignerContext)>,
     pub mappings_voxel_to_voxel: HashMap<CorticalMappingVoxelToVoxelIdentifier, (CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>, CorticalMappingDesignerContext<FIQ>)>,
     pub memory_inputs: HashMap<CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput>,
+    pub learned_mappings: HashMap<CorticalMappingLearnedMappingIdentifier, CorticalMappingLearnedMapping>,
     /// Set once an engine edit fails with a corrupted connectome, or its reply is lost, as nobody knows what the engine holds
     /// then. Every edit and resume is refused from then on. Private, so only the one function that sends to the engine sets it
     is_engine_damaged: bool,
@@ -91,6 +95,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             connectivity_rules,
             mappings_voxel_to_voxel,
             memory_inputs,
+            learned_mappings,
         } = storage;
 
         let mut designer = Self {
@@ -108,6 +113,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             connectivity_rules: HashMap::new(),
             mappings_voxel_to_voxel: HashMap::new(),
             memory_inputs: HashMap::new(),
+            learned_mappings: HashMap::new(),
             is_engine_damaged: false,
             areas_used_by_agents: HashMap::new(),
         };
@@ -162,6 +168,17 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         for (_, input_id, input) in memory_inputs {
             // TODO actual error handling
             designer.insert_memory_input(input_id, input).await.expect("Failed to add a memory input of the genome to the connectome");
+        }
+
+        // After the memory inputs, in the order of the file. A learned mapping needs its two areas, and its source is a memory area
+        let mut learned_mappings: Vec<(Vec<u8>, CorticalMappingLearnedMappingIdentifier, CorticalMappingLearnedMapping)> = learned_mappings
+            .into_iter()
+            .map(|(id, learned)| (id.sort_key().expect("Two cortical IDs can always be encoded"), id, learned))
+            .collect();
+        learned_mappings.sort_by(|left, right| left.0.cmp(&right.0));
+        for (_, learned_id, learned) in learned_mappings {
+            // TODO actual error handling
+            designer.insert_learned_mapping(learned_id, learned).await.expect("Failed to add a learned mapping of the genome to the connectome");
         }
 
         // Every edit above pauses the connectome. Without areas there are no mappings either
@@ -590,6 +607,54 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(())
     }
 
+    /// Adds a learned mapping to the connectome, then to the genome, listing the two areas as connected in their contexts. The areas must
+    /// be in the genome
+    ///
+    /// This pauses the connectome, so call `resume_connectome` once done with all edits
+    pub(crate) async fn insert_learned_mapping(
+        &mut self,
+        this_id: CorticalMappingLearnedMappingIdentifier,
+        learned: CorticalMappingLearnedMapping,
+    ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        let index_of = |id: &CorticalIdentifier, error| self.cortical_areas.get(id).expect(error).1.cortical_area_index;
+        let source_index = index_of(&this_id.source, "Tried to insert a learned mapping with an invalid source area");
+        let destination_index = index_of(&this_id.destination, "Tried to insert a learned mapping with an invalid destination area");
+
+        let add = ConnectomeReshapeStepLearnedMappingAdd {
+            source_index,
+            destination_index,
+            properties: learned.properties.clone(),
+            delay: learned.delay,
+            most_links: learned.most_links,
+        };
+        let ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::LearnedMappingAdd(_)) = self.request_edit(add.into()).await? else {
+            return Err(FeagiRequestResponseError::UnexpectedResponse.into());
+        };
+
+        // Everything that walks connections sees the memory area feeding the destination
+        self.cortical_areas.get_mut(&this_id.source).expect("Tried to connect an invalid area").1.outgoing_mappings.insert(this_id.destination);
+        self.cortical_areas.get_mut(&this_id.destination).expect("Tried to connect an invalid area").1.incoming_mappings.insert(this_id.source);
+        self.learned_mappings.insert(this_id, learned);
+        Ok(())
+    }
+
+    /// Asks the connectome, without pausing it, about the learned mapping from one area to another: how many links it holds, its limit,
+    /// how many it refused, and if it was ever full. `None` if the connectome has no such mapping
+    pub(crate) async fn query_learned_mapping(
+        &mut self,
+        source: CorticalIdentifier,
+        destination: CorticalIdentifier,
+    ) -> Result<Option<LearnedMappingReport>, GenomeConnectomeEditError<FIQ>> {
+        let (Some((_, source_context)), Some((_, destination_context))) = (self.cortical_areas.get(&source), self.cortical_areas.get(&destination)) else {
+            return Ok(None);
+        };
+        let query = ConnectomeEditQueryLearnedMapping { source: source_context.cortical_area_index, destination: destination_context.cortical_area_index };
+        let ConnectomeEditResultantEnum::QueryLearnedMapping(answer) = self.request_edit(query.into()).await? else {
+            return Err(FeagiRequestResponseError::UnexpectedResponse.into());
+        };
+        Ok(answer.0)
+    }
+
     /// Adds a mapping entry to only the connectome, giving the axon bundle index it is stored under there
     async fn add_mapping_entry_to_connectome(
         &mut self,
@@ -642,6 +707,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     pub fn get_memory_inputs(&self) -> &HashMap<CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput> {
         &self.memory_inputs
+    }
+
+    pub fn get_learned_mappings(&self) -> &HashMap<CorticalMappingLearnedMappingIdentifier, CorticalMappingLearnedMapping> {
+        &self.learned_mappings
     }
 
     //region Defined

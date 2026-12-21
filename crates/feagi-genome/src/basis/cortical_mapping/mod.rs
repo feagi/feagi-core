@@ -1,5 +1,6 @@
 //! Cortical Mappings describe how neurons of one cortical area connect to another. 
 pub mod voxel_to_voxel;
+pub mod learned_mapping;
 pub mod memory_input;
 
 use std::collections::HashSet;

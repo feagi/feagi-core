@@ -31,6 +31,8 @@ pub struct Counts {
     pub pairs_total: u64,
     /// Converted connections that were plastic and are built at their starting strength
     pub plastic_connections: usize,
+    /// Learned mappings built, from learned connections (`associative_memory`). Apart from the plastic and the fixed ones
+    pub learned_mappings: usize,
     /// Memory areas converted
     pub memory_areas: usize,
     /// Memory inputs built, with the twins the file named and the twins the converter made

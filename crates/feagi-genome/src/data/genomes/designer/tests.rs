@@ -270,6 +270,12 @@ fn genome_with(with_x: bool) -> (GenomeStorageLite<F>, Ids) {
 /// [`genome_with`] without some of the mappings between the interconnect areas, by their number: 0 A to B, 1 B to C, 2 C to itself, 3 D to A,
 /// 4 C to A, 5 S to C
 fn genome_without_mappings(with_x: bool, skipped: &[usize]) -> (GenomeStorageLite<F>, Ids) {
+    let (builder, ids) = builder_without_mappings(with_x, skipped);
+    (builder.export_as_storage_genome_lite(), ids)
+}
+
+/// [`genome_without_mappings`], before it is exported, so that a test can add to it
+fn builder_without_mappings(with_x: bool, skipped: &[usize]) -> (GenomeBuilder<F>, Ids) {
     let mut builder = GenomeBuilder::<F>::init_void(
         GenomeObjectMetadata::new("Test genome".to_string(), String::new()),
         TargetFrequency::new_from_frequency(1000.0).unwrap(),
@@ -337,7 +343,7 @@ fn genome_without_mappings(with_x: bool, skipped: &[usize]) -> (GenomeStorageLit
         map_all_to_all(&mut builder, x, [3, 2, 2], x, [3, 2, 2]);
         builder.add_memory_input(x, memory, None).unwrap();
     }
-    (builder.export_as_storage_genome_lite(), Ids { region, power, a, b, c, d, e, s, twin, memory, x })
+    (builder, Ids { region, power, a, b, c, d, e, s, twin, memory, x })
 }
 
 //endregion
@@ -1875,6 +1881,196 @@ fn a_resized_area_keeps_its_leak_and_its_mappings_keep_their_delays() {
     let fires = brain.fires(LEAK_BURSTS);
     assert_eq!(fired_by_area(&fires, "Driven", 2), DRIVEN_FIRES);
     check_targets(&fires, &DRIVEN_FIRES, delays);
+}
+
+//endregion
+
+//region Learned mappings
+
+use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
+use crate::genome_worker::genome_server::learned_mapping_log::{FullLearnedMapping, LearnedMappingLog};
+use core::num::NonZeroU32;
+use feagi_connectome::connectome_burst::burst_basis::connectome_editing::LearnedMappingReport;
+
+/// The settings of a learned mapping that learns by co-firing (or the given mode), from a window
+fn associative(window: u16, mode: PlasticityMode) -> SMV2VPlasticDataAxonBundleProperties {
+    SMV2VPlasticDataAxonBundleProperties {
+        start_weight: 1.0,
+        is_inhibitory: false,
+        mode,
+        rule: PlasticityRuleSettings {
+            window: PlasticityWindow::new(window).unwrap(),
+            constant: 1,
+            ltp_multiplier: 3,
+            ltd_multiplier: 1,
+            learning_rate: 1.0,
+            trace_decay_bursts: 0,
+            max_weight: None,
+            one_sided_firing: OneSidedFiring::Weakens,
+            is_associative: true,
+        },
+    }
+}
+
+/// [`genome`] with two learned mappings out of its memory area, onto B and onto C, with the given limits
+fn learned_genome(limit_to_b: Option<u32>, limit_to_c: Option<u32>) -> (GenomeStorageLite<F>, Ids) {
+    let (mut builder, ids) = builder_without_mappings(false, &[]);
+    builder.add_learned_mapping(ids.memory, ids.b, associative(3, PlasticityMode::CoFiring), SynapticDelay::SHORTEST, limit_to_b.and_then(NonZeroU32::new)).unwrap();
+    builder.add_learned_mapping(ids.memory, ids.c, associative(5, PlasticityMode::CoFiring), SynapticDelay::new(2).unwrap(), limit_to_c.and_then(NonZeroU32::new)).unwrap();
+    (builder.export_as_storage_genome_lite(), ids)
+}
+
+impl TestBrain {
+    fn learned_report(&mut self, from: CorticalIdentifier, to: CorticalIdentifier) -> Option<LearnedMappingReport> {
+        block_on_thread(self.designer.query_learned_mapping(from, to)).unwrap()
+    }
+
+    /// Waits for the mapping to hold at least this many links, and says if it did
+    fn wait_for_links(&mut self, from: CorticalIdentifier, to: CorticalIdentifier, at_least: u32) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(20) {
+            if self.learned_report(from, to).is_some_and(|report| report.links >= at_least) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
+    /// How many mappings the engine says ran full, as its metrics tell
+    fn filled(&mut self) -> u32 {
+        let Resultant::QueryMetrics(metrics) = block_on_thread(self.designer.request_edit(ConnectomeEditQueryMetrics.into())).unwrap() else { panic!("not metrics") };
+        metrics.0.learned_mappings_filled
+    }
+}
+
+#[test]
+fn a_genome_with_learned_mappings_loads_them_into_the_engine_and_lists_the_areas_as_connected() {
+    let (genome, ids) = learned_genome(Some(77), None);
+    let mut brain = TestBrain::new(genome);
+    assert_eq!(brain.designer.learned_mappings.len(), 2);
+    let to_b = brain.learned_report(ids.memory, ids.b).expect("the mapping to B is in the engine");
+    assert_eq!((to_b.most_links, to_b.links_refused, to_b.was_ever_full), (77, 0, false));
+    // The limit that was left out is the engine's default of 1 million
+    assert_eq!(brain.learned_report(ids.memory, ids.c).unwrap().most_links, 1_000_000);
+    // A pair that has none, or one the other way round, has none in the engine either
+    assert_eq!(brain.learned_report(ids.memory, ids.e), None);
+    assert_eq!(brain.learned_report(ids.b, ids.memory), None);
+
+    let (_, memory) = &brain.designer.cortical_areas[&ids.memory];
+    assert!(memory.outgoing_mappings.contains(&ids.b) && memory.outgoing_mappings.contains(&ids.c));
+    assert!(brain.designer.cortical_areas[&ids.b].1.incoming_mappings.contains(&ids.memory));
+    assert!(brain.designer.is_connected(&ids.memory, &ids.c) && !brain.designer.is_connected(&ids.c, &ids.memory));
+    // A learned mapping makes no synapses, so the counts are those of the genome
+    brain.check_counts();
+    brain.stop();
+}
+
+#[test]
+fn a_small_brain_loaded_from_a_file_learns_a_link_and_a_full_mapping_is_named_once() {
+    // Made up, saved, loaded from the bytes: what the engine holds is what the file says
+    let (genome, ids) = learned_genome(Some(1), None);
+    let bytes = GenomeStorageLiteOrFull::Lite(genome).to_file_bytes().unwrap();
+    let GenomeStorageLiteOrFull::Lite(loaded) = GenomeStorageLiteOrFull::<F>::from_file_bytes(&bytes).unwrap() else { panic!("lite") };
+    let mut brain = TestBrain::new(loaded);
+    assert!(brain.wait_for_links(ids.memory, ids.c, 1), "the mapping onto C made no link in 20 seconds");
+    // The one onto B holds one at most, and refuses the others, which B has 6 neurons for
+    assert!(brain.wait_for_links(ids.memory, ids.b, 1), "the mapping onto B made no link in 20 seconds");
+    let start = Instant::now();
+    while !brain.learned_report(ids.memory, ids.b).unwrap().was_ever_full && start.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let report = brain.learned_report(ids.memory, ids.b).unwrap();
+    assert!(report.was_ever_full && report.links == 1 && report.links_refused > 0, "{report:?}");
+
+    // The log line: nothing while the number is the one it saw, one line for the mapping that ran full when it changes, and no second
+    let mut log = LearnedMappingLog::default();
+    assert_eq!(block_on_thread(log.look(Some(0), &mut brain.designer)), []);
+    assert_eq!(block_on_thread(log.look(None, &mut brain.designer)), []);
+    let filled = brain.filled();
+    assert_eq!(filled, 1);
+    let named = block_on_thread(log.look(Some(filled), &mut brain.designer));
+    assert_eq!(named, [FullLearnedMapping { source_name: "Memory".to_string(), destination_name: "B".to_string(), most_links: 1 }]);
+    for _ in 0..3 {
+        assert_eq!(block_on_thread(log.look(Some(filled), &mut brain.designer)), []);
+    }
+    // Another change of the number names it once more only if it is not named yet, which it is
+    assert_eq!(block_on_thread(log.look(Some(filled + 1), &mut brain.designer)), []);
+    assert_eq!(block_on_thread(log.look(Some(filled + 1), &mut brain.designer)), []);
+    brain.stop();
+}
+
+#[test]
+fn a_mapping_that_is_removed_and_made_again_is_named_again() {
+    let (genome, ids) = learned_genome(Some(1), None);
+    let mut brain = TestBrain::new(genome);
+    let start = Instant::now();
+    while brain.filled() == 0 && start.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(brain.filled(), 1);
+    let mut log = LearnedMappingLog::default();
+    assert_eq!(block_on_thread(log.look(Some(1), &mut brain.designer)).len(), 1);
+    assert_eq!(log.named.len(), 1);
+    // Gone from the genome: the log forgets it, even if the number does not change
+    let id = CorticalMappingLearnedMappingIdentifier { source: ids.memory, destination: ids.b };
+    let learned: CorticalMappingLearnedMapping = brain.designer.learned_mappings.remove(&id).unwrap();
+    assert_eq!(block_on_thread(log.look(Some(1), &mut brain.designer)), []);
+    assert!(log.named.is_empty());
+    // Made again, and the engine says it ran full: one more line
+    brain.designer.learned_mappings.insert(id, learned);
+    assert_eq!(block_on_thread(log.look(Some(2), &mut brain.designer)).len(), 1);
+    assert_eq!(block_on_thread(log.look(Some(2), &mut brain.designer)), []);
+    brain.stop();
+}
+
+#[test]
+fn deleting_an_end_drops_the_learned_mappings_of_the_area_and_resizing_keeps_them() {
+    let (genome, ids) = learned_genome(None, None);
+    let mut brain = TestBrain::new(genome);
+    brain.check_counts();
+
+    // Resizing the destination keeps the mapping in the genome, and the engine still has it
+    brain.resize(&ids.b, [2, 2, 2]).unwrap();
+    assert_eq!(brain.designer.learned_mappings.len(), 2);
+    assert!(brain.designer.cortical_areas[&ids.memory].1.outgoing_mappings.contains(&ids.b));
+    assert!(brain.learned_report(ids.memory, ids.b).is_some());
+    brain.check_counts();
+
+    // Deleting the destination takes its mapping, in the genome and in the engine, and not the other one
+    brain.delete(&[ids.b]).unwrap();
+    assert_eq!(brain.designer.learned_mappings.keys().map(|id| id.destination).collect::<Vec<_>>(), [ids.c]);
+    assert!(!brain.designer.cortical_areas[&ids.memory].1.outgoing_mappings.contains(&ids.b));
+    assert!(brain.designer.cortical_areas[&ids.memory].1.outgoing_mappings.contains(&ids.c));
+    assert!(brain.learned_report(ids.memory, ids.c).is_some());
+    assert!(matches!(brain.designer.state, DesignerGenomeState::Running));
+    brain.check_counts();
+    brain.check_visualization();
+
+    // Deleting the source takes the rest
+    brain.delete(&[ids.memory]).unwrap();
+    assert!(brain.designer.learned_mappings.is_empty());
+    assert!(!brain.designer.cortical_areas[&ids.c].1.incoming_mappings.contains(&ids.memory));
+    brain.check_counts();
+    assert!(brain.is_bursting());
+    brain.stop();
+}
+
+#[test]
+fn a_pair_with_a_learned_mapping_is_not_editable_like_a_memory_input() {
+    let (genome, ids) = learned_genome(None, None);
+    let mut brain = TestBrain::new(genome);
+    let before = brain.designer.learned_mappings.clone();
+    let result = brain.delete_mapping(ids.memory, ids.b);
+    assert!(matches!(result, Err(DeleteMappingError::MemoryInputNotEditable { from, to }) if from == ids.memory && to == ids.b), "{result:?}");
+    let result = block_on_thread(brain.designer.replace_mapping(ids.memory, ids.c, &[rule(2.0)]));
+    assert!(matches!(result, Err(ReplaceMappingError::MemoryInputNotEditable { from, to }) if from == ids.memory && to == ids.c), "{:?}", result.err());
+    let result = block_on_thread(brain.designer.replace_mapping(ids.memory, ids.c, &[]));
+    assert!(matches!(result, Err(ReplaceMappingError::MemoryInputNotEditable { .. })), "{:?}", result.err());
+    assert_eq!(brain.designer.learned_mappings, before);
+    assert!(brain.learned_report(ids.memory, ids.b).is_some());
+    assert!(brain.is_bursting());
+    brain.stop();
 }
 
 //endregion

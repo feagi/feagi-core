@@ -67,16 +67,20 @@ pub struct ConnectionSettings {
     pub delay: SynapticDelay,
 }
 
+/// The delay of a connection. The old core reads it as an unsigned whole number, and anything else, or a missing
+/// value, as the default. A delay above 255 does not fit its byte and is read as 1 as well
+pub fn read_delay(rule: &RuleV7) -> Result<SynapticDelay, &'static str> {
+    match rule.synaptic_delay_bursts.and_then(OldCoreNumber::whole) {
+        Some(0) => Err(SKIP_CONNECTION_DELAY_ZERO),
+        Some(delay) => Ok(u8::try_from(delay).ok().and_then(|delay| SynapticDelay::new(delay).ok()).unwrap_or_default()),
+        None => Ok(SynapticDelay::SHORTEST),
+    }
+}
+
 /// The checks that do not depend on the morphology: a connection that the new core would wire
 /// differently is skipped
 pub fn check_connection(rule: &RuleV7) -> Result<ConnectionSettings, &'static str> {
-    // The old core reads both values as unsigned whole numbers, and anything else, or a missing
-    // value, as the default. A delay above 255 does not fit its byte and is read as 1 as well
-    let delay = match rule.synaptic_delay_bursts.and_then(OldCoreNumber::whole) {
-        Some(0) => return Err(SKIP_CONNECTION_DELAY_ZERO),
-        Some(delay) => u8::try_from(delay).ok().and_then(|delay| SynapticDelay::new(delay).ok()).unwrap_or_default(),
-        None => SynapticDelay::SHORTEST,
-    };
+    let delay = read_delay(rule)?;
     if ModulatorsV7::lists_any(rule.modulators.as_ref()) {
         return Err(SKIP_CONNECTION_MODULATORS);
     }

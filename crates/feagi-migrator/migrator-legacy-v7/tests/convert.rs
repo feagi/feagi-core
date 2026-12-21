@@ -1448,9 +1448,10 @@ fn feeding_rules_into_an_ordinary_area_and_other_memory_connections_are_skipped_
     };
     let feeding_reason = Some(SKIP_CONNECTION_FEEDING_ORDINARY.to_string());
     assert_eq!(&reasons(&source_id, &ordinary)[..3], &[feeding_reason.clone(), feeding_reason.clone(), feeding_reason]);
-    assert_eq!(reasons(&source_id, &memory), vec![Some(SKIP_CONNECTION_ASSOCIATIVE.to_string()), Some(SKIP_CONNECTION_MEMORY_OTHER.to_string())]);
-    assert_eq!(reasons(&memory, &ordinary), vec![Some(SKIP_CONNECTION_ASSOCIATIVE.to_string()), Some(SKIP_CONNECTION_MEMORY_OTHER.to_string())]);
-    assert_eq!(reasons(&memory, &other_memory), vec![Some(SKIP_CONNECTION_ASSOCIATIVE.to_string())]);
+    // The learned connections here name no window, and the one from an ordinary area has no memory area to leave
+    assert_eq!(reasons(&source_id, &memory), vec![Some(SKIP_CONNECTION_LEARNED_SOURCE_NOT_MEMORY.to_string()), Some(SKIP_CONNECTION_MEMORY_OTHER.to_string())]);
+    assert_eq!(reasons(&memory, &ordinary), vec![Some(SKIP_CONNECTION_LEARNED_NO_WINDOW.to_string()), Some(SKIP_CONNECTION_MEMORY_OTHER.to_string())]);
+    assert_eq!(reasons(&memory, &other_memory), vec![Some(SKIP_CONNECTION_LEARNED_NO_WINDOW.to_string())]);
     // None of them made an input
     assert!(migrated.memory_inputs.is_empty());
 }

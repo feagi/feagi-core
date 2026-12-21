@@ -33,12 +33,13 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connecti
     ConnectivityRuleMapper, ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError,
 };
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{SMV2VPlasticPropertiesError, SMV2VPlasticQuantEnum};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError, SMV2VPlasticQuantEnum};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{
     SMVoxelToVoxelSynaptogenesisPropertiesTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag,
 };
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use core::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -157,6 +158,8 @@ pub enum GenomeFileLoadError {
     MappingPlasticSettings { entry: MappingEntryLocation, error: SMV2VPlasticPropertiesError },
     #[error("Memory input of area {source_area} in memory area {memory}: {error}")]
     MemoryInput { source_area: CorticalIdentifier, memory: CorticalIdentifier, error: GenomeBuilderError },
+    #[error("Learned mapping from area {source_area} to area {destination}: {error}")]
+    LearnedMapping { source_area: CorticalIdentifier, destination: CorticalIdentifier, error: GenomeBuilderError },
 }
 
 //endregion
@@ -235,6 +238,16 @@ struct SavedMemoryInput {
     twin: Option<CorticalIdentifier>,
 }
 
+/// A learned mapping as saved. The fields are stored by position, so a change of the fields changes the genome file
+#[derive(Serialize, Deserialize)]
+struct SavedLearnedMapping {
+    source: CorticalIdentifier,
+    destination: CorticalIdentifier,
+    properties: SMV2VPlasticDataAxonBundleProperties,
+    delay: SynapticDelay,
+    most_links: Option<NonZeroU32>,
+}
+
 /// What a genome file holds. Every list is sorted by the `postcard` bytes of the ID of each record
 /// (no ID type has an order of its own), except the inner regions, which are put in order parents
 /// first, so that the same genome always gives the same bytes
@@ -248,6 +261,7 @@ struct GenomeStorageSaved<FIQ: FeagiIndexQuantization> {
     rules: Vec<SavedRule<FIQ>>,
     mappings: Vec<SavedMappingEntry<FIQ>>,
     memory_inputs: Vec<SavedMemoryInput>,
+    learned_mappings: Vec<SavedLearnedMapping>,
 }
 
 //endregion
@@ -366,7 +380,18 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
             memory_inputs.push(SavedMemoryInput { source: identifier.source, memory: identifier.memory, twin: input.twin });
         }
 
-        Ok(Self { target_frequency: genome.target_frequency, root_region, inner_regions, areas, rules, mappings, memory_inputs })
+        let mut learned_mappings = Vec::new();
+        for (_, identifier, learned) in sorted_by_key("a learned mapping", genome.learned_mappings.iter())? {
+            learned_mappings.push(SavedLearnedMapping {
+                source: identifier.source,
+                destination: identifier.destination,
+                properties: learned.properties.clone(),
+                delay: learned.delay,
+                most_links: learned.most_links,
+            });
+        }
+
+        Ok(Self { target_frequency: genome.target_frequency, root_region, inner_regions, areas, rules, mappings, memory_inputs, learned_mappings })
     }
 
     /// The inner regions, parents first, and by their keys within the same depth
@@ -547,6 +572,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
             builder
                 .add_memory_input(input.source, input.memory, input.twin)
                 .map_err(|error| GenomeFileLoadError::MemoryInput { source_area: input.source, memory: input.memory, error })?;
+        }
+
+        // After the memory inputs, as the order of the file
+        for learned in self.learned_mappings {
+            builder
+                .add_learned_mapping(learned.source, learned.destination, learned.properties, learned.delay, learned.most_links)
+                .map_err(|error| GenomeFileLoadError::LearnedMapping { source_area: learned.source, destination: learned.destination, error })?;
         }
 
         Ok(builder.export_as_storage_genome_lite())
