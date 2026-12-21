@@ -21,8 +21,7 @@ use feagi_connectome::connectome_burst::burst_basis::multi_engine::{BurstEngineI
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
 use feagi_connectome::connectome_burst::npu_workers::std_single_engine::NeuronProcessorSingleEngineWorkerBuilder;
 use feagi_connectome::connectome_burst::worker_commands::{NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
-use feagi_genome::data::containers::GenomeObjectMetadata;
-use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
+use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{
     ReadBurstCounterFeagiRequestMessage, ReadFrequencyStatusFeagiRequestMessage, ReadStatsFeagiRequestMessage, ReadStatusFeagiRequestMessage,
@@ -120,9 +119,8 @@ fn read_everything_within(limit: Duration, mut requester: Requester) -> ([u64; 4
     answers.recv_timeout(limit).expect("a read was held up by the stalled burst engine")
 }
 
-fn void_genome(frequency: TargetFrequency) -> GenomeStorageLiteOrFull<FIQ> {
-    let genome = GenomeBuilder::<FIQ>::init_void(GenomeObjectMetadata::new("Void".to_string(), String::new()), frequency, BrainRegionIDBuilder::default());
-    GenomeStorageLiteOrFull::Lite(genome.export_as_storage_genome_lite())
+fn small_genome(frequency: TargetFrequency) -> GenomeStorageLiteOrFull<FIQ> {
+    GenomeStorageLiteOrFull::Lite(GenomeBuilder::<FIQ>::init_essentials_genome(frequency).export_as_storage_genome_lite())
 }
 
 /// Starts a burst worker with a troubled engine and a genome manager reading it, lets the engine run, then gets it into
@@ -142,7 +140,7 @@ fn reads_answer_while_the_engine_is_in(trouble: Trouble) {
     let (_visualization, (connectome_requester, connectome_responder)) = neural_processor_builder.spawn_related_channel_pairs();
     let (mut neural_processor, ()) = neural_processor_builder.build_worker(&FeagiStdThreadSpawner, ((), connectome_responder)).unwrap();
 
-    let builder = GenomeManagerWorkerBuilder::with_genome(void_genome(frequency));
+    let builder = GenomeManagerWorkerBuilder::with_genome(small_genome(frequency));
     let (mut requesters, responders) = builder.spawn_related_channel_pairs();
     let (mut genome_manager, ()) = builder.build_worker(&FeagiStdThreadSpawner, (responders, connectome_requester)).unwrap();
     let requester = &mut requesters.burst_engine;
@@ -225,7 +223,7 @@ fn a_burst_counter_read_100_times_never_pauses_the_loop() {
     };
     let (_visualization, (connectome_requester, connectome_responder)) = neural_processor_builder.spawn_related_channel_pairs();
     let (neural_processor, ()) = neural_processor_builder.build_worker(&FeagiStdThreadSpawner, ((), connectome_responder)).unwrap();
-    let builder = GenomeManagerWorkerBuilder::with_genome(void_genome(frequency));
+    let builder = GenomeManagerWorkerBuilder::with_genome(small_genome(frequency));
     let (requesters, responders) = builder.spawn_related_channel_pairs();
     let (genome_manager, ()) = builder.build_worker(&FeagiStdThreadSpawner, (responders, connectome_requester)).unwrap();
     let mut brain = RealBrain { neural_processor, genome_manager, requesters };

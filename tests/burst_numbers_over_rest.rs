@@ -17,8 +17,7 @@ use feagi_connectome::connectome_burst::burst_basis::multi_engine::BurstEngineIn
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
 use feagi_connectome::connectome_burst::npu_workers::std_single_engine::NeuronProcessorSingleEngineWorkerBuilder;
 use feagi_core::runtimes::brain_server::request_system::{ReadCorticalAreaVisualizationSkipRateFeagiRequestMessageResponse, SystemRequestCategory, SystemRequests, SystemResponses};
-use feagi_genome::data::containers::GenomeObjectMetadata;
-use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
+use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_genome::genome_worker::genome_server::requests::category_structs::{GenomeManagerConfigurables, GenomeManagerRequesters};
 use feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
@@ -149,7 +148,7 @@ fn burst_numbers_do_not_hold_up_other_calls(label: &str, behavior: Behavior) {
     let (_visualization, (connectome_requester, connectome_responder)) = neural_processor_builder.spawn_related_channel_pairs();
     let (mut neural_processor, ()) = neural_processor_builder.build_worker(&FeagiStdThreadSpawner, ((), connectome_responder)).unwrap();
 
-    let genome = GenomeBuilder::<FIQ>::init_void(GenomeObjectMetadata::new("Void".to_string(), String::new()), frequency, BrainRegionIDBuilder::default());
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(frequency);
     let genome_manager_builder = GenomeManagerWorkerBuilder::with_genome(GenomeStorageLiteOrFull::Lite(genome.export_as_storage_genome_lite()));
     let (genome_manager_requesters, genome_manager_responders) = genome_manager_builder.spawn_related_channel_pairs();
     let (mut genome_manager, ()) = genome_manager_builder.build_worker(&FeagiStdThreadSpawner, (genome_manager_responders, connectome_requester)).unwrap();

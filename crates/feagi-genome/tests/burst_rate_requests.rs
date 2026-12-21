@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{stand_in_connectome, ConnectomeAsked, FIQ};
+use common::{stand_in_connectome, stand_in_connectome_with, ConnectomeAsked, StandInControls, FIQ};
 use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
@@ -11,9 +11,6 @@ use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_imp
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
 use feagi_connectome::connectome_burst::worker_commands::ConnectomeRequester;
-use feagi_genome::data::containers::GenomeObjectMetadata;
-use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
 
@@ -105,12 +102,9 @@ fn invalid_burst_rates_change_nothing() {
 
 #[test]
 fn genome_keeps_its_burst_rate_if_the_connectome_is_gone() {
-    let (connectome, responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(1);
-    drop(responder);
-    // Without cortical areas, as those can't be loaded without a connectome
-    let genome = GenomeBuilder::init_void(GenomeObjectMetadata::new("Void".to_string(), String::new()), hz(GENOME_RATE), BrainRegionIDBuilder::default());
-    let builder = GenomeManagerWorkerBuilder::with_genome(GenomeStorageLiteOrFull::Lite(genome.export_as_storage_genome_lite()));
-    with_worker_on(builder, connectome, |requester| {
+    let (requester, connectome) = stand_in_connectome_with(StandInControls { gone_once_loaded: true, ..Default::default() });
+    with_worker_on(Default::default(), requester, |requester| {
+        connectome.join().unwrap();
         let before = read_timestep(requester);
         assert!(matches!(set_timestep(requester, 0.1), Err(CreateSimulationTimestepFeagiRequestMessageError::ConnectomeNotResponding)));
         assert!(matches!(edit_config(requester, Some(50.0)), Err(EditConfigFeagiRequestMessageError::ConnectomeNotResponding)));

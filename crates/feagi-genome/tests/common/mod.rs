@@ -83,6 +83,8 @@ pub struct StandInControls {
     pub refuse_property_edits: Arc<AtomicBool>,
     /// Answers a query for the metrics with the wrong kind of answer, as an engine that is broken would
     pub refuse_metrics: Arc<AtomicBool>,
+    /// Is gone as soon as the genome is loaded, which ends with a resume
+    pub gone_once_loaded: bool,
 }
 
 /// [`stand_in_connectome`], with `controls` to change what it answers
@@ -93,7 +95,7 @@ pub fn stand_in_connectome_with(controls: StandInControls) -> (ConnectomeRequest
         let mut asked = Vec::new();
         let mut number_areas = 0;
         let mut number_mapping_entries = 0;
-        while block_on_thread(responder.async_process_next(async |request| match request {
+        while !(controls.gone_once_loaded && matches!(asked.last(), Some(ConnectomeAsked::Resume))) && block_on_thread(responder.async_process_next(async |request| match request {
             NeuralProcessingUnitRequest::BurstRate(rate) => {
                 asked.push(ConnectomeAsked::BurstRate(rate));
                 NeuralProcessingUnitResultant::BurstRate

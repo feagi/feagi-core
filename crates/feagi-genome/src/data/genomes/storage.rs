@@ -31,6 +31,16 @@ pub enum GenomeStorageLiteOrFull<FIQ: FeagiIndexQuantization> {
     Full(GenomeStorageFull<FIQ>)
 }
 
+impl<FIQ: FeagiIndexQuantization> GenomeStorageLiteOrFull<FIQ> {
+    /// Whether there is anything besides brain regions. A brain can't start from a genome without cortical areas
+    pub fn has_cortical_areas(&self) -> bool {
+        match self {
+            GenomeStorageLiteOrFull::Lite(genome) => !genome.cortical_areas.is_empty(),
+            GenomeStorageLiteOrFull::Full(genome) => !genome.cortical_areas.is_empty(),
+        }
+    }
+}
+
 //endregion
 
 /// A genome that is meant to be exported and saved, and importable again. It prioritizes size over

@@ -15,8 +15,7 @@ use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBui
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_burst::burst_basis::metrics::{BurstEngineMetrics, BurstWindow};
-use feagi_genome::data::containers::GenomeObjectMetadata;
-use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
+use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{
     ReadBurstCounterFeagiRequestMessage, ReadFrequencyStatusFeagiRequestMessage, ReadFrequencyStatusFeagiRequestMessageResponse, ReadStatsFeagiRequestMessage, ReadStatsFeagiRequestMessageResponse,
@@ -31,10 +30,9 @@ const WAIT_LIMIT: Duration = Duration::from_secs(60);
 
 type Requester = FeagiCategoryRequester<BurstEngineRequestCategory, FeagiRequestResponseChannelsAllocBackend>;
 
-fn void_genome(frequency_hz: f64) -> GenomeStorageLiteOrFull<FIQ> {
+fn small_genome(frequency_hz: f64) -> GenomeStorageLiteOrFull<FIQ> {
     let rate = TargetFrequency::new_from_frequency(frequency_hz).unwrap();
-    let genome = GenomeBuilder::<FIQ>::init_void(GenomeObjectMetadata::new("Void".to_string(), String::new()), rate, BrainRegionIDBuilder::default());
-    GenomeStorageLiteOrFull::Lite(genome.export_as_storage_genome_lite())
+    GenomeStorageLiteOrFull::Lite(GenomeBuilder::<FIQ>::init_essentials_genome(rate).export_as_storage_genome_lite())
 }
 
 fn approx(actual: f64, expected: f64) {
@@ -114,7 +112,7 @@ fn running_metrics() -> BurstEngineMetrics {
 fn routes_answer_what_the_engine_measured_while_running() {
     let controls = StandInControls::default();
     *controls.metrics.lock().unwrap() = running_metrics();
-    with_worker(void_genome(30.0), controls, |requester, _| {
+    with_worker(small_genome(30.0), controls, |requester, _| {
         wait_until("the first numbers", || read_counter(requester) == 10);
 
         let status = read_status(requester);
@@ -154,7 +152,7 @@ fn until_a_full_second_has_run_the_numbers_come_from_the_second_in_progress() {
         current_second: BurstWindow { bursts: 4, burst_time: Duration::from_millis(4), running_time: Duration::from_millis(400) },
         ..Default::default()
     };
-    with_worker(void_genome(30.0), controls, |requester, _| {
+    with_worker(small_genome(30.0), controls, |requester, _| {
         wait_until("the first numbers", || read_counter(requester) == 4);
         let frequency_status = read_frequency_status(requester);
         assert!(frequency_status.is_measuring);
@@ -198,7 +196,7 @@ fn an_engine_that_stops_answering_is_not_active_and_keeps_its_last_numbers() {
     let controls = StandInControls::default();
     *controls.metrics.lock().unwrap() = running_metrics();
     let refuse_metrics = controls.refuse_metrics.clone();
-    with_worker(void_genome(30.0), controls, |requester, _| {
+    with_worker(small_genome(30.0), controls, |requester, _| {
         wait_until("the first numbers", || read_counter(requester) == 10);
         assert!(read_status(requester).active);
         refuse_metrics.store(true, Ordering::SeqCst);
@@ -215,11 +213,11 @@ fn an_engine_that_stops_answering_is_not_active_and_keeps_its_last_numbers() {
 
 #[test]
 fn with_the_connectome_gone_the_routes_answer_zeros_and_not_active_at_once() {
-    let (connectome_requester, connectome_responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(1);
-    drop(connectome_responder);
-    let builder = GenomeManagerWorkerBuilder::with_genome(void_genome(30.0));
+    let (connectome_requester, connectome) = stand_in_connectome_with(StandInControls { gone_once_loaded: true, ..Default::default() });
+    let builder = GenomeManagerWorkerBuilder::with_genome(small_genome(30.0));
     let (mut requesters, responders) = builder.spawn_related_channel_pairs();
     let (mut worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, (responders, connectome_requester)).unwrap();
+    connectome.join().unwrap();
     let requester = &mut requesters.burst_engine;
 
     assert_eq!(read_counter(requester), 0);

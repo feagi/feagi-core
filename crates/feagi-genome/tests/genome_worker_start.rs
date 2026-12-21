@@ -4,20 +4,38 @@ mod common;
 
 use common::{builder_with_stored_mapping, stand_in_connectome, ConnectomeAsked, FIQ, ROOT_NAME};
 use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::target_frequency::TargetFrequency;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMKind;
+use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
 use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use feagi_genome::basis::cortical_area::CorticalSubType;
 use feagi_genome::data::containers::GenomeObjectMetadata;
 use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
 use feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
-use feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
+use feagi_genome::genome_worker::genome_server::worker_builder::{GenomeManagerWorkerBuilder, GenomeManagerWorkerBuilderError};
+
+/// A genome with nothing but the root region
+fn void_builder(root_name: &str) -> GenomeBuilder<FIQ> {
+    GenomeBuilder::init_void(
+        GenomeObjectMetadata::new(root_name.to_string(), String::new()),
+        TargetFrequency::new_from_frequency(30.0).unwrap(),
+        BrainRegionIDBuilder::default(),
+    )
+}
+
+/// A genome needs at least one area to start
+fn add_power(builder: &mut GenomeBuilder<FIQ>) {
+    let root = *builder.get_root_region_id();
+    let power = CSTFoundationPower::new_default_spawning_request_for::<FIQ, NMExclusivePowerQuantFloat32>(());
+    builder.add_cortical_area_with_spawning_request(GenomeObjectMetadata::new("Power".to_string(), String::new()), Default::default(), root, power).unwrap();
+}
 
 /// Starts a worker with the given genome, and reads the titles of its regions
 fn region_titles_of_worker_with(genome: GenomeStorageLiteOrFull<FIQ>) -> Vec<String> {
@@ -37,13 +55,31 @@ fn region_titles_of_worker_with(genome: GenomeStorageLiteOrFull<FIQ>) -> Vec<Str
 
 #[test]
 fn worker_starts_with_the_given_genome() {
-    let genome = GenomeBuilder::<FIQ>::init_void(
-        GenomeObjectMetadata::new("Custom Genome".to_string(), String::new()),
-        TargetFrequency::new_from_frequency(30.0).unwrap(),
-        BrainRegionIDBuilder::default(),
-    ).export_as_storage_genome_full();
+    let mut builder = void_builder("Custom Genome");
+    add_power(&mut builder);
+    let genome = builder.export_as_storage_genome_full();
 
     assert_eq!(region_titles_of_worker_with(GenomeStorageLiteOrFull::Full(genome)), ["Custom Genome"]);
+}
+
+#[test]
+fn worker_refuses_a_genome_without_cortical_areas() {
+    let mut builder = void_builder("Void");
+    let root = *builder.get_root_region_id();
+    builder.add_brain_region(GenomeObjectMetadata::new("Inner".to_string(), String::new()), Default::default(), root, BrainRegionIDBuilder::default()).unwrap();
+
+    for genome in [
+        GenomeStorageLiteOrFull::Lite(void_builder("Void").export_as_storage_genome_lite()),
+        GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite()),
+        GenomeStorageLiteOrFull::Full(void_builder("Void").export_as_storage_genome_full()),
+    ] {
+        let builder = GenomeManagerWorkerBuilder::with_genome(genome);
+        let (_requesters, responders) = builder.spawn_related_channel_pairs();
+        let (connectome_requester, connectome) = stand_in_connectome();
+        let result = builder.build_worker(&FeagiStdThreadSpawner, (responders, connectome_requester));
+        assert!(matches!(result, Err(WorkerStartError::WorkerError(GenomeManagerWorkerBuilderError::GenomeWithoutCorticalAreas))));
+        assert!(connectome.join().unwrap().is_empty(), "the connectome was asked for something");
+    }
 }
 
 /// Only checks that such genomes load, as no request can read the mappings back yet
@@ -88,11 +124,7 @@ fn every_area_then_mapping_entry_is_added_to_the_connectome_on_load() {
 /// order at every start. The genome holds them in a hash map
 #[test]
 fn areas_are_added_to_the_connectome_in_the_order_of_their_ids() {
-    let mut builder = GenomeBuilder::<FIQ>::init_void(
-        GenomeObjectMetadata::new("Root".to_string(), String::new()),
-        TargetFrequency::new_from_frequency(30.0).unwrap(),
-        BrainRegionIDBuilder::default(),
-    );
+    let mut builder = void_builder("Root");
     let root = *builder.get_root_region_id();
     let region = builder.add_brain_region(GenomeObjectMetadata::new("Inner".to_string(), String::new()), Default::default(), root, BrainRegionIDBuilder::default()).unwrap();
     // The neuron models tell the areas apart. Their IDs are made up by chance, so this is hardly ever their order
@@ -127,11 +159,8 @@ fn areas_are_added_to_the_connectome_in_the_order_of_their_ids() {
 #[test]
 fn worker_starts_20_times_with_regions_nested_5_deep_and_siblings() {
     for _ in 0..20 {
-        let mut builder = GenomeBuilder::<FIQ>::init_void(
-            GenomeObjectMetadata::new("Root".to_string(), String::new()),
-            TargetFrequency::new_from_frequency(30.0).unwrap(),
-            BrainRegionIDBuilder::default(),
-        );
+        let mut builder = void_builder("Root");
+        add_power(&mut builder);
         let mut titles = vec!["Root".to_string()];
         let mut add = |builder: &mut GenomeBuilder<FIQ>, title: String, parent| {
             titles.push(title.clone());

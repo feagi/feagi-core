@@ -77,10 +77,14 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
     type WorkerCommandHandler = GenomeManagerCommandHandler;
     type WorkerStartError = GenomeManagerWorkerBuilderError;
 
+    /// Refuses a genome without cortical areas
     fn build_worker(self, spawner: &FeagiStdThreadSpawner, inputs: Self::BuildInputs) -> Result<(FeagiWorker<FeagiStdThreadSpawner, Self::ChannelBackend, (), ()>, Self::BuildOutputs), WorkerStartError<Self::WorkerStartError>> {
         
         let (responders, connectome) = inputs;
         let initial_genome = self.initial_genome;
+        if !initial_genome.has_cortical_areas() {
+            return Err(WorkerStartError::WorkerError(GenomeManagerWorkerBuilderError::GenomeWithoutCorticalAreas));
+        }
         let unit_areas = self.unit_areas;
         let (cmd_requester, cmd_responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(COMMAND_QUEUE_LENGTH);
         let handle = spawner.spawn_worker(move || run_genome_manager::<FIQ>(cmd_responder, responders, initial_genome, connectome, unit_areas)).unwrap(); // TODO actual error handling
@@ -123,6 +127,8 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
 pub enum GenomeManagerWorkerBuilderError {
     #[error(transparent)]
     ThreadError(std::io::Error),
+    #[error("The genome has no cortical areas, only brain regions. A brain needs at least one area")]
+    GenomeWithoutCorticalAreas,
     #[error("Unknown Start Error")]
     UnknownError
 }
