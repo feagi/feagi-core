@@ -365,12 +365,6 @@ fn every_skip_has_its_own_reason() {
             with(learning(), &[("plasticity_window", json!(5_000_000_000u64))]),
             SKIP_CONNECTION_PLASTIC_NEW_RULE_REFUSES,
         ),
-        // The modulator check comes first, so a connection with both is a modulator one
-        (
-            "modulators and source",
-            with(learning(), &[("modulators", json!(["a"])), ("reward_source_area", json!("x"))]),
-            SKIP_CONNECTION_MODULATORS,
-        ),
     ];
     for (name, connection, reason) in cases {
         let migrated = convert(vec![connection]);
@@ -474,12 +468,8 @@ fn a_pair_whose_rules_learn_differently_is_skipped_whole() {
 /// Rules that are skipped for another reason still count in the check of their pair
 #[test]
 fn skipped_rules_take_part_in_the_pair_check() {
-    // A rule with modulators, and one without a window, skipped for their own reasons; the plain rule is left with them
-    let migrated = convert(vec![learning(), with(learning(), &[("modulators", json!(["a"]))])]);
-    assert_eq!(
-        reasons(&migrated),
-        vec![Some(SKIP_CONNECTION_PLASTIC_PAIR_DIFFERS), Some(SKIP_CONNECTION_MODULATORS)]
-    );
+    // A rule without a window, and one with a reward source, skipped for their own reasons; the plain rule is left with them. Modulators
+    // are in `modulators_convert.rs`
     let migrated = convert(vec![learning(), with(learning(), &[("plasticity_window", Value::Null)])]);
     assert_eq!(
         reasons(&migrated),

@@ -6,7 +6,7 @@
 use crate::constants::*;
 use crate::error::MigrateError;
 use crate::ids::unique_id;
-use crate::input::{ModulatorsV7, MorphologyV7, OldCoreNumber, RuleV7};
+use crate::input::{MorphologyV7, OldCoreNumber, RuleV7};
 use crate::old_projector;
 use crate::report::RuleEntry;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
@@ -81,9 +81,6 @@ pub fn read_delay(rule: &RuleV7) -> Result<SynapticDelay, &'static str> {
 /// differently is skipped
 pub fn check_connection(rule: &RuleV7) -> Result<ConnectionSettings, &'static str> {
     let delay = read_delay(rule)?;
-    if ModulatorsV7::lists_any(rule.modulators.as_ref()) {
-        return Err(SKIP_CONNECTION_MODULATORS);
-    }
     // The old core keeps the whole number in one byte, cutting off the rest, and a synapse is wired
     // if a random number from 0 to 99 is below it
     if let Some(attractivity) = rule.synapse_attractivity.and_then(OldCoreNumber::whole).filter(|&value| (value as u8) < FULL_ATTRACTIVITY) {

@@ -1,6 +1,6 @@
 //! Connections that learn: what an old connection says about learning, read as the old core reads it
 //! (`register_stdp_mapping_for_rule` and `validate_plastic_rule_options`, `connectome_manager.rs`), and made into
-//! the properties of a plastic mapping. A connection the old core would refuse, or that needs modulators,
+//! the properties of a plastic mapping. A connection the old core would refuse, or that needs a classifier,
 //! is skipped with its own reason.
 
 use crate::constants::*;
@@ -188,7 +188,9 @@ struct Settings {
     eta: Option<u64>,
     max_weight: Option<u64>,
     one_sided_firing: Option<String>,
-    /// Modulators, a source area or a classifier instance: another group of synapses in the old core
+    /// The modulators in their order, as the last rule's hold for all synapses of the pair
+    modulators: Vec<String>,
+    /// A source area or a classifier instance: another group of synapses in the old core
     reward_wiring: bool,
 }
 
@@ -211,7 +213,8 @@ fn settings_of(rule: &RuleV7) -> Settings {
         eta: number(&rule.plasticity_eta).map(f64::to_bits),
         max_weight: number(&rule.max_weight).map(f64::to_bits),
         one_sided_firing: read_text(&rule.one_sided_firing).map(str::to_ascii_lowercase),
-        reward_wiring: crate::input::ModulatorsV7::lists_any(rule.modulators.as_ref()) || names_reward_source(rule).is_some(),
+        modulators: rule.modulators.as_ref().and_then(|list| list.names()).into_iter().flatten().map(str::to_string).collect(),
+        reward_wiring: names_reward_source(rule).is_some(),
     }
 }
 

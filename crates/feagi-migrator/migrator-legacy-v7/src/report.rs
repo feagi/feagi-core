@@ -39,6 +39,27 @@ pub struct Counts {
     pub memory_inputs: usize,
     pub twins_in_file: usize,
     pub twins_made: usize,
+    pub modulators_total: usize,
+    pub modulators_converted: usize,
+}
+
+/// One modulator
+#[derive(Debug, Clone, Serialize)]
+pub struct ModulatorEntry {
+    pub name: String,
+    pub kind: Option<String>,
+    pub converted: bool,
+    pub skip_reason: Option<String>,
+    pub new_id: Option<String>,
+    /// The old id of the area it watches
+    pub driver: Option<String>,
+    /// It made the area for itself
+    pub is_own_driver: bool,
+    pub duration_bursts: Option<u16>,
+    pub pause_bursts: Option<u16>,
+    /// How many areas and connections of the new genome list it
+    pub users: usize,
+    pub notes: Vec<String>,
 }
 
 /// One cortical area
@@ -110,6 +131,8 @@ pub struct UnaccountedKey {
 pub struct IdList {
     pub areas: BTreeMap<String, String>,
     pub regions: BTreeMap<String, String>,
+    /// By name
+    pub modulators: BTreeMap<String, String>,
 }
 
 /// The whole report
@@ -123,6 +146,7 @@ pub struct MigrationReport {
     pub counts: Counts,
     pub areas: Vec<AreaEntry>,
     pub connections: Vec<ConnectionEntry>,
+    pub modulators: Vec<ModulatorEntry>,
     pub regions: Vec<RegionEntry>,
     pub rules: Vec<RuleEntry>,
     /// The old core's replacement of its core rule definitions, and what it changed for this genome

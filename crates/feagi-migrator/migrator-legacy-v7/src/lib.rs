@@ -26,6 +26,7 @@ pub mod leak;
 mod keys;
 pub mod learned;
 pub mod memory;
+pub mod modulators;
 mod old_projector;
 pub mod plastic;
 pub mod regions;
@@ -39,12 +40,13 @@ use crate::constants::*;
 use crate::digest::ResultDigest;
 use crate::core_rules::effective_morphologies;
 use crate::io_ids::IdLayout;
-use crate::input::{AreaV7, ConnectionV7, GenomeV7, ModulatorsV7, MorphologyV7, OriginalHeader, RuleV7, SeedV7};
+use crate::input::{AreaV7, ConnectionV7, GenomeV7, Lenient, ModulatorsV7, MorphologyV7, OriginalHeader, RuleV7, SeedV7, read_text};
+use crate::modulators::{DriverArea, ModulatorPlan, PlannedDriver, PlannedModulator, plan_modulators};
 use crate::keys::KeyLedger;
 use crate::regions::{InnerRegion, Place, RegionsPlan, plan_regions};
-use crate::report::{AreaEntry, ChainSummary, ConnectionEntry, Counts, IdList, MigrationReport};
+use crate::report::{AreaEntry, ChainSummary, ConnectionEntry, Counts, IdList, MigrationReport, ModulatorEntry};
 use crate::built::built_connections;
-use crate::learned::{LearnedVerdict, judge_learned_pair};
+use crate::learned::{LearnedSettings, LearnedVerdict, judge_learned_pair};
 use crate::plastic::{PairLearning, judge_pair, plastic_synaptogenesis_of, properties_of};
 use crate::rules::{Ends, RuleBook, RuleRequest, Seed, check_connection, spawn_mapper, spec_of, synaptogenesis_of, translate, visit_pairs};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
@@ -58,7 +60,10 @@ use feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
 use feagi_io_units::UnitAreaRole;
 use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use feagi_connectome::connectome_basis::modulation::ModulatorTarget;
 use feagi_genome::basis::cortical_mapping::voxel_to_voxel::MappingEntryID;
+use feagi_genome::basis::modulator::ModulatorID;
 use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
 use feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use std::collections::{BTreeMap, BTreeSet};
@@ -149,13 +154,29 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
     // Rows for every old area, in the order of the old ids
     let old_ids: Vec<&str> = genome.blueprint.keys().map(String::as_str).collect();
     let new_bytes = ids::assign_area_ids(&old_ids, ID_LABEL_AREA, &[NEW_POWER_ID_BYTES]);
+    let mut built_areas: BTreeMap<&str, Result<BuiltArea, &'static str>> = genome
+        .blueprint
+        .iter()
+        .map(|(old_id, raw)| (old_id.as_str(), build_area(old_id, raw, classify(old_id, raw), io_layout)))
+        .collect();
+    let modulator_plan = plan_modulators(genome, |old_id| match built_areas.get(old_id) {
+        Some(Ok(area)) => area.own_driver.map_or(DriverArea::Existing, DriverArea::Own),
+        Some(Err(_)) | None => DriverArea::NotThere,
+    });
     let mut rows: Vec<AreaRow<'_>> = Vec::new();
     for (old_id, raw) in &genome.blueprint {
         let kind = classify(old_id, raw);
-        let built = build_area(old_id, raw, kind, io_layout);
+        let Some(mut built) = built_areas.remove(old_id.as_str()) else { continue };
+        // The driver a modulator made for itself is there only with its modulator
+        if built.as_ref().is_ok_and(|area| area.own_driver.is_some()) && !modulator_plan.by_own_driver.contains_key(old_id) {
+            built = Err(SKIP_AREA_MODULATOR_UNUSED);
+        }
         let new_id = match (&built, new_bytes.get(old_id.as_str())) {
             (Ok(area), Some(_)) if area.is_power => Some(CorticalIdentifier::try_new_id_from_bytes::<CSTFoundationPower>(NEW_POWER_ID_BYTES)?),
             (Ok(area), Some(bytes)) if area.is_memory => Some(CorticalIdentifier::try_new_id_from_bytes::<CSTProcessingMemory>(*bytes)?),
+            (Ok(area), Some(bytes)) if area.own_driver.is_some() => {
+                Some(CorticalIdentifier::try_new_id_from_bytes::<CSTProcessingModulatorDriver>(*bytes)?)
+            }
             (Ok(area), Some(bytes)) => Some(match area.settings.unit_area.map(|unit_area| unit_area.role()) {
                 None => CorticalIdentifier::try_new_id_from_bytes::<CSTProcessingInterconnect>(*bytes)?,
                 Some(UnitAreaRole::Sensor { .. }) => CorticalIdentifier::try_new_id_from_bytes::<CSTSensorUnitArea>(*bytes)?,
@@ -234,6 +255,8 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
     let mut skipped_by_reason: BTreeMap<String, usize> = BTreeMap::new();
     let mut counts = Counts::default();
     let mut extra_ids: BTreeMap<String, String> = BTreeMap::new();
+    // The list of each area, set once every modulator is there
+    let mut area_lists = Vec::new();
     for row in &rows {
         let place = plan.place_of_area.get(row.old_id).copied().unwrap_or(Place::RootOrNone);
         let mut entry_notes = plan.area_notes.get(row.old_id).cloned().unwrap_or_default();
@@ -251,13 +274,34 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                     entry_notes.push(NOTE_AREA_IN_ROOT.to_string());
                 }
                 entry_notes.extend(area.notes.iter().cloned());
-                if ModulatorsV7::lists_any(row.raw.modulators.as_ref()) {
-                    entry_notes.push(NOTE_AREA_MODULATORS.to_string());
-                }
                 let Some(cortical_id) = row.new_id else {
                     return Err(MigrateError::NewCore(format!("no id for area {}", row.old_id)));
                 };
+                let target = match row.kind {
+                    AreaKind::Memory => Some(ModulatorTarget::MemoryArea),
+                    AreaKind::Power => None,
+                    _ => Some(ModulatorTarget::NeuronArea),
+                };
+                let listed = modulator_plan.list(row.raw.modulators.as_ref(), target);
+                entry_notes.extend(listed.notes);
+                if !listed.ids.is_empty() {
+                    area_lists.push((cortical_id, listed.ids));
+                }
+                let own_modulator = modulator_plan.by_own_driver.get(row.old_id).and_then(|name| modulator_plan.modulators.get_key_value(name));
                 let added = match area.settings.unit_area {
+                    None if let Some((name, PlannedModulator::Carried(modulator))) = own_modulator => builder
+                        .add_modulator_with_own_driver(
+                            Some(modulator.id),
+                            name.clone(),
+                            modulator.settings,
+                            cortical_id,
+                            area.metadata.clone(),
+                            area.positioning,
+                            parent,
+                            area.neurogenesis.clone(),
+                        )
+                        .map(|_| cortical_id)
+                        .map_err(|source| MigrateError::Builder { what: "a modulator with its driver area", source }),
                     None => builder
                         .add_cortical_area_with_neurogenesis_and_specific_id(
                             area.metadata.clone(),
@@ -326,8 +370,35 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
         }
     }
 
-    // The memory inputs, with their twins, after every area
     let by_old_id: BTreeMap<&str, &AreaRow<'_>> = rows.iter().map(|row| (row.old_id, row)).collect();
+
+    // The modulators that watch an existing area or none, after every area, and then who lists which
+    for (name, modulator) in modulator_plan.carried() {
+        let driver = match &modulator.driver {
+            PlannedDriver::Own(_) => continue,
+            PlannedDriver::Nothing => None,
+            PlannedDriver::Existing(old_id) => by_old_id.get(old_id.as_str()).and_then(|row| row.new_id),
+        };
+        builder
+            .add_modulator(Some(modulator.id), name.clone(), modulator.settings, driver)
+            .map_err(|source| MigrateError::Builder { what: "a modulator", source })?;
+    }
+    for (area, list) in area_lists {
+        builder.set_area_modulators(area, list).map_err(|source| MigrateError::Builder { what: "the modulators of an area", source })?;
+    }
+    // The areas that give the reward of something that learns. The old core lets nothing that learns end there
+    let reward_drivers: BTreeSet<&str> = genome
+        .blueprint
+        .values()
+        .flat_map(|area| area.cortical_mapping_dst.iter().flat_map(|destinations| destinations.values().flatten()))
+        .filter_map(|connection| match connection {
+            ConnectionV7::Rule(rule) if rule.plasticity_flag == Some(true) || connection.rule_name() == Some(ASSOCIATIVE_RULE) => Some(rule),
+            _ => None,
+        })
+        .flat_map(|rule| modulator_plan.reward_drivers(rule.modulators.as_ref()))
+        .collect();
+
+    // The memory inputs, with their twins, after every area
     let mut inputs: BTreeMap<(String, String), InputOutcome> = BTreeMap::new();
     let mut memory_inputs = Vec::new();
     for ((source_old, memory_old), planned) in &memory_plan.inputs {
@@ -414,7 +485,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
         };
         for (destination_old, connections) in destinations {
             let pair = judge_pair(connections);
-            let learned_verdicts = judge_learned_pair(connections);
+            let learned_verdicts = judge_learned_pair(connections, &modulator_plan);
             for (position, connection) in connections.iter().enumerate() {
                 counts.connections_total += 1;
                 let mut entry = ConnectionEntry {
@@ -429,7 +500,13 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                     pairs: None,
                     notes: Vec::new(),
                 };
-                let memory_attempt = if connection.rule_name() == Some(ASSOCIATIVE_RULE) {
+                let is_learning = matches!(connection, ConnectionV7::Rule(rule) if rule.plasticity_flag == Some(true)) || connection.rule_name() == Some(ASSOCIATIVE_RULE);
+                let memory_attempt = if is_learning && reward_drivers.contains(destination_old.as_str()) {
+                    Some(Attempt::Skipped(SKIP_CONNECTION_LEARNING_INTO_REWARD))
+                } else if connection.rule_name() == Some(ASSOCIATIVE_RULE) {
+                    if let ConnectionV7::Rule(rule) = connection {
+                        entry.notes.extend(modulator_plan.list(rule.modulators.as_ref(), Some(ModulatorTarget::Mapping)).notes);
+                    }
                     Some(learned_connection(&mut builder, &mut ledger, &by_old_id, source, destination_old, connection, learned_verdicts.get(&position), &mut entry)?)
                 } else {
                     memory_connection(&memory_plan, &inputs, &mut seen_pairs, &mut ledger, &by_old_id, source, destination_old, connection, &mut entry)
@@ -438,6 +515,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                     Some(attempt) => attempt,
                     None => convert_connection(
                     &effective.morphologies,
+                    &modulator_plan,
                     &mut builder,
                     &mut rule_book,
                     &mut entry_ids,
@@ -500,13 +578,21 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
             })
             .collect(),
         regions: region_entries.iter().map(|entry| (entry.old_id.clone(), entry.new_id.clone())).collect(),
+        modulators: BTreeMap::new(),
     };
     let mut ids = ids;
     ids.areas.extend(extra_ids);
+    ids.modulators = modulator_plan.carried().map(|(name, modulator)| (name.clone(), modulator.id.to_string())).collect();
 
     let built_genome = builder.export_as_storage_genome_lite();
     counts.plastic_connections = built_connections(&built_genome)?.values().filter(|built| built.learning.is_some()).count();
     counts.learned_mappings = built_genome.get_learned_mappings().len();
+    let modulator_entries = modulator_entries(genome, &modulator_plan, &built_genome);
+    counts.modulators_total = modulator_entries.len();
+    counts.modulators_converted = modulator_entries.iter().filter(|entry| entry.converted).count();
+    for reason in modulator_entries.iter().filter_map(|entry| entry.skip_reason.as_ref()) {
+        *skipped_by_reason.entry(reason.clone()).or_insert(0) += 1;
+    }
     let digest = digest_of(&converted_areas, &converted_connections, &memory_inputs, &built_genome, &plan, needs_added_region)?;
     let (ignored_keys, unaccounted_keys) = ledger.finish();
     let rules = rule_book.into_entries();
@@ -519,6 +605,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
         counts,
         areas: area_entries,
         connections: connection_entries,
+        modulators: modulator_entries,
         regions: region_entries,
         rules,
         core_rules: effective.report,
@@ -551,6 +638,7 @@ enum Attempt {
 #[allow(clippy::too_many_arguments)]
 fn convert_connection(
     morphologies: &BTreeMap<String, MorphologyV7>,
+    modulator_plan: &ModulatorPlan,
     builder: &mut GenomeBuilder<Fiq>,
     rule_book: &mut RuleBook,
     entry_ids: &mut BTreeSet<[u8; 8]>,
@@ -593,6 +681,11 @@ fn convert_connection(
         Ok(settings) => settings,
         Err(reason) => return Ok(Attempt::Skipped(reason)),
     };
+    let listed = modulator_plan.list(rule.modulators.as_ref(), Some(ModulatorTarget::Mapping));
+    if listed.misses_one {
+        entry.notes = listed.notes;
+        return Ok(Attempt::Skipped(SKIP_CONNECTION_MODULATORS));
+    }
     // What a connection that learns becomes is worked out before anything is made for it, so that a skip leaves nothing behind
     let learning = if settings.is_plastic {
         match properties_of(rule, settings.multiplier) {
@@ -665,6 +758,7 @@ fn convert_connection(
             Some(entry_id),
             settings.delay,
         )
+        .and_then(|_| builder.set_mapping_entry_modulators(source_id, destination_id, entry_id, listed.ids))
         .map_err(|error| MigrateError::Builder {
             what: "a mapping entry",
             source: error,
@@ -674,7 +768,7 @@ fn convert_connection(
     entry.rule = Some(rule_name.clone());
     entry.entry_id = Some(entry_id.to_string());
     entry.pairs = Some(pair_count as u64);
-    entry.notes = translation.notes.clone();
+    entry.notes = translation.notes.iter().cloned().chain(listed.notes).collect();
     Ok(Attempt::Converted(ConvertedConnection {
         source: source.old_id.to_string(),
         destination: destination_old.to_string(),
@@ -819,10 +913,11 @@ fn learned_connection(
             entry.converted = true;
             Ok(Attempt::ConvertedMemory)
         }
-        Some(LearnedVerdict::Make { properties, delay }) => {
+        Some(LearnedVerdict::Make(LearnedSettings { properties, delay, modulators })) => {
             // The settings were checked against the learning rule, so the builder refuses only what is wrong in the plan itself
             builder
                 .add_learned_mapping(source_id, destination_id, properties.clone(), *delay, None)
+                .and_then(|_| builder.set_learned_mapping_modulators(source_id, destination_id, modulators.clone()))
                 .map_err(|error| MigrateError::Builder { what: "a learned mapping", source: error })?;
             entry.converted = true;
             Ok(Attempt::ConvertedMemory)
@@ -838,11 +933,7 @@ fn has_default_feeding_values(rule: &RuleV7) -> bool {
     let delay = rule.synaptic_delay_bursts.is_none_or(|delay| delay.whole() == Some(1));
     let strength = rule.post_synaptic_current_multiplier.is_none_or(|strength| strength == 1.0);
     let attractivity = rule.synapse_attractivity.is_none_or(|value| value.whole() == Some(100));
-    let modulators = match &rule.modulators {
-        None => true,
-        Some(ModulatorsV7::List(list)) => list.is_empty(),
-        Some(ModulatorsV7::Other(_)) => false,
-    };
+    let modulators = rule.modulators.as_ref().and_then(ModulatorsV7::names).is_none_or(|mut names| names.next().is_none());
     delay && strength && attractivity && modulators
 }
 
@@ -861,9 +952,9 @@ fn add_region(builder: &mut GenomeBuilder<Fiq>, region: &InnerRegion) -> Result<
     Ok(())
 }
 
-/// Power, sensor and motor areas may sit in the root region
+/// Power, sensor and motor areas, and the drivers of modulators, may sit in the root region
 fn may_sit_in_root(area: &BuiltArea) -> bool {
-    area.is_power || area.settings.unit_area.is_some()
+    area.is_power || area.settings.unit_area.is_some() || area.own_driver.is_some()
 }
 
 /// Power goes to the root region. A sensor or motor area keeps its region, the root included.
@@ -907,9 +998,9 @@ fn note_unread_keys(genome: &GenomeV7, header: &OriginalHeader, ledger: &mut Key
                 ledger.note(SCOPE_AREA, "sensory_hold_last_frame");
             }
         }
-        if area.modulators.is_some() {
-            ledger.note(SCOPE_AREA, "modulators");
-        }
+    }
+    for modulator in genome.modulators.iter().filter_map(Lenient::get).flat_map(|modulators| modulators.values()) {
+        ledger.note_all(SCOPE_MODULATOR, &modulator.other);
     }
     for region in genome.brain_regions.values() {
         ledger.note_all(SCOPE_REGION, &region.other);
@@ -1066,7 +1157,64 @@ fn digest_of(
         digest.text(destination);
         digest.text(settings);
     }
+    // Nothing is added for a genome without modulators either
+    let mut modulators: Vec<String> = genome.get_modulators().iter().map(|(id, modulator)| format!("{id} {modulator:?}")).collect();
+    modulators.sort();
+    let mut lists: Vec<String> = users_of_modulators(genome).map(|(user, list)| format!("{user} {list:?}")).collect();
+    lists.sort();
+    modulators.iter().chain(&lists).for_each(|text| digest.text(text));
     Ok(digest.finish())
+}
+
+/// Everything of a genome that lists modulators, by a name of its own, with its list
+fn users_of_modulators(genome: &GenomeStorageLite<Fiq>) -> impl Iterator<Item = (String, &[ModulatorID])> {
+    let areas = genome.get_cortical_areas().iter().map(|(id, area)| (format!("area {id}"), area.get_modulators()));
+    let mappings = genome.get_mappings_voxel_to_voxel().values().flat_map(|mapping| mapping.get_mappings());
+    let mappings = mappings.map(|(id, entry)| (format!("mapping entry {id}"), entry.modulators()));
+    let learned = genome.get_learned_mappings().iter();
+    let learned = learned.map(|(id, learned)| (format!("learned mapping {} {}", id.source, id.destination), learned.modulators.as_slice()));
+    areas.chain(mappings).chain(learned).filter(|(_, list)| !list.is_empty())
+}
+
+/// What became of each modulator, by name
+fn modulator_entries(genome: &GenomeV7, plan: &ModulatorPlan, built: &GenomeStorageLite<Fiq>) -> Vec<ModulatorEntry> {
+    let raw = genome.modulators.as_ref().and_then(Lenient::get);
+    let entry_of = |(name, planned): (&String, &PlannedModulator)| {
+        let raw = raw.and_then(|modulators| modulators.get(name));
+        let mut entry = ModulatorEntry {
+            name: name.clone(),
+            kind: raw.and_then(|raw| read_text(&raw.kind)).map(str::to_string),
+            converted: false,
+            skip_reason: None,
+            new_id: None,
+            driver: raw.and_then(|raw| read_text(&raw.driver_cortical_id)).map(str::to_string),
+            is_own_driver: false,
+            duration_bursts: None,
+            pause_bursts: None,
+            users: 0,
+            notes: Vec::new(),
+        };
+        match planned {
+            PlannedModulator::LeftOut { reason, .. } => entry.skip_reason = Some(reason.to_string()),
+            PlannedModulator::Carried(carried) => {
+                entry.converted = true;
+                entry.new_id = Some(carried.id.to_string());
+                entry.duration_bursts = Some(carried.settings.timing().duration_bursts);
+                entry.pause_bursts = Some(carried.settings.timing().pause_bursts);
+                entry.users = users_of_modulators(built).filter(|(_, list)| list.contains(&carried.id)).count();
+                entry.notes = carried.notes.clone();
+                if let PlannedDriver::Own(old_id) = &carried.driver {
+                    entry.is_own_driver = true;
+                    let destinations = genome.blueprint.get(old_id).and_then(|area| area.cortical_mapping_dst.as_ref());
+                    if destinations.is_some_and(|destinations| destinations.values().any(|connections| !connections.is_empty())) {
+                        entry.notes.push(NOTE_MODULATOR_DRIVER_IS_READ.to_string());
+                    }
+                }
+            }
+        }
+        entry
+    };
+    plan.modulators.iter().map(entry_of).collect()
 }
 
 //endregion

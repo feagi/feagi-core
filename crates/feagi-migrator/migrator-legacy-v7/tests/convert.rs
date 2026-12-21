@@ -665,12 +665,9 @@ fn a_function_defined_block_to_block_has_no_equal_when_the_file_is_complete() {
 //region Connections the new core would wire differently
 
 #[test]
-fn attractivity_and_modulators_skip_the_connection() {
+fn attractivity_skips_the_connection() {
     let all = patterns(json!([[["*", "*", "*"], ["*", "*", "*"]]]));
-    for (key, value, reason) in [
-        ("synapse_attractivity", json!(50), SKIP_CONNECTION_ATTRACTIVITY),
-        ("modulators", json!(["a"]), SKIP_CONNECTION_MODULATORS),
-    ] {
+    for (key, value, reason) in [("synapse_attractivity", json!(50), SKIP_CONNECTION_ATTRACTIVITY)] {
         let (a, b) = (custom(1), custom(2));
         let mut first = area("A", [2, 2, 2], 1);
         let mut connection = rule("m");
@@ -1723,18 +1720,6 @@ fn a_twin_the_converter_makes_has_the_leak_of_its_source() {
     let leaks: Vec<_> = built.get_cortical_areas().values().filter_map(|area| area.get_leak()).collect();
     let expected = LeakRegulationSettings { constant_leak: 0.5, homeostat: None };
     assert_eq!(leaks, [expected, expected]);
-}
-
-#[test]
-fn an_area_that_lists_modulators_says_they_are_not_carried() {
-    for (value, noted) in [(json!(["a"]), true), (json!([]), false)] {
-        let mut one = area("A", [1, 1, 1], 1);
-        one["modulators"] = value.clone();
-        let migrated = run(&genome(vec![(custom(1), one)], json!({})));
-        assert!(migrated.report.areas[0].converted);
-        assert_eq!(migrated.report.areas[0].notes.iter().any(|note| note == NOTE_AREA_MODULATORS), noted, "{value}");
-        assert!(migrated.report.ignored_keys.iter().any(|key| key.key == "modulators"));
-    }
 }
 
 #[test]

@@ -30,6 +30,8 @@ pub struct GenomeV7 {
     pub physiology: Option<PhysiologyV7>,
     /// Classifiers by id. Only the ids of their memory areas and their class bindings are read
     pub classifiers: Option<Lenient<BTreeMap<String, ClassifierV7>>>,
+    /// Modulators by name
+    pub modulators: Option<Lenient<BTreeMap<String, ModulatorV7>>>,
     #[serde(flatten)]
     pub other: CatchAll,
 }
@@ -70,6 +72,8 @@ pub struct ClassifierV7 {
     pub sample_memory_id: Option<Lenient<String>>,
     pub class_memory_id: Option<Lenient<String>>,
     pub class_bindings: Option<Lenient<Vec<ClassBindingV7>>>,
+    /// Where it takes its reward from
+    pub reward_modulator_ids: Option<ModulatorsV7>,
 }
 
 /// One class input of a classifier and the area made for its output
@@ -130,6 +134,8 @@ pub struct AreaV7 {
     pub mp_driven_psp: Option<bool>,
     pub consecutive_fire_cnt_max: Option<f64>,
     pub snooze_length: Option<f64>,
+    /// Whether a neuron, once it fired, fires on up to its limit. Only drivers of modulators have it
+    pub spike_train: Option<Lenient<bool>>,
     pub is_mem_type: Option<bool>,
     // Memory settings. Each is read the way the old core reads it (`extract_memory_properties`)
     pub temporal_depth: Option<Lenient<u64>>,
@@ -263,23 +269,30 @@ impl SeedV7 {
     }
 }
 
-/// The modulators of a connection: a list, or something else the step does not read
+/// The modulators that an area, a connection or a classifier names: a list, or something else the step does not read
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub enum ModulatorsV7 {
-    List(Vec<IgnoredAny>),
+    List(Vec<ListEntryV7>),
+    /// The old core reads this as no list
     Other(IgnoredAny),
 }
 
-impl ModulatorsV7 {
-    /// Whether any modulator is named. Something else than a list counts as one
-    pub fn lists_any(modulators: Option<&ModulatorsV7>) -> bool {
-        match modulators {
-            None => false,
-            Some(ModulatorsV7::List(list)) => !list.is_empty(),
-            Some(ModulatorsV7::Other(_)) => true,
-        }
-    }
+/// One modulator of the genome, by its name (`modulators.rs` of `feagi-evolutionary`)
+#[derive(Debug, Clone, Deserialize)]
+pub struct ModulatorV7 {
+    #[serde(rename = "type")]
+    pub kind: Option<Lenient<String>>,
+    pub magnitude_percent: Option<Lenient<f64>>,
+    pub effect_duration_bursts: Option<Lenient<u64>>,
+    pub rest_bursts: Option<Lenient<u64>>,
+    pub graded: Option<Lenient<bool>>,
+    pub full_scale_potential: Option<Lenient<f64>>,
+    pub driver_cortical_id: Option<Lenient<String>>,
+    /// Only a forget has one, and that kind isn't carried
+    pub recency_window_bursts: Option<Lenient<u64>>,
+    #[serde(flatten)]
+    pub other: CatchAll,
 }
 
 /// One brain region

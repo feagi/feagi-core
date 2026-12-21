@@ -99,6 +99,29 @@ fn every_listed_genome_survives_save_and_load_and_counts_its_learning_connection
                                 return Err("not lite".to_string());
                             };
                             let built = built_connections(lite).map_err(|error| format!("read back: {error}"))?;
+                            for modulator in &migrated.report.modulators {
+                                let of = if modulator.is_own_driver { "its own area" } else { "an existing area or none" };
+                                let key = match &modulator.skip_reason {
+                                    Some(reason) => format!("modulator: left out: {reason}"),
+                                    None => format!("modulator: carried, watches {of}"),
+                                };
+                                *tally.entry(key).or_insert(0) += 1;
+                                if modulator.converted && modulator.users == 0 {
+                                    *tally.entry("modulator: carried, listed by nothing".to_string()).or_insert(0) += 1;
+                                }
+                                for note in &modulator.notes {
+                                    *tally.entry(format!("modulator: note: {note}")).or_insert(0) += 1;
+                                }
+                            }
+                            let listing = lite.get_cortical_areas().values().filter(|area| !area.get_modulators().is_empty()).count();
+                            let entries = lite.get_mappings_voxel_to_voxel().values().flat_map(|mapping| mapping.get_mappings().values());
+                            let listing_mappings = entries.filter(|entry| !entry.modulators().is_empty()).count();
+                            let listing_learned = lite.get_learned_mappings().values().filter(|learned| !learned.modulators.is_empty()).count();
+                            for (what, count) in [("areas", listing), ("mapping entries", listing_mappings), ("learned mappings", listing_learned)] {
+                                if count > 0 {
+                                    *tally.entry(format!("modulator: {what} with a list")).or_insert(0) += count;
+                                }
+                            }
                             let mut converted_learning = 0usize;
                             let mut made_learned = 0usize;
                             for (source_id, area) in &upgraded.genome.blueprint {
@@ -178,7 +201,7 @@ fn every_listed_genome_survives_save_and_load_and_counts_its_learning_connection
                                         // What else the rule says, to tell which check took it first
                                         let facts = format!(
                                             "facts: modulators={} window={} source_key={} mode={:?} -> {key}",
-                                            migrator_legacy_v7::input::ModulatorsV7::lists_any(rule.modulators.as_ref()),
+                                            rule.modulators.as_ref().and_then(|list| list.names()).is_some_and(|mut names| names.next().is_some()),
                                             rule.plasticity_window.is_some(),
                                             rule.reward_source_area.is_some()
                                                 || rule.punishment_source_area.is_some()
@@ -234,7 +257,7 @@ fn every_listed_genome_survives_save_and_load_and_counts_its_learning_connection
         for (key, count) in tally {
             if key.starts_with("learned:") {
                 learned_total += count;
-            } else if !key.starts_with("facts:") {
+            } else if !key.starts_with("facts:") && !key.starts_with("modulator:") {
                 total += count;
             }
             *by_outcome.entry(key.clone()).or_insert(0) += count;

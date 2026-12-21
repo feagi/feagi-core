@@ -41,6 +41,7 @@ use feagi_connectome::connectome_basis::neuron_models::neuron_models::neurogenes
 use feagi_evolutionary::units::excitability_fraction;
 use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
 use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
 use feagi_genome::basis::cortical_area::{CorticalSubTypeNM, CorticalTypedStorageOrGenerator};
 use feagi_genome::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use serde::Serialize;
@@ -80,9 +81,8 @@ impl AreaKind {
     /// Why this kind is not converted, if it is not
     pub fn skip_reason(self) -> Option<&'static str> {
         match self {
-            AreaKind::Custom | AreaKind::Power | AreaKind::Memory | AreaKind::Sensor | AreaKind::Motor => None,
+            AreaKind::Custom | AreaKind::Power | AreaKind::Memory | AreaKind::Sensor | AreaKind::Motor | AreaKind::Modulator => None,
             AreaKind::OtherCore => Some(SKIP_AREA_CORE),
-            AreaKind::Modulator => Some(SKIP_AREA_MODULATOR),
             AreaKind::Unknown => Some(SKIP_AREA_UNKNOWN_KIND),
             AreaKind::BadId => Some(SKIP_AREA_BAD_ID),
         }
@@ -200,6 +200,18 @@ pub struct BuiltArea {
     pub notes: Vec<String>,
     /// A memory area. Its `layout` is made up and no connection may read it
     pub is_memory: bool,
+    /// For the area a modulator made to be its driver: the timing it had, which goes to the modulator
+    pub own_driver: Option<OwnDriverTiming>,
+}
+
+/// The timing of the area a modulator of the old core made to be its driver. The new area has none
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OwnDriverTiming {
+    pub has_spike_train: bool,
+    /// The most fires in a row. 0: no limit
+    pub fire_limit: u32,
+    /// The bursts it rests after the last of them
+    pub rest_bursts: u16,
 }
 
 /// An old area as the new one, or the reason it is skipped. `io_layout` is the layout of the
@@ -219,7 +231,7 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayou
         _ => (None, None),
     };
     let leak = match kind {
-        AreaKind::Custom | AreaKind::Sensor | AreaKind::Motor => convert_leak(raw.neuron_constant_leak, raw.rate_modulated_leak.as_ref())?,
+        AreaKind::Custom | AreaKind::Sensor | AreaKind::Motor | AreaKind::Modulator => convert_leak(raw.neuron_constant_leak, raw.rate_modulated_leak.as_ref())?,
         _ => ConvertedLeak {
             settings: None,
             notes: note_of_leak_left_out(raw).into_iter().collect(),
@@ -231,6 +243,9 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayou
     let is_power = kind == AreaKind::Power;
     if is_power && (x, y, z, density) != (1, 1, 1, 1) {
         return Err(SKIP_POWER_SIZE);
+    }
+    if kind == AreaKind::Modulator && (x, y, z, density) != (1, 1, 1, 1) {
+        return Err(SKIP_AREA_MODULATOR_SIZE);
     }
     let layout = make_layout([x, y, z, density])?;
 
@@ -247,6 +262,10 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayou
 
     let mut notes = leak.notes;
     notes.extend(unit_note);
+    if kind != AreaKind::Modulator && read(&raw.spike_train) == Some(true) {
+        notes.push(NOTE_SPIKE_TRAIN.to_string());
+    }
+    let mut own_driver = None;
     let psp = setting(raw.postsynaptic_current, DEFAULT_POSTSYNAPTIC_CURRENT)?;
     let is_psp_uniform = raw.psp_uniform_distribution.unwrap_or(DEFAULT_PSP_UNIFORM);
     let is_psp_using_neuron_potential = raw.mp_driven_psp.unwrap_or(DEFAULT_PSP_FROM_POTENTIAL);
@@ -288,7 +307,7 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayou
             notes.push(NOTE_PERCENT_EXCITABILITY.to_string());
         }
         let excitability = setting(Some(excitability_fraction(raw_excitability)), DEFAULT_EXCITABILITY)?;
-        let model = ModelSettings {
+        let mut model = ModelSettings {
             refractory_period: period(raw.refractory_period, DEFAULT_REFRACTORY_PERIOD)?,
             firing_threshold: setting(raw.firing_threshold, DEFAULT_FIRING_THRESHOLD)?,
             firing_threshold_limit: setting(raw.firing_threshold_limit, DEFAULT_FIRING_THRESHOLD_LIMIT)?,
@@ -308,6 +327,16 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayou
             snooze_period: period(raw.snooze_length, DEFAULT_SNOOZE_LENGTH)?,
             is_accumulating_charge: raw.mp_charge_accumulation.unwrap_or(DEFAULT_CHARGE_ACCUMULATION),
         };
+        if kind == AreaKind::Modulator {
+            // The duration and the pause have one owner, the modulator
+            own_driver = Some(OwnDriverTiming {
+                has_spike_train: read(&raw.spike_train) == Some(true),
+                fire_limit: model.consecutive_fire_count_max,
+                // Periods are whole numbers of bursts from 0 on
+                rest_bursts: (model.refractory_period + model.snooze_period) as u16,
+            });
+            (model.consecutive_fire_count_max, model.refractory_period, model.snooze_period) = (0, 0.0, 0.0);
+        }
         let generator = NeurogenesisGeneratorUniformDefault::<Fiq, ProcessingNeuronModel> {
             universal_properties,
             neuron_layout: layout.clone(),
@@ -346,6 +375,8 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayou
             memory: None,
         };
         let neurogenesis = match unit_area.map(|unit_area| unit_area.role()) {
+            None if kind == AreaKind::Modulator => <ProcessingNeuronModel as CorticalSubTypeNM<CSTProcessingModulatorDriver>>::wrap_generator::<Fiq>(generator)
+                .into_storage_or_generator::<Fiq>(),
             None => <ProcessingNeuronModel as CorticalSubTypeNM<CSTProcessingInterconnect>>::wrap_generator::<Fiq>(generator)
                 .into_storage_or_generator::<Fiq>(),
             Some(UnitAreaRole::Sensor { .. }) => {
@@ -369,6 +400,7 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayou
         is_power,
         notes,
         is_memory: false,
+        own_driver,
     })
 }
 
@@ -517,6 +549,7 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
         is_power: false,
         notes,
         is_memory: true,
+        own_driver: None,
     })
 }
 

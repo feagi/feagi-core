@@ -154,6 +154,8 @@ pub const POWER_DESCRIPTION: &str = "Power every burst";
 pub const ID_LABEL_AREA: &str = "area";
 /// Label of a rule id
 pub const ID_LABEL_TWIN: &str = "memory twin";
+/// Label of the hash of the name of a modulator
+pub const ID_LABEL_MODULATOR: &str = "modulator";
 pub const ID_LABEL_RULE: &str = "rule";
 /// Label of a mapping entry id
 pub const ID_LABEL_ENTRY: &str = "entry";
@@ -293,7 +295,8 @@ pub const OLD_MAX_SEED: u64 = (1 << 53) - 1;
 pub const SKIP_AREA_IO_UNIT: &str = "the id names no sensor or motor unit of the new core";
 pub const SKIP_AREA_IO_CODING: &str = "the id has a coding the new core does not know";
 pub const SKIP_AREA_IO_AREA_NUMBER: &str = "the id names an area that its unit does not have";
-pub const SKIP_AREA_MODULATOR: &str = "modulator areas are not in the new core yet";
+pub const SKIP_AREA_MODULATOR_UNUSED: &str = "the driver area of a modulator, and no modulator that is carried names it";
+pub const SKIP_AREA_MODULATOR_SIZE: &str = "the driver area of a modulator is not 1x1x1 with one neuron";
 pub const SKIP_AREA_CORE: &str = "core areas other than Power are not in the new core yet";
 pub const SKIP_AREA_UNKNOWN_KIND: &str = "the id does not start with a known area kind";
 pub const SKIP_AREA_BAD_ID: &str = "the id is not 8 bytes of base64";
@@ -385,7 +388,9 @@ pub const SKIP_CONNECTION_SOURCE: &str = "the source area is not converted";
 pub const SKIP_CONNECTION_DESTINATION: &str = "the destination area is not converted";
 pub const SKIP_CONNECTION_DENSITY: &str = "the destination has several neurons per voxel, which the new core wires differently";
 pub const SKIP_CONNECTION_DELAY_ZERO: &str = "a delay of 0 bursts is refused by the old core, so it wires no synapse";
-pub const SKIP_CONNECTION_MODULATORS: &str = "modulators on a connection are not in the new core yet";
+pub const SKIP_CONNECTION_MODULATORS: &str = "the connection lists a modulator that is not carried, so it would work differently";
+pub const SKIP_CONNECTION_LEARNING_INTO_REWARD: &str =
+    "the connection learns and ends at the area that gives the reward of a connection that learns, which the old core refuses";
 pub const SKIP_CONNECTION_ATTRACTIVITY: &str = "attractivity below 100 wires a random part, which the new core does not do";
 pub const SKIP_CONNECTION_ATTRACTIVITY_WRAPS: &str = "attractivity above 255 does not fit the old core's one byte, so it wires a random part or none";
 pub const SKIP_CONNECTION_LEGACY_FORM: &str = "the connection is in the old list form";
@@ -408,8 +413,8 @@ pub const SKIP_CONNECTION_LIST_TOO_LONG: &str = "the old core rounds differently
 pub const SKIP_CONNECTION_TOO_MANY_SYNAPSES: &str = "the connection has more synapses than the index size allows";
 pub const SKIP_CONNECTION_PLASTIC_NO_WINDOW: &str = "the connection learns but names no plasticity window, or one of 0 bursts, so the old core leaves it out";
 pub const SKIP_CONNECTION_PLASTIC_SOURCE_AREA: &str =
-    "the connection names a reward or punishment source area, which the old core turns into modulators, and modulators are not in the new core yet";
-pub const SKIP_CONNECTION_PLASTIC_CLASSIFIER_REWARD: &str = "the connection takes the reward of a classifier instance, which is a modulator, and modulators are not in the new core yet";
+    "the connection still names a reward or punishment source area, which the old core turns into modulators when it upgrades a file";
+pub const SKIP_CONNECTION_PLASTIC_CLASSIFIER_REWARD: &str = "the connection takes the reward of a classifier instance, and classifiers are not in the new core yet";
 pub const SKIP_CONNECTION_PLASTIC_NUMBER_MISSING: &str = "the connection learns but a number the old core needs (constant, LTP or LTD multiplier) is missing or not a number, so the old core refuses it";
 pub const SKIP_CONNECTION_PLASTIC_MODE_UNKNOWN: &str = "the plasticity mode is not off, stdp or rstdp, so the old core refuses it";
 pub const SKIP_CONNECTION_PLASTIC_VALUE_REFUSED: &str =
@@ -425,7 +430,24 @@ pub const SKIP_CONNECTION_PLASTIC_PAIR_DIFFERS: &str =
 
 //endregion
 
+//region Skip reasons (modulators)
+
+pub const SKIP_MODULATOR_KIND: &str = "the kind is not one the old core knows";
+pub const SKIP_MODULATOR_WAITS: &str = "memory capture and memory forget are not in the new core yet";
+pub const SKIP_MODULATOR_SETTINGS: &str = "a setting is missing or one the old core refuses";
+pub const SKIP_MODULATOR_DRIVER_LIMIT: &str = "its driver area has a fire limit but no spike train, so the limit is no duration";
+pub const SKIP_MODULATOR_DRIVER_TAKEN: &str = "another modulator has the same driver area, which only one can have made";
+
+//endregion
+
 //region Notes
+
+pub const NOTE_MODULATOR_NO_DRIVER: &str = "the area it watches is not in the file or not converted, so nothing starts it";
+pub const NOTE_MODULATOR_EXISTING_DRIVER: &str =
+    "it watches an existing area, so every fire counts for one burst. The old core ignores the duration and rest the file gives it too";
+pub const NOTE_MODULATOR_OF_CLASSIFIER: &str = "a classifier takes its reward from it. Classifiers are not in the new core yet, so it can look unused";
+pub const NOTE_MODULATOR_DRIVER_IS_READ: &str =
+    "connections start at its driver area. That fires only as it is stimulated now, not for as long as the effect lasts";
 
 /// Goes in the digest in place of a connection the built genome does not hold
 pub const DIGEST_NOT_BUILT: &str = "not in the built genome";
@@ -435,7 +457,7 @@ pub const NOTE_LEAK_NOT_CARRIED: &str = "arm_epoch and the smallest and largest 
 pub const NOTE_LEAK_BETWEEN_INPUTS: &str =
     "between inputs it leaks burst by burst; the old core used its newest leak for the whole pause, so fires can differ";
 pub const NOTE_LEAK_NOT_OF_THIS_KIND: &str = "its leak settings are not carried, as this kind of area has none here";
-pub const NOTE_AREA_MODULATORS: &str = "its modulators are not carried";
+pub const NOTE_SPIKE_TRAIN: &str = "its spike train is not carried: only the driver of a modulator has one, and there the modulator counts";
 pub const NOTE_POSITIONS: &str = "positions are copied unchanged: the new type says relative to the parent region, the old one absolute";
 pub const NOTE_POWER_MOVED: &str = "Power moved into the root region, the only place it may be";
 pub const NOTE_POWER_PSP: &str = "Power keeps the post synaptic current of the file in cortical_level_psp";
@@ -470,10 +492,10 @@ pub const SCOPE_REGION: &str = "region";
 pub const SCOPE_REGION_PROPERTIES: &str = "region properties";
 pub const SCOPE_MORPHOLOGY: &str = "morphology";
 pub const SCOPE_PHYSIOLOGY: &str = "physiology";
+pub const SCOPE_MODULATOR: &str = "modulator";
 
 const WHY_DERIVED: &str = "derived from the rest of the genome, written again on save";
 const WHY_CLASSIFIERS: &str = "classifiers are not in the new core yet";
-const WHY_MODULATORS: &str = "modulators are not in the new core yet";
 const WHY_PLATES: &str = "io plates are not in the new core yet";
 const WHY_HISTORY: &str = "change history is not in the new core yet";
 const WHY_HOSTS: &str = "hosts are not in the new core yet";
@@ -486,7 +508,6 @@ const WHY_OLD_PLACEMENT: &str = "placement of the old core, not needed";
 const WHY_SAME_AS: &str = "says the same as a key that is read";
 const WHY_IO: &str = "only read for sensor and motor areas";
 const WHY_IN_ID: &str = "the area number is read from the cortical id";
-const WHY_SPIKE_TRAIN: &str = "the genome of the new core has no switch for keeping spike trains";
 const WHY_FROZEN_RULE: &str = "the old core ignores it in a rule, as the freeze belongs to a running brain";
 const WHY_OLD_IGNORES: &str = "the old core does not use it for the forms that are converted";
 const WHY_PORTS: &str = "ports are not in the new core yet";
@@ -498,7 +519,6 @@ const WHY_DESCRIPTION_ORIGINAL: &str = "read from the original file";
 /// is reported as unaccounted
 pub const IGNORED_KEYS: &[(&str, &str, &str)] = &[
     (SCOPE_GENOME, "classifiers", WHY_MEMORY_PART),
-    (SCOPE_GENOME, "modulators", WHY_MODULATORS),
     (SCOPE_GENOME, "io_plates", WHY_PLATES),
     (SCOPE_GENOME, "change_history", WHY_HISTORY),
     (SCOPE_GENOME, "hosts", WHY_HOSTS),
@@ -523,11 +543,9 @@ pub const IGNORED_KEYS: &[(&str, &str, &str)] = &[
     (SCOPE_AREA, "location_generation_type", WHY_OLD_PLACEMENT),
     (SCOPE_AREA, "visualization", WHY_OLD_PLACEMENT),
     (SCOPE_AREA, "burst_engine_active", WHY_NOT_IN_MODEL),
-    (SCOPE_AREA, "spike_train", WHY_SPIKE_TRAIN),
     (SCOPE_AREA, "dev_count", WHY_IO),
     (SCOPE_AREA, "sensory_hold_last_frame", WHY_IO),
     (SCOPE_AREA, "io_plate_id", WHY_PLATES),
-    (SCOPE_AREA, "modulators", WHY_MODULATORS),
     (SCOPE_AREA, "synapse_attractivity", WHY_OLD_IGNORES),
     (SCOPE_AREA, "mp_delta_quantization", WHY_MEMORY_ENCODING),
     (SCOPE_AREA, "mp_ratio_quantization", WHY_MEMORY_ENCODING),

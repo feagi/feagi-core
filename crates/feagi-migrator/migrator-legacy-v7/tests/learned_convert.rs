@@ -265,11 +265,6 @@ fn every_skip_has_its_own_reason() {
             SKIP_CONNECTION_LEARNED_NUMBERS_REFUSED,
         ),
         (
-            "modulators",
-            with(learned(), &[("modulators", json!(["reward"]))]),
-            SKIP_CONNECTION_MODULATORS,
-        ),
-        (
             "a reward source",
             with(learned(), &[("reward_source_area", json!("x"))]),
             SKIP_CONNECTION_PLASTIC_SOURCE_AREA,
@@ -296,7 +291,7 @@ fn every_skip_has_its_own_reason() {
     let mut distinct: Vec<&str> = cases.iter().map(|(_, _, reason)| *reason).collect();
     distinct.sort();
     distinct.dedup();
-    assert_eq!(distinct.len(), 7);
+    assert_eq!(distinct.len(), 6);
 }
 
 #[test]
@@ -374,13 +369,6 @@ fn two_rules_for_a_pair_make_one_mapping_if_their_settings_are_the_same_and_none
         [Some(SKIP_CONNECTION_LEARNED_PAIR_DIFFERS), Some(SKIP_CONNECTION_LEARNED_NO_WINDOW)]
     );
     assert_eq!(migrated.report.counts.learned_mappings, 0);
-    // One that needs modulators, in both orders
-    let modulated = || with(learned(), &[("modulators", json!({"dopamine": 1.0}))]);
-    for connections in [vec![learned(), modulated()], vec![modulated(), learned()]] {
-        let migrated = convert(ORDINARY, connections);
-        assert_eq!(migrated.report.counts.learned_mappings, 0);
-        assert!(reasons(&migrated).contains(&Some(SKIP_CONNECTION_LEARNED_PAIR_DIFFERS)));
-    }
     // Another pair is judged by itself
     let genome = genome_of(
         vec![
