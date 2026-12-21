@@ -1041,6 +1041,9 @@ where
         });
     }
 
+    // The reward of the last step has no step after it
+    runtime.deliver_waiting_rewards()?;
+
     let metric_result = metric_pack.evaluate(&episodes)?;
 
     let summary = RunSummary {
@@ -1931,6 +1934,8 @@ mod tests {
         // Every surviving step yields one Pleasure signal; no failure -> no Pain.
         let rewards = runtime.submitted_rewards();
         assert_eq!(rewards.len(), 3 * 5);
+        // The one of the last step too
+        assert_eq!(runtime.rewards_delivered(), rewards.len());
         assert!(rewards.iter().all(|r| r.channel == crate::binding::AffectChannel::Pleasure));
     }
 

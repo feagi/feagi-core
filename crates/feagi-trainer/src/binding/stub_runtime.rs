@@ -26,6 +26,7 @@ pub struct StubFeagiRuntime {
     burst_count: u64,
     motor_collects: u64,
     submitted_rewards: Vec<RewardSignal>,
+    rewards_delivered: usize,
     submitted_targets: Vec<Vec<f64>>,
     teaching_supported: bool,
     emit_motor: bool,
@@ -45,6 +46,7 @@ impl StubFeagiRuntime {
             burst_count: 0,
             motor_collects: 0,
             submitted_rewards: Vec::new(),
+            rewards_delivered: 0,
             submitted_targets: Vec::new(),
             teaching_supported,
             emit_motor: true,
@@ -71,6 +73,11 @@ impl StubFeagiRuntime {
     /// Reward signals submitted so far, in submission order.
     pub fn submitted_rewards(&self) -> &[RewardSignal] {
         &self.submitted_rewards
+    }
+
+    /// How many of the submitted signals a later step, or the end of the run, brought to the brain.
+    pub fn rewards_delivered(&self) -> usize {
+        self.rewards_delivered
     }
 
     /// Target-motor (teaching) frames submitted so far, in submission order.
@@ -108,6 +115,11 @@ impl FeagiRuntime for StubFeagiRuntime {
 
     fn step(&mut self, ticks: u32) -> Result<(), TrainerError> {
         self.burst_count += u64::from(ticks);
+        self.deliver_waiting_rewards()
+    }
+
+    fn deliver_waiting_rewards(&mut self) -> Result<(), TrainerError> {
+        self.rewards_delivered = self.submitted_rewards.len();
         Ok(())
     }
 

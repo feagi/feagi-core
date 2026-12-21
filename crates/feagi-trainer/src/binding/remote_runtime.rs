@@ -23,6 +23,9 @@
 //! frame is sent before. So a reward that comes late comes at the same place among the samples:
 //! with the first input of the sample it was sent with, which starts just as late.
 //!
+//! After the last step of a run no frame follows, so [`FeagiRuntime::deliver_waiting_rewards`] sends
+//! one of silence for the last reward.
+//!
 //! FEAGI throws input away while it is paused, and doesn't say what. A reward that may have been
 //! among it isn't given again. It counts in [`RemoteFeagiRuntime::rewards_unconfirmed`].
 //!
@@ -584,6 +587,14 @@ impl RemoteFeagiRuntime {
         }
     }
 
+    /// If nobody stepped with the held frame, nobody waited for its reward.
+    fn wait_for_held_reward(&mut self) -> Result<(), TrainerError> {
+        match self.held_sensory.take().filter(|_| self.rewards.is_in_flight()) {
+            Some(held) => self.wait_until_used(&held.frame, held.sequence),
+            None => Ok(()),
+        }
+    }
+
     /// Waits for the next burst. While FEAGI is paused, one burst period passes instead.
     fn wait_one_burst(&mut self) -> Result<(), TrainerError> {
         self.read_arrived()?;
@@ -644,10 +655,7 @@ impl FeagiRuntime for RemoteFeagiRuntime {
 
     fn submit_sensory(&mut self, frame: Self::SensoryFrame) -> Result<(), TrainerError> {
         self.read_arrived()?;
-        // Nobody stepped with the frame before this one, so nobody waited for its reward
-        if let Some(held) = self.held_sensory.take().filter(|_| self.rewards.is_in_flight()) {
-            self.wait_until_used(&held.frame, held.sequence)?;
-        }
+        self.wait_for_held_reward()?;
         let sequence = self.publish(&frame)?;
         self.watch.begin_sample(sequence);
         self.silence = Some(frame.silenced());
@@ -657,6 +665,16 @@ impl FeagiRuntime for RemoteFeagiRuntime {
 
     fn submit_reward(&mut self, signals: &[RewardSignal]) -> Result<(), TrainerError> {
         signals.iter().try_for_each(|signal| self.rewards.add(signal))
+    }
+
+    /// A reward that waits goes with a burst of silence.
+    fn deliver_waiting_rewards(&mut self) -> Result<(), TrainerError> {
+        self.read_arrived()?;
+        self.wait_for_held_reward()?;
+        if self.rewards.is_waiting() {
+            self.step_in_silence(1)?;
+        }
+        Ok(())
     }
 
     fn step(&mut self, ticks: u32) -> Result<(), TrainerError> {

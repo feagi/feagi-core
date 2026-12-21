@@ -398,6 +398,32 @@ fn a_reward_reaches_the_brain_once() {
     stop_brain(brain);
 }
 
+#[test]
+fn the_last_reward_of_a_run_is_given() {
+    let address = free_address();
+    let brain = start_brain(address);
+    let onlooker = Onlooker::start(address);
+    let mut runtime = connect_with_rewards(address);
+    present(&mut runtime, 1);
+    runtime.submit_reward(&[reward(1.0)]).unwrap();
+    runtime.deliver_waiting_rewards().unwrap();
+    assert_eq!(runtime.rewards_unconfirmed(), 0);
+
+    // Seen before the next one, as Pleasure can't fire in two bursts in a row
+    assert_eq!(onlooker.rewarded_classes().len(), 1);
+    // Its frame was sent, but no step followed
+    runtime.submit_reward(&[reward(1.0)]).unwrap();
+    runtime.submit_sensory(sample(values(2).0)).unwrap();
+    runtime.deliver_waiting_rewards().unwrap();
+    assert_eq!(runtime.rewards_unconfirmed(), 0);
+
+    // Nothing waits any more
+    runtime.deliver_waiting_rewards().unwrap();
+    runtime.shutdown().unwrap();
+    assert_eq!(onlooker.rewarded_classes().len(), 1);
+    stop_brain(brain);
+}
+
 //region A bad connection
 
 /// A WebSocket connection to the brain that can lose or hold back what the Trainer sends.
@@ -603,11 +629,20 @@ fn a_reward_sent_in_a_pause_is_unconfirmed_and_not_given_later() {
     assert_eq!(runtime.rewards_unconfirmed(), 2);
     assert!(onlooker.rewarded_classes().is_empty());
 
+    // The last one of a run doesn't wait for the pause to end
+    control_bursts(rest_address, "pause");
+    thread::sleep(PAUSE);
+    runtime.submit_reward(&[reward(1.0)]).unwrap();
+    runtime.deliver_waiting_rewards().unwrap();
+    assert_eq!(runtime.rewards_unconfirmed(), 3);
+    thread::sleep(PAUSE);
+    control_bursts(rest_address, "resume");
+
     // The next one is given as always
     runtime.submit_reward(&[reward(1.0)]).unwrap();
     present(&mut runtime, 3);
     assert_eq!(onlooker.rewarded_classes(), [0]);
-    assert_eq!(runtime.rewards_unconfirmed(), 2);
+    assert_eq!(runtime.rewards_unconfirmed(), 3);
     runtime.shutdown().unwrap();
     stop_brain(brain);
 }

@@ -47,6 +47,14 @@ pub trait FeagiRuntime {
     /// are listed. Called by the executor after the output is observed and scored.
     fn submit_reward(&mut self, signals: &[RewardSignal]) -> Result<(), TrainerError>;
 
+    /// Brings the brain the rewards that still wait for a next [`step`](Self::step). Called once
+    /// after the last step of a run, or its last reward would never arrive.
+    ///
+    /// The default does nothing, for runtimes that give a reward as soon as it is submitted.
+    fn deliver_waiting_rewards(&mut self) -> Result<(), TrainerError> {
+        Ok(())
+    }
+
     /// Reserved teaching / target-motor channel for imitation (behavior cloning).
     ///
     /// The `target` is a *demonstrated* action expressed in this runtime's own
