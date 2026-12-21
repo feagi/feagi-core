@@ -20,6 +20,7 @@ pub mod dump;
 pub mod error;
 pub mod ids;
 pub mod io_ids;
+pub mod io_layout;
 pub mod input;
 pub mod leak;
 mod keys;
