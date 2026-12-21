@@ -54,6 +54,10 @@ jobs:
       - name: Compare firing with a recording of the old core
         run: cargo test --locked --features legacy-genomes --test replay_recordings
 
+      # The converter's tests need its feature, so the tests of the workspace don't run them
+      - name: Run the converter's tests
+        run: cargo test -p migrator-legacy-v7 --features legacy-genomes --locked
+
   # Measures the wait between bursts on each system and writes the numbers into the run's summary. It never
   # fails on the numbers, as they depend on the machine. The full build and tests of the workspace on Windows
   # run once a night from the default branch, and only if `int2` has new commits (`nightly-windows-int2.yml`).
