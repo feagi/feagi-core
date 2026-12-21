@@ -2,8 +2,7 @@
 //! builder refuses, are errors. Anything else that cannot be converted is skipped and reported.
 
 use feagi_basis::target_frequency::TargetFrequencyError;
-use feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
-use feagi_genome::basis::cortical_mapping::voxel_to_voxel::MappingEntryID;
+use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierParseError;
 use feagi_genome::data::genomes::genome_builder::GenomeBuilderError;
 
 #[derive(Debug, thiserror::Error)]
@@ -28,10 +27,4 @@ pub enum MigrateError {
     BurstRate(#[from] TargetFrequencyError),
     #[error("a rule or an area was refused by the new core: {0}")]
     NewCore(String),
-    #[error("connection {entry} from area {source_area} to area {destination_area} has synapses that learn, which the migrator does not make yet")]
-    PlasticConnection {
-        source_area: CorticalIdentifier,
-        destination_area: CorticalIdentifier,
-        entry: MappingEntryID,
-    },
 }

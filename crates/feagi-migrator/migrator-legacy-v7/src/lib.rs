@@ -26,6 +26,7 @@ pub mod leak;
 mod keys;
 pub mod memory;
 mod old_projector;
+pub mod plastic;
 pub mod regions;
 pub mod report;
 pub mod rules;
@@ -40,6 +41,7 @@ use crate::keys::KeyLedger;
 use crate::regions::{InnerRegion, Place, RegionsPlan, plan_regions};
 use crate::report::{AreaEntry, ChainSummary, ConnectionEntry, Counts, IdList, MigrationReport};
 use crate::built::built_connections;
+use crate::plastic::{PairLearning, judge_pair, plastic_synaptogenesis_of, properties_of};
 use crate::rules::{Ends, RuleBook, RuleRequest, Seed, check_connection, spawn_mapper, spec_of, synaptogenesis_of, translate, visit_pairs};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::target_frequency::TargetFrequency;
@@ -370,6 +372,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
             continue;
         };
         for (destination_old, connections) in destinations {
+            let pair = judge_pair(connections);
             for (position, connection) in connections.iter().enumerate() {
                 counts.connections_total += 1;
                 let mut entry = ConnectionEntry {
@@ -398,6 +401,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                     destination_old,
                     position,
                     connection,
+                    pair,
                     &mut entry,
                 )?,
                 };
@@ -405,9 +409,6 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                     Attempt::Converted(converted) => {
                         counts.connections_converted += 1;
                         counts.pairs_total += entry.pairs.unwrap_or(0);
-                        if entry.notes.iter().any(|note| note == NOTE_PLASTIC) {
-                            counts.plastic_connections += 1;
-                        }
                         converted_connections.push(converted);
                     }
                     Attempt::ConvertedMemory => {
@@ -458,6 +459,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
     ids.areas.extend(extra_ids);
 
     let built_genome = builder.export_as_storage_genome_lite();
+    counts.plastic_connections = built_connections(&built_genome)?.values().filter(|built| built.learning.is_some()).count();
     let digest = digest_of(&converted_areas, &converted_connections, &memory_inputs, &built_genome, &plan, needs_added_region)?;
     let (ignored_keys, unaccounted_keys) = ledger.finish();
     let rules = rule_book.into_entries();
@@ -511,6 +513,7 @@ fn convert_connection(
     destination_old: &str,
     position: usize,
     connection: &ConnectionV7,
+    pair: PairLearning,
     entry: &mut ConnectionEntry,
 ) -> Result<Attempt, MigrateError> {
     if let ConnectionV7::Rule(rule) = connection {
@@ -543,6 +546,18 @@ fn convert_connection(
         Ok(settings) => settings,
         Err(reason) => return Ok(Attempt::Skipped(reason)),
     };
+    // What a connection that learns becomes is worked out before anything is made for it, so that a skip leaves nothing behind
+    let learning = if settings.is_plastic {
+        match properties_of(rule, settings.multiplier) {
+            Ok(properties) => Some(properties),
+            Err(reason) => return Ok(Attempt::Skipped(reason)),
+        }
+    } else {
+        None
+    };
+    if let Some(reason) = pair.skip_reason() {
+        return Ok(Attempt::Skipped(reason));
+    }
     let ends = Ends {
         source_layout: &source_area.layout,
         source_dimensions: source_area.dimensions,
@@ -561,6 +576,14 @@ fn convert_connection(
     let mapper = match spawn_mapper(&spec, &source_area.layout, &destination_area.layout) {
         Ok(mapper) => mapper,
         Err(reason) => return Ok(Attempt::Skipped(reason)),
+    };
+
+    let synapses = match learning {
+        Some(properties) => match plastic_synaptogenesis_of(mapper.clone(), properties) {
+            Ok(synapses) => synapses,
+            Err(reason) => return Ok(Attempt::Skipped(reason)),
+        },
+        None => synaptogenesis_of(mapper.clone(), settings.multiplier),
     };
 
     let (key, name_base) = (translation.form.sharing_key(morphology_id, &ends), morphology_id.to_string());
@@ -591,7 +614,7 @@ fn convert_connection(
             source_id,
             destination_id,
             rule_id,
-            synaptogenesis_of(mapper.clone(), settings.multiplier),
+            synapses,
             Some(entry_id),
             settings.delay,
         )
@@ -605,9 +628,6 @@ fn convert_connection(
     entry.entry_id = Some(entry_id.to_string());
     entry.pairs = Some(pair_count as u64);
     entry.notes = translation.notes.clone();
-    if settings.is_plastic {
-        entry.notes.push(NOTE_PLASTIC.to_string());
-    }
     Ok(Attempt::Converted(ConvertedConnection {
         source: source.old_id.to_string(),
         destination: destination_old.to_string(),
@@ -904,6 +924,9 @@ fn digest_of(
         digest.float(entry.strength);
         digest.flag(entry.inhibitory);
         digest.number(u64::from(entry.delay.bursts()));
+        if let Some(learning) = entry.learning {
+            digest.text(&format!("{:?}", (learning.mode, &learning.rule)));
+        }
         visit_pairs(entry.mapper, |from, to| {
             digest.number(from as u64);
             digest.number(to as u64);

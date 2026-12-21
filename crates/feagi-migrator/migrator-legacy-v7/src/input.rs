@@ -152,6 +152,9 @@ pub struct AreaV7 {
 }
 
 /// One connection of an area: a rule in the dictionary form, or the old list form
+// The rule is the large variant: it holds every key of a connection as read. These are short lived, read once while converting, and a
+// Box is not used in the new core's code (`dev_notes.md`)
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub enum ConnectionV7 {
@@ -210,6 +213,21 @@ pub struct RuleV7 {
     pub synaptic_delay_bursts: Option<OldCoreNumber>,
     pub synapse_attractivity: Option<OldCoreNumber>,
     pub plasticity_flag: Option<bool>,
+    // The plasticity keys, each as the old core reads it (`register_stdp_mapping_for_rule`, `connectome_manager.rs`)
+    pub plasticity_mode: Option<Lenient<String>>,
+    /// Whole or fractional, read as the old core casts it
+    pub plasticity_window: Option<Lenient<f64>>,
+    pub plasticity_constant: Option<Lenient<f64>>,
+    pub ltp_multiplier: Option<Lenient<f64>>,
+    pub ltd_multiplier: Option<Lenient<f64>>,
+    /// The old core reads this one as an unsigned whole number only
+    pub eligibility_decay_bursts: Option<Lenient<OldCoreNumber>>,
+    pub plasticity_eta: Option<Lenient<f64>>,
+    pub max_weight: Option<Lenient<f64>>,
+    pub one_sided_firing: Option<Lenient<String>>,
+    pub classifier_instance_reward: Option<Lenient<String>>,
+    pub reward_source_area: Option<Lenient<String>>,
+    pub punishment_source_area: Option<Lenient<String>>,
     pub modulators: Option<ModulatorsV7>,
     pub seed: Option<SeedV7>,
     #[serde(flatten)]

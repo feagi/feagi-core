@@ -811,21 +811,6 @@ fn several_neurons_per_destination_voxel_skip_the_connection() {
 }
 
 #[test]
-fn a_plastic_connection_is_built_at_its_starting_strength() {
-    let all = patterns(json!([[["*", "*", "*"], ["*", "*", "*"]]]));
-    let (a, b) = (custom(1), custom(2));
-    let mut first = area("A", [1, 1, 1], 1);
-    let mut connection = rule("m");
-    connection["plasticity_flag"] = json!(true);
-    connection["ltp_multiplier"] = json!(2);
-    connect(&mut first, &b, connection);
-    let migrated = run(&genome(vec![(a, first), (b, area("B", [1, 1, 1], 1))], json!({"m": all})));
-    assert!(only_connection(&migrated).converted);
-    assert!(only_connection(&migrated).notes.iter().any(|note| note == NOTE_PLASTIC));
-    assert_eq!(migrated.report.counts.plastic_connections, 1);
-}
-
-#[test]
 fn the_sign_of_the_multiplier_is_kept() {
     let all = patterns(json!([[["*", "*", "*"], ["*", "*", "*"]]]));
     let (a, b) = (custom(1), custom(2));

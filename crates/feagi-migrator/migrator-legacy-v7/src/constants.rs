@@ -399,6 +399,22 @@ pub const SKIP_CONNECTION_VECTOR_BAD: &str = "a vector is too long for the new c
 pub const SKIP_CONNECTION_TYPE: &str = "the morphology type is not known";
 pub const SKIP_CONNECTION_LIST_TOO_LONG: &str = "the old core rounds differently for these sizes, and there are too many pairs to list them";
 pub const SKIP_CONNECTION_TOO_MANY_SYNAPSES: &str = "the connection has more synapses than the index size allows";
+pub const SKIP_CONNECTION_PLASTIC_NO_WINDOW: &str = "the connection learns but names no plasticity window, or one of 0 bursts, so the old core leaves it out";
+pub const SKIP_CONNECTION_PLASTIC_SOURCE_AREA: &str =
+    "the connection names a reward or punishment source area, which the old core turns into modulators, and modulators are not in the new core yet";
+pub const SKIP_CONNECTION_PLASTIC_CLASSIFIER_REWARD: &str = "the connection takes the reward of a classifier instance, which is a modulator, and modulators are not in the new core yet";
+pub const SKIP_CONNECTION_PLASTIC_NUMBER_MISSING: &str = "the connection learns but a number the old core needs (constant, LTP or LTD multiplier) is missing or not a number, so the old core refuses it";
+pub const SKIP_CONNECTION_PLASTIC_MODE_UNKNOWN: &str = "the plasticity mode is not off, stdp or rstdp, so the old core refuses it";
+pub const SKIP_CONNECTION_PLASTIC_VALUE_REFUSED: &str =
+    "a plasticity value is one the old core refuses (a multiplier outside -128 to 127, an eta or maximum weight that is not above 0, an option that is not decrement or ignore)";
+pub const SKIP_CONNECTION_PLASTIC_OPTION_NOT_FOR_MODE: &str =
+    "an eligibility decay is set without rstdp, or a maximum weight or eta is set with the mode off, which the old core refuses";
+pub const SKIP_CONNECTION_PLASTIC_NEW_RULE_REFUSES: &str =
+    "the new core's learning rule does not take these numbers (a window above 32767 bursts, or a limit or rate its weights cannot hold)";
+pub const SKIP_CONNECTION_PLASTIC_PAIR_MIXED: &str =
+    "another connection between the same two areas learns and this pair also holds one that does not, and the old core makes all of the pair learn";
+pub const SKIP_CONNECTION_PLASTIC_PAIR_DIFFERS: &str =
+    "the connections between these two areas learn with different settings, and the old core uses the last one's for all of them";
 
 //endregion
 
@@ -406,7 +422,6 @@ pub const SKIP_CONNECTION_TOO_MANY_SYNAPSES: &str = "the connection has more syn
 
 /// Goes in the digest in place of a connection the built genome does not hold
 pub const DIGEST_NOT_BUILT: &str = "not in the built genome";
-pub const NOTE_PLASTIC: &str = "built at its starting strength; the new core does not learn yet";
 pub const NOTE_LEAK_SWITCHED_OFF: &str = "its self-regulating leak was switched off, so its settings are not carried";
 pub const NOTE_LEAK_REFUSED: &str = "the old core refuses the settings of its self-regulating leak, so it leaks without it, as there";
 pub const NOTE_LEAK_NOT_CARRIED: &str = "arm_epoch and the smallest and largest leak of the other target are not carried, as they have no effect";
@@ -457,7 +472,7 @@ const WHY_NOT_IN_MODEL: &str = "not in the new neuron model yet";
 const WHY_OLD_PLACEMENT: &str = "placement of the old core, not needed";
 const WHY_SAME_AS: &str = "says the same as a key that is read";
 const WHY_IO: &str = "belongs to sensors and motors, which are not in the new core yet";
-const WHY_PLASTICITY: &str = "plasticity is not in the new core yet";
+const WHY_FROZEN_RULE: &str = "the old core ignores it in a rule, as the freeze belongs to a running brain";
 const WHY_OLD_IGNORES: &str = "the old core does not use it for the forms that are converted";
 const WHY_PORTS: &str = "ports are not in the new core yet";
 const WHY_RUN_SETTING: &str = "a setting of the old runtime, not in the new core yet";
@@ -503,18 +518,7 @@ pub const IGNORED_KEYS: &[(&str, &str, &str)] = &[
     (SCOPE_AREA, "mp_ratio_quantization", WHY_MEMORY_ENCODING),
     (SCOPE_AREA, "scan_skip_density", WHY_MEMORY_SCAN),
     (SCOPE_CONNECTION, "morphology_scalar", WHY_OLD_IGNORES),
-    (SCOPE_CONNECTION, "plasticity_mode", WHY_PLASTICITY),
-    (SCOPE_CONNECTION, "plasticity_window", WHY_PLASTICITY),
-    (SCOPE_CONNECTION, "plasticity_constant", WHY_PLASTICITY),
-    (SCOPE_CONNECTION, "ltp_multiplier", WHY_PLASTICITY),
-    (SCOPE_CONNECTION, "ltd_multiplier", WHY_PLASTICITY),
-    (SCOPE_CONNECTION, "eligibility_decay_bursts", WHY_PLASTICITY),
-    (SCOPE_CONNECTION, "plasticity_eta", WHY_PLASTICITY),
-    (SCOPE_CONNECTION, "max_weight", WHY_PLASTICITY),
-    (SCOPE_CONNECTION, "one_sided_firing", WHY_PLASTICITY),
-    (SCOPE_CONNECTION, "classifier_instance_reward", WHY_PLASTICITY),
-    (SCOPE_CONNECTION, "reward_source_area", WHY_PLASTICITY),
-    (SCOPE_CONNECTION, "punishment_source_area", WHY_PLASTICITY),
+    (SCOPE_CONNECTION, "plasticity_frozen", WHY_FROZEN_RULE),
     (SCOPE_REGION, "region_type", WHY_LABEL),
     (SCOPE_REGION, "regions", WHY_SAME_AS),
     (SCOPE_REGION, "signature", WHY_DERIVED),
