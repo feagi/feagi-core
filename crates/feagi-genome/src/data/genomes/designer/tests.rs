@@ -4,6 +4,7 @@
 #![cfg(feature = "std")]
 
 use super::*;
+use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
 use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
 use crate::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
 use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
@@ -43,7 +44,7 @@ use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstEngineNeuronIo;
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
 use feagi_connectome::connectome_burst::npu_workers::std_single_engine::NeuronProcessorSingleEngineWorkerBuilder;
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeError;
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepEnum};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 
@@ -62,12 +63,18 @@ enum Fate {
     RefuseRemoval,
     /// Answers a question about removing an axon bundle as if it had a list of modulators
     RefuseBundleRemoval,
+    /// Refuses a step that adds an axon bundle as if the memory limit was reached, once this many adds have gone through
+    RefuseAddAfter(u8),
 }
 
 struct CountingEngineParameters {
     /// How many neurons and synapses it holds, sent after a burst when they changed
     counts: Sender<(usize, usize)>,
     fates: Receiver<Fate>,
+    /// One for every step that changes the connectome that reaches the engine
+    steps: Sender<()>,
+    /// What the engine holds in the way of connections, as text, sent after a burst when it changed
+    shapes: Sender<String>,
 }
 
 /// The real engine, which reports what it holds, and can be told to fail an edit
@@ -75,6 +82,7 @@ struct CountingEngine {
     inner: InnerEngine,
     parameters: CountingEngineParameters,
     last_counts: (usize, usize),
+    last_shape: String,
     /// A fate that arrived and waits for the edit it is meant for
     pending_fate: Option<Fate>,
 }
@@ -93,7 +101,7 @@ impl BurstEngine<F, ()> for CountingEngine {
         visualization_transmitter: (),
     ) -> Result<Self, Self::InitError> {
         let inner = <InnerEngine as BurstEngine<F, ()>>::init_burst_engine(CPURayonBurstEngineInitParameters::default(), engine_index, visualization_transmitter).await?;
-        Ok(Self { inner, parameters, last_counts: (usize::MAX, usize::MAX), pending_fate: None })
+        Ok(Self { inner, parameters, last_counts: (usize::MAX, usize::MAX), last_shape: String::new(), pending_fate: None })
     }
 
     fn get_connectome_allocator_and_connectome_data(&mut self) -> (&mut Self::ConnectomeAllocator, &mut Self::ConnectomeData) {
@@ -129,7 +137,17 @@ impl BurstEngine<F, ()> for CountingEngine {
                 self.pending_fate = None;
                 return Ok(Resultant::CheckAxonBundleRemoval(ConnectomeEditResultantCheckAxonBundleRemoval(Some(AxonBundleRemovalRefusal::HasMappingList))));
             }
+            (Some(Fate::RefuseAddAfter(left)), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::VoxelToVoxelMappingEntryAdd(_))) => {
+                if left == 0 {
+                    self.pending_fate = None;
+                    return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 }));
+                }
+                self.pending_fate = Some(Fate::RefuseAddAfter(left - 1));
+            }
             _ => {}
+        }
+        if matches!(edit, ConnectomeEditEnum::EditConnectomeStep(_)) {
+            let _ = self.parameters.steps.send(());
         }
         self.inner.run_connectome_edit(edit).await
     }
@@ -142,7 +160,31 @@ impl BurstEngine<F, ()> for CountingEngine {
             self.last_counts = counts;
             let _ = self.parameters.counts.send(counts);
         }
+        let shape = connection_shape(data);
+        if shape != self.last_shape {
+            self.last_shape = shape.clone();
+            let _ = self.parameters.shapes.send(shape);
+        }
     }
+}
+
+/// Every synapse by the area it leaves, the area it enters and the neuron it leaves, and what the neurons of areas count as their outgoing
+/// connections: the connections as the areas see them, whatever order the bundles and slots are in. The charges are left out, as the engine
+/// is bursting while the test looks
+fn connection_shape(data: &<InnerEngine as BurstEngine<F, ()>>::ConnectomeData) -> String {
+    let mut synapses: Vec<(usize, usize, usize)> = data
+        .phase_5_synapse_dynamics
+        .synapses
+        .store()
+        .iter()
+        .map(|synapse| {
+            let table = data.table_axon_bundle.axon_bundle_lookups.get(synapse.axon_bundle).unwrap();
+            (table.source_cortical_index.quant_to_usize(), table.destination_cortical_index.quant_to_usize(), synapse.source_neuron.quant_to_usize())
+        })
+        .collect();
+    synapses.sort();
+    let outgoing: Vec<String> = data.neuron_model_data.feagi_legacy_32_bit.store().iter().map(|neuron| format!("{:?}", neuron.inversed_outgoing_connection_count)).collect();
+    format!("{synapses:?} {outgoing:?}")
 }
 
 //endregion
@@ -284,6 +326,9 @@ struct TestBrain {
     processor: Processor,
     counts: Receiver<(usize, usize)>,
     fates: Sender<Fate>,
+    steps: Receiver<()>,
+    shapes: Receiver<String>,
+    last_shape: String,
     last_counts: (usize, usize),
 }
 
@@ -292,16 +337,18 @@ impl TestBrain {
         let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
         let (counts_sender, counts) = channel();
         let (fates, fates_receiver) = channel();
+        let (steps_sender, steps) = channel();
+        let (shapes_sender, shapes) = channel();
         let builder = NeuronProcessorSingleEngineWorkerBuilder::<F, (), CountingEngine> {
             initial_target_frequency: frequency,
             initial_visualization_frequency: frequency,
-            engine_init_parameters: CountingEngineParameters { counts: counts_sender, fates: fates_receiver },
+            engine_init_parameters: CountingEngineParameters { counts: counts_sender, fates: fates_receiver, steps: steps_sender, shapes: shapes_sender },
             neuron_io: None,
         };
         let (_visualization, (requester, responder)) = builder.spawn_related_channel_pairs();
         let (processor, ()) = builder.build_worker(&FeagiStdThreadSpawner, ((), responder)).unwrap();
         let designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester));
-        Self { designer, processor, counts, fates, last_counts: (0, 0) }
+        Self { designer, processor, counts, fates, steps, shapes, last_shape: String::new(), last_counts: (0, 0) }
     }
 
     fn bursts(&mut self) -> u64 {
@@ -338,6 +385,24 @@ impl TestBrain {
             self.last_counts = counts;
         }
         self.last_counts
+    }
+
+    /// How many steps that change the connectome reached the engine since this was last asked
+    fn steps_sent(&mut self) -> usize {
+        let mut steps = 0;
+        while self.steps.try_recv().is_ok() {
+            steps += 1;
+        }
+        steps
+    }
+
+    /// The connections the engine holds, once it burst after the last edit
+    fn engine_shape(&mut self) -> String {
+        assert!(self.is_bursting(), "the engine does not burst");
+        while let Ok(shape) = self.shapes.try_recv() {
+            self.last_shape = shape;
+        }
+        self.last_shape.clone()
     }
 
     /// What the genome says the engine holds: neurons and synapses
@@ -1070,6 +1135,244 @@ fn a_brain_with_mappings_deleted_fires_as_one_loaded_without_them() {
     block_on_thread(brain.designer.delete_mapping(ids.c, ids.a)).unwrap();
     let edited = brain.fires(BURSTS);
     assert_eq!(difference(&fresh, &edited), (0, 0), "fires missing from and extra in the brain that was edited");
+}
+
+//endregion
+
+//region Replacing a mapping
+
+fn rule(multiplier: f32) -> NewMappingRule {
+    NewMappingRule { rule: ConnectivityRuleIdentifier::AllToAll, multiplier }
+}
+
+impl TestBrain {
+    fn replace(&mut self, from: CorticalIdentifier, to: CorticalIdentifier, rules: &[NewMappingRule]) -> Result<(), ReplaceMappingError<F>> {
+        block_on_thread(self.designer.replace_mapping(from, to, rules))
+    }
+
+    /// The rules of a mapping as the genome has them, sorted: the rule and the multiplier
+    fn rules_of(&self, from: CorticalIdentifier, to: CorticalIdentifier) -> Vec<(String, f32)> {
+        use feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
+        let mut rules: Vec<(String, f32)> = self.designer.mappings_voxel_to_voxel[&CorticalMappingVoxelToVoxelIdentifier { source: from, destination: to }]
+            .0
+            .get_mappings()
+            .values()
+            .map(|entry| match entry.synapse_model_parameters() {
+                SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) => (format!("{:?}", entry.connectivity_rule_id()), generator.axon_bundle_properties().multiplier.quant_to_f32()),
+                SMV2VData::Plastic(_) => panic!("no plastic mappings here"),
+            })
+            .collect();
+        rules.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        rules
+    }
+
+    fn uses_of_all_to_all(&self) -> usize {
+        self.designer.connectivity_rules[&ConnectivityRuleIdentifier::AllToAll].1.number_uses
+    }
+}
+
+#[test]
+fn the_same_rules_send_nothing_and_other_rules_make_every_bundle_again() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    let before = dump(&brain.designer);
+    brain.steps_sent();
+    // As stored: the rule and a multiplier of 1
+    brain.replace(ids.a, ids.b, &[rule(1.0)]).unwrap();
+    assert_eq!(brain.steps_sent(), 0);
+    assert_eq!(dump(&brain.designer), before);
+
+    let pair = CorticalMappingVoxelToVoxelIdentifier { source: ids.a, destination: ids.b };
+    let old_bundle = *brain.designer.mappings_voxel_to_voxel[&pair].1.axon_bundle_indexes.values().next().unwrap();
+    let uses = brain.uses_of_all_to_all();
+    // A new multiplier: one add and one remove, and the same number of uses
+    brain.replace(ids.a, ids.b, &[rule(-0.5)]).unwrap();
+    assert_eq!(brain.steps_sent(), 2);
+    assert_eq!(brain.rules_of(ids.a, ids.b), vec![("AllToAll".to_string(), -0.5)]);
+    assert_eq!(brain.uses_of_all_to_all(), uses);
+    let new_bundle = *brain.designer.mappings_voxel_to_voxel[&pair].1.axon_bundle_indexes.values().next().unwrap();
+    assert_ne!(new_bundle, old_bundle, "the bundle is made fresh");
+    // Then the same again sends nothing
+    brain.replace(ids.a, ids.b, &[rule(-0.5)]).unwrap();
+    assert_eq!(brain.steps_sent(), 0);
+    assert_eq!(brain.designer.mapping_synapse_count(ids.a, ids.b), 48);
+    assert!(brain.designer.cortical_areas[&ids.a].1.outgoing_mappings.contains(&ids.b));
+    assert!(brain.designer.cortical_areas[&ids.b].1.incoming_mappings.contains(&ids.a));
+    assert!(matches!(brain.designer.state, DesignerGenomeState::Running));
+    brain.check_counts();
+    brain.stop();
+}
+
+#[test]
+fn one_rule_becomes_two_and_two_become_three_with_the_uses_and_the_freed_bundles_right() {
+    let (fresh_genome, _) = genome();
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    let uses = brain.uses_of_all_to_all();
+    brain.steps_sent();
+    brain.replace(ids.a, ids.b, &[rule(1.0), rule(2.0)]).unwrap();
+    // Two adds, then one remove
+    assert_eq!(brain.steps_sent(), 3);
+    assert_eq!(brain.rules_of(ids.a, ids.b), vec![("AllToAll".to_string(), 1.0), ("AllToAll".to_string(), 2.0)]);
+    assert_eq!(brain.uses_of_all_to_all(), uses + 1);
+    brain.check_counts();
+
+    brain.replace(ids.a, ids.b, &[rule(1.0), rule(2.0), rule(3.0)]).unwrap();
+    // Three adds and two removes
+    assert_eq!(brain.steps_sent(), 5);
+    assert_eq!(brain.designer.mappings_voxel_to_voxel[&CorticalMappingVoxelToVoxelIdentifier { source: ids.a, destination: ids.b }].1.axon_bundle_indexes.len(), 3);
+    assert_eq!(brain.uses_of_all_to_all(), uses + 2);
+    assert_eq!(brain.designer.mapping_synapse_count(ids.a, ids.b), 144);
+    brain.check_counts();
+
+    // Back to one: one add and three removes
+    brain.replace(ids.a, ids.b, &[rule(4.0)]).unwrap();
+    assert_eq!(brain.steps_sent(), 4);
+    assert_eq!(brain.uses_of_all_to_all(), uses);
+    brain.check_counts();
+    // The engine freed the others, so a brain made with only this mapping holds the same connections
+    let shape = brain.engine_shape();
+    brain.stop();
+    let mut fresh = TestBrain::new(fresh_genome);
+    fresh.replace(ids.a, ids.b, &[rule(4.0)]).unwrap();
+    assert_eq!(fresh.engine_shape(), shape, "what the engine holds is what a brain made with this mapping holds");
+    fresh.stop();
+}
+
+#[test]
+fn a_replace_that_makes_a_mapping_where_none_is_joins_the_areas() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    assert!(!brain.has_mapping(ids.d, ids.e));
+    brain.steps_sent();
+    brain.replace(ids.d, ids.e, &[rule(1.0)]).unwrap();
+    assert_eq!(brain.steps_sent(), 1);
+    assert!(brain.has_mapping(ids.d, ids.e));
+    assert!(brain.designer.cortical_areas[&ids.d].1.outgoing_mappings.contains(&ids.e));
+    assert!(brain.designer.cortical_areas[&ids.e].1.incoming_mappings.contains(&ids.d));
+    assert_eq!(brain.designer.mapping_synapse_count(ids.d, ids.e), 24);
+    brain.check_counts();
+    brain.stop();
+}
+
+#[test]
+fn an_add_the_engine_refuses_on_the_second_of_three_leaves_the_genome_and_the_engine_as_they_were() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    brain.engine_counts();
+    let before = dump(&brain.designer);
+    let shape = brain.engine_shape();
+    brain.fates.send(Fate::RefuseAddAfter(1)).unwrap();
+    brain.let_the_loop_send_its_own_edit();
+    brain.steps_sent();
+    let error = brain.replace(ids.a, ids.b, &[rule(5.0), rule(6.0), rule(7.0)]).unwrap_err();
+    assert!(matches!(error, ReplaceMappingError::AddRefused(_)), "{error:?}");
+    // The add that went through, and its removal. The refused add never reached the engine
+    assert_eq!(brain.steps_sent(), 2);
+    assert_eq!(dump(&brain.designer), before);
+    assert_eq!(brain.engine_shape(), shape);
+    assert!(matches!(brain.designer.state, DesignerGenomeState::Running));
+    brain.check_counts();
+    // Asked again, the engine has no objection
+    brain.replace(ids.a, ids.b, &[rule(5.0), rule(6.0), rule(7.0)]).unwrap();
+    assert_eq!(brain.rules_of(ids.a, ids.b).len(), 3);
+    brain.check_counts();
+    brain.stop();
+}
+
+#[test]
+fn a_bundle_the_engine_refuses_to_remove_refuses_the_replace_before_any_add() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    let before = dump(&brain.designer);
+    brain.fates.send(Fate::RefuseBundleRemoval).unwrap();
+    brain.let_the_loop_send_its_own_edit();
+    brain.steps_sent();
+    let error = brain.replace(ids.b, ids.c, &[rule(2.0)]).unwrap_err();
+    assert!(matches!(error, ReplaceMappingError::EngineRefusedRemoval { .. }), "{error:?}");
+    assert_eq!(brain.steps_sent(), 0);
+    assert_eq!(dump(&brain.designer), before);
+    brain.stop();
+}
+
+#[test]
+fn no_rules_delete_the_mapping_and_the_other_refusals_change_nothing() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    brain.replace(ids.b, ids.c, &[]).unwrap();
+    assert!(!brain.has_mapping(ids.b, ids.c));
+    assert!(!brain.designer.cortical_areas[&ids.b].1.outgoing_mappings.contains(&ids.c));
+    brain.check_counts();
+
+    let unknown = id::<CSTProcessingInterconnect>(99);
+    let before = dump(&brain.designer);
+    brain.steps_sent();
+    let user_defined = ConnectivityRuleIdentifier::Vector(crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::UserDefinedConnectivityRuleID::new_random());
+    let cases: Vec<(CorticalIdentifier, CorticalIdentifier, Vec<NewMappingRule>, &str)> = vec![
+        (ids.a, unknown, vec![rule(1.0)], "CorticalAreaNotFound"),
+        (unknown, ids.a, vec![rule(1.0)], "CorticalAreaNotFound"),
+        (ids.a, ids.memory, vec![rule(1.0)], "MemoryInputNotEditable"),
+        (ids.s, ids.memory, vec![rule(1.0)], "MemoryInputNotEditable"),
+        (ids.memory, ids.a, vec![rule(1.0)], "NotVoxelArea"),
+        (ids.a, ids.b, vec![NewMappingRule { rule: user_defined, multiplier: 1.0 }], "UnknownRule"),
+        (ids.a, ids.b, vec![rule(f32::NAN)], "MultiplierNotFinite"),
+        (ids.a, ids.b, vec![rule(f32::INFINITY)], "MultiplierNotFinite"),
+    ];
+    for (from, to, rules, name) in cases {
+        let error = brain.replace(from, to, &rules).unwrap_err();
+        assert!(format!("{error:?}").starts_with(name), "{error:?}, wanted {name}");
+        assert_eq!(dump(&brain.designer), before, "{name} changed the genome");
+        assert_eq!(brain.steps_sent(), 0, "{name} sent a step");
+        assert!(matches!(brain.designer.state, DesignerGenomeState::Running), "{name} left the engine paused");
+    }
+    assert!(brain.is_bursting());
+    brain.stop();
+}
+
+#[test]
+fn a_stored_connection_that_learns_is_refused_and_nothing_is_sent() {
+    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    // E to D learns
+    let pair = CorticalMappingVoxelToVoxelIdentifier { source: ids.e, destination: ids.d };
+    let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout([2, 3, 1]), layout([1, 1, 4]), ()).unwrap().into_enum();
+    let data: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<F>> =
+        SMV2VPlasticQuantEnum::Float32(SMV2VPlasticFloat32Definition::default_voxel_to_voxel_synaptogenesis::<F>(mapper).into_storage_or_generator_enum()).into();
+    let mapping = CorticalMappingVoxelToVoxelContainer::new(HashMap::from([(MappingEntryID::new_random(), CorticalMappingEntryContainer::new(ConnectivityRuleIdentifier::AllToAll, data))]));
+    block_on_thread(brain.designer.insert_mapping_voxel_to_voxel(pair, mapping)).unwrap();
+    block_on_thread(brain.designer.resume_connectome()).unwrap();
+    assert!(brain.is_bursting());
+    let before = dump(&brain.designer);
+    let shape = brain.engine_shape();
+    brain.steps_sent();
+    for rules in [vec![rule(1.0)], vec![rule(2.0)], vec![rule(1.0), rule(1.0)]] {
+        let error = brain.replace(ids.e, ids.d, &rules).unwrap_err();
+        assert!(matches!(error, ReplaceMappingError::StoredConnectionLearns { .. }), "{error:?}");
+    }
+    // Nothing was sent, so the weights it learned are as they were
+    assert_eq!(brain.steps_sent(), 0);
+    assert_eq!(dump(&brain.designer), before);
+    assert_eq!(brain.engine_shape(), shape);
+    // It can still be deleted, as the old core does
+    brain.replace(ids.e, ids.d, &[]).unwrap();
+    assert!(!brain.has_mapping(ids.e, ids.d));
+    brain.stop();
+}
+
+#[test]
+fn a_corrupted_connectome_refuses_the_replace_of_a_mapping_from_then_on() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    brain.fates.send(Fate::Corrupt).unwrap();
+    brain.let_the_loop_send_its_own_edit();
+    assert!(brain.replace(ids.b, ids.c, &[rule(3.0)]).is_err());
+    assert!(brain.designer.is_engine_damaged());
+    let before = dump(&brain.designer);
+    assert!(matches!(brain.replace(ids.a, ids.b, &[rule(3.0)]), Err(ReplaceMappingError::EngineDamaged)));
+    assert_eq!(dump(&brain.designer), before);
+    brain.stop();
 }
 
 //endregion

@@ -142,6 +142,11 @@ fn a_thousand_edits_in_a_row_keep_the_genome_and_the_engine_the_same() {
     brain.stop();
 }
 
+fn all_to_all(multiplier: f32) -> Value {
+    json!({"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": multiplier, "plasticity_flag": false, "plasticity_constant": 1, "ltp_multiplier": 1,
+           "ltd_multiplier": 1, "plasticity_window": 30, "synaptic_delay_bursts": 1})
+}
+
 /// Five hundred edits with mappings deleted among them: creating, resizing, deleting areas, deleting the mapping of a pair that has one,
 /// and about a fifth that are wrong on purpose. After every 50 the engine holds as many neurons and synapses as the genome says, and
 /// each deleted pair is gone from the list of mappings and the others are still there
@@ -157,7 +162,7 @@ fn five_hundred_edits_with_mapping_deletes_mixed_in_keep_the_genome_and_the_engi
     let unknown = common::real_brain::base_64(&id::<CSTProcessingInterconnect>(250, 0)).as_str().to_string();
     let power = common::real_brain::base_64(&layout.power).as_str().to_string();
 
-    let (mut wrong, mut kinds, mut mapping_deletes) = (0usize, [0usize; 6], 0usize);
+    let (mut wrong, mut kinds, mut mapping_deletes, mut replaces) = (0usize, [0usize; 7], 0usize, 0usize);
     let mut slowest = Duration::ZERO;
     for edit in 1..=MAPPING_EDITS {
         let (genome_made, edit_made) = editable(&mut brain);
@@ -167,7 +172,14 @@ fn five_hundred_edits_with_mapping_deletes_mixed_in_keep_the_genome_and_the_engi
         let start = Instant::now();
         let (result, should_work, kind): (Result<Value, Value>, bool, usize) = if is_wrong {
             wrong += 1;
-            match numbers.next(4) {
+            match numbers.next(7) {
+                4 => (brain.edit_mapping_properties(&unknown, &all[numbers.next(all.len())].clone(), json!([all_to_all(1.0)])), false, 0),
+                5 => (brain.edit_mapping_properties(&all[numbers.next(all.len())].clone(), &all[numbers.next(all.len())].clone(), json!([{"morphology_id": "no such rule", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1.0, "plasticity_flag": false, "plasticity_constant": 0, "ltp_multiplier": 0, "ltd_multiplier": 0, "plasticity_window": 0}])), false, 0),
+                6 => {
+                    let mut rule = all_to_all(1.0);
+                    rule["synaptic_delay_bursts"] = json!(2);
+                    (brain.edit_mapping_properties(&all[numbers.next(all.len())].clone(), &all[numbers.next(all.len())].clone(), json!([rule])), false, 0)
+                }
                 0 => (brain.delete_mapping(&unknown, &all[numbers.next(all.len())].clone()), false, 0),
                 1 => (brain.delete_mapping(&all[numbers.next(all.len())].clone(), &unknown), false, 0),
                 2 => (brain.delete(&unknown), false, 0),
@@ -185,7 +197,29 @@ fn five_hundred_edits_with_mapping_deletes_mixed_in_keep_the_genome_and_the_engi
                         (brain.delete(&edit_made[numbers.next(edit_made.len())]), true, 3)
                     }
                 }
-                55..=94 if !pairs.is_empty() => {
+                80..=94 => {
+                    // One to three rules, for a pair that has a mapping or has none, then the same rules read back
+                    let (from, to) = (all[numbers.next(all.len())].clone(), all[numbers.next(all.len())].clone());
+                    let multipliers: Vec<f32> = (0..1 + numbers.next(3)).map(|_| numbers.next(7) as f32 - 3.0).collect();
+                    let rules: Vec<Value> = multipliers.iter().map(|multiplier| all_to_all(*multiplier)).collect();
+                    replaces += 1;
+                    let result = brain.edit_mapping_properties(&from, &to, Value::Array(rules));
+                    if let Ok(reply) = &result {
+                        assert_eq!(reply["message"], format!("Cortical mapping properties updated successfully from {from} to {to}"));
+                        let geometry = brain.geometry();
+                        let size = |id: &str| -> u64 { geometry[id]["cortical_dimensions"].as_array().unwrap().iter().map(|side| side.as_u64().unwrap()).product() };
+                        assert_eq!(reply["synapse_count"], multipliers.len() as u64 * size(&from) * size(&to));
+                        assert!(reply["src_region"].is_null() && reply["dst_region"].is_null());
+                        let mut read: Vec<f64> = brain.mapping_rules(&from, &to).iter().map(|rule| rule["postSynapticCurrent_multiplier"].as_f64().unwrap()).collect();
+                        let mut sent: Vec<f64> = multipliers.iter().map(|multiplier| f64::from(*multiplier)).collect();
+                        read.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                        sent.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                        assert_eq!(read, sent, "the rules read back are the rules sent");
+                        assert!(brain.mapping_pairs().contains(&[from.clone(), to.clone()]));
+                    }
+                    (result, true, 6)
+                }
+                55..=79 if !pairs.is_empty() => {
                     // A pair that has a mapping, except those of Power, which the delete of a mapping handles as well
                     let [from, to] = pairs[numbers.next(pairs.len())].clone();
                     mapping_deletes += 1;
@@ -231,7 +265,7 @@ fn five_hundred_edits_with_mapping_deletes_mixed_in_keep_the_genome_and_the_engi
             println!("edit {edit}: {number_areas} areas, {:?} neurons and synapses, {} mappings, slowest reply {slowest:?}", brain.engine_counts(), brain.mapping_pairs().len());
         }
     }
-    println!("{MAPPING_EDITS} edits, {wrong} wrong on purpose, {mapping_deletes} mapping deletes, by kind (other, create, resize, delete, delete mapping, delete any pair): {kinds:?}");
-    assert!(mapping_deletes > 100, "so few mappings were deleted that the test shows little: {mapping_deletes}");
+    println!("{MAPPING_EDITS} edits, {wrong} wrong on purpose, {mapping_deletes} mapping deletes, {replaces} replaces, by kind (other, create, resize, delete, delete mapping, delete any pair, replace): {kinds:?}");
+    assert!(mapping_deletes > 60 && replaces > 40, "so few mappings were deleted that the test shows little: {mapping_deletes}");
     brain.stop();
 }

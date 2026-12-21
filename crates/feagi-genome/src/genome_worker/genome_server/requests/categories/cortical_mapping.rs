@@ -17,14 +17,21 @@ pub struct MappingRule {
     pub post_synaptic_current_multiplier: f32,
     /// Whether plasticity is enabled (superseded by `plasticity_mode`)
     pub plasticity_flag: bool,
-    /// Plasticity constant
+    /// Plasticity constant. May be left out (0): it has no effect without learning
+    #[serde(default)]
     pub plasticity_constant: i64,
-    /// Long term potentiation multiplier
+    /// Long term potentiation multiplier. May be left out (0): it has no effect without learning
+    #[serde(default)]
     pub ltp_multiplier: i8,
-    /// Long term depression multiplier
+    /// Long term depression multiplier. May be left out (0): it has no effect without learning
+    #[serde(default)]
     pub ltd_multiplier: i8,
-    /// Plasticity window
+    /// Plasticity window. May be left out (0): it has no effect without learning
+    #[serde(default)]
     pub plasticity_window: i64,
+    /// Names of the modulators of the connection; the genome can't hold any yet, so only absent or empty is accepted
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modulators: Option<Vec<String>>,
     /// Synaptic delay in bursts, at least 1 (defaults to 1)
     #[serde(default = "default_synaptic_delay_bursts")]
     pub synaptic_delay_bursts: u64,
@@ -168,6 +175,12 @@ define_request_message_category! {
                 CorticalAreaNotFound: "A cortical area does not exist",
                 InvalidMapping: "The mapping rules are invalid",
                 MappingConflict: "The mapping conflicts with the current connectome",
+                UnsupportedSynapticDelay: "synaptic_delay_bursts must be 1: the genome can't hold other delays yet",
+                UnsupportedMorphologyScalar: "morphology_scalar must be [1, 1, 1]: the genome can't hold other scalars yet",
+                UnsupportedModulators: "modulators must be absent or empty: the genome can't hold modulators yet",
+                UnsupportedPlasticity: "plasticity_flag must be false and plasticity_mode absent or off: the genome can't hold connections that learn yet, and an existing connection that learns can't be rebuilt without losing its weights",
+                UnsupportedRewardGatedPlasticity: "plasticity_mode must not be rstdp: the genome can't hold reward gated learning yet",
+                UnsupportedRewardSource: "reward_source_area and punishment_source_area must be absent: they are not applied at runtime",
             },
         },
         "Mapping": {

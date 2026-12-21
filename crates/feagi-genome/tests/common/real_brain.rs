@@ -248,6 +248,16 @@ impl RealBrain {
         pairs
     }
 
+    /// The rules of the mapping between two areas, as the read call gives them
+    pub fn mapping_rules(&mut self, from: &str, to: &str) -> Vec<serde_json::Value> {
+        let request = CorticalMappingRequests::CreateMappingProperties(CreateMappingPropertiesFeagiRequestMessage {
+            src_cortical_area: from.parse::<CorticalIdentifierBase64>().unwrap(),
+            dst_cortical_area: to.parse::<CorticalIdentifierBase64>().unwrap(),
+        });
+        let CorticalMappingResponses::CreateMappingProperties(Ok(reply)) = block_on_thread(self.requesters.cortical_mapping.make_request(request)).unwrap() else { panic!("rules could not be read") };
+        reply.rules.iter().map(|rule| serde_json::to_value(rule).unwrap()).collect()
+    }
+
     pub fn region_areas(&mut self, region: &BrainRegionID) -> Vec<String> {
         let request = RegionRequests::ReadRegion(ReadRegionFeagiRequestMessage { region_id: region.to_uuid_string() });
         let RegionResponses::ReadRegion(Ok(region)) = block_on_thread(self.requesters.region.make_request(request)).unwrap() else { panic!("region could not be read") };
@@ -278,9 +288,12 @@ impl RealBrain {
     /// What the genome says the engine holds: neurons and synapses, found by the geometry and the mapping pairs, each of which is all to all
     pub fn genome_counts(&mut self) -> (usize, usize) {
         let geometry = self.geometry();
+        let pairs = self.mapping_pairs();
+        let rule_counts: Vec<usize> = pairs.iter().map(|[from, to]| self.mapping_rules(from, to).len()).collect();
         let size = |id: &str| -> usize { geometry[id]["cortical_dimensions"].as_array().unwrap().iter().map(|side| side.as_u64().unwrap() as usize).product() };
         let neurons = geometry.as_object().unwrap().keys().map(|id| size(id)).sum();
-        let synapses = self.mapping_pairs().iter().map(|[from, to]| size(from) * size(to)).sum();
+        // Every rule of a pair is all to all
+        let synapses = pairs.iter().zip(&rule_counts).map(|([from, to], rules)| rules * size(from) * size(to)).sum();
         (neurons, synapses)
     }
 
@@ -348,6 +361,19 @@ impl RealBrain {
             dst_cortical_area: to.parse::<CorticalIdentifierBase64>().unwrap(),
         });
         let CorticalMappingResponses::DeleteMapping(result) = block_on_thread(self.requesters.cortical_mapping.make_request(request)).unwrap() else { panic!("wrong response") };
+        as_json(result)
+    }
+}
+
+impl RealBrain {
+    /// Replaces the rules of the mapping between two areas, by their base 64 IDs. `rules` is the list of rules of the body of the call
+    pub fn edit_mapping_properties(&mut self, from: &str, to: &str, rules: serde_json::Value) -> Result<serde_json::Value, serde_json::Value> {
+        let request = CorticalMappingRequests::EditMappingProperties(EditMappingPropertiesFeagiRequestMessage {
+            src_cortical_area: from.parse::<CorticalIdentifierBase64>().unwrap(),
+            dst_cortical_area: to.parse::<CorticalIdentifierBase64>().unwrap(),
+            mapping_string: serde_json::from_value(rules).unwrap(),
+        });
+        let CorticalMappingResponses::EditMappingProperties(result) = block_on_thread(self.requesters.cortical_mapping.make_request(request)).unwrap() else { panic!("wrong response") };
         as_json(result)
     }
 }

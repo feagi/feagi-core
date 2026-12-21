@@ -283,3 +283,145 @@ fn a_mapping_is_deleted_over_http_and_power_can_be_named_in_a_request() {
     block_on_thread(brain.stop()).expect("the brain server stops");
     brain.join().expect("the brain server did not panic");
 }
+
+/// The call that replaces the rules of a mapping, against the real server while its bursts run
+#[test]
+fn the_rules_of_a_mapping_are_replaced_over_http_and_what_the_genome_cannot_hold_is_refused() {
+    let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(frequency).export_as_storage_genome_lite();
+    let address = free_address();
+    let mut zenoh = ZenohConfigurationBuilder::new();
+    zenoh.set_ws_server_bind(free_address());
+    let builder = DesignerBrainServerWorkerBuilder {
+        rest_server_socket: address,
+        rest_web_page_access: WebPageAccess::default(),
+        zenoh_configuration: zenoh.build().unwrap(),
+        initial_genome: GenomeStorageLiteOrFull::Lite(genome),
+        run_seed: 0,
+    };
+    let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+    let start = Instant::now();
+    loop {
+        let (status, body) = call(address, "GET", "/v1/burst_engine/status", None);
+        if status == 200 && body["active"] == json!(true) && burst_count(address) > 3 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "the engine never answered: {body}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    const POWER: &str = "X19fcG93ZXI=";
+    let (status, list) = call(address, "GET", "/v1/cortical_mapping/mapping_list", None);
+    assert_eq!(status, 200, "{list}");
+    let pairs: Vec<(String, String)> = list["mappings"].as_array().unwrap().iter().map(|pair| (pair[0].as_str().unwrap().to_string(), pair[1].as_str().unwrap().to_string())).collect();
+    let (from, to) = pairs.iter().find(|(source, _)| source != POWER).expect("a mapping between other areas").clone();
+    let rule = |changes: Value| {
+        let mut rule = json!({
+            "morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1.0, "plasticity_flag": false,
+            "plasticity_constant": 1, "ltp_multiplier": 1, "ltd_multiplier": 1, "plasticity_window": 30, "synaptic_delay_bursts": 1
+        });
+        for (key, value) in changes.as_object().unwrap() {
+            rule[key] = value.clone();
+        }
+        rule
+    };
+    let rules_of = |address| -> Vec<(String, f64)> {
+        let (status, rules) = call(address, "POST", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to})));
+        assert_eq!(status, 200, "{rules}");
+        let mut rules: Vec<(String, f64)> =
+            rules["rules"].as_array().unwrap().iter().map(|rule| (rule["morphology_id"].as_str().unwrap().to_string(), rule["postSynapticCurrent_multiplier"].as_f64().unwrap())).collect();
+        rules.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        rules
+    };
+    let stored = rules_of(address);
+    println!("stored: {stored:?}");
+
+    // Two rules replace the stored one, and the same two again change nothing
+    let body = json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": [rule(json!({"postSynapticCurrent_multiplier": -1.5})), rule(json!({}))]});
+    let (status, updated) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&body));
+    println!("PUT mapping_properties {status} {updated}");
+    assert_eq!(status, 200, "{updated}");
+    assert_eq!(updated["message"], format!("Cortical mapping properties updated successfully from {from} to {to}"));
+    assert!(updated["synapse_count"].as_u64().unwrap() > 0 && updated["src_region"].is_null() && updated["dst_region"].is_null());
+    assert_eq!(rules_of(address), vec![("All to All".to_string(), -1.5), ("All to All".to_string(), 1.0)]);
+    let (status, again) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&body));
+    assert_eq!((status, &again), (200, &updated));
+    assert_bursting(address);
+
+    // What the genome can't hold is refused by name, and the rules stay as they were
+    for (changes, name) in [
+        (json!({"synaptic_delay_bursts": 2}), "UnsupportedSynapticDelay"),
+        (json!({"morphology_scalar": [2, 1, 1]}), "UnsupportedMorphologyScalar"),
+        (json!({"plasticity_flag": true}), "UnsupportedPlasticity"),
+        (json!({"plasticity_mode": "rstdp"}), "UnsupportedRewardGatedPlasticity"),
+        (json!({"reward_source_area": POWER}), "UnsupportedRewardSource"),
+        (json!({"morphology_id": "no such rule"}), "InvalidMapping"),
+    ] {
+        let refused = json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": [rule(changes.clone())]});
+        let (status, error) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&refused));
+        println!("PUT mapping_properties ({changes}) {status} {error}");
+        assert_eq!((status, &error), (400, &json!(name)));
+        assert_eq!(rules_of(address), vec![("All to All".to_string(), -1.5), ("All to All".to_string(), 1.0)]);
+    }
+    // An unknown area
+    let unknown = "AQDIAAMEBcg=";
+    let (status, error) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": unknown, "dst_cortical_area": to, "mapping_string": [rule(json!({}))]})));
+    assert_eq!((status, &error), (400, &json!("CorticalAreaNotFound")));
+
+    // An empty list takes the mapping away
+    let (status, emptied) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": []})));
+    println!("PUT mapping_properties (empty) {status} {emptied}");
+    assert_eq!(status, 200, "{emptied}");
+    assert_eq!(emptied["synapse_count"], 0);
+    assert!(rules_of(address).is_empty());
+    assert_visualization_follows_areas(address);
+    assert_bursting(address);
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
+/// Brain Visualizer's own body for a connection that doesn't learn: exactly five keys per rule, over real HTTP
+#[test]
+fn a_rule_with_only_the_keys_bv_sends_is_accepted_over_http() {
+    let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(frequency).export_as_storage_genome_lite();
+    let address = free_address();
+    let mut zenoh = ZenohConfigurationBuilder::new();
+    zenoh.set_ws_server_bind(free_address());
+    let builder = DesignerBrainServerWorkerBuilder {
+        rest_server_socket: address,
+        rest_web_page_access: WebPageAccess::default(),
+        zenoh_configuration: zenoh.build().unwrap(),
+        initial_genome: GenomeStorageLiteOrFull::Lite(genome),
+        run_seed: 0,
+    };
+    let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+    let start = Instant::now();
+    loop {
+        let (status, body) = call(address, "GET", "/v1/burst_engine/status", None);
+        if status == 200 && body["active"] == json!(true) && burst_count(address) > 3 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "the engine never answered: {body}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (status, list) = call(address, "GET", "/v1/cortical_mapping/mapping_list", None);
+    assert_eq!(status, 200, "{list}");
+    let (from, to) = {
+        let pair = &list["mappings"].as_array().unwrap()[0];
+        (pair[0].as_str().unwrap().to_string(), pair[1].as_str().unwrap().to_string())
+    };
+    let rule = json!({"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 2.5, "plasticity_flag": false, "synaptic_delay_bursts": 1});
+    let body = json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": [rule]});
+    let (status, updated) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&body));
+    println!("PUT mapping_properties {status} {updated}");
+    assert_eq!(status, 200, "{updated}");
+    let (status, rules) = call(address, "POST", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to})));
+    assert_eq!(status, 200, "{rules}");
+    let rules = rules["rules"].as_array().unwrap();
+    assert_eq!(rules.len(), 1, "{rules:?}");
+    assert_eq!(rules[0]["morphology_id"], "All to All");
+    assert_eq!(rules[0]["postSynapticCurrent_multiplier"], 2.5);
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}

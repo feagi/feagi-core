@@ -2,7 +2,8 @@ use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::data::genomes::designer::{DeleteMappingError, GenomeDesigner};
+use crate::data::genomes::designer::{DeleteMappingError, GenomeDesigner, NewMappingRule, ReplaceMappingError};
+use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingVoxelToVoxelContainer;
 use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
@@ -81,8 +82,8 @@ pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
                 CorticalMappingRequests::CreateMapping(_) => {
                     CorticalMappingRequestCategory::not_implemented_response(&request)
                 }
-                CorticalMappingRequests::EditMappingProperties(_) => {
-                    CorticalMappingRequestCategory::not_implemented_response(&request)
+                CorticalMappingRequests::EditMappingProperties(m) => {
+                    CorticalMappingResponses::EditMappingProperties(edit_mapping_properties(graph, m).await)
                 }
                 CorticalMappingRequests::EditMapping(_) => {
                     CorticalMappingRequestCategory::not_implemented_response(&request)
@@ -118,6 +119,87 @@ async fn delete_mapping<FIQ: FeagiIndexQuantization>(
         dst_cortical_area: request.dst_cortical_area,
         synapse_count: 0,
     })
+}
+
+/// Replaces the rules from one area to another. What the genome can't hold yet is refused with an error that names the field, and the
+/// values BV sends by default are accepted: the plasticity numbers beside `plasticity_flag: false` have no effect and are not kept
+async fn edit_mapping_properties<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    request: &EditMappingPropertiesFeagiRequestMessage,
+) -> Result<EditMappingPropertiesFeagiRequestMessageResponse, EditMappingPropertiesFeagiRequestMessageError> {
+    use EditMappingPropertiesFeagiRequestMessageError as Error;
+    let source = find_cortical_id(graph, &request.src_cortical_area).ok_or(Error::CorticalAreaNotFound)?;
+    let destination = find_cortical_id(graph, &request.dst_cortical_area).ok_or(Error::CorticalAreaNotFound)?;
+    let rules = request.mapping_string.iter().map(|rule| new_mapping_rule(graph, rule)).collect::<Result<Vec<NewMappingRule>, Error>>()?;
+    graph.replace_mapping(source, destination, &rules).await.map_err(|error| match error {
+        ReplaceMappingError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
+        // Memory inputs can't be edited yet, and the rest can't be made from the rules asked
+        ReplaceMappingError::MemoryInputNotEditable { .. }
+        | ReplaceMappingError::NotVoxelArea(_)
+        | ReplaceMappingError::UnknownRule(_)
+        | ReplaceMappingError::RuleCannotSpawnMapper(_)
+        | ReplaceMappingError::TooManySynapses(_)
+        | ReplaceMappingError::MultiplierNotFinite => Error::InvalidMapping,
+        ReplaceMappingError::StoredConnectionLearns { .. } => Error::UnsupportedPlasticity,
+        ReplaceMappingError::EngineRefusedRemoval { .. }
+        | ReplaceMappingError::EngineDamaged
+        | ReplaceMappingError::AddRefused(_)
+        | ReplaceMappingError::Connectome(_) => Error::MappingConflict,
+    })?;
+    Ok(EditMappingPropertiesFeagiRequestMessageResponse {
+        message: format!(
+            "Cortical mapping properties updated successfully from {} to {}",
+            request.src_cortical_area.as_str(),
+            request.dst_cortical_area.as_str()
+        ),
+        synapse_count: graph.mapping_synapse_count(source, destination),
+        src_region: None,
+        dst_region: None,
+    })
+}
+
+/// The longest synaptic delay, in bursts, that the genome can hold. Delays are not stored yet, so a rule has the shortest one
+const MAX_SYNAPTIC_DELAY_BURSTS: u64 = 1;
+
+/// The one place that decides whether a synaptic delay is accepted: 1 up to `MAX_SYNAPTIC_DELAY_BURSTS`. The shortest delay is 1
+fn check_synaptic_delay(delay_bursts: u64) -> Result<(), EditMappingPropertiesFeagiRequestMessageError> {
+    if delay_bursts == 0 || delay_bursts > MAX_SYNAPTIC_DELAY_BURSTS {
+        return Err(EditMappingPropertiesFeagiRequestMessageError::UnsupportedSynapticDelay);
+    }
+    Ok(())
+}
+
+/// A rule of the request as the genome holds it: the connectivity rule named by `morphology_id`, and the multiplier with its sign. Each
+/// field the genome can't hold is refused by name, the more exact reason of learning first
+fn new_mapping_rule<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    rule: &MappingRule,
+) -> Result<NewMappingRule, EditMappingPropertiesFeagiRequestMessageError> {
+    use EditMappingPropertiesFeagiRequestMessageError as Error;
+    check_synaptic_delay(rule.synaptic_delay_bursts)?;
+    if rule.modulators.as_ref().is_some_and(|modulators| !modulators.is_empty()) {
+        return Err(Error::UnsupportedModulators);
+    }
+    if rule.morphology_scalar != [1, 1, 1] {
+        return Err(Error::UnsupportedMorphologyScalar);
+    }
+    if rule.reward_source_area.is_some() || rule.punishment_source_area.is_some() {
+        return Err(Error::UnsupportedRewardSource);
+    }
+    let mode = rule.plasticity_mode.as_deref().map(str::to_ascii_lowercase);
+    if mode.as_deref() == Some("rstdp") {
+        return Err(Error::UnsupportedRewardGatedPlasticity);
+    }
+    if rule.plasticity_flag || mode.as_deref().is_some_and(|mode| mode != "off") {
+        return Err(Error::UnsupportedPlasticity);
+    }
+    if !rule.post_synaptic_current_multiplier.is_finite() {
+        return Err(Error::InvalidMapping);
+    }
+    // The inverse of what the read does: the name of the rule is the morphology_id
+    let identifier: ConnectivityRuleIdentifier =
+        graph.get_connectivity_rules().iter().find(|(_, (container, _))| container.get_name() == rule.morphology_id).map(|(id, _)| *id).ok_or(Error::InvalidMapping)?;
+    Ok(NewMappingRule { rule: identifier, multiplier: rule.post_synaptic_current_multiplier })
 }
 
 /// The ID of the cortical area in the genome with the given base64 text
@@ -181,6 +263,7 @@ fn mapping_rule<FIQ: FeagiIndexQuantization>(
         ltd_multiplier: 0,
         plasticity_window: 0,
         synaptic_delay_bursts: 1,
+        modulators: None,
         plasticity_mode: None,
         eligibility_decay_bursts: None,
         reward_source_area: None,
