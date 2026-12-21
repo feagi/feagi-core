@@ -1,5 +1,5 @@
-//! Has memory areas forget everything, for a resize of an area they watch: a memory names the neurons of its sources by place, and the new
-//! neurons have other places. Everything between bursts
+//! Has memory areas forget everything. For a resize of an area they watch: a memory names the neurons of its sources by place, and the new
+//! neurons have other places. And for a new temporal depth, as no pattern is recognised at another one. Everything between bursts
 
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;

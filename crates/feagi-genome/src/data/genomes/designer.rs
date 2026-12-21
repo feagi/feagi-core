@@ -7,8 +7,10 @@ use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionHie
 use crate::data::containers::cortical_area::{CorticalAreaContainer};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
 use feagi_basis::target_frequency::TargetFrequency;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMNeurogenesisTagType};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use core::num::NonZeroU16;
 use std::collections::{HashMap, HashSet};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, VisualizationStructureChangeCounter};
@@ -17,7 +19,7 @@ use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
 };
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLeakRegulationSet, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
-    ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
+    ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ResizeMemories,
 };
 use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
 use feagi_basis::feagi_id::feagi_id::FeagiID;
@@ -57,7 +59,7 @@ pub(crate) use memory_edit::CreateMemoryInputError;
 pub(crate) use mapping_edit::{DeleteMappingError, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
 pub(crate) use move_groups::MoveGroupsError;
 pub(crate) use regions::{DeleteBrainRegionAndMembersError, EditBrainRegionError, MemberRelocation, RegionMember};
-pub(crate) use resize::{voxel_dimensions, ResizeCorticalAreaError, ResizeNeeded, ResizedForMemories};
+pub(crate) use resize::{voxel_dimensions, ForgettingMemoryArea, ResizeCorticalAreaError, ResizeNeeded, ResizedForMemories};
 pub(crate) use units::{CreateCorticalUnitError, NewUnitPlace, UnitAreasMade};
 
 pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
@@ -487,12 +489,16 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Replaces everything that can be edited at the cortical level of a cortical area, in the
-    /// connectome then the genome, then resumes the connectome. The genome is unchanged on an error
+    /// connectome then the genome, then resumes the connectome. The genome is unchanged on an error.
+    ///
+    /// `memories` says whether memories may be forgotten for another temporal depth. Gives the memory areas that forgot, and how many
+    /// memories each held
     pub(crate) async fn set_editable_cortical_properties(
         &mut self,
         cortical_id: &CorticalIdentifier,
         properties: NMEnum<NMCorticalPropertiesTag>,
-    ) -> Result<(), SetCorticalPropertiesError<FIQ>> {
+        memories: ResizeMemories,
+    ) -> Result<Vec<(CorticalIdentifier, u32)>, SetCorticalPropertiesError<FIQ>> {
         if self.is_engine_damaged {
             return Err(GenomeConnectomeEditError::EngineDamaged.into());
         }
@@ -503,10 +509,17 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Err(SetCorticalPropertiesError::MismatchedNeuronModel(*cortical_id));
         };
 
-        let edit = ConnectomeEditCorticalAreaProperties { engine_cortical_index: context.cortical_area_index, new_properties: properties };
+        let cortical_area_index = context.cortical_area_index;
+        let now = temporal_depth(&area.neurogenesis.copy_editable_cortical_properties());
+        let edit: ConnectomeEditEnum<FIQ> = if temporal_depth(&properties) != now {
+            ConnectomeReshapeStepMemoryTemporalDepthSet { memory_area: cortical_area_index, new_properties: properties, memories }.into()
+        } else {
+            ConnectomeEditCorticalAreaProperties { engine_cortical_index: cortical_area_index, new_properties: properties }.into()
+        };
         let edit_paused = self.edit_will_pause();
-        let result = match self.request_edit(edit.into()).await {
-            Ok(ConnectomeEditResultantEnum::CorticalAreaProperties(_)) => Ok(()),
+        let result = match self.request_edit(edit).await {
+            Ok(ConnectomeEditResultantEnum::CorticalAreaProperties(_)) => Ok(Vec::new()),
+            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::MemoryTemporalDepthSet(set))) => Ok(self.named(&set.forgotten)),
             Ok(_) => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
             Err(error) => Err(error),
         };
@@ -518,8 +531,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
         // Unlike when adding areas, a failure says if the connectome is still usable. A damaged one stays paused
         let resumed = self.resume_after_edit(edit_paused).await;
-        result?;
-        Ok(resumed?)
+        let forgotten = result?;
+        resumed?;
+        Ok(forgotten)
     }
 
     // TODO add checks
@@ -836,6 +850,14 @@ pub(crate) enum GenomeConnectomeEditError<FIQ: FeagiIndexQuantization> {
     Edit(#[from] ConnectomeEditError<FIQ>),
     #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
     EngineDamaged,
+}
+
+/// How many bursts a pattern of a memory area spans. None for other areas
+fn temporal_depth(properties: &NMEnum<NMCorticalPropertiesTag>) -> Option<NonZeroU16> {
+    match properties {
+        NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(properties)) => Some(properties.cortical_properties.temporal_depth),
+        _ => None,
+    }
 }
 
 /// Why the cortical level properties of a cortical area could not be set

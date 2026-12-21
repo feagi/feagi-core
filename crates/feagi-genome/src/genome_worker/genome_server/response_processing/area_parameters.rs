@@ -205,7 +205,7 @@ pub(super) fn area_parameters() -> Vec<AreaParameter> {
         memory("neuron_longterm_mem_threshold", "Long-term threshold", 1, u32::MAX, "Lifespan at which a memory becomes long-term."),
         AreaParameter {
             unit: Some("bursts".to_string()),
-            ..memory("temporal_depth", "Temporal depth", 1, u32::from(u16::MAX), "Number of bursts a pattern spans. Can only change while the area holds no memories.")
+            ..memory("temporal_depth", "Temporal depth", 1, u32::from(u16::MAX), "Number of bursts a pattern spans. Another one makes the area forget its memories, and with it the areas that learned from it, which needs forget_memories.")
         },
         memory("memory_neuron_cap", "Memory neuron cap", 0, u32::MAX, "Most memories the area keeps. 0 for as many as it has room for. An area accepts no more than it has room for."),
         AreaParameter {

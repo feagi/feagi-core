@@ -8,7 +8,7 @@ use connectome_basis::leak_regulation::{LeakRegulationError, LeakRegulationSetti
 use connectome_basis::modulation::{
     MappingModulationIndex, MemoryModulationIndex, ModulatorIndex, ModulatorSettings, NeuronModulationIndex, Subscription, SubscriptionError,
 };
-use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
+use connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMNeurogenesisStorageOrGeneratorTag};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -120,6 +120,7 @@ create_step_and_result_enums! {
     MemoryInputAdd: ConnectomeReshapeStepMemoryInputAdd<FIQ> => ConnectomeReshapeResultantMemoryInputAdd,
     MemoryReplayAdd: ConnectomeReshapeStepMemoryReplayAdd<FIQ> => ConnectomeReshapeResultantMemoryReplayAdd,
     MemoryInputRemove: ConnectomeReshapeStepMemoryInputRemove<FIQ> => ConnectomeReshapeResultantMemoryInputRemove,
+    MemoryTemporalDepthSet: ConnectomeReshapeStepMemoryTemporalDepthSet<FIQ> => ConnectomeReshapeResultantMemoryTemporalDepthSet<FIQ>,
     ModulationReplace: ConnectomeReshapeStepModulationReplace<FIQ> => ConnectomeReshapeResultantModulationReplace,
     LeakRegulationSet: ConnectomeReshapeStepLeakRegulationSet<FIQ> => ConnectomeReshapeResultantLeakRegulationSet,
     CorticalAreaRemove: ConnectomeReshapeStepCorticalAreaRemove<FIQ> => ConnectomeReshapeResultantVisualizationMoved<FIQ>,
@@ -206,7 +207,8 @@ pub struct ConnectomeReshapeResultantAxonBundlePlasticityReplace;
 
 //region Resize Cortical Area
 
-/// The most areas one resize can give new neurons, and the most memory areas it can have forget. The result has room for this many
+/// The most areas one resize can give new neurons, and the most memory areas a resize or a new temporal depth can have forget. The results
+/// have room for this many
 pub const MOST_AREAS_PER_RESIZE: usize = 32;
 
 /// Gives areas new neurons, and every axon bundle that enters or leaves one of them new synapses. The areas and their axon bundles keep
@@ -222,10 +224,11 @@ pub struct ConnectomeReshapeStepCorticalAreaResize<FIQ: FeagiIndexQuantization> 
     pub memories: ResizeMemories,
 }
 
-/// What a resize does with the memory areas that watch an area it resizes. Their memories name its neurons by place, so they can't stay
+/// What a step does with memories that can't stay. For a resize, those of the memory areas that watch an area it resizes, as they name its
+/// neurons by place. For a new temporal depth, those of the memory area itself, as none would be recognised again
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResizeMemories {
-    /// Refuse the resize
+    /// Refuse the step
     Refuse,
     /// Forget every memory of those areas, and of the memory areas that watch them in turn, with everything learned at either end of them
     Forget,
@@ -254,6 +257,27 @@ pub struct ForgottenMemories<FIQ: FeagiIndexQuantization> {
     pub memory_area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     /// How many it held
     pub memories: u32,
+}
+
+//endregion
+
+//region Set Temporal Depth
+
+/// Gives a memory area new properties, for when they have another temporal depth. Its window starts empty, and the spike trains kept for it
+/// get the new length. If it holds memories, they are forgotten, and with them those of the memory areas that watch it, and that watch
+/// those in turn, with everything learned at either end of them. If it holds none, nothing is forgotten anywhere. Every check comes before
+/// the first change, so an error changes nothing
+pub struct ConnectomeReshapeStepMemoryTemporalDepthSet<FIQ: FeagiIndexQuantization> {
+    pub memory_area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    /// All of them, with the new depth. Must be of the neuron model the area has
+    pub new_properties: NMEnum<NMCorticalPropertiesTag>,
+    pub memories: ResizeMemories,
+}
+
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantMemoryTemporalDepthSet<FIQ: FeagiIndexQuantization> {
+    /// The memory areas that forgot, the area itself first
+    pub forgotten: heapless::Vec<ForgottenMemories<FIQ>, MOST_AREAS_PER_RESIZE>,
 }
 
 //endregion
@@ -525,6 +549,12 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     ResizeTwinDiffers(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("A resize takes one to {MOST_AREAS_PER_RESIZE} areas, and has as many memory areas forget at the most. Nothing was changed")]
     ResizeNumberOfAreas,
+    #[error("Cortical area {0} is not a memory area with these properties, so it can't get a temporal depth. Nothing was changed")]
+    TemporalDepthAreaNotMemory(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Memory area {0} can't get another temporal depth, as it holds memories, and they may not be forgotten. Nothing was changed")]
+    TemporalDepthForgetsMemories(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("More than {MOST_AREAS_PER_RESIZE} memory areas would forget with memory area {0}. Nothing was changed")]
+    TemporalDepthTooManyAreas(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Cortical area {0} can't be resized, as it drives a modulator. Nothing was changed")]
     ResizeAreaDrivesModulator(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Cortical area {0} can't be resized, as it has a list of modulators. Nothing was changed")]

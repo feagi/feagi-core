@@ -665,7 +665,8 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
     /// After the properties of a memory area were replaced. A new temporal depth gives the window the new length, and it starts empty,
     /// as the bursts it held were seen with another depth. If the depth grew, the firing phase keeps longer spike trains of the area and
     /// of its sources that have a twin. Everything else is read from the properties in every step.
-    // TODO remove the neurons whose patterns have another depth
+    ///
+    /// The memories of another depth stay, but are never recognised again. `memory_depth.rs` has the area forget them
     pub(super) fn after_property_edit(
         &mut self,
         firing: &mut RayonFiring<FIQ>,

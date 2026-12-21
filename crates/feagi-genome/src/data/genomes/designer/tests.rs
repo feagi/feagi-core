@@ -1150,7 +1150,7 @@ fn a_corrupted_connectome_refuses_every_edit_and_resume_from_then_on() {
     assert!(matches!(brain.resize(&ids.c, [3, 3, 3]), Err(ResizeCorticalAreaError::EngineDamaged)));
     assert!(matches!(block_on_thread(brain.designer.resume_connectome()), Err(GenomeConnectomeEditError::EngineDamaged)));
     let properties = brain.designer.get_editable_cortical_properties(&ids.a).unwrap();
-    assert!(matches!(block_on_thread(brain.designer.set_editable_cortical_properties(&ids.a, properties)), Err(SetCorticalPropertiesError::Connectome(GenomeConnectomeEditError::EngineDamaged))));
+    assert!(matches!(block_on_thread(brain.designer.set_editable_cortical_properties(&ids.a, properties, ResizeMemories::Refuse)), Err(SetCorticalPropertiesError::Connectome(GenomeConnectomeEditError::EngineDamaged))));
     let request = CSTProcessingInterconnect::new_default_spawning_request_for::<F, NMFeagiLegacyQuantStandard32Bit>(());
     let created = block_on_thread(brain.designer.create_cortical_area(GenomeObjectMetadata::new("New".to_string(), String::new()), Default::default(), ids.region, request));
     assert!(matches!(created, Err(CreateCorticalAreaError::Connectome(GenomeConnectomeEditError::EngineDamaged))));

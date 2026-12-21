@@ -402,8 +402,10 @@ pub struct CorticalAreaChanges {
     /// `cortical_dimensions_per_device` if both are given. Neurorobotics Studio calls it `dimensions`
     #[serde(alias = "dimensions")]
     pub cortical_dimensions: Option<CorticalDimensions>,
-    /// Whether memory areas may forget all their memories for the new size given beside it, as the memories name the neurons of the area
-    /// by place. Without it, or if false, such a resize is refused as `ResizeForgetsMemories`, which says what would be forgotten
+    /// Whether memory areas may forget all their memories for what is given beside it. For a new size those that learned from the area,
+    /// as their memories name its neurons by place. For a new `temporal_depth` the area itself, as it would never recognise them again,
+    /// and those that learned from it. Without it, or if false, such a change is refused as `ResizeForgetsMemories` or
+    /// `TemporalDepthForgetsMemories`, which say what would be forgotten
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forget_memories: Option<bool>,
     /// Sensor and motor areas only: new dimensions of one channel, which times the number of channels in x are those of the area
@@ -453,7 +455,7 @@ pub struct CorticalAreaChanges {
     /// Memory areas only: the lifespan at which a memory becomes long-term. At least 1
     #[serde(default, deserialize_with = "read_whole_number")]
     pub neuron_longterm_mem_threshold: Option<u32>,
-    /// Memory areas only: how many bursts a pattern lasts, 1 to 65535. Can only change while the area holds no memories
+    /// Memory areas only: how many bursts a pattern lasts, 1 to 65535. Another one needs `forget_memories` if the area holds memories
     #[serde(default, deserialize_with = "read_whole_number")]
     pub temporal_depth: Option<u32>,
     /// Memory areas only: the most memories, 0 for as many as it has room for
@@ -493,7 +495,7 @@ pub struct CorticalAreaEdited {
     pub cortical_id: CorticalIdentifierBase64,
     /// ID before the update
     pub previous_cortical_id: String,
-    /// The memory areas that forgot their memories for the new size. Left out if none did
+    /// The memory areas that forgot their memories for the new size or temporal depth. Left out if none did
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forgotten_memories: Vec<ForgottenMemories>,
     /// The twins that got the new size of their source. Left out if none did
@@ -618,18 +620,19 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 /// The names of keys of a request. A fixed size, so that the error holding it has one
 pub type FieldNames = heapless::String<96>;
 
-/// The most memory areas [`EditCorticalAreaFeagiRequestMessageError::ResizeForgetsMemories`] lists
+/// The most memory areas [`EditCorticalAreaFeagiRequestMessageError::ResizeForgetsMemories`] and
+/// [`EditCorticalAreaFeagiRequestMessageError::TemporalDepthForgetsMemories`] list
 pub const MOST_MEMORY_AREAS_LISTED: usize = 16;
 
-/// A memory area that would forget if an area is resized
+/// A memory area that would forget if an area is resized, or if a memory area gets another temporal depth
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MemoryAreaToForget {
     pub cortical_id: CorticalIdentifierBase64,
     /// How many memories it holds now
     pub memories: u32,
-    /// The twin of the area that plays them back, which would get the new size too. Null if it has none
+    /// The twin of the area that plays them back, which would get the new size too. Null if it has none, and for a temporal depth
     pub twin: Option<CorticalIdentifierBase64>,
-    /// True if it learned from the area itself. False if it did only through another memory area: from one that forgets, or from what one
+    /// True if it learned from the area itself, or is the area that gets another temporal depth. False if it did only through another memory area: from one that forgets, or from what one
     /// plays back. Those that learned from the area come first
     pub learned_directly: bool,
 }
@@ -649,8 +652,13 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     SizesDisagree,
     #[error("Neural parameters can only be changed on Feagi Legacy and memory areas for now")]
     UnsupportedNeuronModel,
-    #[error("The temporal depth can only change while the memory area holds no memories, as it would never recognise them again")]
-    TemporalDepthForgetsMemories,
+    #[error("With another temporal depth memory areas would forget all their memories: {} listed, {not_listed} more. Ask again with forget_memories to go on", memory_areas.len())]
+    TemporalDepthForgetsMemories {
+        /// The area itself first, then those that learned from it
+        memory_areas: heapless::Vec<MemoryAreaToForget, MOST_MEMORY_AREAS_LISTED>,
+        /// How many more there are than the list has room for
+        not_listed: u32,
+    },
     #[error("The memory area has room for {most} memories. It can't get more room while the brain runs")]
     NoRoomForMemoryCap { most: u32 },
     #[error("The connectome could not apply the change")]

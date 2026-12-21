@@ -9,27 +9,32 @@ use connectome_basis::modulation::{ModulatorKind, ModulatorStrength, ModulatorTi
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
 
-const INPUT: usize = 1;
+pub(super) const INPUT: usize = 1;
 /// Watched by `FIRST` and `SECOND`, and played back by a twin for each
-const SOURCE: usize = 2;
+pub(super) const SOURCE: usize = 2;
 /// Watched by `FIRST` too, with a twin, and never resized
-const OTHER_SOURCE: usize = 3;
-const FIRST: usize = 4;
-const SECOND: usize = 5;
-const TWIN_FIRST: usize = 6;
-const TWIN_SECOND: usize = 7;
-const OTHER_TWIN: usize = 8;
-const ORDINARY: usize = 9;
+pub(super) const OTHER_SOURCE: usize = 3;
+pub(super) const FIRST: usize = 4;
+pub(super) const SECOND: usize = 5;
+pub(super) const TWIN_FIRST: usize = 6;
+pub(super) const TWIN_SECOND: usize = 7;
+pub(super) const OTHER_TWIN: usize = 8;
+pub(super) const ORDINARY: usize = 9;
 /// Watches `FIRST` only, and is watched by it if there is a ring
-const WATCHES_FIRST: usize = 10;
+pub(super) const WATCHES_FIRST: usize = 10;
 /// Watches an area that has nothing to do with the others
-const APART: usize = 11;
-const APART_SOURCE: usize = 12;
+pub(super) const APART: usize = 11;
+pub(super) const APART_SOURCE: usize = 12;
 
-const LEARNED: [(usize, usize); 4] = [(FIRST, ORDINARY), (FIRST, SECOND), (SECOND, TWIN_FIRST), (APART, APART)];
+pub(super) const LEARNED: [(usize, usize); 4] = [(FIRST, ORDINARY), (FIRST, SECOND), (SECOND, TWIN_FIRST), (APART, APART)];
 
 /// `SOURCE` and its twins have this many neurons. They are the first areas made, or the last, which is where a resize leaves them
 fn brain(neurons: usize, are_first: bool, has_ring: bool) -> Brain {
+    brain_with_depth(neurons, are_first, has_ring, 3)
+}
+
+/// As `brain`, with this temporal depth for `FIRST`
+pub(super) fn brain_with_depth(neurons: usize, are_first: bool, has_ring: bool, depth: u16) -> Brain {
     let mut brain = Brain::without_chance();
     let resized = |brain: &mut Brain| {
         brain.add(SOURCE, neurons, Kind::Relay, 1.0);
@@ -45,7 +50,7 @@ fn brain(neurons: usize, are_first: bool, has_ring: bool) -> Brain {
     brain.add(OTHER_TWIN, 4, Kind::Input, 1.0);
     brain.add(ORDINARY, 5, Kind::Relay, 1.0);
     brain.add(APART_SOURCE, 2, Kind::Input, 1.0);
-    brain.add_memory(FIRST, 3);
+    brain.add_memory(FIRST, depth);
     brain.add_memory(SECOND, 1);
     brain.add_memory(WATCHES_FIRST, 2);
     brain.add_memory(APART, 2);

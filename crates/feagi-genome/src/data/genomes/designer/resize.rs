@@ -32,7 +32,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAx
 use feagi_connectome::connectome_basis::visualization::CorticalAreaVisualizationContext;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
-    ConnectomeReshapeResultantCorticalAreaResize, ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepResultantEnum, ResizeMemories,
+    ConnectomeReshapeResultantCorticalAreaResize, ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepResultantEnum, ForgottenMemories, ResizeMemories,
     MOST_AREAS_PER_RESIZE,
 };
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMCorticalPropertiesTag;
@@ -108,13 +108,13 @@ pub(crate) enum ResizeNeeded {
     Neurons(Option<UnitArea>),
 }
 
-/// A memory area that forgets if an area is resized
+/// A memory area that forgets if an area is resized, or if a memory area gets another temporal depth
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ForgettingMemoryArea {
     pub memory: CorticalIdentifier,
     /// The twin it has of the area, or of another twin of it
     pub twin: Option<CorticalIdentifier>,
-    /// Whether it watches the area itself. Otherwise it watches a twin of it or another memory area that forgets
+    /// Whether it watches the area itself, or is it. Otherwise it watches a twin of it or another memory area that forgets
     pub learned_directly: bool,
 }
 
@@ -225,9 +225,16 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// The memory areas whose memories can't stay once these areas have other neurons: those that watch one of them, and those that watch
     /// one of those, as the memories they saw are gone
     fn memory_areas_forgetting(&self, resized: &[CorticalIdentifier]) -> Vec<CorticalIdentifier> {
-        let watching = |area| self.memory_inputs.keys().filter(move |input_id| input_id.source == area).map(|input_id| input_id.memory).collect::<Vec<_>>();
-        let first = self.in_connectome_order(resized.iter().flat_map(|area| watching(*area)).collect());
-        self.with_followers(first, watching)
+        self.with_watching(self.in_connectome_order(resized.iter().flat_map(|area| self.watching(*area)).collect()))
+    }
+
+    fn watching(&self, area: CorticalIdentifier) -> Vec<CorticalIdentifier> {
+        self.memory_inputs.keys().filter(|input_id| input_id.source == area).map(|input_id| input_id.memory).collect()
+    }
+
+    /// The memory areas, and after them those that watch each, and so on
+    fn with_watching(&self, memory_areas: Vec<CorticalIdentifier>) -> Vec<CorticalIdentifier> {
+        self.with_followers(memory_areas, |area| self.watching(area))
     }
 
     /// The memory areas that forget if the area is resized, those that watch the area itself first
@@ -245,6 +252,29 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             .collect();
         forgetting.sort_by_key(|area| !area.learned_directly);
         forgetting
+    }
+
+    /// The memory areas that forget if this one gets another temporal depth: itself first, then those that learned from it, in turn
+    pub(crate) fn memories_forgotten_with_depth(&self, id: &CorticalIdentifier) -> Vec<ForgettingMemoryArea> {
+        let watches_it = |memory: &CorticalIdentifier| self.memory_inputs.contains_key(&CorticalMappingMemoryInputIdentifier { source: *id, memory: *memory });
+        let mut forgetting: Vec<ForgettingMemoryArea> = self
+            .with_watching(vec![*id])
+            .into_iter()
+            .map(|memory| ForgettingMemoryArea { memory, twin: None, learned_directly: memory == *id || watches_it(&memory) })
+            .collect();
+        forgetting.sort_by_key(|area| !area.learned_directly);
+        forgetting
+    }
+
+    /// The memory areas the connectome says forgot, and how many memories each held
+    pub(super) fn named(&self, forgotten: &[ForgottenMemories<FIQ>]) -> Vec<(CorticalIdentifier, u32)> {
+        forgotten
+            .iter()
+            .filter_map(|forgot| {
+                let (memory, _) = self.cortical_areas.iter().find(|(_, (_, context))| context.cortical_area_index == forgot.memory_area)?;
+                Some((*memory, forgot.memories))
+            })
+            .collect()
     }
 
     /// The areas, and after them those that follow from each, and so on. Each area once, as areas can follow from each other in a ring
@@ -344,13 +374,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             // The old neurons went one area after the other, so the others move in that order
             self.move_visualization_starts(moved.freed_start, moved.freed_bytes, moved.visualization_change_counter, &resized);
         }
-        let forgotten = forgotten
-            .iter()
-            .filter_map(|forgot| {
-                let (memory, _) = self.cortical_areas.iter().find(|(_, (_, context))| context.cortical_area_index == forgot.memory_area)?;
-                Some((*memory, forgot.memories))
-            })
-            .collect();
+        let forgotten = self.named(&forgotten);
         for entry in rebuilt {
             if let Some((container, _)) = self.mappings_voxel_to_voxel.get_mut(&entry.mapping) {
                 let Some(old) = container.get_mappings().get(&entry.entry) else { continue };

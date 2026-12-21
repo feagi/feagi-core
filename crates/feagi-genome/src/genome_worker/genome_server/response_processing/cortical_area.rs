@@ -7,7 +7,7 @@ use crate::basis::cortical_area::processing::memory::MEMORIES_OF_AN_UNCAPPED_ARE
 use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedSpawningRequest};
 use crate::basis::cortical_unit::{choices_of_unit, AreaCoding, CorticalUnitSpawnRequest, Frames, Placement, SensorUnit, Unit, UnitArea};
 use crate::data::genomes::designer::{
-    voxel_dimensions, CloneCorticalAreaError, CreateCorticalAreaError, CreateCorticalUnitError, DeleteCorticalAreasError, GenomeConnectomeEditError, GenomeDesigner, MoveGroupsError, NewUnitPlace, ReplaceMappingError, ResizeCorticalAreaError,
+    voxel_dimensions, CloneCorticalAreaError, CreateCorticalAreaError, CreateCorticalUnitError, DeleteCorticalAreasError, ForgettingMemoryArea, GenomeConnectomeEditError, GenomeDesigner, MoveGroupsError, NewUnitPlace, ReplaceMappingError, ResizeCorticalAreaError,
     ResizeNeeded, ResizedForMemories, SetCorticalPropertiesError, UnitAreasMade,
 };
 use crate::genome_worker::genome_server::requests::unit_codes;
@@ -671,13 +671,18 @@ async fn check_cortical_area_changes<FIQ: FeagiIndexQuantization>(
 ) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
     edited_neural_properties(graph, cortical_id, changes)?;
     refuse_out_of_range(graph, cortical_id, changes)?;
-    // Patterns of another length never match again, so no memory may be there yet
+    // Patterns of another length never match again, so the memories go
     if let (Some(depth), Some(properties)) = (changes.temporal_depth, memory_properties(graph, cortical_id)) {
         if depth != u32::from(properties.cortical_properties.temporal_depth.get()) {
-            // One learned between this answer and the edit is kept, but never recalled: nothing worse than a pattern seen once
+            // The connectome looks again when it sets the depth, as one can be learned until then
             let report = graph.query_memory_area(cortical_id).await.map_err(|_| EditCorticalAreaFeagiRequestMessageError::ConnectomeEditFailed)?;
             if report.is_none_or(|report| report.memories > 0) {
-                return Err(EditCorticalAreaFeagiRequestMessageError::TemporalDepthForgetsMemories);
+                if graph.memories_forgotten_with_depth(cortical_id).len() > MOST_AREAS_PER_RESIZE {
+                    return Err(EditCorticalAreaFeagiRequestMessageError::ResizeTooManyAreas { most: MOST_AREAS_PER_RESIZE as u32 });
+                }
+                if resize_memories(changes) == ResizeMemories::Refuse {
+                    return Err(memories_to_forget_for_depth(graph, cortical_id).await);
+                }
             }
         }
     }
@@ -770,11 +775,32 @@ fn resize_memories(changes: &CorticalAreaChanges) -> ResizeMemories {
 
 /// The refusal of a resize that makes memory areas forget, with how many memories each holds now
 async fn memories_to_forget<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, cortical_id: &CorticalIdentifier) -> EditCorticalAreaFeagiRequestMessageError {
-    use EditCorticalAreaFeagiRequestMessageError as Error;
-    let mut memory_areas = heapless::Vec::new();
     let forgetting = graph.memories_forgotten_with(cortical_id);
+    match memory_areas_to_forget(graph, &forgetting).await {
+        Ok((memory_areas, not_listed)) => EditCorticalAreaFeagiRequestMessageError::ResizeForgetsMemories { memory_areas, not_listed },
+        Err(error) => error,
+    }
+}
+
+/// The refusal of a temporal depth that makes memory areas forget, with how many memories each holds now
+async fn memories_to_forget_for_depth<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, cortical_id: &CorticalIdentifier) -> EditCorticalAreaFeagiRequestMessageError {
+    let forgetting = graph.memories_forgotten_with_depth(cortical_id);
+    match memory_areas_to_forget(graph, &forgetting).await {
+        Ok((memory_areas, not_listed)) => EditCorticalAreaFeagiRequestMessageError::TemporalDepthForgetsMemories { memory_areas, not_listed },
+        Err(error) => error,
+    }
+}
+
+/// As many as a refusal has room for, with how many memories each holds now, and how many more there are
+async fn memory_areas_to_forget<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    forgetting: &[ForgettingMemoryArea],
+) -> Result<(heapless::Vec<MemoryAreaToForget, MOST_MEMORY_AREAS_LISTED>, u32), EditCorticalAreaFeagiRequestMessageError> {
+    let mut memory_areas = heapless::Vec::new();
     for area in forgetting.iter().take(MOST_MEMORY_AREAS_LISTED) {
-        let Ok(Some(report)) = graph.query_memory_area(&area.memory).await else { return Error::ConnectomeEditFailed };
+        let Ok(Some(report)) = graph.query_memory_area(&area.memory).await else {
+            return Err(EditCorticalAreaFeagiRequestMessageError::ConnectomeEditFailed);
+        };
         let _ = memory_areas.push(MemoryAreaToForget {
             cortical_id: area.memory.to_base_64(),
             memories: report.memories,
@@ -783,7 +809,7 @@ async fn memories_to_forget<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesig
         });
     }
     let not_listed = u32::try_from(forgetting.len() - memory_areas.len()).unwrap_or(u32::MAX);
-    Error::ResizeForgetsMemories { memory_areas, not_listed }
+    Ok((memory_areas, not_listed))
 }
 
 /// The keys of [`CorticalAreaChanges`] that only a memory area has
@@ -920,6 +946,19 @@ fn too_large<FIQ: FeagiIndexQuantization>(error: &GenomeConnectomeEditError<FIQ>
     Some((needed_bytes.div_ceil(1 << 20), most_bytes.div_ceil(1 << 20)))
 }
 
+fn properties_error<FIQ: FeagiIndexQuantization>(error: SetCorticalPropertiesError<FIQ>) -> EditCorticalAreaFeagiRequestMessageError {
+    use EditCorticalAreaFeagiRequestMessageError as Error;
+    match error {
+        SetCorticalPropertiesError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
+        SetCorticalPropertiesError::MismatchedNeuronModel(_) => Error::UnsupportedNeuronModel,
+        SetCorticalPropertiesError::Connectome(GenomeConnectomeEditError::EngineDamaged) => Error::EngineDamaged,
+        SetCorticalPropertiesError::Connectome(error) => match too_large(&error) {
+            Some((needs_mb, limit_mb)) => Error::BrainTooLarge { needs_mb, limit_mb },
+            None => Error::ConnectomeEditFailed,
+        },
+    }
+}
+
 fn resize_error<FIQ: FeagiIndexQuantization>(error: ResizeCorticalAreaError<FIQ>) -> EditCorticalAreaFeagiRequestMessageError {
     use EditCorticalAreaFeagiRequestMessageError as Error;
     match error {
@@ -964,18 +1003,18 @@ async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
         Some((_, ResizeNeeded::Neurons(_))) => properties.take(),
         Some((_, ResizeNeeded::Nothing | ResizeNeeded::ChannelsOnly(_))) | None => None,
     };
-    if let Some(properties) = properties {
-        graph
-            .set_editable_cortical_properties(cortical_id, properties)
-            .await
-            .map_err(|error| match error {
-                SetCorticalPropertiesError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
-                SetCorticalPropertiesError::MismatchedNeuronModel(_) => Error::UnsupportedNeuronModel,
-                SetCorticalPropertiesError::Connectome(GenomeConnectomeEditError::EngineDamaged) => Error::EngineDamaged,
-                SetCorticalPropertiesError::Connectome(_) => Error::ConnectomeEditFailed,
-            })?;
-    }
     let mut resized = ResizedForMemories::default();
+    if let Some(properties) = properties {
+        resized.forgotten = match graph.set_editable_cortical_properties(cortical_id, properties, resize_memories(changes)).await {
+            Ok(forgotten) => forgotten,
+            // One was learned since the check
+            Err(SetCorticalPropertiesError::Connectome(GenomeConnectomeEditError::Edit(ConnectomeEditError::ConnectomeReshapingError(
+                ConnectomeReshapeError::TemporalDepthForgetsMemories(_),
+            )))) => return Err(memories_to_forget_for_depth(graph, cortical_id).await),
+            Err(error) => return Err(properties_error(error)),
+        };
+    }
+    // A memory area, which has no size, never gets here with one that asks for something
     if let Some(((dimensions, channels), _)) = size {
         resized = graph
             .resize_cortical_area(cortical_id, dimensions, channels, changes.neurons_per_voxel, with_the_size, resize_memories(changes))
