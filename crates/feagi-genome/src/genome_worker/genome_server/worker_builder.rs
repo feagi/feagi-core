@@ -108,6 +108,7 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
         let (cortical_area_req, cortical_area_res) = CorticalAreaRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.cortical_area_request_queue_length);
         let (cortical_mapping_req, cortical_mapping_res) = CorticalMappingRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.cortical_mapping_request_queue_length);
         let (genome_req, genome_res) = GenomeRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.genome_queue_length);
+        let (modulator_req, modulator_res) = ModulatorRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.modulator_queue_length);
         let (morphology_req, morphology_res) = MorphologyRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.morphology_queue_length);
         let (region_req, region_res) = RegionRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.region_queue_length);
 
@@ -118,6 +119,7 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
             cortical_area: cortical_area_req,
             cortical_mapping: cortical_mapping_req,
             genome: genome_req,
+            modulator: modulator_req,
             morphology: morphology_req,
             region: region_req,
         };
@@ -128,6 +130,7 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
             cortical_area: cortical_area_res,
             cortical_mapping: cortical_mapping_res,
             genome: genome_res,
+            modulator: modulator_res,
             morphology: morphology_res,
             region: region_res,
         };
@@ -158,6 +161,7 @@ pub struct WorkerChannelLengths {
     pub cortical_area_request_queue_length: usize,
     pub cortical_mapping_request_queue_length: usize,
     pub genome_queue_length: usize,
+    pub modulator_queue_length: usize,
     pub morphology_queue_length: usize,
     pub region_queue_length: usize,
 }
@@ -171,6 +175,7 @@ impl Default for WorkerChannelLengths {
             cortical_area_request_queue_length: 8,
             cortical_mapping_request_queue_length: 8,
             genome_queue_length: 8,
+            modulator_queue_length: 8,
             morphology_queue_length: 8,
             region_queue_length: 8,
         }

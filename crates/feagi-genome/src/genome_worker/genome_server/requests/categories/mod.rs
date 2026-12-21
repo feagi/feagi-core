@@ -7,6 +7,7 @@ pub mod prelude {
     pub use super::cortical_area::*;
     pub use super::cortical_mapping::*;
     pub use super::genome::*;
+    pub use super::modulator::*;
     pub use super::morphology::*;
     pub use super::region::*;
 }
@@ -19,5 +20,6 @@ pub mod connectome;
 pub mod cortical_area;
 mod cortical_mapping;
 mod genome;
+mod modulator;
 mod morphology;
 mod region;

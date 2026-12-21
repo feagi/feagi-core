@@ -757,7 +757,7 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 }
 
 /// Something that lists a modulator. Exactly one of the two forms
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 pub enum ModulatorUserInfo {
     Area { cortical_area: CorticalIdentifierBase64 },
@@ -1258,7 +1258,7 @@ define_request_message_category! {
                 CorticalAreaNotFound: "No cortical area has that ID",
                 CoreAreaNotDeletable: "Core areas can't be deleted",
                 TwinBelongsToMemory: "The area plays back a memory area, and goes with it",
-                AreaBelongsToModulator: "The area was made by the modulator of its name to start it, and goes with that",
+                AreaBelongsToModulator: "The area was made by a modulator to start it, and goes with that",
                 AreaUsedByAgent: "Something connected to the brain uses the area",
                 EngineRefusedRemoval: "The connectome refuses to remove the area",
                 EngineDamaged: "The connectome can't be edited any more, as an earlier edit left it in an unknown state",
@@ -1282,7 +1282,7 @@ define_request_message_category! {
                 CorticalAreaNotFound: "No cortical area has one of the IDs",
                 CoreAreaNotDeletable: "Core areas can't be deleted",
                 TwinBelongsToMemory: "An area plays back a memory area that is not in the list, and goes with it",
-                AreaBelongsToModulator: "One of the areas was made by the modulator of its name to start it, and goes with that",
+                AreaBelongsToModulator: "One of the areas was made by a modulator to start it, and goes with that",
                 AreaUsedByAgent: "Something connected to the brain uses one of the areas",
                 EngineRefusedRemoval: "The connectome refuses to remove one of the areas",
                 EngineDamaged: "The connectome can't be edited any more, as an earlier edit left it in an unknown state",

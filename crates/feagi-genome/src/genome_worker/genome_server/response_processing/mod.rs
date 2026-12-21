@@ -8,5 +8,6 @@ pub mod genome;
 mod learned_rule;
 mod learning;
 mod memory_rule;
+pub mod modulator;
 pub mod morphology;
 pub mod region;

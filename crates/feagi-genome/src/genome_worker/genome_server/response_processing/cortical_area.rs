@@ -595,13 +595,18 @@ pub(super) fn modulators_without_driver<FIQ: FeagiIndexQuantization>(graph: &Gen
         modulators: modulators.len() as u32,
         first_modulator,
         users: users.len() as u32,
-        first_user: users.first().map(|user| match user {
-            ModulatorUser::Area(area) => ModulatorUserInfo::Area { cortical_area: area.to_base_64() },
-            ModulatorUser::Mapping { source, destination } | ModulatorUser::LearnedMapping { source, destination } => {
-                ModulatorUserInfo::Connection { src_cortical_area: source.to_base_64(), dst_cortical_area: destination.to_base_64() }
-            }
-        }),
+        first_user: users.first().map(modulator_user_info),
     })
+}
+
+/// How programs see something that lists a modulator
+pub(super) fn modulator_user_info(user: &ModulatorUser) -> ModulatorUserInfo {
+    match user {
+        ModulatorUser::Area(area) => ModulatorUserInfo::Area { cortical_area: area.to_base_64() },
+        ModulatorUser::Mapping { source, destination } | ModulatorUser::LearnedMapping { source, destination } => {
+            ModulatorUserInfo::Connection { src_cortical_area: source.to_base_64(), dst_cortical_area: destination.to_base_64() }
+        }
+    }
 }
 
 /// Deletes several areas. All are checked first, so one that can't go refuses all
@@ -954,6 +959,11 @@ fn modulators_error<FIQ: FeagiIndexQuantization>(error: EditModulatorError<FIQ>)
         // The others are not about the list of an area
         EditModulatorError::Connectome(_)
         | EditModulatorError::InUse { .. }
+        | EditModulatorError::KindInUse { .. }
+        | EditModulatorError::NameTaken
+        | EditModulatorError::InvalidCorticalID(_)
+        | EditModulatorError::CollidingCorticalID(_)
+        | EditModulatorError::CollidingModulatorID(_)
         | EditModulatorError::HasDriver
         | EditModulatorError::AreaDrivesAnother(_)
         | EditModulatorError::LearningIntoRewardDriver(_) => Error::ConnectomeEditFailed,

@@ -1,19 +1,22 @@
 //! Editing the modulators of the genome and who lists them, and sending them to the connectome. That takes all of them and all their lists
 //! at once
 
-use super::{GenomeConnectomeEditError, GenomeDesigner};
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use super::{CorticalIDInnerRNGSTD, GenomeConnectomeEditError, GenomeDesigner};
+use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
 use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
 use crate::basis::cortical_area::CorticalSubType;
 use crate::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
 use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
 use crate::basis::modulator::ModulatorID;
-use crate::data::containers::modulator::{check_modulator_list, ModulatorListError};
+use crate::data::containers::cortical_area::CorticalAreaContainer;
+use crate::data::containers::modulator::{check_modulator_list, ModulatorContainer, ModulatorListError};
+use crate::data::containers::GenomeObjectMetadata;
 use crate::data::genomes::genome_builder::modulator_target_of_area;
 use feagi_basis::feagi_id::feagi_id::FeagiID;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorTarget};
+use feagi_connectome::connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorTarget};
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
@@ -92,6 +95,10 @@ pub(crate) enum EditModulatorError<FIQ: FeagiIndexQuantization> {
     /// `users_of_modulator` gives them all
     #[error("The modulator has {users} users, so it can't be deleted. The first is {first:?}")]
     InUse { users: usize, first: ModulatorUser },
+    #[error("The modulator has {users} users, which the new kind may not act on. The first is {first:?}")]
+    KindInUse { users: usize, first: ModulatorUser },
+    #[error("Another modulator has this name")]
+    NameTaken,
     #[error("The modulator watches an area already. Make a new one for another area")]
     HasDriver,
     #[error("Cortical area {0} is the driver of another modulator")]
@@ -103,6 +110,12 @@ pub(crate) enum EditModulatorError<FIQ: FeagiIndexQuantization> {
     /// A brain could learn to reward itself
     #[error("Something learns into cortical area {0}, which would give a reward to something that learns")]
     LearningIntoRewardDriver(CorticalIdentifier),
+    #[error(transparent)]
+    InvalidCorticalID(#[from] CorticalIdentifierParseError),
+    #[error("Tried to insert cortical area of ID {0}, but it already exists")]
+    CollidingCorticalID(CorticalIdentifier),
+    #[error("Tried to insert modulator {0}, but it already exists")]
+    CollidingModulatorID(ModulatorID),
     #[error(transparent)]
     Connectome(#[from] GenomeConnectomeEditError<FIQ>),
 }
@@ -275,34 +288,150 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(resumed?)
     }
 
-    /// Gives a modulator that watches nothing an area to watch: any that no modulator watches or made for itself. Then resumes the connectome.
-    /// No effect is running at first. The genome is unchanged on an error
-    #[allow(dead_code)] // For the requests about modulators, which come later
-    pub(crate) async fn set_modulator_driver(&mut self, id: &ModulatorID, area: CorticalIdentifier) -> Result<(), EditModulatorError<FIQ>> {
+    /// Makes a modulator, then resumes the connectome. `driver` is the area it watches: any that no modulator watches or made for itself.
+    /// Without one it gets an area of its own, in the root region and with its name. Nothing lists it yet, and no effect is running.
+    /// Everything known is checked first, and the genome is unchanged on an error
+    pub(crate) async fn create_modulator(
+        &mut self,
+        name: String,
+        settings: ModulatorSettings,
+        driver: Option<CorticalIdentifier>,
+    ) -> Result<ModulatorID, EditModulatorError<FIQ>> {
         use EditModulatorError as Error;
-        let modulator = self.modulators.get(id).ok_or(Error::ModulatorNotFound(*id))?;
-        if modulator.driver.is_some() {
-            return Err(Error::HasDriver);
+        self.check_name(&name)?;
+        if self.is_engine_damaged {
+            return Err(GenomeConnectomeEditError::EngineDamaged.into());
         }
-        if !self.cortical_areas.contains_key(&area) {
-            return Err(Error::CorticalAreaNotFound(area));
+        if self.modulators.len() >= most_lists::<FIQ>() {
+            return Err(GenomeConnectomeEditError::TooManyModulators.into());
         }
-        if CSTProcessingModulatorDriver::owns_cortical_identifier(&area) || !self.modulators_watching(&[area]).is_empty() {
-            return Err(Error::AreaDrivesAnother(area));
+        if let Some(area) = &driver {
+            self.check_new_driver(area)?;
         }
-        self.set_driver(id, Some(area));
+        let request = CSTProcessingModulatorDriver::new_default_spawning_request_for::<FIQ, NMFeagiLegacyQuantStandard32Bit>(());
+        let own_driver = match driver {
+            Some(_) => None,
+            None => Some(request.roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD)?),
+        };
+        if let Some(area) = own_driver.filter(|area| self.contains_cortical_area_id(area)) {
+            return Err(Error::CollidingCorticalID(area));
+        }
+        let id = ModulatorID::new_random();
+        if self.modulators.contains_key(&id) {
+            return Err(Error::CollidingModulatorID(id));
+        }
+
+        let edit_paused = self.edit_will_pause();
+        let mut result = Ok(());
+        if let Some(area) = own_driver {
+            let metadata = GenomeObjectMetadata::new(name.clone(), String::new());
+            let root = self.root_brain_region.0.hierarchy.root_id;
+            let neurogenesis = request.export_internal_neurogenesis();
+            let container = CorticalAreaContainer::new(metadata, Default::default(), root, neurogenesis, None, None, Vec::new());
+            result = self.insert_cortical_area(area, container).await;
+        }
+        if result.is_ok() {
+            let driver = driver.or(own_driver);
+            self.modulators.insert(id, ModulatorContainer { name, settings, driver });
+            result = self.send_modulators().await;
+            if result.is_err() {
+                self.modulators.remove(&id);
+                if let Some(area) = own_driver.filter(|_| !self.is_engine_damaged) {
+                    // An area that no modulator owns can't stay
+                    self.is_engine_damaged = self.delete_one_cortical_area(&area).await.is_err();
+                }
+            }
+        }
+        let resumed = self.resume_after_edit(edit_paused).await;
+        result?;
+        resumed?;
+        Ok(id)
+    }
+
+    /// Changes the settings of a modulator, then resumes the connectome. A modulator that watches nothing can get a driver as well, any area
+    /// that no modulator watches or made for itself. The driver a modulator has stays. A running effect goes on, unless the duration or the
+    /// pause is another one now: then it ends, as it would last as long as it was started for. The kind only changes while nothing lists
+    /// it. The genome is unchanged on an error
+    pub(crate) async fn change_modulator(
+        &mut self,
+        id: &ModulatorID,
+        settings: ModulatorSettings,
+        driver: Option<CorticalIdentifier>,
+    ) -> Result<(), EditModulatorError<FIQ>> {
+        use EditModulatorError as Error;
+        let before = self.modulators.get(id).ok_or(Error::ModulatorNotFound(*id))?.clone();
+        if before.settings.kind() != settings.kind() {
+            let users = self.users_of_modulator(id);
+            if let Some(first) = users.first() {
+                return Err(Error::KindInUse {
+                    users: users.len(),
+                    first: *first,
+                });
+            }
+        }
+        let new_driver = match (driver, before.driver) {
+            (Some(new), Some(old)) if new != old => return Err(Error::HasDriver),
+            (Some(new), None) => Some(new),
+            _ => None,
+        };
+        if let Some(area) = &new_driver {
+            self.check_new_driver(area)?;
+        }
+        if before.settings == settings && new_driver.is_none() {
+            return Ok(());
+        }
+        if self.is_engine_damaged {
+            return Err(GenomeConnectomeEditError::EngineDamaged.into());
+        }
+        let after = ModulatorContainer {
+            name: before.name.clone(),
+            settings,
+            driver: new_driver.or(before.driver),
+        };
+        self.modulators.insert(*id, after);
         if let Some(area) = self.learning_into_reward_driver(None) {
-            self.set_driver(id, None);
+            self.modulators.insert(*id, before);
             return Err(Error::LearningIntoRewardDriver(area));
         }
+
+        let place = match before.settings.timing() == settings.timing() {
+            true => None,
+            false => self.modulator_places.remove(id),
+        };
         let edit_paused = self.edit_will_pause();
         let sent = self.send_modulators().await;
         if sent.is_err() {
-            self.set_driver(id, None);
+            self.modulators.insert(*id, before);
+            self.modulator_places.extend(place.map(|place| (*id, place)));
         }
         let resumed = self.resume_after_edit(edit_paused).await;
         sent?;
         Ok(resumed?)
+    }
+
+    /// Everything lists it by its ID, so only the name changes. The area it made to be its driver keeps its name
+    pub(crate) fn rename_modulator(&mut self, id: &ModulatorID, name: String) -> Result<(), EditModulatorError<FIQ>> {
+        self.check_name(&name)?;
+        self.modulators.get_mut(id).ok_or(EditModulatorError::ModulatorNotFound(*id))?.name = name;
+        Ok(())
+    }
+
+    fn check_name(&self, name: &str) -> Result<(), EditModulatorError<FIQ>> {
+        match self.modulators.values().any(|modulator| modulator.name == name) {
+            true => Err(EditModulatorError::NameTaken),
+            false => Ok(()),
+        }
+    }
+
+    /// Whether a modulator can be given this area to watch
+    fn check_new_driver(&self, area: &CorticalIdentifier) -> Result<(), EditModulatorError<FIQ>> {
+        if !self.cortical_areas.contains_key(area) {
+            return Err(EditModulatorError::CorticalAreaNotFound(*area));
+        }
+        if CSTProcessingModulatorDriver::owns_cortical_identifier(area) || !self.modulators_watching(&[*area]).is_empty() {
+            return Err(EditModulatorError::AreaDrivesAnother(*area));
+        }
+        Ok(())
     }
 
     pub(super) fn set_driver(&mut self, id: &ModulatorID, driver: Option<CorticalIdentifier>) {
@@ -313,7 +442,6 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Deletes a modulator that nothing lists, and with it the area it made to be its driver, then resumes the connectome. An area that was
     /// there before stays. There is no way to delete one that is in use. Everything is checked first, so a refusal changes nothing
-    #[allow(dead_code)] // For the requests about modulators, which come later
     pub(crate) async fn delete_modulator(&mut self, id: &ModulatorID) -> Result<(), EditModulatorError<FIQ>> {
         use EditModulatorError as Error;
         let modulator = self.modulators.get(id).ok_or(Error::ModulatorNotFound(*id))?.clone();

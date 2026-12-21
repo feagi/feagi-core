@@ -42,7 +42,13 @@ impl Rig {
     }
 
     fn watch(&mut self, modulator: ModulatorID, area: CorticalIdentifier) -> Result<(), EditError> {
-        block_on_thread(self.designer.set_modulator_driver(&modulator, area))
+        let settings = self
+            .designer
+            .get_modulators()
+            .get(&modulator)
+            .ok_or(EditError::ModulatorNotFound(modulator))?
+            .settings;
+        block_on_thread(self.designer.change_modulator(&modulator, settings, Some(area)))
     }
 
     /// Runs bursts up to this one, and gives the fires of the areas in each of them, as pairs of a burst and an area
@@ -837,6 +843,120 @@ fn a_brain_whose_lists_can_not_be_put_back_stays_paused() {
             Err(EditError::Connectome(GenomeConnectomeEditError::EngineDamaged))
         ));
     }
+}
+
+//endregion
+
+//region Making and changing modulators
+
+impl Rig {
+    fn create(&mut self, name: &str, settings: ModulatorSettings, driver: Option<CorticalIdentifier>) -> Result<ModulatorID, EditError> {
+        block_on_thread(self.designer.create_modulator(name.to_string(), settings, driver))
+    }
+
+    fn change(&mut self, modulator: ModulatorID, settings: ModulatorSettings) -> Result<(), EditError> {
+        block_on_thread(self.designer.change_modulator(&modulator, settings, None))
+    }
+
+    /// Runs bursts up to this one, and gives what the modulator says after each
+    fn signals_of(&mut self, modulator: ModulatorID, from: usize, to: usize) -> Vec<f32> {
+        (from..to)
+            .map(|_| {
+                self.burst();
+                self.signal(modulator)
+            })
+            .collect()
+    }
+}
+
+/// It gets an area of its own in the root region, which has to be connected. Then it does what one from a file does
+#[test]
+fn a_modulator_made_in_a_running_brain_opens_a_connection_like_one_from_a_file() {
+    let (mut rig, it) = load();
+    let gate = settings(ModulatorKind::Gate, 100.0, OPEN as u16, 1);
+    // Refused at any step, nothing is left of it
+    let mut before = dump(&rig.designer);
+    let counter = rig.designer.get_visualization_change_counter();
+    rig.refuse(&[Refused::Modulators]);
+    assert!(matches!(rig.create("New", gate, None), Err(EditError::Connectome(_))));
+    // Only the counter shows that an area came and went
+    before = before.replace(&format!("{counter:?}"), &format!("{:?}", rig.designer.get_visualization_change_counter()));
+    assert_eq!(dump(&rig.designer), before);
+
+    let new = rig.create("New", gate, None).unwrap();
+    let driver = rig.designer.get_modulators()[&new].get_own_driver().unwrap();
+    let (area, _) = &rig.designer.cortical_areas[&driver];
+    assert_eq!(
+        (area.metadata.name.as_str(), rig.designer.is_root_region_id(&area.parent_region)),
+        ("New", Some(true))
+    );
+    rig.replace(it.clock, driver, &[rule(1.0)]).unwrap();
+    rig.replace(it.power, it.gated, &[with_modulators(FEED, &[new])]).unwrap();
+    let fires = rig.run(0, BURSTS);
+    assert_eq!(of(&fires, it.gated), gated_fires(BURSTS));
+
+    // Its area goes with it, once nothing uses it
+    assert!(matches!(rig.delete_modulator(new), Err(EditError::InUse { users: 1, .. })));
+    rig.replace(it.power, it.gated, &[rule(FEED)]).unwrap();
+    rig.delete_modulator(new).unwrap();
+    assert!(!rig.designer.cortical_areas.contains_key(&driver));
+    rig.run(0, 3);
+}
+
+#[test]
+fn a_modulator_is_made_on_an_area_that_no_other_one_watches() {
+    let (mut rig, it) = load();
+    let gain = settings(ModulatorKind::TransmissionGain, 50.0, 1, 0);
+    let before = dump(&rig.designer);
+    assert!(matches!(rig.create("Gate", gain, None), Err(EditError::NameTaken)));
+    // Clock starts Hold already, and nothing else may use what a modulator made
+    for taken in [it.clock, it.gate_driver] {
+        assert!(matches!(rig.create("New", gain, Some(taken)), Err(EditError::AreaDrivesAnother(area)) if area == taken));
+    }
+    let nowhere = area_number(99);
+    assert!(matches!(rig.create("New", gain, Some(nowhere)), Err(EditError::CorticalAreaNotFound(area)) if area == nowhere));
+    assert_eq!(dump(&rig.designer), before);
+
+    let new = rig.create("New", gain, Some(it.gear)).unwrap();
+    assert_eq!(rig.designer.get_modulators()[&new].get_own_driver(), None);
+    // Gear fires in every burst from burst 1 on
+    assert_eq!(rig.signals_of(new, 0, 4), [0.0, 0.5, 0.5, 0.5]);
+    rig.delete_modulator(new).unwrap();
+    assert!(rig.designer.cortical_areas.contains_key(&it.gear));
+}
+
+/// Its driver fires in bursts 12 and 22, and the effect is there from the same burst on
+#[test]
+fn a_change_of_strength_acts_at_once_and_a_change_of_time_ends_the_effect() {
+    let gate = |percent, duration| settings(ModulatorKind::Gate, percent, duration, 1);
+    let (mut rig, it) = load();
+    assert_eq!(rig.signals_of(it.gate, 0, 14)[11..], [0.0, 1.0, 1.0]);
+    rig.change(it.gate, gate(50.0, OPEN as u16)).unwrap();
+    assert_eq!(rig.signals_of(it.gate, 14, 23), [0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5]);
+    rig.change(it.gate, gate(50.0, 2)).unwrap();
+    assert_eq!(
+        rig.signals_of(it.gate, 23, 35),
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.0]
+    );
+}
+
+#[test]
+fn a_refused_change_leaves_the_effect_running() {
+    let (mut rig, it) = load();
+    rig.run(0, 14);
+    let before = dump(&rig.designer);
+    rig.refuse(&[Refused::Modulators]);
+    assert!(rig.change(it.gate, settings(ModulatorKind::Gate, 50.0, 2, 0)).is_err());
+    assert_eq!(dump(&rig.designer), before);
+    assert_eq!(rig.signals_of(it.gate, 14, 23), [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+
+    // Another kind may not act on what lists it
+    let gain = settings(ModulatorKind::TransmissionGain, 50.0, 1, 0);
+    assert!(matches!(rig.change(it.gate, gain), Err(EditError::KindInUse { users: 1, .. })));
+    assert_eq!(dump(&rig.designer), before);
+    rig.replace(it.power, it.gated, &[rule(FEED)]).unwrap();
+    rig.change(it.gate, gain).unwrap();
+    assert_eq!(rig.designer.get_modulators()[&it.gate].settings, gain);
 }
 
 //endregion

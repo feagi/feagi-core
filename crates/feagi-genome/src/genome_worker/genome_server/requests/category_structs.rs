@@ -15,6 +15,7 @@ define_request_category_group! {
         cortical_area: CorticalAreaRequestCategory,
         cortical_mapping: CorticalMappingRequestCategory,
         genome: GenomeRequestCategory,
+        modulator: ModulatorRequestCategory,
         morphology: MorphologyRequestCategory,
         region: RegionRequestCategory,
     }

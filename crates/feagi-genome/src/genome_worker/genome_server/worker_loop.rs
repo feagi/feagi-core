@@ -11,6 +11,7 @@ use crate::genome_worker::genome_server::response_processing::connectome::connec
 use crate::genome_worker::genome_server::response_processing::cortical_area::cortical_area_response;
 use crate::genome_worker::genome_server::response_processing::cortical_mapping::cortical_mapping_response;
 use crate::genome_worker::genome_server::response_processing::genome::genome_response;
+use crate::genome_worker::genome_server::response_processing::modulator::modulator_response;
 use crate::genome_worker::genome_server::response_processing::morphology::morphology_response;
 use crate::genome_worker::genome_server::response_processing::region::region_response;
 use crate::genome_worker::genome_server::unit_areas::UnitAreasResponder;
@@ -67,7 +68,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
     let mut learned_mapping_log = LearnedMappingLog::default();
 
     let mut commands = FeagiWorkerCommandRouter::new(GenomeManagerCommandHandler, responder);
-    let GenomeManagerResponders { agent, burst_engine, connectome, cortical_area, cortical_mapping, genome, morphology, region } = genome_request_responders;
+    let GenomeManagerResponders { agent, burst_engine, connectome, cortical_area, cortical_mapping, genome, modulator, morphology, region } = genome_request_responders;
 
     loop {
         let ControlFlow::Continue(mut busy) = commands.try_handle_next().await else {
@@ -89,6 +90,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         busy |= cortical_area_response(&cortical_area, &mut designer_genome).await;
         busy |= cortical_mapping_response(&cortical_mapping, &mut designer_genome).await;
         busy |= genome_response(&genome).await;
+        busy |= modulator_response(&modulator, &mut designer_genome).await;
         busy |= morphology_response(&morphology, &mut designer_genome).await;
         busy |= region_response(&region, &mut designer_genome).await;
         busy |= unit_areas.as_ref().is_some_and(|unit_areas| unit_areas.answer_next(&mut designer_genome));

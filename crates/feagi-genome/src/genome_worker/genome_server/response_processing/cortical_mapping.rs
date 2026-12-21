@@ -473,7 +473,7 @@ pub(super) fn rules_of_mapping<FIQ: FeagiIndexQuantization>(
 }
 
 /// The 64 bit number whose shortest decimal is the same as that of the 32 bit number: 0.1 for the 32 bit 0.1
-fn shortest_decimal(number: f32) -> f64 {
+pub(super) fn shortest_decimal(number: f32) -> f64 {
     number.to_string().parse().unwrap_or(f64::from(number))
 }
 
