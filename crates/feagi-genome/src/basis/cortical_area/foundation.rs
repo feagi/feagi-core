@@ -8,7 +8,9 @@ use crate::basis::cortical_area::CSTSpawningRequestTag;
 use crate::basis::cortical_area::{CSTConsume, CSTMap, CSTMapRef, CSTNeurogenesisTag, CSTPayloadTag, CSTRead, CorticalSubType, CorticalTypedEnum};
 use serde::{Deserialize, Serialize};
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+#[cfg(feature = "alloc")]
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
 //region Cortical Type
 
 pub const CORTICAL_TYPE_FOUNDATION_ID_BYTE: u8 = b'_'; // 95, using this for compatibility reasons

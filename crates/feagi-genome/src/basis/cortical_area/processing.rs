@@ -8,7 +8,9 @@ use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::CSTSpawningRequestTag;
 use crate::basis::cortical_area::{CSTConsume, CSTMap, CSTMapRef, CSTNeurogenesisTag, CSTPayloadTag, CSTRead, CorticalSubType, CorticalTypedEnum};
 use serde::{Deserialize, Serialize};
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+#[cfg(feature = "alloc")]
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
 // TODO this is very noisy in this file, yes, but these will be migrated to macros eventually
 
 //region Cortical Type
@@ -557,8 +559,10 @@ pub mod memory {
     use crate::basis::cortical_area::processing::{CTProcessingEnum, CorticalIdentifierProcessing, CorticalTypeProcessing};
     use crate::basis::cortical_area::{
         CSTNMMap, CSTNMMapRef, CSTPayloadTag, CorticalAllowedRegions, CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM, CorticalTypedEnum,
-        CorticalTypedStorageOrGenerator, NeuronLayoutGateKeeperLinear, SizedLinearLayoutDefault,
+        NeuronLayoutGateKeeperLinear, SizedLinearLayoutDefault,
     };
+    #[cfg(feature = "alloc")]
+    use crate::basis::cortical_area::CorticalTypedStorageOrGenerator;
     use core::num::{NonZeroU16, NonZeroU32};
     use feagi_basis::neurons::CorticalAreaNeuronPotential;
     use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
@@ -567,8 +571,10 @@ pub mod memory {
     use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
     #[cfg(feature = "alloc")]
     use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
-    use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
-    use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMPayloadTag};
+    use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
+    #[cfg(feature = "alloc")]
+    use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+    use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMPayloadTag};
     use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::{NMMemoryFireHashingQuantEnum, NMMemoryFireHashingQuantKind};
@@ -832,6 +838,7 @@ pub mod memory {
     /// generator also gets its counters, its learning switch and its neuron data back to their
     /// defaults, as a genome holds the design of a brain and no memories, and a clock or a birth
     /// number from a file means nothing. Stored neuron data stays as it is
+    #[cfg(feature = "alloc")]
     pub(crate) fn prepare_new_memory_area<FIQ: FeagiIndexQuantization>(neurogenesis: &mut CorticalTypedStorageOrGenerator<FIQ>) -> Result<(), MemoryAreaProblem> {
         let CorticalTypedEnum::Processing(CTProcessingEnum::Memory(CSTProcessingMemoryNMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(method)))) =
             neurogenesis
@@ -849,6 +856,7 @@ pub mod memory {
         Ok(())
     }
 
+    #[cfg(feature = "alloc")]
     fn check_memory_area<FIQ: FeagiIndexQuantization, M: NeurogenesisMethod<FIQ, NMMemoryFireHashingQuantStandard32Bit>>(method: &M) -> Result<(), MemoryAreaProblem> {
         let slots = method.get_neuron_layout().get_number_neurons_to_allocate_for();
         if slots.is_zero() {

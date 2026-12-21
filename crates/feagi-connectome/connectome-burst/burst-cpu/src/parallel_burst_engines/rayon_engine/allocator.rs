@@ -386,10 +386,10 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         let kept_bursts = data.firing.spike_train_bursts(index);
         if spike_train_bursts > kept_bursts {
             let neurons = engine_end.quant_to_usize() - engine_start.quant_to_usize();
-            data.estimate_held()
-                .items(neurons, bytes_per_spike_train(spike_train_bursts) - bytes_per_spike_train(kept_bursts))
-                .check::<FIQ>(self.most_bytes())
-                .map_err(|_| ConnectomeEditError::GeneralEngineFailure("Spike trains this long would go over the memory limit", false))?;
+            let needed = data.estimate_held().items(neurons, bytes_per_spike_train(spike_train_bursts) - bytes_per_spike_train(kept_bursts));
+            if !needed.fits(self.most_bytes()) {
+                return Err(ConnectomeEditError::GeneralEngineFailure("Spike trains this long would go over the memory limit", false));
+            }
         }
 
         let table = data.table_cortical.cortical_lookups.get_mut(*index).ok_or_else(missing)?;

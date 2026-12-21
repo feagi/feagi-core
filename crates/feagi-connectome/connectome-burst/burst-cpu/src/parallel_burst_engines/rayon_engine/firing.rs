@@ -163,7 +163,6 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
 
     /// Keeps spike trains of an area that reach back at least `bursts`. What they hold already stays: a train
     /// that gets longer reads as silent where it reached no further before. Only between bursts
-    #[cfg(feature = "allow-reshape-edits")]
     pub(super) fn keep_spike_trains(
         &mut self,
         area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
@@ -183,7 +182,6 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
     }
 
     /// Puts the trains of all areas next to each other again, taking over what each neuron's train held
-    #[cfg(feature = "allow-reshape-edits")]
     fn lay_out_trains(&mut self, mut places: Vec<Option<SpikeTrainPlace>>) {
         let mut words = vec![];
         for (index, place) in places.iter_mut().enumerate() {

@@ -7,7 +7,9 @@ use crate::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
 use crate::basis::cortical_area::CSTSpawningRequestTag;
 use crate::basis::cortical_area::{CSTConsume, CSTMap, CSTMapRef, CSTNeurogenesisTag, CSTPayloadTag, CSTRead, CorticalSubType, CorticalTypedEnum};
 use serde::{Deserialize, Serialize};
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+#[cfg(feature = "alloc")]
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
 // TODO this is very noisy in this file, yes, but these will be migrated to macros eventually
 
 //region Cortical Type

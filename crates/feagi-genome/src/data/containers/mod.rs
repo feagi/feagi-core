@@ -1,4 +1,6 @@
+#[cfg(feature = "std")]
 pub mod brain_region;
+#[cfg(feature = "std")]
 pub mod cortical_area;
 
 // TODO we should make containers part of the type its containing, like we already did for connectivity rules

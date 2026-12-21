@@ -6,6 +6,7 @@ use crate::parallel_burst_engines::rayon_engine::connectome::{
     RayonTableAxonBundleElement, RayonTableCorticalElement,
 };
 use crate::shared_structs::{NeuronInputSlots, PerNeuronUbiquitousFlags};
+#[cfg(feature = "allow-reshape-edits")]
 use burst_basis::connectome_reshaping::ConnectomeReshapeError;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -44,12 +45,18 @@ impl Estimate {
         self.0.unwrap_or(u64::MAX)
     }
 
+    /// If the sum is at most `most`. Never after an overflow
+    pub(super) fn fits(&self, most: u64) -> bool {
+        self.0.is_some_and(|needed| needed <= most)
+    }
+
     /// Refuses a sum over `most`, and every sum that overflowed
+    #[cfg(feature = "allow-reshape-edits")]
     pub(super) fn check<FIQ: FeagiIndexQuantization>(self, most: u64) -> Result<(), ConnectomeReshapeError<FIQ>> {
-        match self.0 {
-            Some(needed) if needed <= most => Ok(()),
-            _ => Err(ConnectomeReshapeError::WouldExceedMemory { needed_bytes: self.needed(), most_bytes: most }),
+        if self.fits(most) {
+            return Ok(());
         }
+        Err(ConnectomeReshapeError::WouldExceedMemory { needed_bytes: self.needed(), most_bytes: most })
     }
 }
 
@@ -163,7 +170,7 @@ pub(super) fn bytes_of_bundle_table_element<FIQ: FeagiIndexQuantization>() -> us
     core::mem::size_of::<RayonTableAxonBundleElement<FIQ>>()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "allow-reshape-edits"))]
 mod tests {
     use super::*;
     use connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
