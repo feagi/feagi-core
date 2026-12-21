@@ -61,9 +61,9 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditLearn
         let switch = match edit.target {
             LearningTarget::MemoryArea(index) => {
                 let Some(area) = data.memory_areas.areas.iter().find(|area| area.cortical_index == index) else {
-                    return Err(match self.area_details(&index) {
-                        Ok(_) => ConnectomeEditError::LearningTargetDoesNotLearn,
-                        Err(_) => missing,
+                    return Err(match self.cortical_areas.get(index.quant_to_usize()).and_then(Option::as_ref) {
+                        Some(_) => ConnectomeEditError::LearningTargetDoesNotLearn,
+                        None => missing,
                     });
                 };
                 let element = data.cortical_model_data.memory_fire_hashing_32_bit.get_mut(area.cortical_quant_index);
