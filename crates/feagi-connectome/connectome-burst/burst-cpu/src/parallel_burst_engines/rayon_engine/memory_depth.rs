@@ -2,15 +2,15 @@
 
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
-use crate::parallel_burst_engines::rayon_engine::memory_limit::{Estimate, bytes_per_spike_train};
+use crate::parallel_burst_engines::rayon_engine::memory_limit::{bytes_per_spike_train, Estimate};
 use burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditHandler};
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantMemoryTemporalDepthSet, ConnectomeReshapeStep, ConnectomeReshapeStepHandler,
-    ConnectomeReshapeStepMemoryTemporalDepthSet, ForgottenMemories, MOST_AREAS_PER_RESIZE, ResizeMemories,
+    ConnectomeReshapeStepMemoryTemporalDepthSet, ForgottenMemories, ResizeMemories, MOST_AREAS_PER_RESIZE,
 };
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
+use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;

@@ -1,21 +1,21 @@
 //! Another temporal depth for a memory area that has a twin, learned mappings and a memory area behind it. It forgets, and then goes on as
 //! one that was made with the new depth. The brain is that of the tests of forgetting
 
-use super::area_removal_tests::{Brain, RemoveError, compare_runs, memory_neurogenesis, some_fire_everywhere};
+use super::area_removal_tests::{compare_runs, memory_neurogenesis, some_fire_everywhere, Brain, RemoveError};
 use super::learned_links_tests::{links, memories};
 use super::memory_clear_tests::{
-    APART, FIRST, LEARNED, ORDINARY, OTHER_SOURCE, OTHER_TWIN, SECOND, SOURCE, TWIN_FIRST, WATCHES_FIRST, brain_with_depth,
+    brain_with_depth, APART, FIRST, LEARNED, ORDINARY, OTHER_SOURCE, OTHER_TWIN, SECOND, SOURCE, TWIN_FIRST, WATCHES_FIRST,
 };
 use super::plastic_synapses_tests::Fiq;
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeError, ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, MOST_AREAS_PER_RESIZE, ResizeMemories,
+    ConnectomeReshapeError, ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ResizeMemories, MOST_AREAS_PER_RESIZE,
 };
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
+use connectome_basis::neuron_models::neuron_models::NMEnum;
 use feagi_basis::parallelism::block_on_thread;
 
 /// Shorter and longer than the 3 the area has, and longer than one word of a spike train

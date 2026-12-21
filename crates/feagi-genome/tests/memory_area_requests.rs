@@ -429,14 +429,21 @@ fn a_source_is_only_resized_once_the_caller_lets_the_memories_go() {
 }
 
 fn memories_held(brain: &mut RealBrain, memory: &str) -> u64 {
-    brain.memory_detail(memory, None, None).unwrap()["total_memory_neuron_ids"].as_u64().unwrap()
+    brain.memory_detail(memory, None, None).unwrap()["total_memory_neuron_ids"]
+        .as_u64()
+        .unwrap()
 }
 
 #[test]
 fn another_temporal_depth_is_only_set_once_the_caller_lets_the_memories_go() {
     let (genome, layout) = genome(4, 3, numbers(7));
     let mut brain = RealBrain::start(genome);
-    let create = |brain: &mut RealBrain| brain.create(&layout.region, [1, 1, 1], Some("MEMORY")).unwrap()["cortical_id"].as_str().unwrap().to_string();
+    let create = |brain: &mut RealBrain| {
+        brain.create(&layout.region, [1, 1, 1], Some("MEMORY")).unwrap()["cortical_id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
     let [memory, behind, further, apart] = [(); 4].map(|_| create(&mut brain));
     // Power feeds it, so it fires
     let source = base_64(&layout.areas[0].0).as_str().to_string();
@@ -462,35 +469,58 @@ fn another_temporal_depth_is_only_set_once_the_caller_lets_the_memories_go() {
     for (changes, wanted) in [
         // A program that doesn't know the field, or says no. The other changes go with the depth, or not at all
         (json!({"temporal_depth": 5}), asked.clone()),
-        (json!({"temporal_depth": 5, "forget_memories": null, "cortical_name": "Other"}), asked.clone()),
-        (json!({"temporal_depth": 5, "forget_memories": false, "neuron_init_lifespan": 33}), asked.clone()),
+        (
+            json!({"temporal_depth": 5, "forget_memories": null, "cortical_name": "Other"}),
+            asked.clone(),
+        ),
+        (
+            json!({"temporal_depth": 5, "forget_memories": false, "neuron_init_lifespan": 33}),
+            asked.clone(),
+        ),
         // With a go, but something else can't be done
-        (json!({"temporal_depth": 5, "forget_memories": true, "cortical_dimensions": [2, 1, 1]}), json!("ResizeAreaFeedsMemory")),
-        (json!({"temporal_depth": 5, "forget_memories": true, "neurons_per_voxel": 2}), json!("DensityNotSupported")),
+        (
+            json!({"temporal_depth": 5, "forget_memories": true, "cortical_dimensions": [2, 1, 1]}),
+            json!("ResizeAreaFeedsMemory"),
+        ),
+        (
+            json!({"temporal_depth": 5, "forget_memories": true, "neurons_per_voxel": 2}),
+            json!("DensityNotSupported"),
+        ),
     ] {
         assert_eq!(brain.edit(&memory, changes.clone()).unwrap_err(), wanted, "{changes}");
         assert_eq!(everything(&mut brain), before, "{changes}");
     }
     brain.edit(&memory, json!({"temporal_depth": 0, "forget_memories": true})).unwrap_err();
     // One of several that lacks a go refuses them all
-    let both = json!({"cortical_id_list": [source, memory], "temporal_depth": null, "neuron_fire_threshold": 0.5, memory.as_str(): {"temporal_depth": 5}});
+    let both =
+        json!({"cortical_id_list": [source, memory], "temporal_depth": null, "neuron_fire_threshold": 0.5, memory.as_str(): {"temporal_depth": 5}});
     assert_eq!(brain.edit_multi(both).unwrap_err(), asked);
     assert_eq!(everything(&mut brain), before);
     // The depth it has asks for nothing, with or without a go
     for go in [true, false] {
-        let reply = brain.edit(&memory, json!({"temporal_depth": before.0[0].1["temporal_depth"], "forget_memories": go})).unwrap();
+        let reply = brain
+            .edit(&memory, json!({"temporal_depth": before.0[0].1["temporal_depth"], "forget_memories": go}))
+            .unwrap();
         assert!(reply.get("forgotten_memories").is_none(), "{reply}");
         assert_eq!(everything(&mut brain), before);
     }
 
     // With the go everything goes in one step
     brain.steps_sent();
-    let reply = brain.edit(&memory, json!({"temporal_depth": 5, "forget_memories": true, "neuron_init_lifespan": 33, "cortical_name": "Other"})).unwrap();
+    let reply = brain
+        .edit(
+            &memory,
+            json!({"temporal_depth": 5, "forget_memories": true, "neuron_init_lifespan": 33, "cortical_name": "Other"}),
+        )
+        .unwrap();
     assert_eq!(brain.steps_sent(), 1);
     let mut forgotten = reply["forgotten_memories"].as_array().unwrap().clone();
     forgotten.sort_by_key(|area| all.iter().position(|id| area["cortical_id"] == **id));
     assert_eq!(forgotten, [0, 1, 2].map(|area| json!({"cortical_id": all[area], "memories": held[area]})));
-    assert_has(&brain.area_properties(&memory), &json!({"temporal_depth": 5, "neuron_init_lifespan": 33, "cortical_name": "Other"}));
+    assert_has(
+        &brain.area_properties(&memory),
+        &json!({"temporal_depth": 5, "neuron_init_lifespan": 33, "cortical_name": "Other"}),
+    );
     assert_eq!([&memory, &behind, &further].map(|id| memories_held(&mut brain, id)), [0, 0, 0]);
     // What learned from the same source, but not from the area, keeps its own
     let (areas, _) = everything(&mut brain);
@@ -508,8 +538,15 @@ fn another_temporal_depth_is_only_set_once_the_caller_lets_the_memories_go() {
     for id in [&memory, &behind, &further] {
         wait_for_memories(&mut brain, id);
     }
-    let reply = brain.edit_multi(json!({"cortical_id_list": [memory, apart], "temporal_depth": 3, "forget_memories": true})).unwrap();
-    let mut forgot: Vec<_> = reply["forgotten_memories"].as_array().unwrap().iter().map(|area| area["cortical_id"].as_str().unwrap()).collect();
+    let reply = brain
+        .edit_multi(json!({"cortical_id_list": [memory, apart], "temporal_depth": 3, "forget_memories": true}))
+        .unwrap();
+    let mut forgot: Vec<_> = reply["forgotten_memories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|area| area["cortical_id"].as_str().unwrap())
+        .collect();
     let mut wanted = all.map(|id| id.as_str());
     forgot.sort_unstable();
     wanted.sort_unstable();
@@ -525,7 +562,12 @@ fn another_temporal_depth_is_only_set_once_the_caller_lets_the_memories_go() {
 fn a_refusal_of_a_temporal_depth_counts_the_memory_areas_it_has_no_room_for() {
     let (genome, layout) = genome(4, 3, numbers(7));
     let mut brain = RealBrain::start(genome);
-    let create = |brain: &mut RealBrain| brain.create(&layout.region, [1, 1, 1], Some("MEMORY")).unwrap()["cortical_id"].as_str().unwrap().to_string();
+    let create = |brain: &mut RealBrain| {
+        brain.create(&layout.region, [1, 1, 1], Some("MEMORY")).unwrap()["cortical_id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
     let source = base_64(&layout.areas[0].0).as_str().to_string();
     let memory = create(&mut brain);
     brain.edit_mapping_properties(&source, &memory, json!([memory_rule()])).unwrap();
