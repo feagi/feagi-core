@@ -4,8 +4,8 @@
 use super::*;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelBuilder, FeagiChannelTransmitter};
 use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
-use feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstLoopNeuronIo, create_neuron_io_channels};
-use feagi_core::runtimes::brain_server::peripheral_worker::{PeripheralWorker, start_peripheral_worker};
+use feagi_connectome::connectome_burst::burst_basis::neuron_io::{create_neuron_io_channels, BurstLoopNeuronIo};
+use feagi_core::runtimes::brain_server::peripheral_worker::{start_peripheral_worker, PeripheralWorker};
 use feagi_genome::genome_worker::genome_server::unit_areas::{
     UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
 };

@@ -5,7 +5,7 @@ use feagi_interop::node::feagi_node_id::FeagiNodeID;
 use feagi_pns::keys::registration_key;
 use feagi_pns::registration::AgentRegistrationRequest;
 use feagi_pns::registry::MAX_AGENTS;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::io::{Read, Write};
 
 /// Longer than a registration takes to end, so that an area that is free after it was never locked for good
