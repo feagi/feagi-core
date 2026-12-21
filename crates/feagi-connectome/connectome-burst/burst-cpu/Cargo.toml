@@ -78,6 +78,11 @@ harness = false
 required-features = ["rayon", "allow-reshape-edits"]
 
 [[bench]]
+name = "kept_charges"
+harness = false
+required-features = ["rayon", "allow-reshape-edits"]
+
+[[bench]]
 name = "learned_links"
 harness = false
 required-features = ["rayon", "allow-reshape-edits"]

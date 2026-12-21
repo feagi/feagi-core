@@ -36,14 +36,7 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport> BurstEng
         area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
         mut read: impl FnMut(CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>),
     ) -> Result<(), NeuronIoError> {
-        self.check_area_exists(area)?;
-        let element = self
-            .rayon_data
-            .table_cortical
-            .cortical_lookups
-            .get(area)
-            .ok_or(NeuronIoError::UnknownArea)?;
-        let number_neurons = number_neurons(element)?;
+        let (element, number_neurons) = self.existing_area(area)?;
         let start = element.engine_neuron_start.quant_to_usize();
         // Nothing changes these flags between the neuron dynamics of one burst and the next
         let flags = &self.rayon_data.phase_2_neuron_dynamics.neuron_flags.store()[start..start + number_neurons];
@@ -52,6 +45,27 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport> BurstEng
         }
         Ok(())
     }
+
+    fn keep_charges(&mut self, areas: &[EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>]) {
+        // Taken out while the rest of self is looked at
+        let mut kept = core::mem::take(&mut self.rayon_data.areas_with_charges);
+        kept.choose(areas.iter().filter_map(|area| Some((*area, self.existing_area(*area).ok()?.1))));
+        self.rayon_data.areas_with_charges = kept;
+    }
+
+    fn for_each_fired_neuron_with_charge(
+        &self,
+        area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        mut read: impl FnMut(CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>, f32),
+    ) -> Result<(), NeuronIoError> {
+        let (_, number_neurons) = self.existing_area(area)?;
+        let kept = &self.rayon_data.areas_with_charges;
+        let start = kept.start_of(area, number_neurons).ok_or(NeuronIoError::ChargesNotKept)?;
+        self.for_each_fired_neuron(area, |neuron| {
+            let charge = kept.charges.charge(start + neuron.quant_to_usize());
+            read(neuron, charge);
+        })
+    }
 }
 
 impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport> CPURayonBurstEngine<FIQ, VIS> {
@@ -59,6 +73,21 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport> CPURayon
     fn check_area_exists(&self, area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>) -> Result<(), NeuronIoError> {
         let place = self.connectome_allocator.cortical_areas.get(area.quant_to_usize());
         place.and_then(Option::as_ref).map(|_| ()).ok_or(NeuronIoError::UnknownArea)
+    }
+
+    /// An area and how many neurons it has
+    fn existing_area(
+        &self,
+        area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    ) -> Result<(&RayonTableCorticalElement<FIQ>, usize), NeuronIoError> {
+        self.check_area_exists(area)?;
+        let element = self
+            .rayon_data
+            .table_cortical
+            .cortical_lookups
+            .get(area)
+            .ok_or(NeuronIoError::UnknownArea)?;
+        Ok((element, number_neurons(element)?))
     }
 }
 

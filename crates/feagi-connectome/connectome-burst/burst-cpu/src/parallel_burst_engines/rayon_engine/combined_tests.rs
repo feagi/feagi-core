@@ -135,7 +135,7 @@ pub(super) fn add_memory(engine: &mut Engine, source: Area) -> Area {
 }
 
 /// Plays back what `memory` saw in `source`. Nothing else can make it fire
-fn add_twin(engine: &mut Engine, source: (Area, usize), memory: Area) -> Area {
+pub(super) fn add_twin(engine: &mut Engine, source: (Area, usize), memory: Area) -> Area {
     let twin = add_area(engine, source.1, 1.0);
     let replay = ConnectomeReshapeStepMemoryReplayAdd {
         source_index: source.0,

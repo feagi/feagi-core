@@ -8,7 +8,7 @@ use connectome_burst::burst_basis::burst_engine::BurstEngine;
 use connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
 use connectome_burst::burst_basis::neuron_io::{
     create_neuron_io_channels, BurstEngineNeuronIo, BurstInputArea, BurstLoopState, BurstOutputChoice, NeuronIoError, NeuronSignal,
-    PeripheralNeuronIo, BURST_INPUT_CHANNEL_SLOTS,
+    PeripheralNeuronIo, WatchedArea, BURST_INPUT_CHANNEL_SLOTS,
 };
 use connectome_burst::burst_basis::visualization::{AllocVisualizationTransmitter, BurstEngineVisualizationFull};
 use connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
@@ -37,6 +37,7 @@ struct Mirror {
     real: Real,
     input: Vec<(usize, NeuronSignal<Fiq>)>,
     last_burst: Vec<(usize, NeuronSignal<Fiq>)>,
+    with_charges: Vec<usize>,
 }
 
 impl BurstEngine<Fiq, Visualization> for Mirror {
@@ -54,6 +55,7 @@ impl BurstEngine<Fiq, Visualization> for Mirror {
             real: Real::init_burst_engine(parameters, index, transmitter).await?,
             input: Vec::new(),
             last_burst: Vec::new(),
+            with_charges: Vec::new(),
         })
     }
 
@@ -87,6 +89,23 @@ impl BurstEngineNeuronIo<Fiq> for Mirror {
             .for_each(|(_, signal)| read(signal.neuron));
         Ok(())
     }
+
+    fn keep_charges(&mut self, areas: &[EngineCorticalIndex<u16>]) {
+        self.with_charges = areas.iter().map(|area| area.quant_to_usize()).collect();
+    }
+
+    fn for_each_fired_neuron_with_charge(
+        &self,
+        area: EngineCorticalIndex<u16>,
+        mut read: impl FnMut(CorticalAreaNeuronLocalIndex<u32>, f32),
+    ) -> Result<(), NeuronIoError> {
+        if !self.with_charges.contains(&area.quant_to_usize()) {
+            return Err(NeuronIoError::ChargesNotKept);
+        }
+        let fired = self.last_burst.iter().filter(|(of, _)| *of == area.quant_to_usize());
+        fired.for_each(|(_, signal)| read(signal.neuron, signal.potential));
+        Ok(())
+    }
 }
 
 struct Rig {
@@ -103,6 +122,8 @@ struct Seen {
     time_between_bursts: Duration,
     /// Neurons per watched area
     fired: Vec<Vec<usize>>,
+    /// Of all areas with charges, one after the other
+    charges: Vec<f32>,
 }
 
 impl Rig {
@@ -134,7 +155,7 @@ impl Rig {
         let mut input = self.io.input.try_send_ref().unwrap();
         input.number = self.number;
         input.output = choice;
-        input.watched = areas.iter().map(|area| index(*area)).collect();
+        input.watched = areas.iter().map(|area| watched(*area, false)).collect();
     }
 
     /// Input for the same neuron of all these areas
@@ -174,8 +195,8 @@ impl Rig {
         while start.elapsed() < limit {
             if let Ok(output) = self.io.output.try_recv_ref() {
                 let mut neurons = output.fired.as_slice();
-                let fired = output.areas.iter().map(|(_, number)| {
-                    let (of_area, rest) = neurons.split_at(*number);
+                let fired = output.areas.iter().map(|area| {
+                    let (of_area, rest) = neurons.split_at(area.number_fired);
                     neurons = rest;
                     of_area.iter().map(|neuron| neuron.quant_to_usize()).collect()
                 });
@@ -185,6 +206,7 @@ impl Rig {
                     newest_input: output.newest_input,
                     time_between_bursts: output.time_between_bursts,
                     fired: fired.collect(),
+                    charges: output.charges.clone(),
                 });
             }
             std::thread::sleep(Duration::from_micros(200));
@@ -199,6 +221,13 @@ impl Rig {
     fn stop(mut self) {
         block_on_thread(self.worker.stop()).unwrap();
         self.worker.join().unwrap();
+    }
+}
+
+fn watched(area: usize, with_charges: bool) -> WatchedArea<Fiq> {
+    WatchedArea {
+        area: index(area),
+        with_charges,
     }
 }
 
@@ -360,5 +389,31 @@ fn neurons_forced_during_a_pause_fire_in_the_first_burst_after_it() {
     let after: Vec<Seen> = (0..8).map(|_| rig.next()).filter(|seen| seen.state == BurstLoopState::Running).collect();
     assert_eq!(after[0].fired, [vec![4]], "not the other input, which is only for its moment");
     assert!(after[1..].iter().all(|seen| seen.fired[0].is_empty()));
+    rig.stop();
+}
+
+/// Charges come for the areas that ask for them, in the order of the neurons, and stop when nobody asks any more
+#[test]
+fn charges_come_only_for_the_areas_that_want_them() {
+    let mut rig = Rig::start(20.0);
+    let choose = |rig: &mut Rig, areas: Vec<WatchedArea<Fiq>>| {
+        let mut input = rig.io.input.try_send_ref().unwrap();
+        input.output = BurstOutputChoice::Watched;
+        input.watched = areas;
+    };
+    choose(&mut rig, vec![watched(0, false), watched(1, true), watched(2, true)]);
+    rig.next();
+    rig.send(&[0, 1, 2], 4, false);
+    let seen = rig.next();
+    assert_eq!(seen.fired, [[4], [4], [4]]);
+    assert_eq!(seen.charges, [1.0, 1.0], "none for the first area");
+    assert!(rig.next().charges.is_empty());
+
+    rig.watch(&[0, 1]);
+    rig.next();
+    rig.send(&[0, 1], 4, false);
+    let seen = rig.next();
+    assert_eq!(seen.fired, [[4], [4]]);
+    assert!(seen.charges.is_empty());
     rig.stop();
 }

@@ -21,7 +21,9 @@ use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstLoopState, BurstOutput, BurstOutputChoice, NeuronSignal, PeripheralNeuronIo};
+use feagi_connectome::connectome_burst::burst_basis::neuron_io::{
+    BurstLoopState, BurstOutput, BurstOutputArea, BurstOutputChoice, NeuronSignal, PeripheralNeuronIo, WatchedArea,
+};
 use feagi_genome::basis::cortical_unit::UnitAreaRole;
 use feagi_genome::genome_worker::genome_server::unit_areas::{
     FoundStimulatedArea, FoundUnitArea, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind,
@@ -601,12 +603,15 @@ fn stimulated_link<FIQ: FeagiIndexQuantization>(area: FoundStimulatedArea<FIQ>) 
 /// Collects the motor areas of all agents, each once
 fn watch_motors<FIQ: FeagiIndexQuantization>(
     agents: &[RegisteredAgent<AreaLink<FIQ>>],
-    watched: &mut Vec<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    watched: &mut Vec<WatchedArea<FIQ>>,
 ) {
     let areas = agents.iter().flat_map(|agent| agent.areas());
     for area in areas.filter(|area| area.direction == AreaDirection::Motor) {
-        if !watched.contains(&area.link.engine_index) {
-            watched.push(area.link.engine_index);
+        if !watched.iter().any(|watched| watched.area == area.link.engine_index) {
+            watched.push(WatchedArea {
+                area: area.link.engine_index,
+                with_charges: false,
+            });
         }
     }
 }
@@ -622,8 +627,8 @@ fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
         output
             .areas
             .iter()
-            .filter(|(engine_index, _)| *engine_index == area.link.engine_index)
-            .map(|(_, number_fired)| number_fired)
+            .filter(|output| output.area == area.link.engine_index)
+            .map(|output| output.number_fired)
             .sum::<usize>()
     };
     let max_bytes = BRAIN_HEADER_BYTES
@@ -637,7 +642,12 @@ fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
     const FITS: &str = "the buffer fits all that fired for every area";
     let mut writer = FrameWriter::new_brain(buffer, header).expect(FITS);
     let mut fired = output.fired.as_slice();
-    for (engine_index, number_fired) in &output.areas {
+    for BurstOutputArea {
+        area: engine_index,
+        number_fired,
+        ..
+    } in &output.areas
+    {
         let (of_area, rest) = fired.split_at(*number_fired);
         fired = rest;
         if of_area.is_empty() {

@@ -1,7 +1,7 @@
 //! Where input from outside waits for its burst, and what a burst gave back is sent off. Owned by the burst loop, and
 //! never makes it wait
 
-use burst_basis::neuron_io::{BurstEngineNeuronIo, BurstInput, BurstLoopNeuronIo, BurstLoopState, BurstOutput, BurstOutputChoice, NeuronSignal};
+use burst_basis::neuron_io::{BurstEngineNeuronIo, BurstInput, BurstLoopNeuronIo, BurstLoopState, BurstOutput, BurstOutputArea, BurstOutputChoice, NeuronSignal, WatchedArea};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::target_frequency::TargetFrequency;
@@ -32,7 +32,9 @@ pub(super) struct NeuronIoStage<FIQ: FeagiIndexQuantization> {
     channels: Option<BurstLoopNeuronIo<FIQ>>,
     staged: Vec<StagedArea<FIQ>>,
     /// The areas whose firing is sent. None if nobody listens
-    watched: Option<Vec<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>>,
+    watched: Option<Vec<WatchedArea<FIQ>>>,
+    /// Those of them whose charges are sent too
+    with_charges: Vec<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>,
     newest_input: u32,
     burst: u32,
     next_pause_report: Option<Instant>,
@@ -44,6 +46,7 @@ impl<FIQ: FeagiIndexQuantization> NeuronIoStage<FIQ> {
             channels,
             staged: Vec::new(),
             watched: None,
+            with_charges: Vec::new(),
             newest_input: 0,
             burst: 0,
             next_pause_report: None,
@@ -54,6 +57,8 @@ impl<FIQ: FeagiIndexQuantization> NeuronIoStage<FIQ> {
     pub fn before_burst(&mut self, engine: &mut impl BurstEngineNeuronIo<FIQ>) {
         self.next_pause_report = None;
         self.receive(engine, true);
+        // Every time, as an edit may have changed the areas
+        engine.keep_charges(&self.with_charges);
         for staged in &mut self.staged {
             if staged.waiting == Waiting::No {
                 continue;
@@ -72,11 +77,22 @@ impl<FIQ: FeagiIndexQuantization> NeuronIoStage<FIQ> {
     pub fn after_burst(&mut self, engine: &impl BurstEngineNeuronIo<FIQ>, burst_frequency: TargetFrequency) {
         self.burst = self.burst.wrapping_add(1);
         self.send(BurstLoopState::Running, burst_frequency, |watched, output| {
-            for area in watched {
+            for WatchedArea { area, with_charges } in watched {
                 let before = output.fired.len();
-                // As with input, only fails if the connectome changed since
-                let _ = engine.for_each_fired_neuron(*area, |neuron| output.fired.push(neuron));
-                output.areas.push((*area, output.fired.len() - before));
+                // As with input, only fails if the connectome changed since. Nothing fired then
+                let _ = if *with_charges {
+                    engine.for_each_fired_neuron_with_charge(*area, |neuron, charge| {
+                        output.fired.push(neuron);
+                        output.charges.push(charge);
+                    })
+                } else {
+                    engine.for_each_fired_neuron(*area, |neuron| output.fired.push(neuron))
+                };
+                output.areas.push(BurstOutputArea {
+                    area: *area,
+                    number_fired: output.fired.len() - before,
+                    has_charges: *with_charges,
+                });
             }
         });
     }
@@ -107,8 +123,14 @@ impl<FIQ: FeagiIndexQuantization> NeuronIoStage<FIQ> {
                 BurstOutputChoice::Nothing => {
                     self.staged.clear();
                     self.watched = None;
+                    self.with_charges.clear();
                 }
-                BurstOutputChoice::Watched => self.watched = Some(core::mem::take(&mut input.watched)),
+                BurstOutputChoice::Watched => {
+                    self.with_charges.clear();
+                    self.with_charges
+                        .extend(input.watched.iter().filter(|watched| watched.with_charges).map(|watched| watched.area));
+                    self.watched = Some(core::mem::take(&mut input.watched));
+                }
             }
             force(&input, engine);
             if is_used {
@@ -153,7 +175,7 @@ impl<FIQ: FeagiIndexQuantization> NeuronIoStage<FIQ> {
         &self,
         state: BurstLoopState,
         burst_frequency: TargetFrequency,
-        write: impl FnOnce(&[EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>], &mut BurstOutput<FIQ>),
+        write: impl FnOnce(&[WatchedArea<FIQ>], &mut BurstOutput<FIQ>),
     ) {
         let (Some(channels), Some(watched)) = (&self.channels, &self.watched) else {
             return;
@@ -166,6 +188,7 @@ impl<FIQ: FeagiIndexQuantization> NeuronIoStage<FIQ> {
         output.time_between_bursts = burst_frequency.duration_between_ticks();
         output.areas.clear();
         output.fired.clear();
+        output.charges.clear();
         write(watched, output);
     }
 }

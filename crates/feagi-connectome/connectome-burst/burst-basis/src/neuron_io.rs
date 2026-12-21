@@ -52,12 +52,24 @@ pub trait BurstEngineNeuronIo<FIQ: FeagiIndexQuantization> {
     }
 
     /// Gives every neuron of an area that fired in the last burst
-    // TODO the potential it fired with, which pictures and sound need. It is gone after the burst, so a burst has to
-    //  keep it
     fn for_each_fired_neuron(
         &self,
         _area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
         _read: impl FnMut(CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>),
+    ) -> Result<(), NeuronIoError> {
+        Err(NeuronIoError::NotOffered)
+    }
+
+    /// Has the next burst keep the charge the neurons of these areas fire with, and of no others. Must be given again right before every
+    /// burst, as the areas can change in between. Those that don't exist are left out
+    fn keep_charges(&mut self, _areas: &[EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>]) {}
+
+    /// Gives every neuron of an area that fired in the last burst, and the charge it fired with: what was left of earlier input plus the
+    /// input for that burst. It is not the potential it sent on, and 0 if it was made to fire without any charge
+    fn for_each_fired_neuron_with_charge(
+        &self,
+        _area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        _read: impl FnMut(CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>, f32),
     ) -> Result<(), NeuronIoError> {
         Err(NeuronIoError::NotOffered)
     }
@@ -73,6 +85,8 @@ pub enum NeuronIoError {
     UnknownNeuron,
     #[error("Neurons of this model can't be reached from outside")]
     UnsupportedNeuronModel,
+    #[error("The last burst didn't keep the charges of the cortical area")]
+    ChargesNotKept,
 }
 
 //region Messages
@@ -84,11 +98,19 @@ pub struct BurstInput<FIQ: FeagiIndexQuantization> {
     pub number: u32,
     pub output: BurstOutputChoice,
     /// Only means something with [`BurstOutputChoice::Watched`]
-    pub watched: Vec<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    pub watched: Vec<WatchedArea<FIQ>>,
     /// The signals of the areas follow each other in `signals`, in this order. An area replaces what came for it
     /// before and wasn't used yet
     pub areas: Vec<BurstInputArea<FIQ>>,
     pub signals: Vec<NeuronSignal<FIQ>>,
+}
+
+/// An area whose firing is sent after every burst
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WatchedArea<FIQ: FeagiIndexQuantization> {
+    pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    /// If the charge its neurons fired with is sent too, which costs a copy for every neuron of the area in every burst
+    pub with_charges: bool,
 }
 
 #[cfg(feature = "alloc")]
@@ -131,9 +153,18 @@ pub struct BurstOutput<FIQ: FeagiIndexQuantization> {
     /// The newest input that was used in this burst or before. 0 if there was none
     pub newest_input: u32,
     pub time_between_bursts: core::time::Duration,
-    /// The chosen areas and how many of their neurons fired. Those follow each other in `fired`
-    pub areas: Vec<(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, usize)>,
+    /// The neurons of the areas follow each other in `fired`, in this order
+    pub areas: Vec<BurstOutputArea<FIQ>>,
     pub fired: Vec<CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>>,
+    /// What the neurons in `fired` fired with, in the same order, but only those of areas with charges
+    pub charges: Vec<f32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BurstOutputArea<FIQ: FeagiIndexQuantization> {
+    pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub number_fired: usize,
+    pub has_charges: bool,
 }
 
 // Both keep their allocations between uses
@@ -169,12 +200,14 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for BurstOutput<FIQ> {
             time_between_bursts: core::time::Duration::ZERO,
             areas: Vec::new(),
             fired: Vec::new(),
+            charges: Vec::new(),
         }
     }
 
     fn recycle_self(&mut self) {
         self.areas.clear();
         self.fired.clear();
+        self.charges.clear();
     }
 }
 

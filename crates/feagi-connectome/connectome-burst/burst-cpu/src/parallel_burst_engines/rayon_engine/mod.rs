@@ -26,6 +26,7 @@ mod bundle_plasticity;
 mod memory_limit;
 mod delayed_inputs;
 mod neuron_io;
+mod kept_charges;
 mod firing;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod plastic_synapses_tests;
@@ -33,6 +34,8 @@ mod plastic_synapses_tests;
 mod chance_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod combined_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod kept_charges_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod delayed_inputs_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
@@ -105,6 +108,7 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
 
         // Up to the level step, everything reads the levels of the burst before
         self.rayon_data.burst_phase_1_cortical_dynamics();
+        self.rayon_data.burst_phase_1b_kept_charges();
         // The count of bursts and not the burst index, as that starts over every 32,769 bursts and neurons would then
         // repeat what they did by chance
         let burst_random = self.run_random.with(self.rayon_data.measurements.bursts_for_random());

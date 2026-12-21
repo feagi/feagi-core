@@ -6,6 +6,7 @@ use super::measurements::BurstMeasurements;
 use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots, NeuronRandom, PerNeuronUbiquitousFlags};
 use burst_basis::connectome_editing::EngineConnectomeData;
 use super::leak_regulation::RayonLeakRegulation;
+use super::kept_charges::AreasWithCharges;
 use super::modulation::{scale_output, RayonModulation};
 use connectome_basis::leak_regulation::LeakRegulationIndex;
 use connectome_basis::modulation::{MappingModulationIndex, MemoryModulationIndex, ModulatedStrength, NeuronModulationIndex};
@@ -85,6 +86,7 @@ pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
 
     pub(super) delayed_inputs: RayonDelayedInputs<FIQ>,
     pub(super) firing: RayonFiring<FIQ>,
+    pub(super) areas_with_charges: AreasWithCharges<FIQ>,
 }
 
 impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
@@ -148,6 +150,7 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
             },
             delayed_inputs: RayonDelayedInputs::default(),
             firing: RayonFiring::default(),
+            areas_with_charges: Default::default(),
         }
     }
 }
@@ -173,6 +176,12 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     pub(super) fn burst_phase_1_cortical_dynamics(&mut self) {
         self.run_memory_areas();
         self.modulation.copy_graded_charges(&self.neuron_potentials);
+    }
+
+    /// Keeps the charge the neurons of the areas chosen from outside fire with. Must run after the memory areas, which can still change it, and
+    /// before the neurons
+    pub(super) fn burst_phase_1b_kept_charges(&mut self) {
+        self.areas_with_charges.charges.keep(&self.table_cortical, &self.neuron_potentials);
     }
 
     /// The memory areas look at what their sources fired in the burst before, and play back what their own neurons saw
