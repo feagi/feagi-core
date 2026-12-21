@@ -206,7 +206,7 @@ pub struct ConnectomeReshapeResultantAxonBundlePlasticityReplace;
 
 //region Resize Cortical Area
 
-/// The most areas one resize can give new neurons. The result has room for this many
+/// The most areas one resize can give new neurons, and the most memory areas it can have forget. The result has room for this many
 pub const MOST_AREAS_PER_RESIZE: usize = 32;
 
 /// Gives areas new neurons, and every axon bundle that enters or leaves one of them new synapses. The areas and their axon bundles keep
@@ -214,10 +214,21 @@ pub const MOST_AREAS_PER_RESIZE: usize = 32;
 /// sum. The new neurons and synapses go to the end of their arrays, with a fresh state. Every check comes before the first change,
 /// so an error changes nothing
 pub struct ConnectomeReshapeStepCorticalAreaResize<FIQ: FeagiIndexQuantization> {
-    /// Each area once, with its new neurons, which must be of the neuron model it has
+    /// Each area once, with its new neurons, which must be of the neuron model it has. A source of a memory area comes with every twin it
+    /// has, at the same size
     pub areas: Vec<(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>)>,
     /// Each axon bundle of the areas exactly once, with its synapses for the new sizes
     pub mappings: Vec<ResizeMapping<FIQ>>,
+    pub memories: ResizeMemories,
+}
+
+/// What a resize does with the memory areas that watch an area it resizes. Their memories name its neurons by place, so they can't stay
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResizeMemories {
+    /// Refuse the resize
+    Refuse,
+    /// Forget every memory of those areas, and of the memory areas that watch them in turn, with everything learned at either end of them
+    Forget,
 }
 
 /// An axon bundle of a resized area, with its synapses at the new size and the delay it has from now on, which may be another one
@@ -233,6 +244,16 @@ pub struct ConnectomeReshapeResultantCorticalAreaResize<FIQ: FeagiIndexQuantizat
     /// Of each area in the order of the step: what its old neurons freed in the visualization, one after the other, and where it starts
     /// once the step is done
     pub moved: heapless::Vec<ConnectomeReshapeResultantVisualizationMoved<FIQ>, MOST_AREAS_PER_RESIZE>,
+    /// The memory areas that forgot
+    pub forgotten: heapless::Vec<ForgottenMemories<FIQ>, MOST_AREAS_PER_RESIZE>,
+}
+
+/// A memory area that holds no memories any more
+#[derive(Clone, Copy, Debug)]
+pub struct ForgottenMemories<FIQ: FeagiIndexQuantization> {
+    pub memory_area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    /// How many it held
+    pub memories: u32,
 }
 
 //endregion
@@ -492,13 +513,17 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     ResizeAreaMissing(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Cortical area {0} can't be resized to another neuron model. Nothing was changed")]
     ResizeOtherNeuronModel(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    // TODO A memory area, a source of a memory area and a twin can't be resized yet. The twin has to be resized with its source, and
-    // the stored patterns and replay blocks name neurons by their old place. This is to be added with the editing of memory areas
-    #[error("Cortical area {0} is a memory area, a source of one or a twin, and can't be resized yet. Nothing was changed")]
+    #[error("Cortical area {0} is a memory area, which has no size, or it is a source or a twin of one, whose memories may not be forgotten. Nothing was changed")]
     ResizeAreaFeedsMemory(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Cortical area {0} is named twice in the resize. Nothing was changed")]
     ResizeAreaNamedTwice(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("A resize takes one to {MOST_AREAS_PER_RESIZE} areas. Nothing was changed")]
+    #[error("Cortical area {0} is a twin of an area to resize, and has to be resized with it. Nothing was changed")]
+    ResizeTwinMissing(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Cortical area {0} is a twin, and can only be resized with its source. Nothing was changed")]
+    ResizeTwinAlone(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Cortical area {0} is a twin, and would have another size than its source. Nothing was changed")]
+    ResizeTwinDiffers(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("A resize takes one to {MOST_AREAS_PER_RESIZE} areas, and has as many memory areas forget at the most. Nothing was changed")]
     ResizeNumberOfAreas,
     #[error("Cortical area {0} can't be resized, as it drives a modulator. Nothing was changed")]
     ResizeAreaDrivesModulator(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),

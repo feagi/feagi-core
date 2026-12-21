@@ -181,6 +181,15 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
         }
     }
 
+    /// Has the spike trains of an area say that none of its neurons ever fired. Does nothing for an area without. Only between bursts
+    #[cfg(feature = "allow-reshape-edits")]
+    pub(super) fn silence_spike_trains(&mut self, area: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>) {
+        if let Some(place) = self.train_places.get(area.quant_to_usize()).copied().flatten() {
+            let words = place.first_word..place.first_word + place.neurons * place.words_per_neuron;
+            self.train_words.store_mut()[words].fill(0);
+        }
+    }
+
     /// Puts the trains of all areas next to each other again, taking over what each neuron's train held
     fn lay_out_trains(&mut self, mut places: Vec<Option<SpikeTrainPlace>>) {
         let mut words = vec![];

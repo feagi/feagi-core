@@ -4,7 +4,7 @@
 use super::combined_tests::{connect, edit};
 use super::plastic_synapses_tests::{add_area, add_area_with, area_neurogenesis_with, fire, new_engine, run_burst, Area, Engine};
 use burst_basis::connectome_editing::ConnectomeEditCorticalAreaProperties;
-use burst_basis::connectome_reshaping::ConnectomeReshapeStepCorticalAreaResize;
+use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaResize, ResizeMemories};
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineNeuronIndex;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
@@ -423,6 +423,7 @@ fn a_resize_that_brings_a_longer_limit_keeps_longer_trains() {
             set_limit(properties, Limit { rest: 0, pause: 0, most_fires: 40 })
         }))],
         mappings: vec![],
+        memories: ResizeMemories::Refuse,
     };
     edit(&mut engine, resize.into());
     assert_eq!(engine.rayon_data.firing.spike_train_bursts(&limited), 64);

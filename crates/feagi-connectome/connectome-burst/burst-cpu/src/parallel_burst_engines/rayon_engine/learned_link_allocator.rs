@@ -128,7 +128,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     /// Tells the memory area to count the links that leave each of its neurons again, in its next phase 1
-    fn count_again(data: &mut RayonConnectome<FIQ>, area: Area<FIQ>) {
+    pub(super) fn count_again(data: &mut RayonConnectome<FIQ>, area: Area<FIQ>) {
         if let Some(memory) = data.memory_areas.areas.iter_mut().find(|memory| memory.cortical_index == area) {
             memory.count_again = true;
         }

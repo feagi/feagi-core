@@ -262,6 +262,11 @@ impl Brain {
     pub(super) fn add_twin(&mut self, twin: usize, source: usize, memory: usize) {
         let neurons = self.placed(source).neurons;
         self.add(twin, neurons, Kind::Input, 1.0);
+        self.play_back_into(twin, source, memory);
+    }
+
+    /// As `add_twin`, for an area that is there
+    pub(super) fn play_back_into(&mut self, twin: usize, source: usize, memory: usize) {
         let step = ConnectomeReshapeStepMemoryReplayAdd {
             source_index: self.area(source),
             memory_index: self.area(memory),
@@ -340,6 +345,14 @@ impl Brain {
                 self.fires()
             })
             .collect()
+    }
+
+    /// Bursts without any input from outside
+    pub(super) fn run_silent(&mut self, bursts: usize) {
+        for _ in 0..bursts {
+            run_burst(&mut self.engine);
+            self.burst += 1;
+        }
     }
 
     //region Removing

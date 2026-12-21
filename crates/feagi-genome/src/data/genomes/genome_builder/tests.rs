@@ -445,6 +445,9 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             | Error::ResizeOtherNeuronModel(_)
             | Error::ResizeAreaFeedsMemory(_)
             | Error::ResizeAreaNamedTwice(_)
+            | Error::ResizeTwinMissing(_)
+            | Error::ResizeTwinAlone(_)
+            | Error::ResizeTwinDiffers(_)
             | Error::ResizeNumberOfAreas
             | Error::ResizeAreaDrivesModulator(_)
             | Error::ResizeAreaHasModulatorList(_)

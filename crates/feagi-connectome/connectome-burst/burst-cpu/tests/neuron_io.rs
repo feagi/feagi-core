@@ -3,8 +3,7 @@
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepCorticalAreaResize,
-    ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
+    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ResizeMemories,
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronIoError, NeuronSignal};
@@ -336,6 +335,7 @@ fn a_resized_area_takes_input_for_its_new_neurons() {
         let step = ConnectomeReshapeStepCorticalAreaResize {
             areas: vec![(resized, legacy_neurogenesis(neurons, 1.0, 0.0, false))],
             mappings: vec![],
+            memories: ResizeMemories::Refuse,
         };
         assert!(block_on_thread(engine.run_connectome_edit(step.into())).is_ok());
         // Neurons of the new size take input, and the next one does not

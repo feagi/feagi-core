@@ -31,7 +31,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAx
 use feagi_connectome::connectome_basis::visualization::CorticalAreaVisualizationContext;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
-    ConnectomeReshapeResultantCorticalAreaResize, ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepResultantEnum,
+    ConnectomeReshapeResultantCorticalAreaResize, ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepResultantEnum, ResizeMemories,
 };
 
 /// The dimensions of an area with a single neuron per voxel. None if any are zero, or if there would be more neurons than can be
@@ -210,6 +210,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let step = ConnectomeReshapeStepCorticalAreaResize {
             areas: vec![(area_index, NMEnum::from(new_neurogenesis.clone().into_storage_or_generator::<FIQ>()))],
             mappings: rebuilt.iter_mut().filter_map(|entry| Some((entry.bundle, entry.for_connectome.take()?, entry.delay))).collect(),
+            memories: ResizeMemories::Refuse,
         };
         let edit_paused = self.edit_will_pause();
         let sent = self.request_edit(step.into()).await;

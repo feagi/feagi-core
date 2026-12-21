@@ -1,5 +1,5 @@
 //! Resizing cortical areas: new neurons at the end of the arrays, and new synapses for every axon bundle that enters or leaves them. It is
-//! made of the functions that remove and add. One step can take several areas. An area keeps its index, and
+//! made of the functions that remove and add. One step can take several areas, as a twin goes with its source. An area keeps its index, and
 //! every axon bundle keeps its index and its place in the lists of both its areas, as the order of inputs decides the last digit of a sum
 
 use crate::parallel_burst_engines::rayon_engine::allocator::{CorticalAreaDetails, RayonConnectomeAllocator};
@@ -14,7 +14,7 @@ use crate::parallel_burst_engines::rayon_engine::memory_limit::{
 use burst_basis::connectome_editing::CorticalAreaRemovalRefusal;
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantCorticalAreaResize, ConnectomeReshapeResultantVisualizationMoved, ConnectomeReshapeStep,
-    ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepHandler, MOST_AREAS_PER_RESIZE,
+    ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepHandler, ForgottenMemories, ResizeMemories, MOST_AREAS_PER_RESIZE,
 };
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutOf, NeuronLayoutParameters};
@@ -207,21 +207,28 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         &self,
         area: Area<FIQ>,
         kind: NMKind,
+        memories: ResizeMemories,
         data: &RayonConnectome<FIQ>,
     ) -> Result<(), ConnectomeReshapeError<FIQ>> {
-        if let Some(refusal) = self.removal_refusal(&area, data) {
-            return Err(match refusal {
-                CorticalAreaRemovalRefusal::AreaMissing => ConnectomeReshapeError::ResizeAreaMissing(area),
-                CorticalAreaRemovalRefusal::AreaIsTwin => ConnectomeReshapeError::ResizeAreaFeedsMemory(area),
-                CorticalAreaRemovalRefusal::AreaDrivesModulator => ConnectomeReshapeError::ResizeAreaDrivesModulator(area),
-                CorticalAreaRemovalRefusal::AreaHasModulatorList => ConnectomeReshapeError::ResizeAreaHasModulatorList(area),
-                CorticalAreaRemovalRefusal::BundleHasMappingList => ConnectomeReshapeError::ResizeBundleHasMappingList(area),
-            });
+        let may_forget = matches!(memories, ResizeMemories::Forget);
+        match self.removal_refusal(&area, data) {
+            // Whether its source is resized with it is looked at once all areas are known
+            Some(CorticalAreaRemovalRefusal::AreaIsTwin) if may_forget => (),
+            None => (),
+            Some(refusal) => {
+                return Err(match refusal {
+                    CorticalAreaRemovalRefusal::AreaMissing => ConnectomeReshapeError::ResizeAreaMissing(area),
+                    CorticalAreaRemovalRefusal::AreaIsTwin => ConnectomeReshapeError::ResizeAreaFeedsMemory(area),
+                    CorticalAreaRemovalRefusal::AreaDrivesModulator => ConnectomeReshapeError::ResizeAreaDrivesModulator(area),
+                    CorticalAreaRemovalRefusal::AreaHasModulatorList => ConnectomeReshapeError::ResizeAreaHasModulatorList(area),
+                    CorticalAreaRemovalRefusal::BundleHasMappingList => ConnectomeReshapeError::ResizeBundleHasMappingList(area),
+                });
+            }
         }
         if self.area_details(&area)?.neuron_model != kind {
             return Err(ConnectomeReshapeError::ResizeOtherNeuronModel(area));
         }
-        if matches!(kind, NMKind::MemoryFireHashing(_)) || data.memory_areas.is_source(area) {
+        if matches!(kind, NMKind::MemoryFireHashing(_)) || (!may_forget && data.memory_areas.is_source(area)) {
             return Err(ConnectomeReshapeError::ResizeAreaFeedsMemory(area));
         }
         Ok(())
@@ -254,13 +261,34 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         })
     }
 
+    /// A twin plays back into the places its source has, so the two have the same size at all times
+    fn check_twins(areas: &[PlannedArea<FIQ>], data: &RayonConnectome<FIQ>) -> Result<(), ConnectomeReshapeError<FIQ>> {
+        let planned = |index: Area<FIQ>| areas.iter().find(|planned| planned.area == index);
+        for source in areas {
+            for twin in data.memory_areas.twins_of(source.area) {
+                let planned_twin = planned(twin).ok_or(ConnectomeReshapeError::ResizeTwinMissing(twin))?;
+                let is_same = match (source.new_layout.as_voxel(), planned_twin.new_layout.as_voxel()) {
+                    (Some(source), Some(twin)) => same_dimensions(source, twin),
+                    _ => false,
+                };
+                if !is_same {
+                    return Err(ConnectomeReshapeError::ResizeTwinDiffers(twin));
+                }
+            }
+            if data.memory_areas.source_of_twin(source.area).is_some_and(|of| planned(of).is_none()) {
+                return Err(ConnectomeReshapeError::ResizeTwinAlone(source.area));
+            }
+        }
+        Ok(())
+    }
+
     /// Checks everything, and then resizes. Nothing is changed before the last check
     fn resize(
         &mut self,
         step: ConnectomeReshapeStepCorticalAreaResize<FIQ>,
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<ConnectomeReshapeResultantCorticalAreaResize<FIQ>, ConnectomeReshapeError<FIQ>> {
-        let ConnectomeReshapeStepCorticalAreaResize { areas, mappings } = step;
+        let ConnectomeReshapeStepCorticalAreaResize { areas, mappings, memories } = step;
 
         //region Checks, which change nothing
         if areas.is_empty() || areas.len() > MOST_AREAS_PER_RESIZE {
@@ -270,7 +298,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             if areas[..place].iter().any(|(named, _)| named == area) {
                 return Err(ConnectomeReshapeError::ResizeAreaNamedTwice(*area));
             }
-            self.check_resizable(*area, neurogenesis.kind(), data)?;
+            self.check_resizable(*area, neurogenesis.kind(), memories, data)?;
         }
 
         // An axon bundle between two of the areas, or from one to itself, is in several lists, and counts once
@@ -297,7 +325,13 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 
         let planned: Vec<PlannedArea<FIQ>> = areas.iter().map(|(area, neurogenesis)| self.plan_area(*area, neurogenesis, data)).collect::<Result<_, _>>()?;
         let planned_of = |index: Area<FIQ>| planned.iter().find(|planned| planned.area == index);
+        Self::check_twins(&planned, data)?;
         let indexes: Vec<Area<FIQ>> = planned.iter().map(|planned| planned.area).collect();
+        // Empty unless memories may be forgotten, as an area that a memory area watches was refused otherwise
+        let to_forget = data.memory_areas.watching(&indexes);
+        if to_forget.len() > MOST_AREAS_PER_RESIZE {
+            return Err(ConnectomeReshapeError::ResizeNumberOfAreas);
+        }
 
         // The neurons that are there once the areas so far are done, and the bytes of the visualization
         let mut neurons_ahead = data.phase_2_neuron_dynamics.neuron_indexes_dynamics.len() - planned.iter().map(|planned| planned.old_neurons).sum::<usize>();
@@ -463,6 +497,12 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         //endregion
 
         //region Changes. From here on only a damaged connectome fails
+        // First, while every place is still what it was. The room for all of them was checked
+        let mut forgotten = heapless::Vec::new();
+        for memory_area in &to_forget {
+            let memories = self.forget_memories(*memory_area, data)?;
+            forgotten.push(ForgottenMemories { memory_area: *memory_area, memories }).map_err(|_| ConnectomeReshapeError::UnknownFailure)?;
+        }
         // Learned links end at neurons by place, which the new neurons don't have
         for PlannedArea { area, new_neurons, .. } in &planned {
             self.empty_learned_mappings_into(*area, *new_neurons, data);
@@ -567,7 +607,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         }
         //endregion
 
-        Ok(ConnectomeReshapeResultantCorticalAreaResize { moved })
+        Ok(ConnectomeReshapeResultantCorticalAreaResize { moved, forgotten })
     }
 
     /// Writes the new neurons of an area at the end, in the slot the area has among the data of its neuron model, and puts the area back into
@@ -596,6 +636,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         if planned.spike_bursts > 0 {
             data.firing.keep_spike_trains(area, planned.new_neurons, planned.spike_bursts);
         }
+        data.memory_areas.replace_source_neurons(area, placed.start.quant_to_usize()..placed.end.quant_to_usize());
         details.occupied_phase_2_engine_neuron_slots = (placed.start, placed.end);
         details.occupied_model_neuron_slots = (
             model.neuron_start,
