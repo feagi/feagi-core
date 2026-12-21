@@ -55,6 +55,8 @@ mod firing_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod area_resize_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
+mod area_edit_fingerprint_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
 mod bundle_removal_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod bundle_plasticity_tests;

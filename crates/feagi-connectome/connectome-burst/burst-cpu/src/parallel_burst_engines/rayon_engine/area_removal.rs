@@ -118,6 +118,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         self.free_bundles(&cuts, data)?;
         //endregion
 
+        data.memory_areas.remove_area(area);
         let (freed_start, freed_bytes) = self.cut_neurons(area, &details, data)?;
 
         //region The area's own places
@@ -304,7 +305,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 
         //region Everything else that keeps a place of the neurons
         let model_range = matches!(kind, NMKind::MemoryFireHashing(_)).then_some(model_start..model_end);
-        data.memory_areas.remove_area(area, engine_start..engine_end, model_range);
+        data.memory_areas.move_places(engine_start..engine_end, model_range);
         data.modulation.after_area_removed(engine_start, model_start, kind, number_neurons);
         let first_group = data.table_cortical.cortical_lookups.get(area).ok_or(ConnectomeReshapeError::UnknownFailure)?.first_group;
         let number_groups = number_neurons.div_ceil(NEURONS_PER_GROUP);

@@ -763,15 +763,8 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
     }
 
     /// Takes an area out of everything memory keeps. A memory area goes with its inputs. A source goes from the inputs of the memory areas
-    /// that watch it, with the twin made for each, and from `sources`. The neurons of the areas behind it are `neurons.len()` earlier
-    /// now, and `model` is where its neurons were among those of the memory model, if it is a memory area. Only between bursts
-    pub(super) fn remove_area(
-        &mut self,
-        area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-        neurons: Range<usize>,
-        model: Option<Range<usize>>,
-    ) {
-        let moved = neurons.len();
+    /// that watch it, with the twin made for each, and from `sources`. Only between bursts
+    pub(super) fn remove_area(&mut self, area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>) {
         let Self { areas, sources, .. } = self;
 
         if let Some(place) = areas.iter().position(|memory| memory.cortical_index == area) {
@@ -785,9 +778,13 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
             }
         }
         self.drop_unwatched_sources();
-        let Self { areas, sources, .. } = self;
+    }
 
-        // Places of neurons, of everything that stays
+    /// After neurons were cut out: those of the areas behind them are `neurons.len()` earlier now. `model` is where they were among those
+    /// of the memory model, if they were of a memory area. Only between bursts
+    pub(super) fn move_places(&mut self, neurons: Range<usize>, model: Option<Range<usize>>) {
+        let moved = neurons.len();
+        let Self { areas, sources, .. } = self;
         for memory in areas.iter_mut() {
             if memory.engine_neuron_start >= neurons.end {
                 memory.engine_neuron_start -= moved;
