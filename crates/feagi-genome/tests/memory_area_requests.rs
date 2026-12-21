@@ -535,8 +535,12 @@ fn another_temporal_depth_is_only_set_once_the_caller_lets_the_memories_go() {
     for id in all {
         brain.freeze_area(id, false).unwrap();
     }
-    for id in [&memory, &behind, &further] {
+    for id in all {
         wait_for_memories(&mut brain, id);
+    }
+    // A memory that is not seen again ages away within bursts, and then its area is not named
+    for id in all {
+        brain.freeze_area(id, true).unwrap();
     }
     let reply = brain
         .edit_multi(json!({"cortical_id_list": [memory, apart], "temporal_depth": 3, "forget_memories": true}))
@@ -551,6 +555,9 @@ fn another_temporal_depth_is_only_set_once_the_caller_lets_the_memories_go() {
     forgot.sort_unstable();
     wanted.sort_unstable();
     assert_eq!(forgot, wanted);
+    for id in all {
+        brain.freeze_area(id, false).unwrap();
+    }
     for id in all {
         wait_for_memories(&mut brain, id);
     }
@@ -579,6 +586,8 @@ fn a_refusal_of_a_temporal_depth_counts_the_memory_areas_it_has_no_room_for() {
     };
     watch(&mut brain, 17);
     wait_for_memories(&mut brain, &memory);
+    // So that its memories don't age away between the calls: an area that holds none forgets nothing
+    brain.freeze_area(&memory, true).unwrap();
     let refused = brain.edit(&memory, json!({"temporal_depth": 3})).unwrap_err();
     assert_eq!(refused["TemporalDepthForgetsMemories"]["memory_areas"].as_array().unwrap().len(), 16);
     assert_eq!(refused["TemporalDepthForgetsMemories"]["not_listed"], 2);
@@ -586,8 +595,10 @@ fn a_refusal_of_a_temporal_depth_counts_the_memory_areas_it_has_no_room_for() {
     assert_eq!(reply["forgotten_memories"].as_array().unwrap().len(), 18);
 
     // With 32 behind it there are 33 that would forget, one more than a step takes
+    brain.freeze_area(&memory, false).unwrap();
     watch(&mut brain, 15);
     wait_for_memories(&mut brain, &memory);
+    brain.freeze_area(&memory, true).unwrap();
     let refused = brain.edit(&memory, json!({"temporal_depth": 1, "forget_memories": true})).unwrap_err();
     assert_eq!(refused, json!({"ResizeTooManyAreas": {"most": 32}}));
     assert_eq!(brain.area_properties(&memory)["temporal_depth"], 3);
