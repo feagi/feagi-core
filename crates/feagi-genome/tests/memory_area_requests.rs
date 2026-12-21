@@ -311,12 +311,8 @@ fn a_source_is_only_resized_once_the_caller_lets_the_memories_go() {
         .into_iter()
         .find(|id| !areas.contains(id))
         .expect("the source has no twin");
-    wait_for_memories(&mut brain, &memory);
     // No new ones, so that the counts below are known
-    brain.freeze_area(&memory, true).unwrap();
-    let held = brain.memory_detail(&memory, None, None).unwrap()["total_memory_neuron_ids"]
-        .as_u64()
-        .unwrap();
+    let held = freeze_holding_memories(&mut brain, &memory);
 
     let everything = |brain: &mut RealBrain| {
         let held = brain.memory_detail(&memory, None, None).unwrap()["total_memory_neuron_ids"].clone();
@@ -388,7 +384,7 @@ fn a_source_is_only_resized_once_the_caller_lets_the_memories_go() {
 
     // It learns again. In an edit of several areas the answer names what was forgotten as well, and an area without memories needs no go
     brain.freeze_area(&memory, false).unwrap();
-    wait_for_memories(&mut brain, &memory);
+    freeze_holding_memories(&mut brain, &memory);
     let both = json!({"cortical_id_list": [source, other], "cortical_dimensions": [2, 2, 2]});
     let error = brain.edit_multi(both.clone()).unwrap_err();
     assert_eq!(error["ResizeForgetsMemories"]["memory_areas"][0]["cortical_id"], memory);
@@ -403,6 +399,7 @@ fn a_source_is_only_resized_once_the_caller_lets_the_memories_go() {
     }
     let reply = brain.edit(&other, json!({"cortical_dimensions": [1, 2, 2]})).unwrap();
     assert!(reply.get("forgotten_memories").is_none(), "{reply}");
+    brain.freeze_area(&memory, false).unwrap();
     wait_for_memories(&mut brain, &memory);
     check_counts_with_memory(&mut brain, 8);
     assert!(brain.is_bursting() && !brain.is_paused());
