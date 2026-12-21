@@ -15,6 +15,8 @@ mod area_removal;
 mod area_resize;
 #[cfg(feature = "allow-reshape-edits")]
 mod bundle_removal;
+#[cfg(feature = "allow-reshape-edits")]
+mod bundle_plasticity;
 mod memory_limit;
 mod delayed_inputs;
 mod neuron_io;
@@ -35,6 +37,8 @@ mod firing_tests;
 mod area_resize_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod bundle_removal_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod bundle_plasticity_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod fire_limit_tests;
 

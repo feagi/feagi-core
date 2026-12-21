@@ -426,7 +426,10 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             | Error::RemoveAreaHasModulatorList(_)
             | Error::RemoveBundleHasMappingList(_)
             | Error::RemoveAxonBundleMissing(_)
-            | Error::RemoveAxonBundleHasMappingList(_) => None,
+            | Error::RemoveAxonBundleHasMappingList(_)
+            | Error::PlasticityReplaceBundleMissing(_)
+            | Error::PlasticityReplaceBundleNotPlastic(_)
+            | Error::PlasticityReplaceInvalidSettings(..) => None,
             // A builder never resizes, and has no memory limit of its own
             Error::ResizeAreaMissing(_)
             | Error::ResizeOtherNeuronModel(_)

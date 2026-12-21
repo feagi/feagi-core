@@ -13,6 +13,8 @@ use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCortic
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{SMV2VPlasticPropertiesError, SMV2VPlasticQuantEnum};
+use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisPropertiesTag;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
@@ -119,6 +121,7 @@ create_step_and_result_enums! {
     CorticalAreaRemove: ConnectomeReshapeStepCorticalAreaRemove<FIQ> => ConnectomeReshapeResultantVisualizationMoved<FIQ>,
     CorticalAreaResize: ConnectomeReshapeStepCorticalAreaResize<FIQ> => ConnectomeReshapeResultantCorticalAreaResize<FIQ>,
     AxonBundleRemove: ConnectomeReshapeStepAxonBundleRemove<FIQ> => ConnectomeReshapeResultantAxonBundleRemove,
+    AxonBundlePlasticityReplace: ConnectomeReshapeStepAxonBundlePlasticityReplace<FIQ> => ConnectomeReshapeResultantAxonBundlePlasticityReplace,
 }
 
 //region Steps
@@ -172,6 +175,23 @@ pub struct ConnectomeReshapeStepAxonBundleRemove<FIQ: FeagiIndexQuantization> {
 /// Nothing to tell: the axon bundle is gone
 #[derive(Debug)]
 pub struct ConnectomeReshapeResultantAxonBundleRemove;
+
+//endregion
+
+//region Replace Plasticity Of An Axon Bundle
+
+/// Gives one plastic axon bundle new plasticity settings. Its synapses, their weights and traces, its place in lists and whether learning
+/// is frozen stay. The caller keeps `start_weight` and `is_inhibitory` as they were: the synapses already have their weights, and learning
+/// never turns an inhibitory bundle into an excitatory one. A weight above a lowered `max_weight` comes down at its next learning step.
+/// Every check comes before the first change, so an error changes nothing
+pub struct ConnectomeReshapeStepAxonBundlePlasticityReplace<FIQ: FeagiIndexQuantization> {
+    pub bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>,
+    pub properties: SMV2VPlasticQuantEnum<SMVoxelToVoxelSynaptogenesisPropertiesTag>,
+}
+
+/// Nothing to tell: the axon bundle has its new settings
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantAxonBundlePlasticityReplace;
 
 //endregion
 
@@ -375,6 +395,12 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     RemoveAxonBundleMissing(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
     #[error("Axon bundle {0} can't be removed, as it has a list of modulators. Nothing was changed")]
     RemoveAxonBundleHasMappingList(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
+    #[error("The plasticity of axon bundle {0} can't be replaced, as it does not exist. Nothing was changed")]
+    PlasticityReplaceBundleMissing(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
+    #[error("The plasticity of axon bundle {0} can't be replaced, as it is not plastic. Nothing was changed")]
+    PlasticityReplaceBundleNotPlastic(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
+    #[error("Axon bundle {0} can't learn with these settings: {1}. Nothing was changed")]
+    PlasticityReplaceInvalidSettings(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, SMV2VPlasticPropertiesError),
     #[error("Cortical area {0} can't be resized, as it does not exist. Nothing was changed")]
     ResizeAreaMissing(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Cortical area {0} can't be resized to another neuron model. Nothing was changed")]

@@ -25,10 +25,12 @@ create_wrapped_quantized_unsigned_integer!(
 );
 
 /// All areas with delayed inputs
+#[cfg_attr(test, derive(Clone))]
 pub struct RayonDelayedInputs<FIQ: FeagiIndexQuantization> {
     areas: QuantIndexedVector<DelayedInputsIndex<FIQ::CorticalAreaIndexCountQuant>, AreaWithDelayedInputs<FIQ>>,
 }
 
+#[cfg_attr(test, derive(Clone))]
 struct AreaWithDelayedInputs<FIQ: FeagiIndexQuantization> {
     /// The first input slot of the area
     slots_start: usize,

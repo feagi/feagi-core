@@ -1080,6 +1080,7 @@ pub struct RayonDataSynapseModelElement<SM: SynapseV2VModelDefinition> {
 
 /// The slots synapses write their output to, for the destination neurons to then sum. Kept per
 /// membrane potential quantization instead of per neuron model, as that is all that sets them apart
+#[cfg_attr(test, derive(Clone))]
 pub struct RayonDataNeuronInputSlotsCollection<FIQ: FeagiIndexQuantization> {
     pub float_16: QuantIndexedVector<NeuronInputSlotIndex<FIQ::SynapseIndexCountQuant>, CorticalAreaNeuronPotential<f16>>,
     pub bfloat_16: QuantIndexedVector<NeuronInputSlotIndex<FIQ::SynapseIndexCountQuant>, CorticalAreaNeuronPotential<bf16>>,
