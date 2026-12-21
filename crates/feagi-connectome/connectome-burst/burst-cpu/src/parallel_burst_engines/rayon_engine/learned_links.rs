@@ -130,8 +130,7 @@ pub(super) struct RayonLearnedMapping<FIQ: FeagiIndexQuantization> {
     pub(super) properties: SMV2VPlasticDataAxonBundleProperties,
     pub(super) internal: SMV2VPlasticDataAxonBundleInternal,
     pub(super) scratch: SMV2VPlasticDataAxonBundleScratch<SMV2VPlasticFloat32Definition>,
-    /// Always `NONE` in product code, as modulators of mappings are not set for learned mappings yet. Phase 5b reads the step and the signal, and 5c the gate
-    /// and gain, only through the functions that take it
+    /// Which list of modulators it uses. `NONE` for no modulators. Set by the edit that replaces the modulators
     pub(super) modulation: ModulatorListIndex<FIQ::AxonBundleIndexCountQuant>,
     pub(super) source_slots: usize,
     /// Which piece a destination neuron belongs to

@@ -170,6 +170,7 @@ pub(super) fn modulate(engine: &mut Engine, of_mappings: Vec<(ModulatorPlacement
         lists,
         areas,
         mappings,
+        learned_mappings: vec![],
     };
     edit(engine, replace.into());
 }

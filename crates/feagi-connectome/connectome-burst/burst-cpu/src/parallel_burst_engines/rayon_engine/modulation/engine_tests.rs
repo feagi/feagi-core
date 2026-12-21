@@ -400,6 +400,7 @@ fn plan(modulators: Vec<Placement>, lists: Vec<Vec<u16>>, mappings: Vec<(Bundle,
         lists: lists.into_iter().map(|list| list.into_iter().map(ModulatorIndex::new).collect()).collect(),
         areas: vec![],
         mappings: mappings.into_iter().map(|(bundle, list)| (bundle, ModulatorListIndex::new(list))).collect(),
+        learned_mappings: vec![],
     }
 }
 

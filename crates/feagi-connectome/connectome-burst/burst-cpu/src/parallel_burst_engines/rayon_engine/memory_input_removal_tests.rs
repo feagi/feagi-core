@@ -169,6 +169,7 @@ fn a_twin_with_a_list_of_modulators_is_refused_for_the_list() {
         lists: vec![vec![ModulatorIndex::new(0)]],
         areas: vec![(brain.area(id::TWIN_S), ModulatorListIndex::new(1))],
         mappings: vec![],
+        learned_mappings: vec![],
     };
     edit(&mut brain.engine, plan.into());
     let twin = brain.area(id::TWIN_S);

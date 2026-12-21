@@ -1110,6 +1110,7 @@ pub(super) fn clear_modulators(brain: &mut Brain) {
         lists: vec![],
         areas: vec![],
         mappings: vec![],
+        learned_mappings: vec![],
     };
     edit(&mut brain.engine, replace.into());
 }
@@ -1256,6 +1257,7 @@ pub(super) fn refusals() -> Refusals {
         lists: vec![(0..3).map(ModulatorIndex::new).collect()],
         areas: vec![(brain.area(LEAK_AREA), ModulatorListIndex::new(1)), (brain.area(id::MEMORY), ModulatorListIndex::new(1))],
         mappings: vec![(brain.bundle_of(GAIN_FROM, GAIN_TO), ModulatorListIndex::new(1))],
+        learned_mappings: vec![],
     };
     edit(&mut brain.engine, plan.into());
     Refusals { brain }

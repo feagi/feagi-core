@@ -354,9 +354,19 @@ pub struct ConnectomeReshapeStepModulationReplace<FIQ: FeagiIndexQuantization> {
     /// Which list each target uses. A target that isn't here has none. Areas of the legacy neuron model and memory areas only
     pub areas: Vec<(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, ModulatorListIndex<FIQ::CorticalAreaIndexCountQuant>)>,
     pub mappings: Vec<(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, ModulatorListIndex<FIQ::AxonBundleIndexCountQuant>)>,
+    pub learned_mappings: Vec<LearnedMappingModulation<FIQ>>,
+}
+
+/// Which list a learned mapping uses. It is named by its two areas, which have at most one
+#[derive(Clone, Copy, Debug)]
+pub struct LearnedMappingModulation<FIQ: FeagiIndexQuantization> {
+    pub source: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub destination: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub list: ModulatorListIndex<FIQ::AxonBundleIndexCountQuant>,
 }
 
 /// One modulator of a plan
+#[derive(Clone, Copy, Debug)]
 pub struct ModulatorPlacement<FIQ: FeagiIndexQuantization> {
     pub settings: ModulatorSettings,
     /// The area it watches, of any size. It has fired if any of its neurons did. None: nothing starts the modulator
@@ -465,6 +475,8 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     ModulationListUnknownModulator(ModulatorIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("The modulator plan names mapping {0}, which does not exist. Nothing was changed")]
     ModulationUnknownMapping(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
+    #[error("The modulator plan names a learned mapping from area {0} to area {1}, which does not exist. Nothing was changed")]
+    ModulationUnknownLearnedMapping(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("The modulator plan names a previous position {0} that does not exist. Nothing was changed")]
     ModulationUnknownPrevious(ModulatorIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("The modulator plan names the previous position {0} twice. Nothing was changed")]

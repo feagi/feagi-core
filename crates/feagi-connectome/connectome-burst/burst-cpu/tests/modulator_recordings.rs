@@ -380,6 +380,7 @@ fn run_new(spec: &Spec) -> Vec<(Vec<bool>, Vec<bool>)> {
         lists,
         areas: vec![],
         mappings,
+        learned_mappings: vec![],
     };
     new.edit(plan.into());
 

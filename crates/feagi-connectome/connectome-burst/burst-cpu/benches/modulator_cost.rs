@@ -174,6 +174,7 @@ fn circuit(modulators: usize, driver_neurons: usize) -> Engine {
         lists: vec![(0..modulators).map(|index| ModulatorIndex::new(index as _)).collect()],
         areas: vec![],
         mappings: vec![(bundle, ModulatorListIndex::new(1))],
+        learned_mappings: vec![],
     };
     assert!(pollster::block_on(engine.run_connectome_edit(plan.into())).is_ok());
     engine

@@ -8,7 +8,7 @@ use super::plastic_synapses_tests::{add_cortical_area, fire, run_burst, Area, Fi
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditQueryLearnedMapping, ConnectomeEditResultantEnum, LearnedMappingReport};
 use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLearnedMappingAdd};
-use connectome_basis::modulation::{ModulatorKind, ModulatorListIndex, ModulatorStrength, ModulatorTiming};
+use connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorStrength, ModulatorTiming};
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
@@ -1133,6 +1133,45 @@ fn a_memory_area_with_learned_mappings_takes_a_formation_modulator_and_keeps_its
     assert_eq!(memories(&brain, MEM).len(), 1, "no new memory");
     assert!(input_of(&brain, ORD, 0, 0) > 0.0, "the link sent when its memory fired");
     assert_eq!(links(&mut brain, MEM, ORD).len(), 1);
+}
+
+/// A reward given by its driver reaches a learned mapping through the edit, one burst later, as in an axon bundle: without it nothing is learned
+#[test]
+fn a_learned_mapping_takes_its_reward_from_the_modulators_it_lists() {
+    use burst_basis::connectome_reshaping::{ConnectomeReshapeStepModulationReplace, LearnedMappingModulation};
+    let run = |is_rewarded: bool| {
+        let mut brain = ord_brain(props(3, 1, 3, 1, PlasticityMode::CoFiring));
+        brain.add(DRV, 1, Kind::Input, 1.0);
+        let reward =
+            super::combined_tests::modulator(brain.area(DRV), ModulatorKind::Reward, 100.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE);
+        let target = |destination| LearnedMappingModulation { source: brain.area(MEM), destination, list: ModulatorListIndex::new(1) };
+        let replace = |learned_mappings| ConnectomeReshapeStepModulationReplace {
+            modulators: vec![reward],
+            lists: vec![vec![ModulatorIndex::new(0)]],
+            areas: vec![],
+            mappings: vec![],
+            learned_mappings,
+        };
+        let (known, unknown) = (target(brain.area(ORD)), target(brain.area(UP)));
+        let mut refusal = |wrong| match feagi_basis::parallelism::block_on_thread(brain.engine.run_connectome_edit(replace(wrong).into())) {
+            Err(ConnectomeEditError::ConnectomeReshapingError(error)) => error,
+            _ => panic!("the engine refuses it"),
+        };
+        assert!(matches!(refusal(vec![unknown]), RemoveError::ModulationUnknownLearnedMapping(..)));
+        assert!(matches!(refusal(vec![known, known]), RemoveError::ModulationTargetNamedTwice));
+        super::combined_tests::edit(&mut brain.engine, replace(vec![known]).into());
+        // The memory is made while the driver fires or not, and then its neuron and the destination fire together
+        for burst in 0..12 {
+            let mut fires = vec![];
+            fires.extend((burst % 4 == 0).then_some((UP, 0)));
+            fires.extend((burst % 4 == 2).then_some((ORD, 0)));
+            fires.extend(is_rewarded.then_some((DRV, 0)));
+            tick(&mut brain, &fires);
+        }
+        links(&mut brain, MEM, ORD)
+    };
+    assert_eq!(run(false), [], "no reward came, so no link was made");
+    assert!(!run(true).is_empty());
 }
 
 #[test]

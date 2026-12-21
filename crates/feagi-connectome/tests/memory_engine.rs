@@ -393,6 +393,7 @@ impl Brain {
             lists: vec![vec![ModulatorIndex::new(0)]],
             areas: vec![(memory.area.index, ModulatorListIndex::new(1))],
             mappings: vec![],
+            learned_mappings: vec![],
         };
         block_on_thread(self.engine.run_connectome_edit(replace.into())).expect("the engine refused the modulator");
     }

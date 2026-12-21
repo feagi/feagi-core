@@ -413,6 +413,7 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             // Genomes hold no modulators yet
             Error::ModulationListUnknownModulator(_)
             | Error::ModulationUnknownMapping(_)
+            | Error::ModulationUnknownLearnedMapping(..)
             | Error::ModulationUnknownPrevious(_)
             | Error::ModulationPreviousNamedTwice(_)
             | Error::ModulationNeuronModelHasNone(_)

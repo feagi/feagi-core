@@ -12,7 +12,8 @@ use super::kept_charges::KeptCharges;
 use crate::modulator_dynamics::{step_modulator, ModulationLevels, ModulatorSignal};
 #[cfg(feature = "allow-reshape-edits")]
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeError, ConnectomeReshapeResultantModulationReplace, ConnectomeReshapeStepModulationReplace, ModulatorPlacement,
+    ConnectomeReshapeError, ConnectomeReshapeResultantModulationReplace, ConnectomeReshapeStepModulationReplace, LearnedMappingModulation,
+    ModulatorPlacement,
 };
 #[cfg(feature = "allow-reshape-edits")]
 use connectome_basis::modulation::{ModulatorKind, ModulatorTarget};
@@ -188,9 +189,17 @@ pub(super) fn replace<FIQ: FeagiIndexQuantization>(
         }
         check_list(ModulatorTarget::Mapping, list.quant_to_usize())?;
     }
+    let mut learned_places = Vec::with_capacity(step.learned_mappings.len());
+    for LearnedMappingModulation { source, destination, list } in &step.learned_mappings {
+        let mut mappings = data.learned_mappings.mappings.iter();
+        let place = mappings.position(|mapping| mapping.source == *source && mapping.destination == *destination);
+        learned_places.push(place.ok_or(ConnectomeReshapeError::ModulationUnknownLearnedMapping(*source, *destination))?);
+        check_list(ModulatorTarget::Mapping, list.quant_to_usize())?;
+    }
     // A target with two lists would leave it to the order which one counts
     if has_duplicates(step.areas.iter().map(|(area, _)| area.quant_to_usize()))
         || has_duplicates(step.mappings.iter().map(|(mapping, _)| mapping.quant_to_usize()))
+        || has_duplicates(learned_places.iter().copied())
     {
         return Err(ConnectomeReshapeError::ModulationTargetNamedTwice);
     }
@@ -253,6 +262,12 @@ pub(super) fn replace<FIQ: FeagiIndexQuantization>(
     }
     for (mapping, list) in &step.mappings {
         data.table_axon_bundle.axon_bundle_lookups.get_mut(*mapping).unwrap().modulation = *list;
+    }
+    for mapping in &mut data.learned_mappings.mappings {
+        mapping.modulation = ModulatorListIndex::NONE;
+    }
+    for (place, target) in learned_places.into_iter().zip(&step.learned_mappings) {
+        data.learned_mappings.mappings[place].modulation = target.list;
     }
     super::leak_regulation::set_modulated_areas(areas, leaks_modulated, data);
     // An area that lost its list goes back to its own threshold and chance
