@@ -32,6 +32,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAx
 use crate::data::genomes::storage::{GenomeStorage, GenomeStorageLiteOrFull};
 use crate::data::genomes::storage::sealed::GenesisDensity;
 
+mod clone;
 mod delete;
 mod mapping_edit;
 mod regions;
@@ -40,6 +41,7 @@ mod resize;
 mod tests;
 mod units;
 
+pub(crate) use clone::CloneCorticalAreaError;
 pub(crate) use delete::DeleteCorticalAreasError;
 pub(crate) use mapping_edit::{DeleteMappingError, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
 pub(crate) use regions::{DeleteBrainRegionAndMembersError, EditBrainRegionError, MemberRelocation, RegionMember};

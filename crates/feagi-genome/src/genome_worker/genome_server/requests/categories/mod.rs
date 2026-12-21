@@ -14,7 +14,7 @@ pub mod prelude {
 // ambiguous through the prelude. They are named through this module instead
 pub mod burst_engine;
 pub mod connectome;
-mod cortical_area;
+pub mod cortical_area;
 mod cortical_mapping;
 mod genome;
 mod morphology;

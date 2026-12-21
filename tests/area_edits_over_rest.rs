@@ -601,6 +601,17 @@ fn regions_are_made_changed_moved_and_deleted_over_http() {
     assert_eq!(regions()[&outer]["areas"], json!([]));
     assert_eq!(geometry(address)[&moved]["parent_region_id"], json!(inner));
 
+    // Cloned, with the body Brain Visualizer sends
+    let mut clone = json!({"source_area_id": moved, "new_name": "B", "coordinates_3d": [5, 5, 5], "coordinates_2d": [1, 1], "parent_region_id": inner, "clone_cortical_mapping": true});
+    let (status, cloned) = call(address, "POST", "/v1/cortical_area/clone", Some(&clone));
+    println!("POST clone {status} {cloned}");
+    assert_eq!(status, 200);
+    let cloned = cloned["new_area_id"].as_str().unwrap().to_string();
+    assert_eq!((&geometry(address)[&cloned]["cortical_name"], &geometry(address)[&cloned]["parent_region_id"]), (&json!("B"), &json!(inner)));
+    clone["parent_region_id"] = json!(outer);
+    assert_eq!(call(address, "POST", "/v1/cortical_area/clone", Some(&clone)), (400, json!("RegionMismatch")));
+    assert_eq!(call(address, "DELETE", "/v1/cortical_area/cortical_area", Some(&json!({"cortical_id": cloned}))).0, 200);
+
     // Changed. A blank title is no change
     let (status, edited) = call(address, "PUT", "/v1/region/region", Some(&json!({"region_id": inner, "title": "Nested", "description": "Words", "coordinates_3d": [7, 8, 9]})));
     assert_eq!((status, edited), (200, json!({"message": "Brain region updated", "region_id": inner})));

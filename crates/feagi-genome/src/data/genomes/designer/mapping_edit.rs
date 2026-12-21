@@ -159,7 +159,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 //region Replacing a mapping
 
 /// The rules of a new mapping, each made for the layouts of the two areas
-type PreparedRules<FIQ> = Vec<(NewMappingRule, SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>)>;
+pub(super) type PreparedRules<FIQ> = Vec<(NewMappingRule, SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>)>;
 
 /// The entries of a new mapping that the connectome holds: the connectivity rule, the axon bundle, and what the genome keeps
 type AddedEntries<FIQ> = Vec<(NewMappingRule, EngineAxonBundleIndex<<FIQ as FeagiIndexQuantization>::AxonBundleIndexCountQuant>, SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>)>;
@@ -296,6 +296,20 @@ impl<FIQ: FeagiIndexQuantization> StoredRule<FIQ> {
         match &self.kind {
             StoredKind::Fixed { multiplier } => *multiplier,
             StoredKind::Plastic { properties, .. } => signed_start_weight(properties),
+        }
+    }
+}
+
+/// What a request would ask for to get the stored rule again. What was learned is not in it
+impl<FIQ: FeagiIndexQuantization> From<StoredRule<FIQ>> for NewMappingRule {
+    fn from(stored: StoredRule<FIQ>) -> Self {
+        Self {
+            rule: stored.rule,
+            kind: match stored.kind {
+                StoredKind::Fixed { multiplier } => NewMappingKind::Fixed { multiplier },
+                StoredKind::Plastic { properties, .. } => NewMappingKind::Learning(properties),
+            },
+            delay: stored.delay,
         }
     }
 }
@@ -567,6 +581,25 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
     }
 
+    /// Every mapping from or to an area, made for a copy of it that has the same layout. A mapping of the area to itself becomes one of the
+    /// copy to itself
+    pub(super) fn prepare_mappings_of_copy(
+        &self,
+        area: CorticalIdentifier,
+        copy: CorticalIdentifier,
+    ) -> Result<Vec<(CorticalMappingVoxelToVoxelIdentifier, PreparedRules<FIQ>)>, ReplaceMappingError<FIQ>> {
+        let instead = |id: CorticalIdentifier| if id == area { copy } else { id };
+        let mut mappings = Vec::new();
+        for pair in self.mappings_voxel_to_voxel.keys().filter(|pair| pair.source == area || pair.destination == area) {
+            // Every entry has an axon bundle, unless the genome and the engine went apart
+            let stored = self.stored_rules(pair).ok_or(ReplaceMappingError::EngineDamaged)?;
+            let rules: Vec<NewMappingRule> = stored.into_iter().map(NewMappingRule::from).collect();
+            let of_copy = CorticalMappingVoxelToVoxelIdentifier { source: instead(pair.source), destination: instead(pair.destination) };
+            mappings.push((of_copy, self.prepare_rules(pair, &rules)?));
+        }
+        Ok(mappings)
+    }
+
     /// Every mapping that uses one connectivity rule, made as it is stored, but with the other rule in its place
     fn prepare_mappings_of_rule(
         &self,
@@ -580,17 +613,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             }
             // Every entry has an axon bundle, unless the genome and the engine went apart
             let stored = self.stored_rules(pair).ok_or(ReplaceMappingError::EngineDamaged)?;
-            let rules: Vec<NewMappingRule> = stored
-                .into_iter()
-                .map(|stored| NewMappingRule {
-                    rule: if stored.rule == rule { other } else { stored.rule },
-                    kind: match stored.kind {
-                        StoredKind::Fixed { multiplier } => NewMappingKind::Fixed { multiplier },
-                        StoredKind::Plastic { properties, .. } => NewMappingKind::Learning(properties),
-                    },
-                    delay: stored.delay,
-                })
-                .collect();
+            let mut rules: Vec<NewMappingRule> = stored.into_iter().map(NewMappingRule::from).collect();
+            for new in rules.iter_mut().filter(|new| new.rule == rule) {
+                new.rule = other;
+            }
             mappings.push((*pair, self.prepare_rules(pair, &rules)?));
         }
         Ok(mappings)
@@ -646,7 +672,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Makes the synapses of these mappings anew, in one pause. The new axon bundles of all of them are added first, and the old ones removed
     /// after, so that a refused add leaves every mapping as it was. On an error the genome has the old mappings, and otherwise the new ones,
     /// with whether the connectome went on afterwards
-    async fn rebuild_mappings(
+    pub(super) async fn rebuild_mappings(
         &mut self,
         mappings: Vec<(CorticalMappingVoxelToVoxelIdentifier, PreparedRules<FIQ>)>,
     ) -> Result<Result<(), GenomeConnectomeEditError<FIQ>>, ReplaceMappingError<FIQ>> {

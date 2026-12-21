@@ -137,7 +137,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Removes the area from the connectome, then everything of the genome that names it. The connectome is checked first, so
     /// only a damaged one fails
-    async fn delete_one_cortical_area(&mut self, id: &CorticalIdentifier) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+    pub(super) async fn delete_one_cortical_area(&mut self, id: &CorticalIdentifier) -> Result<(), GenomeConnectomeEditError<FIQ>> {
         let area = self.cortical_areas[id].1.cortical_area_index;
         let moved = match self.request_edit(ConnectomeReshapeStepCorticalAreaRemove { area }.into()).await? {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaRemove(moved)) => moved,

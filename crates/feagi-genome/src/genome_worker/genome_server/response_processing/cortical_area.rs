@@ -6,7 +6,7 @@ use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fir
 use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
 use crate::basis::cortical_unit::{choices_of_unit, AreaCoding, CorticalUnitSpawnRequest, Frames, Placement, SensorUnit, Unit, UnitArea};
 use crate::data::genomes::designer::{
-    voxel_dimensions, CreateCorticalAreaError, CreateCorticalUnitError, DeleteCorticalAreasError, GenomeConnectomeEditError, GenomeDesigner, NewUnitPlace, ResizeCorticalAreaError,
+    voxel_dimensions, CloneCorticalAreaError, CreateCorticalAreaError, CreateCorticalUnitError, DeleteCorticalAreasError, GenomeConnectomeEditError, GenomeDesigner, NewUnitPlace, ReplaceMappingError, ResizeCorticalAreaError,
     SetCorticalPropertiesError, UnitAreasMade,
 };
 use crate::genome_worker::genome_server::requests::unit_codes;
@@ -14,6 +14,8 @@ use feagi_connectome::connectome_burst::burst_basis::connectome_editing::Connect
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeError;
 use crate::data::containers::cortical_area::CorticalAreaContainer;
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
+// Regions can be cloned too, so these names are in the prelude twice
+use crate::genome_worker::genome_server::requests::categories::cortical_area::{CreateCloneFeagiRequestMessage, CreateCloneFeagiRequestMessageError, CreateCloneFeagiRequestMessageResponse};
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -258,7 +260,7 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     CorticalAreaResponses::CreateCustomCorticalArea(create_custom_cortical_area(graph, m).await)
                 }
                 CorticalAreaRequests::CreateClone(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
+                    CorticalAreaResponses::CreateClone(clone_cortical_area(graph, m).await)
                 }
                 CorticalAreaRequests::CreateVoxelNeurons(m) => {
                     CorticalAreaRequestCategory::not_implemented_response(&request)
@@ -348,6 +350,42 @@ async fn create_custom_cortical_area<FIQ: FeagiIndexQuantization>(
         cortical_id: cortical_id.to_base_64(),
         cortical_name: request.cortical_name.clone(),
     })
+}
+
+/// Makes a second area like a custom one, in the same region
+async fn clone_cortical_area<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    request: &CreateCloneFeagiRequestMessage,
+) -> Result<CreateCloneFeagiRequestMessageResponse, CreateCloneFeagiRequestMessageError> {
+    use CreateCloneFeagiRequestMessageError as Error;
+    let source = find_cortical_id(graph, &request.source_area_id).ok_or(Error::CorticalAreaNotFound)?;
+    let region = graph.cortical_areas[&source].0.parent_region;
+    if let Some(asked) = &request.parent_region_id {
+        if BrainRegionID::try_from_uuid_str(asked).ok() != Some(region) {
+            return Err(Error::RegionMismatch);
+        }
+    }
+    let [x, y] = request.coordinates_2d;
+    let positioning = GenomeObjectPositioning {
+        position_2d: position_2d_if_defined(Some([Some(x), Some(y)])).unwrap_or(GenomeObjectCoordinate2D::new_zero()),
+        position_3d: GenomeObjectCoordinate3D::new_from_array(request.coordinates_3d.map(i64::from)),
+    };
+    let metadata = GenomeObjectMetadata::new(request.new_name.clone(), String::new());
+    let refused = |error: &GenomeConnectomeEditError<FIQ>, otherwise: Error| match too_large(error) {
+        Some((needs_mb, limit_mb)) => Error::BrainTooLarge { needs_mb, limit_mb },
+        None => otherwise,
+    };
+    let clone = graph.clone_cortical_area(source, metadata, positioning, request.clone_cortical_mapping).await.map_err(|error| match error {
+        CloneCorticalAreaError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
+        CloneCorticalAreaError::NotCustomArea(_) => Error::NotCustomArea,
+        CloneCorticalAreaError::MemoryInputNotCloneable(_) => Error::MemoryInputNotCloneable,
+        CloneCorticalAreaError::EngineDamaged => Error::EngineDamaged,
+        CloneCorticalAreaError::MappingsRefused(ReplaceMappingError::AddRefused(error)) => refused(&error, Error::MappingsRefused),
+        CloneCorticalAreaError::MappingsRefused(_) => Error::MappingsRefused,
+        CloneCorticalAreaError::AreaRefused(error) | CloneCorticalAreaError::Connectome(error) => refused(&error, Error::CreationFailed),
+        CloneCorticalAreaError::InvalidCorticalID(_) | CloneCorticalAreaError::CollidingCorticalID(_) => Error::CreationFailed,
+    })?;
+    Ok(CreateCloneFeagiRequestMessageResponse { message: "Cortical area cloned".to_string(), new_area_id: clone.to_base_64().to_string() })
 }
 
 /// Makes the areas of a sensor or motor unit in the root region

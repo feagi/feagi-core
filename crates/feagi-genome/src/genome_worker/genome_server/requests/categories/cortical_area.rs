@@ -385,6 +385,33 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
+/// Why a cortical area could not be cloned. Written by hand, as it holds numbers the generated ones can't
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, thiserror::Error)]
+pub enum CreateCloneFeagiRequestMessageError {
+    #[error("This function is not implemented!")]
+    NotImplemented,
+    #[error("No cortical area has the source ID")]
+    CorticalAreaNotFound,
+    #[error("Only custom cortical areas can be cloned")]
+    NotCustomArea,
+    #[error("parent_region_id is not the region of the source area, where the clone goes")]
+    RegionMismatch,
+    #[error("The connection of the source area to a memory area can't be cloned. Clone it without its mappings")]
+    MemoryInputNotCloneable,
+    #[error("The brain would need {needs_mb} MB, and the most is {limit_mb} MB")]
+    BrainTooLarge { needs_mb: u64, limit_mb: u64 },
+    #[error("The connectome refused the mappings of the clone, so it was not made")]
+    MappingsRefused,
+    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    EngineDamaged,
+    #[error("The cortical area could not be added to the connectome")]
+    CreationFailed,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateCloneFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+}
+
 /// Why a cortical area could not be changed. Written by hand, as it holds numbers the generated ones can't
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, thiserror::Error)]
 pub enum EditCorticalAreaFeagiRequestMessageError {
@@ -735,24 +762,21 @@ define_request_message_category! {
         },
         "Clone": {
             path: "clone",
-            description: "Clone a custom or memory cortical area, optionally reproducing its incoming and outgoing mappings",
+            description: "Clone a custom cortical area, optionally with its incoming and outgoing mappings. What those learned is not cloned. Memory areas are refused for now",
             alloc_only: true,
             payload: {
                 source_area_id: CorticalIdentifierBase64, "Base64 ID of the area to clone",
                 new_name: String, "Name of the clone",
                 coordinates_3d: [i32; 3], "3D position of the clone",
                 coordinates_2d: [i32; 2], "2D visualization position of the clone",
-                parent_region_id: Option<String>, "If set, must match the source area's region",
+                parent_region_id: Option<String>, "The clone goes into the region of the source area. If set, it must be that one",
                 clone_cortical_mapping: bool, "Also clone incoming and outgoing mappings",
             },
             response: {
                 message: String,
                 new_area_id: String, "Base64 ID of the clone",
             },
-            error: {
-                CorticalAreaNotFound: "No cortical area has the source ID",
-                InvalidInput: "Source is not a custom/memory area, the ID is invalid, or parent_region_id mismatches",
-            },
+            error: CreateCloneFeagiRequestMessageError,
         },
         "VoxelNeurons": { // cannot be implemented as is
             path: "voxel_neurons",

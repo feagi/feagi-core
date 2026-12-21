@@ -1163,6 +1163,75 @@ fn a_brain_with_mappings_deleted_fires_as_one_loaded_without_them() {
 
 //endregion
 
+//region Cloning an area
+
+impl TestBrain {
+    fn clone_area(&mut self, area: CorticalIdentifier, with_mappings: bool) -> Result<CorticalIdentifier, CloneCorticalAreaError<F>> {
+        let metadata = GenomeObjectMetadata::new("Clone".to_string(), String::new());
+        block_on_thread(self.designer.clone_cortical_area(area, metadata, Default::default(), with_mappings))
+    }
+
+    /// The mappings and memory inputs by name, and how often each rule is used
+    fn connections(&self) -> String {
+        let mut pairs: Vec<String> = self.designer.mappings_voxel_to_voxel.keys().map(|pair| format!("{} {}", pair.source, pair.destination)).collect();
+        pairs.sort();
+        format!("{pairs:?} {} {}", self.designer.memory_inputs.len(), self.uses_of_all_to_all())
+    }
+}
+
+/// C has mappings in, out and onto itself. The second one the engine is asked to add for the clone fails
+#[test]
+fn a_clone_with_a_mapping_the_engine_refuses_is_taken_away_again() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    let (counts, shape, connections) = (brain.engine_counts(), brain.engine_shape(), brain.connections());
+    let areas: HashSet<CorticalIdentifier> = brain.designer.cortical_areas.keys().copied().collect();
+    brain.fates.send(Fate::RefuseAddAfter(1)).unwrap();
+    brain.let_the_loop_send_its_own_edit();
+    let error = brain.clone_area(ids.c, true).unwrap_err();
+    assert!(matches!(error, CloneCorticalAreaError::MappingsRefused(ReplaceMappingError::AddRefused(_))), "{error:?}");
+    assert_eq!(brain.designer.cortical_areas.keys().copied().collect::<HashSet<_>>(), areas);
+    assert_eq!((brain.engine_counts(), brain.engine_shape(), brain.connections()), (counts, shape, connections));
+    assert!(matches!(brain.designer.state, DesignerGenomeState::Running));
+    brain.check_counts();
+    brain.check_visualization();
+    // Asked again, the engine has no objection
+    let clone = brain.clone_area(ids.c, true).unwrap();
+    assert!(brain.designer.contains_cortical_area_id(&clone));
+    brain.check_counts();
+    brain.stop();
+}
+
+#[test]
+fn a_clone_has_the_leak_of_its_source() {
+    let (genome, driven, _) = leak_genome(both_leaks(), [1, 3, 15], 1.0);
+    let mut brain = TestBrain::new(genome);
+    let clone = brain.clone_area(driven, true).unwrap();
+    assert_eq!(brain.designer.cortical_areas[&clone].0.leak, Some(both_leaks()));
+    brain.check_counts();
+    brain.stop();
+}
+
+#[test]
+fn areas_of_a_memory_are_refused_and_a_source_of_one_is_cloned_only_without_its_mappings() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    let before = dump(&brain.designer);
+    brain.steps_sent();
+    assert!(matches!(brain.clone_area(ids.memory, true), Err(CloneCorticalAreaError::NotCustomArea(_))));
+    assert!(matches!(brain.clone_area(ids.memory, false), Err(CloneCorticalAreaError::NotCustomArea(_))));
+    for connected in [ids.a, ids.twin] {
+        assert!(matches!(brain.clone_area(connected, true), Err(CloneCorticalAreaError::MemoryInputNotCloneable(_))));
+    }
+    assert_eq!((brain.steps_sent(), dump(&brain.designer)), (0, before));
+    let clone = brain.clone_area(ids.a, false).unwrap();
+    assert!(brain.designer.mappings_voxel_to_voxel.keys().all(|pair| pair.source != clone && pair.destination != clone));
+    brain.check_counts();
+    brain.stop();
+}
+
+//endregion
+
 //region Replacing a mapping
 
 fn rule(multiplier: f32) -> NewMappingRule {
