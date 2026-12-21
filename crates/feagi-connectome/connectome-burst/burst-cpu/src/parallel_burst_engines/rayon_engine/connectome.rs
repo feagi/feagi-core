@@ -168,11 +168,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         self.firing.spike_train_bursts(area)
     }
 
-    /// How much there is to go through in every burst
-    pub(super) fn number_neurons_and_synapses(&self) -> usize {
-        self.phase_2_neuron_dynamics.neuron_indexes_dynamics.len() + self.phase_5_synapse_dynamics.synapses.len()
-    }
-
     /// What has to happen before the neurons run. Memory areas come first, as they can clear the charge of their neurons, and graded
     /// modulators keep the charge their drivers really enter the neuron step with
     pub(super) fn burst_phase_1_cortical_dynamics(&mut self) {
