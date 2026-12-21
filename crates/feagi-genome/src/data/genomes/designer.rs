@@ -80,14 +80,16 @@ pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     
     /// [`Self::new_from_storage`], for either kind of storage genome
-    pub async fn new_from_lite_or_full(storage: GenomeStorageLiteOrFull<FIQ>, connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>) -> Self {
+    pub async fn new_from_lite_or_full(storage: GenomeStorageLiteOrFull<FIQ>, connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>) -> Result<Self, LoadGenomeError<FIQ>> {
         match storage {
             GenomeStorageLiteOrFull::Lite(genome) => Self::new_from_storage(genome, connectome).await,
             GenomeStorageLiteOrFull::Full(genome) => Self::new_from_storage(genome, connectome).await,
         }
     }
 
-    pub async fn new_from_storage<Density: GenesisDensity>(storage: GenomeStorage<FIQ, Density>, connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>) -> Self {
+    /// Adds everything the genome holds to the connectome, and stops at the first part that is refused. What was added
+    /// before that stays in the connectome, which stays paused
+    pub async fn new_from_storage<Density: GenesisDensity>(storage: GenomeStorage<FIQ, Density>, connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>) -> Result<Self, LoadGenomeError<FIQ>> {
 
         // NOTE: Assuming Genome Storage is valid, as it is to be validated on all build methods
         let GenomeStorage {
@@ -132,7 +134,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let listed = inner_brain_regions.iter().map(|(id, region)| ((), id, region)).collect();
         let places: HashMap<BrainRegionID, usize> = match GenomeStorage::<FIQ, Density>::inner_regions_parents_first(root_id, listed) {
             Ok(ordered) => ordered.into_iter().enumerate().map(|(place, (_, id, _))| (*id, place)).collect(),
-            Err(region_id) => panic!("Brain region {region_id} cannot be reached from the root region"),
+            Err(region_id) => return Err(LoadGenomeError::UnreachableRegion(region_id)),
         };
         let mut regions: Vec<(BrainRegionID, _)> = inner_brain_regions.into_iter().collect();
         regions.sort_by_key(|(region_id, _)| places[region_id]);
@@ -151,8 +153,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let mut cortical_areas: Vec<(CorticalIdentifier, _)> = cortical_areas.into_iter().collect();
         cortical_areas.sort_by_key(|(cortical_id, _)| cortical_id.to_bytes());
         for (cortical_id, area) in cortical_areas {
-            // TODO actual error handling. A genome missing areas isn't usable, as mappings refer to them
-            designer.insert_cortical_area(cortical_id, area).await.expect("Failed to add a cortical area of the genome to the connectome");
+            // A genome missing areas isn't usable, as mappings refer to them
+            let name = area.metadata.name.clone();
+            designer.insert_cortical_area(cortical_id, area).await.map_err(|error| LoadGenomeError::CorticalArea { name, error })?;
         }
         // Must be after the cortical areas and connectivity rules, as mappings refer to them. In the order of their IDs, as
         // a neuron adds up its inputs in the order its axon bundles were added, and the order of a sum of floats changes it
@@ -160,8 +163,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         mappings_voxel_to_voxel.sort_by_key(|(mapping_id, _)| (mapping_id.source.to_bytes(), mapping_id.destination.to_bytes()));
         for (mapping_id, mapping) in mappings_voxel_to_voxel {
             let mapping = mapping.convert_synaptogenesis(Density::synaptogenesis_into_storage_or_generator);
-            // TODO actual error handling
-            designer.insert_mapping_voxel_to_voxel(mapping_id, mapping).await.expect("Failed to add a mapping of the genome to the connectome");
+            let (source_name, destination_name) = (designer.area_name(&mapping_id.source), designer.area_name(&mapping_id.destination));
+            designer.insert_mapping_voxel_to_voxel(mapping_id, mapping).await.map_err(|error| LoadGenomeError::Mapping { source_name, destination_name, error })?;
         }
 
         // After the cortical areas they name. In the order of their encoded IDs, which is the order of
@@ -172,8 +175,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             .collect();
         memory_inputs.sort_by(|left, right| left.0.cmp(&right.0));
         for (_, input_id, input) in memory_inputs {
-            // TODO actual error handling
-            designer.insert_memory_input(input_id, input).await.expect("Failed to add a memory input of the genome to the connectome");
+            designer.insert_memory_input(input_id, input).await.map_err(LoadGenomeError::MemoryInput)?;
         }
 
         // After the memory inputs, in the order of the file. A learned mapping needs its two areas, and its source is a memory area
@@ -183,16 +185,20 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             .collect();
         learned_mappings.sort_by(|left, right| left.0.cmp(&right.0));
         for (_, learned_id, learned) in learned_mappings {
-            // TODO actual error handling
-            designer.insert_learned_mapping(learned_id, learned).await.expect("Failed to add a learned mapping of the genome to the connectome");
+            designer.insert_learned_mapping(learned_id, learned).await.map_err(LoadGenomeError::LearnedMapping)?;
         }
 
         // Every edit above pauses the connectome. Without areas there are no mappings either
         if adds_cortical_areas {
-            designer.resume_connectome().await.expect("Failed to resume the connectome after loading the genome");
+            designer.resume_connectome().await.map_err(LoadGenomeError::Resume)?;
         }
 
-        designer
+        Ok(designer)
+    }
+
+    /// What the genome calls an area, or its ID if it has no such area
+    fn area_name(&self, id: &CorticalIdentifier) -> String {
+        self.cortical_areas.get(id).map_or_else(|| id.to_string(), |(area, _)| area.metadata.name.clone())
     }
 
     /// Whats the current state of the designer genome?
@@ -780,6 +786,31 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     //endregion
 }
 
+
+/// Why a genome could not be loaded
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum LoadGenomeError<FIQ: FeagiIndexQuantization> {
+    #[error("Brain region {0} can't be reached from the root region")]
+    UnreachableRegion(BrainRegionID),
+    #[error("Cortical area {name} can't be added: {}", edit_error_reason(.error))]
+    CorticalArea { name: String, error: GenomeConnectomeEditError<FIQ> },
+    #[error("The mapping from {source_name} to {destination_name} can't be added: {}", edit_error_reason(.error))]
+    Mapping { source_name: String, destination_name: String, error: GenomeConnectomeEditError<FIQ> },
+    #[error("A memory input can't be added: {}", edit_error_reason(.0))]
+    MemoryInput(GenomeConnectomeEditError<FIQ>),
+    #[error("A learned mapping can't be added: {}", edit_error_reason(.0))]
+    LearnedMapping(GenomeConnectomeEditError<FIQ>),
+    #[error("The connectome does not run after loading: {0}")]
+    Resume(GenomeConnectomeEditError<FIQ>),
+}
+
+/// Why an edit failed, as text. The connectome's own error for a refused reshape only says that it was a reshape
+fn edit_error_reason<FIQ: FeagiIndexQuantization>(error: &GenomeConnectomeEditError<FIQ>) -> String {
+    match error {
+        GenomeConnectomeEditError::Edit(ConnectomeEditError::ConnectomeReshapingError(refusal)) => refusal.to_string(),
+        _ => error.to_string(),
+    }
+}
 
 /// Why an edit did not go through to the connectome
 #[derive(Debug, thiserror::Error)]

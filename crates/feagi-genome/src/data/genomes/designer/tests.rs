@@ -363,9 +363,17 @@ struct TestBrain {
 
 impl TestBrain {
     fn new(genome: GenomeStorageLite<F>) -> Self {
+        Self::load(genome, None).unwrap()
+    }
+
+    /// Starts an engine that treats the genome as `fate` says while it loads, if given
+    fn load(genome: GenomeStorageLite<F>, fate: Option<Fate>) -> Result<Self, LoadGenomeError<F>> {
         let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
         let (counts_sender, counts) = channel();
         let (fates, fates_receiver) = channel();
+        if let Some(fate) = fate {
+            fates.send(fate).unwrap();
+        }
         let (steps_sender, steps) = channel();
         let (shapes_sender, shapes) = channel();
         let builder = NeuronProcessorSingleEngineWorkerBuilder::<F, (), CountingEngine> {
@@ -376,8 +384,8 @@ impl TestBrain {
         };
         let (_visualization, (requester, responder)) = builder.spawn_related_channel_pairs();
         let (processor, ()) = builder.build_worker(&FeagiStdThreadSpawner, ((), responder)).unwrap();
-        let designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester));
-        Self { designer, processor, counts, fates, steps, shapes, last_shape: String::new(), last_counts: (0, 0) }
+        let designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester))?;
+        Ok(Self { designer, processor, counts, fates, steps, shapes, last_shape: String::new(), last_counts: (0, 0) })
     }
 
     fn bursts(&mut self) -> u64 {
@@ -513,6 +521,16 @@ impl TestBrain {
         let _ = block_on_thread(self.processor.stop());
         let _ = self.processor.join();
     }
+}
+
+/// A connection the engine refuses while a genome loads gives an error that names both areas and says why
+#[test]
+fn a_mapping_refused_while_loading_is_named() {
+    let Err(error) = TestBrain::load(genome().0, Some(Fate::RefuseAddAfter(0))) else { panic!("the genome was loaded") };
+    assert!(matches!(error, LoadGenomeError::Mapping { .. }), "{error:?}");
+    let refusal = ConnectomeReshapeError::<F>::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 }.to_string();
+    let text = error.to_string();
+    assert!(text.starts_with("The mapping from ") && text.ends_with(&refusal), "{text}");
 }
 
 fn genome_with_regions_only() -> (GenomeStorageLite<F>, BrainRegionID) {
@@ -1050,7 +1068,7 @@ impl OwnedEngine {
             {}
             engine
         });
-        let designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester));
+        let designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester)).unwrap();
         Self { designer, engine, frames }
     }
 

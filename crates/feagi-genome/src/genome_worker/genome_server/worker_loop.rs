@@ -15,6 +15,8 @@ use crate::genome_worker::genome_server::response_processing::morphology::morpho
 use crate::genome_worker::genome_server::response_processing::region::region_response;
 use crate::genome_worker::genome_server::unit_areas::UnitAreasResponder;
 use core::ops::ControlFlow;
+use feagi_basis::feagi_error;
+use feagi_basis::observability::component;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
 use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
 use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
@@ -40,7 +42,7 @@ impl FeagiWorkerCommandProcessor for GenomeManagerCommandHandler {
 
 /// The actual genome manager loop. Listens for various requests on the state of the genome, or
 /// for edits, and then acts upon them. Starts from `initial_genome`, and
-/// gives it `connectome` to make requests of the connectome with
+/// gives it `connectome` to make requests of the connectome with. Ends at once if the genome can't be loaded
 pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
     responder: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
     genome_request_responders: GenomeManagerResponders<FeagiRequestResponseChannelsAllocBackend>,
@@ -52,7 +54,15 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
 {
     // Its own clone, used for nothing else. Made before the genome loads, which the first look comes after
     let mut burst_metrics = BurstMetricsAsker::new(connectome.clone());
-    let mut designer_genome = GenomeDesigner::new_from_lite_or_full(initial_genome, connectome).await;
+    let mut designer_genome = match GenomeDesigner::new_from_lite_or_full(initial_genome, connectome).await {
+        Ok(designer_genome) => designer_genome,
+        Err(error) => {
+            // Ends as if it was stopped, which closes its channels, so every request to it gets an error. A panic would leave them
+            // open, and requesters waiting forever
+            feagi_error!(component::GENOME, "The genome could not be loaded, so there is no brain. {error}");
+            return;
+        }
+    };
     let genome_loaded_at = std::time::SystemTime::now();
     let mut learned_mapping_log = LearnedMappingLog::default();
 
