@@ -242,3 +242,33 @@ fn signals_are_listed_as_core_can_be_set_and_cannot_be_deleted_or_resized() {
     brain.check_counts();
     brain.stop();
 }
+
+/// Every setting of a new area, one by one. The old core had the same values, except for those marked with its value
+#[test]
+fn a_new_signal_has_these_settings() {
+    let (genome, signals, _) = genome();
+    let mut brain = RealBrain::start(genome);
+    for (id, signal) in signals.iter().zip(CoreSignal::ALL) {
+        let area = read(&mut brain, base_64(id).as_str());
+        for (setting, expected) in [
+            ("neuron_refractory_period", json!(0)),
+            ("neuron_leak_coefficient", json!(0.0)),
+            ("neuron_leak_variability", json!(0.0)),
+            ("neuron_degeneracy_coefficient", json!(0.0)),
+            ("neuron_fire_threshold_increment", json!([0.0, 0.0, 0.0])),
+            ("neuron_firing_threshold_limit", json!(0.0)),
+            ("neuron_consecutive_fire_count", json!(0)),
+            ("neuron_snooze_period", json!(0)),
+            ("neuron_excitability", json!(1.0)),
+            ("neuron_mp_driven_psp", json!(false)),
+            ("neuron_fire_threshold", json!(1.0)),              // 0.1
+            ("neuron_post_synaptic_potential", json!(1.0)),     // 500
+            ("neuron_post_synaptic_potential_max", json!(0.0)), // 10000
+            ("neuron_psp_uniform_distribution", json!(false)),  // true
+            ("neuron_mp_charge_accumulation", json!(true)),     // false
+        ] {
+            assert_eq!(area[setting], expected, "{setting} of {signal:?}");
+        }
+    }
+    brain.stop();
+}

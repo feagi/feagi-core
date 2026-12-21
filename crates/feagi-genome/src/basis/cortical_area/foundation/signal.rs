@@ -210,7 +210,7 @@ pub mod feagi_legacy {
     };
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
-    /// The same defaults as an Interconnect area
+    /// The same defaults as an Interconnect area, but no refractory period: a signal that is given in neighbouring bursts fires in each of them
     impl CorticalSubTypeNM<CSTFoundationSignal> for NMFeagiLegacyQuantStandard32Bit {
         fn spawn_neurogenesis_generator<
             FIQ: FeagiIndexQuantization,
@@ -224,7 +224,7 @@ pub mod feagi_legacy {
                 },
                 neuron_layout: Def::default_neuron_layout(),
                 cortical_properties: NMFeagiLegacyDataCorticalProperties {
-                    refractory_period: Period::QUANT_ONE,
+                    refractory_period: Period::QUANT_ZERO,
                     firing_threshold: CorticalAreaNeuronPotential::QUANT_ONE,
                     leak_coefficient: CorticalAreaNeuronPotential::QUANT_ZERO,
                     leak_variability: CorticalAreaNeuronPotential::QUANT_ZERO,
@@ -244,7 +244,7 @@ pub mod feagi_legacy {
                     firing_threshold_increment_z: CorticalAreaNeuronPotential::QUANT_ZERO,
                 },
                 neuron_internal: NMFeagiLegacyDataNeuronInternal {
-                    refractory_countdown: Period::QUANT_ONE,
+                    refractory_countdown: Period::QUANT_ZERO,
                 },
             }
         }

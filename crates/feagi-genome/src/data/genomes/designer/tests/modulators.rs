@@ -373,4 +373,5 @@ fn the_connectome_gets_every_modulator_and_every_list() {
     assert_eq!((learned.source, learned.destination), (index(memory), index(area_number(2))));
 }
 
+mod core_signals;
 mod edits;
