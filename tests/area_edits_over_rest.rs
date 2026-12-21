@@ -487,17 +487,17 @@ fn rules_that_learn_are_replaced_over_http_and_only_plasticity_settings_keep_the
     let (_, again) = put(bv.clone());
     assert_eq!(again["apply_mode"], "in_place");
 
-    // What the Trainer does: the rules of the source area, one setting changed, every rule sent whole, then the rules read again. The Trainer
-    // reads them from `cortical_mapping_dst` in the area properties. The new core's area properties have none (checked below), so the rules
-    // are read with `POST mapping_properties`, which gives the same rules
-    let (status, area) = call(address, "POST", "/v1/cortical_area/cortical_area_properties", Some(&json!({"cortical_id": from})));
-    assert_eq!(status, 200, "{area}");
-    let has_mapping_bag = area.get("cortical_mapping_dst").or_else(|| area["properties"].get("cortical_mapping_dst")).is_some();
-    println!("the area properties hold cortical_mapping_dst: {has_mapping_bag}");
+    // What the Trainer does: the fields it may change, the rules of the source area from the area properties, one setting changed, every rule
+    // sent whole, then the rules read again
+    let (status, schema) = call(address, "GET", "/v1/cortical_mapping/rule_schema", None);
+    println!("GET rule_schema {status} {schema}");
+    assert_eq!(status, 200, "{schema}");
+    assert_eq!(schema["fields"]["plasticity_window"], json!({"type": "integer", "min": 1.0, "max": 32767.0, "default": null, "plasticity_only": true}));
     let read = || -> Value {
-        let (status, rules) = call(address, "POST", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to})));
-        assert_eq!(status, 200, "{rules}");
-        rules["rules"].clone()
+        let (status, area) = call(address, "POST", "/v1/cortical_area/cortical_area_properties", Some(&json!({"cortical_id": from})));
+        assert_eq!(status, 200, "{area}");
+        assert_eq!(area["cortical_id"], json!(from));
+        area["properties"]["cortical_mapping_dst"][&to].clone()
     };
     for (key, value) in [("plasticity_window", json!(5)), ("plasticity_constant", json!(7)), ("ltp_multiplier", json!(3)), ("ltd_multiplier", json!(2)), ("plasticity_eta", json!(0.1)), ("max_weight", json!(0.1)), ("plasticity_mode", json!("off")), ("plasticity_mode", json!("stdp"))] {
         let mut rules = read();

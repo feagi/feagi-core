@@ -351,6 +351,21 @@ impl RealBrain {
         reply.rules.iter().map(|rule| serde_json::to_value(rule).unwrap()).collect()
     }
 
+    /// The properties of an area, by its base 64 ID, as the read call gives them
+    pub fn area_properties(&mut self, id: &str) -> serde_json::Value {
+        let area = CorticalAreaIdOnly { cortical_id: id.parse::<CorticalIdentifierBase64>().unwrap() };
+        let request = CorticalAreaRequests::CreateCorticalAreaProperties(CreateCorticalAreaPropertiesFeagiRequestMessage { area });
+        let CorticalAreaResponses::CreateCorticalAreaProperties(Ok(reply)) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("properties could not be read") };
+        serde_json::to_value(&reply).unwrap()
+    }
+
+    /// The fields of a connection rule, by name, as the read call gives them
+    pub fn rule_schema(&mut self) -> serde_json::Value {
+        let request = CorticalMappingRequests::ReadRuleSchema(ReadRuleSchemaFeagiRequestMessage {});
+        let CorticalMappingResponses::ReadRuleSchema(Ok(reply)) = block_on_thread(self.requesters.cortical_mapping.make_request(request)).unwrap() else { panic!("the schema could not be read") };
+        serde_json::to_value(&reply).unwrap()["fields"].clone()
+    }
+
     pub fn region_areas(&mut self, region: &BrainRegionID) -> Vec<String> {
         let request = RegionRequests::ReadRegion(ReadRegionFeagiRequestMessage { region_id: region.to_uuid_string() });
         let RegionResponses::ReadRegion(Ok(region)) = block_on_thread(self.requesters.region.make_request(request)).unwrap() else { panic!("region could not be read") };

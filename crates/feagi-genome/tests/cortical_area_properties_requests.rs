@@ -44,11 +44,11 @@ fn asked_by(requests: impl FnOnce(&mut Requester, CorticalIdentifierBase64, Cort
 
 /// The properties as JSON, as that is what BV reads
 fn read(requester: &mut Requester, cortical_id: &CorticalIdentifierBase64) -> Value {
-    let request = CorticalAreaRequests::CreateCorticalAreaProperties(CreateCorticalAreaPropertiesFeagiRequestMessage { cortical_id: cortical_id.clone() });
+    let request = CorticalAreaRequests::CreateCorticalAreaProperties(CreateCorticalAreaPropertiesFeagiRequestMessage { area: CorticalAreaIdOnly { cortical_id: cortical_id.clone() } });
     let CorticalAreaResponses::CreateCorticalAreaProperties(Ok(response)) = block_on_thread(requester.make_request(request)).unwrap() else {
         panic!("properties could not be read")
     };
-    serde_json::to_value(&response).unwrap()["properties"].clone()
+    serde_json::to_value(&response).unwrap()
 }
 
 /// Edits with the changes in `body`, by the keys BV sends. The ID is given separately as that of

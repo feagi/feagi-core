@@ -5,7 +5,7 @@ use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::data::genomes::designer::{DeleteMappingError, GenomeDesigner, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
 use crate::data::genomes::legacy_plastic_bridge::{plastic_properties_from_legacy_numbers, LegacyPlasticNumbers, LegacyPlasticNumbersError};
-use feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleError};
+use feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleError, PlasticityWindow};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError};
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
@@ -17,7 +17,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implemen
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<CorticalMappingRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
@@ -50,6 +50,9 @@ pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
                     mappings.sort_by(|a, b| a.each_ref().map(|id| id.as_str()).cmp(&b.each_ref().map(|id| id.as_str())));
 
                     CorticalMappingResponses::ReadMappingList(Ok(ReadMappingListFeagiRequestMessageResponse { mappings }))
+                }
+                CorticalMappingRequests::ReadRuleSchema(_) => {
+                    CorticalMappingResponses::ReadRuleSchema(Ok(ReadRuleSchemaFeagiRequestMessageResponse { fields: rule_schema() }))
                 }
                 CorticalMappingRequests::CreateMappingProperties(m) => {
                     // Really a read, despite being a POST
@@ -286,6 +289,61 @@ fn new_mapping_rule<FIQ: FeagiIndexQuantization>(
         LegacyPlasticNumbersError::InvalidMaxWeight(_) => Error::InvalidMaxWeight,
     })?;
     Ok(NewMappingRule { rule: identifier, kind: NewMappingKind::Learning(properties), delay })
+}
+
+/// What each field of a rule accepts. The same limits [`new_mapping_rule`] checks, so a change there is made here too. Fields the genome can't
+/// hold yet are left out: modulators and the reward sources
+fn rule_schema() -> BTreeMap<String, MappingRuleField> {
+    use MappingRuleFieldDefault as Default;
+    use MappingRuleFieldType as Type;
+    // Changing one of these makes the synapses afresh
+    let structural = |field_type: Type| MappingRuleField {
+        field_type,
+        min: None,
+        min_exclusive: false,
+        max: None,
+        default: None,
+        possible_texts: None,
+        plasticity_only: false,
+    };
+    let learning = |field_type: Type| MappingRuleField { plasticity_only: true, ..structural(field_type) };
+    let texts = |texts: [&str; 2]| Some(texts.map(str::to_string).to_vec());
+    let multiplier = MappingRuleField { min: Some(f64::from(i8::MIN)), max: Some(f64::from(i8::MAX)), ..learning(Type::Integer) };
+    let above_zero = MappingRuleField { min: Some(0.0), min_exclusive: true, max: Some(f64::from(f32::MAX)), ..learning(Type::Number) };
+    [
+        ("morphology_id", structural(Type::String)),
+        ("morphology_scalar", structural(Type::Array)),
+        ("postSynapticCurrent_multiplier", structural(Type::Number)),
+        (
+            "synaptic_delay_bursts",
+            MappingRuleField {
+                min: Some(f64::from(SynapticDelay::SHORTEST.bursts())),
+                max: Some(f64::from(u8::MAX)),
+                default: Some(Default::Whole(i64::from(SynapticDelay::SHORTEST.bursts()))),
+                ..structural(Type::Integer)
+            },
+        ),
+        ("plasticity_flag", MappingRuleField { default: Some(Default::Flag(false)), ..learning(Type::Boolean) }),
+        (
+            "plasticity_mode",
+            MappingRuleField { default: Some(Default::Text("stdp".to_string())), possible_texts: texts(["off", "stdp"]), ..learning(Type::String) },
+        ),
+        ("plasticity_constant", learning(Type::Integer)),
+        ("ltp_multiplier", multiplier.clone()),
+        ("ltd_multiplier", multiplier),
+        ("plasticity_window", MappingRuleField { min: Some(1.0), max: Some(f64::from(PlasticityWindow::MAX_BURSTS)), ..learning(Type::Integer) }),
+        // It needs reward gated learning, so nothing but 0 is accepted yet
+        ("eligibility_decay_bursts", MappingRuleField { min: Some(0.0), max: Some(0.0), default: Some(Default::Whole(0)), ..learning(Type::Integer) }),
+        ("plasticity_eta", MappingRuleField { default: Some(Default::Decimal(1.0)), ..above_zero.clone() }),
+        ("max_weight", above_zero),
+        (
+            "one_sided_firing",
+            MappingRuleField { default: Some(Default::Text("decrement".to_string())), possible_texts: texts(["decrement", "ignore"]), ..learning(Type::String) },
+        ),
+    ]
+    .into_iter()
+    .map(|(name, field)| (name.to_string(), field))
+    .collect()
 }
 
 /// The ID of the cortical area in the genome with the given base64 text

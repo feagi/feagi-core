@@ -13,7 +13,7 @@ use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiC
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_basis::visualization::CorticalAreaVisualizationContext;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
@@ -26,6 +26,7 @@ use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
+use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
 use super::cortical_mapping::{find_cortical_id, rules_of_mapping};
 use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
 
@@ -240,9 +241,9 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 }
                 CorticalAreaRequests::CreateCorticalAreaProperties(m) => {
                     CorticalAreaResponses::CreateCorticalAreaProperties(
-                        find_cortical_id(graph, &m.cortical_id)
+                        find_cortical_id(graph, &m.area.cortical_id)
                             .and_then(|id| cortical_area_info(graph, &id))
-                            .map(|properties| CreateCorticalAreaPropertiesFeagiRequestMessageResponse { properties })
+                            .map(|info| CreateCorticalAreaPropertiesFeagiRequestMessageResponse { info })
                             .ok_or(CreateCorticalAreaPropertiesFeagiRequestMessageError::CorticalAreaNotFound),
                     )
                 }
@@ -750,7 +751,7 @@ fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, 
         neuron_longterm_mem_threshold: memory_model.map_or(0, |p| p.longterm_threshold.get()),
         temporal_depth: memory_model.map(|p| u32::from(p.temporal_depth.get())),
         mp_learning_enabled: None,
-        properties: HashMap::new(),
+        properties: CorticalAreaExtraProperties { cortical_mapping_dst: rules_by_destination(graph, *cortical_id, &context.outgoing_mappings) },
         // Inputs / outputs only, TODO
         cortical_subtype: None,
         encoding_type: None,
@@ -767,6 +768,22 @@ fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, 
         cortical_dimensions_per_device: None,
         visualization_voxel_granularity: None,
     })
+}
+
+/// The rules from an area to each of the areas it maps to, voxel to voxel
+fn rules_by_destination<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    source: CorticalIdentifier,
+    destinations: &HashSet<CorticalIdentifier>,
+) -> HashMap<CorticalIdentifierBase64, Vec<MappingRule>> {
+    destinations
+        .iter()
+        .filter_map(|&destination| {
+            let (mapping, _) = graph.get_mappings_voxel_to_voxel().get(&CorticalMappingVoxelToVoxelIdentifier { source, destination })?;
+            // Inserting a mapping checks its connectivity rules exist, so none should be skipped
+            Some((destination.to_base_64(), rules_of_mapping(graph, mapping)?))
+        })
+        .collect()
 }
 
 fn cortical_group_and_type(cortical_id: &CorticalIdentifier) -> (&'static str, &'static str) {

@@ -2,7 +2,7 @@
 //! area. Converted from the old `cortical_mapping` endpoints.
 
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 
 /// A plasticity number of a request. Brain Visualizer writes whole numbers as decimals (5.0), so both forms are read. The reply always
@@ -89,6 +89,48 @@ fn default_synaptic_delay_bursts() -> u64 {
     1
 }
 
+/// The JSON type of a field of a `MappingRule`
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MappingRuleFieldType {
+    Boolean,
+    Integer,
+    Number,
+    String,
+    Array,
+}
+
+/// What a field of a `MappingRule` is when it is left out
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum MappingRuleFieldDefault {
+    Flag(bool),
+    Whole(i64),
+    Decimal(f64),
+    Text(String),
+}
+
+/// One field of a `MappingRule`, with the values `PUT mapping_properties` accepts
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MappingRuleField {
+    #[serde(rename = "type")]
+    pub field_type: MappingRuleFieldType,
+    /// The lowest value. None if there is no limit
+    pub min: Option<f64>,
+    /// Whether `min` itself is refused. Only given if it is
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub min_exclusive: bool,
+    /// The highest value. None if there is no limit
+    pub max: Option<f64>,
+    /// None if the field is required, keeps its stored value, or has no effect when left out
+    pub default: Option<MappingRuleFieldDefault>,
+    /// The possible texts, in any case. Only given if the field has a fixed set of them
+    #[serde(rename = "enum", default, skip_serializing_if = "Option::is_none")]
+    pub possible_texts: Option<Vec<String>>,
+    /// Whether changing only this field keeps the synapses and what they learned
+    pub plasticity_only: bool,
+}
+
 /// How a replaced mapping was applied: only plasticity settings set where the connections stand, or axon bundles added or removed
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -126,6 +168,14 @@ define_request_message_category! {
             alloc_only: true,
             response: {
                 mappings: Vec<[CorticalIdentifierBase64; 2]>, "[source area ID, destination area ID] pairs",
+            },
+        },
+        "RuleSchema": {
+            path: "rule_schema",
+            description: "Get the fields of a connection rule, and the values each accepts",
+            alloc_only: true,
+            response: {
+                fields: BTreeMap<String, MappingRuleField>, "Name of the field to what it accepts. A field the genome can't hold yet is not in it",
             },
         },
     },
@@ -272,6 +322,7 @@ define_request_message_category! {
 // MappingProperties: old response was a bare array; wrapped in `rules`.
 // MappingList: old response was a bare Vec<Vec<String>>; wrapped in `mappings` and typed as pairs.
 // read Mapping: `connections` left untyped; stored rules may be arrays or objects. Returned {} (no field) if no mappings.
+// RuleSchema: as the old reply, with the ranges of this core. The old key `exclusive_min` is `min_exclusive` here, the name its reader (the Studio Trainer) looks for. The modulators and reward fields are left out, as an edit refuses them.
 // MappingRule plasticity numbers: Option, so that "left out" differs from 0: for a connection that learns a number left out keeps the stored value, and is refused if there is none. They take a whole number or a decimal (BV writes 5.0).
 // MappingRule.morphology_scalar typed [i32; 3] (guessed; old code passed the JSON value through).
 // edit MappingProperties: old code also accepted rules in positional array form; only object form is modelled.

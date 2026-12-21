@@ -123,11 +123,11 @@ fn memory_inputs_are_added_to_the_connectome_after_the_areas_in_the_order_of_the
 }
 
 fn read(requester: &mut Requester, cortical_id: &CorticalIdentifierBase64) -> Value {
-    let request = CorticalAreaRequests::CreateCorticalAreaProperties(CreateCorticalAreaPropertiesFeagiRequestMessage { cortical_id: cortical_id.clone() });
+    let request = CorticalAreaRequests::CreateCorticalAreaProperties(CreateCorticalAreaPropertiesFeagiRequestMessage { area: CorticalAreaIdOnly { cortical_id: cortical_id.clone() } });
     let CorticalAreaResponses::CreateCorticalAreaProperties(Ok(response)) = block_on_thread(requester.make_request(request)).unwrap() else {
         panic!("properties could not be read")
     };
-    serde_json::to_value(&response).unwrap()["properties"].clone()
+    serde_json::to_value(&response).unwrap()
 }
 
 #[test]

@@ -60,6 +60,14 @@ pub(crate) struct CorticalIOCodingOptions {
     pub coding_type_options: Vec<String>,
 }
 
+/// The settings of a cortical area that are held elsewhere in the genome
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CorticalAreaExtraProperties {
+    /// ID of each area this one maps to, voxel to voxel, to the rules of the mapping. The rules are those `cortical_mapping/mapping_properties`
+    /// gives, and can be sent back to it. The inputs of memory areas are not in it, as they have no such rules
+    pub cortical_mapping_dst: HashMap<CorticalIdentifierBase64, Vec<MappingRule>>,
+}
+
 /// Full properties of one cortical area, as serialized by the old service layer
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CorticalAreaInfo {
@@ -110,8 +118,7 @@ pub(crate) struct CorticalAreaInfo {
     pub temporal_depth: Option<u32>,
     /// Memory areas only
     pub mp_learning_enabled: Option<bool>,
-    /// Free-form extra properties (cortical_mapping_dst, coordinate_2d, dev_count, ...)
-    pub properties: HashMap<String, serde_json::Value>,
+    pub properties: CorticalAreaExtraProperties,
     /// IPU/OPU only: 4-character subtype (e.g. "isvi")
     pub cortical_subtype: Option<String>,
     /// IPU/OPU only: "Absolute" or "Incremental"
@@ -334,6 +341,12 @@ pub struct MultiCorticalAreaEdited {
     pub message: String,
     /// Comma-separated IDs of the updated areas
     pub cortical_ids: String,
+}
+
+/// One cortical area, as the body `{"cortical_id": ...}`
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct CorticalAreaIdOnly {
+    pub cortical_id: CorticalIdentifierBase64,
 }
 
 /// A selection of cortical areas
@@ -595,11 +608,12 @@ define_request_message_category! {
             path: "cortical_area_properties",
             description: "Get the full properties of a single cortical area",
             alloc_only: true,
+            flatten: true,
             payload: {
-                cortical_id: CorticalIdentifierBase64, "Base64 cortical area ID",
+                area: CorticalAreaIdOnly, "`cortical_id`, the base64 cortical area ID",
             },
             response: {
-                properties: CorticalAreaInfo, "Full properties of the area",
+                info: CorticalAreaInfo, "Full properties of the area, each at the top level",
             },
             error: {
                 CorticalAreaNotFound: "The cortical area does not exist",
