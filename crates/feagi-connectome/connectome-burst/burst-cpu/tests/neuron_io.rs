@@ -495,9 +495,9 @@ fn forced_neurons_follow_their_area_through_edits() {
     }
     assert!(block_on_thread(engine.run_connectome_edit(ConnectomeReshapeStepCorticalAreaRemove { area: removed }.into())).is_ok());
     let step = ConnectomeReshapeStepCorticalAreaResize {
-        area: resized,
-        cortical_area_neurogenesis: legacy_neurogenesis(6, 1.0, 0.0, false),
+        areas: vec![(resized, legacy_neurogenesis(6, 1.0, 0.0, false))],
         mappings: vec![],
+        memories: ResizeMemories::Refuse,
     };
     assert!(block_on_thread(engine.run_connectome_edit(step.into())).is_ok());
     let added = add_legacy_area(&mut engine, 1.0, 0.0, false);
