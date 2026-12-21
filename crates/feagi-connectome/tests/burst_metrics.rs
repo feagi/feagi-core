@@ -19,7 +19,7 @@ use connectome_burst::burst_basis::connectome_editing::{
     ConnectomeEditQueryMetrics, ConnectomeEditResultantEnum, ConnectomeEditTimeBudget,
 };
 use connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum};
-use connectome_burst::burst_basis::metrics::BurstEngineMetrics;
+use connectome_burst::burst_basis::metrics::{BurstEngineMetrics, BurstWindow};
 use connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
 use connectome_burst::burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
 use connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
@@ -111,12 +111,21 @@ fn metrics_count_the_bursts_run() {
     let (mut engine, _receiver) = engine();
     assert_eq!(metrics(&mut engine), BurstEngineMetrics::default());
     add_power(&mut engine, NEURONS);
-    run_bursts(&mut engine, 25, false);
 
+    // Looks after every burst, as a slow machine can take more than a second for all of them, and a full second starts a new window
+    let mut before = BurstWindow::default();
+    for burst in 1..=25 {
+        run_bursts(&mut engine, 1, false);
+        let measured = metrics(&mut engine);
+        assert_eq!(measured.bursts, burst);
+        let is_full = measured.current_second == BurstWindow::default();
+        let window = if is_full { measured.last_second.unwrap() } else { measured.current_second };
+        assert_eq!(window.bursts, before.bursts + 1);
+        assert!(window.burst_time > before.burst_time && window.burst_time - before.burst_time <= measured.burst_time_longest);
+        assert_eq!(is_full, window.running_time >= Duration::from_secs(1));
+        before = measured.current_second;
+    }
     let measured = metrics(&mut engine);
-    assert_eq!(measured.bursts, 25);
-    assert_eq!(measured.current_second.bursts, 25);
-    assert!(measured.burst_time_longest > Duration::ZERO && measured.burst_time_longest <= measured.current_second.burst_time);
     assert_eq!((measured.late_bursts, measured.visualizations_skipped), (0, 0));
 
     // Asking changes nothing
