@@ -121,6 +121,19 @@ impl PerNeuronUbiquitousFlags {
         is_firing
     }
 
+    /// Makes the neuron fire in the next burst with a potential of its own, which the caller then sets in place of the charge. False if
+    /// it was forced already: the first one wins, so the potential stays as it is
+    #[inline(always)]
+    pub(crate) fn force_to_fire(&mut self) -> bool {
+        if self.scratch_is_forced_to_fire() {
+            return false;
+        }
+        self.set_scratch_is_forced_to_fire(true);
+        // What came through synapses is replaced too. Left on, the model would take the potential for input, and rest after it
+        self.set_scratch_is_getting_incoming_fire(false);
+        true
+    }
+
     /// Gives what was decided for this burst, and clears it. Firing wins over staying silent
     pub fn take_override(&mut self) -> NeuronOverride {
         let is_forced = self.scratch_is_forced_to_fire();

@@ -176,12 +176,9 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                 .neuron_flags
                 .get_mut(EngineNeuronIndex::quant_from_usize_unchecked(engine_start + local))
                 .unwrap();
-            if flags.scratch_is_forced_to_fire() {
+            if !flags.force_to_fire() {
                 continue;
             }
-            flags.set_scratch_is_forced_to_fire(true);
-            // What came through synapses is replaced too. Left on, the model would take the potential for input, and rest after it
-            flags.set_scratch_is_getting_incoming_fire(false);
             let potentials = NM::collections_mut(self).potentials;
             *potentials
                 .get_mut(NeuronModelNeuronQuantIndex::quant_from_usize_unchecked(model_start + local))

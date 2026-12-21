@@ -37,6 +37,8 @@ mod combined_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod kept_charges_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
+mod twin_charge_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
 mod delayed_inputs_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod area_removal_tests;

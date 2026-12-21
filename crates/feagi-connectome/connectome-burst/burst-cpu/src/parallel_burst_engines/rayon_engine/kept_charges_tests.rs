@@ -10,7 +10,7 @@ use connectome_basis::leak_regulation::LeakRegulationSettings;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
-fn input(engine: &mut Engine, area: Area, neuron: usize, potential: f32) {
+pub(super) fn input(engine: &mut Engine, area: Area, neuron: usize, potential: f32) {
     let signal = NeuronSignal::<Fiq> {
         neuron: CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron),
         potential,
@@ -26,7 +26,7 @@ fn charges(engine: &Engine, area: Area) -> Result<Vec<(usize, f32)>, NeuronIoErr
 }
 
 /// Runs a burst that keeps the charges of an area
-fn burst(engine: &mut Engine, area: Area) -> Vec<(usize, f32)> {
+pub(super) fn burst(engine: &mut Engine, area: Area) -> Vec<(usize, f32)> {
     engine.keep_charges(&[area]);
     run_burst(engine);
     charges(engine, area).unwrap()

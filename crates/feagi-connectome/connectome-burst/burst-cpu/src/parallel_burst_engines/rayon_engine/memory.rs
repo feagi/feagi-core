@@ -576,12 +576,10 @@ fn play_into_twin<FIQ: FeagiIndexQuantization, NM: RayonNeuronModel>(
         // and twins are never memory areas. Phases 2 to 6 don't run now
         unsafe {
             let flags = ctx.flags.get_mut_par(engine);
-            // The first one wins (as in the previous engine): playing twice must not add 2
-            if flags.scratch_is_forced_to_fire() {
-                return;
+            // It fires with 1 whatever charge it holds, as in the previous engine
+            if flags.force_to_fire() {
+                *potentials.get_mut_par(model) = CorticalAreaNeuronPotential::QUANT_ONE;
             }
-            *potentials.get_mut_par(model) += CorticalAreaNeuronPotential::QUANT_ONE;
-            flags.set_scratch_is_forced_to_fire(true);
         }
     };
     for k in (0..depth).rev() {
