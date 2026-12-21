@@ -19,10 +19,13 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::CorticalSubType;
+use super::cortical_area::modulators_without_driver;
 use super::learning::{mapping_frozen, reset_mapping_weights, set_mapping_frozen};
 use super::learned_rule::{edit_learned_mapping, is_learned_edit, learned_pairs, learned_rule, settings_error};
 use super::memory_rule::{create_memory_input, memory_input_pairs, memory_input_rule, MEMORY_INPUT_RULE};
 use std::collections::{BTreeMap, HashSet};
+use crate::basis::modulator::ModulatorID;
+use crate::data::containers::modulator::ModulatorListError;
 
 pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<CorticalMappingRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
@@ -125,6 +128,7 @@ async fn delete_mapping<FIQ: FeagiIndexQuantization>(
     use DeleteMappingFeagiRequestMessageError as Error;
     let source = find_cortical_id(graph, &request.src_cortical_area).ok_or(Error::CorticalAreaNotFound)?;
     let destination = find_cortical_id(graph, &request.dst_cortical_area).ok_or(Error::CorticalAreaNotFound)?;
+    let watching = graph.modulators_with_a_driver();
     // The only conflict this call declares. A playback, a twin in use, a connectome that refuses and one that is damaged all stop the deletion
     graph.delete_mapping(source, destination).await.map_err(|error| match error {
         DeleteMappingError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
@@ -140,6 +144,7 @@ async fn delete_mapping<FIQ: FeagiIndexQuantization>(
         src_cortical_area: request.src_cortical_area,
         dst_cortical_area: request.dst_cortical_area,
         synapse_count: 0,
+        modulators_without_driver: modulators_without_driver(graph, &graph.without_driver_among(&watching)),
     })
 }
 
@@ -172,6 +177,8 @@ async fn edit_mapping_properties<FIQ: FeagiIndexQuantization>(
         | ReplaceMappingError::TooManySynapses(_)
         | ReplaceMappingError::MultiplierNotFinite => Error::InvalidMapping,
         ReplaceMappingError::PlasticSettings(error) => settings_error(error),
+        ReplaceMappingError::Modulators(error) => modulator_list_error(error),
+        ReplaceMappingError::LearningIntoRewardDriver(_) => Error::LearningIntoRewardDriver,
         ReplaceMappingError::EngineRefusedRemoval { .. }
         | ReplaceMappingError::TwinUsedByAgent(_)
         | ReplaceMappingError::TwinRefusedRemoval(_)
@@ -253,25 +260,39 @@ fn new_mapping_rule<FIQ: FeagiIndexQuantization>(
 ) -> Result<NewMappingRule, EditMappingPropertiesFeagiRequestMessageError> {
     use EditMappingPropertiesFeagiRequestMessageError as Error;
     let (delay, mode) = asked_settings(rule)?;
+    let modulators = asked_modulators(graph, rule)?;
     // The inverse of what the read does: the name of the rule is the morphology_id
     let identifier: ConnectivityRuleIdentifier =
         graph.get_connectivity_rules().iter().find(|(_, (container, _))| container.get_name() == rule.morphology_id).map(|(id, _)| *id).ok_or(Error::InvalidMapping)?;
     if !rule.plasticity_flag {
         // The numbers beside a false flag have no effect and are ignored
-        return Ok(NewMappingRule::fixed(identifier, rule.post_synaptic_current_multiplier, delay));
+        return Ok(NewMappingRule { modulators, ..NewMappingRule::fixed(identifier, rule.post_synaptic_current_multiplier, delay) });
     }
     let stored = graph.stored_plasticity_of_rule(source, destination, identifier);
     let properties = asked_properties(rule, mode, stored.as_ref())?;
-    Ok(NewMappingRule { rule: identifier, kind: NewMappingKind::Learning(properties), delay })
+    Ok(NewMappingRule { rule: identifier, kind: NewMappingKind::Learning(properties), delay, modulators })
+}
+
+/// The modulators a rule names. If it names none, it asks for none
+pub(super) fn asked_modulators<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    rule: &MappingRule,
+) -> Result<Vec<ModulatorID>, EditMappingPropertiesFeagiRequestMessageError> {
+    graph.modulators_named(rule.modulators.as_deref().unwrap_or(&[])).ok_or(EditMappingPropertiesFeagiRequestMessageError::UnknownModulator)
+}
+
+/// Why a list of modulators is refused
+pub(super) fn modulator_list_error(error: ModulatorListError) -> EditMappingPropertiesFeagiRequestMessageError {
+    match error {
+        ModulatorListError::Unknown(_) => EditMappingPropertiesFeagiRequestMessageError::UnknownModulator,
+        ModulatorListError::ListedTwice(_) | ModulatorListError::WrongTarget(_) => EditMappingPropertiesFeagiRequestMessageError::InvalidModulators,
+    }
 }
 
 /// The delay and the mode of learning a rule asks for, once nothing in it is known to be unsupported
 pub(super) fn asked_settings(rule: &MappingRule) -> Result<(SynapticDelay, PlasticityMode), EditMappingPropertiesFeagiRequestMessageError> {
     use EditMappingPropertiesFeagiRequestMessageError as Error;
     let delay = check_synaptic_delay(rule.synaptic_delay_bursts)?;
-    if rule.modulators.as_ref().is_some_and(|modulators| !modulators.is_empty()) {
-        return Err(Error::UnsupportedModulators);
-    }
     if rule.morphology_scalar != [1, 1, 1] {
         return Err(Error::UnsupportedMorphologyScalar);
     }
@@ -338,7 +359,7 @@ pub(super) fn asked_properties(
 }
 
 /// What each field of a rule accepts. The same limits [`new_mapping_rule`] checks, so a change there is made here too. Fields the genome can't
-/// hold yet are left out: modulators and the reward sources
+/// hold yet are left out: the reward sources
 fn rule_schema() -> BTreeMap<String, MappingRuleField> {
     use MappingRuleFieldDefault as Default;
     use MappingRuleFieldType as Type;
@@ -359,6 +380,8 @@ fn rule_schema() -> BTreeMap<String, MappingRuleField> {
     [
         ("morphology_id", structural(Type::String)),
         ("morphology_scalar", structural(Type::Array)),
+        // The names of modulators, which are set in place
+        ("modulators", structural(Type::Array)),
         ("postSynapticCurrent_multiplier", structural(Type::Number)),
         (
             "synaptic_delay_bursts",
@@ -442,7 +465,7 @@ pub(super) fn rules_of_mapping<FIQ: FeagiIndexQuantization>(
     let mut rules = mapping.get_mappings().values()
         .map(|entry| {
             let (rule, _) = graph.get_connectivity_rules().get(&entry.connectivity_rule_id())?;
-            Some(mapping_rule(rule.get_name().to_string(), entry.synapse_model_parameters(), entry.delay()))
+            Some(mapping_rule(rule.get_name().to_string(), entry.synapse_model_parameters(), entry.delay(), graph.modulator_names(entry.modulators())))
         })
         .collect::<Option<Vec<MappingRule>>>()?;
     rules.sort_by(|a, b| a.morphology_id.cmp(&b.morphology_id));
@@ -515,13 +538,20 @@ fn mapping_rule<FIQ: FeagiIndexQuantization>(
     morphology_id: String,
     synaptogenesis: &SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
     delay: SynapticDelay,
+    modulators: Vec<String>,
 ) -> MappingRule {
-    match synaptogenesis {
+    let rule = match synaptogenesis {
         SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) => {
             fixed_rule(morphology_id, generator.axon_bundle_properties().multiplier.quant_to_f32(), delay)
         }
         SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)) => {
             plastic_rule(morphology_id, generator.axon_bundle_properties(), delay)
         }
-    }
+    };
+    with_modulators(rule, modulators)
+}
+
+/// The rule with the names of its modulators. Without any it says nothing about them
+pub(super) fn with_modulators(rule: MappingRule, modulators: Vec<String>) -> MappingRule {
+    MappingRule { modulators: (!modulators.is_empty()).then_some(modulators), ..rule }
 }

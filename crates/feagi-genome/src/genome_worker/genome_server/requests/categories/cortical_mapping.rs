@@ -4,6 +4,7 @@
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::{BTreeMap, HashMap};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use super::cortical_area::ModulatorsWithoutDriver;
 
 /// A plasticity number of a request. Brain Visualizer writes whole numbers as decimals (5.0), so both forms are read. The reply always
 /// gives whole numbers
@@ -52,7 +53,8 @@ pub struct MappingRule {
     /// Plasticity window in bursts. May be left out for a connection that doesn't learn. Replies always give it
     #[serde(default)]
     pub plasticity_window: Option<PlasticityNumber>,
-    /// Names of the modulators of the connection; the genome can't hold any yet, so only absent or empty is accepted
+    /// Names of the modulators that act on the connection, in the order their effects are combined. Absent is the same as empty, and takes away
+    /// those it has. Replies leave it out if there are none
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modulators: Option<Vec<String>>,
     /// Synaptic delay in bursts, at least 1 (defaults to 1)
@@ -137,7 +139,7 @@ pub struct MappingRuleField {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MappingApplyMode {
-    /// Nothing changed, or only plasticity settings were set. Learned weights stay
+    /// Nothing changed, or only plasticity settings and modulators were set. Learned weights stay
     InPlace,
     /// Axon bundles were added or removed, so what was learned in them is gone
     Rebuilt,
@@ -278,7 +280,7 @@ define_request_message_category! {
             response: {
                 message: String,
                 synapse_count: u64, "Number of synapses created",
-                apply_mode: MappingApplyMode, "in_place if nothing changed or only plasticity settings were set, rebuilt if axon bundles were added or removed",
+                apply_mode: MappingApplyMode, "in_place if nothing changed or only plasticity settings and modulators were set, rebuilt if axon bundles were added or removed",
                 src_region: Option<String>, "Always None for now",
                 dst_region: Option<String>, "Always None for now",
             },
@@ -292,7 +294,9 @@ define_request_message_category! {
                 MappingConflict: "The mapping conflicts with the current connectome",
                 UnsupportedSynapticDelay: "synaptic_delay_bursts must be from 1 to 255",
                 UnsupportedMorphologyScalar: "morphology_scalar must be [1, 1, 1]: the genome can't hold other scalars yet",
-                UnsupportedModulators: "modulators must be absent or empty: the genome can't hold modulators yet",
+                UnknownModulator: "modulators has a name that no modulator of the genome has",
+                InvalidModulators: "modulators has a name twice, or that of a modulator that acts on areas and not on connections",
+                LearningIntoRewardDriver: "A connection that learns can't go into an area that starts a reward for something that learns, as the brain could learn to reward itself",
                 UnsupportedPlasticity: "plasticity_mode must be off or stdp (any case) or absent: the genome holds no other kind of learning",
                 UnsupportedRewardGatedPlasticity: "plasticity_mode must not be rstdp: the genome can't hold reward gated learning yet",
                 UnsupportedRewardSource: "reward_source_area, punishment_source_area and classifier_instance_reward must be absent: they are not applied at runtime",
@@ -376,6 +380,7 @@ define_request_message_category! {
                 src_cortical_area: CorticalIdentifierBase64,
                 dst_cortical_area: CorticalIdentifierBase64,
                 synapse_count: u64, "Synapses remaining between the areas",
+                modulators_without_driver: Option<ModulatorsWithoutDriver>, "The modulators that watched the twin that went with a memory input, if any",
             },
             error: {
                 CorticalAreaNotFound: "A cortical area does not exist",

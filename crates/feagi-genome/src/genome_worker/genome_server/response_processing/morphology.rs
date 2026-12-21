@@ -226,6 +226,9 @@ async fn edit_morphology<FIQ: FeagiIndexQuantization>(
         | ReplaceMappingError::PlasticSettings(_) => Error::DoesNotFitMapping,
         ReplaceMappingError::UnknownRule(_) => Error::MorphologyNotFound,
         ReplaceMappingError::CorticalAreaNotFound(_)
+        // The mappings keep the modulators they have
+        | ReplaceMappingError::Modulators(_)
+        | ReplaceMappingError::LearningIntoRewardDriver(_)
         | ReplaceMappingError::EngineRefusedRemoval { .. }
         | ReplaceMappingError::EngineDamaged
         | ReplaceMappingError::AddRefused(_)

@@ -1,9 +1,11 @@
 //! Resizing a cortical area in the genome and the connectome together
 
 use super::{GenomeConnectomeEditError, GenomeDesigner};
+use super::modulators::LeftOut;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_area::motor::CTMotorEnum;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
 use crate::basis::cortical_area::processing::CTProcessingEnum;
 use crate::basis::cortical_area::sensor::CTSensorEnum;
 use crate::basis::cortical_area::{CorticalSubType, CorticalTypedEnum, CorticalTypedGenerator};
@@ -72,6 +74,8 @@ pub(crate) enum ResizeCorticalAreaError<FIQ: FeagiIndexQuantization> {
     ChannelsDontDivideWidth { width: u32, channels: u16 },
     #[error("The unit of the area can't have this size: {0}")]
     UnitRefused(#[from] RequestError),
+    #[error("Cortical area {0} was made by a modulator to be its driver, and is always one neuron")]
+    AreaBelongsToModulator(CorticalIdentifier),
     #[error("Cortical area {0} is used by something connected to the brain")]
     AreaUsedByAgent(CorticalIdentifier),
     #[error("The dimensions are zero, or give more neurons than can be indexed")]
@@ -193,6 +197,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         if unit_area.is_none() && matches!(id, CorticalIdentifier::Sensor(_) | CorticalIdentifier::Motor(_)) {
             return Err(Error::UnitAreaNotResizable(*id));
         }
+        if CSTProcessingModulatorDriver::owns_cortical_identifier(id) {
+            return Err(Error::AreaBelongsToModulator(*id));
+        }
         let resized = self.areas_resized_with(id);
         if let Some(used) = resized.iter().find(|area| self.is_used_by_agent(area)) {
             return Err(Error::AreaUsedByAgent(*used));
@@ -300,7 +307,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Gives a cortical area new dimensions, in the connectome then the genome, then resumes the connectome. Its neurons are made again
     /// with the settings it has, and every mapping entry from or to it is made again from its connectivity rule for the new layouts,
-    /// with what was learned in them lost. The area goes to the end of the visualization. The genome is unchanged on an error.
+    /// with what was learned in them lost. The area goes to the end of the visualization. A running effect of a modulator that
+    /// watches the area or one of its twins ends. The genome is unchanged on an error.
     ///
     /// `properties` are new settings for the area, if it gets other neurons. If memory areas may forget, those that watch the area do, and
     /// its twins get its size, all in the same step
@@ -347,14 +355,22 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             memories,
         };
         let edit_paused = self.edit_will_pause();
-        let sent = self.request_edit(step.into()).await;
+        let has_modulators = self.has_modulators(LeftOut::Areas(&resized));
+        if let Err(error) = self.leave_out_modulators(LeftOut::Areas(&resized)).await {
+            let _ = self.resume_after_edit(edit_paused).await;
+            return Err(error.into());
+        }
+        let sent = match self.request_edit(step.into()).await {
+            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaResize(resized))) => Ok(resized),
+            Ok(_) => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+            Err(error) => Err(error),
+        };
         let ConnectomeReshapeResultantCorticalAreaResize { moved, forgotten } = match sent {
-            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaResize(resized))) => resized,
-            Ok(_) => {
-                let _ = self.resume_after_edit(edit_paused).await;
-                return Err(GenomeConnectomeEditError::from(FeagiRequestResponseError::UnexpectedResponse).into());
-            }
+            Ok(resized) => resized,
             Err(error) => {
+                if has_modulators {
+                    let _ = self.restore_modulators().await;
+                }
                 let _ = self.resume_after_edit(edit_paused).await;
                 return Err(error.into());
             }
@@ -381,6 +397,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 let (rule, modulators) = (old.connectivity_rule_id(), old.modulators().to_vec());
                 container.get_mappings_mut().insert(entry.entry, CorticalMappingEntryContainer::new(rule, entry.for_genome, entry.delay, modulators));
             }
+        }
+        if has_modulators {
+            self.restore_modulators().await?;
         }
         self.resume_after_edit(edit_paused).await?;
         Ok(ResizedForMemories { twins: resized[1..].to_vec(), forgotten })

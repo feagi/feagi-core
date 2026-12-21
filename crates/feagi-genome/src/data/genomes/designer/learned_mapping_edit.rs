@@ -1,8 +1,11 @@
 //! Adding, changing and removing learned mappings while the brain runs
 
+use super::modulators::LeftOut;
 use super::*;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::CorticalSubType;
+use crate::data::containers::modulator::ModulatorListError;
+use feagi_connectome::connectome_basis::modulation::ModulatorTarget;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
     plastic_generator_parameters, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError,
@@ -21,6 +24,11 @@ pub(crate) enum SetLearnedMappingError<FIQ: FeagiIndexQuantization> {
     SourceNotMemory(CorticalIdentifier),
     #[error("A connection can't learn with these settings: {0}")]
     Settings(SMV2VPlasticPropertiesError),
+    #[error("The modulators are refused: {0}")]
+    Modulators(ModulatorListError),
+    /// A brain could learn to reward itself
+    #[error("Something learns into cortical area {0}, which would give a reward to something that learns")]
+    LearningIntoRewardDriver(CorticalIdentifier),
     #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
     EngineDamaged,
     #[error(transparent)]
@@ -34,7 +42,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Makes a learned mapping between two areas, without links and with the default limit. If there is one, it is given these settings where
-    /// it stands: its links, its limit and whether its learning is stopped stay. Equal settings send nothing. `is_associative` is set here.
+    /// it stands: its links, its limit and whether its learning is stopped stay. Equal settings send nothing. `modulators` act on it, in this order. `is_associative` is set here.
     /// The connectome is paused for the edit, and resumed at the end
     pub(crate) async fn set_learned_mapping(
         &mut self,
@@ -42,6 +50,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         destination: CorticalIdentifier,
         mut properties: SMV2VPlasticDataAxonBundleProperties,
         delay: SynapticDelay,
+        modulators: Vec<ModulatorID>,
     ) -> Result<MappingApplied, SetLearnedMappingError<FIQ>> {
         use SetLearnedMappingError as Error;
         if self.is_engine_damaged {
@@ -58,22 +67,34 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         properties.rule.is_associative = true;
         plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties.clone()).map_err(Error::Settings)?;
 
+        self.check_list(&modulators, Some(ModulatorTarget::Mapping)).map_err(Error::Modulators)?;
+        if let Some(area) = self.learning_into_reward_driver(Some((CorticalMappingVoxelToVoxelIdentifier { source, destination }, &[&modulators[..]]))) {
+            return Err(Error::LearningIntoRewardDriver(area));
+        }
+        self.check_lists_fit(usize::from(!modulators.is_empty()))?;
+
         let pair = CorticalMappingLearnedMappingIdentifier { source, destination };
         let Some(stored) = self.learned_mappings.get(&pair) else {
             let learned = CorticalMappingLearnedMapping {
                 properties,
                 delay,
                 most_links: None,
-                modulators: Vec::new(),
+                modulators,
             };
+            let has_modulators = !learned.modulators.is_empty();
             let edit_paused = self.edit_will_pause();
-            let result = self.insert_learned_mapping(pair, learned).await;
+            let mut result = self.insert_learned_mapping(pair, learned).await;
+            if result.is_ok() && has_modulators {
+                result = self.restore_modulators().await;
+            }
             let resumed = self.resume_after_edit(edit_paused).await;
             result?;
             resumed?;
             return Ok(MappingApplied::Rebuilt);
         };
-        if stored.properties == properties && stored.delay == delay {
+        let has_new_settings = stored.properties != properties || stored.delay != delay;
+        let has_new_modulators = stored.modulators != modulators;
+        if !has_new_settings && !has_new_modulators {
             return Ok(MappingApplied::InPlace);
         }
         let step = ConnectomeReshapeStepLearnedMappingSettingsReplace {
@@ -83,15 +104,22 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             delay,
         };
         let edit_paused = self.edit_will_pause();
-        let result = match self.request_edit(step.into()).await {
-            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::LearnedMappingSettingsReplace(_))) => Ok(()),
-            Ok(_) => Err(GenomeConnectomeEditError::from(FeagiRequestResponseError::UnexpectedResponse)),
-            Err(error) => Err(error),
+        let mut result = match has_new_settings {
+            false => Ok(()),
+            true => match self.request_edit(step.into()).await {
+                Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::LearnedMappingSettingsReplace(_))) => Ok(()),
+                Ok(_) => Err(GenomeConnectomeEditError::from(FeagiRequestResponseError::UnexpectedResponse)),
+                Err(error) => Err(error),
+            },
         };
         if result.is_ok() {
             if let Some(stored) = self.learned_mappings.get_mut(&pair) {
                 stored.properties = properties;
                 stored.delay = delay;
+                stored.modulators = modulators;
+            }
+            if has_new_modulators {
+                result = self.restore_modulators().await;
             }
         }
         let resumed = self.resume_after_edit(edit_paused).await;
@@ -117,14 +145,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             destination_index: index_of(&destination),
         };
         let edit_paused = self.edit_will_pause();
-        let result = match self.request_edit(step.into()).await {
-            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::LearnedMappingRemove(_))) => Ok(()),
-            Ok(_) => Err(GenomeConnectomeEditError::from(FeagiRequestResponseError::UnexpectedResponse)),
+        let result = match self.leave_out_modulators(LeftOut::Mappings(&[CorticalMappingVoxelToVoxelIdentifier { source, destination }])).await {
             Err(error) => Err(error),
+            Ok(()) => match self.request_edit(step.into()).await {
+                Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::LearnedMappingRemove(_))) => Ok(()),
+                Ok(_) => Err(GenomeConnectomeEditError::from(FeagiRequestResponseError::UnexpectedResponse)),
+                Err(error) => Err(error),
+            },
         };
         if result.is_ok() {
             self.learned_mappings.remove(&pair);
             self.forget_connection(&source, &destination);
+        } else {
+            let _ = self.restore_modulators().await;
         }
         let resumed = self.resume_after_edit(edit_paused).await;
         result?;

@@ -161,9 +161,20 @@ pub fn genome(number_areas: usize, number_mappings: usize, next: impl FnMut(usiz
 pub fn genome_with_learning(
     number_areas: usize,
     number_mappings: usize,
-    mut next: impl FnMut(usize) -> usize,
+    next: impl FnMut(usize) -> usize,
     learning: Option<(usize, usize, SMV2VPlasticDataAxonBundleProperties)>,
 ) -> (GenomeStorageLiteOrFull<FIQ>, Layout) {
+    let (builder, layout) = builder_with_learning(number_areas, number_mappings, next, learning);
+    (GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite()), layout)
+}
+
+/// [`genome_with_learning`], before it is exported, so that a test can add to it
+pub fn builder_with_learning(
+    number_areas: usize,
+    number_mappings: usize,
+    mut next: impl FnMut(usize) -> usize,
+    learning: Option<(usize, usize, SMV2VPlasticDataAxonBundleProperties)>,
+) -> (GenomeBuilder<FIQ>, Layout) {
     let mut builder = GenomeBuilder::<FIQ>::init_void(
         GenomeObjectMetadata::new("Test genome".to_string(), String::new()),
         TargetFrequency::new_from_frequency(1000.0).unwrap(),
@@ -227,7 +238,7 @@ pub fn genome_with_learning(
             .add_cortical_mapping_entry_voxel_to_voxel(areas[from].0, areas[to].0, ConnectivityRuleIdentifier::AllToAll, SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into(), None, SynapticDelay::SHORTEST)
             .unwrap();
     }
-    (GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite()), Layout { root, region, power, areas })
+    (builder, Layout { root, region, power, areas })
 }
 
 pub struct RealBrain {

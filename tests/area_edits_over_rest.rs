@@ -215,7 +215,7 @@ fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
     // Delete one, then several, one of them twice
     let (status, deleted) = call(address, "DELETE", "/v1/cortical_area/cortical_area", Some(&json!({"cortical_id": id})));
     println!("DELETE cortical_area {status} {deleted}");
-    assert_eq!((status, &deleted), (200, &json!({"message": "Cortical area deleted"})));
+    assert_eq!((status, &deleted), (200, &json!({"message": "Cortical area deleted", "modulators_without_driver": null})));
     assert!(geometry(address).get(&id).is_none());
     assert_visualization_follows_areas(address);
     let mut names: Vec<String> = Vec::new();
@@ -227,7 +227,7 @@ fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
     let (status, deleted) = call(address, "DELETE", "/v1/cortical_area/multi/cortical_area", Some(&json!({"cortical_ids": [names[0], names[1], names[0]]})));
     println!("DELETE multi/cortical_area {status} {deleted}");
     assert_eq!(status, 200);
-    assert_eq!(deleted, json!({"message": "Deleted 2 cortical areas", "cortical_ids": format!("{}, {}", names[0], names[1])}));
+    assert_eq!(deleted, json!({"message": "Deleted 2 cortical areas", "cortical_ids": format!("{}, {}", names[0], names[1]), "modulators_without_driver": null}));
     let after = geometry(address);
     assert!(after.get(&names[0]).is_none() && after.get(&names[1]).is_none());
     assert_visualization_follows_areas(address);
@@ -288,7 +288,7 @@ fn a_mapping_is_deleted_over_http_and_power_can_be_named_in_a_request() {
     assert_eq!(status, 200, "{deleted}");
     assert_eq!(
         deleted,
-        json!({"message": format!("Cortical mapping deleted from {from} to {to}"), "src_cortical_area": from, "dst_cortical_area": to, "synapse_count": 0})
+        json!({"message": format!("Cortical mapping deleted from {from} to {to}"), "src_cortical_area": from, "dst_cortical_area": to, "synapse_count": 0, "modulators_without_driver": null})
     );
     let after = pairs(address);
     assert_eq!(after.len() + 1, before.len());

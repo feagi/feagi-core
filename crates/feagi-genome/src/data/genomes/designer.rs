@@ -26,6 +26,9 @@ use feagi_basis::feagi_id::feagi_id::FeagiID;
 use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
 use crate::basis::modulator::ModulatorID;
 use crate::data::containers::modulator::ModulatorContainer;
+use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::basis::cortical_area::CorticalSubType;
+use crate::data::genomes::genome_builder::has_no_timing_of_its_own;
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
 use feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
 use crate::basis::brain_region::BrainRegionID;
@@ -59,6 +62,7 @@ pub(crate) use delete::DeleteCorticalAreasError;
 pub(crate) use learned_mapping_edit::SetLearnedMappingError;
 pub(crate) use learning_edit::LearningEditError;
 pub(crate) use memory_edit::CreateMemoryInputError;
+pub(crate) use modulators::{EditModulatorError, ModulatorUser};
 pub(crate) use mapping_edit::{DeleteMappingError, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
 pub(crate) use move_groups::MoveGroupsError;
 pub(crate) use regions::{DeleteBrainRegionAndMembersError, EditBrainRegionError, MemberRelocation, RegionMember};
@@ -404,6 +408,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Err(CreateCorticalAreaError::CollidingCorticalID(cortical_id));
         }
 
+        if CSTProcessingModulatorDriver::owns_cortical_identifier(&cortical_id) {
+            return Err(CreateCorticalAreaError::DriverWithoutModulator(cortical_id));
+        }
+
         let area = CorticalAreaContainer::new(metadata, positioning, parent_region, spawning_request.export_internal_neurogenesis(), None, None, Vec::new());
         let edit_paused = self.edit_will_pause();
         // A connectome that may be corrupted stays paused
@@ -522,6 +530,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let Some(edited_generator) = area.neurogenesis.with_editable_cortical_properties(properties.clone()) else {
             return Err(SetCorticalPropertiesError::MismatchedNeuronModel(*cortical_id));
         };
+        if CSTProcessingModulatorDriver::owns_cortical_identifier(cortical_id) && !has_no_timing_of_its_own(&properties) {
+            return Err(SetCorticalPropertiesError::TimingBelongsToModulator(*cortical_id));
+        }
 
         let cortical_area_index = context.cortical_area_index;
         let now = temporal_depth(&area.neurogenesis.copy_editable_cortical_properties());
@@ -890,6 +901,8 @@ pub(crate) enum SetCorticalPropertiesError<FIQ: FeagiIndexQuantization> {
     CorticalAreaNotFound(CorticalIdentifier),
     #[error("The properties are not of the neuron model and quantization of cortical area {0}")]
     MismatchedNeuronModel(CorticalIdentifier),
+    #[error("Cortical area {0} was made by a modulator to be its driver, which has no limit, pause or rest of its own: those are set on the modulator")]
+    TimingBelongsToModulator(CorticalIdentifier),
     #[error(transparent)]
     Connectome(#[from] GenomeConnectomeEditError<FIQ>),
 }
@@ -905,6 +918,8 @@ pub(crate) enum CreateCorticalAreaError<FIQ: FeagiIndexQuantization> {
     InvalidCorticalID(#[from] CorticalIdentifierParseError),
     #[error("Cortical area of ID {0} already exists")]
     CollidingCorticalID(CorticalIdentifier),
+    #[error("Cortical area {0} would be the driver a modulator makes for itself, so it can only be made with its modulator")]
+    DriverWithoutModulator(CorticalIdentifier),
     #[error(transparent)]
     Connectome(#[from] GenomeConnectomeEditError<FIQ>),
 }

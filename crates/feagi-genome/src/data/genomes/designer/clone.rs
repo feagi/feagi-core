@@ -35,8 +35,9 @@ pub(crate) enum CloneCorticalAreaError<FIQ: FeagiIndexQuantization> {
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
-    /// Makes a second custom area with the size, the neuron settings and the leak of another one, in the same region. With its mappings, the
-    /// copy is connected as the other one is, and what those mappings learned is not copied. Everything known is checked first, and the copy
+    /// Makes a second custom area with the size, the neuron settings, the leak and the modulators of another one, in the same region. With its
+    /// mappings, the copy is connected as the other one is, by the same modulators too, so that no copy of a gated mapping is open. What those
+    /// mappings learned is not copied, and no modulator watches the copy. Everything known is checked first, and the copy
     /// goes again if the connectome refuses its mappings. The connectome is paused once for all of it
     pub(crate) async fn clone_cortical_area(
         &mut self,
@@ -72,8 +73,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             area.neurogenesis.copy_neurogenesis_as_generator(),
             None,
             area.leak,
-            Vec::new(),
+            area.modulators.clone(),
         );
+        let has_modulators = !copy.modulators.is_empty();
+        self.check_lists_fit(usize::from(has_modulators))?;
         let mappings = match with_mappings {
             true => self.prepare_mappings_of_copy(source, copy_id).map_err(Error::MappingsRefused)?,
             false => Vec::new(),
@@ -94,6 +97,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                         .and(Err(Error::MappingsRefused(error))),
                 },
             },
+        };
+        let result = match result {
+            Ok(()) if has_modulators => self.restore_modulators().await.map_err(Error::Connectome),
+            other => other,
         };
         let resumed = self.resume_after_edit(edit_paused).await;
         result?;

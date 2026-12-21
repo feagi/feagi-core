@@ -12,9 +12,11 @@ const MOST_PERIOD_BURSTS: u32 = 1 << f32::MANTISSA_DIGITS;
 /// The highest consecutive fire limit, as in the old core. The burst engine keeps a bit per neuron for each burst of such a run
 const MOST_CONSECUTIVE_FIRES: u32 = u16::MAX as u32;
 
-const EVERY_GROUP: &[&str] = &["IPU", "OPU", "CORE", "CUSTOM", "MEMORY"];
+const EVERY_GROUP: &[&str] = &["IPU", "OPU", "CORE", "CUSTOM", "MEMORY", "MODULATOR"];
 /// Those with neurons of the Feagi Legacy model. Of the core areas not all have them
-const NEURAL_GROUPS: &[&str] = &["IPU", "OPU", "CORE", "CUSTOM"];
+const NEURAL_GROUPS: &[&str] = &["IPU", "OPU", "CORE", "CUSTOM", "MODULATOR"];
+/// Those whose neurons can have a limit, a pause and a rest. The area a modulator made to start it has none, as the modulator has them
+const TIMED_GROUPS: &[&str] = &["IPU", "OPU", "CORE", "CUSTOM", "MEMORY"];
 const MEMORY_GROUP: &[&str] = &["MEMORY"];
 const RESIZABLE_GROUPS: &[&str] = &["IPU", "OPU", "CUSTOM"];
 const UNIT_GROUPS: &[&str] = &["IPU", "OPU"];
@@ -134,6 +136,7 @@ pub(super) fn area_parameters() -> Vec<AreaParameter> {
         max: Some(f64::from(most)),
         suggested_min: Some(0.0),
         suggested_max: Some(64.0),
+        applies_to: texts(TIMED_GROUPS),
         ..neural(key, label, Integer, NeuronFiring, description)
     };
     let potential = |key, label, category, suggested: [f64; 2], description| AreaParameter {
@@ -214,6 +217,10 @@ pub(super) fn area_parameters() -> Vec<AreaParameter> {
             max: None,
             enum_values: Some(texts(&["lru", "none"])),
             ..memory("ltm_eviction", "Long-term eviction", 0, 0, "What a full area does with a new pattern: lru lets go of the memory seen longest ago, none doesn't store the pattern.")
+        },
+        AreaParameter {
+            fields: items("Name", String, None),
+            ..parameter("modulators", "Modulators", Array, Summary, "Names of the modulators that act on the area, in the order their effects are combined. Only those that act on this kind of area.")
         },
         potential("neuron_fire_threshold", "Fire threshold", NeuronFiring, [0.0, 20.0], "Membrane potential a neuron must reach to fire."),
         AreaParameter {

@@ -77,12 +77,12 @@ fn every_call_works_and_answers_with_the_fields_of_the_old_interface() {
 
     // Delete one, then several, with an ID twice
     let deleted = brain.delete(&new_id).unwrap();
-    assert_eq!(deleted, json!({"message": "Cortical area deleted"}));
+    assert_eq!(deleted, json!({"message": "Cortical area deleted", "modulators_without_driver": null}));
     println!("delete: {deleted}");
     assert!(brain.geometry().get(&new_id).is_none());
     brain.check_counts();
     let deleted = brain.delete_many(&[&ids[3], &ids[4], &ids[3]]).unwrap();
-    assert_eq!(deleted, json!({"message": "Deleted 2 cortical areas", "cortical_ids": format!("{}, {}", ids[3], ids[4])}));
+    assert_eq!(deleted, json!({"message": "Deleted 2 cortical areas", "cortical_ids": format!("{}, {}", ids[3], ids[4]), "modulators_without_driver": null}));
     println!("delete several: {deleted}");
     for id in [&ids[3], &ids[4]] {
         assert!(brain.geometry().get(id).is_none());

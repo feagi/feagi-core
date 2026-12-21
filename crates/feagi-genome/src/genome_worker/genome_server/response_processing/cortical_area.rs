@@ -1,13 +1,17 @@
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::basis::modulator::ModulatorID;
+use crate::data::containers::modulator::ModulatorListError;
+use crate::data::genomes::genome_builder::has_no_timing_of_its_own;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
 use crate::basis::cortical_area::processing::memory::MEMORIES_OF_AN_UNCAPPED_AREA;
 use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedSpawningRequest};
 use crate::basis::cortical_unit::{choices_of_unit, AreaCoding, CorticalUnitSpawnRequest, Frames, Placement, SensorUnit, Unit, UnitArea};
 use crate::data::genomes::designer::{
-    voxel_dimensions, CloneCorticalAreaError, CreateCorticalAreaError, CreateCorticalUnitError, DeleteCorticalAreasError, ForgettingMemoryArea, GenomeConnectomeEditError, GenomeDesigner, MoveGroupsError, NewUnitPlace, ReplaceMappingError, ResizeCorticalAreaError,
+    voxel_dimensions, CloneCorticalAreaError, CreateCorticalAreaError, CreateCorticalUnitError, DeleteCorticalAreasError, EditModulatorError, ForgettingMemoryArea, GenomeConnectomeEditError, GenomeDesigner, ModulatorUser, MoveGroupsError, NewUnitPlace, ReplaceMappingError, ResizeCorticalAreaError,
     ResizeNeeded, ResizedForMemories, SetCorticalPropertiesError, UnitAreasMade,
 };
 use crate::genome_worker::genome_server::requests::unit_codes;
@@ -370,7 +374,7 @@ async fn create_custom_cortical_area<FIQ: FeagiIndexQuantization>(
                 Some((needs_mb, limit_mb)) => Error::BrainTooLarge { needs_mb, limit_mb },
                 None => Error::CreationFailed,
             },
-            CreateCorticalAreaError::InvalidCorticalID(_) | CreateCorticalAreaError::CollidingCorticalID(_) => Error::CreationFailed,
+            CreateCorticalAreaError::InvalidCorticalID(_) | CreateCorticalAreaError::CollidingCorticalID(_) | CreateCorticalAreaError::DriverWithoutModulator(_) => Error::CreationFailed,
         })?;
 
     Ok(CreateCustomCorticalAreaFeagiRequestMessageResponse {
@@ -562,16 +566,42 @@ async fn delete_one_cortical_area<FIQ: FeagiIndexQuantization>(
 ) -> Result<DeleteCorticalAreaFeagiRequestMessageResponse, DeleteCorticalAreaFeagiRequestMessageError> {
     use DeleteCorticalAreaFeagiRequestMessageError as Error;
     let id = find_cortical_id(graph, cortical_id).ok_or(Error::CorticalAreaNotFound)?;
-    graph.delete_cortical_areas(&[id]).await.map_err(|error| match error {
+    let without_driver = graph.delete_cortical_areas(&[id]).await.map_err(|error| match error {
         DeleteCorticalAreasError::EmptyList | DeleteCorticalAreasError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
         DeleteCorticalAreasError::CoreAreaNotDeletable(_) => Error::CoreAreaNotDeletable,
         DeleteCorticalAreasError::TwinBelongsToMemory(_) => Error::TwinBelongsToMemory,
+        DeleteCorticalAreasError::AreaBelongsToModulator { .. } | DeleteCorticalAreasError::ModulatorUsedElsewhere { .. } => Error::AreaBelongsToModulator,
         DeleteCorticalAreasError::AreaUsedByAgent(_) => Error::AreaUsedByAgent,
         DeleteCorticalAreasError::EngineRefusedRemoval(_) => Error::EngineRefusedRemoval,
         DeleteCorticalAreasError::EngineDamaged => Error::EngineDamaged,
         DeleteCorticalAreasError::Connectome(_) => Error::ConnectomeEditFailed,
     })?;
-    Ok(DeleteCorticalAreaFeagiRequestMessageResponse { message: "Cortical area deleted".to_string() })
+    Ok(DeleteCorticalAreaFeagiRequestMessageResponse {
+        message: "Cortical area deleted".to_string(),
+        modulators_without_driver: modulators_without_driver(graph, &without_driver),
+    })
+}
+
+/// What a reply says of the modulators that lost the area they watched. None if there are none
+pub(super) fn modulators_without_driver<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, modulators: &[ModulatorID]) -> Option<ModulatorsWithoutDriver> {
+    let first_modulator = graph.modulator_names(modulators).into_iter().next()?;
+    let mut users: Vec<ModulatorUser> = Vec::new();
+    for user in modulators.iter().flat_map(|modulator| graph.users_of_modulator(modulator)) {
+        if !users.contains(&user) {
+            users.push(user);
+        }
+    }
+    Some(ModulatorsWithoutDriver {
+        modulators: modulators.len() as u32,
+        first_modulator,
+        users: users.len() as u32,
+        first_user: users.first().map(|user| match user {
+            ModulatorUser::Area(area) => ModulatorUserInfo::Area { cortical_area: area.to_base_64() },
+            ModulatorUser::Mapping { source, destination } | ModulatorUser::LearnedMapping { source, destination } => {
+                ModulatorUserInfo::Connection { src_cortical_area: source.to_base_64(), dst_cortical_area: destination.to_base_64() }
+            }
+        }),
+    })
 }
 
 /// Deletes several areas. All are checked first, so one that can't go refuses all
@@ -593,11 +623,12 @@ async fn delete_several_cortical_areas<FIQ: FeagiIndexQuantization>(
             asked.push(cortical_id);
         }
     }
-    graph.delete_cortical_areas(&ids).await.map_err(|error| match error {
+    let without_driver = graph.delete_cortical_areas(&ids).await.map_err(|error| match error {
         DeleteCorticalAreasError::EmptyList => Error::InvalidInput,
         DeleteCorticalAreasError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
         DeleteCorticalAreasError::CoreAreaNotDeletable(_) => Error::CoreAreaNotDeletable,
         DeleteCorticalAreasError::TwinBelongsToMemory(_) => Error::TwinBelongsToMemory,
+        DeleteCorticalAreasError::AreaBelongsToModulator { .. } | DeleteCorticalAreasError::ModulatorUsedElsewhere { .. } => Error::AreaBelongsToModulator,
         DeleteCorticalAreasError::AreaUsedByAgent(_) => Error::AreaUsedByAgent,
         DeleteCorticalAreasError::EngineRefusedRemoval(_) => Error::EngineRefusedRemoval,
         DeleteCorticalAreasError::EngineDamaged => Error::EngineDamaged,
@@ -606,6 +637,7 @@ async fn delete_several_cortical_areas<FIQ: FeagiIndexQuantization>(
     Ok(DeleteMultiCorticalAreaFeagiRequestMessageResponse {
         message: format!("Deleted {} cortical areas", asked.len()),
         cortical_ids: asked.iter().map(|id| id.as_str()).collect::<Vec<_>>().join(", "),
+        modulators_without_driver: modulators_without_driver(graph, &without_driver),
     })
 }
 
@@ -669,7 +701,11 @@ async fn check_cortical_area_changes<FIQ: FeagiIndexQuantization>(
     cortical_id: &CorticalIdentifier,
     changes: &CorticalAreaChanges,
 ) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
-    edited_neural_properties(graph, cortical_id, changes)?;
+    if let Some(properties) = edited_neural_properties(graph, cortical_id, changes)? {
+        if CSTProcessingModulatorDriver::owns_cortical_identifier(cortical_id) && !has_no_timing_of_its_own(&properties) {
+            return Err(EditCorticalAreaFeagiRequestMessageError::AreaBelongsToModulator);
+        }
+    }
     refuse_out_of_range(graph, cortical_id, changes)?;
     // Patterns of another length never match again, so the memories go
     if let (Some(depth), Some(properties)) = (changes.temporal_depth, memory_properties(graph, cortical_id)) {
@@ -691,6 +727,9 @@ async fn check_cortical_area_changes<FIQ: FeagiIndexQuantization>(
         return Err(EditCorticalAreaFeagiRequestMessageError::DensityNotSupported);
     }
     check_requested_size(graph, cortical_id, changes).await?;
+    if let Some(modulators) = requested_modulators(graph, changes)? {
+        graph.check_area_modulators(cortical_id, &modulators).map_err(modulators_error)?;
+    }
     Ok(())
 }
 
@@ -734,10 +773,12 @@ fn parameter_schema<FIQ: FeagiIndexQuantization>(
     // Not every core area has neurons of the kind these are for
     let memory = memory_properties(graph, &cortical_id);
     let has_neural = memory.is_some() || legacy_properties(graph, &cortical_id).is_some();
+    let has_modulators = graph.can_have_modulators(&cortical_id);
+    let modulators = area.properties.modulators.clone().unwrap_or_default();
     let area = serde_json::to_value(&area).unwrap_or_default();
     parameters.retain(|parameter| {
         let is_neural = matches!(parameter.category, AreaParameterCategory::NeuronFiring | AreaParameterCategory::PostSynapticPotential);
-        parameter.applies_to.contains(&area_group) && (has_neural || !is_neural)
+        parameter.applies_to.contains(&area_group) && (has_neural || !is_neural) && (has_modulators || parameter.key != "modulators")
     });
     if let (Some(memory), Some((area, _))) = (memory, graph.get_cortical_area(&cortical_id)) {
         let slots = memory_slots(area);
@@ -745,7 +786,11 @@ fn parameter_schema<FIQ: FeagiIndexQuantization>(
         narrow_to_memory_area(&mut parameters, slots, is_uncapped || slots as usize >= MEMORIES_OF_AN_UNCAPPED_AREA);
     }
     for parameter in &mut parameters {
-        parameter.current_value = Some(area.get(&parameter.key).cloned().unwrap_or_default());
+        // Reading an area gives its modulators among the properties, and only if it has some
+        parameter.current_value = Some(match parameter.key.as_str() {
+            "modulators" => modulators.clone().into(),
+            key => area.get(key).cloned().unwrap_or_default(),
+        });
     }
     Ok(ReadParameterSchemaFeagiRequestMessageResponse { cortical_id: Some(id.clone()), area_group: Some(area_group), categories, parameters })
 }
@@ -887,6 +932,34 @@ fn field_names(names: &[&str]) -> FieldNames {
     text
 }
 
+/// The modulators asked for, if any were. An error if the genome has none of one of the names
+fn requested_modulators<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    changes: &CorticalAreaChanges,
+) -> Result<Option<Vec<ModulatorID>>, EditCorticalAreaFeagiRequestMessageError> {
+    match &changes.modulators {
+        None => Ok(None),
+        Some(names) => graph.modulators_named(names).map(Some).ok_or(EditCorticalAreaFeagiRequestMessageError::UnknownModulator),
+    }
+}
+
+fn modulators_error<FIQ: FeagiIndexQuantization>(error: EditModulatorError<FIQ>) -> EditCorticalAreaFeagiRequestMessageError {
+    use EditCorticalAreaFeagiRequestMessageError as Error;
+    match error {
+        EditModulatorError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
+        EditModulatorError::ModulatorNotFound(_) | EditModulatorError::List(ModulatorListError::Unknown(_)) => Error::UnknownModulator,
+        EditModulatorError::List(ModulatorListError::ListedTwice(_) | ModulatorListError::WrongTarget(_)) => Error::InvalidModulators,
+        EditModulatorError::AreaUsedByAgent(_) => Error::AreaUsedByAgent,
+        EditModulatorError::Connectome(GenomeConnectomeEditError::EngineDamaged) => Error::EngineDamaged,
+        // The others are not about the list of an area
+        EditModulatorError::Connectome(_)
+        | EditModulatorError::InUse { .. }
+        | EditModulatorError::HasDriver
+        | EditModulatorError::AreaDrivesAnother(_)
+        | EditModulatorError::LearningIntoRewardDriver(_) => Error::ConnectomeEditFailed,
+    }
+}
+
 /// The dimensions of an area, and its number of channels if that was given
 type RequestedSize = ([u32; 3], Option<NonZeroU16>);
 
@@ -950,6 +1023,7 @@ fn properties_error<FIQ: FeagiIndexQuantization>(error: SetCorticalPropertiesErr
     use EditCorticalAreaFeagiRequestMessageError as Error;
     match error {
         SetCorticalPropertiesError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
+        SetCorticalPropertiesError::TimingBelongsToModulator(_) => EditCorticalAreaFeagiRequestMessageError::AreaBelongsToModulator,
         SetCorticalPropertiesError::MismatchedNeuronModel(_) => Error::UnsupportedNeuronModel,
         SetCorticalPropertiesError::Connectome(GenomeConnectomeEditError::EngineDamaged) => Error::EngineDamaged,
         SetCorticalPropertiesError::Connectome(error) => match too_large(&error) {
@@ -974,6 +1048,7 @@ fn resize_error<FIQ: FeagiIndexQuantization>(error: ResizeCorticalAreaError<FIQ>
         ResizeCorticalAreaError::ChannelsUnknown(_) => Error::ChannelsUnknown,
         ResizeCorticalAreaError::ChannelsDontDivideWidth { width, channels } => Error::ChannelsDontDivideWidth { width, channels },
         ResizeCorticalAreaError::UnitRefused(error) => Error::UnitRefused(error),
+        ResizeCorticalAreaError::AreaBelongsToModulator(_) => Error::AreaBelongsToModulator,
         ResizeCorticalAreaError::AreaUsedByAgent(_) => Error::AreaUsedByAgent,
         ResizeCorticalAreaError::InvalidDimensions | ResizeCorticalAreaError::RuleCannotSpawnMapper => Error::InvalidInput,
         ResizeCorticalAreaError::DensityNotSupported => Error::DensityNotSupported,
@@ -988,7 +1063,8 @@ fn resize_error<FIQ: FeagiIndexQuantization>(error: ResizeCorticalAreaError<FIQ>
 }
 
 /// Applies everything given. What can be known is checked first. Then the neural parameters and the dimensions go, in one step if the area
-/// gets other neurons, so that the connectome takes both or none. Then the rest, which only the genome knows of
+/// gets other neurons, so that the connectome takes both or none. Then the modulators,
+/// then the rest, which only the genome knows of
 async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     cortical_id: &CorticalIdentifier,
@@ -1020,6 +1096,9 @@ async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
             .resize_cortical_area(cortical_id, dimensions, channels, changes.neurons_per_voxel, with_the_size, resize_memories(changes))
             .await
             .map_err(resize_error)?;
+    }
+    if let Some(modulators) = requested_modulators(graph, changes)? {
+        graph.set_area_modulators(cortical_id, modulators).await.map_err(modulators_error)?;
     }
 
     // Only the genome knows of these
@@ -1347,6 +1426,7 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
         area_type: match cortical_id {
             CorticalIdentifier::Foundation(_) => "Core",
             CorticalIdentifier::Processing(_) if CSTProcessingMemory::owns_cortical_identifier(cortical_id) => "Memory",
+            CorticalIdentifier::Processing(_) if CSTProcessingModulatorDriver::owns_cortical_identifier(cortical_id) => "Modulator",
             CorticalIdentifier::Processing(_) => "Custom",
             CorticalIdentifier::Sensor(_) => "Sensory",
             CorticalIdentifier::Motor(_) => "Motor",
@@ -1400,7 +1480,10 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
         ltm_eviction: memory_model.map(|p| if p.makes_room { LongTermEviction::LeastRecentlyUsed } else { LongTermEviction::Never }),
         mp_learning_enabled: memory_model.map(|_| false),
         mp_change_mode: memory_model.map(|_| MembraneChangeMode::Never),
-        properties: CorticalAreaExtraProperties { cortical_mapping_dst: rules_by_destination(graph, *cortical_id, &context.outgoing_mappings) },
+        properties: CorticalAreaExtraProperties {
+            cortical_mapping_dst: rules_by_destination(graph, *cortical_id, &context.outgoing_mappings),
+            modulators: Some(graph.modulator_names(area.get_modulators())).filter(|names| !names.is_empty()),
+        },
         // Inputs / outputs only
         cortical_subtype: unit_area.map(|unit_area| unit_codes::unit_key(unit_area.unit()).to_string()),
         encoding_type: behavior.clone(),
@@ -1456,6 +1539,8 @@ fn cortical_group_and_type(cortical_id: &CorticalIdentifier) -> (&'static str, &
     match cortical_id {
         CorticalIdentifier::Foundation(_) => ("CORE", "core"),
         CorticalIdentifier::Processing(_) if CSTProcessingMemory::owns_cortical_identifier(cortical_id) => ("MEMORY", "memory"),
+        // Brain Visualizer tells them apart from custom areas by the group
+        CorticalIdentifier::Processing(_) if CSTProcessingModulatorDriver::owns_cortical_identifier(cortical_id) => ("MODULATOR", "custom"),
         CorticalIdentifier::Processing(_) => ("CUSTOM", "custom"),
         CorticalIdentifier::Sensor(_) => ("IPU", "ipu"),
         CorticalIdentifier::Motor(_) => ("OPU", "opu"),

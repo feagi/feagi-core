@@ -5,6 +5,7 @@ use super::{DeleteCorticalAreasError, GenomeDesigner};
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_area::CorticalAllowedRegions;
+use crate::basis::modulator::ModulatorID;
 use crate::data::containers::brain_region::BrainRegionContainer;
 use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -154,8 +155,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(())
     }
 
-    /// Deletes a brain region with all regions and cortical areas in it, however deep. If the areas can't be deleted, the regions stay
-    pub(crate) async fn delete_brain_region_and_members(&mut self, id: &BrainRegionID) -> Result<(), DeleteBrainRegionAndMembersError<FIQ>> {
+    /// Deletes a brain region with all regions and cortical areas in it, however deep. If the areas can't be deleted, the regions stay. A
+    /// modulator goes with the area in it that it made to be its driver. The result names those that watched another area in it, as
+    /// `delete_cortical_areas` does
+    pub(crate) async fn delete_brain_region_and_members(&mut self, id: &BrainRegionID) -> Result<Vec<ModulatorID>, DeleteBrainRegionAndMembersError<FIQ>> {
         self.check_is_inner_region(id)?;
         let mut regions = vec![*id];
         let mut areas: Vec<CorticalIdentifier> = Vec::new();
@@ -166,14 +169,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             regions.extend(context.contained_brain_regions.iter().copied());
             looked_at += 1;
         }
-        if !areas.is_empty() {
-            self.delete_cortical_areas(&areas).await?;
-        }
+        let without_driver = match areas.is_empty() {
+            true => Vec::new(),
+            false => self.delete_areas_and_modulators(&areas).await?,
+        };
         // The deepest first, so that none is left without the region it is in
         for region in regions.iter().rev() {
             self.forget_brain_region(region);
         }
-        Ok(())
+        Ok(without_driver)
     }
 
     /// That the region exists and isn't the root

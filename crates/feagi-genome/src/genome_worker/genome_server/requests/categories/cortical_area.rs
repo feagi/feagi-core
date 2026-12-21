@@ -67,6 +67,9 @@ pub(crate) struct CorticalAreaExtraProperties {
     /// ID of each area this one maps to, voxel to voxel, to the rules of the mapping. The rules are those `cortical_mapping/mapping_properties`
     /// gives, and can be sent back to it. The inputs of memory areas are not in it, as they have no such rules
     pub cortical_mapping_dst: HashMap<CorticalIdentifierBase64, Vec<MappingRule>>,
+    /// Names of the modulators that act on the area, in the order their effects are combined. Left out if there are none
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modulators: Option<Vec<String>>,
 }
 
 /// What a full memory area does with a new pattern
@@ -100,9 +103,9 @@ pub(crate) struct CorticalAreaInfo {
     pub cortical_dimensions: [u32; 3],
     pub coordinates_3d: [i32; 3],
     pub coordinates_2d: [i32; 2],
-    /// "Sensory", "Motor", "Memory", "Custom"
+    /// "Sensory", "Motor", "Memory", "Custom", or "Modulator" for the area a modulator made to be its driver
     pub area_type: String,
-    /// "IPU", "OPU", "CORE", "CUSTOM", "MEMORY"
+    /// "IPU", "OPU", "CORE", "CUSTOM", "MEMORY", "MODULATOR"
     pub cortical_group: String,
     /// "sensory", "motor", "memory", "custom", "core"
     pub cortical_type: String,
@@ -463,6 +466,8 @@ pub struct CorticalAreaChanges {
     pub memory_neuron_cap: Option<u32>,
     /// Memory areas only: "lru" or "none"
     pub ltm_eviction: Option<LongTermEviction>,
+    /// Names of the modulators that act on the area, in the order their effects are combined. Empty for none
+    pub modulators: Option<Vec<String>>,
 }
 
 /// An edit of a cortical area, as the flat body the Brain Visualizer sends
@@ -700,6 +705,12 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     EngineDamaged,
     #[error("Outside the limits that parameter_schema gives: {0}")]
     OutOfRange(FieldNames),
+    #[error("The area was made by a modulator to start it, so it stays one neuron, and its duration and pause are set on the modulator")]
+    AreaBelongsToModulator,
+    #[error("The genome has no modulator of one of the names")]
+    UnknownModulator,
+    #[error("A modulator is named twice, or does not act on this kind of area")]
+    InvalidModulators,
 }
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditCorticalAreaFeagiRequestMessageError {
@@ -743,6 +754,26 @@ pub enum CreateCorticalAreaFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateCorticalAreaFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+}
+
+/// Something that lists a modulator. Exactly one of the two forms
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum ModulatorUserInfo {
+    Area { cortical_area: CorticalIdentifierBase64 },
+    Connection { src_cortical_area: CorticalIdentifierBase64, dst_cortical_area: CorticalIdentifierBase64 },
+}
+
+/// Modulators that watched a deleted area. They stay, but nothing starts them until they get another area to watch. So a connection with a gate
+/// among them stays closed
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ModulatorsWithoutDriver {
+    pub modulators: u32,
+    /// The name of the first of them
+    pub first_modulator: String,
+    /// The areas and connections that list any of them
+    pub users: u32,
+    pub first_user: Option<ModulatorUserInfo>,
 }
 
 define_request_message_category! {
@@ -1221,11 +1252,13 @@ define_request_message_category! {
             },
             response: {
                 message: String,
+                modulators_without_driver: Option<ModulatorsWithoutDriver>, "The modulators that watched the area, if any",
             },
             error: {
                 CorticalAreaNotFound: "No cortical area has that ID",
                 CoreAreaNotDeletable: "Core areas can't be deleted",
                 TwinBelongsToMemory: "The area plays back a memory area, and goes with it",
+                AreaBelongsToModulator: "The area was made by the modulator of its name to start it, and goes with that",
                 AreaUsedByAgent: "Something connected to the brain uses the area",
                 EngineRefusedRemoval: "The connectome refuses to remove the area",
                 EngineDamaged: "The connectome can't be edited any more, as an earlier edit left it in an unknown state",
@@ -1242,12 +1275,14 @@ define_request_message_category! {
             response: {
                 message: String,
                 cortical_ids: String, "IDs of the deleted areas, as asked for, separated by a comma and a space",
+                modulators_without_driver: Option<ModulatorsWithoutDriver>, "The modulators that watched one of the areas, if any",
             },
             error: {
                 InvalidInput: "The list is empty",
                 CorticalAreaNotFound: "No cortical area has one of the IDs",
                 CoreAreaNotDeletable: "Core areas can't be deleted",
                 TwinBelongsToMemory: "An area plays back a memory area that is not in the list, and goes with it",
+                AreaBelongsToModulator: "One of the areas was made by the modulator of its name to start it, and goes with that",
                 AreaUsedByAgent: "Something connected to the brain uses one of the areas",
                 EngineRefusedRemoval: "The connectome refuses to remove one of the areas",
                 EngineDamaged: "The connectome can't be edited any more, as an earlier edit left it in an unknown state",

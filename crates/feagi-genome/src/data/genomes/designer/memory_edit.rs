@@ -1,6 +1,7 @@
 //! Editing memory areas while the brain runs
 
 use super::mapping_edit::DeleteMappingError;
+use super::modulators::LeftOut;
 use super::*;
 use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
@@ -140,7 +141,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Takes a memory input away while the brain runs, and the twin that plays it back with everything connected to that twin. The memories
-    /// stay. Everything is checked first, so a refusal changes nothing. The input must exist
+    /// stay. Everything is checked first, so a refusal changes nothing. The input must exist. A modulator that watched the twin stays without a
+    /// driver, as in `delete_cortical_areas`
     pub(super) async fn remove_memory_input(&mut self, input_id: CorticalMappingMemoryInputIdentifier) -> Result<(), DeleteMappingError<FIQ>> {
         let twin = self.memory_inputs[&input_id].twin;
         if let Some(twin) = twin {
@@ -154,6 +156,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             };
             match answer.0 {
                 None | Some(CorticalAreaRemovalRefusal::AreaIsTwin) => {}
+                Some(CorticalAreaRemovalRefusal::AreaDrivesModulator | CorticalAreaRemovalRefusal::AreaHasModulatorList | CorticalAreaRemovalRefusal::BundleHasMappingList)
+                    if self.has_modulators(LeftOut::Areas(&[twin])) => {}
                 Some(_) => return Err(DeleteMappingError::TwinRefusedRemoval(twin)),
             }
         }
@@ -161,7 +165,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let index_of = |id: &CorticalIdentifier| self.cortical_areas[id].1.cortical_area_index;
         let (source_index, memory_index) = (index_of(&input_id.source), index_of(&input_id.memory));
         let edit_paused = self.edit_will_pause();
-        let mut result = self.remove_memory_input_from_connectome(source_index, memory_index).await;
+        let twins: Vec<CorticalIdentifier> = twin.into_iter().collect();
+        let mut result = self.leave_out_modulators(LeftOut::Areas(&twins)).await;
+        if result.is_ok() {
+            result = self.remove_memory_input_from_connectome(source_index, memory_index).await;
+        }
         if result.is_ok() {
             self.memory_inputs.remove(&input_id);
             if !self.is_connected(&input_id.source, &input_id.memory) {
@@ -175,6 +183,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             if let Some(twin) = twin {
                 result = self.delete_one_cortical_area(&twin).await;
             }
+        }
+        if result.is_err() {
+            let _ = self.restore_modulators().await;
         }
         let resumed = self.resume_after_edit(edit_paused).await;
         result?;

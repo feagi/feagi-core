@@ -1,3 +1,4 @@
+use super::cortical_area::modulators_without_driver;
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
@@ -121,8 +122,12 @@ pub(crate) async fn region_response<FIQ: FeagiIndexQuantization>(
                         Err(error) => Err(error),
                         Ok(id) => graph.delete_brain_region_and_members(&id).await.map_err(region_and_members_error),
                     };
-                    RegionResponses::DeleteRegionAndMembers(result.map(|()| DeleteRegionAndMembersFeagiRequestMessageResponse {
-                        deleted: RegionChanged { message: "Brain region and its members deleted".to_string(), region_id: m.region.region_id.clone() },
+                    RegionResponses::DeleteRegionAndMembers(result.map(|without_driver| DeleteRegionAndMembersFeagiRequestMessageResponse {
+                        deleted: RegionAndMembersDeleted {
+                            message: "Brain region and its members deleted".to_string(),
+                            region_id: m.region.region_id.clone(),
+                            modulators_without_driver: modulators_without_driver(graph, &without_driver),
+                        },
                     }))
                 }
             }
@@ -307,6 +312,9 @@ fn region_and_members_error<FIQ: FeagiIndexQuantization>(error: DeleteBrainRegio
             DeleteCorticalAreasError::EmptyList | DeleteCorticalAreasError::CorticalAreaNotFound(_) => EditRegionError::CorticalAreaNotFound,
             DeleteCorticalAreasError::CoreAreaNotDeletable(area) => EditRegionError::AreaOnlyAllowedInRoot(area.to_base_64()),
             DeleteCorticalAreasError::TwinBelongsToMemory(_) => EditRegionError::TwinBelongsToMemory,
+            DeleteCorticalAreasError::ModulatorUsedElsewhere { area, users } => EditRegionError::ModulatorUsedOutside { area: area.to_base_64(), users: users as u32 },
+            // Only asked of areas that are deleted by themselves
+            DeleteCorticalAreasError::AreaBelongsToModulator { area, .. } => EditRegionError::ModulatorUsedOutside { area: area.to_base_64(), users: 0 },
             DeleteCorticalAreasError::AreaUsedByAgent(_) => EditRegionError::AreaUsedByAgent,
             DeleteCorticalAreasError::EngineRefusedRemoval(_) => EditRegionError::EngineRefusedRemoval,
             DeleteCorticalAreasError::EngineDamaged => EditRegionError::EngineDamaged,

@@ -150,7 +150,7 @@ fn the_properties_of_a_memory_area_are_read_as_those_of_a_memory_area() {
     let keys: Vec<&str> = schema.parameters.iter().map(|parameter| parameter.key.as_str()).collect();
     assert_eq!(keys, ["cortical_name", "coordinates_3d", "coordinates_2d", "neurons_per_voxel",
         "neuron_init_lifespan", "neuron_lifespan_growth_rate", "neuron_longterm_mem_threshold", "temporal_depth", "memory_neuron_cap", "ltm_eviction",
-        "neuron_fire_threshold", "neuron_firing_threshold_limit", "neuron_refractory_period", "neuron_consecutive_fire_count", "neuron_snooze_period",
+        "modulators", "neuron_fire_threshold", "neuron_firing_threshold_limit", "neuron_refractory_period", "neuron_consecutive_fire_count", "neuron_snooze_period",
         "neuron_post_synaptic_potential", "neuron_psp_uniform_distribution", "neuron_mp_driven_psp"]);
 
     assert_eq!(memory_info["area_type"], "Memory");

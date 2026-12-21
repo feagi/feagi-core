@@ -73,7 +73,7 @@ fn the_schema_has_the_shape_the_trainer_reads() {
     let mut leak = json!({
         "key": "neuron_leak_coefficient", "aliases": [], "label": "Leak", "description": "Part of the membrane potential lost each burst. Not a percentage.",
         "type": "number", "unit": "fraction", "min": 0.0, "max": 1.0, "category": "Neuron Firing Parameters",
-        "applies_to": ["IPU", "OPU", "CORE", "CUSTOM"], "live_updatable": true, "update_class": "parameter"
+        "applies_to": ["IPU", "OPU", "CORE", "CUSTOM", "MODULATOR"], "live_updatable": true, "update_class": "parameter"
     });
     assert_eq!(find(&every_area, "neuron_leak_coefficient"), leak);
     let dimensions = find(&every_area, "cortical_dimensions");
@@ -121,7 +121,9 @@ fn an_area_gets_what_an_edit_of_it_accepts() {
         let before = brain.area_properties(id);
         for parameter in &parameters {
             let key = parameter["key"].as_str().unwrap();
-            assert_eq!(parameter["current_value"], before[key], "{key}");
+            // Reading an area gives those in another place, and only if it has some
+            let held = if key == "modulators" { &json!([]) } else { &before[key] };
+            assert_eq!(&parameter["current_value"], held, "{key}");
             assert!(!parameter["current_value"].is_null(), "{key} is not known");
             for name in parameter["aliases"]
                 .as_array()
@@ -145,6 +147,7 @@ fn an_area_gets_what_an_edit_of_it_accepts() {
             let value = match other["type"].as_str().unwrap() {
                 "boolean" => json!(true),
                 "array" if key == "neuron_fire_threshold_increment" => json!([0.5, 0.5, 0.5]),
+                "array" if key == "modulators" => json!(["Nobody"]),
                 "array" => json!([3, 2, 1]),
                 "enum" => other["enum_values"][1].clone(),
                 _ => json!(1),

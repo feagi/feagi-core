@@ -4,6 +4,7 @@
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use super::cortical_area::ModulatorsWithoutDriver;
 
 /// Summary of one brain region and its members, as listed by `RegionsMembers`
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -144,6 +145,16 @@ pub struct RegionChanged {
     pub region_id: String,
 }
 
+/// What deleting a brain region with its members answers
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct RegionAndMembersDeleted {
+    pub message: String,
+    pub region_id: String,
+    /// The modulators that watched an area of the region. Left out if there are none
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modulators_without_driver: Option<ModulatorsWithoutDriver>,
+}
+
 /// What `RelocateMembers` answers
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct MembersRelocated {
@@ -200,6 +211,8 @@ pub enum EditRegionError {
     FieldNotSupported(UnsupportedRegionField),
     #[error("An area of the region plays back a memory area outside of it")]
     TwinBelongsToMemory,
+    #[error("Cortical area {area} was made by a modulator to start it, and {users} others outside of the region use that modulator")]
+    ModulatorUsedOutside { area: CorticalIdentifierBase64, users: u32 },
     #[error("Something connected to the brain uses an area of the region")]
     AreaUsedByAgent,
     #[error("The connectome refuses to remove an area of the region")]
@@ -369,7 +382,7 @@ define_request_message_category! {
                 region: RegionIdOnly, "ID of the region to delete, as region_id or id",
             },
             response: {
-                deleted: RegionChanged, "message and region_id",
+                deleted: RegionAndMembersDeleted, "message and region_id, and modulators_without_driver if there are any",
             },
             error: EditRegionError,
         },

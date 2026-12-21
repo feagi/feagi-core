@@ -1,7 +1,11 @@
 //! Deleting cortical areas from the genome and the connectome together
 
 use super::{GenomeConnectomeEditError, GenomeDesigner};
+use super::modulators::{LeftOut, ModulatorUser};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::basis::cortical_area::CorticalSubType;
+use crate::basis::modulator::ModulatorID;
 use crate::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
 use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
@@ -24,6 +28,12 @@ pub(crate) enum DeleteCorticalAreasError<FIQ: FeagiIndexQuantization> {
     CoreAreaNotDeletable(CorticalIdentifier),
     #[error("Cortical area {0} plays back a memory area that is not deleted with it")]
     TwinBelongsToMemory(CorticalIdentifier),
+    /// The area goes with its modulator
+    #[error("Cortical area {area} was made by modulator {modulator} to be its driver, so delete that")]
+    AreaBelongsToModulator { area: CorticalIdentifier, modulator: ModulatorID },
+    /// The area is in a region that is deleted. `users_of_modulator` gives them all
+    #[error("Cortical area {area} was made by a modulator to be its driver, and {users} others that are not deleted with it use that modulator")]
+    ModulatorUsedElsewhere { area: CorticalIdentifier, users: usize },
     #[error("Cortical area {0} is used by something connected to the brain")]
     AreaUsedByAgent(CorticalIdentifier),
     #[error("The connectome refuses to remove cortical area {0}")]
@@ -47,8 +57,23 @@ impl<FIQ: FeagiIndexQuantization> From<GenomeConnectomeEditError<FIQ>> for Delet
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Deletes cortical areas, with their connections, memory inputs and the twins that go with them. Everything is checked first, so
     /// a refusal changes nothing. The connectome is paused for the whole list, and resumed once at the end. The same area
-    /// twice counts once
-    pub(crate) async fn delete_cortical_areas(&mut self, requested: &[CorticalIdentifier]) -> Result<(), DeleteCorticalAreasError<FIQ>> {
+    /// twice counts once.
+    ///
+    /// A modulator that watched one of them stays, but nothing starts it any more until it gets another area to watch, so a gate of it stays
+    /// closed. The result names these modulators
+    pub(crate) async fn delete_cortical_areas(&mut self, requested: &[CorticalIdentifier]) -> Result<Vec<ModulatorID>, DeleteCorticalAreasError<FIQ>> {
+        let own_drivers = requested.iter().filter(|id| CSTProcessingModulatorDriver::owns_cortical_identifier(id));
+        for area in own_drivers {
+            if let Some(modulator) = self.modulators_watching(&[*area]).first() {
+                return Err(DeleteCorticalAreasError::AreaBelongsToModulator { area: *area, modulator: *modulator });
+            }
+        }
+        self.delete_areas_and_modulators(requested).await
+    }
+
+    /// [`Self::delete_cortical_areas`], also for areas that a modulator made to be its driver. Their modulators go with them, which is refused if
+    /// anything that stays uses one
+    pub(super) async fn delete_areas_and_modulators(&mut self, requested: &[CorticalIdentifier]) -> Result<Vec<ModulatorID>, DeleteCorticalAreasError<FIQ>> {
         if self.is_engine_damaged {
             return Err(DeleteCorticalAreasError::EngineDamaged);
         }
@@ -83,20 +108,25 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
         // Owners first, as the connectome refuses a twin that is still in use. The twins that go along with an owner come last
         let mut order: Vec<CorticalIdentifier> = asked.iter().copied().filter(|id| self.owners_of_twin(id).is_none()).collect();
-        let mut twins: Vec<CorticalIdentifier> = asked.iter().copied().filter(|id| self.owners_of_twin(id).is_some()).collect();
-        for id in &asked {
-            for (input_id, input) in &self.memory_inputs {
-                if input_id.source != *id && input_id.memory != *id {
-                    continue;
-                }
-                if let Some(twin) = input.twin {
-                    if !twins.contains(&twin) {
-                        twins.push(twin);
+        order.extend(asked.iter().copied().filter(|id| self.owners_of_twin(id).is_some()));
+        self.add_twins_that_go_along(&mut order);
+
+        let mut own_modulators: Vec<ModulatorID> = Vec::new();
+        for id in order.iter().filter(|id| CSTProcessingModulatorDriver::owns_cortical_identifier(id)) {
+            for modulator in self.modulators_watching(&[*id]) {
+                let is_gone = |user: &ModulatorUser| match user {
+                    ModulatorUser::Area(area) => order.contains(area),
+                    ModulatorUser::Mapping { source, destination } | ModulatorUser::LearnedMapping { source, destination } => {
+                        order.contains(source) || order.contains(destination)
                     }
+                };
+                let users = self.users_of_modulator(&modulator).iter().filter(|user| !is_gone(user)).count();
+                if users > 0 {
+                    return Err(DeleteCorticalAreasError::ModulatorUsedElsewhere { area: *id, users });
                 }
+                own_modulators.push(modulator);
             }
         }
-        order.extend(twins.iter().copied());
 
         for id in &order {
             if self.is_used_by_agent(id) {
@@ -104,7 +134,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             }
         }
 
-        // Asked of the connectome without pausing it. A twin is free if what it plays back goes too
+        // Asked of the connectome without pausing it. A twin is free if what it plays back goes too, and the modulators are taken off first
         for id in &order {
             let area = self.cortical_areas[id].1.cortical_area_index;
             let refusal = match self.request_edit(ConnectomeEditCheckRemovals { area }.into()).await? {
@@ -114,21 +144,51 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             match refusal {
                 None => {}
                 Some(CorticalAreaRemovalRefusal::AreaIsTwin) if self.owners_of_twin(id).is_some_and(|(source, memory)| order.contains(&source) || order.contains(&memory)) => {}
+                Some(CorticalAreaRemovalRefusal::AreaDrivesModulator | CorticalAreaRemovalRefusal::AreaHasModulatorList | CorticalAreaRemovalRefusal::BundleHasMappingList)
+                    if self.has_modulators(LeftOut::Areas(&[*id])) => {}
                 Some(_) => return Err(DeleteCorticalAreasError::EngineRefusedRemoval(*id)),
             }
         }
 
         let edit_paused = self.edit_will_pause();
-        let mut result: Result<(), DeleteCorticalAreasError<FIQ>> = Ok(());
-        for id in &order {
-            if let Err(error) = self.delete_one_cortical_area(id).await {
-                result = Err(error.into());
-                break;
+        let mut without_driver = self.modulators_watching(&order);
+        without_driver.retain(|modulator| !own_modulators.contains(modulator));
+        let mut result = self.leave_out_modulators(LeftOut::Areas(&order)).await;
+        if result.is_ok() {
+            result = self.delete_areas_without_modulators(&order).await;
+            if result.is_err() {
+                let _ = self.restore_modulators().await;
+            } else if !own_modulators.is_empty() {
+                self.modulators.retain(|modulator, _| !own_modulators.contains(modulator));
+                result = self.restore_modulators().await;
             }
         }
         let resumed = self.resume_after_edit(edit_paused).await;
         result?;
-        Ok(resumed?)
+        resumed?;
+        Ok(without_driver)
+    }
+
+    /// Adds the twins of these areas that are not among them. They go with their memory area or their source, after it, as the connectome
+    /// refuses to remove a twin that is in use
+    pub(super) fn add_twins_that_go_along(&self, areas: &mut Vec<CorticalIdentifier>) {
+        for place in 0..areas.len() {
+            let owner = areas[place];
+            for twin in self.memory_inputs.iter().filter(|(input, _)| input.source == owner || input.memory == owner).filter_map(|(_, input)| input.twin) {
+                if !areas.contains(&twin) {
+                    areas.push(twin);
+                }
+            }
+        }
+    }
+
+    /// Deletes areas that are checked, in this order, once the connectome knows of no modulator that has to do with them. Stops at an error,
+    /// with those before it gone from the genome too
+    pub(super) async fn delete_areas_without_modulators(&mut self, areas: &[CorticalIdentifier]) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        for id in areas {
+            self.delete_one_cortical_area(id).await?;
+        }
+        Ok(())
     }
 
     /// The source and the memory area of the memory input this area is the twin of, if it is one
@@ -148,7 +208,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(())
     }
 
-    /// Changes the genome as the connectome removed the area: the area, its mappings and memory inputs, its place in a region,
+    /// Changes the genome as the connectome removed the area: the area, its mappings and memory inputs, its place in a region, what watched it,
     /// the connections noted on the areas that were connected to it, and the places of the areas behind it in the visualization
     fn forget_cortical_area(&mut self, id: &CorticalIdentifier, moved: &ConnectomeReshapeResultantVisualizationMoved<FIQ>) {
         let mapping_ids: Vec<CorticalMappingVoxelToVoxelIdentifier> =
@@ -164,6 +224,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.memory_inputs.retain(|input_id, _| input_id.source != *id && input_id.memory != *id);
         // The engine drops the learned mappings of an area with it
         self.learned_mappings.retain(|learned_id, _| learned_id.source != *id && learned_id.destination != *id);
+        for modulator in self.modulators_watching(&[*id]) {
+            self.set_driver(&modulator, None);
+        }
 
         let Some((area, context)) = self.cortical_areas.remove(id) else { return };
         if area.parent_region == self.root_brain_region.0.hierarchy.root_id {

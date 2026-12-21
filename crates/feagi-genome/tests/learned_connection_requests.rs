@@ -201,7 +201,7 @@ fn what_a_learned_connection_does_not_have_is_refused_and_changes_nothing() {
             &memory,
             &to,
             json!([changed(json!({"modulators": ["dopamine"]}))]),
-            "UnsupportedModulators",
+            "UnknownModulator",
         ),
         (
             &memory,

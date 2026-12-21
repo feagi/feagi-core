@@ -92,21 +92,6 @@ fn a_delay_is_read_back_sent_twice_changes_nothing_and_another_delay_makes_the_c
 }
 
 #[test]
-fn modulators_are_refused_when_not_empty_and_changes_nothing() {
-    let (mut brain, ids) = brain();
-    let before = brain.dump(&[]);
-    let counts = brain.engine_counts();
-    let error = brain.edit_mapping_properties(&ids[0], &ids[1], json!([rule(json!({})), rule(json!({"modulators": ["dopamine"]}))])).unwrap_err();
-    assert_eq!(error, json!("UnsupportedModulators"));
-    assert_eq!(brain.dump(&[]), before);
-    assert_eq!(brain.engine_counts(), counts);
-    // An empty list is the same as none
-    brain.edit_mapping_properties(&ids[0], &ids[1], json!([rule(json!({"modulators": []}))])).unwrap();
-    assert_eq!(brain.mapping_rules(&ids[0], &ids[1]).len(), 1);
-    brain.stop();
-}
-
-#[test]
 fn every_field_the_genome_cannot_hold_is_refused_by_name_and_changes_nothing() {
     let (mut brain, ids) = brain();
     let before = brain.dump(&[]);
@@ -125,6 +110,7 @@ fn every_field_the_genome_cannot_hold_is_refused_by_name_and_changes_nothing() {
         (json!({"reward_source_area": "X19fcG93ZXI="}), "UnsupportedRewardSource"),
         (json!({"punishment_source_area": "X19fcG93ZXI="}), "UnsupportedRewardSource"),
         (json!({"morphology_id": "no such rule"}), "InvalidMapping"),
+        (json!({"modulators": ["no such modulator"]}), "UnknownModulator"),
     ];
     for (changes, name) in cases {
         let error = brain.edit_mapping_properties(&ids[0], &ids[1], json!([rule(json!({})), rule(changes.clone())])).unwrap_err();

@@ -1,5 +1,6 @@
 //! Editing the mappings between cortical areas in the genome and the connectome together
 
+use super::modulators::LeftOut;
 use super::{ConnectivityRulesDesignerContext, CorticalMappingDesignerContext, GenomeConnectomeEditError, GenomeDesigner};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
@@ -7,7 +8,10 @@ use crate::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIden
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum};
 use crate::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
 use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
+use crate::basis::modulator::ModulatorID;
+use crate::data::containers::modulator::ModulatorListError;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use feagi_connectome::connectome_basis::modulation::ModulatorTarget;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
@@ -29,7 +33,7 @@ use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_req
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditResultantEnum};
+use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{AxonBundleRemovalRefusal, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditResultantEnum};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisPropertiesTag;
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepAxonBundlePlasticityReplace, ConnectomeReshapeStepAxonBundleRemove, ConnectomeReshapeStepResultantEnum,
@@ -87,8 +91,6 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         } else if self.is_playback(&source, &destination) {
             return Err(DeleteMappingError::MemoryInputNotEditable { from: source, to: destination });
         }
-        // The connectome refuses this only for a list of modulators, which genomes can't hold yet. Once they can, that must be checked before the
-        // memory input above goes
         self.remove_learned_mapping(source, destination).await?;
         let pair = CorticalMappingVoxelToVoxelIdentifier { source, destination };
         let Some((_, context)) = self.mappings_voxel_to_voxel.get(&pair) else {
@@ -98,18 +100,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         bundles.sort_by_key(|bundle| bundle.quant_to_usize());
 
         // Asked of the connectome without pausing it
-        if !self.bundles_can_be_removed(&bundles).await? {
+        if !self.bundles_can_be_removed(&pair, &bundles).await? {
             return Err(DeleteMappingError::EngineRefusedRemoval { from: source, to: destination });
         }
 
         let edit_paused = self.edit_will_pause();
-        let mut result: Result<(), DeleteMappingError<FIQ>> = Ok(());
-        for bundle in &bundles {
-            if let Err(error) = self.remove_axon_bundle(*bundle).await {
-                result = Err(error.into());
-                break;
-            }
-        }
+        let result = self.remove_axon_bundles_of(&[pair], &bundles).await;
         if result.is_ok() {
             self.forget_mapping(&pair);
         }
@@ -118,15 +114,35 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(resumed?)
     }
 
-    /// Asks the connectome, without pausing it, whether it removes every one of the axon bundles
-    async fn bundles_can_be_removed(&mut self, bundles: &[EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>]) -> Result<bool, GenomeConnectomeEditError<FIQ>> {
+    /// Removes the axon bundles of some mappings from the connectome only, and before that the lists of modulators of those mappings. If that
+    /// fails, the lists are put back
+    async fn remove_axon_bundles_of(
+        &mut self,
+        pairs: &[CorticalMappingVoxelToVoxelIdentifier],
+        bundles: &[EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>],
+    ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        self.leave_out_modulators(LeftOut::Mappings(pairs)).await?;
+        for bundle in bundles {
+            if let Err(error) = self.remove_axon_bundle(*bundle).await {
+                let _ = self.restore_modulators().await;
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    /// Asks the connectome, without pausing it, whether it removes every one of the axon bundles of a mapping, once its lists of modulators are
+    /// taken off
+    async fn bundles_can_be_removed(&mut self, pair: &CorticalMappingVoxelToVoxelIdentifier, bundles: &[EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>]) -> Result<bool, GenomeConnectomeEditError<FIQ>> {
         for bundle in bundles {
             let refusal = match self.request_edit(ConnectomeEditCheckAxonBundleRemoval { bundle: *bundle }.into()).await? {
                 ConnectomeEditResultantEnum::CheckAxonBundleRemoval(answer) => answer.0,
                 _ => return Err(FeagiRequestResponseError::UnexpectedResponse.into()),
             };
-            if refusal.is_some() {
-                return Ok(false);
+            match refusal {
+                None => {}
+                Some(AxonBundleRemovalRefusal::HasMappingList) if self.has_modulators(LeftOut::Mappings(core::slice::from_ref(pair))) => {}
+                Some(_) => return Ok(false),
             }
         }
         Ok(true)
@@ -196,18 +212,21 @@ pub(crate) enum NewMappingKind {
     Learning(SMV2VPlasticDataAxonBundleProperties),
 }
 
-/// One rule of the mapping that replaces another: which connectivity rule, what it does to the signal, and after how many bursts it arrives
+/// One rule of the mapping that replaces another: which connectivity rule, what it does to the signal, after how many bursts it arrives, and
+/// which modulators act on it
 #[derive(Clone, Debug)]
 pub(crate) struct NewMappingRule {
     pub rule: ConnectivityRuleIdentifier,
     pub kind: NewMappingKind,
     pub delay: SynapticDelay,
+    /// In the order their effects are combined
+    pub modulators: Vec<ModulatorID>,
 }
 
 impl NewMappingRule {
-    /// A rule that multiplies by a fixed number
+    /// A rule that multiplies by a fixed number, without modulators
     pub(crate) fn fixed(rule: ConnectivityRuleIdentifier, multiplier: f32, delay: SynapticDelay) -> Self {
-        Self { rule, kind: NewMappingKind::Fixed { multiplier }, delay }
+        Self { rule, kind: NewMappingKind::Fixed { multiplier }, delay, modulators: Vec::new() }
     }
 
     /// The number the signal is multiplied by, with its sign. For a rule that learns, the size of the weights it starts with
@@ -230,7 +249,7 @@ fn signed_start_weight(properties: &SMV2VPlasticDataAxonBundleProperties) -> f32
 /// How a replaced mapping was applied
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MappingApplied {
-    /// Nothing changed, or only plasticity settings were set where the synapses stand. Learned weights stay
+    /// Nothing changed, or only plasticity settings and modulators were set where the synapses stand. Learned weights stay
     InPlace,
     /// Axon bundles were added or removed
     Rebuilt,
@@ -262,6 +281,11 @@ pub(crate) enum ReplaceMappingError<FIQ: FeagiIndexQuantization> {
     /// The settings of a rule that learns are ones the model can't learn with
     #[error("A connection can't learn with these settings: {0}")]
     PlasticSettings(SMV2VPlasticPropertiesError),
+    #[error("The modulators of a rule are refused: {0}")]
+    Modulators(ModulatorListError),
+    /// A brain could learn to reward itself
+    #[error("Something learns into cortical area {0}, which would give a reward to something that learns")]
+    LearningIntoRewardDriver(CorticalIdentifier),
     #[error("The connectome refuses to remove an axon bundle of the mapping from {from} to {to}")]
     EngineRefusedRemoval { from: CorticalIdentifier, to: CorticalIdentifier },
     #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
@@ -269,8 +293,8 @@ pub(crate) enum ReplaceMappingError<FIQ: FeagiIndexQuantization> {
     /// The connectome refused to add a new axon bundle (memory limit, too many synapses, indexes). The old mapping is as it was
     #[error("The connectome refused to add an axon bundle: {0}. While the new synapses are made, the old ones are still held")]
     AddRefused(GenomeConnectomeEditError<FIQ>),
-    /// The connectome failed after the new axon bundles were added and before the old ones were removed, or refused a plasticity step
-    /// (the steps before it were undone)
+    /// The connectome failed after the new axon bundles were added and before the old ones were removed, or refused a plasticity step or the
+    /// modulators (the steps before it were undone)
     #[error(transparent)]
     Connectome(GenomeConnectomeEditError<FIQ>),
 }
@@ -318,6 +342,7 @@ struct StoredRule<FIQ: FeagiIndexQuantization> {
     rule: ConnectivityRuleIdentifier,
     delay: SynapticDelay,
     kind: StoredKind<FIQ>,
+    modulators: Vec<ModulatorID>,
 }
 
 impl<FIQ: FeagiIndexQuantization> StoredRule<FIQ> {
@@ -329,7 +354,7 @@ impl<FIQ: FeagiIndexQuantization> StoredRule<FIQ> {
     }
 }
 
-/// What a request would ask for to get the stored rule again. What was learned is not in it
+/// What a request would ask for to get the stored rule again, with its modulators. What was learned is not in it
 impl<FIQ: FeagiIndexQuantization> From<StoredRule<FIQ>> for NewMappingRule {
     fn from(stored: StoredRule<FIQ>) -> Self {
         Self {
@@ -339,6 +364,7 @@ impl<FIQ: FeagiIndexQuantization> From<StoredRule<FIQ>> for NewMappingRule {
                 StoredKind::Plastic { properties, .. } => NewMappingKind::Learning(properties),
             },
             delay: stored.delay,
+            modulators: stored.modulators,
         }
     }
 }
@@ -358,7 +384,14 @@ fn stored_rule<FIQ: FeagiIndexQuantization>(
             mapper: generator.connectivity_rule().clone(),
         },
     };
-    Some(StoredRule { entry, bundle: *context.axon_bundle_indexes.get(&entry)?, rule: container.connectivity_rule_id(), delay: container.delay(), kind })
+    Some(StoredRule {
+        entry,
+        bundle: *context.axon_bundle_indexes.get(&entry)?,
+        rule: container.connectivity_rule_id(),
+        delay: container.delay(),
+        kind,
+        modulators: container.modulators().to_vec(),
+    })
 }
 
 /// The rounds in which a stored rule is given to a requested one. Earlier rounds come first, so that a rule finds its exact twin before it
@@ -375,7 +408,7 @@ enum PairingRound {
     SwitchOff,
 }
 
-/// Whether the stored rule serves the requested one in this round. The inner option is the settings to set, None if nothing changes. Both
+/// Whether the stored rule serves the requested one in this round, whatever its modulators, as those can be set in place too. The inner option is the settings to set, None if nothing changes. Both
 /// need the same connectivity rule, delay and signed multiplier
 fn serves<FIQ: FeagiIndexQuantization>(
     round: PairingRound,
@@ -417,7 +450,7 @@ fn serves<FIQ: FeagiIndexQuantization>(
 
 /// For each requested rule, in order, the stored rule that serves it and the settings to set there (None if nothing changes). None if the
 /// counts differ or a rule finds no stored one: the mapping is rebuilt then. Stored entries have no order, so every round goes through
-/// them by the index of their axon bundle
+/// them by the index of their axon bundle, first for one with the same modulators
 fn pair_rules<FIQ: FeagiIndexQuantization>(
     new: &[NewMappingRule],
     old: &[StoredRule<FIQ>],
@@ -432,19 +465,22 @@ fn pair_rules<FIQ: FeagiIndexQuantization>(
             if paired[index].is_some() {
                 continue;
             }
-            for (place, stored) in old.iter().enumerate() {
-                if taken[place] {
-                    continue;
-                }
-                if let Some(change) = serves(round, requested, stored) {
-                    taken[place] = true;
-                    paired[index] = Some((place, change));
-                    break;
-                }
+            let mut serving = old.iter().enumerate().filter(|(place, _)| !taken[*place]).filter_map(|(place, stored)| Some((place, serves(round, requested, stored)?)));
+            let first = serving.next();
+            let same_modulators = first.iter().cloned().chain(serving).find(|(place, _)| old[*place].modulators == requested.modulators);
+            if let Some((place, change)) = same_modulators.or(first) {
+                taken[place] = true;
+                paired[index] = Some((place, change));
             }
         }
     }
     paired.into_iter().collect()
+}
+
+/// A new list of modulators for an entry
+struct ModulatorsChange {
+    entry: MappingEntryID,
+    after: Vec<ModulatorID>,
 }
 
 /// One plasticity step to send, with what the genome and an undo need
@@ -513,7 +549,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Replaces the rules of the mapping from one area to another with new ones. Everything known is checked first. If every requested rule
-    /// finds a stored one that differs at most in its plasticity settings (see `serves`), only those settings are set, where the synapses
+    /// finds a stored one that differs at most in its plasticity settings (see `serves`) and modulators, only those are set, where the synapses
     /// stand, and what was learned stays; rules equal to the stored ones send nothing. Otherwise one axon bundle per rule is made fresh,
     /// so what was learned in the pair is lost: the new axon bundles are added first, and the old ones removed after, so that a refused
     /// add leaves the old mapping as it was. No rules removes the mapping. The connectome is paused for the edit, and resumed at the end
@@ -547,10 +583,21 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         // The same conversion for what is stored and what is asked
         if let Some(stored) = self.stored_rules(&pair) {
             if let Some(pairs) = pair_rules(rules, &stored) {
+                // What is stored with weights keeps them when it is switched off, and counts as something that learns
+                let learning = rules.iter().zip(&pairs).filter(|(_, (place, _))| matches!(stored[*place].kind, StoredKind::Plastic { .. }));
+                let learning: Vec<&[ModulatorID]> = learning.map(|(new, _)| &new.modulators[..]).collect();
+                if let Some(area) = self.learning_into_reward_driver(Some((pair, &learning))) {
+                    return Err(Error::LearningIntoRewardDriver(area));
+                }
+                self.check_lists_fit(rules.iter().filter(|new| !new.modulators.is_empty()).count())?;
                 let mut changes: Vec<PlasticityChange<FIQ>> = Vec::new();
-                for (place, change) in pairs {
-                    let Some(after) = change else { continue };
+                let mut lists: Vec<ModulatorsChange> = Vec::new();
+                for (new, (place, change)) in rules.iter().zip(pairs) {
                     let old = &stored[place];
+                    if old.modulators != new.modulators {
+                        lists.push(ModulatorsChange { entry: old.entry, after: new.modulators.clone() });
+                    }
+                    let Some(after) = change else { continue };
                     let (before, internal, mapper) = match &old.kind {
                         StoredKind::Plastic { properties, internal, mapper } => (properties.clone(), *internal, mapper),
                         // Only a rule that learns is given settings to set
@@ -569,10 +616,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                         genome_entry: SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)),
                     });
                 }
-                return self.set_plasticity_in_place(pair, changes).await;
+                return self.change_mapping_in_place(pair, changes, lists).await;
             }
         }
 
+        let learning = rules.iter().filter(|new| matches!(new.kind, NewMappingKind::Learning(_)));
+        let learning: Vec<&[ModulatorID]> = learning.map(|new| &new.modulators[..]).collect();
+        if let Some(area) = self.learning_into_reward_driver(Some((pair, &learning))) {
+            return Err(Error::LearningIntoRewardDriver(area));
+        }
         self.rebuild_mappings(vec![(pair, prepared)]).await??;
         Ok(MappingApplied::Rebuilt)
     }
@@ -661,7 +713,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Some(stored)
     }
 
-    /// Makes every rule for the layouts of the two areas. With `is_frozen` those that learn start with their learning stopped
+    /// Makes every rule for the layouts of the two areas, and checks its modulators. With `is_frozen` those that learn start with their learning stopped
     fn prepare_rules(&self, pair: &CorticalMappingVoxelToVoxelIdentifier, rules: &[NewMappingRule], is_frozen: bool) -> Result<PreparedRules<FIQ>, ReplaceMappingError<FIQ>> {
         use ReplaceMappingError as Error;
         let source_layout = self.voxel_layout_of(&pair.source).ok_or(Error::NotVoxelArea(pair.source))?;
@@ -696,6 +748,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                     SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into()
                 }
             };
+            self.check_list(&new.modulators, Some(ModulatorTarget::Mapping)).map_err(Error::Modulators)?;
             prepared.push((new.clone(), data));
         }
         Ok(prepared)
@@ -709,12 +762,16 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         mappings: Vec<(CorticalMappingVoxelToVoxelIdentifier, PreparedRules<FIQ>)>,
     ) -> Result<Result<(), GenomeConnectomeEditError<FIQ>>, ReplaceMappingError<FIQ>> {
         use ReplaceMappingError as Error;
+        let pairs: Vec<CorticalMappingVoxelToVoxelIdentifier> = mappings.iter().map(|(pair, _)| *pair).collect();
+        let new_lists = mappings.iter().flat_map(|(_, prepared)| prepared).filter(|(new, _)| !new.modulators.is_empty()).count();
+        self.check_lists_fit(new_lists)?;
+        let has_modulators = new_lists > 0 || self.has_modulators(LeftOut::Mappings(&pairs));
         let mut old_bundles: Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>> = Vec::new();
         for (pair, _) in &mappings {
             let Some((_, context)) = self.mappings_voxel_to_voxel.get(pair) else { continue };
             let mut bundles: Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>> = context.axon_bundle_indexes.values().copied().collect();
             bundles.sort_by_key(|bundle| bundle.quant_to_usize());
-            if !self.bundles_can_be_removed(&bundles).await? {
+            if !self.bundles_can_be_removed(pair, &bundles).await? {
                 return Err(Error::EngineRefusedRemoval { from: pair.source, to: pair.destination });
             }
             old_bundles.append(&mut bundles);
@@ -762,17 +819,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
 
         // Then the old ones go. They were all asked about, so only a damaged connectome fails
-        let mut removed: Result<(), GenomeConnectomeEditError<FIQ>> = Ok(());
-        for bundle in &old_bundles {
-            if let Err(error) = self.remove_axon_bundle(*bundle).await {
-                removed = Err(error);
-                break;
-            }
-        }
+        let mut removed = self.remove_axon_bundles_of(&pairs, &old_bundles).await;
         if removed.is_ok() {
             for (pair, entries) in added {
                 self.forget_mapping(&pair);
                 self.remember_mapping(pair, entries);
+            }
+            if has_modulators {
+                removed = self.restore_modulators().await;
             }
         }
         let resumed = self.resume_after_edit(edit_paused).await;
@@ -780,17 +834,40 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(resumed)
     }
 
-    /// Sets the plasticity of axon bundles where they stand, in one pause. If a step is refused, the ones before it get their old settings
-    /// back, and the genome stays as it was. After all steps the genome entries get the new properties and scratch, and keep their internal part
-    async fn set_plasticity_in_place(
+    /// Gives entries of a mapping these modulators in the genome, and gives back the changes that undo it
+    fn swap_modulators(&mut self, pair: &CorticalMappingVoxelToVoxelIdentifier, lists: Vec<ModulatorsChange>) -> Vec<ModulatorsChange> {
+        let Some((mapping, _)) = self.mappings_voxel_to_voxel.get_mut(pair) else { return Vec::new() };
+        let mut before = Vec::with_capacity(lists.len());
+        for change in lists {
+            let Some(entry) = mapping.get_mappings_mut().get_mut(&change.entry) else { continue };
+            before.push(ModulatorsChange { entry: change.entry, after: entry.modulators().to_vec() });
+            entry.set_modulators(change.after);
+        }
+        before
+    }
+
+    /// Sets the modulators and the plasticity of axon bundles where they stand, in one pause. If a step is refused, the ones before it are
+    /// undone, and the genome stays as it was. After all steps the genome entries get the new properties and scratch, and keep their internal
+    /// part
+    async fn change_mapping_in_place(
         &mut self,
         pair: CorticalMappingVoxelToVoxelIdentifier,
         changes: Vec<PlasticityChange<FIQ>>,
+        lists: Vec<ModulatorsChange>,
     ) -> Result<MappingApplied, ReplaceMappingError<FIQ>> {
-        if changes.is_empty() {
+        if changes.is_empty() && lists.is_empty() {
             return Ok(MappingApplied::InPlace);
         }
         let edit_paused = self.edit_will_pause();
+        let lists_before = self.swap_modulators(&pair, lists);
+        if !lists_before.is_empty() {
+            // Refused as a whole, so then there is nothing to undo in the connectome
+            if let Err(error) = self.send_modulators().await {
+                self.swap_modulators(&pair, lists_before);
+                let _ = self.resume_after_edit(edit_paused).await;
+                return Err(error.into());
+            }
+        }
         let mut done = 0;
         let mut refused = None;
         for change in &changes {
@@ -809,6 +886,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                     undone = Err(failure);
                     break;
                 }
+            }
+            if !lists_before.is_empty() {
+                self.swap_modulators(&pair, lists_before);
+                undone = undone.and(self.restore_modulators().await);
             }
             let resumed = self.resume_after_edit(edit_paused).await;
             if let Err(failure) = undone {
@@ -853,7 +934,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         for (new, bundle, generator) in added {
             let entry = MappingEntryID::new_random();
             context.axon_bundle_indexes.insert(entry, bundle);
-            entries.insert(entry, CorticalMappingEntryContainer::new(new.rule, generator, new.delay, Vec::new()));
+            entries.insert(entry, CorticalMappingEntryContainer::new(new.rule, generator, new.delay, new.modulators));
             if let Some((_, uses)) = self.connectivity_rules.get_mut(&new.rule) {
                 uses.number_uses += 1;
             }

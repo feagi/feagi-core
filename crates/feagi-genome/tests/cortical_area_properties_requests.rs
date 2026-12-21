@@ -271,7 +271,6 @@ fn keys_that_cannot_be_changed_are_refused_by_name_and_nothing_changes() {
         for (body, names) in [
             (json!({"neuron_init_lifespan": 9}), "neuron_init_lifespan"),
             (json!({"cortical_name": "Renamed", "neuron_fire_threshold": 2.5, "temporal_depth": 3, "ltm_eviction": "lru"}), "ltm_eviction, temporal_depth"),
-            (json!({"modulators": ["reward"]}), "modulators"),
             (json!({"parent_region_id": "elsewhere"}), "parent_region_id"),
             (json!({"leak_coefficent": 0.5}), "leak_coefficent"),
             (json!({

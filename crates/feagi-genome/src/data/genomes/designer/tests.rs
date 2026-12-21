@@ -475,7 +475,7 @@ impl TestBrain {
         assert_eq!(self.engine_counts(), genome, "neurons and synapses of the engine and of the genome");
     }
 
-    fn delete(&mut self, areas: &[CorticalIdentifier]) -> Result<(), DeleteCorticalAreasError<F>> {
+    fn delete(&mut self, areas: &[CorticalIdentifier]) -> Result<Vec<ModulatorID>, DeleteCorticalAreasError<F>> {
         block_on_thread(self.designer.delete_cortical_areas(areas))
     }
 
@@ -570,7 +570,7 @@ fn dump(designer: &GenomeDesigner<F>) -> String {
         let mut entries: Vec<String> = mapping
             .get_mappings()
             .iter()
-            .map(|(entry_id, entry)| format!("{entry_id:?} {:?} {:?} bundle {:?}", entry.connectivity_rule_id(), entry.synapse_model_parameters(), context.axon_bundle_indexes.get(entry_id)))
+            .map(|(entry_id, entry)| format!("{entry_id:?} {:?} {:?} {:?} bundle {:?}", entry.connectivity_rule_id(), entry.synapse_model_parameters(), entry.modulators(), context.axon_bundle_indexes.get(entry_id)))
             .collect();
         entries.sort();
         let _ = writeln!(out, "mapping {id:?} {entries:?}");
@@ -581,6 +581,9 @@ fn dump(designer: &GenomeDesigner<F>) -> String {
     let mut inputs: Vec<_> = designer.memory_inputs.iter().map(|(id, input)| format!("{id:?} {input:?}")).collect();
     inputs.sort();
     let _ = writeln!(out, "memory inputs {inputs:?}");
+    let mut modulators: Vec<_> = designer.modulators.iter().map(|(id, modulator)| format!("{id:?} {modulator:?}")).collect();
+    modulators.sort();
+    let _ = writeln!(out, "modulators {modulators:?}");
     let mut regions: Vec<String> = Vec::new();
     let mut contained = |name: String, context: &BrainRegionDesignerContext| {
         let mut areas: Vec<_> = context.contained_cortical_areas.iter().map(|id| id.to_bytes()).collect();
@@ -1663,7 +1666,7 @@ fn learns(constant: i64, ltp_multiplier: i8, ltd_multiplier: i8, window: u16, mu
 }
 
 fn learning_rule(properties: SMV2VPlasticDataAxonBundleProperties) -> NewMappingRule {
-    NewMappingRule { rule: ConnectivityRuleIdentifier::AllToAll, kind: NewMappingKind::Learning(properties), delay: SynapticDelay::SHORTEST }
+    NewMappingRule { rule: ConnectivityRuleIdentifier::AllToAll, modulators: Vec::new(), kind: NewMappingKind::Learning(properties), delay: SynapticDelay::SHORTEST }
 }
 
 fn switched_off(properties: SMV2VPlasticDataAxonBundleProperties) -> SMV2VPlasticDataAxonBundleProperties {
@@ -2288,7 +2291,7 @@ fn a_learned_mapping_is_changed_where_it_stands_and_removed_alone_in_the_genome_
     let mut settings = associative(9, PlasticityMode::CoFiring);
     settings.rule.is_associative = false;
     let delay = SynapticDelay::new(4).unwrap();
-    let applied = block_on_thread(brain.designer.set_learned_mapping(ids.memory, ids.b, settings, delay)).unwrap();
+    let applied = block_on_thread(brain.designer.set_learned_mapping(ids.memory, ids.b, settings, delay, Vec::new())).unwrap();
     assert_eq!(applied, MappingApplied::InPlace);
     let expected = CorticalMappingLearnedMapping { properties: associative(9, PlasticityMode::CoFiring), delay, most_links: NonZeroU32::new(77), modulators: Vec::new() };
     assert_eq!(brain.designer.learned_mappings[&pair], expected);
@@ -2299,9 +2302,9 @@ fn a_learned_mapping_is_changed_where_it_stands_and_removed_alone_in_the_genome_
     // Refused before anything changes
     let mut refused = associative(9, PlasticityMode::CoFiring);
     refused.rule.learning_rate = 0.0;
-    let result = block_on_thread(brain.designer.set_learned_mapping(ids.memory, ids.b, refused, delay));
+    let result = block_on_thread(brain.designer.set_learned_mapping(ids.memory, ids.b, refused, delay, Vec::new()));
     assert!(matches!(result, Err(SetLearnedMappingError::Settings(_))), "{:?}", result.err());
-    let result = block_on_thread(brain.designer.set_learned_mapping(ids.b, ids.c, associative(3, PlasticityMode::CoFiring), delay));
+    let result = block_on_thread(brain.designer.set_learned_mapping(ids.b, ids.c, associative(3, PlasticityMode::CoFiring), delay, Vec::new()));
     assert!(matches!(result, Err(SetLearnedMappingError::SourceNotMemory(id)) if id == ids.b), "{:?}", result.err());
     assert_eq!(brain.designer.learned_mappings[&pair], expected);
 

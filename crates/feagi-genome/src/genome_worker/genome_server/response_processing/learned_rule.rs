@@ -1,7 +1,7 @@
 //! How requests name a learned mapping. Programs know it as a mapping with the one rule `associative_memory`, which the genome doesn't hold as
 //! a connectivity rule: the memory area makes the links itself while the brain runs
 
-use super::cortical_mapping::{asked_properties, asked_settings, plastic_rule};
+use super::cortical_mapping::{asked_modulators, asked_properties, asked_settings, modulator_list_error, plastic_rule, with_modulators};
 use super::memory_rule::{asks_for_nothing_else, built_in_morphology, memory_input_pairs, MEMORY_INPUT_RULE};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::data::genomes::designer::{GenomeDesigner, MappingApplied, SetLearnedMappingError};
@@ -30,7 +30,8 @@ pub(super) fn learned_rule<FIQ: FeagiIndexQuantization>(
     destination: CorticalIdentifier,
 ) -> Option<MappingRule> {
     let learned = graph.learned_mapping(source, destination)?;
-    Some(plastic_rule(LEARNED_RULE.to_string(), &learned.properties, learned.delay))
+    let rule = plastic_rule(LEARNED_RULE.to_string(), &learned.properties, learned.delay);
+    Some(with_modulators(rule, graph.modulator_names(&learned.modulators)))
 }
 
 /// Whether these rules are for [`edit_learned_mapping`]: one asks for a learned mapping, or there is one they would replace. No rules at all
@@ -76,18 +77,21 @@ pub(super) async fn edit_learned_mapping<FIQ: FeagiIndexQuantization>(
         return Ok(MappingApplied::Rebuilt);
     };
     let (delay, mode) = asked_settings(rule)?;
+    let modulators = asked_modulators(graph, rule)?;
     if !rule.plasticity_flag {
         return Err(Error::LearnedConnectionMustLearn);
     }
     let stored = graph.learned_mapping(source, destination).map(|learned| learned.properties.clone());
     let properties = asked_properties(rule, mode, stored.as_ref())?;
     graph
-        .set_learned_mapping(source, destination, properties, delay)
+        .set_learned_mapping(source, destination, properties, delay, modulators)
         .await
         .map_err(|error| match error {
             SetLearnedMappingError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
             SetLearnedMappingError::SourceNotMemory(_) => Error::InvalidMapping,
             SetLearnedMappingError::Settings(error) => settings_error(error),
+            SetLearnedMappingError::Modulators(error) => modulator_list_error(error),
+            SetLearnedMappingError::LearningIntoRewardDriver(_) => Error::LearningIntoRewardDriver,
             SetLearnedMappingError::EngineDamaged | SetLearnedMappingError::Connectome(_) => Error::MappingConflict,
         })
 }

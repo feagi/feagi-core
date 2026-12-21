@@ -1,16 +1,53 @@
 //! Modulators of a loaded genome, in an engine whose bursts the test runs itself, one by one, with edits in between
 
 use super::*;
+use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditEnum;
+use super::super::modulators::LeftOut;
 use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
 use feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTiming};
 
-/// Clock fires every so many bursts, first in burst 10
+/// Clock fires every so many bursts
 const PERIOD: usize = 10;
+/// The first burst in which Clock fires: Gear does in burst 1, and gives it a charge of 1 per burst
+const FIRST: usize = PERIOD + 1;
+
+/// A step that the stand in connectome is told to refuse, as if it had no memory left
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refused {
+    AreaRemoval,
+    AreaResize,
+    MappingRemoval,
+    MappingAdd,
+    MemoryInputRemoval,
+    LearnedMappingRemoval,
+    Plasticity,
+    Modulators,
+}
+
+fn step_of(edit: &ConnectomeEditEnum<F>) -> Option<Refused> {
+    let ConnectomeEditEnum::EditConnectomeStep(step) = edit else { return None };
+    match step {
+        ConnectomeReshapeStepEnum::CorticalAreaRemove(_) => Some(Refused::AreaRemoval),
+        ConnectomeReshapeStepEnum::CorticalAreaResize(_) => Some(Refused::AreaResize),
+        ConnectomeReshapeStepEnum::AxonBundleRemove(_) => Some(Refused::MappingRemoval),
+        ConnectomeReshapeStepEnum::VoxelToVoxelMappingEntryAdd(_) => Some(Refused::MappingAdd),
+        ConnectomeReshapeStepEnum::MemoryInputRemove(_) => Some(Refused::MemoryInputRemoval),
+        ConnectomeReshapeStepEnum::LearnedMappingRemove(_) => Some(Refused::LearnedMappingRemoval),
+        ConnectomeReshapeStepEnum::AxonBundlePlasticityReplace(_) => Some(Refused::Plasticity),
+        ConnectomeReshapeStepEnum::ModulationReplace(_) => Some(Refused::Modulators),
+        _ => None,
+    }
+}
 
 /// The designer on a stand in connectome that runs a burst when it is asked nothing
 struct Rig {
     designer: GenomeDesigner<F>,
     frames: AllocVisualizationReceiver<F>,
+    /// Steps to refuse, one after the other: the second is looked for once the first was refused
+    refusals: Sender<Vec<Refused>>,
+    /// What each modulator says, after every burst
+    signals: Receiver<Vec<f32>>,
+    last_signals: Vec<f32>,
 }
 
 impl Rig {
@@ -23,35 +60,61 @@ impl Rig {
         ))
         .unwrap();
         let (requester, responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(1);
+        let (refusals, to_refuse) = channel();
+        let (send_signals, signals) = channel();
         std::thread::spawn(move || {
+            let mut pending: Vec<Refused> = Vec::new(); // The next one last
             while block_on_thread(responder.async_process_next(async |request| match request {
                 NeuralProcessingUnitRequest::Nothing => {
                     engine.run_burst(true).await;
+                    let (_, data) = engine.get_connectome_allocator_and_connectome_data();
+                    let _ = send_signals.send(data.modulation.signals().iter().map(|signal| signal.signal).collect());
                     NeuralProcessingUnitResultant::Nothing
                 }
                 NeuralProcessingUnitRequest::BurstRate(_) => NeuralProcessingUnitResultant::BurstRate,
                 NeuralProcessingUnitRequest::VisualizationRate(_) => NeuralProcessingUnitResultant::VisualizationRate,
                 NeuralProcessingUnitRequest::Pause => NeuralProcessingUnitResultant::Paused,
                 NeuralProcessingUnitRequest::Resume => NeuralProcessingUnitResultant::Resumed,
-                NeuralProcessingUnitRequest::ConnectomeEdit(index, edit) => NeuralProcessingUnitResultant::ConnectomeEdit(index, engine.run_connectome_edit(edit).await),
+                NeuralProcessingUnitRequest::ConnectomeEdit(index, edit) => {
+                    pending.extend(to_refuse.try_iter().flat_map(|steps: Vec<Refused>| steps.into_iter().rev()));
+                    let result = match pending.pop_if(|refused| step_of(&edit) == Some(*refused)) {
+                        Some(_) => Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 })),
+                        None => engine.run_connectome_edit(edit).await,
+                    };
+                    NeuralProcessingUnitResultant::ConnectomeEdit(index, result)
+                }
             }))
             .is_ok()
             {}
         });
         let designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester)).unwrap();
-        Self { designer, frames }
+        Self { designer, frames, refusals, signals, last_signals: Vec::new() }
     }
 
     /// Runs one burst, and gives the areas in which the first neuron fired
     fn burst(&mut self) -> Vec<CorticalIdentifier> {
+        assert!(!matches!(self.designer.state, DesignerGenomeState::Paused), "an edit left the connectome paused");
         block_on_thread(self.designer.connectome.make_request(NeuralProcessingUnitRequest::Nothing)).unwrap();
+        self.last_signals = self.signals.recv().unwrap();
         let frame = self.frames.try_recv().expect("a frame after every burst");
         assert_eq!(frame.change_counter, self.designer.visualization_change_counter);
         let is_firing = |(_, (_, context)): &(&CorticalIdentifier, &(_, CorticalAreaDesignerContext<F>))| {
             let CorticalAreaVisualizationContext::DimensionalVoxelIndex(start) = &context.visualization_array_read_start_index;
             frame.bit_data.store()[start.quant_to_usize()] & 1 == 1
         };
-        self.designer.cortical_areas.iter().filter(is_firing).map(|(id, _)| *id).collect()
+        let mut firing: Vec<CorticalIdentifier> = self.designer.cortical_areas.iter().filter(is_firing).map(|(id, _)| *id).collect();
+        firing.sort_by_key(|area| area.to_bytes());
+        firing
+    }
+
+    /// Has the connectome refuse the next of the first of these steps, then the next of the second after that
+    fn refuse(&self, steps: &[Refused]) {
+        self.refusals.send(steps.to_vec()).unwrap();
+    }
+
+    /// What a modulator says since the last burst
+    fn signal(&self, modulator: ModulatorID) -> f32 {
+        self.last_signals[self.designer.modulator_places[&modulator]]
     }
 
     /// Runs bursts, and gives those in which the area fired, counted from the first of them
@@ -60,11 +123,12 @@ impl Rig {
     }
 }
 
-/// Power makes Clock fire every `PERIOD` bursts. Clock makes the driver of the gate fire a burst later, and Power reaches Gated only while
+/// Power makes Gear fire in every burst, and that makes Clock fire every `PERIOD` bursts. Clock makes the driver of the gate fire a burst later, and Power reaches Gated only while
 /// that gate is open. Power makes Held fire, unless its threshold is doubled, which a modulator does that watches Clock itself
 struct Scene {
     builder: GenomeBuilder<F>,
     region: BrainRegionID,
+    gear: CorticalIdentifier,
     clock: CorticalIdentifier,
     gated: CorticalIdentifier,
     held: CorticalIdentifier,
@@ -87,7 +151,11 @@ fn settings(kind: ModulatorKind, percent: f32, duration_bursts: u16, pause_burst
     ModulatorSettings::new(kind, percent, ModulatorStrength::Fixed, ModulatorTiming { duration_bursts, pause_bursts }).unwrap()
 }
 
-/// Between single neurons. Power shares its output among its connections, which `multiplier` makes up for
+/// What Power gives each of its targets. It shares its output among its synapses, so they get 4/3. With one synapse more or less it is still
+/// enough to fire, and too little for a doubled threshold
+const FEED: f32 = 4.0;
+
+/// Between single neurons
 fn connect(builder: &mut GenomeBuilder<F>, from: CorticalIdentifier, to: CorticalIdentifier, multiplier: f32) -> MappingEntryID {
     let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout([1, 1, 1]), layout([1, 1, 1]), ()).unwrap().into_enum();
     let generator = VoxelToVoxelSynaptogenesisGenerator::<F, SMV2VMultiplierFloat32Definition>::new(
@@ -113,19 +181,20 @@ fn scene() -> Scene {
     let mut add = |of: &str, number: u8, threshold: usize| {
         builder.add_cortical_area_with_neurogenesis_and_specific_id(name(of), Default::default(), region, area_number(number), one_neuron(threshold as f32)).unwrap()
     };
-    let (clock, gated, held) = (add("Clock", 1, PERIOD), add("Gated", 2, 1), add("Held", 3, 1));
+    let (gear, clock, gated, held) = (add("Gear", 5, 1), add("Clock", 1, PERIOD), add("Gated", 2, 1), add("Held", 3, 1));
     let gate_driver = id::<CSTProcessingModulatorDriver>(4);
     let driver = CSTProcessingModulatorDriver::new_default_spawning_request_for::<F, NMFeagiLegacyQuantStandard32Bit>(()).export_internal_neurogenesis();
     let gate = settings(ModulatorKind::Gate, 100.0, OPEN as u16, 1);
     let gate = builder.add_modulator_with_own_driver(None, "Gate".to_string(), gate, gate_driver, name("Gate driver"), Default::default(), root, driver).unwrap();
     let hold = builder.add_modulator(None, "Hold".to_string(), settings(ModulatorKind::FiringThreshold, 100.0, 1, 0), Some(clock)).unwrap();
-    connect(&mut builder, power, clock, 3.0);
+    connect(&mut builder, power, gear, FEED);
+    connect(&mut builder, gear, clock, 1.0);
     connect(&mut builder, clock, gate_driver, 1.0);
-    let gated_entry = connect(&mut builder, power, gated, 3.0);
-    connect(&mut builder, power, held, 3.0);
+    let gated_entry = connect(&mut builder, power, gated, FEED);
+    connect(&mut builder, power, held, FEED);
     builder.set_mapping_entry_modulators(power, gated, gated_entry, vec![gate]).unwrap();
     builder.set_area_modulators(held, vec![hold]).unwrap();
-    Scene { builder, region, clock, gated, held, gate_driver, gate, hold, gated_entry, power }
+    Scene { builder, region, gear, clock, gated, held, gate_driver, gate, hold, gated_entry, power }
 }
 
 impl Scene {
@@ -137,10 +206,10 @@ impl Scene {
     }
 }
 
-/// The bursts in which Gated fires. Clock fires in 10, 20 and so on, the driver a burst later, and the gate is open in the bursts after those of
+/// The bursts in which Gated fires. Clock fires from `FIRST` on, the driver a burst later, and the gate is open in the bursts after those of
 /// the effect. What gets through then makes Gated fire one more burst later
 fn gated_fires(bursts: usize) -> Vec<usize> {
-    let is_open = |burst: &usize| *burst >= PERIOD + 3 && (burst - PERIOD - 3) % PERIOD < OPEN;
+    let is_open = |burst: &usize| *burst >= FIRST + 3 && (burst - FIRST - 3) % PERIOD < OPEN;
     (0..bursts).filter(is_open).collect()
 }
 
@@ -152,12 +221,12 @@ fn the_modulators_of_a_loaded_genome_act_as_worked_out_by_hand() {
     let mut rig = scene.load();
     let fires: Vec<Vec<CorticalIdentifier>> = (0..BURSTS).map(|_| rig.burst()).collect();
     let bursts_of = |area: CorticalIdentifier| (0..BURSTS).filter(|burst| fires[*burst].contains(&area)).collect::<Vec<_>>();
-    assert_eq!(bursts_of(clock), [10, 20, 30, 40, 50]);
+    assert_eq!(bursts_of(clock), [11, 21, 31, 41, 51]);
     // Only as stimulated, not for as long as the effect lasts
-    assert_eq!(bursts_of(gate_driver), [11, 21, 31, 41, 51]);
+    assert_eq!(bursts_of(gate_driver), [12, 22, 32, 42, 52]);
     assert_eq!(bursts_of(gated), gated_fires(BURSTS));
     // What Clock did acts one burst later
-    assert_eq!(bursts_of(held), (1..BURSTS).filter(|burst| *burst <= PERIOD || burst % PERIOD != 1).collect::<Vec<_>>());
+    assert_eq!(bursts_of(held), (1..BURSTS).filter(|burst| *burst <= FIRST || (burst - FIRST) % PERIOD != 1).collect::<Vec<_>>());
 }
 
 /// Every target of every sort is told its list, and a list that several use is sent once
@@ -178,7 +247,7 @@ fn the_connectome_gets_every_modulator_and_every_list() {
     let places = &designer.modulator_places;
     let mut ids = vec![gate, hold, freeze];
     ids.sort_by_key(|id| places[id]);
-    let step = designer.modulation_step(&ids, places).unwrap();
+    let step = designer.modulation_step(&ids, places, LeftOut::Nothing).unwrap();
     let index = |area: CorticalIdentifier| designer.cortical_areas[&area].1.cortical_area_index;
     let placed = |id: ModulatorID| &step.modulators[places[&id]];
     assert_eq!((placed(gate).driver, placed(hold).driver, placed(freeze).driver), (Some(index(gate_driver)), Some(index(clock)), None));
@@ -191,3 +260,5 @@ fn the_connectome_gets_every_modulator_and_every_list() {
     assert!(holds(of_mapping.quant_to_usize(), gate) && learned.list.quant_to_usize() == of_mapping.quant_to_usize());
     assert_eq!((learned.source, learned.destination), (index(memory), index(area_number(2))));
 }
+
+mod edits;
