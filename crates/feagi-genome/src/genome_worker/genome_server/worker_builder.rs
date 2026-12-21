@@ -1,3 +1,4 @@
+use crate::genome_worker::genome_server::brain_summary::BrainSummaryResponder;
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::genome_worker::genome_server::requests::category_structs::{GenomeManagerRequesters, GenomeManagerResponders};
 use crate::genome_worker::genome_server::unit_areas::UnitAreasResponder;
@@ -25,6 +26,7 @@ pub struct GenomeManagerWorkerBuilder<FIQ: FeagiIndexQuantization> {
     queue_lengths: WorkerChannelLengths,
     initial_genome: GenomeStorageLiteOrFull<FIQ>,
     unit_areas: Option<UnitAreasResponder<FIQ>>,
+    brain_summary: Option<BrainSummaryResponder>,
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeManagerWorkerBuilder<FIQ> {
@@ -34,12 +36,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeManagerWorkerBuilder<FIQ> {
             queue_lengths: Default::default(),
             initial_genome,
             unit_areas: None,
+            brain_summary: None,
         }
     }
 
     /// Also answers which areas sensor and motor units have
     pub fn with_unit_areas(mut self, unit_areas: UnitAreasResponder<FIQ>) -> Self {
         self.unit_areas = Some(unit_areas);
+        self
+    }
+
+    /// Also answers how large the brain is and whether it runs
+    pub fn with_brain_summary(mut self, brain_summary: BrainSummaryResponder) -> Self {
+        self.brain_summary = Some(brain_summary);
         self
     }
     
@@ -86,8 +95,9 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
             return Err(WorkerStartError::WorkerError(GenomeManagerWorkerBuilderError::GenomeWithoutCorticalAreas));
         }
         let unit_areas = self.unit_areas;
+        let brain_summary = self.brain_summary;
         let (cmd_requester, cmd_responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(COMMAND_QUEUE_LENGTH);
-        let handle = spawner.spawn_worker(move || run_genome_manager::<FIQ>(cmd_responder, responders, initial_genome, connectome, unit_areas)).unwrap(); // TODO actual error handling
+        let handle = spawner.spawn_worker(move || run_genome_manager::<FIQ>(cmd_responder, responders, initial_genome, connectome, unit_areas, brain_summary)).unwrap(); // TODO actual error handling
         Ok((FeagiWorker::new(cmd_requester, handle), ()))
     }
 

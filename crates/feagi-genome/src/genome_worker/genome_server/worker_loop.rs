@@ -1,6 +1,7 @@
 use crate::data::containers::GenomeObjectMetadata;
 use crate::data::genomes::designer::GenomeDesigner;
 use crate::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::genome_worker::genome_server::brain_summary::{answer_brain_summary, BrainSummaryResponder};
 use crate::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
 use crate::genome_worker::genome_server::learned_mapping_log::LearnedMappingLog;
 use crate::genome_worker::genome_server::requests::category_structs::GenomeManagerResponders;
@@ -45,11 +46,13 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
     initial_genome: GenomeStorageLiteOrFull<FIQ>,
     connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
     unit_areas: Option<UnitAreasResponder<FIQ>>,
+    brain_summary: Option<BrainSummaryResponder>,
 )
 {
     // Its own clone, used for nothing else. Made before the genome loads, which the first look comes after
     let mut burst_metrics = BurstMetricsAsker::new(connectome.clone());
     let mut designer_genome = GenomeDesigner::new_from_lite_or_full(initial_genome, connectome).await;
+    let genome_loaded_at = std::time::SystemTime::now();
     let mut learned_mapping_log = LearnedMappingLog::default();
 
     let mut commands = FeagiWorkerCommandRouter::new(GenomeManagerCommandHandler, responder);
@@ -77,6 +80,9 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         busy |= morphology_response(&morphology, &mut designer_genome).await;
         busy |= region_response(&region, &mut designer_genome).await;
         busy |= unit_areas.as_ref().is_some_and(|unit_areas| unit_areas.answer_next(&mut designer_genome));
+        if let Some(brain_summary) = &brain_summary {
+            busy |= answer_brain_summary(brain_summary, &designer_genome, &burst_metrics, genome_loaded_at).await;
+        }
 
         if !busy {
             std::thread::sleep(IDLE_POLL_INTERVAL);

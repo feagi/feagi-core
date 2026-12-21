@@ -773,3 +773,86 @@ fn the_brain_is_listed_counted_and_held_over_http() {
     block_on_thread(brain.stop()).expect("the brain server stops");
     brain.join().expect("the brain server did not panic");
 }
+
+/// The health check gives the numbers of the running brain, the same as the calls that list them, and follows every edit
+#[test]
+fn the_health_check_gives_the_real_numbers_and_follows_edits() {
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(1000.0).unwrap()).export_as_storage_genome_lite();
+    let region = genome.get_inner_brain_regions().keys().next().unwrap().to_uuid_string();
+    let address = free_address();
+    let mut zenoh = ZenohConfigurationBuilder::new();
+    zenoh.set_ws_server_bind(free_address());
+    let builder = DesignerBrainServerWorkerBuilder {
+        rest_server_socket: address,
+        rest_web_page_access: WebPageAccess::default(),
+        zenoh_configuration: zenoh.build().unwrap(),
+        initial_genome: GenomeStorageLiteOrFull::Lite(genome),
+        run_seed: 0,
+    };
+    let started_after = milliseconds_since_1970();
+    let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+    let health = || {
+        let (status, body) = call(address, "GET", "/v1/system/health_check", None);
+        assert_eq!(status, 200, "{body}");
+        body
+    };
+
+    // Until the genome is loaded nothing is made up
+    let start = Instant::now();
+    let first = loop {
+        let body = health();
+        if body["genome_state"] == "loaded" && body["burst_engine"] == json!(true) {
+            break body;
+        }
+        if body["genome_state"] == "loading" {
+            assert_eq!((&body["genome_loading"], &body["brain_readiness"], &body["cortical_area_count"]), (&json!(true), &json!(false), &json!(null)));
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "the brain never got ready: {body}");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    println!("GET health_check {first}");
+    assert_eq!((&first["genome_availability"], &first["brain_readiness"], &first["genome_loading"]), (&json!(true), &json!(true), &json!(false)));
+    let session = first["feagi_session"].as_u64().unwrap();
+    assert!((started_after..=milliseconds_since_1970()).contains(&session));
+    let loaded_at = first["genome_timestamp"].as_u64().unwrap();
+    assert!((started_after / 1000..=milliseconds_since_1970() / 1000).contains(&loaded_at));
+    assert!(session / 1000 <= loaded_at);
+    assert!((first["simulation_timestep"].as_f64().unwrap() - 0.001).abs() < 1e-9);
+    let (_, members) = call(address, "GET", "/v1/region/regions_members", None);
+    let root = first["brain_regions_root"].as_str().unwrap();
+    assert!(members.to_string().contains(root) && root != region, "{members}");
+
+    let assert_agrees_with_lists = |body: &Value| {
+        let (_, stats) = call(address, "GET", "/v1/connectome/stats", None);
+        let (_, synapses) = call(address, "GET", "/v1/connectome/synapse_count", None);
+        assert_eq!((&body["neuron_count"], &body["cortical_area_count"]), (&stats["neuron_count"], &stats["cortical_area_count"]));
+        assert_eq!(body["synapse_count"], synapses["count"]);
+    };
+    assert_agrees_with_lists(&first);
+    assert!(first["synapse_count"].as_i64().unwrap() > 0);
+
+    // The check right after an edit has it already
+    let create = json!({"cortical_name": "Counted", "cortical_dimensions": [2, 3, 4], "coordinates_3d": [1, 2, 3], "brain_region_id": region});
+    let (status, created) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&create));
+    assert_eq!(status, 200, "{created}");
+    let after = health();
+    assert_eq!(after["cortical_area_count"].as_i64().unwrap(), first["cortical_area_count"].as_i64().unwrap() + 1);
+    assert_eq!(after["neuron_count"].as_i64().unwrap(), first["neuron_count"].as_i64().unwrap() + 24);
+    assert_agrees_with_lists(&after);
+    let (status, rate) = call(address, "POST", "/v1/burst_engine/simulation_timestep", Some(&json!({"simulation_timestep": 0.02})));
+    assert_eq!(status, 200, "{rate}");
+    assert!((health()["simulation_timestep"].as_f64().unwrap() - 0.02).abs() < 1e-9);
+
+    // Paused, the engine is still alive and the brain ready
+    assert_eq!(call(address, "POST", "/v1/burst_engine/hold", None).0, 200);
+    let paused = health();
+    assert_eq!((&paused["burst_engine"], &paused["brain_readiness"]), (&json!(true), &json!(true)));
+    assert_eq!((&paused["feagi_session"], &paused["genome_num"], &paused["genome_timestamp"]), (&first["feagi_session"], &first["genome_num"], &first["genome_timestamp"]));
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
+fn milliseconds_since_1970() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
+}

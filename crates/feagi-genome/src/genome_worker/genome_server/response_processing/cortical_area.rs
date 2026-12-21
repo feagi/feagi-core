@@ -1004,7 +1004,7 @@ fn dimensions_and_density<FIQ: FeagiIndexQuantization>(area: &CorticalAreaContai
 }
 
 /// How many neurons a cortical area has
-pub(super) fn neuron_count_of<FIQ: FeagiIndexQuantization>(area: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>) -> u64 {
+pub(crate) fn neuron_count_of<FIQ: FeagiIndexQuantization>(area: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>) -> u64 {
     let (dimensions, neurons_per_voxel) = dimensions_and_density(area);
     dimensions.as_arr().map(u64::from).iter().product::<u64>() * u64::from(neurons_per_voxel)
 }

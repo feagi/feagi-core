@@ -1,6 +1,7 @@
+use crate::runtimes::brain_server::health::HealthReporter;
 use crate::runtimes::brain_server::request_system::{
     ReadCorticalAreaVisualizationSkipRateFeagiRequestMessageResponse, ReadCorticalAreaVisualizationSuppressionThresholdFeagiRequestMessageResponse,
-    ReadHealthCheckFeagiRequestMessageResponse, ReadVersionFeagiRequestMessageResponse, ReadVersionsFeagiRequestMessageResponse, SystemRequestCategory, SystemRequests, SystemResponses,
+    ReadVersionFeagiRequestMessageResponse, ReadVersionsFeagiRequestMessageResponse, SystemRequestCategory, SystemRequests, SystemResponses,
 };
 use crate::runtimes::brain_server::peripheral_worker::{start_peripheral_worker, PeripheralWorker, PeripheralWorkerStartError};
 use core::ops::ControlFlow;
@@ -23,6 +24,7 @@ use feagi_connectome::connectome_burst::burst_basis::visualization::{AllocVisual
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
 use feagi_connectome::connectome_burst::npu_workers::std_single_engine::{NeuronProcessorSingleEngineWorkerBuilder, NeuronProcessorSingleEngineWorkerBuilderError};
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use feagi_genome::genome_worker::genome_server::brain_summary::create_brain_summary_channels;
 use feagi_genome::genome_worker::genome_server::requests::category_structs::{GenomeManagerConfigurables, GenomeManagerRequesters};
 use feagi_genome::genome_worker::genome_server::unit_areas::create_unit_areas_channels;
 use feagi_genome::genome_worker::genome_server::worker_builder::{GenomeManagerWorkerBuilder, GenomeManagerWorkerBuilderError};
@@ -111,6 +113,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
     type WorkerStartError = DesignerBrainServerLaunchError;
 
     fn build_worker(self, spawner: &FeagiStdThreadSpawner, _inputs: Self::BuildInputs) -> Result<(DesignerBrainServerWorker, Self::BuildOutputs), WorkerStartError<Self::WorkerStartError>> {
+        let started_at = std::time::SystemTime::now();
         // The genome manager gets the requester of its connectome channel, and the zenoh worker the
         // receiver of its visualization
         let (peripheral_neuron_io, burst_loop_neuron_io) = create_neuron_io_channels();
@@ -129,7 +132,10 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
 
         // The genome manager makes the request channels of its categories, and keeps the responders
         let (unit_areas_requester, unit_areas_responder) = create_unit_areas_channels();
-        let genome_manager_builder = GenomeManagerWorkerBuilder::with_genome(self.initial_genome).with_unit_areas(unit_areas_responder);
+        let (brain_summary_requester, brain_summary_responder) = create_brain_summary_channels();
+        let genome_manager_builder = GenomeManagerWorkerBuilder::with_genome(self.initial_genome)
+            .with_unit_areas(unit_areas_responder)
+            .with_brain_summary(brain_summary_responder);
         let (genome_manager_requesters, genome_manager_responders) = genome_manager_builder.spawn_related_channel_pairs();
         let (genome_manager, ()) = genome_manager_builder
             .build_worker(spawner, (genome_manager_responders, connectome_requester))
@@ -180,6 +186,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         let (command_requester, command_responder) = ChannelBackend::create_channels(COMMAND_QUEUE_LENGTH);
         let handler = DesignerBrainServerCommandHandler {
             system: Some(system_responder),
+            health: HealthReporter::new(brain_summary_requester, started_at),
             genome_manager,
             neural_processor,
             rest_server,
@@ -202,6 +209,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
 pub struct DesignerBrainServerCommandHandler {
     /// Taken when stopping, so system requests are no longer answered
     system: Option<FeagiCategoryResponder<SystemRequestCategory, ChannelBackend>>,
+    health: HealthReporter,
     genome_manager: FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, (), ()>,
     neural_processor: NeuralProcessorWorker,
     rest_server: StdRestServerWorker,
@@ -233,56 +241,21 @@ impl FeagiWorkerCommandProcessor for DesignerBrainServerCommandHandler {
 
 impl DesignerBrainServerCommandHandler {
     /// Answers the next queued system request, if there is one. Returns whether one was answered
-    async fn answer_system_request(&self) -> bool {
+    async fn answer_system_request(&mut self) -> bool {
         let Some(system) = &self.system else {
             return false;
         };
         // An empty or closed channel just has nothing to answer
-        system.try_process_next(async |request| system_response(&request)).await.is_ok()
+        system.try_process_next(async |request| system_response(&request, &mut self.health)).await.is_ok()
     }
 }
 
 /// The response to a system request
-// TODO actually handle system requests. Until then the requests Brain Visualizer makes on launch
-// are answered with placeholder data, and every other request as not implemented, so requesters
-// don't wait forever
-fn system_response(request: &SystemRequests) -> SystemResponses {
+// TODO the visualization settings are placeholders, and what is not handled yet is answered as not implemented, so
+// requesters don't wait forever
+fn system_response(request: &SystemRequests, health: &mut HealthReporter) -> SystemResponses {
     match request {
-        SystemRequests::ReadHealthCheck(_) => SystemResponses::ReadHealthCheck(Ok(ReadHealthCheckFeagiRequestMessageResponse {
-            protocol: "zenoh".to_string(),
-            burst_engine: true,
-            connected_agents: None,
-            influxdb_availability: false,
-            neuron_count_max: 0,
-            synapse_count_max: 0,
-            latest_changes_saved_externally: false,
-            genome_availability: true,
-            genome_validity: Some(true),
-            brain_readiness: true,
-            genome_loading: false,
-            genome_state: "loaded".to_string(),
-            feagi_session: Some(1),
-            fitness: None,
-            cortical_area_count: None,
-            neuron_count: Some(0),
-            memory_neuron_count: None,
-            regular_neuron_count: None,
-            synapse_count: Some(0),
-            estimated_brain_size_in_MB: None,
-            genome_num: Some(1),
-            genome_timestamp: None,
-            simulation_timestep: Some(0.05),
-            memory_area_stats: None,
-            amalgamation_pending: None,
-            brain_regions_hash: None,
-            cortical_areas_hash: None,
-            brain_geometry_hash: None,
-            morphologies_hash: None,
-            cortical_mappings_hash: None,
-            agent_data_hash: None,
-            brain_regions_root: None,
-            fatigue: None,
-        })),
+        SystemRequests::ReadHealthCheck(_) => SystemResponses::ReadHealthCheck(Ok(health.report())),
         SystemRequests::ReadCorticalAreaVisualizationSkipRate(_) => {
             SystemResponses::ReadCorticalAreaVisualizationSkipRate(Ok(ReadCorticalAreaVisualizationSkipRateFeagiRequestMessageResponse { skip_rate: 1 }))
         }
@@ -320,7 +293,7 @@ async fn server_runtime(
     // If the brain server's handle was dropped without stopping, joining drops each worker's
     // handle first, so they exit too. The system responder goes first, so a REST request
     // waiting on it fails rather than holding the REST server up
-    let DesignerBrainServerCommandHandler { system, genome_manager, neural_processor, rest_server, peripherals, zenoh } =
+    let DesignerBrainServerCommandHandler { system, health: _, genome_manager, neural_processor, rest_server, peripherals, zenoh } =
         commands.into_processor();
     drop(system);
     let _ = peripherals.join();
