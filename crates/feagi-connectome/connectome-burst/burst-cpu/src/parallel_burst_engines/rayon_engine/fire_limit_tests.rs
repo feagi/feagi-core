@@ -419,10 +419,9 @@ fn a_resize_that_brings_a_longer_limit_keeps_longer_trains() {
     });
     assert_eq!(engine.rayon_data.firing.spike_train_bursts(&limited), 32);
     let resize = ConnectomeReshapeStepCorticalAreaResize {
-        area: limited,
-        cortical_area_neurogenesis: area_neurogenesis_with(NEURONS, 1.0, |properties| {
+        areas: vec![(limited, area_neurogenesis_with(NEURONS, 1.0, |properties| {
             set_limit(properties, Limit { rest: 0, pause: 0, most_fires: 40 })
-        }),
+        }))],
         mappings: vec![],
     };
     edit(&mut engine, resize.into());

@@ -1,8 +1,8 @@
-//! Resizing a cortical area: new neurons at the end of the arrays, and new synapses for every axon bundle that enters or leaves it. It is
-//! made of the functions that remove and add. The area keeps its index and every axon bundle keeps its index and its place in the lists of
-//! both its areas, as the order of inputs decides the last digit of a sum
+//! Resizing cortical areas: new neurons at the end of the arrays, and new synapses for every axon bundle that enters or leaves them. It is
+//! made of the functions that remove and add. One step can take several areas. An area keeps its index, and
+//! every axon bundle keeps its index and its place in the lists of both its areas, as the order of inputs decides the last digit of a sum
 
-use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
+use crate::parallel_burst_engines::rayon_engine::allocator::{CorticalAreaDetails, RayonConnectomeAllocator};
 use crate::parallel_burst_engines::rayon_engine::connectome::{
     with_neuron_model, RayonConnectome, RayonNeuronModel, RayonPhase3Visualization, RayonSynapseModel, RayonVisualizedAreaKind,
 };
@@ -14,11 +14,12 @@ use crate::parallel_burst_engines::rayon_engine::memory_limit::{
 use burst_basis::connectome_editing::CorticalAreaRemovalRefusal;
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantCorticalAreaResize, ConnectomeReshapeResultantVisualizationMoved, ConnectomeReshapeStep,
-    ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepHandler,
+    ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepHandler, MOST_AREAS_PER_RESIZE,
 };
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use connectome_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutParameters};
+use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutOf, NeuronLayoutParameters};
 use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
+use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, NeuronModelNeuronQuantIndex};
 use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
 use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_16::NMExclusiveDeathQuantFloat16;
@@ -52,13 +53,33 @@ use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVox
 use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, SynapseModelAxonBundleQuantIndex, SynapseV2VModelDefinition};
 use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
 use core::ops::Range;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
 use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
 
 type Bundle<FIQ> = EngineAxonBundleIndex<<FIQ as FeagiIndexQuantization>::AxonBundleIndexCountQuant>;
 type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 type Mapping<FIQ> = SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>;
-type ResizeMappings<FIQ> = Vec<(Bundle<FIQ>, Mapping<FIQ>, SynapticDelay)>;
+type Neurogenesis<FIQ> = NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>;
+
+/// Runs `$run` with the neurogenesis inside `$neurogenesis` as `$inner` and its neuron model as `$NM`
+macro_rules! with_neurogenesis {
+    ($neurogenesis:expr, $inner:ident, $NM:ident => $run:expr) => {
+        match $neurogenesis {
+            NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float16($inner)) => { type $NM = NMExclusiveDeathQuantFloat16; $run }
+            NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::BFloat16($inner)) => { type $NM = NMExclusiveDeathQuantBFloat16; $run }
+            NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float32($inner)) => { type $NM = NMExclusiveDeathQuantFloat32; $run }
+            NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float64($inner)) => { type $NM = NMExclusiveDeathQuantFloat64; $run }
+            NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float16($inner)) => { type $NM = NMExclusivePowerQuantFloat16; $run }
+            NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::BFloat16($inner)) => { type $NM = NMExclusivePowerQuantBFloat16; $run }
+            NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32($inner)) => { type $NM = NMExclusivePowerQuantFloat32; $run }
+            NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float64($inner)) => { type $NM = NMExclusivePowerQuantFloat64; $run }
+            NMEnum::FeagiSimple(NMFeagiSimpleQuantEnum::Standard32Bit($inner)) => { type $NM = NMFeagiSimpleQuantStandard32Bit; $run }
+            NMEnum::FeagiAdvanced(NMFeagiAdvancedQuantEnum::Standard32Bit($inner)) => { type $NM = NMFeagiAdvancedQuantStandard32Bit; $run }
+            NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit($inner)) => { type $NM = NMFeagiLegacyQuantStandard32Bit; $run }
+            NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit($inner)) => { type $NM = NMMemoryFireHashingQuantStandard32Bit; $run }
+        }
+    };
+}
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCorticalAreaResize<FIQ>, RayonConnectome<FIQ>>
     for RayonConnectomeAllocator<FIQ>
@@ -68,29 +89,24 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         step: ConnectomeReshapeStepCorticalAreaResize<FIQ>,
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<<ConnectomeReshapeStepCorticalAreaResize<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
-        let ConnectomeReshapeStepCorticalAreaResize { area, cortical_area_neurogenesis, mappings } = step;
-        let kind = cortical_area_neurogenesis.kind();
-        let moved = match cortical_area_neurogenesis {
-            NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float16(n)) => self.resize::<NMExclusiveDeathQuantFloat16>(area, kind, n, mappings, data),
-            NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::BFloat16(n)) => self.resize::<NMExclusiveDeathQuantBFloat16>(area, kind, n, mappings, data),
-            NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float32(n)) => self.resize::<NMExclusiveDeathQuantFloat32>(area, kind, n, mappings, data),
-            NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float64(n)) => self.resize::<NMExclusiveDeathQuantFloat64>(area, kind, n, mappings, data),
-            NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float16(n)) => self.resize::<NMExclusivePowerQuantFloat16>(area, kind, n, mappings, data),
-            NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::BFloat16(n)) => self.resize::<NMExclusivePowerQuantBFloat16>(area, kind, n, mappings, data),
-            NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(n)) => self.resize::<NMExclusivePowerQuantFloat32>(area, kind, n, mappings, data),
-            NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float64(n)) => self.resize::<NMExclusivePowerQuantFloat64>(area, kind, n, mappings, data),
-            NMEnum::FeagiSimple(NMFeagiSimpleQuantEnum::Standard32Bit(n)) => self.resize::<NMFeagiSimpleQuantStandard32Bit>(area, kind, n, mappings, data),
-            NMEnum::FeagiAdvanced(NMFeagiAdvancedQuantEnum::Standard32Bit(n)) => self.resize::<NMFeagiAdvancedQuantStandard32Bit>(area, kind, n, mappings, data),
-            NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(n)) => self.resize::<NMFeagiLegacyQuantStandard32Bit>(area, kind, n, mappings, data),
-            NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(n)) => {
-                self.resize::<NMMemoryFireHashingQuantStandard32Bit>(area, kind, n, mappings, data)
-            }
-        }?;
-        Ok(ConnectomeReshapeResultantCorticalAreaResize(moved))
+        self.resize(step, data)
     }
 }
 
 //region Looking into what the step carries
+
+/// What is known of an area of the step before anything changes
+struct PlannedArea<FIQ: FeagiIndexQuantization> {
+    area: Area<FIQ>,
+    kind: NMKind,
+    new_layout: NeuronLayoutEnum<FIQ>,
+    new_neurons: usize,
+    old_neurons: usize,
+    bytes_per_neuron: usize,
+    level: DecimalQuantizationLevel,
+    /// How long the spike trains of the area will be: as long as they were, or as its neuron model needs with its new properties
+    spike_bursts: usize,
+}
 
 /// The layout of the new neurons, if their neurogenesis is sound
 fn checked_layout<FIQ: FeagiIndexQuantization, NMK: RayonNeuronModel>(
@@ -106,6 +122,19 @@ fn checked_layout<FIQ: FeagiIndexQuantization, NMK: RayonNeuronModel>(
             generator.check_against_layout(&layout).ok().map(|()| layout)
         }
     }
+}
+
+/// The properties the new neurons share
+fn properties_of<FIQ: FeagiIndexQuantization, NMK: RayonNeuronModel>(neurogenesis: &NeurogenesisStorageOrGenerator<FIQ, NMK>) -> &NMK::CorticalDataProperties {
+    match neurogenesis {
+        NeurogenesisStorageOrGenerator::Storage(storage) => storage.get_model_cortical_properties(),
+        NeurogenesisStorageOrGenerator::Generator(generator) => generator.get_model_cortical_properties(),
+    }
+}
+
+/// The bytes an area of this many neurons takes in the visualization
+fn visualization_bytes<FIQ: FeagiIndexQuantization>(neurons: usize) -> usize {
+    RayonPhase3Visualization::<FIQ>::bytes_of_area(neurons, RayonVisualizedAreaKind::EveryNeuron)
 }
 
 fn rule_of<FIQ: FeagiIndexQuantization>(mapping: &Mapping<FIQ>) -> &ConnectivityRuleMapperEnum<FIQ> {
@@ -173,16 +202,13 @@ struct SlotsAhead {
 }
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
-    /// Checks everything, and then resizes. Nothing is changed before the last check
-    fn resize<NMK: RayonNeuronModel>(
-        &mut self,
+    /// Whether an area of the step may be resized at all, by what it is to the rest of the brain
+    fn check_resizable(
+        &self,
         area: Area<FIQ>,
         kind: NMKind,
-        neurogenesis: NeurogenesisStorageOrGenerator<FIQ, NMK>,
-        mappings: ResizeMappings<FIQ>,
-        data: &mut RayonConnectome<FIQ>,
-    ) -> Result<ConnectomeReshapeResultantVisualizationMoved<FIQ>, ConnectomeReshapeError<FIQ>> {
-        //region Checks, which change nothing
+        data: &RayonConnectome<FIQ>,
+    ) -> Result<(), ConnectomeReshapeError<FIQ>> {
         if let Some(refusal) = self.removal_refusal(&area, data) {
             return Err(match refusal {
                 CorticalAreaRemovalRefusal::AreaMissing => ConnectomeReshapeError::ResizeAreaMissing(area),
@@ -192,19 +218,69 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
                 CorticalAreaRemovalRefusal::BundleHasMappingList => ConnectomeReshapeError::ResizeBundleHasMappingList(area),
             });
         }
-        let details = self.area_details(&area)?;
-        if details.neuron_model != kind {
+        if self.area_details(&area)?.neuron_model != kind {
             return Err(ConnectomeReshapeError::ResizeOtherNeuronModel(area));
         }
         if matches!(kind, NMKind::MemoryFireHashing(_)) || data.memory_areas.is_source(area) {
             return Err(ConnectomeReshapeError::ResizeAreaFeedsMemory(area));
         }
+        Ok(())
+    }
 
-        // An axon bundle that connects the area to itself is in both lists, and counts once
-        let mut bundles = details.incoming_axon_bundles.clone();
-        for bundle in &details.outgoing_axon_bundles {
-            if !bundles.contains(bundle) {
-                bundles.push(*bundle);
+    /// What the new neurons of one area come to, if their neurogenesis is sound
+    fn plan_area(&self, area: Area<FIQ>, neurogenesis: &Neurogenesis<FIQ>, data: &RayonConnectome<FIQ>) -> Result<PlannedArea<FIQ>, ConnectomeReshapeError<FIQ>> {
+        // The leak settings of the area stay, so they have to accept a leak coefficient that comes with the new neurons
+        if let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(neurogenesis)) = neurogenesis {
+            let leak = properties_of(neurogenesis).leak_coefficient;
+            data.leak_regulation
+                .check_new_leak(area.quant_to_usize(), leak.quant_to_f32())
+                .map_err(ConnectomeReshapeError::LeakRegulationRefused)?;
+        }
+        let old_neurons = number_neurons(self.area_details(&area)?);
+        let kind = neurogenesis.kind();
+        with_neurogenesis!(neurogenesis, neurogenesis, NM => {
+            let layout = checked_layout(neurogenesis).ok_or(ConnectomeReshapeError::ResizeInvalidNeurogenesis(area))?;
+            Ok(PlannedArea {
+                area,
+                kind,
+                new_neurons: layout.get_number_neurons_to_allocate_for().quant_to_usize(),
+                new_layout: layout.into_enum(),
+                old_neurons,
+                bytes_per_neuron: bytes_per_neuron::<FIQ, NM>(),
+                level: <NM as MembranePotentialQuantization>::MEMBRANE_POTENTIAL_QUANT_LEVEL,
+                // The new properties may have the neuron model look further back
+                spike_bursts: data.firing.spike_train_bursts(&area).max(NM::spike_train_bursts(properties_of(neurogenesis))),
+            })
+        })
+    }
+
+    /// Checks everything, and then resizes. Nothing is changed before the last check
+    fn resize(
+        &mut self,
+        step: ConnectomeReshapeStepCorticalAreaResize<FIQ>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<ConnectomeReshapeResultantCorticalAreaResize<FIQ>, ConnectomeReshapeError<FIQ>> {
+        let ConnectomeReshapeStepCorticalAreaResize { areas, mappings } = step;
+
+        //region Checks, which change nothing
+        if areas.is_empty() || areas.len() > MOST_AREAS_PER_RESIZE {
+            return Err(ConnectomeReshapeError::ResizeNumberOfAreas);
+        }
+        for (place, (area, neurogenesis)) in areas.iter().enumerate() {
+            if areas[..place].iter().any(|(named, _)| named == area) {
+                return Err(ConnectomeReshapeError::ResizeAreaNamedTwice(*area));
+            }
+            self.check_resizable(*area, neurogenesis.kind(), data)?;
+        }
+
+        // An axon bundle between two of the areas, or from one to itself, is in several lists, and counts once
+        let mut bundles: Vec<Bundle<FIQ>> = Vec::new();
+        for (area, _) in &areas {
+            let details = self.area_details(area)?;
+            for bundle in details.incoming_axon_bundles.iter().chain(&details.outgoing_axon_bundles) {
+                if !bundles.contains(bundle) {
+                    bundles.push(*bundle);
+                }
             }
         }
         for (place, (bundle, _, _)) in mappings.iter().enumerate() {
@@ -219,16 +295,21 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             return Err(ConnectomeReshapeError::ResizeBundleMissing(*missing));
         }
 
-        let layout = checked_layout(&neurogenesis).ok_or(ConnectomeReshapeError::ResizeInvalidNeurogenesis(area))?;
-        let new_neurons = layout.get_number_neurons_to_allocate_for().quant_to_usize();
-        let new_layout = layout.clone().into_enum();
-        let old_neurons = number_neurons(details);
-        let neurons_elsewhere = data.phase_2_neuron_dynamics.neuron_indexes_dynamics.len() - old_neurons;
-        if !fits::<FIQ::NeuronIndexCountQuant>(neurons_elsewhere, new_neurons) {
-            return Err(ConnectomeReshapeError::ResizeTooManyNeurons(area));
+        let planned: Vec<PlannedArea<FIQ>> = areas.iter().map(|(area, neurogenesis)| self.plan_area(*area, neurogenesis, data)).collect::<Result<_, _>>()?;
+        let planned_of = |index: Area<FIQ>| planned.iter().find(|planned| planned.area == index);
+        let indexes: Vec<Area<FIQ>> = planned.iter().map(|planned| planned.area).collect();
+
+        // The neurons that are there once the areas so far are done, and the bytes of the visualization
+        let mut neurons_ahead = data.phase_2_neuron_dynamics.neuron_indexes_dynamics.len() - planned.iter().map(|planned| planned.old_neurons).sum::<usize>();
+        let mut visualization_ahead = data.phase_3_visualization.number_bytes() - planned.iter().map(|planned| visualization_bytes::<FIQ>(planned.old_neurons)).sum::<usize>();
+        for PlannedArea { area, new_neurons, .. } in &planned {
+            if !fits::<FIQ::NeuronIndexCountQuant>(neurons_ahead, *new_neurons) {
+                return Err(ConnectomeReshapeError::ResizeTooManyNeurons(*area));
+            }
+            neurons_ahead += new_neurons;
         }
 
-        // Each mapping must have the layouts of the two areas, the resized one at its new size
+        // Each mapping must have the layouts of the two areas, a resized one at its new size
         let mut new_pairs: Vec<(Bundle<FIQ>, usize)> = Vec::with_capacity(mappings.len());
         let mut old_synapses = 0usize;
         let mut new_synapses = 0usize;
@@ -238,10 +319,9 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             }
             let table = data.table_axon_bundle.axon_bundle_lookups.get(*bundle).ok_or(ConnectomeReshapeError::UnknownFailure)?;
             let layout_of = |index: Area<FIQ>| -> Option<&NeuronLayoutVoxel<FIQ>> {
-                if index == area {
-                    new_layout.as_voxel()
-                } else {
-                    data.table_cortical.cortical_lookups.get(index)?.neuron_layout_enum.as_voxel()
+                match planned_of(index) {
+                    Some(planned) => planned.new_layout.as_voxel(),
+                    None => data.table_cortical.cortical_lookups.get(index)?.neuron_layout_enum.as_voxel(),
                 }
             };
             let rule = rule_of(mapping);
@@ -261,24 +341,30 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         if !fits::<FIQ::SynapseIndexCountQuant>(synapses_elsewhere, new_synapses) {
             return Err(ConnectomeReshapeError::TooManySynapses);
         }
-        // The visualization loses the area and gets it again at its end
-        let old_visualization = RayonPhase3Visualization::<FIQ>::bytes_of_area(old_neurons, RayonVisualizedAreaKind::EveryNeuron);
-        let new_visualization = RayonPhase3Visualization::<FIQ>::bytes_of_area(new_neurons, RayonVisualizedAreaKind::EveryNeuron);
-        if !RayonPhase3Visualization::<FIQ>::can_hold(data.phase_3_visualization.number_bytes() - old_visualization + new_visualization) {
-            return Err(ConnectomeReshapeError::ResizeTooManyNeurons(area));
+        // The visualization loses the areas and gets them again at its end
+        for PlannedArea { area, new_neurons, .. } in &planned {
+            visualization_ahead += visualization_bytes::<FIQ>(*new_neurons);
+            if !RayonPhase3Visualization::<FIQ>::can_hold(visualization_ahead) {
+                return Err(ConnectomeReshapeError::ResizeTooManyNeurons(*area));
+            }
         }
 
-        // Which areas are laid out again, in the order they are: the area itself, then every other area its axon bundles lead to
-        let mut affected = vec![area];
-        for bundle in &details.outgoing_axon_bundles {
-            let destination = data
-                .table_axon_bundle
-                .axon_bundle_lookups
-                .get(*bundle)
-                .ok_or(ConnectomeReshapeError::UnknownFailure)?
-                .destination_cortical_index;
-            if !affected.contains(&destination) {
-                affected.push(destination);
+        // Which areas are laid out again, in the order they are: each area itself, then every other area its axon bundles lead to
+        let mut affected: Vec<Area<FIQ>> = Vec::new();
+        for area in &indexes {
+            if !affected.contains(area) {
+                affected.push(*area);
+            }
+            for bundle in &self.area_details(area)?.outgoing_axon_bundles {
+                let destination = data
+                    .table_axon_bundle
+                    .axon_bundle_lookups
+                    .get(*bundle)
+                    .ok_or(ConnectomeReshapeError::UnknownFailure)?
+                    .destination_cortical_index;
+                if !affected.contains(&destination) {
+                    affected.push(destination);
+                }
             }
         }
 
@@ -293,7 +379,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
                 _ => return Err(ConnectomeReshapeError::UnknownFailure)
             );
             // The learned mappings into an area keep their slots, one for every neuron it will have
-            let destination_neurons = if *destination == area { new_neurons } else { number_neurons(destination_details) };
+            let destination_neurons = planned_of(*destination).map_or(number_neurons(destination_details), |planned| planned.new_neurons);
             let mut needed = destination_details.learned_incoming.len().saturating_mul(destination_neurons);
             let mut longest = destination_details.learned_incoming.iter().copied().fold(SynapticDelay::SHORTEST, SynapticDelay::max);
             for bundle in &destination_details.incoming_axon_bundles {
@@ -336,20 +422,16 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         }
 
         // The limit: what is there, and everything the step adds. The old neurons and synapses are still there while the new are written
-        // The new properties may have the neuron model look further back
-        let model_bursts = NMK::spike_train_bursts(match &neurogenesis {
-            NeurogenesisStorageOrGenerator::Storage(storage) => storage.get_model_cortical_properties(),
-            NeurogenesisStorageOrGenerator::Generator(generator) => generator.get_model_cortical_properties(),
-        });
-        let spike_bursts = data.firing.spike_train_bursts(&area).max(model_bursts);
-        let mut needed = data
-            .estimate_held()
-            .items(new_neurons, bytes_per_neuron::<FIQ, NMK>())
-            .bytes(new_visualization)
-            .bytes(RayonFiring::<FIQ>::bytes_of_groups(new_neurons));
-        // Spike trains: the area gets its own again, silent and as long as it had, or its neuron model or a mapping needs. The areas at the other ends of the
-        // mappings get longer ones if a mapping needs more than they have. The old trains of the area are still held meanwhile
-        let mut trains: Vec<(Area<FIQ>, usize, usize)> = vec![(area, new_neurons, spike_bursts)];
+        let mut needed = data.estimate_held();
+        for PlannedArea { new_neurons, bytes_per_neuron, .. } in &planned {
+            needed = needed
+                .items(*new_neurons, *bytes_per_neuron)
+                .bytes(visualization_bytes::<FIQ>(*new_neurons))
+                .bytes(RayonFiring::<FIQ>::bytes_of_groups(*new_neurons));
+        }
+        // Spike trains: a resized area gets its own again, silent and as long as it had, or its neuron model or a mapping needs. The areas at
+        // the other ends of the mappings get longer ones if a mapping needs more than they have. The old trains are still held meanwhile
+        let mut trains: Vec<(Area<FIQ>, usize, usize)> = planned.iter().map(|planned| (planned.area, planned.new_neurons, planned.spike_bursts)).collect();
         for ((bundle, mapping, _), (_, pairs)) in mappings.iter().zip(&new_pairs) {
             let (per_synapse, has_dynamics, model_bundle_bytes) = bytes_of(mapping);
             needed = needed.items(*pairs, per_synapse);
@@ -371,8 +453,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             }
         }
         for (end, neurons, bursts) in &trains {
-            // The resized area starts without trains, the others keep what they have
-            let kept = if *end == area { 0 } else { data.firing.spike_train_bursts(end) };
+            // A resized area starts without trains, the others keep what they have
+            let kept = if planned_of(*end).is_some() { 0 } else { data.firing.spike_train_bursts(end) };
             if *bursts > kept {
                 needed = needed.items(*neurons, bytes_per_spike_train(*bursts) - bytes_per_spike_train(kept));
             }
@@ -381,16 +463,12 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         //endregion
 
         //region Changes. From here on only a damaged connectome fails
-        let mut details = self
-            .cortical_areas
-            .get_mut(area.quant_to_usize())
-            .and_then(Option::take)
-            .ok_or(ConnectomeReshapeError::UnknownFailure)?;
-        let model_slot = details.neuron_model_cortical_level_data_index.ok_or(ConnectomeReshapeError::UnknownFailure)?;
         // Learned links end at neurons by place, which the new neurons don't have
-        self.empty_learned_mappings_into(area, new_neurons, data);
+        for PlannedArea { area, new_neurons, .. } in &planned {
+            self.empty_learned_mappings_into(*area, *new_neurons, data);
+        }
 
-        // The synapses of every axon bundle of the area are cut out in one pass. The axon bundles keep their slots, unless the synapse
+        // The synapses of every axon bundle of the areas are cut out in one pass. The axon bundles keep their slots, unless the synapse
         // model changes, and their place in the lists of their areas
         let cuts = self.cut_synapses(&bundles, data)?;
         let mut cut_places: Vec<usize> = cuts.iter().map(|cut| cut.bundle.quant_to_usize()).collect();
@@ -410,31 +488,30 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             }
         }
 
-        let (freed_start, freed_bytes) = self.cut_neurons(area, &details, data)?;
-
-        // New neurons, at the end, in the slot of the area among the data of its neuron model
-        let model = self.add_model_data::<NMK>(neurogenesis, kind, Some(model_slot), data)?;
-        let placed = Self::place_neurons(area, kind, &model, None, data)?;
-        let (engine_start, engine_end, new_start) = (placed.start, placed.end, placed.visualization_start);
-        let table = data.table_cortical.cortical_lookups.get_mut(area).ok_or(ConnectomeReshapeError::UnknownFailure)?;
-        table.engine_neuron_start = engine_start;
-        table.model_neuron_quant_start = model.neuron_start;
-        table.model_cortical_quant_start = model.cortical_index;
-        table.cortical_flags.set_property_is_psp_uniform(model.is_psp_uniform);
-        table.cortical_flags.set_property_is_psp_using_neuron_potential(model.is_psp_using_neuron_potential);
-        table.first_group = placed.first_group;
-        table.visualization_start = Some(new_start);
-        // The new neurons have fired never, so the trains the area had come back silent
-        if spike_bursts > 0 {
-            data.firing.keep_spike_trains(area, new_neurons, spike_bursts);
+        // An area is out of the allocator from its own cut until its new neurons are placed, and its places are read just before, as the cut of
+        // the area before may have moved them
+        let mut cut_areas = Vec::with_capacity(planned.len());
+        for area in &indexes {
+            let details = self
+                .cortical_areas
+                .get_mut(area.quant_to_usize())
+                .and_then(Option::take)
+                .ok_or(ConnectomeReshapeError::UnknownFailure)?;
+            let (freed_start, freed_bytes) = self.cut_neurons(*area, &details, data)?;
+            cut_areas.push((details, freed_start, freed_bytes));
         }
-        details.occupied_phase_2_engine_neuron_slots = (engine_start, engine_end);
-        details.occupied_model_neuron_slots = (
-            model.neuron_start,
-            NeuronModelNeuronQuantIndex::quant_from_usize_unchecked(model.neuron_start.quant_to_usize() + model.neuron_count),
-        );
-        table.neuron_layout_enum = model.neuron_layout_enum;
-        *self.cortical_areas.get_mut(area.quant_to_usize()).ok_or(ConnectomeReshapeError::UnknownFailure)? = Some(details);
+        // New neurons, at the end
+        let mut moved = heapless::Vec::new();
+        for (((area, neurogenesis), planned), (details, freed_start, freed_bytes)) in areas.into_iter().zip(&planned).zip(cut_areas) {
+            let new_start = with_neurogenesis!(neurogenesis, neurogenesis, NM => self.place_resized::<NM>(area, planned, neurogenesis, details, data))?;
+            let place = ConnectomeReshapeResultantVisualizationMoved {
+                freed_start: NeuronVisualizationVoxelByteIndex::quant_from_usize_unchecked(freed_start),
+                freed_bytes: NeuronVisualizationVoxelByteIndex::quant_from_usize_unchecked(freed_bytes),
+                new_start: Some(new_start),
+                visualization_change_counter: data.phase_3_visualization.change_counter(),
+            };
+            moved.push(place).map_err(|_| ConnectomeReshapeError::UnknownFailure)?;
+        }
 
         // New synapses, at the end, in the slots of the axon bundles
         for ((bundle, mapping, delay), model_slot) in mappings.into_iter().zip(model_slots) {
@@ -460,25 +537,29 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             }
         }
 
-        // The leak settings stay, the homeostat starts over
-        crate::parallel_burst_engines::rayon_engine::leak_regulation::restart_area(data, &self.cortical_areas, area.quant_to_usize());
+        for PlannedArea { area, new_neurons, level, .. } in &planned {
+            // The leak settings stay, the homeostat starts over
+            crate::parallel_burst_engines::rayon_engine::leak_regulation::restart_area(data, &self.cortical_areas, area.quant_to_usize());
 
-        // Nothing is on its way to the new neurons: the rings of the area start over, with a place for each. What the area sent before
-        // stays in the rings of the areas it sent to, whose neurons are the same, and arrives as usual
-        if let Some(index) = data.table_cortical.cortical_lookups.get(area).and_then(|table| table.delayed_inputs) {
-            data.delayed_inputs.restart_area(index, <NMK as MembranePotentialQuantization>::MEMBRANE_POTENTIAL_QUANT_LEVEL, new_neurons);
+            // Nothing is on its way to the new neurons: the rings of the area start over, with a place for each. What the area sent before
+            // stays in the rings of the areas it sent to, and arrives as usual where those have the neurons they had
+            if let Some(index) = data.table_cortical.cortical_lookups.get(*area).and_then(|table| table.delayed_inputs) {
+                data.delayed_inputs.restart_area(index, *level, *new_neurons);
+            }
         }
 
-        // Input slots of the area and of those its axon bundles lead to, and the outgoing counts of those that lead to it
+        // Input slots of the areas and of those their axon bundles lead to, and the outgoing counts of those that lead to them
         for destination in &affected {
             let plan = self.plan_input_slots(destination, None, data)?;
             self.lay_out_input_slots(destination, plan, data)?;
         }
-        let mut sources = vec![area];
-        for bundle in &self.area_details(&area)?.incoming_axon_bundles {
-            let table = data.table_axon_bundle.axon_bundle_lookups.get(*bundle).ok_or(ConnectomeReshapeError::UnknownFailure)?;
-            if !sources.contains(&table.source_cortical_index) {
-                sources.push(table.source_cortical_index);
+        let mut sources = indexes.clone();
+        for area in &indexes {
+            for bundle in &self.area_details(area)?.incoming_axon_bundles {
+                let table = data.table_axon_bundle.axon_bundle_lookups.get(*bundle).ok_or(ConnectomeReshapeError::UnknownFailure)?;
+                if !sources.contains(&table.source_cortical_index) {
+                    sources.push(table.source_cortical_index);
+                }
             }
         }
         for source in &sources {
@@ -486,11 +567,41 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         }
         //endregion
 
-        Ok(ConnectomeReshapeResultantVisualizationMoved {
-            freed_start: NeuronVisualizationVoxelByteIndex::quant_from_usize_unchecked(freed_start),
-            freed_bytes: NeuronVisualizationVoxelByteIndex::quant_from_usize_unchecked(freed_bytes),
-            new_start: Some(new_start),
-            visualization_change_counter: data.phase_3_visualization.change_counter(),
-        })
+        Ok(ConnectomeReshapeResultantCorticalAreaResize { moved })
+    }
+
+    /// Writes the new neurons of an area at the end, in the slot the area has among the data of its neuron model, and puts the area back into
+    /// the allocator. Gives where it starts in the visualization
+    fn place_resized<NMK: RayonNeuronModel>(
+        &mut self,
+        area: Area<FIQ>,
+        planned: &PlannedArea<FIQ>,
+        neurogenesis: NeurogenesisStorageOrGenerator<FIQ, NMK>,
+        mut details: CorticalAreaDetails<FIQ>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<NeuronVisualizationVoxelByteIndex<FIQ::NeuronIndexCountQuant>, ConnectomeReshapeError<FIQ>> {
+        let model_slot = details.neuron_model_cortical_level_data_index.ok_or(ConnectomeReshapeError::UnknownFailure)?;
+        let model = self.add_model_data::<NMK>(neurogenesis, planned.kind, Some(model_slot), data)?;
+        let placed = Self::place_neurons(area, planned.kind, &model, None, data)?;
+        let table = data.table_cortical.cortical_lookups.get_mut(area).ok_or(ConnectomeReshapeError::UnknownFailure)?;
+        table.engine_neuron_start = placed.start;
+        table.model_neuron_quant_start = model.neuron_start;
+        table.model_cortical_quant_start = model.cortical_index;
+        table.cortical_flags.set_property_is_psp_uniform(model.is_psp_uniform);
+        table.cortical_flags.set_property_is_psp_using_neuron_potential(model.is_psp_using_neuron_potential);
+        table.first_group = placed.first_group;
+        table.visualization_start = Some(placed.visualization_start);
+        table.neuron_layout_enum = model.neuron_layout_enum;
+        // The new neurons have fired never, so the trains the area had come back silent
+        if planned.spike_bursts > 0 {
+            data.firing.keep_spike_trains(area, planned.new_neurons, planned.spike_bursts);
+        }
+        details.occupied_phase_2_engine_neuron_slots = (placed.start, placed.end);
+        details.occupied_model_neuron_slots = (
+            model.neuron_start,
+            NeuronModelNeuronQuantIndex::quant_from_usize_unchecked(model.neuron_start.quant_to_usize() + model.neuron_count),
+        );
+        *self.cortical_areas.get_mut(area.quant_to_usize()).ok_or(ConnectomeReshapeError::UnknownFailure)? = Some(details);
+        Ok(placed.visualization_start)
     }
 }

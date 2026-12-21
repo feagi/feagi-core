@@ -206,29 +206,34 @@ pub struct ConnectomeReshapeResultantAxonBundlePlasticityReplace;
 
 //region Resize Cortical Area
 
-/// Gives an area new neurons, and every axon bundle that enters or leaves it new synapses. The area and its axon bundles keep their
-/// indexes, and each axon bundle keeps its place in the lists of both its areas, as the order of inputs decides the last digit of a
+/// The most areas one resize can give new neurons. The result has room for this many
+pub const MOST_AREAS_PER_RESIZE: usize = 32;
+
+/// Gives areas new neurons, and every axon bundle that enters or leaves one of them new synapses. The areas and their axon bundles keep
+/// their indexes, and each axon bundle keeps its place in the lists of both its areas, as the order of inputs decides the last digit of a
 /// sum. The new neurons and synapses go to the end of their arrays, with a fresh state. Every check comes before the first change,
 /// so an error changes nothing
 pub struct ConnectomeReshapeStepCorticalAreaResize<FIQ: FeagiIndexQuantization> {
-    pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-    /// Must be of the neuron model the area has
-    pub cortical_area_neurogenesis: NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>,
-    /// Each axon bundle of the area exactly once, with its synapses for the new size
+    /// Each area once, with its new neurons, which must be of the neuron model it has
+    pub areas: Vec<(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>)>,
+    /// Each axon bundle of the areas exactly once, with its synapses for the new sizes
     pub mappings: Vec<ResizeMapping<FIQ>>,
 }
 
-/// An axon bundle of the resized area, with its synapses at the new size and the delay it has from now on, which may be another one
+/// An axon bundle of a resized area, with its synapses at the new size and the delay it has from now on, which may be another one
 pub type ResizeMapping<FIQ> = (
     EngineAxonBundleIndex<<FIQ as FeagiIndexQuantization>::AxonBundleIndexCountQuant>,
     SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
     SynapticDelay,
 );
 
-/// The result of a resize is the same as that of a removal, with `new_start` set. A type of its own, as the list of steps makes
-/// one `From` per result type
+/// What a resize did
 #[derive(Debug)]
-pub struct ConnectomeReshapeResultantCorticalAreaResize<FIQ: FeagiIndexQuantization>(pub ConnectomeReshapeResultantVisualizationMoved<FIQ>);
+pub struct ConnectomeReshapeResultantCorticalAreaResize<FIQ: FeagiIndexQuantization> {
+    /// Of each area in the order of the step: what its old neurons freed in the visualization, one after the other, and where it starts
+    /// once the step is done
+    pub moved: heapless::Vec<ConnectomeReshapeResultantVisualizationMoved<FIQ>, MOST_AREAS_PER_RESIZE>,
+}
 
 //endregion
 
@@ -491,6 +496,10 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     // the stored patterns and replay blocks name neurons by their old place. This is to be added with the editing of memory areas
     #[error("Cortical area {0} is a memory area, a source of one or a twin, and can't be resized yet. Nothing was changed")]
     ResizeAreaFeedsMemory(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Cortical area {0} is named twice in the resize. Nothing was changed")]
+    ResizeAreaNamedTwice(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("A resize takes one to {MOST_AREAS_PER_RESIZE} areas. Nothing was changed")]
+    ResizeNumberOfAreas,
     #[error("Cortical area {0} can't be resized, as it drives a modulator. Nothing was changed")]
     ResizeAreaDrivesModulator(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Cortical area {0} can't be resized, as it has a list of modulators. Nothing was changed")]

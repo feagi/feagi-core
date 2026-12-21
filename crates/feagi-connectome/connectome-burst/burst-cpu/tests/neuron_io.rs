@@ -334,8 +334,7 @@ fn a_resized_area_takes_input_for_its_new_neurons() {
 
     for neurons in [6, 2] {
         let step = ConnectomeReshapeStepCorticalAreaResize {
-            area: resized,
-            cortical_area_neurogenesis: legacy_neurogenesis(neurons, 1.0, 0.0, false),
+            areas: vec![(resized, legacy_neurogenesis(neurons, 1.0, 0.0, false))],
             mappings: vec![],
         };
         assert!(block_on_thread(engine.run_connectome_edit(step.into())).is_ok());

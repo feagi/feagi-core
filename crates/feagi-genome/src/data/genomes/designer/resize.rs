@@ -208,14 +208,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let mut rebuilt = self.rebuilt_entries(id, &new_layout)?;
 
         let step = ConnectomeReshapeStepCorticalAreaResize {
-            area: area_index,
-            cortical_area_neurogenesis: NMEnum::from(new_neurogenesis.clone().into_storage_or_generator::<FIQ>()),
+            areas: vec![(area_index, NMEnum::from(new_neurogenesis.clone().into_storage_or_generator::<FIQ>()))],
             mappings: rebuilt.iter_mut().filter_map(|entry| Some((entry.bundle, entry.for_connectome.take()?, entry.delay))).collect(),
         };
         let edit_paused = self.edit_will_pause();
         let sent = self.request_edit(step.into()).await;
         let moved = match sent {
-            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaResize(ConnectomeReshapeResultantCorticalAreaResize(moved)))) => moved,
+            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaResize(ConnectomeReshapeResultantCorticalAreaResize { moved, .. }))) if moved.len() == 1 => moved,
             Ok(_) => {
                 let _ = self.resume_after_edit(edit_paused).await;
                 return Err(GenomeConnectomeEditError::from(FeagiRequestResponseError::UnexpectedResponse).into());
@@ -226,7 +225,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             }
         };
 
-        // Changes in maps that can't fail
+        // Changes in maps that can't fail. One area was sent, so there is one place
+        let moved = &moved[0];
         if let Some((area, context)) = self.cortical_areas.get_mut(id) {
             area.neurogenesis = new_neurogenesis;
             area.unit_area = new_unit_area;
