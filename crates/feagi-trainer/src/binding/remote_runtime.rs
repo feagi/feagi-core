@@ -16,8 +16,15 @@
 //! # Rewards
 //!
 //! A reward is extra charge for the areas of [`RemoteRuntimeConfig::reward_targets`], given once.
-//! FEAGI has to know these areas at registration. A reward goes with the next sensor frame, and
-//! only with that one: a frame that is sent again comes without it, or it would count twice.
+//! FEAGI has to know these areas at registration. A reward goes with the next sensor frame.
+//!
+//! If no burst uses that frame, it is sent again as it was, with the same number. FEAGI takes a
+//! number only once, so a frame that was late and not lost can't give its reward twice. No newer
+//! frame is sent before. So a reward that comes late comes at the same place among the samples:
+//! with the first input of the sample it was sent with, which starts just as late.
+//!
+//! FEAGI throws input away while it is paused, and doesn't say what. A reward that may have been
+//! among it isn't given again. It counts in [`RemoteFeagiRuntime::rewards_unconfirmed`].
 //!
 //! All addresses and timeouts of a run come from [`RemoteRuntimeConfig`].
 
@@ -49,7 +56,7 @@ use crate::error::TrainerError;
 /// sent early in the burst it follows.
 const LOOKS_PER_BURST: u32 = 8;
 
-/// A sensor frame that this many bursts didn't use got lost, and is sent again.
+/// A sensor frame that this many bursts didn't use is taken for lost, and is sent again.
 const BURSTS_UNTIL_SENT_AGAIN: u64 = 5;
 
 /// How often a sample is presented again because a burst had no input.
@@ -127,7 +134,7 @@ struct HeldFrame {
 /// The voxel of an area that gets a reward.
 const REWARDED_VOXEL: [u32; 3] = [0, 0, 0];
 
-/// The areas that get rewards, and what waits for the next frame.
+/// The areas that get rewards, what waits for the next frame, and what went with the last one.
 struct LiveRewards {
     channels: Vec<AffectChannel>,
     targets: RewardTargets,
@@ -135,9 +142,11 @@ struct LiveRewards {
     areas: StimulatedAreas,
     /// Charge for the area at the same place in `areas`, 0 if there is none.
     waiting: Vec<f32>,
-    /// The frame the last reward went with, until a burst used it.
-    sent_in: Option<u32>,
-    lost: u32,
+    /// The charges the newest frame was sent with, to send it again.
+    carried: Vec<f32>,
+    /// The newest frame, if it carried a reward and no burst is known to have used it.
+    in_flight: Option<u32>,
+    given_up: u32,
 }
 
 impl LiveRewards {
@@ -157,9 +166,10 @@ impl LiveRewards {
             channels,
             targets,
             waiting: vec![0.0; areas.len()],
+            carried: vec![0.0; areas.len()],
             areas,
-            sent_in: None,
-            lost: 0,
+            in_flight: None,
+            given_up: 0,
         })
     }
 
@@ -184,20 +194,26 @@ impl LiveRewards {
         self.waiting.iter().any(|charge| *charge != 0.0)
     }
 
-    /// The frame `sequence` was sent. If it carried a reward, it is the only one that did.
-    fn note_sent(&mut self, sequence: u32) {
-        if self.is_waiting() {
-            self.waiting.fill(0.0);
-            self.sent_in = Some(sequence);
-        }
+    /// The new frame `sequence` takes the reward that waits. FEAGI refuses the frame before it from
+    /// now on, so a reward in there that isn't confirmed is given up.
+    fn put_into(&mut self, sequence: u32) {
+        self.given_up += u32::from(self.in_flight.is_some());
+        self.in_flight = self.is_waiting().then_some(sequence);
+        std::mem::swap(&mut self.waiting, &mut self.carried);
+        self.waiting.fill(0.0);
     }
 
-    /// No burst used the frame `sequence`.
-    fn note_lost(&mut self, sequence: u32) {
-        if self.sent_in == Some(sequence) {
-            self.sent_in = None;
-            self.lost += 1;
-        }
+    fn is_in_flight(&self) -> bool {
+        self.in_flight.is_some()
+    }
+
+    /// A burst used the reward of the newest frame, if `watch` says so.
+    fn confirm(&mut self, watch: &MotorWatch) {
+        self.in_flight = self.in_flight.filter(|sequence| !watch.has_used(*sequence));
+    }
+
+    fn unconfirmed(&self) -> u32 {
+        self.given_up + u32::from(self.is_in_flight())
     }
 }
 
@@ -432,9 +448,10 @@ impl RemoteFeagiRuntime {
         })
     }
 
-    /// How many rewards never reached the brain, as the frame they went with got lost.
-    pub fn rewards_lost(&self) -> u32 {
-        self.rewards.lost
+    /// How many rewards were sent, but no burst is known to have used them. FEAGI was paused then,
+    /// or the step ended with an error. They may have been given or not, and are not given again.
+    pub fn rewards_unconfirmed(&self) -> u32 {
+        self.rewards.unconfirmed()
     }
 
     /// How many samples had bursts without input until the end, as their frames kept coming too late.
@@ -462,9 +479,22 @@ impl RemoteFeagiRuntime {
             .ok_or_else(|| TrainerError::Runtime("the connection to FEAGI is closed".to_string()))
     }
 
-    /// Sends a sensor frame, with the reward that waits, and returns its number.
+    /// Sends a new sensor frame, with the reward that waits, and returns its number.
     fn publish(&mut self, frame: &VoxelFrame) -> Result<u32, TrainerError> {
         let sequence = self.last_sequence.wrapping_add(1).max(1);
+        self.rewards.put_into(sequence);
+        self.send(frame, sequence)?;
+        self.last_sequence = sequence;
+        Ok(sequence)
+    }
+
+    /// Sends the newest frame once more, with its number and its reward.
+    fn send_again(&mut self, frame: &VoxelFrame, sequence: u32) -> Result<(), TrainerError> {
+        self.watch.expect_copy(sequence);
+        self.send(frame, sequence)
+    }
+
+    fn send(&mut self, frame: &VoxelFrame, sequence: u32) -> Result<(), TrainerError> {
         let header = SensorHeader {
             session: self.session.get(),
             sequence,
@@ -473,10 +503,8 @@ impl RemoteFeagiRuntime {
             .connection
             .as_ref()
             .ok_or_else(|| TrainerError::Runtime("the connection to FEAGI is closed".to_string()))?;
-        connection.send_sensor_frame(self.areas.write(header, frame, &self.rewards.waiting)?);
-        self.last_sequence = sequence;
-        self.rewards.note_sent(sequence);
-        Ok(sequence)
+        connection.send_sensor_frame(self.areas.write(header, frame, &self.rewards.carried)?);
+        Ok(())
     }
 
     /// Takes in every brain frame that has arrived.
@@ -496,6 +524,7 @@ impl RemoteFeagiRuntime {
                 Ok(Some((header, motor))) => {
                     self.last_heard = Some(Instant::now());
                     self.watch.note(&header, motor)?;
+                    self.rewards.confirm(&self.watch);
                 }
                 Ok(None) => return Ok(()),
                 Err(_closed) => return Err(TrainerError::Runtime("the connection to FEAGI ended".to_string())),
@@ -524,6 +553,8 @@ impl RemoteFeagiRuntime {
     }
 
     /// Waits until a burst has used sensor frame `sequence`, sending `frame` again if it got lost.
+    /// With a reward it keeps its number, until FEAGI says that it has it. If still no burst uses
+    /// it, FEAGI threw it away, and it is sent as a new one without the reward.
     /// While FEAGI is paused, one burst period passes instead.
     fn wait_until_used(&mut self, frame: &VoxelFrame, sequence: u32) -> Result<(), TrainerError> {
         let mut sequence = sequence;
@@ -538,9 +569,15 @@ impl RemoteFeagiRuntime {
                 return Ok(());
             }
             self.check_not_silent()?;
-            if self.watch.bursts_seen() - sent_at >= BURSTS_UNTIL_SENT_AGAIN {
-                self.rewards.note_lost(sequence);
-                sequence = self.publish(frame)?;
+            let arrived_at = self.watch.arrived_at(sequence);
+            // A frame that has just arrived is used by one of the next bursts
+            let waits_since = arrived_at.map_or(sent_at, |at| at.max(sent_at));
+            if self.watch.bursts_seen() - waits_since >= BURSTS_UNTIL_SENT_AGAIN {
+                if self.rewards.is_in_flight() && arrived_at.is_none() {
+                    self.send_again(frame, sequence)?;
+                } else {
+                    sequence = self.publish(frame)?;
+                }
                 sent_at = self.watch.bursts_seen();
             }
             sleep(self.burst_period / LOOKS_PER_BURST);
@@ -607,6 +644,10 @@ impl FeagiRuntime for RemoteFeagiRuntime {
 
     fn submit_sensory(&mut self, frame: Self::SensoryFrame) -> Result<(), TrainerError> {
         self.read_arrived()?;
+        // Nobody stepped with the frame before this one, so nobody waited for its reward
+        if let Some(held) = self.held_sensory.take().filter(|_| self.rewards.is_in_flight()) {
+            self.wait_until_used(&held.frame, held.sequence)?;
+        }
         let sequence = self.publish(&frame)?;
         self.watch.begin_sample(sequence);
         self.silence = Some(frame.silenced());
@@ -646,6 +687,7 @@ mod tests {
     use std::num::NonZeroU16;
 
     use feagi_io_units::{SensorUnit, Unit, Voxel};
+    use feagi_pns::frames::{BrainHeader, BrainState};
 
     use super::*;
 
@@ -758,27 +800,65 @@ mod tests {
     }
 
     #[test]
-    fn a_reward_goes_with_one_frame_only() {
+    fn a_reward_goes_with_one_frame_and_every_copy_of_it() {
         let mut rewards = rewards(&[AffectChannel::Pain, AffectChannel::Pleasure]);
         assert_eq!(rewards.areas[..], [*b"___pain_", *b"___pleas"]);
         rewards.add(&pleasure(0.5)).unwrap();
         rewards.add(&pleasure(0.25)).unwrap();
 
         let mut areas = areas();
-        let bytes = areas.write(HEADER, &VoxelFrame::new(), &rewards.waiting).unwrap();
-        let (_, mut read) = feagi_pns::frames::read_sensor_frame(bytes).unwrap();
-        // Numbered after the one area of the units
-        let area = read.next().unwrap();
-        assert_eq!((area.number, area.voxels().collect::<Vec<_>>()), (2, vec![(0, 0.75)]));
-        assert!(read.next().is_none());
-
-        rewards.note_sent(1);
+        rewards.put_into(1);
         assert!(!rewards.is_waiting());
-        rewards.note_sent(2);
-        rewards.note_lost(2);
-        assert_eq!(rewards.lost, 0);
-        rewards.note_lost(1);
-        assert_eq!(rewards.lost, 1);
+        // One that comes while the first is on its way waits for the next frame
+        rewards.add(&pleasure(0.125)).unwrap();
+        for _copy in 0..2 {
+            let bytes = areas.write(HEADER, &VoxelFrame::new(), &rewards.carried).unwrap();
+            let (_, mut read) = feagi_pns::frames::read_sensor_frame(bytes).unwrap();
+            // Numbered after the one area of the units
+            let area = read.next().unwrap();
+            assert_eq!((area.number, area.voxels().collect::<Vec<_>>()), (2, vec![(0, 0.75)]));
+            assert!(read.next().is_none());
+        }
+
+        rewards.put_into(2);
+        assert_eq!(rewards.carried, [0.0, 0.125]);
+        rewards.put_into(3);
+        assert_eq!(rewards.carried, [0.0, 0.0]);
+    }
+
+    fn used(newest: u32) -> MotorWatch {
+        let mut watch = MotorWatch::default();
+        let header = BrainHeader {
+            state: BrainState::Running,
+            session: 1,
+            burst: 1,
+            newest_sensor_frame: Some(newest),
+            refused: None,
+            microseconds_between_bursts: 1_000,
+        };
+        watch.note(&header, VoxelFrame::new()).unwrap();
+        watch
+    }
+
+    #[test]
+    fn a_reward_is_unconfirmed_until_a_burst_used_its_frame() {
+        let mut rewards = rewards(&[AffectChannel::Pleasure]);
+        rewards.put_into(1);
+        assert_eq!(rewards.unconfirmed(), 0);
+
+        rewards.add(&pleasure(1.0)).unwrap();
+        rewards.put_into(2);
+        rewards.confirm(&used(1));
+        assert_eq!(rewards.unconfirmed(), 1);
+        rewards.confirm(&used(2));
+        assert_eq!(rewards.unconfirmed(), 0);
+
+        // Given up with the next frame, which says nothing about it
+        rewards.add(&pleasure(1.0)).unwrap();
+        rewards.put_into(3);
+        rewards.put_into(4);
+        rewards.confirm(&used(4));
+        assert_eq!(rewards.unconfirmed(), 1);
     }
 
     #[test]

@@ -11,7 +11,7 @@
 //! frame may have had no input. Silence that follows from that says nothing about the sample, so it
 //! doesn't replace an answer, and the sample counts as interrupted.
 
-use feagi_pns::frames::{BrainHeader, BrainState};
+use feagi_pns::frames::{BrainHeader, BrainState, FrameError};
 use feagi_pns::registry::is_newer;
 
 use crate::binding::voxel_frame::VoxelFrame;
@@ -29,6 +29,11 @@ pub(crate) struct MotorWatch {
     /// The first burst that used it.
     newest_used_since: u32,
     newest_burst: u32,
+    /// The newest sensor frame that was sent more than once.
+    newest_copied: Option<u32>,
+    /// The last sensor frame FEAGI refused because it had it already, and `bursts_seen` when it
+    /// first said so.
+    arrived: Option<(u32, u64)>,
     /// If the sample that is presented now had a burst without input.
     was_interrupted: bool,
     /// If its answer was taken already.
@@ -43,7 +48,13 @@ impl MotorWatch {
     /// Takes in one frame. An error when the brain can't go on with this run.
     pub(crate) fn note(&mut self, header: &BrainHeader, motor: VoxelFrame) -> Result<(), TrainerError> {
         if let Some((sequence, error)) = header.refused {
-            return Err(TrainerError::Runtime(format!("FEAGI refused sensor frame {sequence}: {error}")));
+            if error == FrameError::OldSequence && self.newest_copied.is_some_and(|copied| !is_newer(sequence, copied)) {
+                if self.arrived_at(sequence).is_none() {
+                    self.arrived = Some((sequence, self.bursts_seen));
+                }
+            } else {
+                return Err(TrainerError::Runtime(format!("FEAGI refused sensor frame {sequence}: {error}")));
+            }
         }
         match header.state {
             BrainState::Running => self.paused = false,
@@ -102,6 +113,18 @@ impl MotorWatch {
         self.newest_used.is_some_and(|used| !is_newer(sequence, used))
     }
 
+    /// Sensor frame `sequence` is sent once more. FEAGI refuses the copy if the first one arrived,
+    /// which is no error then.
+    pub(crate) fn expect_copy(&mut self, sequence: u32) {
+        self.newest_copied = Some(sequence);
+    }
+
+    /// `bursts_seen` when FEAGI said that it had sensor frame `sequence`, as a copy of it came. It
+    /// may have thrown it away since.
+    pub(crate) fn arrived_at(&self, sequence: u32) -> Option<u64> {
+        self.arrived.filter(|(arrived, _)| *arrived == sequence).map(|(_, at)| at)
+    }
+
     /// How many bursts were seen since the start of the run.
     pub(crate) fn bursts_seen(&self) -> u64 {
         self.bursts_seen
@@ -122,7 +145,6 @@ impl MotorWatch {
 #[cfg(test)]
 mod tests {
     use feagi_io_units::{MotorUnit, Unit, Voxel};
-    use feagi_pns::frames::FrameError;
 
     use super::*;
     use crate::binding::voxel_frame::AreaPlace;
@@ -244,6 +266,31 @@ mod tests {
         watch.note(&header(2, None), VoxelFrame::new()).unwrap();
         assert!(!watch.is_paused());
         assert_eq!(watch.bursts_seen(), 1);
+    }
+
+    #[test]
+    fn a_refused_copy_says_that_the_frame_arrived() {
+        let refusing = |sequence, error| {
+            let mut refused = header(1, None);
+            refused.refused = Some((sequence, error));
+            refused
+        };
+        let mut watch = MotorWatch::default();
+        watch.expect_copy(7);
+        assert_eq!(watch.arrived_at(7), None);
+        for _copy in 0..2 {
+            watch.note(&refusing(7, FrameError::OldSequence), VoxelFrame::new()).unwrap();
+            assert_eq!(watch.arrived_at(7), Some(0));
+        }
+        assert!(!watch.has_used(7));
+        assert_eq!(watch.bursts_seen(), 2);
+        // A copy may come long after the frame was used
+        watch.expect_copy(9);
+        watch.note(&refusing(7, FrameError::OldSequence), VoxelFrame::new()).unwrap();
+        assert_eq!(watch.arrived_at(9), None);
+
+        assert!(watch.note(&refusing(9, FrameError::BadStrength), VoxelFrame::new()).is_err());
+        assert!(watch.note(&refusing(10, FrameError::OldSequence), VoxelFrame::new()).is_err());
     }
 
     #[test]

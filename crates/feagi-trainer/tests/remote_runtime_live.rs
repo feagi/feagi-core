@@ -4,8 +4,12 @@
 //! The brain has a Count Input area and a Count Output area, and every voxel of the first drives
 //! the same voxel of the second. The frames are made by the Count Input coder. Pleasure drives the last voxel of the output.
 
-use std::net::{SocketAddr, TcpListener};
+use std::io::{self, Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::num::NonZeroU16;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{channel, Receiver};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
@@ -35,6 +39,9 @@ use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, PercentageLayout, Placement, SensorUnit, Unit, ValueCount};
+use feagi_pns::connection::Connection;
+use feagi_pns::frames::{BrainHeader, FrameAreas};
+use feagi_pns::registration::FeagiAgentIdentifier;
 use feagi_trainer::binding::{
     AffectChannel, AreaPlace, ClassDecoder, DecoderBindingProfile, DecoderPlugin, FeagiRuntime, RemoteFeagiRuntime, RemoteRuntimeConfig,
     RewardSignal, RewardTargets, VoxelFrame,
@@ -137,10 +144,14 @@ fn free_address() -> SocketAddr {
 }
 
 fn start_brain(address: SocketAddr) -> DesignerBrainServerWorker {
+    start_brain_with_rest(address, free_address())
+}
+
+fn start_brain_with_rest(address: SocketAddr, rest_address: SocketAddr) -> DesignerBrainServerWorker {
     let mut zenoh_configuration = ZenohConfigurationBuilder::new();
     zenoh_configuration.set_ws_server_bind(address);
     let builder = DesignerBrainServerWorkerBuilder {
-        rest_server_socket: free_address(),
+        rest_server_socket: rest_address,
         rest_web_page_access: WebPageAccess::default(),
         zenoh_configuration: zenoh_configuration.build().unwrap(),
         initial_genome: genome(),
@@ -267,39 +278,336 @@ fn every_sample_gets_its_own_answer() {
     stop_brain(brain);
 }
 
+/// The strongest value of a sample is in a bin below this one, the others are above. Bin 0 is the highest value.
+const WEAK_BINS: u32 = BINS * 6 / 10;
+
+/// The voxel of the output that Pleasure drives. No sample reaches it.
+const REWARDED: [u32; 3] = [CLASSES as u32 - 1, 0, BINS - 1];
+
+fn reward(magnitude: f64) -> RewardSignal {
+    RewardSignal {
+        channel: AffectChannel::Pleasure,
+        magnitude,
+    }
+}
+
+fn connect_with_rewards(address: SocketAddr) -> RemoteFeagiRuntime {
+    connect_as("trainer-test", address, vec![count_input(), count_output()], &[AffectChannel::Pleasure]).unwrap()
+}
+
+/// What a burst put out: a reward, the strongest class of a sample, or both.
+struct Output {
+    burst: u32,
+    is_rewarded: bool,
+    class: Option<usize>,
+}
+
+/// Reads the output of every burst from a connection of its own, as the runtime only keeps the
+/// newest one.
+struct Onlooker {
+    outputs: Receiver<Output>,
+}
+
+impl Onlooker {
+    fn start(address: SocketAddr) -> Self {
+        let mut network = ZenohConfigurationBuilder::new();
+        network.set_ws_client_target(address);
+        let name = FeagiAgentIdentifier::try_new("onlooker").unwrap();
+        let units = heapless::Vec::from_slice(&[count_output()]).unwrap();
+        let connection = Connection::open(network.build().unwrap(), &name, &units, &heapless::Vec::new()).unwrap();
+        let (sender, outputs) = channel();
+        thread::spawn(move || {
+            let size = connection.registration().areas[0].size;
+            let read = |header: BrainHeader, areas: FrameAreas<'_>| {
+                let mut output = Output {
+                    burst: header.burst,
+                    is_rewarded: false,
+                    class: None,
+                };
+                for voxel in areas.flat_map(|area| area.voxels_in(size)) {
+                    let [class, _, bin] = voxel.xyz();
+                    if voxel.xyz() == REWARDED {
+                        output.is_rewarded = true;
+                    } else if bin < WEAK_BINS {
+                        output.class = Some(class as usize);
+                    }
+                }
+                output
+            };
+            loop {
+                match connection.read_next(read) {
+                    Ok(Some(output)) => {
+                        // The test has ended
+                        if sender.send(output).is_err() {
+                            return connection.close();
+                        }
+                    }
+                    Ok(None) => thread::sleep(Duration::from_millis(1)),
+                    Err(_closed) => return,
+                }
+            }
+        });
+        Self { outputs }
+    }
+
+    /// The class of the sample next to each reward since this was last asked, in order.
+    fn rewarded_classes(&self) -> Vec<usize> {
+        // For what is still on its way
+        thread::sleep(Duration::from_millis(500));
+        let outputs: Vec<_> = self.outputs.try_iter().collect();
+        let samples = || outputs.iter().filter_map(|output| output.class.map(|class| (output.burst, class)));
+        let rewards = outputs.iter().filter(|output| output.is_rewarded);
+        rewards
+            .map(|reward| samples().min_by_key(|(burst, _)| burst.abs_diff(reward.burst)).expect("a sample").1)
+            .collect()
+    }
+}
+
+/// Presents sample `index` for three bursts, then silence, so that it is clear what a reward belongs to.
+fn present(runtime: &mut RemoteFeagiRuntime, index: usize) {
+    runtime.submit_sensory(sample(values(index).0)).unwrap();
+    present_submitted(runtime);
+}
+
+fn present_submitted(runtime: &mut RemoteFeagiRuntime) {
+    runtime.step(3).unwrap();
+    runtime.step(12).unwrap();
+}
+
 #[test]
 fn a_reward_reaches_the_brain_once() {
     let address = free_address();
     let brain = start_brain(address);
-    let mut runtime = connect_as("trainer-test", address, vec![count_input(), count_output()], &[AffectChannel::Pleasure]).unwrap();
-    let rewarded = [u32::from(CLASSES) - 1, 0, BINS - 1];
-    let place = AreaPlace::first_of(Unit::Motor(MotorUnit::CountOutput), 0);
-    let reward = |magnitude| RewardSignal {
-        channel: AffectChannel::Pleasure,
-        magnitude,
-    };
-    // How many outputs of the brain show the reward
-    let present = |runtime: &mut RemoteFeagiRuntime, index: Option<usize>, rewards: &[RewardSignal]| {
-        runtime.submit_reward(rewards).unwrap();
-        if let Some(index) = index {
-            runtime.submit_sensory(sample(values(index).0)).unwrap();
+    let onlooker = Onlooker::start(address);
+    let mut runtime = connect_with_rewards(address);
+    for index in 0..9 {
+        if index % 2 == 0 {
+            runtime.submit_reward(&[reward(0.5), reward(0.5)]).unwrap();
         }
-        let mut shown = 0;
-        for _ in 0..4 {
-            runtime.step(1).unwrap();
-            let motor = runtime.collect_motor().unwrap();
-            let voxels = motor.as_ref().and_then(|motor| motor.voxels_of(&place)).unwrap_or_default();
-            shown += usize::from(voxels.iter().any(|voxel| voxel.xyz() == rewarded));
-        }
-        shown
-    };
-    // Few, as each wait for an output that does not come takes a second
-    for index in 0..2 {
-        assert_eq!(present(&mut runtime, Some(index), &[]), 0, "sample {index}, no reward");
-        assert_eq!(present(&mut runtime, Some(index), &[reward(1.0)]), 1, "sample {index}, with its frame");
-        assert_eq!(present(&mut runtime, None, &[reward(0.5), reward(0.5)]), 1, "sample {index}, in silence");
+        present(&mut runtime, index);
     }
-    assert_eq!(runtime.rewards_lost(), 0);
+    assert_eq!(onlooker.rewarded_classes(), [0, 2, 1, 0, 2]);
+
+    // In the silence after a sample
+    runtime.submit_reward(&[reward(1.0)]).unwrap();
+    runtime.step(3).unwrap();
+    present(&mut runtime, 0);
+    assert_eq!(onlooker.rewarded_classes().len(), 1);
+    assert_eq!(runtime.rewards_unconfirmed(), 0);
+    runtime.shutdown().unwrap();
+    stop_brain(brain);
+}
+
+//region A bad connection
+
+/// A WebSocket connection to the brain that can lose or hold back what the Trainer sends.
+#[derive(Default)]
+struct BadConnection {
+    loses: AtomicBool,
+    holds: AtomicBool,
+    lost: AtomicU32,
+}
+
+impl BadConnection {
+    /// Passes one connection on until one side closes it.
+    fn run(&self, listener: &TcpListener, brain: SocketAddr) {
+        let (mut trainer, _) = listener.accept().unwrap();
+        let mut brain = TcpStream::connect(brain).unwrap();
+        trainer.set_nodelay(true).unwrap();
+        brain.set_nodelay(true).unwrap();
+        let (mut from_brain, mut to_trainer) = (brain.try_clone().unwrap(), trainer.try_clone().unwrap());
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                let _ = io::copy(&mut from_brain, &mut to_trainer);
+                let _ = to_trainer.shutdown(Shutdown::Both);
+            });
+            // Fails when the connection ends
+            let _ = self.pass_on(&mut trainer, &mut brain);
+            let _ = brain.shutdown(Shutdown::Both);
+        });
+    }
+
+    fn pass_on(&self, trainer: &mut TcpStream, brain: &mut TcpStream) -> io::Result<()> {
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            request.push(read_bytes(trainer, 1)?[0]);
+        }
+        brain.write_all(&request)?;
+        loop {
+            // One WebSocket message: kind, length in 7, 16 or 64 bits, mask, content
+            let mut message = read_bytes(trainer, 2)?;
+            let long_length = match message[1] & 0x7f {
+                126 => read_bytes(trainer, 2)?,
+                127 => read_bytes(trainer, 8)?,
+                _ => Vec::new(),
+            };
+            let length = match long_length.len() {
+                0 => usize::from(message[1] & 0x7f),
+                _ => long_length.iter().fold(0, |length, byte| length << 8 | usize::from(*byte)),
+            };
+            message.extend(long_length);
+            message.extend(read_bytes(trainer, length + 4)?);
+            let was_held = self.holds.load(Ordering::Relaxed);
+            while self.holds.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(1));
+            }
+            if self.loses.load(Ordering::Relaxed) {
+                self.lost.fetch_add(1, Ordering::Relaxed);
+            } else {
+                brain.write_all(&message)?;
+            }
+            if was_held {
+                // So that its copies come some bursts later. In the same burst nobody could tell them apart
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+
+    /// Loses what `send` sends.
+    fn lose(&self, send: impl FnOnce()) {
+        let lost = self.lost.load(Ordering::Relaxed);
+        self.loses.store(true, Ordering::Relaxed);
+        send();
+        let started = Instant::now();
+        while self.lost.load(Ordering::Relaxed) == lost {
+            assert!(started.elapsed() < Duration::from_secs(10), "nothing was sent");
+            thread::sleep(Duration::from_millis(1));
+        }
+        self.loses.store(false, Ordering::Relaxed);
+    }
+}
+
+fn read_bytes(stream: &mut TcpStream, count: usize) -> io::Result<Vec<u8>> {
+    let mut bytes = vec![0; count];
+    stream.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Runs `test` with a runtime that is connected through a [`BadConnection`].
+fn with_bad_connection(test: impl FnOnce(&BadConnection, &Onlooker, &mut RemoteFeagiRuntime)) {
+    let address = free_address();
+    let brain = start_brain(address);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let connection = BadConnection::default();
+    let onlooker = Onlooker::start(address);
+    thread::scope(|scope| {
+        scope.spawn(|| connection.run(&listener, address));
+        let mut runtime = connect_with_rewards(listener.local_addr().unwrap());
+        test(&connection, &onlooker, &mut runtime);
+        runtime.shutdown().unwrap();
+    });
+    stop_brain(brain);
+}
+
+#[test]
+fn a_reward_whose_frame_got_lost_is_given_once() {
+    with_bad_connection(|connection, onlooker, runtime| {
+        for index in 0..6 {
+            if index % 2 == 0 {
+                connection.lose(|| {
+                    runtime.submit_reward(&[reward(1.0)]).unwrap();
+                    runtime.submit_sensory(sample(values(index).0)).unwrap();
+                });
+                present_submitted(runtime);
+            } else {
+                present(runtime, index);
+            }
+        }
+        assert_eq!(onlooker.rewarded_classes(), [0, 2, 1]);
+
+        // The next sample waits for the reward, also if nobody made a step in between
+        connection.lose(|| {
+            runtime.submit_reward(&[reward(1.0)]).unwrap();
+            runtime.submit_sensory(sample(values(0).0)).unwrap();
+        });
+        present(runtime, 1);
+        assert_eq!(onlooker.rewarded_classes(), [0]);
+        assert_eq!(runtime.rewards_unconfirmed(), 0);
+    });
+}
+
+#[test]
+fn a_reward_whose_frame_is_late_is_given_once() {
+    with_bad_connection(|connection, onlooker, runtime| {
+        for index in 0..6 {
+            if index % 2 == 0 {
+                connection.holds.store(true, Ordering::Relaxed);
+                runtime.submit_reward(&[reward(1.0)]).unwrap();
+                runtime.submit_sensory(sample(values(index).0)).unwrap();
+                thread::scope(|scope| {
+                    // 24 bursts, enough for several copies
+                    scope.spawn(|| {
+                        thread::sleep(Duration::from_millis(400));
+                        connection.holds.store(false, Ordering::Relaxed);
+                    });
+                    present_submitted(runtime);
+                });
+            } else {
+                present(runtime, index);
+            }
+        }
+        assert_eq!(onlooker.rewarded_classes(), [0, 2, 1]);
+        assert_eq!(runtime.rewards_unconfirmed(), 0);
+    });
+}
+
+//endregion
+
+/// `pause` or `resume`
+fn control_bursts(rest_address: SocketAddr, action: &str) {
+    let body = format!(r#"{{"action":"{action}"}}"#);
+    let mut stream = TcpStream::connect(rest_address).unwrap();
+    write!(
+        stream,
+        "POST /v1/burst_engine/control HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+}
+
+#[test]
+fn a_reward_sent_in_a_pause_is_unconfirmed_and_not_given_later() {
+    /// Long enough for the brain to throw away what came in the pause
+    const PAUSE: Duration = Duration::from_millis(500);
+    let (address, rest_address) = (free_address(), free_address());
+    let brain = start_brain_with_rest(address, rest_address);
+    let onlooker = Onlooker::start(address);
+    let mut runtime = connect_with_rewards(address);
+    present(&mut runtime, 0);
+
+    // Steps go on in the pause, and the next sample starts after it
+    control_bursts(rest_address, "pause");
+    thread::sleep(PAUSE);
+    runtime.submit_reward(&[reward(1.0)]).unwrap();
+    runtime.submit_sensory(sample(values(0).0)).unwrap();
+    runtime.step(1).unwrap();
+    assert_eq!(runtime.rewards_unconfirmed(), 1);
+    thread::sleep(PAUSE);
+    control_bursts(rest_address, "resume");
+    present(&mut runtime, 1);
+    assert_eq!(runtime.rewards_unconfirmed(), 1);
+
+    // The step begins after the pause. FEAGI had the frame, so it refuses the copy
+    control_bursts(rest_address, "pause");
+    thread::sleep(PAUSE);
+    runtime.submit_reward(&[reward(1.0)]).unwrap();
+    runtime.submit_sensory(sample(values(2).0)).unwrap();
+    thread::sleep(PAUSE);
+    control_bursts(rest_address, "resume");
+    thread::sleep(PAUSE);
+    runtime.step(3).unwrap();
+    assert_answer(&mut runtime, 2);
+    assert_eq!(runtime.rewards_unconfirmed(), 2);
+    assert!(onlooker.rewarded_classes().is_empty());
+
+    // The next one is given as always
+    runtime.submit_reward(&[reward(1.0)]).unwrap();
+    present(&mut runtime, 3);
+    assert_eq!(onlooker.rewarded_classes(), [0]);
+    assert_eq!(runtime.rewards_unconfirmed(), 2);
     runtime.shutdown().unwrap();
     stop_brain(brain);
 }
