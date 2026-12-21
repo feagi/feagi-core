@@ -149,6 +149,7 @@ define_request_message_category! {
             path: "cortical_template",
             description: "Get metadata about all sensory and motor cortical unit types, including per-subunit supported data types",
             alloc_only: true,
+            flatten: true,
             response: {
                 templates: HashMap<String, CorticalTemplate>, "Keyed by 'i'/'o' + cortical ID prefix",
             },

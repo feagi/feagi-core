@@ -2,11 +2,15 @@
 
 use super::{GenomeConnectomeEditError, GenomeDesigner};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::basis::cortical_area::motor::CTMotorEnum;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::processing::CTProcessingEnum;
+use crate::basis::cortical_area::sensor::CTSensorEnum;
 use crate::basis::cortical_area::{CorticalSubType, CorticalTypedEnum, CorticalTypedGenerator};
 use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingEntryContainer;
 use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
+use crate::basis::cortical_unit::{request_of_area, RequestError, UnitArea};
+use core::num::NonZeroU16;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
@@ -49,8 +53,16 @@ pub(crate) enum ResizeCorticalAreaError<FIQ: FeagiIndexQuantization> {
     CoreAreaNotResizable(CorticalIdentifier),
     #[error("Cortical area {0} is a memory area, a source of one or a twin")]
     ResizeAreaFeedsMemory(CorticalIdentifier),
-    #[error("Cortical area {0} belongs to a sensor or motor unit, whose size follows from its channels")]
+    #[error("Cortical area {0} is a sensor or motor area, but not known to be of any unit")]
     UnitAreaNotResizable(CorticalIdentifier),
+    #[error("Only an area of a sensor or motor unit has channels, which {0} is not")]
+    AreaHasNoChannels(CorticalIdentifier),
+    #[error("How many channels cortical area {0} has is not known")]
+    ChannelsUnknown(CorticalIdentifier),
+    #[error("A width of {width} can't be shared evenly by {channels} channels")]
+    ChannelsDontDivideWidth { width: u32, channels: u16 },
+    #[error("The unit of the area can't have this size: {0}")]
+    UnitRefused(#[from] RequestError),
     #[error("Cortical area {0} is used by something connected to the brain")]
     AreaUsedByAgent(CorticalIdentifier),
     #[error("The dimensions are zero, or give more neurons than can be indexed")]
@@ -76,6 +88,17 @@ impl<FIQ: FeagiIndexQuantization> From<GenomeConnectomeEditError<FIQ>> for Resiz
     }
 }
 
+/// What resizing an area comes to
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResizeNeeded {
+    /// The area is as asked for
+    Nothing,
+    /// It has the size, shared by another number of channels, which only the genome knows of
+    ChannelsOnly(UnitArea),
+    /// Its neurons and mappings are made again. With what it is for after, if it is of a unit
+    Neurons(Option<UnitArea>),
+}
+
 /// One mapping entry of the resized area, made again for the new size
 struct RebuiltEntry<FIQ: FeagiIndexQuantization> {
     mapping: CorticalMappingVoxelToVoxelIdentifier,
@@ -90,14 +113,17 @@ struct RebuiltEntry<FIQ: FeagiIndexQuantization> {
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
-    /// Checks everything that can be known about resizing an area, changing nothing. Gives false if the area has these dimensions
-    /// already, as then there is nothing to do and nothing else matters
+    /// Checks everything that can be known about resizing an area, changing nothing. If the area is as asked for already, there is nothing
+    /// to do and nothing else matters.
+    ///
+    /// `channels` is for the areas of units only, which keep the number they have if it is not given. Their width is shared evenly by them
     pub(crate) fn check_resize(
         &self,
         id: &CorticalIdentifier,
         dimensions: [u32; 3],
+        channels: Option<NonZeroU16>,
         neurons_per_voxel: Option<u32>,
-    ) -> Result<bool, ResizeCorticalAreaError<FIQ>> {
+    ) -> Result<ResizeNeeded, ResizeCorticalAreaError<FIQ>> {
         use ResizeCorticalAreaError as Error;
         if self.is_engine_damaged {
             return Err(Error::EngineDamaged);
@@ -107,11 +133,23 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             CorticalLayoutContextEnum::Voxel(current) => Some(current),
             CorticalLayoutContextEnum::Linear(_) => None,
         };
-        if let Some(current) = &current {
+        let unit_area = area.get_unit_area();
+        if channels.is_some() && unit_area.is_none() {
+            return Err(Error::AreaHasNoChannels(*id));
+        }
+        let is_same_size = current.as_ref().is_some_and(|current| {
             let current = current.as_slice();
-            if (0..3).all(|axis| current[axis].quant_to_u32_unchecked() == dimensions[axis]) {
-                return Ok(false);
+            (0..3).all(|axis| current[axis].quant_to_u32_unchecked() == dimensions[axis])
+        });
+        let are_same_channels = channels.is_none() || channels == unit_area.and_then(|unit_area| unit_area.channels());
+        if is_same_size && are_same_channels {
+            return Ok(ResizeNeeded::Nothing);
+        }
+        if let (true, Some(unit_area)) = (is_same_size, &unit_area) {
+            if self.is_used_by_agent(id) {
+                return Err(Error::AreaUsedByAgent(*id));
             }
+            return Ok(ResizeNeeded::ChannelsOnly(resized_unit_area(id, unit_area, dimensions, channels)?));
         }
 
         if matches!(id, CorticalIdentifier::Foundation(_)) {
@@ -122,7 +160,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         if CSTProcessingMemory::owns_cortical_identifier(id) || self.memory_inputs.iter().any(|(input_id, input)| input_id.source == *id || input.twin == Some(*id)) {
             return Err(Error::ResizeAreaFeedsMemory(*id));
         }
-        if area.get_unit_area().is_some() || matches!(id, CorticalIdentifier::Sensor(_) | CorticalIdentifier::Motor(_)) {
+        if unit_area.is_none() && matches!(id, CorticalIdentifier::Sensor(_) | CorticalIdentifier::Motor(_)) {
             return Err(Error::UnitAreaNotResizable(*id));
         }
         if self.is_used_by_agent(id) {
@@ -137,7 +175,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         if current.is_none() {
             return Err(Error::InvalidDimensions);
         }
-        Ok(true)
+        let new_unit_area = unit_area.map(|unit_area| resized_unit_area(id, &unit_area, dimensions, channels)).transpose()?;
+        Ok(ResizeNeeded::Neurons(new_unit_area))
     }
 
     /// Gives a cortical area new dimensions, in the connectome then the genome, then resumes the connectome. Its neurons are made again
@@ -147,12 +186,20 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         &mut self,
         id: &CorticalIdentifier,
         dimensions: [u32; 3],
+        channels: Option<NonZeroU16>,
         neurons_per_voxel: Option<u32>,
     ) -> Result<(), ResizeCorticalAreaError<FIQ>> {
         use ResizeCorticalAreaError as Error;
-        if !self.check_resize(id, dimensions, neurons_per_voxel)? {
-            return Ok(());
-        }
+        let new_unit_area = match self.check_resize(id, dimensions, channels, neurons_per_voxel)? {
+            ResizeNeeded::Nothing => return Ok(()),
+            ResizeNeeded::ChannelsOnly(unit_area) => {
+                if let Some((area, _)) = self.cortical_areas.get_mut(id) {
+                    area.unit_area = Some(unit_area);
+                }
+                return Ok(());
+            }
+            ResizeNeeded::Neurons(unit_area) => unit_area,
+        };
         let new_layout = NeuronLayoutVoxel::<FIQ>::new_with_writer::<SpatialIndexerWriterIncrementing>(voxel_dimensions::<FIQ>(dimensions).ok_or(Error::InvalidDimensions)?);
         let (area, context) = &self.cortical_areas[id];
         let area_index = context.cortical_area_index;
@@ -181,6 +228,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         // Changes in maps that can't fail
         if let Some((area, context)) = self.cortical_areas.get_mut(id) {
             area.neurogenesis = new_neurogenesis;
+            area.unit_area = new_unit_area;
             if let Some(start) = moved.new_start {
                 context.visualization_array_read_start_index = CorticalAreaVisualizationContext::DimensionalVoxelIndex(start);
             }
@@ -225,6 +273,27 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 }
 
+/// What an area of a unit is for once it has this size, if its unit can have it
+fn resized_unit_area<FIQ: FeagiIndexQuantization>(
+    id: &CorticalIdentifier,
+    unit_area: &UnitArea,
+    [x, y, z]: [u32; 3],
+    channels: Option<NonZeroU16>,
+) -> Result<UnitArea, ResizeCorticalAreaError<FIQ>> {
+    use ResizeCorticalAreaError as Error;
+    let channels = channels.or(unit_area.channels()).ok_or(Error::ChannelsUnknown(*id))?;
+    let channel_count = u32::from(channels.get());
+    if x % channel_count != 0 {
+        return Err(Error::ChannelsDontDivideWidth { width: x, channels: channels.get() });
+    }
+    request_of_area(unit_area)
+        .ok_or(Error::UnitAreaNotResizable(*id))?
+        .with_channels(channels)
+        .with_channel_size(unit_area.area(), [x / channel_count, y, z])?
+        .check()?;
+    UnitArea::new(unit_area.role(), unit_area.area(), unit_area.group(), Some(channels), unit_area.coding()).map_err(|_| Error::UnitAreaNotResizable(*id))
+}
+
 /// The layouts a mapping entry connects, from its connectivity rule mapper
 fn mapper_layouts<FIQ: FeagiIndexQuantization>(synapse: &SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>) -> (NeuronLayoutVoxel<FIQ>, NeuronLayoutVoxel<FIQ>) {
     fn of<FIQ: FeagiIndexQuantization>(mapper: &ConnectivityRuleMapperEnum<FIQ>) -> (NeuronLayoutVoxel<FIQ>, NeuronLayoutVoxel<FIQ>) {
@@ -239,12 +308,27 @@ fn mapper_layouts<FIQ: FeagiIndexQuantization>(synapse: &SMV2VData<SMVoxelToVoxe
 /// The neurogenesis of an area with another layout, and the settings it has. None if it is not of a kind that can have one
 fn resized_neurogenesis<FIQ: FeagiIndexQuantization>(current: &CorticalTypedGenerator<FIQ>, new_layout: &NeuronLayoutVoxel<FIQ>) -> Option<CorticalTypedGenerator<FIQ>> {
     let mut resized = current.clone();
-    let CorticalTypedEnum::Processing(CTProcessingEnum::Interconnect(neurogenesis)) = &mut resized else { return None };
+    use crate::basis::cortical_area::motor::unit_area::CSTMotorUnitAreaNMEnum as MotorModels;
     use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnectNMEnum as Models;
-    match neurogenesis {
-        Models::FeagiAdvanced(NMFeagiAdvancedQuantEnum::Standard32Bit(generator)) => generator.neuron_layout = new_layout.clone(),
-        Models::FeagiSimple(NMFeagiSimpleQuantEnum::Standard32Bit(generator)) => generator.neuron_layout = new_layout.clone(),
-        Models::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(generator)) => generator.neuron_layout = new_layout.clone(),
-    }
+    use crate::basis::cortical_area::sensor::unit_area::CSTSensorUnitAreaNMEnum as SensorModels;
+    let layout = match &mut resized {
+        CorticalTypedEnum::Processing(CTProcessingEnum::Interconnect(neurogenesis)) => match neurogenesis {
+            Models::FeagiAdvanced(NMFeagiAdvancedQuantEnum::Standard32Bit(generator)) => &mut generator.neuron_layout,
+            Models::FeagiSimple(NMFeagiSimpleQuantEnum::Standard32Bit(generator)) => &mut generator.neuron_layout,
+            Models::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(generator)) => &mut generator.neuron_layout,
+        },
+        CorticalTypedEnum::Sensor(CTSensorEnum::UnitArea(neurogenesis)) => match neurogenesis {
+            SensorModels::FeagiAdvanced(NMFeagiAdvancedQuantEnum::Standard32Bit(generator)) => &mut generator.neuron_layout,
+            SensorModels::FeagiSimple(NMFeagiSimpleQuantEnum::Standard32Bit(generator)) => &mut generator.neuron_layout,
+            SensorModels::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(generator)) => &mut generator.neuron_layout,
+        },
+        CorticalTypedEnum::Motor(CTMotorEnum::UnitArea(neurogenesis)) => match neurogenesis {
+            MotorModels::FeagiAdvanced(NMFeagiAdvancedQuantEnum::Standard32Bit(generator)) => &mut generator.neuron_layout,
+            MotorModels::FeagiSimple(NMFeagiSimpleQuantEnum::Standard32Bit(generator)) => &mut generator.neuron_layout,
+            MotorModels::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(generator)) => &mut generator.neuron_layout,
+        },
+        _ => return None,
+    };
+    *layout = new_layout.clone();
     Some(resized)
 }

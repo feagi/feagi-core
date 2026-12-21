@@ -1,6 +1,7 @@
 #![cfg(feature = "legacy-genomes")]
 
 use core::num::NonZeroU16;
+use feagi_genome::genome_worker::genome_server::requests::unit_codes;
 use feagi_io_units::{AreaCoding, Frames, MotorUnit, Placement, PoseSchema, SensorUnit, Unit, UnitAreaError, UnitAreaRole, ValueCount};
 use migrator_legacy_v7::io_ids::{IdLayout, LegacyIdError, code, unit_area_from_id, unit_from_code};
 use serde::Deserialize;
@@ -87,6 +88,23 @@ fn channels_and_holding_are_taken_over() {
             .expect("reads")
             .hold_last_frame()
     );
+}
+
+/// The REST calls name units and codings by the letters and numbers of the old IDs too, and have their own table of them
+#[test]
+fn the_rest_calls_have_the_same_letters_and_numbers() {
+    for unit in unit_codes::sensors().chain(unit_codes::motors()) {
+        let key = unit_codes::unit_key(unit).as_bytes();
+        assert_eq!(key[1..], code(unit));
+        for area in 0..unit.definition().areas.len() {
+            for coding in unit_codes::codings_of_area(unit, area) {
+                let area_flags = u16::try_from(area).expect("few areas") << 4;
+                let [low, high] = (unit_codes::coding_number(coding) | area_flags).to_le_bytes();
+                let read = unit_area_from_id([key[0], key[1], key[2], key[3], low, high, 0, 0], IdLayout::Today, None, None).expect("reads");
+                assert_eq!((read.unit(), usize::from(read.area()), read.coding()), (unit, area, coding));
+            }
+        }
+    }
 }
 
 #[test]

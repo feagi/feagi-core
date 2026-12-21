@@ -163,6 +163,32 @@ fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
         assert_bursting(address);
     }
 
+    // A sensor or motor unit, with the numbers of the template, and the keys Brain Visualizer sends along
+    let (status, templates) = call(address, "GET", "/v1/genome/cortical_template", None);
+    assert_eq!((status, &templates["omot"]["friendly_name"]), (200, &json!("Rotary Motor")), "{templates}");
+    let config = &templates["omot"]["subunits"]["0"]["supported_data_types"][0]["config_value"];
+    for (path, key) in [("ipu/types", "isvi"), ("opu/types", "omot")] {
+        let (status, types) = call(address, "GET", &format!("/v1/cortical_area/{path}"), None);
+        assert_eq!((status, &types[key]["structure"]), (200, &json!("asymmetric")), "{types}");
+    }
+    let unit = json!({
+        "cortical_id": "omot", "cortical_type": "OPU", "device_count": 3, "coordinates_3d": [0, 0, 0], "coordinates_2d": [null, null],
+        "data_type_configs_by_subunit": {"0": config}, "per_device_dimensions_by_subunit": {"0": [1, 1, 11]}, "neurons_per_voxel": 1, "unit_id": 0, "group_id": 0,
+    });
+    let (status, made) = call(address, "POST", "/v1/cortical_area/cortical_area", Some(&unit));
+    println!("POST cortical_area {status} {made}");
+    assert_eq!((status, &made["message"], &made["unit_count"]), (200, &json!("Created 1 cortical areas"), &json!(1)));
+    let motor = made["cortical_id"].as_str().unwrap().to_string();
+    assert_eq!(call(address, "GET", "/v1/cortical_area/opu", None), (200, json!({"cortical_ids": [motor]})));
+    assert_eq!(geometry(address)[&motor]["cortical_dimensions"], json!([3, 1, 11]));
+    let (status, wider) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&json!({"cortical_id": motor, "dev_count": 5})));
+    assert_eq!(status, 200, "{wider}");
+    assert_eq!(geometry(address)[&motor]["cortical_dimensions"], json!([5, 1, 11]));
+    let (status, refused) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&json!({"cortical_id": motor, "cortical_dimensions": [6, 1, 11]})));
+    assert_eq!((status, refused), (400, json!({"ChannelsDontDivideWidth": {"width": 6, "channels": 5}})));
+    assert_visualization_follows_areas(address);
+    assert_bursting(address);
+
     // Delete one, then several, one of them twice
     let (status, deleted) = call(address, "DELETE", "/v1/cortical_area/cortical_area", Some(&json!({"cortical_id": id})));
     println!("DELETE cortical_area {status} {deleted}");

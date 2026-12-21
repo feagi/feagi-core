@@ -4,7 +4,12 @@ use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
 use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
-use crate::data::genomes::designer::{voxel_dimensions, CreateCorticalAreaError, DeleteCorticalAreasError, GenomeConnectomeEditError, GenomeDesigner, ResizeCorticalAreaError, SetCorticalPropertiesError};
+use crate::basis::cortical_unit::{choices_of_unit, AreaCoding, CorticalUnitSpawnRequest, Frames, Placement, SensorUnit, Unit, UnitArea};
+use crate::data::genomes::designer::{
+    voxel_dimensions, CreateCorticalAreaError, CreateCorticalUnitError, DeleteCorticalAreasError, GenomeConnectomeEditError, GenomeDesigner, NewUnitPlace, ResizeCorticalAreaError,
+    SetCorticalPropertiesError, UnitAreasMade,
+};
+use crate::genome_worker::genome_server::requests::unit_codes;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditError;
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeError;
 use crate::data::containers::cortical_area::CorticalAreaContainer;
@@ -13,6 +18,7 @@ use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiC
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_basis::visualization::CorticalAreaVisualizationContext;
+use core::num::NonZeroU16;
 use std::collections::{HashMap, HashSet};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
@@ -40,33 +46,21 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 CorticalAreaRequests::Nothing => {
                     CorticalAreaResponses::Nothing
                 }
-                CorticalAreaRequests::ReadIpu(m) => {
-
-                    // There are no sensory cortical types yet (only foundation and processing), so
-                    // no area can be an IPU. TODO fill in once they exist
-                    CorticalAreaResponses::ReadIpu(Ok(ReadIpuFeagiRequestMessageResponse {
-                        cortical_ids: Vec::new(),
-                    }))
+                CorticalAreaRequests::ReadIpu(_) => {
+                    let cortical_ids = graph.cortical_areas.keys().filter(|id| matches!(id, CorticalIdentifier::Sensor(_))).map(|id| id.to_base_64()).collect();
+                    CorticalAreaResponses::ReadIpu(Ok(ReadIpuFeagiRequestMessageResponse { cortical_ids }))
                 }
-                CorticalAreaRequests::ReadOpu(m) => {
-
-                    // There are no motor cortical types yet (only foundation and processing), so
-                    // no area can be an OPU. TODO fill in once they exist
-                    CorticalAreaResponses::ReadOpu(Ok(ReadOpuFeagiRequestMessageResponse {
-                        cortical_ids: Vec::new(),
-                    }))
+                CorticalAreaRequests::ReadOpu(_) => {
+                    let cortical_ids = graph.cortical_areas.keys().filter(|id| matches!(id, CorticalIdentifier::Motor(_))).map(|id| id.to_base_64()).collect();
+                    CorticalAreaResponses::ReadOpu(Ok(ReadOpuFeagiRequestMessageResponse { cortical_ids }))
                 }
-                CorticalAreaRequests::ReadIpuTypes(m) => {
-                    // TODO
-                    CorticalAreaResponses::ReadIpuTypes(Ok(ReadIpuTypesFeagiRequestMessageResponse {
-                        types: HashMap::new(),
-                    }))
+                CorticalAreaRequests::ReadIpuTypes(_) => {
+                    let types = unit_codes::sensors().map(|unit| (unit_codes::unit_key(unit).to_string(), unit_type_metadata(unit))).collect();
+                    CorticalAreaResponses::ReadIpuTypes(Ok(ReadIpuTypesFeagiRequestMessageResponse { types }))
                 }
-                CorticalAreaRequests::ReadOpuTypes(m) => {
-                    // TODO
-                    CorticalAreaResponses::ReadOpuTypes(Ok(ReadOpuTypesFeagiRequestMessageResponse {
-                        types: HashMap::new(),
-                    }))
+                CorticalAreaRequests::ReadOpuTypes(_) => {
+                    let types = unit_codes::motors().map(|unit| (unit_codes::unit_key(unit).to_string(), unit_type_metadata(unit))).collect();
+                    CorticalAreaResponses::ReadOpuTypes(Ok(ReadOpuTypesFeagiRequestMessageResponse { types }))
                 }
                 CorticalAreaRequests::ReadCorticalAreaIdList(_m) => {
 
@@ -258,7 +252,7 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     CorticalAreaResponses::CreateMultiCorticalAreaProperties(Ok(CreateMultiCorticalAreaPropertiesFeagiRequestMessageResponse { areas }))
                 }
                 CorticalAreaRequests::CreateCorticalArea(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
+                    CorticalAreaResponses::CreateCorticalArea(create_unit_areas(graph, m).await)
                 }
                 CorticalAreaRequests::CreateCustomCorticalArea(m) => {
                     CorticalAreaResponses::CreateCustomCorticalArea(create_custom_cortical_area(graph, m).await)
@@ -356,6 +350,145 @@ async fn create_custom_cortical_area<FIQ: FeagiIndexQuantization>(
     })
 }
 
+/// Makes the areas of a sensor or motor unit in the root region
+async fn create_unit_areas<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    request: &CreateCorticalAreaFeagiRequestMessage,
+) -> Result<CreateCorticalAreaFeagiRequestMessageResponse, CreateCorticalAreaFeagiRequestMessageError> {
+    use CreateCorticalAreaFeagiRequestMessageError as Error;
+
+    let spawn_request = unit_request(request)?;
+    let place = NewUnitPlace {
+        parent_region: *graph.root_brain_region.0.get_root_id(),
+        anchor: GenomeObjectCoordinate3D::new_from_array(request.coordinates_3d.map(i64::from)),
+        position_2d: position_2d_if_defined(request.coordinates_2d).unwrap_or(GenomeObjectCoordinate2D::new_zero()),
+    };
+    let name = request.cortical_name.as_deref().map(str::trim).filter(|name| !name.is_empty());
+    let UnitAreasMade { created, resized } = graph.create_cortical_unit(spawn_request, place, name).await.map_err(|error| match error {
+        CreateCorticalUnitError::Request(error) => Error::UnitRefused(error),
+        CreateCorticalUnitError::AreaTooLarge { area } => Error::SubunitTooLarge { subunit: area },
+        CreateCorticalUnitError::Resize { error, .. } => Error::ExistingAreaNotResized(resize_error(error)),
+        CreateCorticalUnitError::Create(CreateCorticalAreaError::Connectome(GenomeConnectomeEditError::EngineDamaged)) => Error::EngineDamaged,
+        CreateCorticalUnitError::Create(CreateCorticalAreaError::Connectome(error)) => match too_large(&error) {
+            Some((needs_mb, limit_mb)) => Error::BrainTooLarge { needs_mb, limit_mb },
+            None => Error::CreationFailed,
+        },
+        CreateCorticalUnitError::Create(_) => Error::CreationFailed,
+    })?;
+
+    let ids: Vec<String> = created.iter().chain(&resized).map(|id| id.to_base_64().to_string()).collect();
+    Ok(CreateCorticalAreaFeagiRequestMessageResponse {
+        message: match resized.len() {
+            0 => format!("Created {} cortical areas", created.len()),
+            count => format!("Created {} cortical areas, resized {count}", created.len()),
+        },
+        cortical_id: ids.first().cloned().unwrap_or_default(),
+        cortical_ids: ids.join(", "),
+        unit_count: ids.len() as u32,
+        areas: created.iter().filter_map(|id| cortical_area_info(graph, id)).collect(),
+    })
+}
+
+/// What a request for a unit asks for. The sizes and frames are checked later, by the table of units
+fn unit_request(request: &CreateCorticalAreaFeagiRequestMessage) -> Result<CorticalUnitSpawnRequest, CreateCorticalAreaFeagiRequestMessageError> {
+    use CreateCorticalAreaFeagiRequestMessageError as Error;
+
+    let unit = match request.cortical_type.as_str() {
+        "IPU" => unit_codes::sensors().find(|&unit| unit_codes::unit_key(unit) == request.cortical_id),
+        "OPU" => unit_codes::motors().find(|&unit| unit_codes::unit_key(unit) == request.cortical_id),
+        _ => return Err(Error::InvalidCorticalType),
+    }
+    .ok_or(Error::UnknownUnit)?;
+    let channels = channel_count(request.device_count).ok_or(Error::InvalidDeviceCount)?;
+    if request.neurons_per_voxel.is_some_and(|density| density != 1) {
+        return Err(Error::DensityNotSupported);
+    }
+
+    let (frames, placement) = requested_coding(unit, &request.data_type_configs_by_subunit)?;
+    let mut spawn_request = CorticalUnitSpawnRequest::new(unit)
+        .with_group(request.unit_id.or(request.group_id).unwrap_or(0))
+        .with_channels(channels)
+        .with_frames(frames)
+        .with_placement(placement);
+    let areas_of_unit = unit.definition().areas.len();
+    let sizes_by_subunit = request.per_device_dimensions_by_subunit.as_ref();
+    if let Some(&subunit) = sizes_by_subunit.and_then(|sizes| sizes.keys().find(|&&subunit| usize::from(subunit) >= areas_of_unit)) {
+        return Err(Error::NoSuchSubunit { subunit });
+    }
+    for area in 0..areas_of_unit as u8 {
+        if let Some(size) = sizes_by_subunit.and_then(|sizes| sizes.get(&area).copied()).or(request.per_device_dimensions) {
+            spawn_request = spawn_request.with_channel_size(area, size).map_err(Error::UnitRefused)?;
+        }
+    }
+    Ok(spawn_request)
+}
+
+/// The frames and placement of a unit that give its areas the codings of these numbers. An area without a number is fine if the others say
+/// what its coding is
+fn requested_coding(unit: Unit, numbers: &HashMap<u8, u16>) -> Result<(Frames, Placement), CreateCorticalAreaFeagiRequestMessageError> {
+    use CreateCorticalAreaFeagiRequestMessageError as Error;
+
+    let areas = unit.definition().areas;
+    for (&subunit, &config) in numbers {
+        if usize::from(subunit) >= areas.len() {
+            return Err(Error::NoSuchSubunit { subunit });
+        }
+        if !unit_codes::codings_of_area(unit, usize::from(subunit)).iter().any(|&coding| unit_codes::coding_number(coding) == config) {
+            return Err(Error::DataTypeConfigNotSupported { subunit, config });
+        }
+    }
+    let codings = |(frames, placement): (Frames, Placement)| areas.iter().map(move |area| area.coding.resolve(frames, placement));
+    let mut fitting = choices_of_unit(unit).filter(|&choice| {
+        codings(choice).enumerate().all(|(area, coding)| match numbers.get(&(area as u8)) {
+            Some(&config) => unit_codes::coding_number(coding) == config,
+            None => true,
+        })
+    });
+    let chosen = fitting.next().ok_or(Error::DataTypeConfigsDontMatch)?;
+    for other in fitting {
+        if let Some(subunit) = codings(chosen).zip(codings(other)).position(|(coding, other)| coding != other) {
+            return Err(Error::MissingDataTypeConfig { subunit: subunit as u8 });
+        }
+    }
+    Ok(chosen)
+}
+
+/// What a unit is, as the lists of units give it
+fn unit_type_metadata(unit: Unit) -> CorticalTypeMetadata {
+    let definition = unit.definition();
+    let codings: Vec<AreaCoding> = (0..definition.areas.len()).flat_map(|area| unit_codes::codings_of_area(unit, area)).collect();
+    let encodings = [Frames::Absolute, Frames::Incremental]
+        .into_iter()
+        .filter(|&frames| choices_of_unit(unit).any(|(allowed, _)| allowed == frames))
+        // The old core has true / false as absolute, though it has no frames
+        .filter(|&frames| frames == Frames::Absolute || codings.iter().any(|&coding| unit_codes::frames_of(coding).is_some()))
+        .map(|frames| unit_codes::frames_text(frames).to_lowercase())
+        .collect();
+    let formats = [Placement::Linear, Placement::Fractional]
+        .into_iter()
+        .filter(|&placement| codings.iter().any(|&coding| unit_codes::placement_of(coding) == Some(placement)))
+        .map(|placement| unit_codes::placement_text(placement).to_lowercase())
+        .collect();
+    // Only cameras have a resolution. The first area is their center, or all of it
+    let resolution = match (unit, definition.areas) {
+        (Unit::Sensor(SensorUnit::SimpleVision | SensorUnit::SegmentedVision | SensorUnit::DepthMap), [first, ..]) => first.size_default,
+        _ => [1, 1, 1],
+    };
+    CorticalTypeMetadata {
+        description: definition.name.to_string(),
+        encodings,
+        formats,
+        units: definition.areas.len() as u32,
+        resolution: resolution.map(|side| side as i32).to_vec(),
+        // The same for every unit, also in the old core
+        structure: "asymmetric".to_string(),
+        unit_default_topology: (0..)
+            .zip(definition.areas)
+            .map(|(number, area)| (number, CorticalUnitTopology { relative_position: area.position, dimensions: area.size_default }))
+            .collect(),
+    }
+}
+
 /// Deletes one area, with its connections and the twins that go with it
 async fn delete_one_cortical_area<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
@@ -437,18 +570,57 @@ fn check_cortical_area_changes<FIQ: FeagiIndexQuantization>(
     changes: &CorticalAreaChanges,
 ) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
     edited_neural_properties(graph, cortical_id, changes)?;
-    if let Some(dimensions) = requested_dimensions(changes)? {
-        graph.check_resize(cortical_id, dimensions, changes.neurons_per_voxel).map_err(resize_error)?;
+    if let Some((dimensions, channels)) = requested_size(graph, cortical_id, changes)? {
+        graph.check_resize(cortical_id, dimensions, channels, changes.neurons_per_voxel).map_err(resize_error)?;
     }
     Ok(())
 }
 
-/// The dimensions asked for, if any. An error if they were not whole numbers
-fn requested_dimensions(changes: &CorticalAreaChanges) -> Result<Option<[u32; 3]>, EditCorticalAreaFeagiRequestMessageError> {
-    match &changes.cortical_dimensions {
+/// The dimensions of an area, and its number of channels if that was given
+type RequestedSize = ([u32; 3], Option<NonZeroU16>);
+
+/// The dimensions asked for, if any, and the number of channels if that was too. For a sensor or motor area the dimensions can be asked for
+/// by those of one channel, by the number of channels, or both. An error if any were not whole numbers
+fn requested_size<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    cortical_id: &CorticalIdentifier,
+    changes: &CorticalAreaChanges,
+) -> Result<Option<RequestedSize>, EditCorticalAreaFeagiRequestMessageError> {
+    use EditCorticalAreaFeagiRequestMessageError as Error;
+    let whole = |dimensions: &Option<CorticalDimensions>| match dimensions {
         None => Ok(None),
-        Some(dimensions) => dimensions.as_arr().map(Some).ok_or(EditCorticalAreaFeagiRequestMessageError::InvalidInput),
+        Some(dimensions) => dimensions.as_arr().map(Some).ok_or(Error::InvalidInput),
+    };
+    let total = whole(&changes.cortical_dimensions)?;
+    let per_channel = whole(&changes.cortical_dimensions_per_device)?;
+    let channels = match changes.dev_count {
+        None => None,
+        Some(count) => Some(channel_count(count).ok_or(Error::InvalidDeviceCount)?),
+    };
+    if per_channel.is_none() && channels.is_none() {
+        return Ok(total.map(|total| (total, None)));
     }
+    let (area, _) = graph.get_cortical_area(cortical_id).ok_or(Error::CorticalAreaNotFound)?;
+    let unit_area = area.get_unit_area().ok_or(Error::AreaHasNoChannels)?;
+    if let (None, Some(total)) = (per_channel, total) {
+        return Ok(Some((total, channels)));
+    }
+    let channels = channels.or(unit_area.channels()).ok_or(Error::ChannelsUnknown)?;
+    let [x, y, z] = per_channel.or_else(|| dimensions_per_channel(area)).ok_or(Error::ChannelsUnknown)?;
+    let width = x.checked_mul(u32::from(channels.get())).ok_or(Error::InvalidInput)?;
+    Ok(Some(([width, y, z], Some(channels))))
+}
+
+fn channel_count(count: u32) -> Option<NonZeroU16> {
+    u16::try_from(count).ok().and_then(NonZeroU16::new)
+}
+
+/// The dimensions of one channel of an area of a unit. None for any other area, if the number of channels is not known, or if they can't
+/// share the width evenly
+fn dimensions_per_channel<FIQ: FeagiIndexQuantization>(area: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>) -> Option<[u32; 3]> {
+    let channels = u32::from(area.get_unit_area()?.channels()?.get());
+    let [x, y, z] = dimensions_and_density(area).0.as_arr();
+    (x % channels == 0).then_some([x / channels, y, z])
 }
 
 /// The megabytes the brain would need, and the most it may, if that is why the connectome refused
@@ -467,6 +639,10 @@ fn resize_error<FIQ: FeagiIndexQuantization>(error: ResizeCorticalAreaError<FIQ>
         ResizeCorticalAreaError::CoreAreaNotResizable(_) => Error::CoreAreaNotResizable,
         ResizeCorticalAreaError::ResizeAreaFeedsMemory(_) => Error::ResizeAreaFeedsMemory,
         ResizeCorticalAreaError::UnitAreaNotResizable(_) => Error::UnitAreaNotResizable,
+        ResizeCorticalAreaError::AreaHasNoChannels(_) => Error::AreaHasNoChannels,
+        ResizeCorticalAreaError::ChannelsUnknown(_) => Error::ChannelsUnknown,
+        ResizeCorticalAreaError::ChannelsDontDivideWidth { width, channels } => Error::ChannelsDontDivideWidth { width, channels },
+        ResizeCorticalAreaError::UnitRefused(error) => Error::UnitRefused(error),
         ResizeCorticalAreaError::AreaUsedByAgent(_) => Error::AreaUsedByAgent,
         ResizeCorticalAreaError::InvalidDimensions | ResizeCorticalAreaError::RuleCannotSpawnMapper => Error::InvalidInput,
         ResizeCorticalAreaError::DensityNotSupported => Error::DensityNotSupported,
@@ -501,8 +677,8 @@ async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
                 SetCorticalPropertiesError::Connectome(_) => Error::ConnectomeEditFailed,
             })?;
     }
-    if let Some(dimensions) = requested_dimensions(changes)? {
-        graph.resize_cortical_area(cortical_id, dimensions, changes.neurons_per_voxel).await.map_err(resize_error)?;
+    if let Some((dimensions, channels)) = requested_size(graph, cortical_id, changes)? {
+        graph.resize_cortical_area(cortical_id, dimensions, channels, changes.neurons_per_voxel).await.map_err(resize_error)?;
     }
 
     // Only the genome knows of these
@@ -690,6 +866,10 @@ fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, 
         .or(memory_universal.map(|p| (p.cortical_level_psp, p.is_psp_uniform, p.is_psp_using_neuron_potential)));
     let potential = |value: Option<CorticalAreaNeuronPotential<f32>>| value.map_or(0.0, |value| value.quant_to_f64());
 
+    let unit_area = area.get_unit_area();
+    let behavior = unit_area.map(|unit_area| unit_codes::frames_of(unit_area.coding()).map_or(unit_codes::NOT_APPLICABLE, unit_codes::frames_text).to_string());
+    let placement = unit_area.map(|unit_area| unit_codes::placement_of(unit_area.coding()).map_or(unit_codes::NOT_APPLICABLE, unit_codes::placement_text).to_string());
+
     Some(CorticalAreaInfo {
         cortical_id: cortical_id.to_base_64(),
         cortical_id_s: cortical_id.to_string(),
@@ -752,22 +932,39 @@ fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, 
         temporal_depth: memory_model.map(|p| u32::from(p.temporal_depth.get())),
         mp_learning_enabled: None,
         properties: CorticalAreaExtraProperties { cortical_mapping_dst: rules_by_destination(graph, *cortical_id, &context.outgoing_mappings) },
-        // Inputs / outputs only, TODO
-        cortical_subtype: None,
-        encoding_type: None,
-        encoding_format: None,
-        unit_id: None,
-        subunit_id: None,
-        group_id: None,
-        coding_signage: None,
-        coding_behavior: None,
-        coding_type: None,
-        coding_options: None,
+        // Inputs / outputs only
+        cortical_subtype: unit_area.map(|unit_area| unit_codes::unit_key(unit_area.unit()).to_string()),
+        encoding_type: behavior.clone(),
+        encoding_format: placement.clone(),
+        unit_id: unit_area.map(|unit_area| unit_area.group()),
+        subunit_id: unit_area.map(|unit_area| unit_area.area()),
+        group_id: unit_area.map(|unit_area| unit_area.group()),
+        coding_signage: unit_area.map(|unit_area| unit_codes::signage_text(unit_area.coding()).to_string()),
+        coding_behavior: behavior,
+        coding_type: placement,
+        coding_options: unit_area.map(|unit_area| coding_options(&unit_area)),
         parent_region_id: Some(area.parent_region.to_uuid_string()),
-        dev_count: None,
-        cortical_dimensions_per_device: None,
+        dev_count: unit_area.and_then(|unit_area| unit_area.channels()).map(|channels| u32::from(channels.get())),
+        cortical_dimensions_per_device: dimensions_per_channel(area),
         visualization_voxel_granularity: None,
     })
+}
+
+/// The texts an area of a unit can have for each part of its coding. Only the sign it has now is given, as a sign can't be chosen
+fn coding_options(unit_area: &UnitArea) -> CorticalIOCodingOptions {
+    let codings = unit_codes::codings_of_area(unit_area.unit(), usize::from(unit_area.area()));
+    let mut options = CorticalIOCodingOptions { signage_options: Vec::new(), behavior_options: Vec::new(), coding_type_options: Vec::new() };
+    let add = |texts: &mut Vec<String>, text: &str| {
+        if !texts.iter().any(|other| other == text) {
+            texts.push(text.to_string());
+        }
+    };
+    for coding in codings {
+        add(&mut options.behavior_options, unit_codes::frames_of(coding).map_or(unit_codes::NOT_APPLICABLE, unit_codes::frames_text));
+        add(&mut options.coding_type_options, unit_codes::placement_of(coding).map_or(unit_codes::NOT_APPLICABLE, unit_codes::placement_text));
+    }
+    add(&mut options.signage_options, unit_codes::signage_text(unit_area.coding()));
+    options
 }
 
 /// The rules from an area to each of the areas it maps to, voxel to voxel

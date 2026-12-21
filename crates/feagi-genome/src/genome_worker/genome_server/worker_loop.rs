@@ -6,6 +6,7 @@ use crate::genome_worker::genome_server::requests::category_structs::GenomeManag
 use crate::genome_worker::genome_server::response_processing::burst_engine::burst_engine_response;
 use crate::genome_worker::genome_server::response_processing::cortical_area::cortical_area_response;
 use crate::genome_worker::genome_server::response_processing::cortical_mapping::cortical_mapping_response;
+use crate::genome_worker::genome_server::response_processing::genome::genome_response;
 use crate::genome_worker::genome_server::response_processing::morphology::morphology_response;
 use crate::genome_worker::genome_server::response_processing::region::region_response;
 use crate::genome_worker::genome_server::unit_areas::UnitAreasResponder;
@@ -69,7 +70,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         busy |= answer_not_implemented(&connectome).await;
         busy |= cortical_area_response(&cortical_area, &mut designer_genome).await;
         busy |= cortical_mapping_response(&cortical_mapping, &mut designer_genome).await;
-        busy |= answer_not_implemented(&genome).await;
+        busy |= genome_response(&genome).await;
         busy |= morphology_response(&morphology, &mut designer_genome).await;
         busy |= region_response(&region, &mut designer_genome).await;
         busy |= unit_areas.as_ref().is_some_and(|unit_areas| unit_areas.answer_next(&mut designer_genome));

@@ -10,6 +10,7 @@ use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::basis::cortical_unit::RequestError;
 
 /// An x/y/z triple keyed by axis name (signed, used for positions)
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -119,26 +120,26 @@ pub(crate) struct CorticalAreaInfo {
     /// Memory areas only
     pub mp_learning_enabled: Option<bool>,
     pub properties: CorticalAreaExtraProperties,
-    /// IPU/OPU only: 4-character subtype (e.g. "isvi")
+    /// IPU/OPU only: 4-character subtype (e.g. "isvi"), the key of the unit in `ipu/types` or `opu/types`
     pub cortical_subtype: Option<String>,
-    /// IPU/OPU only: "Absolute" or "Incremental"
+    /// IPU/OPU only: "Absolute" or "Incremental", or "Not Applicable" for true / false
     pub encoding_type: Option<String>,
-    /// IPU/OPU only: "Linear" or "Fractional"
+    /// IPU/OPU only: "Linear" or "Fractional", or "Not Applicable" if the coding is not a percentage
     pub encoding_format: Option<String>,
-    /// IPU/OPU only: cortical unit index (byte 7 of the ID)
-    pub unit_id: Option<u8>,
-    /// IPU/OPU only: cortical sub-unit index (byte 6 of the ID)
+    /// IPU/OPU only: the group, which tells apart units of the same kind
+    pub unit_id: Option<u16>,
+    /// IPU/OPU only: the number of the area in its unit
     pub subunit_id: Option<u8>,
     /// Legacy alias of unit_id
-    pub group_id: Option<u8>,
+    pub group_id: Option<u16>,
     pub coding_signage: Option<String>,
     pub coding_behavior: Option<String>,
     pub coding_type: Option<String>,
     pub coding_options: Option<CorticalIOCodingOptions>,
     pub parent_region_id: Option<String>,
-    /// IPU/OPU only: number of devices/channels
+    /// IPU/OPU only: number of devices/channels. Null if it is not known, as for some areas of older genomes
     pub dev_count: Option<u32>,
-    /// IPU/OPU only: dimensions of a single device/channel
+    /// IPU/OPU only: dimensions of a single device/channel. Null if the number of channels is not known or can't share the width evenly
     pub cortical_dimensions_per_device: Option<[u32; 3]>,
     /// Voxel chunk size used by visualizers for very large areas
     pub visualization_voxel_granularity: Option<[u32; 3]>,
@@ -187,7 +188,6 @@ pub(crate) struct CorticalUnitTopology {
     pub dimensions: [u32; 3],
 }
 
-// TODO
 /// Metadata describing one IPU or OPU cortical type
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CorticalTypeMetadata {
@@ -269,9 +269,14 @@ pub struct CorticalAreaChanges {
     pub cortical_name: Option<String>,
     /// Position [x, y, z] or {"x", "y", "z"}
     pub coordinates_3d: Option<CorticalPosition3d>,
-    /// New dimensions, [x, y, z] or {"x", "y", "z"}. The same as now changes nothing. Not for core, memory, sensor and motor areas, and
-    /// not for areas that feed a memory area
+    /// New dimensions, [x, y, z] or {"x", "y", "z"}. The same as now changes nothing. Not for core and memory areas, and not for areas that
+    /// feed a memory area. The width of a sensor or motor area is shared evenly by its channels. Not used if `cortical_dimensions_per_device`
+    /// is given
     pub cortical_dimensions: Option<CorticalDimensions>,
+    /// Sensor and motor areas only: new dimensions of one channel, which times the number of channels in x are those of the area
+    pub cortical_dimensions_per_device: Option<CorticalDimensions>,
+    /// Sensor and motor areas only: new number of channels. Each keeps its dimensions if no others are given
+    pub dev_count: Option<u32>,
     /// Only 1 is supported
     pub neurons_per_voxel: Option<u32>,
     /// Position [x, y] in the circuit builder. Ignored if either is null. The Brain Visualizer calls
@@ -397,8 +402,18 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     CoreAreaNotResizable,
     #[error("Memory areas, the sources of memory areas and their twins can't be resized yet")]
     ResizeAreaFeedsMemory,
-    #[error("The size of an area of a sensor or motor unit follows from its channels")]
+    #[error("The area is a sensor or motor area, but it is not known of which unit")]
     UnitAreaNotResizable,
+    #[error("dev_count and cortical_dimensions_per_device are only for areas of sensor and motor units")]
+    AreaHasNoChannels,
+    #[error("dev_count has to be 1 to 65535")]
+    InvalidDeviceCount,
+    #[error("The number of channels of the area is not known. Give dev_count and cortical_dimensions_per_device")]
+    ChannelsUnknown,
+    #[error("A width of {width} can't be shared evenly by {channels} channels")]
+    ChannelsDontDivideWidth { width: u32, channels: u16 },
+    #[error("The unit of the area can't have this size: {0}")]
+    UnitRefused(RequestError),
     #[error("Something connected to the brain uses the area")]
     AreaUsedByAgent,
     #[error("Only one neuron per voxel is supported")]
@@ -415,12 +430,51 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
+/// Why the areas of a unit could not be created. Written by hand, as it holds what the generated ones can't
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, thiserror::Error)]
+pub enum CreateCorticalAreaFeagiRequestMessageError {
+    #[error("This function is not implemented!")]
+    NotImplemented,
+    #[error("cortical_type must be IPU or OPU")]
+    InvalidCorticalType,
+    #[error("cortical_id is not the key of a unit of this cortical_type. ipu/types and opu/types list them")]
+    UnknownUnit,
+    #[error("device_count has to be 1 to 65535")]
+    InvalidDeviceCount,
+    #[error("Only one neuron per voxel is supported")]
+    DensityNotSupported,
+    #[error("The unit has no subunit {subunit}")]
+    NoSuchSubunit { subunit: u8 },
+    #[error("data_type_configs_by_subunit missing entry for subunit {subunit}")]
+    MissingDataTypeConfig { subunit: u8 },
+    #[error("data_type_configs_by_subunit: subunit {subunit} can't have the config {config}")]
+    DataTypeConfigNotSupported { subunit: u8, config: u16 },
+    #[error("data_type_configs_by_subunit: the subunits of a unit all have the same frame change handling and positioning")]
+    DataTypeConfigsDontMatch,
+    #[error("The unit can't be made like this: {0}")]
+    UnitRefused(RequestError),
+    #[error("Subunit {subunit} would have more neurons than can be indexed")]
+    SubunitTooLarge { subunit: u8 },
+    #[error("An area of the unit exists already, and can't be resized: {0}")]
+    ExistingAreaNotResized(EditCorticalAreaFeagiRequestMessageError),
+    #[error("The brain would need {needs_mb} MB, and the most is {limit_mb} MB")]
+    BrainTooLarge { needs_mb: u64, limit_mb: u64 },
+    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    EngineDamaged,
+    #[error("An area of the unit could not be added to the connectome")]
+    CreationFailed,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateCorticalAreaFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+}
+
 define_request_message_category! {
     category_name: "CorticalArea",
     base_path: "v1/cortical_area",
     category_description: "Cortical area management: listing, properties, creation, cloning, updates, runtime resets and deletion, plus IPU/OPU type metadata and voxel/memory introspection",
     read: {
-        "Ipu": { // Skip
+        "Ipu": {
             path: "ipu",
             description: "List the IDs of all IPU (sensory) cortical areas",
             alloc_only: true,
@@ -428,7 +482,7 @@ define_request_message_category! {
                 cortical_ids: Vec<CorticalIdentifierBase64>, "IDs of all IPU cortical areas",
             },
         },
-        "Opu": { // Skip
+        "Opu": {
             path: "opu",
             description: "List the IDs of all OPU (motor) cortical areas",
             alloc_only: true,
@@ -436,7 +490,7 @@ define_request_message_category! {
                 cortical_ids: Vec<CorticalIdentifierBase64>, "IDs of all OPU cortical areas",
             },
         },
-        "IpuTypes": { // Skip
+        "IpuTypes": {
             path: "ipu/types",
             description: "Get metadata (encodings, formats, units, topology) for every available IPU type",
             alloc_only: true,
@@ -445,7 +499,7 @@ define_request_message_category! {
                 types: HashMap<String, CorticalTypeMetadata>, "Metadata keyed by IPU type key (e.g. 'isvi')",
             },
         },
-        "OpuTypes": { // Skip
+        "OpuTypes": {
             path: "opu/types",
             description: "Get metadata (encodings, formats, units, topology) for every available OPU type",
             alloc_only: true,
@@ -633,29 +687,30 @@ define_request_message_category! {
         },
         "CorticalArea": {
             path: "cortical_area",
-            description: "Create the cortical areas of an IPU (sensory) or OPU (motor) cortical unit, one per sub-unit, with the unit's default topology",
+            description: "Create the cortical areas of an IPU (sensory) or OPU (motor) cortical unit in the root brain region, one per sub-unit, with the unit's default topology. An area of the same group and data type that exists already is resized to what is asked for, so asking again completes a unit",
             alloc_only: true,
             payload: {
-                cortical_id: CorticalIdentifierBase64, "IPU/OPU type key, e.g. 'isvi' or 'omot'",
+                cortical_id: String, "IPU/OPU type key, e.g. 'isvi' or 'omot'",
                 cortical_type: String, "'IPU' or 'OPU'",
                 device_count: u32, "Number of devices; scales X of each sub-unit",
                 coordinates_3d: [i32; 3], "Base 3D position of the unit",
-                data_type_configs_by_subunit: HashMap<String, u16>, "Data type config per sub-unit index (keys are integers as strings)",
-                group_id: Option<u8>, "Unit/group index (byte 7 of the ID), default 0",
-                unit_id: Option<u8>, "Overrides group_id when set",
-                neurons_per_voxel: Option<u32>, "Neurons per voxel, default 1",
-                per_device_dimensions: Option<[u32; 3]>, "Override per-device dimensions [x, y, z]",
+                coordinates_2d: Option<[Option<i32>; 2]>, "Position [x, y] in the circuit builder. Nulls (which the Brain Visualizer sends if undefined) are as if not given, placing it at [0, 0]",
+                cortical_name: Option<String>, "Name of every area created. The default names if not given or empty",
+                data_type_configs_by_subunit: HashMap<u8, u16>, "Data type config per sub-unit index, as `config_value` in genome/cortical_template. One may be left out if those of the others say what it is",
+                group_id: Option<u16>, "Unit/group index, default 0",
+                unit_id: Option<u16>, "Overrides group_id when set",
+                neurons_per_voxel: Option<u32>, "Only 1 is supported, the default",
+                per_device_dimensions: Option<[u32; 3]>, "Per-device dimensions [x, y, z] of every sub-unit",
+                per_device_dimensions_by_subunit: Option<HashMap<u8, [u32; 3]>>, "Per-device dimensions [x, y, z] per sub-unit index, over `per_device_dimensions`",
             },
             response: {
                 message: String,
-                cortical_id: CorticalIdentifierBase64, "ID of the first created area (backward compatibility)",
-                cortical_ids: String, "Comma-separated IDs of all created areas",
-                unit_count: u32, "Number of areas created",
+                cortical_id: String, "ID of the first area created or resized (backward compatibility). Empty if there is none",
+                cortical_ids: String, "IDs of the areas created, then of those resized, separated by a comma and a space",
+                unit_count: u32, "Number of areas created or resized",
                 areas: Vec<CorticalAreaInfo>, "Full details of every created area",
             },
-            error: {
-                InvalidInput: "A required field is missing or malformed, or the IPU/OPU type is unknown",
-            },
+            error: CreateCorticalAreaFeagiRequestMessageError,
         },
         "CustomCorticalArea": {
             path: "custom_cortical_area",
@@ -866,7 +921,7 @@ define_request_message_category! {
 // - PUT cortical_area took a flat body of arbitrary property keys; now a flat body of the supported keys, any other is ignored.
 // - PUT multi/cortical_area mixes shared keys and per-ID objects in one flat body, see MultiCorticalAreaEdit.
 // - DELETE multi/cortical_area took a bare ID array; wrapped as cortical_ids.
-// - POST cortical_area: `cortical_id` is actually the IPU/OPU type key, not an area ID.
+// - POST cortical_area: `cortical_id` is actually the IPU/OPU type key, not an area ID. The Brain Visualizer also sends cortical_type_info, which is ignored.
 // - GET ipu/list: alias of GET ipu.
 // - GET opu/list: alias of GET opu.
 // - GET mapping_restrictions: always returned an empty map; old untyped query HashMap<String, String> omitted.

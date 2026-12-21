@@ -37,10 +37,12 @@ mod mapping_edit;
 mod resize;
 #[cfg(all(test, feature = "std"))]
 mod tests;
+mod units;
 
 pub(crate) use delete::DeleteCorticalAreasError;
 pub(crate) use mapping_edit::{DeleteMappingError, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
 pub(crate) use resize::{voxel_dimensions, ResizeCorticalAreaError};
+pub(crate) use units::{CreateCorticalUnitError, NewUnitPlace, UnitAreasMade};
 
 pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,

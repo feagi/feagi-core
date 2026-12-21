@@ -5,12 +5,45 @@
 pub(crate) mod new_area;
 
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use feagi_io_units::AllowedFrames;
 use serde::{Deserialize, Serialize};
 
 pub use feagi_io_units::{
     AreaCoding, AreaName, CheckedUnit, CorticalUnitSpawnRequest, Frames, MotorUnit, NewArea, Placement, RequestError, SensorUnit, Unit, UnitArea,
     UnitAreaError, UnitAreaRole, ValueCount, MAX_AREAS,
 };
+
+/// Every choice of frames and placement a request for the unit can make
+pub fn choices_of_unit(unit: Unit) -> impl Iterator<Item = (Frames, Placement)> {
+    let frames: &'static [Frames] = match unit.definition().frames {
+        AllowedFrames::Any => &[Frames::Absolute, Frames::Incremental],
+        AllowedFrames::AbsoluteOnly => &[Frames::Absolute],
+    };
+    frames.iter().flat_map(|&frames| [Placement::Linear, Placement::Fractional].map(|placement| (frames, placement)))
+}
+
+/// The choices of [`choices_of_unit`] that some size of the unit has room for. A signed percentage needs two columns per channel if it is
+/// fractional, for example, which some units are never wide enough for
+pub fn choices_that_fit(unit: Unit) -> impl Iterator<Item = (Frames, Placement)> {
+    choices_of_unit(unit).filter(move |&(frames, placement)| {
+        let mut request = CorticalUnitSpawnRequest::new(unit).with_frames(frames).with_placement(placement);
+        for (number, area) in (0..).zip(unit.definition().areas) {
+            match request.with_channel_size(number, area.size_largest) {
+                Ok(larger) => request = larger,
+                Err(_) => return false,
+            }
+        }
+        !matches!(request.check(), Err(RequestError::TooNarrow { .. }))
+    })
+}
+
+/// A request that gives an area the coding it has, in its group. None if no request does, such as for an area that came with a coding its
+/// unit does not make
+pub(crate) fn request_of_area(area: &UnitArea) -> Option<CorticalUnitSpawnRequest> {
+    let coding = area.unit().definition().areas.get(usize::from(area.area()))?.coding;
+    let (frames, placement) = choices_of_unit(area.unit()).find(|&(frames, placement)| coding.resolve(frames, placement) == area.coding())?;
+    Some(CorticalUnitSpawnRequest::new(area.unit()).with_group(area.group()).with_frames(frames).with_placement(placement))
+}
 
 // TODO move to types
 

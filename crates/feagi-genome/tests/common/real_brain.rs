@@ -462,6 +462,44 @@ impl RealBrain {
 }
 
 impl RealBrain {
+    /// Makes the areas of a sensor or motor unit. [`unit_message`] makes a `message`
+    pub fn create_unit(&mut self, message: CreateCorticalAreaFeagiRequestMessage) -> Result<serde_json::Value, serde_json::Value> {
+        let request = CorticalAreaRequests::CreateCorticalArea(message);
+        let CorticalAreaResponses::CreateCorticalArea(result) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("wrong response") };
+        as_json(result)
+    }
+
+    /// The IDs of the sensor and of the motor areas
+    pub fn unit_area_ids(&mut self) -> [Vec<String>; 2] {
+        let request = CorticalAreaRequests::ReadIpu(ReadIpuFeagiRequestMessage {});
+        let CorticalAreaResponses::ReadIpu(Ok(sensors)) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("not read") };
+        let request = CorticalAreaRequests::ReadOpu(ReadOpuFeagiRequestMessage {});
+        let CorticalAreaResponses::ReadOpu(Ok(motors)) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("not read") };
+        [sensors.cortical_ids, motors.cortical_ids].map(|ids| {
+            let mut ids: Vec<String> = ids.iter().map(|id| id.as_str().to_string()).collect();
+            ids.sort();
+            ids
+        })
+    }
+
+    /// The types of sensor units and of motor units
+    pub fn unit_types(&mut self) -> [serde_json::Value; 2] {
+        let request = CorticalAreaRequests::ReadIpuTypes(ReadIpuTypesFeagiRequestMessage {});
+        let CorticalAreaResponses::ReadIpuTypes(Ok(sensors)) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("not read") };
+        let request = CorticalAreaRequests::ReadOpuTypes(ReadOpuTypesFeagiRequestMessage {});
+        let CorticalAreaResponses::ReadOpuTypes(Ok(motors)) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("not read") };
+        [serde_json::to_value(sensors).unwrap(), serde_json::to_value(motors).unwrap()]
+    }
+
+    /// Every unit there can be, with the codings of its areas
+    pub fn templates(&mut self) -> serde_json::Value {
+        let request = GenomeRequests::ReadCorticalTemplate(ReadCorticalTemplateFeagiRequestMessage {});
+        let GenomeResponses::ReadCorticalTemplate(Ok(templates)) = block_on_thread(self.requesters.genome.make_request(request)).unwrap() else { panic!("not read") };
+        serde_json::to_value(templates).unwrap()
+    }
+}
+
+impl RealBrain {
     /// Deletes the mapping between two areas, by their base 64 IDs
     pub fn delete_mapping(&mut self, from: &str, to: &str) -> Result<serde_json::Value, serde_json::Value> {
         let request = CorticalMappingRequests::DeleteMapping(DeleteMappingFeagiRequestMessage {
@@ -496,6 +534,24 @@ impl RealBrain {
         });
         let CorticalMappingResponses::EditMappingProperties(result) = block_on_thread(self.requesters.cortical_mapping.make_request(request)).unwrap() else { panic!("wrong response") };
         as_json(result)
+    }
+}
+
+/// A request for a unit with this many channels, with nothing given that need not be. `codings` are pairs of an area and its number
+pub fn unit_message(key: &str, cortical_type: &str, channels: u32, codings: &[(u8, u16)]) -> CreateCorticalAreaFeagiRequestMessage {
+    CreateCorticalAreaFeagiRequestMessage {
+        cortical_id: key.to_string(),
+        cortical_type: cortical_type.to_string(),
+        device_count: channels,
+        coordinates_3d: [10, 20, 30],
+        coordinates_2d: None,
+        cortical_name: None,
+        data_type_configs_by_subunit: codings.iter().copied().collect(),
+        group_id: None,
+        unit_id: None,
+        neurons_per_voxel: None,
+        per_device_dimensions: None,
+        per_device_dimensions_by_subunit: None,
     }
 }
 

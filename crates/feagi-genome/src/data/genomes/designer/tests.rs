@@ -460,7 +460,7 @@ impl TestBrain {
     }
 
     fn resize(&mut self, area: &CorticalIdentifier, dimensions: [u32; 3]) -> Result<(), ResizeCorticalAreaError<F>> {
-        block_on_thread(self.designer.resize_cortical_area(area, dimensions, None))
+        block_on_thread(self.designer.resize_cortical_area(area, dimensions, None, None))
     }
 
     fn start_of(&self, area: &CorticalIdentifier) -> usize {
@@ -920,7 +920,7 @@ fn every_refused_resize_changes_nothing_and_leaves_the_engine_bursting() {
         assert_eq!(dump(&brain.designer), before, "{name} changed the genome");
         assert!(matches!(brain.designer.state, DesignerGenomeState::Running), "{name} left the engine paused");
     }
-    let error = block_on_thread(brain.designer.resize_cortical_area(&ids.c, [3, 3, 3], Some(2))).unwrap_err();
+    let error = block_on_thread(brain.designer.resize_cortical_area(&ids.c, [3, 3, 3], None, Some(2))).unwrap_err();
     assert!(matches!(error, ResizeCorticalAreaError::DensityNotSupported));
     assert_eq!(dump(&brain.designer), before);
     // The connectome says it would be too large: an area with no mappings, so only the neurons count
@@ -1796,7 +1796,7 @@ fn a_resized_area_keeps_its_leak_and_its_mappings_keep_their_delays() {
     let (genome, driven, targets) = leak_genome(both_leaks(), delays, 2.0);
     let mut brain = OwnedEngine::new(genome);
     // Every mapping is made again: Driven is an end of all four
-    block_on_thread(brain.designer.resize_cortical_area(&driven, [2, 1, 1], None)).unwrap();
+    block_on_thread(brain.designer.resize_cortical_area(&driven, [2, 1, 1], None, None)).unwrap();
     assert_eq!(brain.designer.cortical_areas[&driven].0.get_leak(), Some(both_leaks()));
     for (target, delay) in targets.iter().zip(delays) {
         let pair = CorticalMappingVoxelToVoxelIdentifier { source: driven, destination: *target };

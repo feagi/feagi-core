@@ -1,0 +1,64 @@
+//! Requests about the genome as a whole
+
+use crate::basis::cortical_unit::{AreaCoding, Frames, Unit};
+use crate::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::genome_worker::genome_server::requests::unit_codes;
+use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
+use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+
+pub(crate) async fn genome_response(responder: &FeagiCategoryResponder<GenomeRequestCategory, FeagiRequestResponseChannelsAllocBackend>) -> bool {
+    responder
+        .try_process_next(async |request: GenomeRequests| match &request {
+            GenomeRequests::Nothing => GenomeResponses::Nothing,
+            GenomeRequests::ReadCorticalTemplate(_) => {
+                let templates = unit_codes::sensors().chain(unit_codes::motors()).map(|unit| (unit_codes::unit_key(unit).to_string(), template(unit))).collect();
+                GenomeResponses::ReadCorticalTemplate(Ok(ReadCorticalTemplateFeagiRequestMessageResponse { templates }))
+            }
+            _ => GenomeRequestCategory::not_implemented_response(&request),
+        })
+        .await
+        .is_ok()
+}
+
+/// What a unit is, and every coding each of its areas can have
+fn template(unit: Unit) -> CorticalTemplate {
+    let definition = unit.definition();
+    let (kind, direction) = match unit {
+        Unit::Sensor(_) => ("sensory", "Sensory input"),
+        Unit::Motor(_) => ("motor", "Motor output"),
+    };
+    let key = unit_codes::unit_key(unit);
+    CorticalTemplate {
+        r#type: kind.to_string(),
+        friendly_name: definition.name.to_string(),
+        // Without the letter that says if it is a sensor or a motor
+        cortical_id_prefix: key.get(1..).unwrap_or_default().to_string(),
+        number_of_cortical_areas: definition.areas.len() as u32,
+        subunits: definition
+            .areas
+            .iter()
+            .enumerate()
+            .map(|(number, area)| {
+                let subunit = CorticalTemplateSubunit {
+                    relative_position: area.position,
+                    channel_dimensions_default: area.size_default,
+                    channel_dimensions_min: area.size_smallest,
+                    channel_dimensions_max: area.size_largest,
+                    supported_data_types: unit_codes::codings_of_area(unit, number).into_iter().map(data_type).collect(),
+                };
+                (number.to_string(), subunit)
+            })
+            .collect(),
+        description: format!("{direction}: {}", definition.name),
+    }
+}
+
+fn data_type(coding: AreaCoding) -> CorticalTemplateDataType {
+    CorticalTemplateDataType {
+        variant: unit_codes::variant_text(coding).to_string(),
+        // The old core has true / false as absolute, though it has no frames
+        frame_change_handling: unit_codes::frames_text(unit_codes::frames_of(coding).unwrap_or(Frames::Absolute)).to_string(),
+        percentage_positioning: unit_codes::placement_of(coding).map(|placement| unit_codes::placement_text(placement).to_string()),
+        config_value: unit_codes::coding_number(coding),
+    }
+}

@@ -1,0 +1,249 @@
+#![cfg(feature = "std")]
+//! Listing, making and resizing the areas of sensor and motor units through the genome manager, with a real burst engine behind it. After
+//! each call the engine has the neurons and synapses the genome says, and a refused call changes nothing
+
+mod common;
+
+use common::real_brain::{genome, unit_message, Layout, RealBrain};
+use serde_json::{json, Value};
+
+/// The absolute and linear codings of a signed and an unsigned percentage of one value, as in the lists of units
+const SIGNED: u16 = 5;
+const UNSIGNED: u16 = 1;
+const INCREMENTAL: u16 = 1 << 8;
+const FRACTIONAL: u16 = 1 << 9;
+
+fn brain() -> (RealBrain, Layout) {
+    // Small areas of the same size, as these tests are not about them
+    let (genome, layout) = genome(2, 1, |below| 1 % below);
+    (RealBrain::start(genome), layout)
+}
+
+fn ids(reply: &Value) -> Vec<String> {
+    reply["cortical_ids"].as_str().unwrap().split(", ").filter(|id| !id.is_empty()).map(str::to_string).collect()
+}
+
+fn assert_has(value: &Value, wanted: Value) {
+    for (key, wanted) in wanted.as_object().unwrap() {
+        assert_eq!(&value[key], wanted, "{key}");
+    }
+}
+
+#[test]
+fn the_templates_and_types_are_those_of_the_old_core() {
+    let (mut brain, _) = brain();
+    let templates = brain.templates();
+    let [sensors, motors] = brain.unit_types();
+    assert_eq!((sensors.as_object().unwrap().len(), motors.as_object().unwrap().len()), (20, 17));
+    let mut keys: Vec<&String> = sensors.as_object().unwrap().keys().chain(motors.as_object().unwrap().keys()).collect();
+    keys.sort();
+    let mut template_keys: Vec<&String> = templates.as_object().unwrap().keys().collect();
+    template_keys.sort();
+    assert_eq!(keys, template_keys);
+
+    let percentage = |frames: &str, placement: &str, number: u16| json!({"variant": "Percentage", "frame_change_handling": frames, "percentage_positioning": placement, "config_value": number});
+    let motor = &templates["omot"];
+    assert_has(motor, json!({"type": "motor", "friendly_name": "Rotary Motor", "cortical_id_prefix": "mot", "number_of_cortical_areas": 1, "description": "Motor output: Rotary Motor"}));
+    assert_eq!(
+        templates["isvm"]["subunits"]["0"]["supported_data_types"],
+        json!([
+            percentage("Absolute", "Linear", 1),
+            percentage("Absolute", "Fractional", 513),
+            percentage("Incremental", "Linear", 257),
+            percentage("Incremental", "Fractional", 769)
+        ])
+    );
+    // One column per channel has no room for a signed value that is fractional, so it is not offered
+    let numbers: Vec<&Value> = motor["subunits"]["0"]["supported_data_types"].as_array().unwrap().iter().map(|coding| &coding["config_value"]).collect();
+    assert_eq!(numbers, [&json!(5), &json!(261)]);
+    // No placement for what is not a percentage, and true / false counts as absolute
+    assert_eq!(
+        templates["idgp"]["subunits"]["0"]["supported_data_types"],
+        json!([{"variant": "Boolean", "frame_change_handling": "Absolute", "percentage_positioning": null, "config_value": 0}])
+    );
+    let vision = &templates["isvi"];
+    assert_has(vision, json!({"type": "sensory", "number_of_cortical_areas": 9, "description": "Sensory input: Segmented Vision"}));
+    assert_eq!(vision["subunits"].as_object().unwrap().len(), 9);
+
+    assert_has(&motors["omot"], json!({"description": "Rotary Motor", "encodings": ["absolute", "incremental"], "formats": ["linear"], "units": 1, "resolution": [1, 1, 1], "structure": "asymmetric"}));
+    assert_has(&sensors["iimg"], json!({"formats": [], "resolution": [128, 128, 3]}));
+    assert_has(&sensors["idpt"], json!({"formats": [], "resolution": [64, 64, 1]}));
+    // Only what a unit really has
+    assert_has(&sensors["idgp"], json!({"encodings": ["absolute"], "formats": []}));
+    assert_has(&motors["opse"], json!({"formats": ["linear", "fractional"], "units": 3}));
+    assert_eq!(motors["opse"]["unit_default_topology"]["1"]["dimensions"], json!([2, 1, 20]));
+    brain.stop();
+}
+
+#[test]
+fn a_unit_is_made_and_read_back() {
+    let (mut brain, layout) = brain();
+    assert_eq!(brain.unit_area_ids(), [Vec::<String>::new(), Vec::new()]);
+
+    let mut message = unit_message("omot", "OPU", 4, &[(0, SIGNED | INCREMENTAL)]);
+    message.group_id = Some(300);
+    message.cortical_name = Some(" Wheels ".to_string());
+    message.coordinates_2d = Some([Some(7), Some(8)]);
+    let made = brain.create_unit(message).unwrap();
+    brain.check_counts();
+    assert_has(&made, json!({"message": "Created 1 cortical areas", "unit_count": 1}));
+    let id = made["cortical_id"].as_str().unwrap().to_string();
+    assert_eq!(ids(&made), std::slice::from_ref(&id));
+    assert_eq!(brain.unit_area_ids(), [vec![], vec![id.clone()]]);
+    assert!(brain.region_areas(&layout.root).contains(&id));
+
+    let area = brain.area_properties(&id);
+    assert_eq!(made["areas"], json!([area]));
+    assert_has(
+        &area,
+        json!({
+            "cortical_name": "Wheels", "cortical_group": "OPU", "cortical_type": "opu", "cortical_subtype": "omot",
+            "cortical_dimensions": [4, 1, 9], "cortical_dimensions_per_device": [1, 1, 9], "dev_count": 4,
+            "unit_id": 300, "group_id": 300, "subunit_id": 0, "coordinates_2d": [7, 8],
+            "coding_signage": "Percentage Signed", "coding_behavior": "Incremental", "coding_type": "Linear",
+            "encoding_type": "Incremental", "encoding_format": "Linear",
+            "coding_options": {"signage_options": ["Percentage Signed"], "behavior_options": ["Absolute", "Incremental"], "coding_type_options": ["Linear"]},
+        }),
+    );
+
+    // Areas that aren't of a unit have none of it
+    let custom = common::real_brain::base_64(&layout.areas[0].0).as_str().to_string();
+    assert_has(&brain.area_properties(&custom), json!({"cortical_subtype": null, "unit_id": null, "dev_count": null, "coding_options": null}));
+
+    // Each area where the table puts it from the position given, with its own name
+    let made = brain.create_unit(unit_message("isvi", "IPU", 1, &(0..9).map(|area| (area, 9)).collect::<Vec<_>>())).unwrap();
+    brain.check_counts();
+    assert_eq!((ids(&made).len(), brain.unit_area_ids()[0].len()), (9, 9));
+    let templates = brain.templates();
+    for area in made["areas"].as_array().unwrap() {
+        let place = &templates["isvi"]["subunits"][area["subunit_id"].to_string()]["relative_position"];
+        let wanted: Vec<i64> = [10, 20, 30].iter().zip(place.as_array().unwrap()).map(|(from, by)| from + by.as_i64().unwrap()).collect();
+        assert_eq!(area["coordinates_3d"], json!(wanted));
+        assert_ne!(area["cortical_name"], "");
+        assert_has(area, json!({"coding_type": "Not Applicable", "coding_signage": "Cartesian Plane"}));
+    }
+    brain.stop();
+}
+
+#[test]
+fn asking_again_resizes_or_completes_the_unit() {
+    let (mut brain, _) = brain();
+    let servo = |channels| unit_message("opse", "OPU", channels, &[(0, UNSIGNED), (1, UNSIGNED | INCREMENTAL), (2, UNSIGNED)]);
+    let made = ids(&brain.create_unit(servo(2)).unwrap());
+    assert_eq!(made.len(), 3);
+
+    let again = brain.create_unit(servo(2)).unwrap();
+    assert_has(&again, json!({"message": "Created 0 cortical areas", "cortical_id": "", "cortical_ids": "", "unit_count": 0, "areas": []}));
+
+    let wider = brain.create_unit(servo(5)).unwrap();
+    brain.check_counts();
+    assert_has(&wider, json!({"message": "Created 0 cortical areas, resized 3", "unit_count": 3, "areas": []}));
+    let (mut resized, mut first) = (ids(&wider), made.clone());
+    resized.sort();
+    first.sort();
+    assert_eq!(resized, first);
+
+    brain.delete(&made[1]).unwrap();
+    let completed = brain.create_unit(servo(5)).unwrap();
+    brain.check_counts();
+    assert_has(&completed, json!({"message": "Created 1 cortical areas", "unit_count": 1}));
+    assert_has(&completed["areas"][0], json!({"subunit_id": 1, "cortical_dimensions": [10, 1, 20], "cortical_dimensions_per_device": [2, 1, 20]}));
+
+    // Another group and another coding are other units
+    let mut other_group = servo(5);
+    other_group.unit_id = Some(1);
+    assert_eq!(brain.create_unit(other_group).unwrap()["unit_count"], 3);
+    let fractional = unit_message("opse", "OPU", 5, &[(0, UNSIGNED | FRACTIONAL)]);
+    assert_eq!(brain.create_unit(fractional).unwrap()["unit_count"], 3);
+    brain.check_counts();
+    brain.stop();
+}
+
+#[test]
+fn a_unit_area_is_resized_by_its_channels() {
+    let (mut brain, _) = brain();
+    let id = ids(&brain.create_unit(unit_message("isvm", "IPU", 4, &[(0, UNSIGNED)])).unwrap()).remove(0);
+    let mut check = |changes: Value, dimensions: [u32; 3], per_channel: [u32; 3], channels: u32| {
+        brain.edit(&id, changes.clone()).unwrap_or_else(|error| panic!("{changes}: {error}"));
+        brain.check_counts();
+        assert_has(&brain.area_properties(&id), json!({"cortical_dimensions": dimensions, "cortical_dimensions_per_device": per_channel, "dev_count": channels}));
+    };
+    // Each channel keeps its size
+    check(json!({"dev_count": 6}), [6, 1, 20], [1, 1, 20], 6);
+    // The channels keep their number
+    check(json!({"cortical_dimensions_per_device": [1, 1, 10]}), [6, 1, 10], [1, 1, 10], 6);
+    check(json!({"cortical_dimensions": {"x": 6, "y": 1, "z": 30}}), [6, 1, 30], [1, 1, 30], 6);
+    check(json!({"dev_count": 3, "cortical_dimensions_per_device": [1, 1, 5]}), [3, 1, 5], [1, 1, 5], 3);
+    // Those of one channel are used over the whole, which some programs send along
+    check(json!({"dev_count": 2, "cortical_dimensions_per_device": [1, 1, 5], "cortical_dimensions": [3, 1, 5]}), [2, 1, 5], [1, 1, 5], 2);
+    check(json!({"dev_count": 4, "cortical_dimensions": [4, 1, 6]}), [4, 1, 6], [1, 1, 6], 4);
+
+    let id = ids(&brain.create_unit(unit_message("iimg", "IPU", 1, &[(0, 9)])).unwrap()).remove(0);
+    // Only the genome knows how many channels share a width
+    let steps = brain.steps_sent();
+    assert!(steps > 0);
+    brain.edit(&id, json!({"dev_count": 2, "cortical_dimensions": [128, 128, 3]})).unwrap();
+    assert_eq!(brain.steps_sent(), 0);
+    assert_has(&brain.area_properties(&id), json!({"cortical_dimensions": [128, 128, 3], "cortical_dimensions_per_device": [64, 128, 3], "dev_count": 2}));
+    brain.stop();
+}
+
+#[test]
+fn what_a_unit_cant_have_is_refused_and_changes_nothing() {
+    let (mut brain, layout) = brain();
+    let servo = ids(&brain.create_unit(unit_message("isvm", "IPU", 4, &[(0, UNSIGNED)])).unwrap()).remove(0);
+    let custom = common::real_brain::base_64(&layout.areas[0].0).as_str().to_string();
+    let regions = [layout.root, layout.region];
+    let before = brain.dump(&regions);
+
+    let mut dense = unit_message("omot", "OPU", 1, &[(0, SIGNED)]);
+    dense.neurons_per_voxel = Some(2);
+    let mut deep = unit_message("omot", "OPU", 1, &[(0, SIGNED)]);
+    deep.per_device_dimensions = Some([1, 1, 1025]);
+    let mut stray = unit_message("omot", "OPU", 1, &[(0, SIGNED)]);
+    stray.per_device_dimensions_by_subunit = Some([(1, [1, 1, 1])].into());
+    // Fits a unit of the group, but one that is there cannot take the depth
+    let mut existing = unit_message("isvm", "IPU", 4, &[(0, UNSIGNED)]);
+    existing.per_device_dimensions = Some([2, 1, 20]);
+    for (message, wanted) in [
+        (unit_message("omot", "Motor", 1, &[(0, SIGNED)]), json!("InvalidCorticalType")),
+        (unit_message("omot", "IPU", 1, &[(0, SIGNED)]), json!("UnknownUnit")),
+        (unit_message("zzzz", "OPU", 1, &[(0, SIGNED)]), json!("UnknownUnit")),
+        (unit_message("omot", "OPU", 0, &[(0, SIGNED)]), json!("InvalidDeviceCount")),
+        (unit_message("omot", "OPU", 65536, &[(0, SIGNED)]), json!("InvalidDeviceCount")),
+        (dense, json!("DensityNotSupported")),
+        (unit_message("omot", "OPU", 1, &[(1, SIGNED)]), json!({"NoSuchSubunit": {"subunit": 1}})),
+        (stray, json!({"NoSuchSubunit": {"subunit": 1}})),
+        (unit_message("omot", "OPU", 1, &[(0, UNSIGNED)]), json!({"DataTypeConfigNotSupported": {"subunit": 0, "config": 1}})),
+        (unit_message("omot", "OPU", 1, &[(0, SIGNED | FRACTIONAL)]), json!({"DataTypeConfigNotSupported": {"subunit": 0, "config": 517}})),
+        (unit_message("omot", "OPU", 1, &[]), json!({"MissingDataTypeConfig": {"subunit": 0}})),
+        (unit_message("opse", "OPU", 1, &[(0, UNSIGNED), (1, UNSIGNED | INCREMENTAL | FRACTIONAL)]), json!("DataTypeConfigsDontMatch")),
+    ] {
+        assert_eq!(brain.create_unit(message).unwrap_err(), wanted);
+        assert_eq!(brain.dump(&regions), before);
+    }
+    for message in [deep, existing] {
+        let error = brain.create_unit(message).unwrap_err();
+        assert!(error.get("UnitRefused").is_some(), "{error}");
+        assert_eq!(brain.dump(&regions), before);
+    }
+
+    for (id, changes, wanted) in [
+        (&servo, json!({"dev_count": 0}), json!("InvalidDeviceCount")),
+        (&servo, json!({"cortical_dimensions_per_device": [1, 1, 0.5]}), json!("InvalidInput")),
+        (&servo, json!({"cortical_dimensions": [5, 1, 20]}), json!({"ChannelsDontDivideWidth": {"width": 5, "channels": 4}})),
+        (&servo, json!({"dev_count": 3, "cortical_dimensions": [4, 1, 20]}), json!({"ChannelsDontDivideWidth": {"width": 4, "channels": 3}})),
+        (&custom, json!({"dev_count": 2}), json!("AreaHasNoChannels")),
+        (&custom, json!({"cortical_dimensions_per_device": [1, 1, 1]}), json!("AreaHasNoChannels")),
+    ] {
+        assert_eq!(brain.edit(id, changes.clone()).unwrap_err(), wanted, "{changes}");
+        assert_eq!(brain.dump(&regions), before);
+    }
+    for changes in [json!({"cortical_dimensions": [8, 1, 20]}), json!({"cortical_dimensions_per_device": [1, 1, 1025]}), json!({"cortical_dimensions_per_device": [1, 1, 0]})] {
+        let error = brain.edit(&servo, changes.clone()).unwrap_err();
+        assert!(error.get("UnitRefused").is_some() || error == json!("InvalidInput"), "{changes}: {error}");
+        assert_eq!(brain.dump(&regions), before);
+    }
+    brain.check_counts();
+    brain.stop();
+}

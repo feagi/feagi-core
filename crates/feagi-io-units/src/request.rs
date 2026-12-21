@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 pub const MAX_AREAS: usize = 9;
 
 /// A side of an area.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Axis {
     X,
     Y,
@@ -31,7 +31,7 @@ impl fmt::Display for Axis {
 }
 
 /// Why a request was refused.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RequestError {
     /// A size for an area the unit does not have
     NoSuchArea {
