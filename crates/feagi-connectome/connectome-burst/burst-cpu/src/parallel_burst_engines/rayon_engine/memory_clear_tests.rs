@@ -271,7 +271,7 @@ fn one_part_that_cannot_be_done_stops_all_of_it() {
         ModulatorKind::TransmissionGain,
         100.0,
         ModulatorStrength::Fixed,
-        ModulatorTiming::FollowsDriver,
+        ModulatorTiming::EVERY_FIRE,
     );
     let bundle = driving.bundle_of(INPUT, OTHER_SOURCE);
     modulate(&mut driving.engine, vec![(gain, bundle)], None);

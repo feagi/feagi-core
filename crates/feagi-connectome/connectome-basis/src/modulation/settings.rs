@@ -63,17 +63,21 @@ pub enum ModulatorStrength {
     Graded { full_scale: f32 },
 }
 
-/// How long the effect of one firing of the driver lasts
+/// How long the effect of one fire of the driver lasts
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModulatorTiming {
-    /// The signal is there in every burst in which the driver fires
-    FollowsDriver,
-    /// The driver is made to fire for `duration_bursts` bursts with the strength of the first, then
-    /// it rests for `rest_bursts` bursts, and at least one
-    Own {
-        duration_bursts: u16,
-        rest_bursts: u16,
-    },
+pub struct ModulatorTiming {
+    /// The bursts the signal is there, from the one the driver fired in. At least 1
+    pub duration_bursts: u16,
+    /// The bursts after the effect in which a fire of the driver starts nothing
+    pub pause_bursts: u16,
+}
+
+impl ModulatorTiming {
+    /// The signal is there in exactly the bursts the driver fires in
+    pub const EVERY_FIRE: Self = Self {
+        duration_bursts: 1,
+        pause_bursts: 0,
+    };
 }
 
 /// Why the settings of a modulator are refused
@@ -122,10 +126,7 @@ impl ModulatorSettings {
         if kind == ModulatorKind::MemoryFreeze && magnitude_percent <= 0.0 {
             return Err(ModulatorSettingsError::FreezeMagnitudeNotPositive);
         }
-        if let ModulatorTiming::Own {
-            duration_bursts: 0, ..
-        } = timing
-        {
+        if timing.duration_bursts == 0 {
             return Err(ModulatorSettingsError::DurationZero);
         }
         if let ModulatorStrength::Graded { full_scale } = strength {
@@ -158,10 +159,10 @@ impl ModulatorSettings {
         self.timing
     }
 
-    /// The signal of one burst: the magnitude as a fraction, times the strength. 0 if the driver
-    /// did not fire. `potential` is the charge the driver fired with and only matters if graded
-    pub fn signal(&self, driver_fired: bool, potential: f32) -> f32 {
-        if !driver_fired {
+    /// The signal of one burst: the magnitude as a fraction, times the strength. 0 without an effect.
+    /// `potential` is the charge the driver fired with and only matters if graded
+    pub fn signal(&self, is_in_effect: bool, potential: f32) -> f32 {
+        if !is_in_effect {
             return 0.0;
         }
         let strength = match self.strength {

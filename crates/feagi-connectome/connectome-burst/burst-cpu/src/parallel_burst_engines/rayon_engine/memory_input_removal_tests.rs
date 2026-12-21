@@ -162,7 +162,7 @@ fn a_twin_with_a_list_of_modulators_is_refused_for_the_list() {
     brain.add_twin(id::TWIN_S, SOURCE, id::MEMORY);
     let plan = ConnectomeReshapeStepModulationReplace {
         modulators: vec![ModulatorPlacement {
-            settings: ModulatorSettings::new(ModulatorKind::Leak, 50.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver).unwrap(),
+            settings: ModulatorSettings::new(ModulatorKind::Leak, 50.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE).unwrap(),
             driver: brain.area(id::INPUT),
             previous: None,
         }],

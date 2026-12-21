@@ -227,12 +227,13 @@ fn delayed(bursts: &[usize], delay: usize, end: usize) -> Vec<usize> {
 
 //endregion
 
-/// A neuron that a modulator makes fire for 2 bursts and then holds silent for 3, though its input goes on. The synapse
-/// that ends at it has to learn from what it did, not from what its input asked for
+/// A driver fires as its input makes it, not for as long as the effect of its modulator lasts, and not less while that pauses. The synapse
+/// that ends at it learns from what it did
 #[test]
-fn a_synapse_learns_from_a_neuron_that_a_modulator_holds_silent_as_from_one_that_rests() {
+fn a_modulator_does_not_change_what_its_driver_fires_or_what_a_synapse_learns_from_it() {
     const BURSTS: usize = 24;
     let source_fires = |burst: usize| burst % 7 != 3;
+    let input_fires = |burst: usize| burst % 6 != 4;
 
     let (fires, learned) = {
         let mut engine = new_engine();
@@ -244,16 +245,18 @@ fn a_synapse_learns_from_a_neuron_that_a_modulator_holds_silent_as_from_one_that
         connect(&mut engine, (input, 1), (driver, 1));
         let modulated = connect(&mut engine, (driver, 1), (spare, 1));
         let mapping = add_plastic_mapping(&mut engine, (source, 1), (driver, 1), learns(), |_| 100.0);
-        let timing = ModulatorTiming::Own {
+        let timing = ModulatorTiming {
             duration_bursts: 2,
-            rest_bursts: 3,
+            pause_bursts: 3,
         };
         let gate = modulator(driver, ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, timing);
         modulate(&mut engine, vec![(gate, modulated)], None);
         let mut fires = vec![];
         let mut learned = vec![];
         for burst in 0..BURSTS {
-            fire(&mut engine, &input, 0);
+            if input_fires(burst) {
+                fire(&mut engine, &input, 0);
+            }
             if source_fires(burst) {
                 fire(&mut engine, &source, 0);
             }
@@ -263,8 +266,8 @@ fn a_synapse_learns_from_a_neuron_that_a_modulator_holds_silent_as_from_one_that
         }
         (fires, learned)
     };
-    // Its input reaches it in burst 1, and would make it fire in every burst from then on
-    let expected: Vec<bool> = (0..BURSTS).map(|burst| burst >= 1 && (burst - 1) % 5 < 2).collect();
+    // Its input reaches it one burst later. With 2 bursts of effect and 3 of pause it would look different if the modulator decided
+    let expected: Vec<bool> = (0..BURSTS).map(|burst| burst >= 1 && input_fires(burst - 1)).collect();
     assert_eq!(fires, expected);
 
     // The same fires without any modulator
@@ -286,11 +289,8 @@ fn a_synapse_learns_from_a_neuron_that_a_modulator_holds_silent_as_from_one_that
             .collect::<Vec<_>>()
     };
     assert_eq!(learned, learned_from(&|burst| fires[burst]));
-    assert_ne!(
-        learned,
-        learned_from(&|burst| burst >= 1),
-        "the neuron was never silent as far as the synapse knows"
-    );
+    let as_the_effect = |burst: usize| burst >= 1 && (burst - 1) % 5 < 2;
+    assert_ne!(learned, learned_from(&as_the_effect), "what the synapse learns shows what the driver did");
 }
 
 /// A neuron that may fire 2 times in a row and then rests for 2 bursts, with a leak that tunes itself. The bursts it rests in are
@@ -406,7 +406,7 @@ fn a_graded_modulator_takes_the_charge_a_replay_gives_its_driver() {
     let spare = add_area(&mut engine, 1, 1.0);
     let modulated = connect(&mut engine, (source, 1), (spare, 1));
     let strength = ModulatorStrength::Graded { full_scale: FULL_SCALE };
-    let gain = modulator(twin, ModulatorKind::TransmissionGain, 100.0, strength, ModulatorTiming::FollowsDriver);
+    let gain = modulator(twin, ModulatorKind::TransmissionGain, 100.0, strength, ModulatorTiming::EVERY_FIRE);
     modulate(&mut engine, vec![(gain, modulated)], None);
 
     let first = 2;
@@ -445,7 +445,7 @@ fn a_modulator_keeps_a_memory_area_from_learning_what_fires_together_with_its_dr
         ModulatorKind::MemoryFormation,
         -100.0,
         ModulatorStrength::Fixed,
-        ModulatorTiming::FollowsDriver,
+        ModulatorTiming::EVERY_FIRE,
     );
     modulate(&mut engine, vec![], Some((blocks, memory)));
 
@@ -495,20 +495,20 @@ fn run_everything(threads: usize, asks: bool) -> (Vec<Vec<Vec<usize>>>, Vec<u32>
         connect(&mut engine, (input, 1), (driver, 1));
         let learning = add_plastic_mapping(&mut engine, (source, 5), (sums, 3), learns(), |place| 90.0 + place as f32);
         let replayed = connect(&mut engine, (twin, 5), (sums, 3));
-        let timing = ModulatorTiming::Own {
+        let timing = ModulatorTiming {
             duration_bursts: 4,
-            rest_bursts: 3,
+            pause_bursts: 3,
         };
         let gate = modulator(driver, ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, timing);
         let graded = ModulatorStrength::Graded { full_scale: 2.0 };
         // An area of 5 neurons that the memory area plays into, as a driver without a timing
-        let gain = modulator(twin, ModulatorKind::TransmissionGain, 100.0, graded, ModulatorTiming::FollowsDriver);
+        let gain = modulator(twin, ModulatorKind::TransmissionGain, 100.0, graded, ModulatorTiming::EVERY_FIRE);
         let blocks = modulator(
             sums,
             ModulatorKind::MemoryFormation,
             -100.0,
             ModulatorStrength::Fixed,
-            ModulatorTiming::FollowsDriver,
+            ModulatorTiming::EVERY_FIRE,
         );
         modulate(&mut engine, vec![(gate, learning.axon_bundle), (gain, replayed)], Some((blocks, memory)));
 

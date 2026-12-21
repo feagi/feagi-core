@@ -359,7 +359,7 @@ pub struct ConnectomeReshapeStepModulationReplace<FIQ: FeagiIndexQuantization> {
 /// One modulator of a plan
 pub struct ModulatorPlacement<FIQ: FeagiIndexQuantization> {
     pub settings: ModulatorSettings,
-    /// The area whose fires are its signal. With a timing of its own, it has exactly one neuron
+    /// The area it watches. It has fired if any of its neurons did
     pub driver: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     /// Its position before this edit, so that a running effect continues. None: it is new
     pub previous: Option<ModulatorIndex<FIQ::CorticalAreaIndexCountQuant>>,
@@ -469,12 +469,8 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     ModulationUnknownPrevious(ModulatorIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("The modulator plan names the previous position {0} twice. Nothing was changed")]
     ModulationPreviousNamedTwice(ModulatorIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("A modulator with its own timing needs a driver of exactly one neuron, and area {0} has not. Nothing was changed")]
-    ModulationDriverNeedsOneNeuron(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Area {0} has a neuron model that has no modulators. Nothing was changed")]
     ModulationNeuronModelHasNone(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("A driver can have the timing of one modulator only. Area {0} has two. Nothing was changed")]
-    ModulationDriverHasTwoTimings(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("A target names list 0, which holds no modulators. Nothing was changed")]
     ModulationTargetListIsNone,
     #[error("A target names a list that does not exist, or that holds no modulator of a kind that acts on it. Nothing was changed")]

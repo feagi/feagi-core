@@ -938,8 +938,8 @@ pub(super) fn world(with_x: bool, chance: bool) -> Brain {
     let driver = brain.area(id::DRIVER);
     let own = brain.area(id::BLOCK);
     let graded = ModulatorStrength::Graded { full_scale: 2.0 };
-    let gain = modulator(driver, ModulatorKind::TransmissionGain, 100.0, graded, ModulatorTiming::FollowsDriver);
-    let blocks = modulator(own, ModulatorKind::MemoryFormation, -100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver);
+    let gain = modulator(driver, ModulatorKind::TransmissionGain, 100.0, graded, ModulatorTiming::EVERY_FIRE);
+    let blocks = modulator(own, ModulatorKind::MemoryFormation, -100.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE);
     let gained = brain.bundle_of(id::INPUT, id::R);
     let memory = brain.area(id::MEMORY);
     modulate(&mut brain.engine, vec![(gain, gained)], Some((blocks, memory)));
@@ -1253,7 +1253,7 @@ pub(super) fn refusals() -> Refusals {
     brain.add_twin(id::TWIN_S, FREE_SOURCE, id::MEMORY);
 
     let placement = |driver: usize, kind: ModulatorKind| ModulatorPlacement::<Fiq> {
-        settings: ModulatorSettings::new(kind, 50.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver).unwrap(),
+        settings: ModulatorSettings::new(kind, 50.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE).unwrap(),
         driver: brain.area(driver),
         previous: None,
     };

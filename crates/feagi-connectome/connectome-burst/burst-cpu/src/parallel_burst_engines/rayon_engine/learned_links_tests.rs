@@ -904,7 +904,7 @@ fn freeze_case(frozen: Option<usize>, by_modulator: bool) -> (Vec<LinkRow>, Vec<
                 ModulatorKind::MemoryFreeze,
                 100.0,
                 ModulatorStrength::Fixed,
-                ModulatorTiming::FollowsDriver,
+                ModulatorTiming::EVERY_FIRE,
             );
             let target = brain.area(end);
             super::combined_tests::modulate(&mut brain.engine, vec![], Some((modulator, target)));
@@ -1117,7 +1117,7 @@ fn a_memory_area_with_learned_mappings_takes_a_formation_modulator_and_keeps_its
         ModulatorKind::MemoryFormation,
         -100.0,
         ModulatorStrength::Fixed,
-        ModulatorTiming::FollowsDriver,
+        ModulatorTiming::EVERY_FIRE,
     );
     let target = brain.area(MEM);
     super::combined_tests::modulate(&mut brain.engine, vec![], Some((modulator, target)));

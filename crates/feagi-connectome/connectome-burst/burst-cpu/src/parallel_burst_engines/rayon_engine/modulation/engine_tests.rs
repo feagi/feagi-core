@@ -471,7 +471,7 @@ fn the_golden_traces_come_out_bit_for_bit_through_real_bursts() {
                     kind_of(&modulator.kind),
                     modulator.magnitude_percent,
                     strength,
-                    ModulatorTiming::FollowsDriver,
+                    ModulatorTiming::EVERY_FIRE,
                 ),
                 driver,
                 None,
@@ -514,9 +514,9 @@ fn the_golden_traces_come_out_bit_for_bit_through_real_bursts() {
 
 //region Duration and rest
 
-/// The fires of a driver that gets input in every burst: `D` of them, then `max(rest, 1)` silent, and so on. It fires in
-/// burst 1 first, as the power neuron reaches it at the end of burst 0
-fn driver_fires_with_timing(duration: u16, rest: u16, bursts: usize) -> (Vec<bool>, Vec<f32>) {
+/// A gate whose driver gets input in every burst from burst 1 on, as the power neuron reaches it at the end of burst 0. Gives what the
+/// driver fired, whether the modulator was in effect, and what the target behind the gate got, by burst
+fn gate_with_timing(duration: u16, pause: u16, bursts: usize) -> (Vec<bool>, Vec<bool>, Vec<f32>) {
     let mut rig = Rig::new(1);
     let source = rig.add_power(0.5);
     let target = rig.add_legacy(
@@ -532,47 +532,67 @@ fn driver_fires_with_timing(duration: u16, rest: u16, bursts: usize) -> (Vec<boo
         ModulatorKind::Gate,
         100.0,
         ModulatorStrength::Fixed,
-        ModulatorTiming::Own {
+        ModulatorTiming {
             duration_bursts: duration,
-            rest_bursts: rest,
+            pause_bursts: pause,
         },
     );
-    rig.replace(plan(vec![placement(gate, driver, None)], vec![vec![0]], vec![(bundle, 1)]))
-        .unwrap();
-    let mut fired = Vec::new();
-    let mut received = Vec::new();
+    rig.replace(plan(vec![placement(gate, driver, None)], vec![vec![0]], vec![(bundle, 1)])).unwrap();
+    let (mut fired, mut in_effect, mut received) = (Vec::new(), Vec::new(), Vec::new());
     for _ in 0..bursts {
         rig.run_burst();
         fired.push(rig.fires(driver)[0]);
+        in_effect.push(rig.engine.rayon_data.modulation.signals()[0].signal == 1.0);
         received.push(rig.charge(target));
     }
-    (fired, received)
+    (fired, in_effect, received)
 }
 
 #[test]
-fn a_driver_fires_for_the_duration_then_rests_for_at_least_one_burst() {
-    for duration in [1u16, 5, 20] {
-        for rest in [0u16, 3] {
-            let bursts = 100;
-            let (fired, received) = driver_fires_with_timing(duration, rest, bursts);
-            let mut expected = vec![false]; // burst 0: the power neuron fires, nothing reached the driver yet
-            while expected.len() < bursts {
-                expected.extend(std::iter::repeat_n(true, duration as usize));
-                expected.extend(std::iter::repeat_n(false, rest.max(1) as usize));
-            }
-            expected.truncate(bursts);
-            assert_eq!(fired, expected, "duration {duration}, rest {rest}");
-            // The gate is open in the burst after each fire of the driver, and the target gets the power's 0.5 then
-            for burst in 1..bursts {
-                let expect = if expected[burst - 1] { 0.5f32 } else { 0.0 };
-                assert_eq!(
-                    received[burst].to_bits(),
-                    expect.to_bits(),
-                    "received in burst {burst}, duration {duration}, rest {rest}"
-                );
+fn an_effect_lasts_for_its_duration_then_pauses_and_the_driver_fires_on() {
+    for (duration, pause) in [(1, 0), (1, 1), (1, 3), (5, 0), (5, 1), (5, 3), (20, 1), (20, 3)] {
+        let bursts = 100;
+        let (fired, in_effect, received) = gate_with_timing(duration, pause, bursts);
+        let mut expected = vec![false]; // burst 0: the power neuron fires, nothing reached the driver yet
+        while expected.len() < bursts {
+            expected.extend(std::iter::repeat_n(true, duration as usize));
+            expected.extend(std::iter::repeat_n(false, pause as usize));
+        }
+        expected.truncate(bursts);
+        assert_eq!(in_effect, expected, "duration {duration}, pause {pause}");
+        // Only its input decides what the driver does
+        assert_eq!(fired, (0..bursts).map(|burst| burst >= 1).collect::<Vec<_>>(), "duration {duration}, pause {pause}");
+        // The gate is open in the burst after each burst of effect, and the target gets the power's 0.5 then
+        for burst in 1..bursts {
+            let expect = if expected[burst - 1] { 0.5f32 } else { 0.0 };
+            assert_eq!(received[burst].to_bits(), expect.to_bits(), "received in burst {burst}, duration {duration}, pause {pause}");
+        }
+    }
+}
+
+/// An area that drives with a duration of 1 and no pause, as every existing area does: each of its fires counts, also those in a row. A
+/// pause of even one burst would lose every second one of them
+#[test]
+fn every_fire_of_a_driver_without_a_pause_counts() {
+    let mut rig = Rig::new(1);
+    let fires_in = [2, 3, 4, 6, 9, 10, 11, 12, 15, 17, 18, 22];
+    let driver = rig.add_driver_that_fires_in(&fires_in, 1.0);
+    let reward = settings(ModulatorKind::Reward, 100.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE);
+    let with_a_pause = settings(ModulatorKind::Reward, 100.0, ModulatorStrength::Fixed, ModulatorTiming { duration_bursts: 1, pause_bursts: 1 });
+    // Both on the same driver, each with a timing of its own
+    rig.replace(plan(vec![placement(reward, driver, None), placement(with_a_pause, driver, None)], vec![], vec![])).unwrap();
+    let mut in_effect = [vec![], vec![]];
+    for burst in 0..25 {
+        rig.run_burst();
+        assert_eq!(rig.fires(driver)[0], fires_in.contains(&burst), "burst {burst}");
+        for (signal, bursts) in rig.engine.rayon_data.modulation.signals().iter().zip(&mut in_effect) {
+            if signal.signal > 0.0 {
+                bursts.push(burst);
             }
         }
     }
+    assert_eq!(in_effect[0], fires_in);
+    assert_eq!(in_effect[1], [2, 4, 6, 9, 11, 15, 17, 22]);
 }
 
 //endregion
@@ -594,7 +614,7 @@ fn a_gate_is_closed_in_the_first_burst_after_it_is_set() {
     let bundle = rig.connect(source, target, 1.0);
     let driver = rig.add_driver_that_fires_in(&[1000], 1.0);
     // While loading: the plan is set before any burst
-    let gate = settings(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver);
+    let gate = settings(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE);
     assert_eq!(rig.mapping_level(0).transmission(), ModulatedStrength::Open);
     rig.replace(plan(vec![placement(gate, driver, None)], vec![vec![0]], vec![(bundle, 1)]))
         .unwrap();
@@ -643,9 +663,9 @@ fn a_replace_in_the_middle_of_an_effect_keeps_it_running() {
             ModulatorKind::Gate,
             100.0,
             ModulatorStrength::Fixed,
-            ModulatorTiming::Own {
+            ModulatorTiming {
                 duration_bursts: 20,
-                rest_bursts: 3,
+                pause_bursts: 3,
             },
         );
         rig.replace(plan(vec![placement(timed, driver, None)], vec![vec![0]], vec![(bundle, 1)]))
@@ -658,7 +678,7 @@ fn a_replace_in_the_middle_of_an_effect_keeps_it_running() {
                     ModulatorKind::TransmissionGain,
                     50.0,
                     ModulatorStrength::Fixed,
-                    ModulatorTiming::FollowsDriver,
+                    ModulatorTiming::EVERY_FIRE,
                 );
                 let result = rig.replace(plan(
                     vec![placement(extra, other, None), placement(timed, driver, Some(0))],
@@ -668,7 +688,8 @@ fn a_replace_in_the_middle_of_an_effect_keeps_it_running() {
                 result.unwrap();
             }
             rig.run_burst();
-            history.push((rig.fires(driver)[0], rig.charge(target).to_bits()));
+            let in_effect = rig.engine.rayon_data.modulation.signals().last().unwrap().signal > 0.0;
+            history.push((in_effect, rig.charge(target).to_bits()));
         }
         history
     };
@@ -676,11 +697,11 @@ fn a_replace_in_the_middle_of_an_effect_keeps_it_running() {
     // Burst 10 is in the middle of the 20 of the effect. The second modulator does not change what the gate does
     let replaced = run(Some(10));
     assert_eq!(
-        uninterrupted.iter().map(|(fired, _)| *fired).collect::<Vec<_>>(),
-        replaced.iter().map(|(fired, _)| *fired).collect::<Vec<_>>()
+        uninterrupted.iter().map(|(in_effect, _)| *in_effect).collect::<Vec<_>>(),
+        replaced.iter().map(|(in_effect, _)| *in_effect).collect::<Vec<_>>()
     );
-    assert!(uninterrupted[1..21].iter().all(|(fired, _)| *fired), "the effect is 20 bursts long");
-    assert!(!uninterrupted[21].0, "then it rests");
+    assert!(uninterrupted[1..21].iter().all(|(in_effect, _)| *in_effect), "the effect is 20 bursts long");
+    assert!(!uninterrupted[21].0, "then it pauses");
     // The gain starts at the burst the other driver fires in, so the target's charge can only differ from there on
     for burst in 0..10 {
         assert_eq!(uninterrupted[burst], replaced[burst], "burst {burst}");
@@ -702,7 +723,7 @@ fn only_the_gated_mapping_stops() {
     let gated = rig.connect(source, target, 1.0);
     let _free = rig.connect(source, target, 0.25);
     let driver = rig.add_driver_that_fires_in(&[6], 1.0);
-    let gate = settings(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver);
+    let gate = settings(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE);
     rig.replace(plan(vec![placement(gate, driver, None)], vec![vec![0]], vec![(gated, 1)]))
         .unwrap();
     let mut received = Vec::new();
@@ -725,7 +746,7 @@ fn a_mapping_that_closes_delivers_nothing_and_not_the_burst_before() {
     let target = rig.add_legacy(Legacy { threshold: 1.0e9, ..Legacy::default() }, None);
     let bundle = rig.connect(source, target, 1.0);
     let driver = rig.add_driver_that_fires_in(&[6], 1.0);
-    let gate = settings(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver);
+    let gate = settings(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE);
     rig.replace(plan(vec![placement(gate, driver, None)], vec![vec![0]], vec![(bundle, 1)])).unwrap();
     let received: Vec<f32> = (0..11)
         .map(|_| {
@@ -755,30 +776,14 @@ fn every_refusal_changes_nothing() {
         },
         None,
     );
-    let wide = rig.add_legacy(
-        Legacy {
-            neurons: 2,
-            ..Legacy::default()
-        },
-        None,
-    );
     let bundle = rig.connect(source, target, 1.0);
     let driver = rig.add_driver_that_fires_in(&[3, 9], 1.0);
-    let gate = settings(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver);
-    let timed = settings(
-        ModulatorKind::Gate,
-        100.0,
-        ModulatorStrength::Fixed,
-        ModulatorTiming::Own {
-            duration_bursts: 2,
-            rest_bursts: 1,
-        },
-    );
+    let gate = settings(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE);
     rig.replace(plan(vec![placement(gate, driver, None)], vec![vec![0]], vec![(bundle, 1)]))
         .unwrap();
     rig.run_burst();
     let before = rig.fingerprint();
-    let memory_freeze = settings(ModulatorKind::MemoryFreeze, 100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver);
+    let memory_freeze = settings(ModulatorKind::MemoryFreeze, 100.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE);
     let missing_area = Area::quant_from_usize_unchecked(500);
     let missing_bundle = Bundle::quant_from_usize_unchecked(500);
 
@@ -808,11 +813,6 @@ fn every_refusal_changes_nothing() {
         |e| matches!(e, ConnectomeReshapeError::ModulationPreviousNamedTwice(_)),
     ));
     refused.push((
-        "a timing of its own on a driver of two neurons",
-        plan(vec![placement(timed, wide, None)], vec![vec![0]], vec![(bundle, 1)]),
-        |e| matches!(e, ConnectomeReshapeError::ModulationDriverNeedsOneNeuron(_)),
-    ));
-    refused.push((
         "a mapping on list 0",
         plan(vec![placement(gate, driver, None)], vec![vec![0]], vec![(bundle, 0)]),
         |e| matches!(e, ConnectomeReshapeError::ModulationTargetListIsNone),
@@ -834,12 +834,6 @@ fn every_refusal_changes_nothing() {
         ordinary_area_with_a_freeze,
         |e| matches!(e, ConnectomeReshapeError::ModulationTargetListDoesNotFit),
     ));
-    let single = settings(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::Own { duration_bursts: 2, rest_bursts: 1 });
-    refused.push((
-        "two timings of their own on one driver",
-        plan(vec![placement(single, driver, None), placement(timed, driver, None)], vec![vec![0, 1]], vec![(bundle, 1)]),
-        |e| matches!(e, ConnectomeReshapeError::ModulationDriverHasTwoTimings(_)),
-    ));
     refused.push((
         "a driver that does not exist",
         plan(vec![placement(gate, missing_area, None)], vec![vec![0]], vec![(bundle, 1)]),
@@ -850,7 +844,7 @@ fn every_refusal_changes_nothing() {
         ModulatorKind::FiringThreshold,
         50.0,
         ModulatorStrength::Fixed,
-        ModulatorTiming::FollowsDriver,
+        ModulatorTiming::EVERY_FIRE,
     );
     area_of_another_model.modulators = vec![placement(threshold, driver, None)];
     area_of_another_model.lists = vec![vec![ModulatorIndex::new(0)]];
@@ -883,10 +877,6 @@ fn every_refusal_changes_nothing() {
         assert!(!error.is_corrupted(), "{what}");
         assert_eq!(rig.fingerprint(), before, "{what} changed something");
     }
-    // A modulator without a timing of its own may share the driver of one with a timing
-    let shared = plan(vec![placement(gate, driver, None), placement(single, driver, None)], vec![vec![0, 1]], vec![(bundle, 1)]);
-    rig.replace(shared).unwrap();
-    rig.replace(plan(vec![placement(gate, driver, None)], vec![vec![0]], vec![(bundle, 1)])).unwrap();
     // And the engine still does what it did: the level of the burst after the driver fired in burst 3 is read after burst 3 ran
     let mut open = Vec::new();
     for _ in 0..5 {
@@ -904,7 +894,7 @@ fn every_refusal_changes_nothing() {
 fn memory_levels_follow_their_drivers_without_a_memory_area() {
     let mut rig = Rig::new(1);
     let driver = rig.add_driver_that_fires_in(&[4], 1.0);
-    let freeze = settings(ModulatorKind::MemoryFreeze, 100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver);
+    let freeze = settings(ModulatorKind::MemoryFreeze, 100.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE);
     rig.replace(plan(vec![placement(freeze, driver, None)], vec![vec![0]], vec![])).unwrap();
     let frozen: Vec<bool> = (0..7)
         .map(|_| {
@@ -916,31 +906,35 @@ fn memory_levels_follow_their_drivers_without_a_memory_area() {
     assert_eq!(frozen, vec![false, false, false, false, true, false, false]);
 }
 
-/// A driver that rests and is stimulated fires anyway: its signal counts in that burst, no new effect starts and the rest
-/// does not count down in it
+/// A driver of any size starts the effect when any of its neurons fires, and one that is made to fire in the pause starts nothing, while the
+/// pause counts on
 #[test]
-fn a_driver_stimulated_while_it_rests_counts_for_that_burst_only() {
+fn a_driver_of_several_neurons_that_is_made_to_fire_in_the_pause_starts_nothing() {
     let mut rig = Rig::new(1);
     let source = rig.add_power(0.5);
     let target = rig.add_legacy(Legacy { threshold: 1.0e9, ..Legacy::default() }, None);
     let bundle = rig.connect(source, target, 1.0);
-    let driver = rig.add_driver_fed_by_power();
-    let gate = settings(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::Own { duration_bursts: 2, rest_bursts: 3 });
+    let driver = rig.add_legacy(Legacy { neurons: 3, ..Legacy::default() }, None);
+    let gate = settings(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming { duration_bursts: 2, pause_bursts: 3 });
     rig.replace(plan(vec![placement(gate, driver, None)], vec![vec![0]], vec![(bundle, 1)])).unwrap();
-    let mut fired = Vec::new();
     let mut open = Vec::new();
-    for burst in 0..11 {
-        if burst == 4 {
-            let neuron = NeuronSignal { neuron: CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(0), potential: 1.0 };
+    for burst in 0..14 {
+        // Burst 1 starts the effect, 2 is in it, 3 to 5 are the pause with a fire in 4, and 6 starts the next one
+        let neuron = match burst {
+            1 => Some(2),
+            4 => Some(0),
+            6 | 13 => Some(1),
+            _ => None,
+        };
+        if let Some(neuron) = neuron {
+            let neuron = NeuronSignal { neuron: CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron), potential: 1.0 };
             rig.engine.force_neurons_to_fire(driver, &[neuron]).unwrap();
         }
         rig.run_burst();
-        fired.push(rig.fires(driver)[0]);
+        assert_eq!(rig.fires(driver).contains(&true), neuron.is_some(), "burst {burst}");
         open.push(!rig.mapping_level(1).transmission().is_closed());
     }
-    // Fires in 1 and 2, rests in 3, is stimulated in 4, rests in 5 and 6 (3 bursts of rest, the stimulated one not counted), fires from 7
-    assert_eq!(fired, vec![false, true, true, false, true, false, false, true, true, false, false]);
-    assert_eq!(open, vec![false, true, true, false, true, false, false, true, true, false, false]);
+    assert_eq!(open, (0..14).map(|burst| [1, 2, 6, 7, 13].contains(&burst)).collect::<Vec<_>>());
 }
 
 //region Threads
@@ -1005,9 +999,9 @@ fn threads_do_not_change_fires_or_levels() {
                         ModulatorKind::Gate,
                         100.0,
                         ModulatorStrength::Fixed,
-                        ModulatorTiming::Own {
+                        ModulatorTiming {
                             duration_bursts: 7,
-                            rest_bursts: 5,
+                            pause_bursts: 5,
                         },
                     ),
                     timed_driver,
@@ -1018,18 +1012,18 @@ fn threads_do_not_change_fires_or_levels() {
                         ModulatorKind::TransmissionGain,
                         80.0,
                         ModulatorStrength::Graded { full_scale: 1.0 },
-                        ModulatorTiming::FollowsDriver,
+                        ModulatorTiming::EVERY_FIRE,
                     ),
                     late,
                     None,
                 ),
                 placement(
-                    settings(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver),
+                    settings(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE),
                     follower,
                     None,
                 ),
                 placement(
-                    settings(ModulatorKind::Reward, -100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver),
+                    settings(ModulatorKind::Reward, -100.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE),
                     late,
                     None,
                 ),

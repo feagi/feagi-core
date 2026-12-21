@@ -1,5 +1,8 @@
-//! Circuits recorded with the old engine (`RustNPU`, in the comparison program), replayed on the new one: the same fires in
-//! every burst. Each file holds the circuit, what plays into it, and the fires of the old engine
+//! Circuits recorded with the old engine (`RustNPU`, in the comparison program), replayed on the new one. Each file holds the circuit,
+//! what plays into it, and the fires of the old engine
+//!
+//! The old engine made a driver fire for as long as the effect lasted. Here it fires as its input makes it, and the modulator counts. So the
+//! fires of the old driver are compared with the signal, burst by burst, and those of all other areas with the fires here
 //!
 //! 1. `modulators-gate.json`: a gate whose driver follows its input
 //! 2. `modulators-gain-with-gate.json`: a gain and a gate, on mappings of the same circuit
@@ -239,7 +242,8 @@ impl New {
     }
 }
 
-fn run_new(spec: &Spec) -> Vec<Vec<bool>> {
+/// Per burst, what fired, with the drivers after the circuit, and which modulators were in effect
+fn run_new(spec: &Spec) -> Vec<(Vec<bool>, Vec<bool>)> {
     let (transmitter, receiver): (_, AllocVisualizationReceiver<Fiq>) = FeagiChannelAllocBuilder::create_channels(2);
     let engine = block_on_thread(<Engine as BurstEngine<Fiq, Visualization>>::init_burst_engine(
         CPURayonBurstEngineInitParameters { run_seed: 1, ..Default::default() },
@@ -348,11 +352,12 @@ fn run_new(spec: &Spec) -> Vec<Vec<bool>> {
                 m.magnitude_percent,
                 ModulatorStrength::Fixed,
                 match m.timing {
-                    Some((duration_bursts, rest_bursts)) => ModulatorTiming::Own {
+                    // A driver with a duration rested for at least one burst
+                    Some((duration_bursts, rest)) => ModulatorTiming {
                         duration_bursts,
-                        rest_bursts,
+                        pause_bursts: rest.max(1),
                     },
-                    None => ModulatorTiming::FollowsDriver,
+                    None => ModulatorTiming::EVERY_FIRE,
                 },
             )
             .unwrap(),
@@ -393,7 +398,9 @@ fn run_new(spec: &Spec) -> Vec<Vec<bool>> {
                 row.push((data.bit_data.store()[start + neuron / 8] >> (neuron % 8)) & 1 == 1);
             }
         }
-        out.push(row);
+        let (_, connectome) = new.engine.get_connectome_allocator_and_connectome_data();
+        let in_effect = connectome.modulation.signals().iter().map(|signal| signal.signal != 0.0).collect();
+        out.push((row, in_effect));
     }
     out
 }
@@ -420,10 +427,14 @@ fn replay(file: &str) {
     let new = run_new(&spec);
     assert_eq!(new.len(), spec.old_fires.len());
     let mut fires = 0;
-    for (burst, (new, old)) in new.iter().zip(&spec.old_fires).enumerate() {
+    for (burst, ((fired, in_effect), old)) in new.iter().zip(&spec.old_fires).enumerate() {
         let old = flat(&spec, old);
         fires += old.iter().filter(|fired| **fired).count();
-        assert_eq!(new, &old, "{file}, burst {burst}");
+        let circuit = old.len() - spec.modulators.len();
+        assert_eq!(fired[..circuit], old[..circuit], "{file}, burst {burst}: the circuit");
+        assert_eq!(in_effect, &old[circuit..], "{file}, burst {burst}: the modulators");
+        let stimulated: Vec<bool> = spec.modulators.iter().map(|m| m.driver_input_bursts.contains(&burst)).collect();
+        assert_eq!(fired[circuit..], stimulated, "{file}, burst {burst}: the drivers");
     }
     assert!(fires > 100, "the recording does something: {fires} fires");
 }

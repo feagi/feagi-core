@@ -1,5 +1,4 @@
-//! The modulators of the CPU engine: the phase that works out their signals, the gate and gain of synapses, and what drivers are told
-//! to do
+//! The modulators of the CPU engine: the phase that works out their signals, and the gate and gain of synapses
 //!
 //! Everything that reads the signals reads the ones the phase wrote last. Only [`RayonModulation::step`] and the edit that replaces the
 //! modulators write them, between bursts or between the synapses and the consolidation. No locks, no atomics and no allocation per
@@ -8,18 +7,15 @@
 #[cfg(feature = "allow-reshape-edits")]
 use super::connectome::RayonConnectome;
 use super::connectome::{with_neuron_model, RayonNeuronModel};
-use crate::modulator_dynamics::{ModulationLevels, ModulatorSignal};
+use crate::modulator_dynamics::{step_modulator, ModulationLevels, ModulatorSignal};
 use crate::shared_structs::PerNeuronUbiquitousFlags;
 #[cfg(feature = "allow-reshape-edits")]
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantModulationReplace, ConnectomeReshapeStepModulationReplace,
 };
 #[cfg(feature = "allow-reshape-edits")]
-use connectome_basis::modulation::{ModulatorKind, ModulatorTarget, ModulatorTiming};
-use connectome_basis::modulation::{
-    step_modulator, DriverCommand, DriverFiring, ModulatedStrength, ModulatorIndex, ModulatorListIndex, ModulatorSettings, ModulatorState,
-    ModulatorStrength,
-};
+use connectome_basis::modulation::{ModulatorKind, ModulatorTarget};
+use connectome_basis::modulation::{ModulatedStrength, ModulatorIndex, ModulatorListIndex, ModulatorSettings, ModulatorState, ModulatorStrength};
 #[cfg(feature = "allow-reshape-edits")]
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::NeuronModelNeuronQuantIndex;
@@ -112,6 +108,11 @@ impl RayonModulation {
         ModulationLevels::new(&self.signals, &self.list_starts, &self.entries)
     }
 
+    /// What each modulator says, by its position in the edit that set them
+    pub fn signals(&self) -> &[ModulatorSignal] {
+        &self.signals
+    }
+
     /// Whether the connectome has no modulators at all, in which case their phase has nothing to do
     pub fn is_empty(&self) -> bool {
         self.modulators.is_empty()
@@ -151,9 +152,8 @@ impl RayonModulation {
         }
     }
 
-    /// The phase: what the driver of each modulator did in this burst becomes its signal, and drivers with a timing of their own are
-    /// told what to do. `flags` are those of all neurons of the engine
-    pub(super) fn step(&mut self, flags: &mut [PerNeuronUbiquitousFlags]) {
+    /// The phase: what the driver of each modulator did in this burst becomes its signal. `flags` are those of all neurons of the engine
+    pub(super) fn step(&mut self, flags: &[PerNeuronUbiquitousFlags]) {
         // Each driver area is looked at once, however many modulators it drives
         for area in &mut self.driver_areas {
             area.first_fired = flags[area.engine_start..area.engine_start + area.number_neurons]
@@ -162,23 +162,12 @@ impl RayonModulation {
         }
         for (((settings, state), &driver), signal) in self.modulators.iter().zip(&mut self.states).zip(&self.drivers).zip(&mut self.signals) {
             let area = &self.driver_areas[driver];
-            let firing = match (area.first_fired, settings.strength(), area.charges_start) {
-                (None, _, _) => DriverFiring::SILENT,
-                (Some(local), ModulatorStrength::Graded { .. }, Some(start)) => DriverFiring {
-                    fired: true,
-                    potential: self.charges[start + local],
-                },
-                (Some(_), _, _) => DriverFiring { fired: true, potential: 0.0 },
-            };
-            let command;
-            (signal.signal, command) = step_modulator(settings, state, &firing);
-            // Only drivers with a timing of their own are ever told anything, and they have one neuron
-            let flags = &mut flags[area.engine_start];
-            match command {
-                DriverCommand::Free => {}
-                DriverCommand::Fire => flags.set_scratch_is_forced_to_fire(true),
-                DriverCommand::Rest => flags.set_scratch_is_held_silent(true),
-            }
+            let fired = area.first_fired.map(|local| match (settings.strength(), area.charges_start) {
+                (ModulatorStrength::Graded { .. }, Some(start)) => self.charges[start + local],
+                _ => 0.0,
+            });
+            let is_in_effect = step_modulator(state, settings.timing(), fired);
+            signal.signal = settings.signal(is_in_effect, state.held_potential);
         }
     }
 }
@@ -207,20 +196,8 @@ pub(super) fn replace<FIQ: FeagiIndexQuantization>(
     //region Checks
     // Where each modulator was must exist, and must not be claimed twice
     let mut claimed = vec![false; old.modulators.len()];
-    // Two timings of their own on one driver would give it contradicting commands
-    let mut timed_drivers: Vec<usize> = Vec::new();
     for placement in &step.modulators {
-        let driver = area_of(&placement.driver)?;
-        if matches!(placement.settings.timing(), ModulatorTiming::Own { .. }) {
-            if timed_drivers.contains(&placement.driver.quant_to_usize()) {
-                return Err(ConnectomeReshapeError::ModulationDriverHasTwoTimings(placement.driver));
-            }
-            timed_drivers.push(placement.driver.quant_to_usize());
-        }
-        let (start, end) = driver.occupied_phase_2_engine_neuron_slots;
-        if matches!(placement.settings.timing(), ModulatorTiming::Own { .. }) && end.quant_to_usize() - start.quant_to_usize() != 1 {
-            return Err(ConnectomeReshapeError::ModulationDriverNeedsOneNeuron(placement.driver));
-        }
+        area_of(&placement.driver)?;
         if let Some(previous) = placement.previous {
             match claimed.get_mut(previous.quant_to_usize()) {
                 None => return Err(ConnectomeReshapeError::ModulationUnknownPrevious(previous)),

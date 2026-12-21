@@ -387,7 +387,7 @@ impl Brain {
 
     /// Subscribes the area to a `memory.formation` modulator of -100%, which follows the fires of `driver`
     fn close_formation(&mut self, memory: &Memory, driver: &Area) {
-        let settings = ModulatorSettings::new(ModulatorKind::MemoryFormation, -100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver).unwrap();
+        let settings = ModulatorSettings::new(ModulatorKind::MemoryFormation, -100.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE).unwrap();
         let replace = ConnectomeReshapeStepModulationReplace {
             modulators: vec![ModulatorPlacement { settings, driver: driver.index, previous: None }],
             lists: vec![vec![ModulatorIndex::new(0)]],

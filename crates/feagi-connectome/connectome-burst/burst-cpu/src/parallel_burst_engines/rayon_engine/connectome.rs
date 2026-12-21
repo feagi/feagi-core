@@ -513,7 +513,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         if self.modulation.is_empty() {
             return;
         }
-        self.modulation.step(self.phase_2_neuron_dynamics.neuron_flags.store_mut().as_mut_slice());
+        self.modulation.step(self.phase_2_neuron_dynamics.neuron_flags.store().as_slice());
     }
 
     /// Axon bundles with data of their own prepare this burst for their synapses, such as how those learn.

@@ -1,10 +1,9 @@
 //! What modulators do, without an engine: the golden traces of the previous engine, how the signals of a list add up, and how long
 //! effects last
 
-use burst_cpu::modulator_dynamics::{MappingModulation, MemoryModulation, ModulationLevels, ModulatorSignal, NeuronModulation};
+use burst_cpu::modulator_dynamics::{step_modulator, MappingModulation, MemoryModulation, ModulationLevels, ModulatorSignal, NeuronModulation};
 use connectome_basis::modulation::{
-    step_modulator, DriverCommand, DriverFiring, ModulatedStrength, ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorState,
-    ModulatorStrength, ModulatorTiming,
+    ModulatedStrength, ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorState, ModulatorStrength, ModulatorTiming,
 };
 use serde::Deserialize;
 
@@ -67,13 +66,12 @@ fn settings_of(m: &TraceModulator) -> ModulatorSettings {
         kind_of(&m.kind),
         m.magnitude_percent,
         strength,
-        ModulatorTiming::FollowsDriver,
+        ModulatorTiming::EVERY_FIRE,
     )
     .unwrap()
 }
 
 type List = ModulatorListIndex<u32>;
-const FIRED: DriverFiring = DriverFiring { fired: true, potential: 1.0 };
 
 /// The levels of list 1, which holds all of these, in their order
 fn on_one_list<T>(signals: &[ModulatorSignal], read: impl Fn(ModulationLevels<'_>, List) -> T) -> T {
@@ -104,8 +102,9 @@ fn run_trace(trace: &Trace) -> Vec<(u32, u32, u32, u32)> {
             transmission.apply(trace.settings.source_psp).to_bits(),
         ));
         for (((settings, state), signal), m) in modulators.iter().zip(&mut states).zip(&mut signals).zip(&trace.settings.modulators) {
-            let firing = DriverFiring { fired: m.fire_bursts.contains(&burst), potential: m.driver_potential };
-            signal.signal = step_modulator(settings, state, &firing).0;
+            let fired = m.fire_bursts.contains(&burst).then_some(m.driver_potential);
+            let is_in_effect = step_modulator(state, settings.timing(), fired);
+            signal.signal = settings.signal(is_in_effect, state.held_potential);
         }
     }
     out
@@ -135,7 +134,7 @@ fn modulator_levels_match_the_golden_traces_bit_for_bit() {
 }
 
 fn plain(kind: ModulatorKind, magnitude: f32) -> ModulatorSettings {
-    ModulatorSettings::new(kind, magnitude, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver).unwrap()
+    ModulatorSettings::new(kind, magnitude, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE).unwrap()
 }
 
 #[test]
@@ -154,14 +153,14 @@ fn strength_from_factor() {
 fn settings_are_checked() {
     use connectome_basis::modulation::ModulatorSettingsError as E;
     let fixed = ModulatorStrength::Fixed;
-    let follows = ModulatorTiming::FollowsDriver;
+    let follows = ModulatorTiming::EVERY_FIRE;
     let make = |kind, magnitude, strength, timing| ModulatorSettings::new(kind, magnitude, strength, timing);
     assert_eq!(make(ModulatorKind::Gate, -100.1, fixed, follows), Err(E::MagnitudeBelowMinus100));
     assert!(make(ModulatorKind::Gate, -100.0, fixed, follows).is_ok());
     assert_eq!(make(ModulatorKind::Gate, f32::NAN, fixed, follows), Err(E::MagnitudeNotFinite));
     assert_eq!(make(ModulatorKind::MemoryFreeze, 0.0, fixed, follows), Err(E::FreezeMagnitudeNotPositive));
     assert_eq!(
-        make(ModulatorKind::Gate, 50.0, fixed, ModulatorTiming::Own { duration_bursts: 0, rest_bursts: 0 }),
+        make(ModulatorKind::Gate, 50.0, fixed, ModulatorTiming { duration_bursts: 0, pause_bursts: 0 }),
         Err(E::DurationZero)
     );
     assert_eq!(
@@ -179,78 +178,146 @@ fn signal_is_magnitude_times_strength() {
         ModulatorKind::Reward,
         30.0,
         ModulatorStrength::Graded { full_scale: 10.0 },
-        ModulatorTiming::FollowsDriver,
+        ModulatorTiming::EVERY_FIRE,
     )
     .unwrap();
     assert_eq!(graded.signal(true, 5.0).to_bits(), ((30.0f32 / 100.0) * (5.0f32 / 10.0)).to_bits());
     assert_eq!(graded.signal(true, 40.0).to_bits(), (30.0f32 / 100.0).to_bits());
 }
 
-fn with_timing(strength: ModulatorStrength, duration_bursts: u16, rest_bursts: u16) -> ModulatorSettings {
-    ModulatorSettings::new(ModulatorKind::Reward, 100.0, strength, ModulatorTiming::Own { duration_bursts, rest_bursts }).unwrap()
+//region How long effects last
+
+/// Which bursts are in effect, written as 1, for a driver that fires where `fires` has an x
+fn effect(duration_bursts: u16, pause_bursts: u16, fires: &str) -> String {
+    let timing = ModulatorTiming { duration_bursts, pause_bursts };
+    let mut state = ModulatorState::IDLE;
+    let mut burst = |fired: char| if step_modulator(&mut state, timing, (fired == 'x').then_some(1.0)) { '1' } else { '_' };
+    fires.chars().map(&mut burst).collect()
 }
 
-/// Runs a single modulator with its own timing against a neuron that obeys the commands
-fn own_pattern(duration: u16, rest: u16, inputs: &[bool]) -> String {
-    let settings = with_timing(ModulatorStrength::Fixed, duration, rest);
-    let mut state = ModulatorState::IDLE;
-    let mut command = DriverCommand::Free;
-    let burst = |&input: &bool| {
-        let fired = match command {
-            DriverCommand::Free => input,
-            DriverCommand::Fire => true,
-            DriverCommand::Rest => false,
-        };
-        command = step_modulator(&settings, &mut state, &DriverFiring { fired, potential: 1.0 }).1;
-        if fired { '1' } else { '_' }
+#[test]
+fn an_effect_lasts_for_its_duration_and_then_pauses() {
+    let always = "xxxxxxxxxxxx";
+    // The golden trace "refractory_0_limit_3_snooze_0" of the previous engine, whose drivers pause for at least one burst, is 111_111_
+    assert_eq!(effect(3, 1, always), "111_111_111_");
+    assert_eq!(effect(3, 2, always), "111__111__11");
+    assert_eq!(effect(1, 1, always), "1_1_1_1_1_1_");
+    assert_eq!(effect(3, 0, always), "111111111111");
+    // Every fire counts
+    assert_eq!(effect(1, 0, always), "111111111111");
+    assert_eq!(effect(1, 0, "x_xx__xxx_x_"), "1_11__111_1_");
+    // One fire is enough for all of it, and one that comes during the effect or the pause starts nothing
+    assert_eq!(effect(4, 2, "x___________"), "1111________");
+    assert_eq!(effect(4, 2, "x_xx_x______"), "1111________");
+    assert_eq!(effect(4, 2, "x_____x_____"), "1111__1111__");
+    assert_eq!(effect(2, 1, "x_xx________"), "11_11_______");
+}
+
+/// The driver a modulator of the previous engine made for itself, written down from its source (`neural_dynamics.rs` and the spike trains of
+/// `npu.rs`): one neuron with a fire limit, a snooze period and `spike_train`, threshold 1, and no leak
+#[derive(Default)]
+struct PreviousDriver {
+    limit: u32,
+    snooze: u32,
+    countdown: u32,
+    fires_in_a_row: u32,
+    is_train_running: bool,
+    is_fire_scheduled: bool,
+}
+
+impl PreviousDriver {
+    fn burst(&mut self, has_input: bool) -> bool {
+        let is_scheduled = std::mem::take(&mut self.is_fire_scheduled);
+        // The neuron step
+        let mut is_firing = false;
+        if has_input && self.countdown == 0 {
+            if self.fires_in_a_row >= self.limit {
+                self.fires_in_a_row = 0;
+            } else {
+                is_firing = true;
+                self.fires_in_a_row += 1;
+                self.countdown = if self.fires_in_a_row >= self.limit { self.snooze } else { 0 };
+            }
+        }
+        is_firing |= is_scheduled;
+        // The end of the burst, for a neuron that stayed silent
+        if !is_firing {
+            if self.countdown == 0 {
+                self.fires_in_a_row = 0;
+            } else {
+                self.countdown -= 1;
+                if self.countdown == 0 && self.fires_in_a_row >= self.limit {
+                    self.fires_in_a_row = 0;
+                }
+            }
+        }
+        // Its spike train
+        if !is_firing {
+            self.is_train_running = false;
+        } else if self.is_train_running {
+            self.fires_in_a_row += 1;
+            if self.fires_in_a_row >= self.limit {
+                self.is_train_running = false;
+                self.countdown = self.snooze;
+            } else {
+                (self.countdown, self.is_fire_scheduled) = (1, true);
+            }
+        } else if self.fires_in_a_row < self.limit {
+            self.is_train_running = true;
+            (self.countdown, self.is_fire_scheduled) = (1, true);
+        }
+        is_firing
+    }
+}
+
+/// 2,000 drivers with durations from 1 to 50 and rests from 0 to 5, whose inputs come at random, over 300 bursts
+#[test]
+fn effects_last_as_long_as_the_drivers_of_the_previous_engine_fired() {
+    let mut random = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = |below: u64| {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        random % below
     };
-    inputs.iter().map(burst).collect()
+    let mut bursts_in_effect = 0;
+    for driver in 0..2_000 {
+        let (limit, rest, chance) = (1 + next(50) as u16, next(6) as u16, 1 + next(100));
+        let mut previous = PreviousDriver { limit: limit.into(), snooze: rest.into(), ..Default::default() };
+        let timing = ModulatorTiming { duration_bursts: limit, pause_bursts: rest.max(1) };
+        let mut state = ModulatorState::IDLE;
+        for burst in 0..300 {
+            let fired = next(100) < chance;
+            let is_in_effect = step_modulator(&mut state, timing, fired.then_some(1.0));
+            assert_eq!(is_in_effect, previous.burst(fired), "driver {driver}, duration {limit}, rest {rest}, burst {burst}");
+            bursts_in_effect += usize::from(is_in_effect);
+        }
+    }
+    assert!(bursts_in_effect > 100_000, "{bursts_in_effect}");
 }
 
+/// A graded effect keeps the strength it started with, and an edit of the magnitude acts at once
 #[test]
-fn a_driver_with_its_own_timing_fires_for_its_duration_then_rests_at_least_one_burst() {
-    let always = [true; 12];
-    // The golden trace "refractory_0_limit_3_snooze_0" is 111_111_
-    assert_eq!(own_pattern(3, 0, &always), "111_111_111_");
-    assert_eq!(own_pattern(3, 1, &always), "111_111_111_");
-    assert_eq!(own_pattern(3, 2, &always), "111__111__11");
-    assert_eq!(own_pattern(1, 0, &always), "1_1_1_1_1_1_");
-    // A trigger during the rest is dropped, one right after it starts the effect
-    let sparse = [true, false, true, true, false, false, false, false];
-    assert_eq!(own_pattern(2, 1, &sparse), "11_11___");
-}
-
-#[test]
-fn an_own_timing_holds_the_strength_of_its_first_burst() {
-    let settings = with_timing(ModulatorStrength::Graded { full_scale: 1.0 }, 3, 1);
-    let mut state = ModulatorState::IDLE;
-    let seen = [0.25f32, 1.0, 0.5].map(|potential| step_modulator(&settings, &mut state, &DriverFiring { fired: true, potential }));
-    assert_eq!(seen.map(|(signal, _)| signal), [0.25, 0.25, 0.25]);
-    assert_eq!(seen[2].1, DriverCommand::Rest);
-}
-
-#[test]
-fn a_driver_that_was_told_to_fire_and_did_not_ends_the_effect() {
-    let settings = with_timing(ModulatorStrength::Fixed, 3, 1);
-    let mut state = ModulatorState::IDLE;
-    assert_eq!(step_modulator(&settings, &mut state, &FIRED), (1.0, DriverCommand::Fire));
-    assert_eq!(step_modulator(&settings, &mut state, &DriverFiring::SILENT), (0.0, DriverCommand::Free));
-}
-
-#[test]
-fn an_edit_of_the_magnitude_in_the_middle_of_an_effect_acts_at_once() {
+fn an_effect_holds_the_strength_of_its_first_burst() {
     let make = |magnitude: f32| {
-        let timing = ModulatorTiming::Own { duration_bursts: 4, rest_bursts: 1 };
+        let timing = ModulatorTiming { duration_bursts: 4, pause_bursts: 1 };
         ModulatorSettings::new(ModulatorKind::Reward, magnitude, ModulatorStrength::Graded { full_scale: 1.0 }, timing).unwrap()
     };
     let mut state = ModulatorState::IDLE;
-    let mut reward_after = |magnitude: f32, potential: f32| step_modulator(&make(magnitude), &mut state, &DriverFiring { fired: true, potential }).0;
-    // The first burst sets the potential. Later bursts hold it, whatever the driver reports now
-    assert_eq!(reward_after(100.0, 0.5).to_bits(), 0.5f32.to_bits());
-    assert_eq!(reward_after(100.0, 0.9).to_bits(), 0.5f32.to_bits());
-    // The magnitude is edited in the middle of the effect: the next burst uses it
-    assert_eq!(reward_after(40.0, 0.9).to_bits(), ((40.0f32 / 100.0) * 0.5).to_bits());
+    let mut reward_after = |magnitude: f32, potential: f32| {
+        let settings = make(magnitude);
+        let is_in_effect = step_modulator(&mut state, settings.timing(), Some(potential));
+        settings.signal(is_in_effect, state.held_potential).to_bits()
+    };
+    assert_eq!(reward_after(100.0, 0.5), 0.5f32.to_bits());
+    assert_eq!(reward_after(100.0, 0.9), 0.5f32.to_bits());
+    assert_eq!(reward_after(40.0, 0.9), ((40.0f32 / 100.0) * 0.5).to_bits());
+    assert_eq!(reward_after(100.0, 0.9), 0.5f32.to_bits());
+    assert_eq!(reward_after(100.0, 0.9), 0.0f32.to_bits(), "the pause");
+    assert_eq!(reward_after(100.0, 0.25), 0.25f32.to_bits(), "the next effect starts with its own");
 }
+
+//endregion
 
 //region What a list makes of its signals
 

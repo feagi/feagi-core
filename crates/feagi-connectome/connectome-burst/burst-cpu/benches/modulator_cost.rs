@@ -158,7 +158,7 @@ fn circuit(modulators: usize, driver_neurons: usize) -> Engine {
     if modulators == 0 {
         return engine;
     }
-    let gate = ModulatorSettings::new(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::FollowsDriver).unwrap();
+    let gate = ModulatorSettings::new(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE).unwrap();
     let mut placements = Vec::new();
     for _ in 0..modulators {
         // Never fires: its threshold is out of reach

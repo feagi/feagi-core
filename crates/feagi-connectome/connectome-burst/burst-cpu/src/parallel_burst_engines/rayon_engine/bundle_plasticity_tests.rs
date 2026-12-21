@@ -526,7 +526,7 @@ fn a_bundle_with_a_list_of_modulators_keeps_it() {
                 ModulatorKind::TransmissionGain,
                 50.0,
                 ModulatorStrength::Fixed,
-                ModulatorTiming::FollowsDriver,
+                ModulatorTiming::EVERY_FIRE,
             ),
             target,
         )],

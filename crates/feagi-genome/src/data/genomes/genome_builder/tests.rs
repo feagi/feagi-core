@@ -415,9 +415,7 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             | Error::ModulationUnknownMapping(_)
             | Error::ModulationUnknownPrevious(_)
             | Error::ModulationPreviousNamedTwice(_)
-            | Error::ModulationDriverNeedsOneNeuron(_)
             | Error::ModulationNeuronModelHasNone(_)
-            | Error::ModulationDriverHasTwoTimings(_)
             | Error::ModulationTargetListIsNone
             | Error::ModulationTargetListDoesNotFit
             | Error::ModulationTargetNamedTwice => None,
