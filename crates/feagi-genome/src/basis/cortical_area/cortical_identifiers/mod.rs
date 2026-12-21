@@ -86,7 +86,7 @@ impl CorticalIdentifier {
 
     pub fn try_from_bytes(bytes: [u8; 8]) -> Result<Self, CorticalIdentifierParseError> {
         match bytes[0] {
-            0 => Ok(CorticalIdentifier::Foundation(
+            CORTICAL_TYPE_FOUNDATION_ID_BYTE => Ok(CorticalIdentifier::Foundation(
                 CorticalIdentifierFoundation::try_from_cortical_identifier_bytes(bytes)?,
             )),
             1 => Ok(CorticalIdentifier::Processing(

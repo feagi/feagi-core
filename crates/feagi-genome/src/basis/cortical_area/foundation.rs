@@ -397,7 +397,7 @@ impl CorticalIdentifierFoundation {
     /// Must be called from `CorticalIdentifier::try_from_bytes` as it assumes it called the
     /// correct inner!
     pub(super) fn try_from_cortical_identifier_bytes(bytes: [u8; 8]) -> Result<Self, CorticalIdentifierParseError> {
-        debug_assert_eq!(bytes[0] % 128, 0);
+        debug_assert_eq!(bytes[0] % 128, CORTICAL_TYPE_FOUNDATION_ID_BYTE % 128);
 
         // TODO hack for now because BV requires all core IDs to share the second byte currently. This must be commented out soon
 
