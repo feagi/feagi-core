@@ -32,6 +32,7 @@ pub struct RegisteredAgent<Link> {
     session: NonZeroU32,
     areas: Vec<AgentArea<Link>>,
     max_frame_bytes: u64,
+    frames_received: u64,
     newest_received: Option<u32>,
     newest_used: Option<u32>,
     refused: Option<(u32, FrameError)>,
@@ -52,6 +53,11 @@ impl<Link> RegisteredAgent<Link> {
 
     pub fn areas(&self) -> &[AgentArea<Link>] {
         &self.areas
+    }
+
+    /// Frames of this agent that were not refused, since it registered
+    pub fn frames_received(&self) -> u64 {
+        self.frames_received
     }
 
     pub fn newest_used(&self) -> Option<u32> {
@@ -112,6 +118,7 @@ impl<Link> RegisteredAgent<Link> {
             use_area(&self.areas[usize::from(frame_area.number)], frame_area);
         }
         self.newest_received = Some(header.sequence);
+        self.frames_received += 1;
         Ok(header.sequence)
     }
 }
@@ -180,6 +187,7 @@ impl<Link> AgentRegistry<Link> {
             session,
             areas,
             max_frame_bytes,
+            frames_received: 0,
             newest_received: None,
             newest_used: None,
             refused: None,

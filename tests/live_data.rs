@@ -1,6 +1,8 @@
 //! One sensor value goes into a running brain, and one motor value comes back out: the real brain server, the real
 //! agent library, and Zenoh between them
 
+#[path = "live_data/agent_questions.rs"]
+mod agent_questions;
 #[path = "live_data/area_kinds.rs"]
 mod area_kinds;
 #[path = "live_data/area_locks.rs"]

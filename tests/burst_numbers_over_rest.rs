@@ -1,6 +1,9 @@
 //! The real REST server in front of a genome manager and a burst worker whose engine takes 2 seconds per burst, or hangs.
 //! While the burst numbers are read in a row, a call to another request category must answer as fast as without them,
 //! as the REST server handles one connection at a time and a read that waited for a burst would hold up every call
+
+// As the library does: the types of a REST server nest once per category
+#![recursion_limit = "256"]
 #![cfg(feature = "runtime_feagi_design_server")]
 
 use core::time::Duration;

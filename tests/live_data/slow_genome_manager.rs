@@ -5,7 +5,7 @@ use super::*;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelBuilder, FeagiChannelTransmitter};
 use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::{create_neuron_io_channels, BurstLoopNeuronIo};
-use feagi_core::runtimes::brain_server::peripheral_worker::{start_peripheral_worker, PeripheralWorker};
+use feagi_core::runtimes::brain_server::peripheral_worker::{create_agent_question_channels, start_peripheral_worker, PeripheralWorker};
 use feagi_genome::genome_worker::genome_server::unit_areas::{
     Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
 };
@@ -49,6 +49,7 @@ impl Stand {
             node_id,
             peripheral,
             unit_areas,
+            create_agent_question_channels().1,
         ))
         .unwrap();
         Self {

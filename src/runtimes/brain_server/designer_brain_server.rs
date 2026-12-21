@@ -1,9 +1,10 @@
 use crate::runtimes::brain_server::health::HealthReporter;
+use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory};
 use crate::runtimes::brain_server::request_system::{
     ReadCorticalAreaVisualizationSkipRateFeagiRequestMessageResponse, ReadCorticalAreaVisualizationSuppressionThresholdFeagiRequestMessageResponse,
     ReadVersionFeagiRequestMessageResponse, ReadVersionsFeagiRequestMessageResponse, SystemRequestCategory, SystemRequests, SystemResponses,
 };
-use crate::runtimes::brain_server::peripheral_worker::{start_peripheral_worker, PeripheralWorker, PeripheralWorkerStartError};
+use crate::runtimes::brain_server::peripheral_worker::{create_agent_question_channels, start_peripheral_worker, AgentQuestionRequesters, PeripheralWorker, PeripheralWorkerStartError};
 use core::ops::ControlFlow;
 use std::collections::HashMap;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
@@ -57,9 +58,13 @@ type BurstEngine = CPURayonBurstEngine<FIQ, Visualization>;
 /// The neural processor worker, running the burst engine
 type NeuralProcessorWorker = FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, (), ()>;
 
-/// The request categories the REST server serves: the genome manager's, and system, which the
-/// brain server worker answers itself
-type RestGroup = (GenomeManagerRequesters<ChannelBackend>, FeagiCategoryRequester<SystemRequestCategory, ChannelBackend>);
+/// The request categories the REST server serves: the genome manager's, system, which the brain server worker answers
+/// itself, and those about agents, which the worker for connected bodies answers
+type RestGroup = (
+    GenomeManagerRequesters<ChannelBackend>,
+    FeagiCategoryRequester<SystemRequestCategory, ChannelBackend>,
+    AgentQuestionRequesters,
+);
 
 /// OpenAPI document of `RestGroup`, written at compile time
 #[cfg(feature = "rest_open_api")]
@@ -143,6 +148,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
 
         // System requests are answered by the brain server worker itself, which keeps the responder
         let (system_requester, system_responder) = SystemRequestCategory::spawn_alloc_requester_responser_pair(SYSTEM_REQUEST_QUEUE_LENGTH);
+        let (agent_question_requesters, agent_questions) = create_agent_question_channels();
 
         // The REST server gets the requesters, as a group. None of the categories have
         // configurables yet. If it fails to start, the genome manager is dropped here, which
@@ -150,6 +156,10 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         let configurables = (
             GenomeManagerConfigurables::without_configurables(),
             SystemRequestCategory::EMPTY_CONFIGURABLES.expect("the system category declares no configurables"),
+            (
+                RegisteredAgentsRequestCategory::EMPTY_CONFIGURABLES.expect("the category of registered agents declares no configurables"),
+                AgentInputRequestCategory::EMPTY_CONFIGURABLES.expect("the category of agent input declares no configurables"),
+            ),
         );
         #[allow(unused_mut)]
         let mut rest_server_builder = StdRestServerBuilder::<RestGroup>::new(self.rest_server_socket);
@@ -159,7 +169,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             rest_server_builder.open_api_json = Some(OPEN_API_JSON);
         }
         let (rest_server, ()) = rest_server_builder
-            .build_worker(spawner, ((genome_manager_requesters, system_requester), configurables))
+            .build_worker(spawner, ((genome_manager_requesters, system_requester, agent_question_requesters), configurables))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
         // Announces the brain server, and publishes the neural processor's visualization. If it fails
@@ -180,7 +190,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             .build_worker(spawner, Some(visualization_stream))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
-        let peripherals = block_on_thread(start_peripheral_worker(spawner, &mut zenoh, node_id, peripheral_neuron_io, unit_areas_requester))
+        let peripherals = block_on_thread(start_peripheral_worker(spawner, &mut zenoh, node_id, peripheral_neuron_io, unit_areas_requester, agent_questions))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
         let (command_requester, command_responder) = ChannelBackend::create_channels(COMMAND_QUEUE_LENGTH);

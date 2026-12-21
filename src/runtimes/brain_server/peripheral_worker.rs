@@ -2,11 +2,16 @@
 //! what fired in their motor areas after every burst. An agent can also stimulate areas of any kind, as for a reward.
 //! What is stimulated by hand goes the same way. Never waits for any of the others
 
+use super::request_agents::{
+    AgentFrameStats, AgentInputRequestCategory, AgentInputRequests, AgentInputResponses, ReadListFeagiRequestMessageResponse,
+    ReadSensorSnapshotLastFeagiRequestMessageResponse, RegisteredAgentsRequestCategory, RegisteredAgentsRequests, RegisteredAgentsResponses,
+};
 use super::waiting_input::WaitingInput;
 use core::num::NonZeroU32;
 use core::ops::ControlFlow;
 use core::time::Duration;
 use feagi_basis::feagi_id::feagi_id::FeagiID;
+use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
 use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
@@ -51,6 +56,8 @@ const STRENGTH: f32 = 1.0;
 const SENSOR_FRAME_CAPACITY: usize = 256;
 const REGISTRATION_CAPACITY: usize = 16;
 const NODE_CHANGE_CAPACITY: usize = 256;
+/// Of each category of questions about the agents
+const QUESTION_CAPACITY: usize = 4;
 
 /// How long this worker sleeps when there is nothing to do. Bounds how late a frame is passed on
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(1);
@@ -103,6 +110,24 @@ struct WaitingRegistration {
     request: AgentRegistrationRequest,
 }
 
+/// Where the questions of programs about the agents come in
+pub struct AgentQuestions {
+    registered_agents: FeagiCategoryResponder<RegisteredAgentsRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
+    agent_input: FeagiCategoryResponder<AgentInputRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
+}
+
+/// Asks about the agents. For the REST server
+pub type AgentQuestionRequesters = (
+    FeagiCategoryRequester<RegisteredAgentsRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
+    FeagiCategoryRequester<AgentInputRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
+);
+
+pub fn create_agent_question_channels() -> (AgentQuestionRequesters, AgentQuestions) {
+    let (list_requester, registered_agents) = RegisteredAgentsRequestCategory::spawn_alloc_requester_responser_pair(QUESTION_CAPACITY);
+    let (input_requester, agent_input) = AgentInputRequestCategory::spawn_alloc_requester_responser_pair(QUESTION_CAPACITY);
+    ((list_requester, input_requester), AgentQuestions { registered_agents, agent_input })
+}
+
 pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
     node_id: FeagiNodeID,
     sender: ZenohSender,
@@ -111,6 +136,7 @@ pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
     node_changes: ZenohReceiver<ZenohNodeChange>,
     neuron_io: PeripheralNeuronIo<FIQ>,
     unit_areas: UnitAreasRequester<FIQ>,
+    questions: AgentQuestions,
 
     agents: AgentRegistry<AreaLink<FIQ>>,
     waiting_registrations: Vec<WaitingRegistration>,
@@ -142,6 +168,7 @@ pub async fn start_peripheral_worker<FIQ: FeagiIndexQuantization>(
     node_id: FeagiNodeID,
     neuron_io: PeripheralNeuronIo<FIQ>,
     unit_areas: UnitAreasRequester<FIQ>,
+    questions: AgentQuestions,
 ) -> Result<PeripheralWorker, PeripheralWorkerStartError> {
     // Nodes first, so that an agent that registers and leaves at once is noticed
     let node_changes = zenoh.watch_nodes(NODE_CHANGE_CAPACITY).await?;
@@ -160,6 +187,7 @@ pub async fn start_peripheral_worker<FIQ: FeagiIndexQuantization>(
         node_changes,
         neuron_io,
         unit_areas,
+        questions,
         agents: AgentRegistry::default(),
         waiting_registrations: Vec::new(),
         ended_sessions: Vec::new(),
@@ -194,6 +222,7 @@ async fn run_peripheral_worker<FIQ: FeagiIndexQuantization>(
         busy |= handler.pass_input_on();
         busy |= handler.release_areas();
         busy |= handler.send_brain_frames();
+        busy |= handler.answer_questions().await;
         if !busy {
             std::thread::sleep(if handler.must_watch() {
                 IDLE_POLL_INTERVAL
@@ -236,6 +265,27 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             }
         }
         busy
+    }
+
+    /// Answers what programs ask about the agents. An empty or closed channel just has nothing to answer
+    async fn answer_questions(&self) -> bool {
+        let agents = self.agents.agents();
+        let list = self.questions.registered_agents.try_process_next(async |request| match request {
+            RegisteredAgentsRequests::ReadList(_) => RegisteredAgentsResponses::ReadList(Ok(ReadListFeagiRequestMessageResponse {
+                agent_ids: agents.iter().map(|agent| agent.id().as_str().to_owned()).collect(),
+            })),
+            RegisteredAgentsRequests::Nothing => RegisteredAgentsRequestCategory::not_implemented_response(&request),
+        });
+        let has_listed = list.await.is_ok();
+        let count = self.questions.agent_input.try_process_next(async |request| match request {
+            AgentInputRequests::ReadSensorSnapshotLast(_) => {
+                AgentInputResponses::ReadSensorSnapshotLast(Ok(ReadSensorSnapshotLastFeagiRequestMessageResponse {
+                    frame_stats: agents.iter().filter(|agent| agent.frames_received() > 0).map(frame_stats).collect(),
+                }))
+            }
+            AgentInputRequests::Nothing => AgentInputRequestCategory::not_implemented_response(&request),
+        });
+        count.await.is_ok() || has_listed
     }
 
     /// Ends what the brain still does for agents that were removed
@@ -721,6 +771,14 @@ fn refusal_of(error: UnitAreasError) -> RegistrationRefusal {
         UnitAreasError::NotSupportedYet { unit, area } => RegistrationRefusal::NotSupportedYet { unit, area },
         UnitAreasError::StimulatedAreaMissing { place } => RegistrationRefusal::StimulatedAreaMissing { place },
         UnitAreasError::StimulatedAreaNotSupported { place } => RegistrationRefusal::StimulatedAreaNotSupported { place },
+    }
+}
+
+fn frame_stats<Link>(agent: &RegisteredAgent<Link>) -> AgentFrameStats {
+    AgentFrameStats {
+        source_id: agent.id().as_str().to_owned(),
+        frames_received: agent.frames_received(),
+        sequential_frames_received: 0,
     }
 }
 

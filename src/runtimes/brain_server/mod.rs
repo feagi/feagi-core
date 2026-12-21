@@ -4,6 +4,7 @@ pub mod designer_brain_server;
 mod health;
 #[cfg(feature = "std")]
 pub mod peripheral_worker;
+pub mod request_agents;
 pub mod request_system;
 #[cfg(feature = "std")]
 mod waiting_input;
