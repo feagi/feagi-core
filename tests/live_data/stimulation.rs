@@ -34,6 +34,8 @@ use feagi_genome::genome_worker::genome_server::unit_areas::{
 /// Longer than the effect of a stimulus lasts
 const BURSTS_WATCHED: usize = 12;
 
+const TIME_BETWEEN_BURSTS: Duration = Duration::from_millis(5);
+
 pub(super) struct StimulatedBrain {
     pub(super) address: SocketAddr,
     pub(super) rest_address: SocketAddr,
@@ -231,9 +233,9 @@ fn only_areas_that_take_input_can_be_stimulated() {
 //region With the test in place of the burst loop
 
 /// Registers an agent that only stimulates one area of one neuron
-fn stimulating_agent(stand: &Stand) -> Connection {
+fn stimulating_agent(stand: &Stand, name: String) -> Connection {
     let address = stand.address;
-    let agent = std::thread::spawn(move || stimulating_connection(address, "rewards", &[], &[*b"___pain_"]).unwrap());
+    let agent = std::thread::spawn(move || stimulating_connection(address, &name, &[], &[*b"___pain_"]).unwrap());
     let number = stand.next_of_kind(UnitAreasQuestionKind::Find);
     let answer = UnitAreasAnswer {
         number,
@@ -283,41 +285,73 @@ fn report(stand: &Stand, state: BurstLoopState, newest_input: u32) {
     let mut output = BurstOutput::new_for_recycler();
     output.state = state;
     output.newest_input = newest_input;
-    output.time_between_bursts = Duration::from_millis(5);
+    output.time_between_bursts = TIME_BETWEEN_BURSTS;
     FeagiChannelTransmitter::try_send(&stand.burst_loop.output, output).ok().unwrap();
 }
 
-/// The connection may drop frames that come faster than it can send them. `WaitingInput` has a test that it loses none itself
-#[test]
-fn stimuli_that_come_fast_are_given_once_and_never_get_stuck() {
-    const BATCHES: u32 = 40;
-    const STIMULI: u32 = 25;
-    let stand = Stand::start(4);
-    let agent = stimulating_agent(&stand);
-    let (mut number_inputs, mut number_complete) = (0, 0);
-    for batch in 0..BATCHES {
-        for stimulus in 1..=STIMULI {
-            send(&agent, batch * STIMULI + stimulus, 0, 0, 0.5);
+/// The network may drop a frame, or the answer to it. So it is sent again until a burst used it, always with the same number,
+/// of which the worker takes only the first
+fn stimulate_until_used(agent: &Connection, sequence: u32) {
+    const TIME_FOR_AN_ANSWER: Duration = Duration::from_millis(100);
+    let start = Instant::now();
+    while start.elapsed() < LIMIT {
+        send(agent, sequence, 0, 0, 0.5);
+        let sent_at = Instant::now();
+        while sent_at.elapsed() < TIME_FOR_AN_ANSWER {
+            match agent.read_next(|header, _| header.newest_sensor_frame).expect("the connection is open") {
+                Some(newest) if newest == Some(sequence) => return,
+                Some(_) => {}
+                None => std::thread::sleep(Duration::from_millis(1)),
+            }
         }
-        let sent = STIMULI as f32 * 0.5;
-        let mut arrived = 0.0;
-        while arrived < sent {
-            // Nothing more comes if some were dropped
-            let Some(input) = next_input(&stand) else { break };
+    }
+    panic!("stimulus {sequence} was never used");
+}
+
+#[test]
+fn all_charge_of_many_agents_arrives_once() {
+    const AGENTS: u32 = 8;
+    const STIMULI_OF_AGENT: u32 = 50;
+    const STIMULI: u32 = AGENTS * STIMULI_OF_AGENT;
+    let stand = Stand::start(4);
+    let agents: Vec<_> = (0..AGENTS).map(|number| stimulating_agent(&stand, format!("rewards {number}"))).collect();
+    let sending: Vec<_> = agents
+        .into_iter()
+        .map(|agent| {
+            std::thread::spawn(move || {
+                (1..=STIMULI_OF_AGENT).for_each(|sequence| stimulate_until_used(&agent, sequence));
+                agent
+            })
+        })
+        .collect();
+    let (mut arrived, mut number_inputs, mut newest_input) = (0.0, 0, 0);
+    let mut last_sent_at = None;
+    loop {
+        // The last stimuli can still wait for the ones before them. And nothing may come twice, so it listens a while longer
+        if last_sent_at.is_none() && sending.iter().all(|agent| agent.is_finished()) {
+            last_sent_at = Some(Instant::now());
+        }
+        let listens_since = last_sent_at.map_or(Duration::ZERO, |last_sent_at| last_sent_at.elapsed());
+        if listens_since > LIMIT || (arrived >= STIMULI as f32 * 0.5 && listens_since > TIME_BETWEEN_BURSTS * 20) {
+            break;
+        }
+        while let Ok(input) = FeagiChannelReceiver::try_recv(&stand.burst_loop.input) {
             number_inputs += u32::from(charge(&input) > 0.0);
             arrived += charge(&input);
-            report(&stand, BurstLoopState::Running, input.number);
+            newest_input = input.number;
         }
-        assert!(arrived > 0.0 && arrived <= sent, "batch {batch}: {arrived}");
-        number_complete += u32::from(arrived == sent);
+        let mut output = BurstOutput::new_for_recycler();
+        output.state = BurstLoopState::Running;
+        output.newest_input = newest_input;
+        output.time_between_bursts = TIME_BETWEEN_BURSTS;
+        // There is no room if the worker is late. The next one says the same
+        let _ = FeagiChannelTransmitter::try_send(&stand.burst_loop.output, output);
+        std::thread::sleep(TIME_BETWEEN_BURSTS);
     }
-    println!(
-        "{} stimuli in {number_inputs} inputs, {number_complete} of {BATCHES} batches complete",
-        BATCHES * STIMULI
-    );
-    assert!(number_complete >= BATCHES * 9 / 10);
-    assert!(number_inputs < BATCHES * STIMULI);
-    agent.close();
+    let agents: Vec<_> = sending.into_iter().map(|agent| agent.join().unwrap()).collect();
+    assert_eq!(arrived, STIMULI as f32 * 0.5);
+    assert!(number_inputs < STIMULI, "{number_inputs} inputs");
+    agents.into_iter().for_each(Connection::close);
     stand.stop();
 }
 
@@ -325,7 +359,7 @@ fn stimuli_that_come_fast_are_given_once_and_never_get_stuck() {
 #[test]
 fn stimuli_go_on_after_a_pause() {
     let stand = Stand::start(4);
-    let agent = stimulating_agent(&stand);
+    let agent = stimulating_agent(&stand, "rewards".to_string());
     send(&agent, 1, 0, 0, 1.0);
     let (lost, _) = next_charge(&stand);
     // Another waits for the first to be used, which never happens
@@ -352,7 +386,7 @@ fn stimuli_go_on_after_a_pause() {
 #[test]
 fn a_stimulus_is_given_after_the_last_agent_left() {
     let stand = Stand::start(4);
-    let agent = stimulating_agent(&stand);
+    let agent = stimulating_agent(&stand, "rewards".to_string());
     send(&agent, 1, 0, 0, 1.0);
     let (first, _) = next_charge(&stand);
     send(&agent, 2, 0, 0, 0.5);
