@@ -16,6 +16,7 @@ use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_inde
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use feagi_io_units::CoderRule;
 
 /// How many questions and answers can wait
 const CHANNEL_SLOTS: usize = 4;
@@ -250,11 +251,14 @@ fn find_unit_areas<FIQ: FeagiIndexQuantization>(
     Ok((found, ids))
 }
 
-/// Other codings need rules that are not there yet: changes since the last frame have to be added up, and
-/// pictures read with the potential a neuron fired with
+/// Not connected yet: changes since the last frame, which have to be added up, sensors with rules of their own for frames that
+/// come together (on and off, text, sound, notes), and motors that need the potential a neuron fired with
 fn is_supported(unit_area: &UnitArea) -> bool {
     match (unit_area.unit(), unit_area.coding()) {
         (Unit::Sensor(_), AreaCoding::Percentage { frames, .. }) => frames == Frames::Absolute,
+        (Unit::Sensor(sensor), AreaCoding::Picture { frames } | AreaCoding::Grid { frames }) => {
+            frames == Frames::Absolute && matches!(sensor.definition().coder, CoderRule::Picture | CoderRule::Grid)
+        }
         (Unit::Motor(_), AreaCoding::Percentage { .. }) => true,
         _ => false,
     }

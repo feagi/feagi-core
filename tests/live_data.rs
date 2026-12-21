@@ -1,6 +1,8 @@
 //! One sensor value goes into a running brain, and one motor value comes back out: the real brain server, the real
 //! agent library, and Zenoh between them
 
+#[path = "live_data/area_kinds.rs"]
+mod area_kinds;
 #[path = "live_data/area_locks.rs"]
 mod area_locks;
 #[path = "live_data/genome.rs"]
@@ -15,6 +17,7 @@ use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBui
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
 use feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, SensorUnit, Unit};
+use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfiguration, ZenohConfigurationBuilder};
@@ -25,7 +28,7 @@ use feagi_pns::connection::{Connection, ConnectionError};
 use feagi_pns::frames::{FrameError, FrameWriter, SensorHeader, FRAME_VERSION};
 use feagi_pns::registration::{AgentRegistrationReply, FeagiAgentIdentifier, RegistrationRefusal};
 use feagi_pns::safe_stop::SafeStop;
-use genome::{proximity, sensor_to_motor_genome, servo, DEPTH};
+use genome::{proximity, sensor_to_motor_genome, servo, Fiq, DEPTH};
 use std::collections::HashMap;
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::mpsc;
@@ -55,13 +58,21 @@ fn start_brain(zenoh_address: SocketAddr) -> DesignerBrainServerWorker {
 }
 
 fn start_brain_with_rest(zenoh_address: SocketAddr, rest_address: SocketAddr) -> DesignerBrainServerWorker {
+    start_brain_with_genome(zenoh_address, rest_address, sensor_to_motor_genome(BURSTS_PER_SECOND))
+}
+
+fn start_brain_with_genome(
+    zenoh_address: SocketAddr,
+    rest_address: SocketAddr,
+    initial_genome: GenomeStorageLiteOrFull<Fiq>,
+) -> DesignerBrainServerWorker {
     let mut zenoh_configuration = ZenohConfigurationBuilder::new();
     zenoh_configuration.set_ws_server_bind(zenoh_address);
     let builder = DesignerBrainServerWorkerBuilder {
         rest_server_socket: rest_address,
         rest_web_page_access: WebPageAccess::default(),
         zenoh_configuration: zenoh_configuration.build().unwrap(),
-        initial_genome: sensor_to_motor_genome(BURSTS_PER_SECOND),
+        initial_genome,
         run_seed: 0,
     };
     builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0

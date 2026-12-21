@@ -37,6 +37,12 @@ pub fn servo() -> CorticalUnitSpawnRequest {
 
 /// Every voxel of the proximity sensor is connected to the same voxel of the area with the servo's target
 pub fn sensor_to_motor_genome(bursts_per_second: f64) -> GenomeStorageLiteOrFull<Fiq> {
+    connected_genome(bursts_per_second, &[proximity(), servo()], &[(0, 1)])
+}
+
+/// The areas of these units. Every voxel of an area is connected to the same voxel of another one of the same size, by their
+/// places in the list of all areas of all units
+pub fn connected_genome(bursts_per_second: f64, units: &[CorticalUnitSpawnRequest], connections: &[(usize, usize)]) -> GenomeStorageLiteOrFull<Fiq> {
     let mut builder = GenomeBuilder::<Fiq>::init_void(
         GenomeObjectMetadata::new("Sensor to motor".to_string(), String::new()),
         TargetFrequency::new_from_frequency(bursts_per_second).expect("a valid burst rate"),
@@ -51,35 +57,37 @@ pub fn sensor_to_motor_genome(bursts_per_second: f64) -> GenomeStorageLiteOrFull
             BrainRegionIDBuilder::default(),
         )
         .expect("the region is valid");
-    let mut add = |unit| {
+    let mut areas = Vec::new();
+    for unit in units {
         let added = builder
-            .add_cortical_unit(unit, GenomeObjectCoordinate3D::new_from_array([0, 0, 0]), region)
+            .add_cortical_unit(*unit, GenomeObjectCoordinate3D::new_from_array([0, 0, 0]), region)
             .expect("the unit is valid");
-        added.generated_cortical_identifiers()[0]
-    };
-    let (sensor, motor) = (add(proximity()), add(servo()));
+        let sizes = unit.check().expect("the unit is valid").areas(0).map(|area| area.size());
+        areas.extend(added.generated_cortical_identifiers().iter().copied().zip(sizes));
+    }
 
-    let layout = || {
-        NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([
-            1,
-            1,
-            DEPTH as usize,
-            1,
-        ]))
-    };
-    let mapper = ConnectivityRuleMapperProjector::init_generator(layout(), layout(), ())
-        .expect("the areas are the same size")
-        .into_enum();
-    let synapses = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum();
-    builder
-        .add_cortical_mapping_entry_voxel_to_voxel(
-            sensor,
-            motor,
-            ConnectivityRuleIdentifier::Projector,
-            SMV2VMultiplierQuantEnum::Float32(synapses).into(),
-            None,
-            SynapticDelay::SHORTEST,
-        )
-        .expect("the connection is valid");
+    for (source, destination) in connections {
+        let ((source, size), (destination, _)) = (areas[*source], areas[*destination]);
+        let [x, y, z] = size.map(|side| side as usize);
+        let layout = || {
+            NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([
+                x, y, z, 1,
+            ]))
+        };
+        let mapper = ConnectivityRuleMapperProjector::init_generator(layout(), layout(), ())
+            .expect("the areas are the same size")
+            .into_enum();
+        let synapses = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum();
+        builder
+            .add_cortical_mapping_entry_voxel_to_voxel(
+                source,
+                destination,
+                ConnectivityRuleIdentifier::Projector,
+                SMV2VMultiplierQuantEnum::Float32(synapses).into(),
+                None,
+                SynapticDelay::SHORTEST,
+            )
+            .expect("the connection is valid");
+    }
     GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
 }

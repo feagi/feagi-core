@@ -2,8 +2,7 @@
 //! here on free ports, and the runtime a remote run uses.
 //!
 //! The brain has a Count Input area and a Count Output area, and every voxel of the first drives
-//! the same voxel of the second. The runs of today's encoders need a misc or picture area, which
-//! FEAGI doesn't take from an agent yet, so the frames here are made by the Count Input coder.
+//! the same voxel of the second. The frames are made by the Count Input coder.
 
 use std::net::{SocketAddr, TcpListener};
 use std::num::NonZeroU16;
@@ -31,7 +30,7 @@ use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBu
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
-use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, PercentageLayout, Placement, SensorUnit, Unit, ValueCount};
+use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, PercentageLayout, Placement, SensorUnit, Unit, ValueCount};
 use feagi_trainer::binding::{
     AffectChannel, AreaPlace, ClassDecoder, DecoderBindingProfile, DecoderPlugin, FeagiRuntime, RemoteFeagiRuntime, RemoteRuntimeConfig,
     RewardSignal, RewardTargets, VoxelFrame,
@@ -62,9 +61,10 @@ fn count_output() -> CorticalUnitSpawnRequest {
     count_unit(Unit::Motor(MotorUnit::CountOutput))
 }
 
-/// In the genome, but FEAGI doesn't take it from an agent yet.
-fn misc_input() -> CorticalUnitSpawnRequest {
+/// In the genome, but FEAGI doesn't take changes since the last frame from an agent yet.
+fn misc_changes_input() -> CorticalUnitSpawnRequest {
     CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::MiscInput))
+        .with_frames(Frames::Incremental)
         .with_channel_size(0, [4, 1, 10])
         .unwrap()
 }
@@ -91,7 +91,7 @@ fn genome() -> GenomeStorageLiteOrFull<Fiq> {
         added.generated_cortical_identifiers()[0]
     };
     let (sensor, motor) = (add(count_input()), add(count_output()));
-    add(misc_input());
+    add(misc_changes_input());
 
     let layout = || {
         let size = [usize::from(CLASSES), 1, BINS as usize, 1];
@@ -258,7 +258,7 @@ fn what_this_feagi_cannot_do_is_refused_before_the_run() {
     let address = free_address();
     let brain = start_brain(address);
 
-    let error = connect(address, vec![misc_input(), count_output()])
+    let error = connect(address, vec![misc_changes_input(), count_output()])
         .err()
         .expect("a misc unit is refused");
     println!("misc unit: {error}");
