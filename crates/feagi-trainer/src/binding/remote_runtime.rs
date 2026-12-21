@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfiguration, ZenohConfigurationBuilder};
-use feagi_io_units::{CorticalUnitSpawnRequest, Unit};
+use feagi_io_units::CorticalUnitSpawnRequest;
 use feagi_pns::connection::{Connection, ConnectionError};
 use feagi_pns::frames::{areas_bytes, place_of, FrameWriter, SensorHeader, SENSOR_HEADER_BYTES};
 use feagi_pns::registration::{
@@ -385,12 +385,8 @@ impl RemoteFeagiRuntime {
             .map_err(|error| TrainerError::Config(format!("agent name '{}': {error}", config.agent_name)))?;
         let area_bytes = check_units(&config.units).map_err(|error| TrainerError::Config(error.to_string()))?;
         let area_bytes = usize::try_from(area_bytes).map_err(rt)?;
-        // Every sensor holds its last frame for a burst, or a copy that is one burst late leaves a gap
-        let hold = |unit: &CorticalUnitSpawnRequest| match unit.unit() {
-            Unit::Sensor(_) => unit.with_hold_last_frame(true),
-            Unit::Motor(_) => *unit,
-        };
-        let units: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT> = config.units.iter().map(hold).collect();
+        // `check_units` made sure that they fit
+        let units: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT> = config.units.iter().copied().collect();
         let rewards = LiveRewards::new(config.reward_channels, config.reward_targets)?;
 
         let deadline = Instant::now() + config.registration_timeout;

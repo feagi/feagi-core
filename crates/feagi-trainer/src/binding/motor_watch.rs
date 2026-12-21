@@ -6,9 +6,10 @@
 //! newest output wins. Bursts from before the submitted sensor frame was used don't count, so a
 //! sample never gets the answer to an earlier one.
 //!
-//! A sensor frame lasts [`BURSTS_OF_A_FRAME`] bursts. If the next one comes later, the brain got no
-//! input in between. Silence that follows from that says nothing about the sample, so it doesn't
-//! replace an answer, and the sample counts as interrupted.
+//! A sensor frame is only sure to be input for the burst that uses it first. The genome says if an
+//! area holds its last frame for one more, and cameras usually don't. So a burst that got no new
+//! frame may have had no input. Silence that follows from that says nothing about the sample, so it
+//! doesn't replace an answer, and the sample counts as interrupted.
 
 use feagi_pns::frames::{BrainHeader, BrainState};
 use feagi_pns::registry::is_newer;
@@ -16,9 +17,8 @@ use feagi_pns::registry::is_newer;
 use crate::binding::voxel_frame::VoxelFrame;
 use crate::error::TrainerError;
 
-/// How many bursts use a sensor frame if no newer one comes: its own, and one more, as every sensor
-/// of a run holds its last frame.
-const BURSTS_OF_A_FRAME: u32 = 2;
+/// How many bursts are sure to use a sensor frame if no newer one comes.
+const BURSTS_OF_A_FRAME: u32 = 1;
 
 /// Follows the frames of one brain.
 #[derive(Debug, Clone, Default)]
@@ -191,12 +191,11 @@ mod tests {
             watch.note(&header(burst, Some(4)), firing(1)).unwrap();
         }
         watch.note(&header(9, Some(5)), firing(1)).unwrap();
-        watch.note(&header(10, Some(5)), firing(2)).unwrap();
-        watch.note(&header(11, Some(6)), firing(2)).unwrap();
+        watch.note(&header(10, Some(6)), firing(2)).unwrap();
         assert!(!watch.take_interruption());
-        watch.note(&header(12, Some(6)), firing(2)).unwrap();
-        watch.note(&header(13, Some(6)), firing(2)).unwrap();
-        watch.note(&header(14, Some(7)), VoxelFrame::new()).unwrap();
+        // One burst late is too late, as the area may not hold its last frame
+        watch.note(&header(11, Some(6)), firing(2)).unwrap();
+        watch.note(&header(12, Some(7)), VoxelFrame::new()).unwrap();
         assert!(watch.take_interruption());
         assert!(!watch.take_interruption());
     }
@@ -208,8 +207,7 @@ mod tests {
         watch.note(&header(1, None), VoxelFrame::new()).unwrap();
         // Burst 2 may have used it first
         watch.note(&header(3, Some(5)), firing(1)).unwrap();
-        watch.note(&header(4, Some(5)), firing(1)).unwrap();
-        watch.note(&header(5, Some(6)), firing(1)).unwrap();
+        watch.note(&header(4, Some(6)), firing(1)).unwrap();
         assert!(watch.take_interruption());
     }
 
