@@ -37,9 +37,13 @@ use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator};
+use rayon::slice::ParallelSlice;
 
 /// The neuron model memory areas have in this engine
 pub(super) type MemoryModel = NMMemoryFireHashingQuantStandard32Bit;
+
+/// Neurons of a source one task fingerprints, at the least. Below this, splitting the work takes longer than doing it
+const SOURCE_NEURONS_PER_TASK: usize = 4096;
 
 pub(super) type MemoryNeuronData<FIQ> =
     QuantIndexedVector<NeuronModelNeuronQuantIndex<<FIQ as FeagiIndexQuantization>::NeuronIndexCountQuant>, RayonDataNeuronModelElement<MemoryModel>>;
@@ -214,18 +218,27 @@ impl<FIQ: FeagiIndexQuantization> MemoryNeuronSlots for SharedMemoryNeurons<'_, 
 //endregion
 
 impl<FIQ: FeagiIndexQuantization> RayonMemorySource<FIQ> {
-    /// Which neurons of the source fired in this burst, as one number
-    fn fingerprint(&self, flags: &[PerNeuronUbiquitousFlags], neurons: &[RayonDataNeuronModelElement<MemoryModel>]) -> FiringFingerprint {
-        let mut fingerprint = FiringFingerprint::default();
-        for (local, flags) in flags[self.engine_neurons.clone()].iter().enumerate() {
-            if flags.scratch_is_firing() {
-                fingerprint.add(match self.memory_neuron_start {
-                    Some(start) => neurons[start + local].internal.memory.birth_number(),
-                    None => u32::try_from(local).unwrap_or(u32::MAX),
-                });
-            }
-        }
-        fingerprint
+    /// Which neurons of the source fired in this burst, as one number, from parts of at least `SOURCE_NEURONS_PER_TASK` neurons that are
+    /// merged. Any split gives the same number, as a fingerprint adds up in any order
+    pub(super) fn fingerprint(&self, flags: &[PerNeuronUbiquitousFlags], neurons: &[RayonDataNeuronModelElement<MemoryModel>]) -> FiringFingerprint {
+        flags[self.engine_neurons.clone()]
+            .par_chunks(SOURCE_NEURONS_PER_TASK)
+            .enumerate()
+            .map(|(part, chunk)| {
+                let first = part * SOURCE_NEURONS_PER_TASK;
+                let mut fingerprint = FiringFingerprint::default();
+                for (offset, flags) in chunk.iter().enumerate() {
+                    if flags.scratch_is_firing() {
+                        let local = first + offset;
+                        fingerprint.add(match self.memory_neuron_start {
+                            Some(start) => neurons[start + local].internal.memory.birth_number(),
+                            None => u32::try_from(local).unwrap_or(u32::MAX),
+                        });
+                    }
+                }
+                fingerprint
+            })
+            .reduce(FiringFingerprint::default, FiringFingerprint::merge)
     }
 }
 
