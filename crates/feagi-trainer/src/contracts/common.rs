@@ -8,7 +8,6 @@
 //! unchanged.
 
 pub use feagi_dataset_contracts::{
-    BackendKind, ConnectomeHash, ContentHash, DatasetAssetId, DatasetVersionId,
-    EvaluationProtocolVersion, GenomeVersionId, MetadataMap, MetadataValue, Modality, OutputType,
-    PluginId, PluginRef, QuantizationFingerprint, RunId, SampleId, ScorecardId, Split, SplitId,
+    BackendKind, ConnectomeHash, ContentHash, DatasetAssetId, DatasetVersionId, EvaluationProtocolVersion, GenomeVersionId, MetadataMap,
+    MetadataValue, Modality, OutputType, PluginId, PluginRef, QuantizationFingerprint, RunId, SampleId, ScorecardId, Split, SplitId,
 };

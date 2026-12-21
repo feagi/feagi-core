@@ -32,23 +32,16 @@ impl SegmentationMaskDecoder {
 
     /// The area the mask is read from.
     fn mask_area() -> AreaPlace {
-        AreaPlace::first_of(
-            Unit::Motor(MotorUnit::ObjectSegmentationOutput),
-            SEGMENTATION_MOTOR_UNIT,
-        )
+        AreaPlace::first_of(Unit::Motor(MotorUnit::ObjectSegmentationOutput), SEGMENTATION_MOTOR_UNIT)
     }
 
     fn mask_layout(profile: &DecoderBindingProfile) -> Result<GridLayout, TrainerError> {
-        let width = profile.mask_width.ok_or_else(|| {
-            TrainerError::Config(
-                "segmentation decoder requires decoder_profile.mask_width".to_string(),
-            )
-        })?;
-        let height = profile.mask_height.ok_or_else(|| {
-            TrainerError::Config(
-                "segmentation decoder requires decoder_profile.mask_height".to_string(),
-            )
-        })?;
+        let width = profile
+            .mask_width
+            .ok_or_else(|| TrainerError::Config("segmentation decoder requires decoder_profile.mask_width".to_string()))?;
+        let height = profile
+            .mask_height
+            .ok_or_else(|| TrainerError::Config("segmentation decoder requires decoder_profile.mask_height".to_string()))?;
         GridLayout::new(NonZeroU16::MIN, width, height, 1).map_err(config_error)
     }
 }
@@ -63,11 +56,7 @@ impl DecoderPlugin for SegmentationMaskDecoder {
         }
     }
 
-    fn decode(
-        &mut self,
-        motor: Self::Frame,
-        profile: &DecoderBindingProfile,
-    ) -> Result<TypedPrediction, TrainerError> {
+    fn decode(&mut self, motor: Self::Frame, profile: &DecoderBindingProfile) -> Result<TypedPrediction, TrainerError> {
         validate_segmentation_class_count(profile.class_count)?;
         let layout = Self::mask_layout(profile)?;
         let (width, height) = (layout.width() as usize, layout.height() as usize);
@@ -75,10 +64,7 @@ impl DecoderPlugin for SegmentationMaskDecoder {
         let mut potentials = vec![0.0_f32; layout.values_total()];
         layout
             .decode(
-                motor
-                    .voxels_of(&Self::mask_area())
-                    .unwrap_or_default()
-                    .iter(),
+                motor.voxels_of(&Self::mask_area()).unwrap_or_default().iter(),
                 &mut potentials,
                 &mut [false],
             )
@@ -87,9 +73,7 @@ impl DecoderPlugin for SegmentationMaskDecoder {
         let mut labels = vec![UNPREDICTED_PIXEL; width * height];
         for xi in 0..width {
             for yi in 0..height {
-                if let Some(class_id) =
-                    decode_class_potential(potentials[xi * height + yi], profile.class_count)
-                {
+                if let Some(class_id) = decode_class_potential(potentials[xi * height + yi], profile.class_count) {
                     labels[yi * width + xi] = class_id as u8;
                 }
             }
@@ -123,10 +107,7 @@ mod tests {
     }
 
     fn motor_frame(pixels: &[(u32, f32)]) -> VoxelFrame {
-        let voxels = pixels
-            .iter()
-            .map(|(x, potential)| Voxel::new(*x, 0, 0, *potential))
-            .collect();
+        let voxels = pixels.iter().map(|(x, potential)| Voxel::new(*x, 0, 0, *potential)).collect();
         let mut frame = VoxelFrame::new();
         frame.insert(SegmentationMaskDecoder::mask_area(), voxels);
         frame
@@ -139,9 +120,7 @@ mod tests {
             (0, encode_class_potential(13, class_count).unwrap()),
             (2, encode_class_potential(0, class_count).unwrap()),
         ]);
-        let prediction = SegmentationMaskDecoder::new()
-            .decode(frame, &profile(class_count))
-            .expect("decode");
+        let prediction = SegmentationMaskDecoder::new().decode(frame, &profile(class_count)).expect("decode");
         assert_eq!(
             prediction,
             TypedPrediction::SegmentationMask {
@@ -156,8 +135,6 @@ mod tests {
     #[test]
     fn rejects_class_counts_that_collide_with_the_silent_label() {
         let frame = motor_frame(&[]);
-        assert!(SegmentationMaskDecoder::new()
-            .decode(frame, &profile(256))
-            .is_err());
+        assert!(SegmentationMaskDecoder::new().decode(frame, &profile(256)).is_err());
     }
 }

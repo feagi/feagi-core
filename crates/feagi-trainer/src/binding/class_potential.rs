@@ -15,9 +15,7 @@ pub const MAX_CLASS_COUNT: u32 = 9_999;
 pub fn encode_class_potential(class_id: u32, class_count: u32) -> Result<f32, TrainerError> {
     validate_class_count(class_count)?;
     if class_id >= class_count {
-        return Err(TrainerError::Config(format!(
-            "class id {class_id} is outside class count {class_count}"
-        )));
+        return Err(TrainerError::Config(format!("class id {class_id} is outside class count {class_count}")));
     }
     Ok((class_id + 1) as f32 / class_count as f32)
 }
@@ -56,10 +54,7 @@ mod tests {
             for class_id in [0, class_count / 2, class_count - 1] {
                 let potential = encode_class_potential(class_id, class_count).unwrap();
                 assert!(potential > 0.0 && potential <= 1.0);
-                assert_eq!(
-                    decode_class_potential(potential, class_count),
-                    Some(class_id)
-                );
+                assert_eq!(decode_class_potential(potential, class_count), Some(class_id));
             }
         }
     }

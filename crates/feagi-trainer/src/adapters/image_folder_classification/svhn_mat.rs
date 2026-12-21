@@ -13,8 +13,8 @@ use crate::contracts::Split;
 use crate::error::TrainerError;
 
 use super::{
-    class_id_for_label, locate_single_child, resized_rgb_png, split_dir_name, ClassVoxel,
-    ClassifiedImage, ImageClassificationScan, ImageClassificationSchema, PackedRecord,
+    class_id_for_label, locate_single_child, resized_rgb_png, split_dir_name, ClassVoxel, ClassifiedImage, ImageClassificationScan,
+    ImageClassificationSchema, PackedRecord,
 };
 
 const WIDTH: usize = 32;
@@ -55,9 +55,7 @@ struct NumericArray {
     little_endian: bool,
 }
 
-pub(super) fn scan_if_present(
-    root: &Path,
-) -> Result<Option<ImageClassificationScan>, TrainerError> {
+pub(super) fn scan_if_present(root: &Path) -> Result<Option<ImageClassificationScan>, TrainerError> {
     let Some(dir) = locate_single_child(root, directory_has_svhn, "SVHN")? else {
         if root.join(EXTRA_FILE).is_file() {
             return Err(TrainerError::Parse(format!(
@@ -79,10 +77,7 @@ pub(super) fn scan_if_present(
         let count = svhn_count(x)?;
         let labels = svhn_count(y)?;
         if count != labels {
-            issues.push(format!(
-                "'{}' X has {count} frames and y has {labels} labels",
-                path.display()
-            ));
+            issues.push(format!("'{}' X has {count} frames and y has {labels} labels", path.display()));
         }
         splits.push(split.to_string());
     }
@@ -105,26 +100,15 @@ pub(super) fn scan_if_present(
     }))
 }
 
-pub(super) fn discover_split(
-    root: &Path,
-    split: &Split,
-    class_map: &[ClassVoxel],
-    class_count: u32,
-) -> Result<Vec<ClassifiedImage>, TrainerError> {
-    let dir = locate_single_child(root, directory_has_svhn, "SVHN")?.ok_or_else(|| {
-        TrainerError::Parse(format!(
-            "SVHN MAT files were not found under '{}'",
-            root.display()
-        ))
-    })?;
+pub(super) fn discover_split(root: &Path, split: &Split, class_map: &[ClassVoxel], class_count: u32) -> Result<Vec<ClassifiedImage>, TrainerError> {
+    let dir = locate_single_child(root, directory_has_svhn, "SVHN")?
+        .ok_or_else(|| TrainerError::Parse(format!("SVHN MAT files were not found under '{}'", root.display())))?;
     let split_name = split_dir_name(split)?;
     let file_name = match split_name {
         "train" => TRAIN_FILE,
         "test" => TEST_FILE,
         "val" => {
-            return Err(TrainerError::Parse(
-                "SVHN has no validation split".to_string(),
-            ));
+            return Err(TrainerError::Parse("SVHN has no validation split".to_string()));
         }
         other => {
             return Err(TrainerError::Parse(format!("SVHN has no split '{other}'")));
@@ -142,16 +126,12 @@ pub(super) fn discover_split(
     let y = require_array(&arrays, "y", &path)?;
     let count = svhn_count(x)?;
     if svhn_count(y)? != count {
-        return Err(TrainerError::Parse(format!(
-            "'{}' X and y lengths differ",
-            path.display()
-        )));
+        return Err(TrainerError::Parse(format!("'{}' X and y lengths differ", path.display())));
     }
     let labels = read_labels(&path, y, count)?;
     let mut images = Vec::with_capacity(count);
     for (record, value) in labels.into_iter().enumerate() {
-        let label = digit_label(value)
-            .map_err(|message| TrainerError::Parse(format!("{message} in '{}'", path.display())))?;
+        let label = digit_label(value).map_err(|message| TrainerError::Parse(format!("{message} in '{}'", path.display())))?;
         let class_id = class_id_for_label(&label, class_map)?;
         if class_id >= class_count {
             return Err(TrainerError::Parse(format!(
@@ -171,31 +151,15 @@ pub(super) fn discover_split(
     Ok(images)
 }
 
-pub(super) fn load_svhn_png(
-    path: &Path,
-    record: u32,
-    data_offset: u64,
-    width: u32,
-    height: u32,
-) -> Result<Vec<u8>, TrainerError> {
-    let mut file = File::open(path).map_err(|error| {
-        TrainerError::Parse(format!("cannot read '{}': {error}", path.display()))
-    })?;
+pub(super) fn load_svhn_png(path: &Path, record: u32, data_offset: u64, width: u32, height: u32) -> Result<Vec<u8>, TrainerError> {
+    let mut file = File::open(path).map_err(|error| TrainerError::Parse(format!("cannot read '{}': {error}", path.display())))?;
     let frame_bytes = PIXELS * 3;
     let start = data_offset + u64::from(record) * frame_bytes as u64;
-    file.seek(SeekFrom::Start(start)).map_err(|error| {
-        TrainerError::Parse(format!(
-            "cannot seek to SVHN frame {record} in '{}': {error}",
-            path.display()
-        ))
-    })?;
+    file.seek(SeekFrom::Start(start))
+        .map_err(|error| TrainerError::Parse(format!("cannot seek to SVHN frame {record} in '{}': {error}", path.display())))?;
     let mut raw = vec![0_u8; frame_bytes];
-    file.read_exact(&mut raw).map_err(|error| {
-        TrainerError::Parse(format!(
-            "cannot read SVHN frame {record} from '{}': {error}",
-            path.display()
-        ))
-    })?;
+    file.read_exact(&mut raw)
+        .map_err(|error| TrainerError::Parse(format!("cannot read SVHN frame {record} from '{}': {error}", path.display())))?;
     // MATLAB dimension order is row, column, channel, sample. Column-major.
     let mut rgb = Vec::with_capacity(frame_bytes);
     for row in 0..HEIGHT {
@@ -206,12 +170,8 @@ pub(super) fn load_svhn_png(
             }
         }
     }
-    let image = image::RgbImage::from_raw(WIDTH as u32, HEIGHT as u32, rgb).ok_or_else(|| {
-        TrainerError::Parse(format!(
-            "cannot build an SVHN frame from '{}'",
-            path.display()
-        ))
-    })?;
+    let image = image::RgbImage::from_raw(WIDTH as u32, HEIGHT as u32, rgb)
+        .ok_or_else(|| TrainerError::Parse(format!("cannot build an SVHN frame from '{}'", path.display())))?;
     resized_rgb_png(image, width, height)
 }
 
@@ -233,11 +193,7 @@ fn digit_label(value: f64) -> Result<String, String> {
 
 fn svhn_count(array: &NumericArray) -> Result<usize, TrainerError> {
     let product: usize = array.dims.iter().copied().product();
-    if array.dims.len() == 4
-        && array.dims[0] == HEIGHT
-        && array.dims[1] == WIDTH
-        && array.dims[2] == 3
-    {
+    if array.dims.len() == 4 && array.dims[0] == HEIGHT && array.dims[1] == WIDTH && array.dims[2] == 3 {
         return Ok(array.dims[3]);
     }
     if array.dims.len() == 2 && (array.dims[0] == 1 || array.dims[1] == 1) {
@@ -249,41 +205,21 @@ fn svhn_count(array: &NumericArray) -> Result<usize, TrainerError> {
     )))
 }
 
-fn require_array<'a>(
-    arrays: &'a [NumericArray],
-    name: &str,
-    path: &Path,
-) -> Result<&'a NumericArray, TrainerError> {
+fn require_array<'a>(arrays: &'a [NumericArray], name: &str, path: &Path) -> Result<&'a NumericArray, TrainerError> {
     arrays
         .iter()
         .find(|array| array.name == name)
-        .ok_or_else(|| {
-            TrainerError::Parse(format!(
-                "'{}' has no numeric array '{name}'",
-                path.display()
-            ))
-        })
+        .ok_or_else(|| TrainerError::Parse(format!("'{}' has no numeric array '{name}'", path.display())))
 }
 
 fn read_labels(path: &Path, array: &NumericArray, count: usize) -> Result<Vec<f64>, TrainerError> {
-    let mut file = File::open(path).map_err(|error| {
-        TrainerError::Parse(format!("cannot read '{}': {error}", path.display()))
-    })?;
+    let mut file = File::open(path).map_err(|error| TrainerError::Parse(format!("cannot read '{}': {error}", path.display())))?;
     file.seek(SeekFrom::Start(array.data_offset))
-        .map_err(|error| {
-            TrainerError::Parse(format!(
-                "cannot seek labels in '{}': {error}",
-                path.display()
-            ))
-        })?;
+        .map_err(|error| TrainerError::Parse(format!("cannot seek labels in '{}': {error}", path.display())))?;
     let width = numeric_width(array.data_type)?;
     let mut raw = vec![0_u8; width * count];
-    file.read_exact(&mut raw).map_err(|error| {
-        TrainerError::Parse(format!(
-            "cannot read labels from '{}': {error}",
-            path.display()
-        ))
-    })?;
+    file.read_exact(&mut raw)
+        .map_err(|error| TrainerError::Parse(format!("cannot read labels from '{}': {error}", path.display())))?;
     let mut values = Vec::with_capacity(count);
     for chunk in raw.chunks(width) {
         values.push(decode_number(array.data_type, chunk, array.little_endian)?);
@@ -292,14 +228,9 @@ fn read_labels(path: &Path, array: &NumericArray, count: usize) -> Result<Vec<f6
 }
 
 fn read_header_arrays(path: &Path) -> Result<Vec<NumericArray>, TrainerError> {
-    let bytes = std::fs::read(path).map_err(|error| {
-        TrainerError::Parse(format!("cannot read '{}': {error}", path.display()))
-    })?;
+    let bytes = std::fs::read(path).map_err(|error| TrainerError::Parse(format!("cannot read '{}': {error}", path.display())))?;
     if bytes.len() < 128 {
-        return Err(TrainerError::Parse(format!(
-            "'{}' is shorter than a MAT v5 header",
-            path.display()
-        )));
+        return Err(TrainerError::Parse(format!("'{}' is shorter than a MAT v5 header", path.display())));
     }
     let little = match &bytes[126..128] {
         b"IM" => true,
@@ -314,12 +245,7 @@ fn read_header_arrays(path: &Path) -> Result<Vec<NumericArray>, TrainerError> {
     parse_arrays(&bytes, 128, little, path)
 }
 
-fn parse_arrays(
-    bytes: &[u8],
-    mut offset: usize,
-    little: bool,
-    path: &Path,
-) -> Result<Vec<NumericArray>, TrainerError> {
+fn parse_arrays(bytes: &[u8], mut offset: usize, little: bool, path: &Path) -> Result<Vec<NumericArray>, TrainerError> {
     let mut arrays = Vec::new();
     while offset + 8 <= bytes.len() {
         let (kind, payload_start, payload_end, next) = read_tag(bytes, offset, little, path)?;
@@ -330,40 +256,21 @@ fn parse_arrays(
             )));
         }
         if kind == MI_MATRIX {
-            arrays.push(parse_matrix(
-                bytes,
-                payload_start,
-                payload_end,
-                little,
-                path,
-            )?);
+            arrays.push(parse_matrix(bytes, payload_start, payload_end, little, path)?);
         }
         offset = next;
     }
     Ok(arrays)
 }
 
-fn parse_matrix(
-    bytes: &[u8],
-    start: usize,
-    _end: usize,
-    little: bool,
-    path: &Path,
-) -> Result<NumericArray, TrainerError> {
+fn parse_matrix(bytes: &[u8], start: usize, _end: usize, little: bool, path: &Path) -> Result<NumericArray, TrainerError> {
     let mut offset = start;
     let (_, flags_start, flags_end, next) = read_tag(bytes, offset, little, path)?;
     offset = next;
     if flags_end - flags_start < 8 {
-        return Err(TrainerError::Parse(format!(
-            "'{}' matrix flags are shorter than 8 bytes",
-            path.display()
-        )));
+        return Err(TrainerError::Parse(format!("'{}' matrix flags are shorter than 8 bytes", path.display())));
     }
-    let class = if little {
-        bytes[flags_start]
-    } else {
-        bytes[flags_start + 3]
-    };
+    let class = if little { bytes[flags_start] } else { bytes[flags_start + 3] };
     let (_, dim_start, dim_end, next) = read_tag(bytes, offset, little, path)?;
     offset = next;
     let mut dims = Vec::new();
@@ -371,19 +278,14 @@ fn parse_matrix(
     while dim_offset + 4 <= dim_end {
         let value = read_i32(&bytes[dim_offset..dim_offset + 4], little);
         if value < 0 {
-            return Err(TrainerError::Parse(format!(
-                "'{}' has a negative matrix dimension",
-                path.display()
-            )));
+            return Err(TrainerError::Parse(format!("'{}' has a negative matrix dimension", path.display())));
         }
         dims.push(value as usize);
         dim_offset += 4;
     }
     let (_, name_start, name_end, next) = read_tag(bytes, offset, little, path)?;
     offset = next;
-    let name = String::from_utf8_lossy(&bytes[name_start..name_end])
-        .trim_end_matches('\0')
-        .to_string();
+    let name = String::from_utf8_lossy(&bytes[name_start..name_end]).trim_end_matches('\0').to_string();
     let (data_type, data_start, data_end, _) = read_tag(bytes, offset, little, path)?;
     if !matches!(
         class,
@@ -404,17 +306,9 @@ fn parse_matrix(
     })
 }
 
-fn read_tag(
-    bytes: &[u8],
-    offset: usize,
-    little: bool,
-    path: &Path,
-) -> Result<(u32, usize, usize, usize), TrainerError> {
+fn read_tag(bytes: &[u8], offset: usize, little: bool, path: &Path) -> Result<(u32, usize, usize, usize), TrainerError> {
     if offset + 4 > bytes.len() {
-        return Err(TrainerError::Parse(format!(
-            "'{}' ended inside a MAT tag",
-            path.display()
-        )));
+        return Err(TrainerError::Parse(format!("'{}' ended inside a MAT tag", path.display())));
     }
     let first = read_u32(&bytes[offset..offset + 4], little);
     if first > 0xFFFF {
@@ -423,18 +317,12 @@ fn read_tag(
         let data_start = offset + 4;
         let data_end = data_start + size;
         if data_end > bytes.len() || offset + 8 > bytes.len() {
-            return Err(TrainerError::Parse(format!(
-                "'{}' small MAT element runs past the file",
-                path.display()
-            )));
+            return Err(TrainerError::Parse(format!("'{}' small MAT element runs past the file", path.display())));
         }
         return Ok((kind, data_start, data_end, offset + 8));
     }
     if offset + 8 > bytes.len() {
-        return Err(TrainerError::Parse(format!(
-            "'{}' ended inside a MAT tag",
-            path.display()
-        )));
+        return Err(TrainerError::Parse(format!("'{}' ended inside a MAT tag", path.display())));
     }
     let size = read_u32(&bytes[offset + 4..offset + 8], little) as usize;
     let data_start = offset + 8;
@@ -442,10 +330,7 @@ fn read_tag(
     let padded = (size + 7) & !7;
     let next = data_start + padded;
     if data_end > bytes.len() || next > bytes.len() {
-        return Err(TrainerError::Parse(format!(
-            "'{}' MAT element runs past the file",
-            path.display()
-        )));
+        return Err(TrainerError::Parse(format!("'{}' MAT element runs past the file", path.display())));
     }
     Ok((first, data_start, data_end, next))
 }
@@ -456,9 +341,7 @@ fn numeric_width(data_type: u32) -> Result<usize, TrainerError> {
         MI_INT16 | MI_UINT16 => Ok(2),
         MI_INT32 | MI_UINT32 | MI_SINGLE => Ok(4),
         MI_DOUBLE | MI_INT64 | MI_UINT64 => Ok(8),
-        other => Err(TrainerError::Parse(format!(
-            "MAT numeric type {other} is not a supported SVHN array"
-        ))),
+        other => Err(TrainerError::Parse(format!("MAT numeric type {other} is not a supported SVHN array"))),
     }
 }
 
@@ -473,9 +356,7 @@ fn decode_number(data_type: u32, bytes: &[u8], little: bool) -> Result<f64, Trai
         MI_SINGLE => f64::from(f32::from_bits(read_u32(bytes, little))),
         MI_DOUBLE => f64::from_bits(read_u64(bytes, little)),
         other => {
-            return Err(TrainerError::Parse(format!(
-                "MAT numeric type {other} is not a supported SVHN label"
-            )));
+            return Err(TrainerError::Parse(format!("MAT numeric type {other} is not a supported SVHN label")));
         }
     };
     Ok(value)
@@ -529,10 +410,7 @@ pub(super) mod tests {
     }
 
     /// One 32×32×3×1 uint8 frame and a double label of 10.
-    pub(in crate::adapters::image_folder_classification) fn write_one_frame(
-        path: &Path,
-        label: f64,
-    ) {
+    pub(in crate::adapters::image_folder_classification) fn write_one_frame(path: &Path, label: f64) {
         let mut header = vec![b' '; 116];
         header.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0]);
         header.extend_from_slice(&0x0100_u16.to_le_bytes());
@@ -580,16 +458,11 @@ pub(super) mod tests {
         assert_eq!(scan.schema, Some(ImageClassificationSchema::SvhnMat));
         assert_eq!(scan.splits, vec!["train".to_string()]);
         assert!(scan.issues.is_empty(), "{:?}", scan.issues);
-        let images =
-            discover_split(root.path(), &Split::Train, &scan.classes, 10).expect("discover");
+        let images = discover_split(root.path(), &Split::Train, &scan.classes, 10).expect("discover");
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].label, "0");
         assert_eq!(images[0].class_id, 0);
-        let PackedRecord::Svhn {
-            record,
-            data_offset,
-        } = images[0].packed
-        else {
+        let PackedRecord::Svhn { record, data_offset } = images[0].packed else {
             panic!("svhn record");
         };
         let png = load_svhn_png(&path, record, data_offset, 32, 32).expect("png");

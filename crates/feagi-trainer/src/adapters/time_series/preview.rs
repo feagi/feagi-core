@@ -5,9 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::adapters::time_series::config::{
-    IncompleteWindowPolicy, TimeSeriesPackageConfig, UnknownLabelPolicy,
-};
+use crate::adapters::time_series::config::{IncompleteWindowPolicy, TimeSeriesPackageConfig, UnknownLabelPolicy};
 use crate::adapters::time_series::corpus::AnalogEpisode;
 use crate::error::TrainerError;
 
@@ -68,18 +66,16 @@ pub fn preview_episodes(
     frame_count: usize,
 ) -> Result<TimeSeriesPreview, TrainerError> {
     if frame_count == 0 {
-        return Err(TrainerError::Config(
-            "preview frame_count must be greater than zero".to_string(),
-        ));
+        return Err(TrainerError::Config("preview frame_count must be greater than zero".to_string()));
     }
     if episodes.is_empty() {
-        return Err(TrainerError::Parse(
-            "time-series preview found no records in the dataset".to_string(),
-        ));
+        return Err(TrainerError::Parse("time-series preview found no records in the dataset".to_string()));
     }
-    let stream_id = config.window.stream_ids.first().ok_or_else(|| {
-        TrainerError::Config("window.stream_ids must list at least one stream".to_string())
-    })?;
+    let stream_id = config
+        .window
+        .stream_ids
+        .first()
+        .ok_or_else(|| TrainerError::Config("window.stream_ids must list at least one stream".to_string()))?;
 
     let mut eligible = Vec::new();
     for episode in episodes {
@@ -88,8 +84,7 @@ pub fn preview_episodes(
     let total_frames = eligible.len();
     if total_frames == 0 {
         return Err(TrainerError::Parse(
-            "time-series preview produced no frames (check class_labels and window policies)"
-                .to_string(),
+            "time-series preview produced no frames (check class_labels and window policies)".to_string(),
         ));
     }
     if frame_offset >= total_frames {
@@ -99,23 +94,14 @@ pub fn preview_episodes(
     }
     let (value_min, value_max) = streamed_value_range(episodes, &config.window.stream_ids)?;
     let class_counts = class_counts_from_frames(&eligible, &config.class_labels);
-    let frames: Vec<TimeSeriesPreviewFrame> = eligible
-        .into_iter()
-        .skip(frame_offset)
-        .take(frame_count)
-        .collect();
-    let first = frames.first().ok_or_else(|| {
-        TrainerError::Parse("preview page is empty after applying frame_offset".to_string())
-    })?;
+    let frames: Vec<TimeSeriesPreviewFrame> = eligible.into_iter().skip(frame_offset).take(frame_count).collect();
+    let first = frames
+        .first()
+        .ok_or_else(|| TrainerError::Parse("preview page is empty after applying frame_offset".to_string()))?;
     let page_episode = episodes
         .iter()
         .find(|episode| episode.episode_id == first.record_id)
-        .ok_or_else(|| {
-            TrainerError::Parse(format!(
-                "preview page record '{}' is missing from the corpus",
-                first.record_id
-            ))
-        })?;
+        .ok_or_else(|| TrainerError::Parse(format!("preview page record '{}' is missing from the corpus", first.record_id)))?;
     Ok(TimeSeriesPreview {
         record_id: first.record_id.clone(),
         sample_rate_hz: page_episode.sample_rate_hz,
@@ -132,21 +118,16 @@ pub fn preview_episodes(
 }
 
 /// Min and max of every physical sample on `stream_ids`. This is the recording range, not a window.
-pub(crate) fn streamed_value_range(
-    episodes: &[AnalogEpisode],
-    stream_ids: &[String],
-) -> Result<(f64, f64), TrainerError> {
+pub(crate) fn streamed_value_range(episodes: &[AnalogEpisode], stream_ids: &[String]) -> Result<(f64, f64), TrainerError> {
     let mut min = f64::INFINITY;
     let mut max = f64::NEG_INFINITY;
     let mut saw = false;
     for episode in episodes {
         for stream_id in stream_ids {
-            let series = episode.streams.get(stream_id).ok_or_else(|| {
-                TrainerError::Parse(format!(
-                    "episode '{}': stream '{}' is not in the corpus",
-                    episode.episode_id, stream_id
-                ))
-            })?;
+            let series = episode
+                .streams
+                .get(stream_id)
+                .ok_or_else(|| TrainerError::Parse(format!("episode '{}': stream '{}' is not in the corpus", episode.episode_id, stream_id)))?;
             for value in series {
                 let sample = f64::from(*value);
                 if !sample.is_finite() {
@@ -169,10 +150,7 @@ pub(crate) fn streamed_value_range(
     Ok((min, max))
 }
 
-fn class_counts_from_frames(
-    frames: &[TimeSeriesPreviewFrame],
-    class_labels: &[String],
-) -> Vec<PreviewClassCount> {
+fn class_counts_from_frames(frames: &[TimeSeriesPreviewFrame], class_labels: &[String]) -> Vec<PreviewClassCount> {
     let mut tallies = std::collections::BTreeMap::<String, u64>::new();
     for frame in frames {
         *tallies.entry(frame.label.clone()).or_insert(0) += 1;
@@ -180,10 +158,7 @@ fn class_counts_from_frames(
     let mut counts = Vec::new();
     for label in class_labels {
         if let Some(count) = tallies.remove(label) {
-            counts.push(PreviewClassCount {
-                label: label.clone(),
-                count,
-            });
+            counts.push(PreviewClassCount { label: label.clone(), count });
         }
     }
     for (label, count) in tallies {
@@ -206,11 +181,7 @@ fn collect_eligible_frames(
     })?;
     let sample_count = episode.sample_count().map_err(TrainerError::Parse)?;
     for event in &episode.events {
-        if !config
-            .class_labels
-            .iter()
-            .any(|label| label == &event.label)
-        {
+        if !config.class_labels.iter().any(|label| label == &event.label) {
             match config.unknown_label_policy {
                 UnknownLabelPolicy::Error => {
                     return Err(TrainerError::Parse(format!(
@@ -272,9 +243,7 @@ fn edge_error(episode: &AnalogEpisode, sample_index: u64) -> TrainerError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapters::time_series::config::{
-        TimeSeriesNormalize, TimeSeriesSourceKind, TimeSeriesWindowConfig,
-    };
+    use crate::adapters::time_series::config::{TimeSeriesNormalize, TimeSeriesSourceKind, TimeSeriesWindowConfig};
     use crate::adapters::time_series::corpus::AnalogEvent;
     use crate::contracts::{Split, SplitId};
     use std::collections::BTreeMap;
@@ -308,10 +277,7 @@ mod tests {
 
     fn episode() -> AnalogEpisode {
         let mut streams = BTreeMap::new();
-        streams.insert(
-            "lead_0".to_string(),
-            vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0],
-        );
+        streams.insert("lead_0".to_string(), vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
         AnalogEpisode {
             episode_id: "100".to_string(),
             sample_rate_hz: 360.0,

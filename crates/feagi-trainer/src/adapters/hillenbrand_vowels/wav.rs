@@ -25,16 +25,9 @@ pub fn read_pcm16_mono(bytes: &[u8]) -> Result<PcmWav, String> {
     let mut data: Option<&[u8]> = None;
     while offset + 8 <= bytes.len() {
         let id = &bytes[offset..offset + 4];
-        let size = u32::from_le_bytes([
-            bytes[offset + 4],
-            bytes[offset + 5],
-            bytes[offset + 6],
-            bytes[offset + 7],
-        ]) as usize;
+        let size = u32::from_le_bytes([bytes[offset + 4], bytes[offset + 5], bytes[offset + 6], bytes[offset + 7]]) as usize;
         let start = offset + 8;
-        let end = start
-            .checked_add(size)
-            .ok_or_else(|| "wav chunk size overflows".to_string())?;
+        let end = start.checked_add(size).ok_or_else(|| "wav chunk size overflows".to_string())?;
         if end > bytes.len() {
             return Err("wav chunk extends past the file".to_string());
         }
@@ -51,9 +44,7 @@ pub fn read_pcm16_mono(bytes: &[u8]) -> Result<PcmWav, String> {
             data = Some(&bytes[start..end]);
         }
         let padded = size + (size % 2);
-        offset = start
-            .checked_add(padded)
-            .ok_or_else(|| "wav chunk padding overflows".to_string())?;
+        offset = start.checked_add(padded).ok_or_else(|| "wav chunk padding overflows".to_string())?;
     }
     let audio_format = audio_format.ok_or_else(|| "wav has no fmt chunk".to_string())?;
     let channels = channels.ok_or_else(|| "wav has no fmt chunk".to_string())?;
@@ -61,9 +52,7 @@ pub fn read_pcm16_mono(bytes: &[u8]) -> Result<PcmWav, String> {
     let bits_per_sample = bits_per_sample.ok_or_else(|| "wav has no fmt chunk".to_string())?;
     let data = data.ok_or_else(|| "wav has no data chunk".to_string())?;
     if audio_format != 1 {
-        return Err(format!(
-            "wav audio format {audio_format} is not uncompressed PCM (1)"
-        ));
+        return Err(format!("wav audio format {audio_format} is not uncompressed PCM (1)"));
     }
     if channels != 1 {
         return Err(format!("wav has {channels} channels; expected mono"));
@@ -83,10 +72,7 @@ pub fn read_pcm16_mono(bytes: &[u8]) -> Result<PcmWav, String> {
         let value = i16::from_le_bytes(*frame);
         samples.push(value as f32 / 32768.0);
     }
-    Ok(PcmWav {
-        sample_rate_hz,
-        samples,
-    })
+    Ok(PcmWav { sample_rate_hz, samples })
 }
 
 #[cfg(test)]

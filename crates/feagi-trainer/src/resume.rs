@@ -110,9 +110,7 @@ pub struct PredictionState {
 
 impl PredictionState {
     /// Restores the earlier segments' records (empty for a fresh run).
-    pub fn restore(
-        resume: &ResumeFrom,
-    ) -> Result<Vec<crate::contracts::PredictionRecord>, TrainerError> {
+    pub fn restore(resume: &ResumeFrom) -> Result<Vec<crate::contracts::PredictionRecord>, TrainerError> {
         Ok(resume
             .decode_state::<PredictionState>()?
             .map(|state| state.predictions)
@@ -120,24 +118,12 @@ impl PredictionState {
     }
 
     /// Scored pairs (those with a target) of `records`, in order.
-    pub fn scored(
-        records: &[crate::contracts::PredictionRecord],
-    ) -> (
-        Vec<crate::contracts::TypedPrediction>,
-        Vec<crate::contracts::TypedTarget>,
-    ) {
-        records
-            .iter()
-            .filter_map(|r| r.target.clone().map(|t| (r.prediction.clone(), t)))
-            .unzip()
+    pub fn scored(records: &[crate::contracts::PredictionRecord]) -> (Vec<crate::contracts::TypedPrediction>, Vec<crate::contracts::TypedTarget>) {
+        records.iter().filter_map(|r| r.target.clone().map(|t| (r.prediction.clone(), t))).unzip()
     }
 
     /// Export for the next segment.
-    pub fn export(
-        units_done: u64,
-        total_units: u64,
-        records: &[crate::contracts::PredictionRecord],
-    ) -> ResumeExport {
+    pub fn export(units_done: u64, total_units: u64, records: &[crate::contracts::PredictionRecord]) -> ResumeExport {
         ResumeExport {
             units_done,
             engine_state: serde_json::to_value(PredictionState {

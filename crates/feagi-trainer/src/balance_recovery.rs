@@ -141,9 +141,7 @@ impl RecoveryConfig {
             }
         }
         if self.max_discarded_attempts == 0 {
-            return Err(TrainerError::Config(
-                "recovery max_discarded_attempts must be > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("recovery max_discarded_attempts must be > 0".to_string()));
         }
         self.check_stall_against("link_poll_s", self.link_poll_s)?;
         self.check_stall_against("boundary_poll_s", self.boundary_poll_s)
@@ -292,20 +290,13 @@ impl<'c> AttemptWatch<'c> {
         if reading.state != LinkState::Linked {
             return self.fail(
                 DiscardReason::LinkNotLinked,
-                format!(
-                    "FEAGI link is {} (epoch {})",
-                    reading.state.name(),
-                    reading.epoch
-                ),
+                format!("FEAGI link is {} (epoch {})", reading.state.name(), reading.epoch),
             );
         }
         if reading.epoch != baseline.epoch {
             return self.fail(
                 DiscardReason::LinkEpochChanged,
-                format!(
-                    "FEAGI link epoch changed from {} to {}",
-                    baseline.epoch, reading.epoch
-                ),
+                format!("FEAGI link epoch changed from {} to {}", baseline.epoch, reading.epoch),
             );
         }
         Ok(())
@@ -321,14 +312,9 @@ impl<'c> AttemptWatch<'c> {
         self.last_burst = Some(count);
         let now = Instant::now();
         let stalled_s = match &mut self.progress {
-            Some(progress) if progress.count == count => {
-                now.duration_since(progress.changed_at).as_secs_f64()
-            }
+            Some(progress) if progress.count == count => now.duration_since(progress.changed_at).as_secs_f64(),
             slot => {
-                *slot = Some(BurstProgress {
-                    count,
-                    changed_at: now,
-                });
+                *slot = Some(BurstProgress { count, changed_at: now });
                 return Ok(());
             }
         };
@@ -398,10 +384,7 @@ impl RecoveryState {
     ///
     /// # Errors
     /// [`TrainerError::Config`] when `config` is invalid.
-    pub fn resume(
-        config: &RecoveryConfig,
-        discarded: Vec<DiscardedAttempt>,
-    ) -> Result<Self, TrainerError> {
+    pub fn resume(config: &RecoveryConfig, discarded: Vec<DiscardedAttempt>) -> Result<Self, TrainerError> {
         let mut state = Self::new(config)?;
         state.discarded = discarded;
         Ok(state)
@@ -421,11 +404,7 @@ impl RecoveryState {
     /// [`TrainerError::Cancelled`] when the run is cancelled; [`TrainerError::Runtime`] naming
     /// `burst engine paused` and the observed values when the budget runs out or the clock fails
     /// for any reason other than a transient one.
-    pub fn boundary(
-        &self,
-        clock: &dyn BurstClock,
-        cancel: &CancelToken,
-    ) -> Result<(), TrainerError> {
+    pub fn boundary(&self, clock: &dyn BurstClock, cancel: &CancelToken) -> Result<(), TrainerError> {
         let cancelled = || "balance-on-feet run cancelled".to_string();
         let started = Instant::now();
         let mut parked_by_host = Duration::ZERO;
@@ -441,10 +420,7 @@ impl RecoveryState {
                 }
                 Err(other) => return Err(other),
             };
-            let waited_s = started
-                .elapsed()
-                .saturating_sub(parked_by_host)
-                .as_secs_f64();
+            let waited_s = started.elapsed().saturating_sub(parked_by_host).as_secs_f64();
             if waited_s >= self.config.max_outage_s {
                 let count = clock
                     .burst_count()
@@ -455,10 +431,7 @@ impl RecoveryState {
                     self.config.max_outage_s
                 )));
             }
-            let nap_s = self
-                .config
-                .boundary_poll_s
-                .min(self.config.max_outage_s - waited_s);
+            let nap_s = self.config.boundary_poll_s.min(self.config.max_outage_s - waited_s);
             if cancel.wait_cancelled(Duration::from_secs_f64(nap_s)) {
                 return Err(TrainerError::Cancelled(cancelled()));
             }
@@ -470,11 +443,7 @@ impl RecoveryState {
     ///
     /// # Errors
     /// The attempt's own error when it is not transient.
-    pub fn classify<T>(
-        result: Result<T, TrainerError>,
-        watch: &AttemptWatch<'_>,
-        slot: AttemptSlot,
-    ) -> Result<AttemptVerdict<T>, TrainerError> {
+    pub fn classify<T>(result: Result<T, TrainerError>, watch: &AttemptWatch<'_>, slot: AttemptSlot) -> Result<AttemptVerdict<T>, TrainerError> {
         let message = match result {
             Ok(value) => return Ok(AttemptVerdict::Completed(value)),
             Err(TrainerError::Transient(message)) => message,
@@ -553,11 +522,7 @@ impl RecoveryState {
 /// Polls the controller status every `link_poll_s` until its link is `linked`, for at most
 /// `max_outage_s`. A status call that fails with [`TrainerError::Transient`] (the controller
 /// is restarting) counts as "not back yet". Cancellation ends the wait at once.
-fn wait_for_link(
-    controller: &mut dyn BalanceController,
-    config: &RecoveryConfig,
-    cancel: &CancelToken,
-) -> Result<(), TrainerError> {
+fn wait_for_link(controller: &mut dyn BalanceController, config: &RecoveryConfig, cancel: &CancelToken) -> Result<(), TrainerError> {
     let started = Instant::now();
     loop {
         if cancel.is_cancelled() {
@@ -604,9 +569,7 @@ fn wait_for_link(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::balance_feet::{
-        BalanceController, MeasureRequest, Measurement, ModelInfo, ResetReply, SpringGains,
-    };
+    use crate::balance_feet::{BalanceController, MeasureRequest, Measurement, ModelInfo, ResetReply, SpringGains};
     use crate::run_data::RecordingRunDataSink;
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
@@ -623,8 +586,7 @@ mod tests {
     }
 
     fn config(max_outage_s: f64, max_discards: u32, poll_s: f64) -> RecoveryConfig {
-        RecoveryConfig::new(max_outage_s, max_discards, poll_s, poll_s, poll_s * 4.0)
-            .expect("valid config")
+        RecoveryConfig::new(max_outage_s, max_discards, poll_s, poll_s, poll_s * 4.0).expect("valid config")
     }
 
     fn slot() -> AttemptSlot {
@@ -735,13 +697,7 @@ mod tests {
         fn reset_episode(&mut self, _keyframe: Option<&str>) -> Result<ResetReply, TrainerError> {
             unsupported()
         }
-        fn set_body_spring(
-            &mut self,
-            _body: &str,
-            _gains: &SpringGains,
-            _level: f64,
-            _deadband_rad: f64,
-        ) -> Result<(), TrainerError> {
+        fn set_body_spring(&mut self, _body: &str, _gains: &SpringGains, _level: f64, _deadband_rad: f64) -> Result<(), TrainerError> {
             unsupported()
         }
         fn update_body_spring(
@@ -757,13 +713,7 @@ mod tests {
         fn clear_body_spring(&mut self, _body: &str) -> Result<(), TrainerError> {
             unsupported()
         }
-        fn apply_body_pulse(
-            &mut self,
-            _body: &str,
-            _torque: [f64; 3],
-            _force: [f64; 3],
-            _duration_s: f64,
-        ) -> Result<(), TrainerError> {
+        fn apply_body_pulse(&mut self, _body: &str, _torque: [f64; 3], _force: [f64; 3], _duration_s: f64) -> Result<(), TrainerError> {
             unsupported()
         }
         fn measure(&mut self, _request: &MeasureRequest) -> Result<Measurement, TrainerError> {
@@ -797,12 +747,8 @@ mod tests {
             (5.0, 3, 0.1, 0.1, f64::NAN, "burst_stall_s"),
             (5.0, 0, 0.1, 0.1, 1.0, "max_discarded_attempts"),
         ] {
-            let error =
-                RecoveryConfig::new(outage, discards, link_poll, boundary_poll, stall).unwrap_err();
-            assert!(
-                matches!(&error, TrainerError::Config(m) if m.contains(field)),
-                "{field}: {error}"
-            );
+            let error = RecoveryConfig::new(outage, discards, link_poll, boundary_poll, stall).unwrap_err();
+            assert!(matches!(&error, TrainerError::Config(m) if m.contains(field)), "{field}: {error}");
         }
         // A value that cannot become a Duration is refused, not left to panic later.
         assert!(RecoveryConfig::new(f64::MAX, 3, 0.1, 0.1, 1.0).is_err());
@@ -814,9 +760,7 @@ mod tests {
         let least = BURST_STALL_MIN_POLL_MULTIPLE * 0.1;
         assert!(RecoveryConfig::new(5.0, 3, 0.1, 0.1, least).is_ok());
         // Too close to the link poll, or to the boundary poll, is refused and names both.
-        for (link_poll, boundary_poll, which) in
-            [(0.1, 0.01, "link_poll_s"), (0.01, 0.1, "boundary_poll_s")]
-        {
+        for (link_poll, boundary_poll, which) in [(0.1, 0.01, "link_poll_s"), (0.01, 0.1, "boundary_poll_s")] {
             let error = RecoveryConfig::new(5.0, 3, link_poll, boundary_poll, 0.2).unwrap_err();
             assert!(
                 matches!(&error, TrainerError::Config(m)
@@ -833,8 +777,7 @@ mod tests {
 
     #[test]
     fn link_state_wire_names_match_the_controller() {
-        let link: LinkReading =
-            serde_json::from_str(r#"{"state":"given_up","epoch":7}"#).expect("parse");
+        let link: LinkReading = serde_json::from_str(r#"{"state":"given_up","epoch":7}"#).expect("parse");
         assert_eq!(
             link,
             LinkReading {
@@ -842,8 +785,7 @@ mod tests {
                 epoch: 7
             }
         );
-        let parsed: LinkReading =
-            serde_json::from_str(r#"{"state":"reconnecting","epoch":1}"#).expect("parse");
+        let parsed: LinkReading = serde_json::from_str(r#"{"state":"reconnecting","epoch":1}"#).expect("parse");
         assert_eq!(parsed.state, LinkState::Reconnecting);
         assert!(serde_json::from_str::<LinkReading>(r#"{"state":"gone","epoch":1}"#).is_err());
     }
@@ -863,25 +805,17 @@ mod tests {
         watch.observe(linked(2)).expect("baseline");
         let error = watch.observe(linked(4)).unwrap_err();
         assert!(matches!(error, TrainerError::Transient(_)), "{error}");
-        let verdict =
-            RecoveryState::classify::<()>(Err(error), &watch, slot()).expect("classified");
+        let verdict = RecoveryState::classify::<()>(Err(error), &watch, slot()).expect("classified");
         let AttemptVerdict::Discard(discard) = verdict else {
             panic!("expected a discard");
         };
         assert_eq!(discard.reason, DiscardReason::LinkEpochChanged);
-        assert_eq!(
-            (discard.link_epoch_before, discard.link_epoch_after),
-            (Some(2), Some(4))
-        );
+        assert_eq!((discard.link_epoch_before, discard.link_epoch_after), (Some(2), Some(4)));
 
         let mut watch = self::watch(&clock, 10.0);
         watch.observe(linked(2)).expect("baseline");
-        let error = watch
-            .observe(reading(LinkState::Reconnecting, 3))
-            .unwrap_err();
-        let AttemptVerdict::Discard(discard) =
-            RecoveryState::classify::<()>(Err(error), &watch, slot()).expect("classified")
-        else {
+        let error = watch.observe(reading(LinkState::Reconnecting, 3)).unwrap_err();
+        let AttemptVerdict::Discard(discard) = RecoveryState::classify::<()>(Err(error), &watch, slot()).expect("classified") else {
             panic!("expected a discard");
         };
         assert_eq!(discard.reason, DiscardReason::LinkNotLinked);
@@ -893,9 +827,7 @@ mod tests {
         let clock = ScriptedClock::new();
         let mut watch = watch(&clock, 10.0);
         let error = watch.observe(reading(LinkState::GivenUp, 9)).unwrap_err();
-        let AttemptVerdict::Discard(discard) =
-            RecoveryState::classify::<()>(Err(error), &watch, slot()).expect("classified")
-        else {
+        let AttemptVerdict::Discard(discard) = RecoveryState::classify::<()>(Err(error), &watch, slot()).expect("classified") else {
             panic!("expected a discard");
         };
         assert_eq!(discard.reason, DiscardReason::LinkNotLinked);
@@ -907,9 +839,7 @@ mod tests {
         let clock = ScriptedClock::new();
         *clock.counts.borrow_mut() = vec![Ok(5), Ok(5), Ok(6)].into();
         let mut watch = watch(&clock, 0.03);
-        watch
-            .observe_bursts()
-            .expect("first count starts the clock");
+        watch.observe_bursts().expect("first count starts the clock");
         watch.observe_bursts().expect("unchanged but not for long");
         // Count 6 is progress: the stall clock starts over.
         std::thread::sleep(Duration::from_millis(40));
@@ -918,9 +848,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(40));
         let error = watch.observe_bursts().unwrap_err();
         assert!(matches!(error, TrainerError::Transient(_)), "{error}");
-        let AttemptVerdict::Discard(discard) =
-            RecoveryState::classify::<()>(Err(error), &watch, slot()).expect("classified")
-        else {
+        let AttemptVerdict::Discard(discard) = RecoveryState::classify::<()>(Err(error), &watch, slot()).expect("classified") else {
             panic!("expected a discard");
         };
         assert_eq!(discard.reason, DiscardReason::BurstStall);
@@ -937,9 +865,7 @@ mod tests {
         .into();
         let mut watch = watch(&clock, 10.0);
         let transient = watch.observe_bursts().unwrap_err();
-        let AttemptVerdict::Discard(discard) =
-            RecoveryState::classify::<()>(Err(transient), &watch, slot()).expect("classified")
-        else {
+        let AttemptVerdict::Discard(discard) = RecoveryState::classify::<()>(Err(transient), &watch, slot()).expect("classified") else {
             panic!("a transient read failure discards the attempt");
         };
         assert_eq!(discard.reason, DiscardReason::TransientError);
@@ -956,19 +882,9 @@ mod tests {
         let watch = watch(&clock, 10.0);
         let done = RecoveryState::classify(Ok(7u32), &watch, slot()).expect("ok");
         assert!(matches!(done, AttemptVerdict::Completed(7)));
-        let error = RecoveryState::classify::<()>(
-            Err(TrainerError::Runtime("bad request".to_string())),
-            &watch,
-            slot(),
-        )
-        .unwrap_err();
+        let error = RecoveryState::classify::<()>(Err(TrainerError::Runtime("bad request".to_string())), &watch, slot()).unwrap_err();
         assert!(matches!(error, TrainerError::Runtime(_)));
-        let cancelled = RecoveryState::classify::<()>(
-            Err(TrainerError::Cancelled("stop".to_string())),
-            &watch,
-            slot(),
-        )
-        .unwrap_err();
+        let cancelled = RecoveryState::classify::<()>(Err(TrainerError::Cancelled("stop".to_string())), &watch, slot()).unwrap_err();
         assert!(matches!(cancelled, TrainerError::Cancelled(_)));
     }
 
@@ -976,19 +892,13 @@ mod tests {
     fn a_transient_error_without_a_reply_is_recorded_without_epochs() {
         let clock = ScriptedClock::new();
         let watch = watch(&clock, 10.0);
-        let AttemptVerdict::Discard(discard) = RecoveryState::classify::<()>(
-            Err(TrainerError::Transient("connection refused".to_string())),
-            &watch,
-            slot(),
-        )
-        .expect("classified") else {
+        let AttemptVerdict::Discard(discard) =
+            RecoveryState::classify::<()>(Err(TrainerError::Transient("connection refused".to_string())), &watch, slot()).expect("classified")
+        else {
             panic!("expected a discard");
         };
         assert_eq!(discard.reason, DiscardReason::TransientError);
-        assert_eq!(
-            (discard.link_epoch_before, discard.link_epoch_after),
-            (None, None)
-        );
+        assert_eq!((discard.link_epoch_before, discard.link_epoch_after), (None, None));
         assert_eq!((discard.attempt_index, discard.seed), (3, 42));
     }
 
@@ -1015,12 +925,7 @@ mod tests {
         ]);
         let mut sink = RecordingRunDataSink::default();
         state
-            .recover(
-                discard(),
-                &mut controller,
-                &CancelToken::new(),
-                Some(&mut sink),
-            )
+            .recover(discard(), &mut controller, &CancelToken::new(), Some(&mut sink))
             .expect("recovers");
         assert_eq!(controller.polls, 3);
         assert_eq!(state.discarded().len(), 1);
@@ -1033,9 +938,7 @@ mod tests {
     fn an_outage_longer_than_max_outage_names_the_limit() {
         let mut state = RecoveryState::new(&config(0.05, 3, 0.01)).expect("state");
         let mut controller = StatusOnly::new(vec![Ok(reading(LinkState::Reconnecting, 4))]);
-        let error = state
-            .recover(discard(), &mut controller, &CancelToken::new(), None)
-            .unwrap_err();
+        let error = state.recover(discard(), &mut controller, &CancelToken::new(), None).unwrap_err();
         let TrainerError::Runtime(message) = &error else {
             panic!("expected Runtime, got {error}");
         };
@@ -1049,11 +952,8 @@ mod tests {
     #[test]
     fn an_unreachable_controller_counts_against_max_outage() {
         let mut state = RecoveryState::new(&config(0.05, 3, 0.01)).expect("state");
-        let mut controller =
-            StatusOnly::new(vec![Err(TrainerError::Transient("refused".to_string()))]);
-        let error = state
-            .recover(discard(), &mut controller, &CancelToken::new(), None)
-            .unwrap_err();
+        let mut controller = StatusOnly::new(vec![Err(TrainerError::Transient("refused".to_string()))]);
+        let error = state.recover(discard(), &mut controller, &CancelToken::new(), None).unwrap_err();
         assert!(
             error.to_string().contains("max_outage_s") && error.to_string().contains("refused"),
             "{error}"
@@ -1063,11 +963,8 @@ mod tests {
     #[test]
     fn a_status_error_that_is_not_transient_fails_at_once() {
         let mut state = RecoveryState::new(&config(5.0, 3, 0.005)).expect("state");
-        let mut controller =
-            StatusOnly::new(vec![Err(TrainerError::Runtime("HTTP 400".to_string()))]);
-        let error = state
-            .recover(discard(), &mut controller, &CancelToken::new(), None)
-            .unwrap_err();
+        let mut controller = StatusOnly::new(vec![Err(TrainerError::Runtime("HTTP 400".to_string()))]);
+        let error = state.recover(discard(), &mut controller, &CancelToken::new(), None).unwrap_err();
         assert!(matches!(error, TrainerError::Runtime(_)));
         assert_eq!(controller.polls, 1);
     }
@@ -1082,20 +979,14 @@ mod tests {
                 .expect("within budget");
         }
         let polls_before = controller.polls;
-        let error = state
-            .recover(discard(), &mut controller, &CancelToken::new(), None)
-            .unwrap_err();
+        let error = state.recover(discard(), &mut controller, &CancelToken::new(), None).unwrap_err();
         let message = error.to_string();
         assert!(
             message.contains("max_discarded_attempts (2)") && message.contains("3 discarded"),
             "{message}"
         );
         assert_eq!(controller.polls, polls_before, "fails before waiting");
-        assert_eq!(
-            state.discarded().len(),
-            3,
-            "the over-budget discard is kept"
-        );
+        assert_eq!(state.discarded().len(), 3, "the over-budget discard is kept");
     }
 
     #[test]
@@ -1104,17 +995,13 @@ mod tests {
         let mut controller = StatusOnly::new(vec![Ok(linked(1))]);
         let mut given_up = discard();
         given_up.link_state_after = Some(LinkState::GivenUp);
-        let error = state
-            .recover(given_up, &mut controller, &CancelToken::new(), None)
-            .unwrap_err();
+        let error = state.recover(given_up, &mut controller, &CancelToken::new(), None).unwrap_err();
         assert!(error.to_string().contains("given_up"), "{error}");
         assert_eq!(controller.polls, 0);
 
         // A status read that turns out given_up during the wait fails too.
         let mut controller = StatusOnly::new(vec![Ok(reading(LinkState::GivenUp, 8))]);
-        let error = state
-            .recover(discard(), &mut controller, &CancelToken::new(), None)
-            .unwrap_err();
+        let error = state.recover(discard(), &mut controller, &CancelToken::new(), None).unwrap_err();
         assert!(error.to_string().contains("given_up (epoch 8)"), "{error}");
     }
 
@@ -1126,24 +1013,17 @@ mod tests {
         // The host cancels while the first status read is in flight.
         controller.cancel_on_poll = Some(cancel.clone());
         let started = Instant::now();
-        let error = state
-            .recover(discard(), &mut controller, &cancel, None)
-            .unwrap_err();
+        let error = state.recover(discard(), &mut controller, &cancel, None).unwrap_err();
         assert!(matches!(error, TrainerError::Cancelled(_)), "{error}");
         assert_eq!(controller.polls, 1);
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "cancel must not wait out the 10 s poll"
-        );
+        assert!(started.elapsed() < Duration::from_secs(5), "cancel must not wait out the 10 s poll");
     }
 
     #[test]
     fn the_boundary_returns_at_once_when_the_engine_runs() {
         let state = RecoveryState::new(&config(5.0, 3, 0.005)).expect("state");
         let clock = ScriptedClock::new();
-        state
-            .boundary(&clock, &CancelToken::new())
-            .expect("engine running");
+        state.boundary(&clock, &CancelToken::new()).expect("engine running");
         assert_eq!(clock.paused_reads.get(), 1);
     }
 
@@ -1156,9 +1036,7 @@ mod tests {
             Err(TrainerError::Transient("REST refused".to_string())),
             Ok(false),
         ]);
-        state
-            .boundary(&clock, &CancelToken::new())
-            .expect("resumes");
+        state.boundary(&clock, &CancelToken::new()).expect("resumes");
         assert_eq!(clock.paused_reads.get(), 4);
     }
 
@@ -1172,9 +1050,7 @@ mod tests {
             panic!("expected Runtime, got {error}");
         };
         assert!(
-            message.contains("burst engine paused")
-                && message.contains("max_outage_s (0.05)")
-                && message.contains("burst count 77"),
+            message.contains("burst engine paused") && message.contains("max_outage_s (0.05)") && message.contains("burst count 77"),
             "{message}"
         );
     }
@@ -1182,8 +1058,7 @@ mod tests {
     #[test]
     fn a_non_transient_clock_failure_at_the_boundary_fails_at_once() {
         let state = RecoveryState::new(&config(5.0, 3, 0.005)).expect("state");
-        let clock =
-            ScriptedClock::paused_script(vec![Err(TrainerError::Runtime("bad reply".to_string()))]);
+        let clock = ScriptedClock::paused_script(vec![Err(TrainerError::Runtime("bad reply".to_string()))]);
         let error = state.boundary(&clock, &CancelToken::new()).unwrap_err();
         assert!(matches!(error, TrainerError::Runtime(_)));
         assert_eq!(clock.paused_reads.get(), 1);
@@ -1210,9 +1085,7 @@ mod tests {
             resumer.resume();
         });
         let clock = ScriptedClock::paused_script(vec![Ok(false)]);
-        state
-            .boundary(&clock, &cancel)
-            .expect("parked by the host, then ran");
+        state.boundary(&clock, &cancel).expect("parked by the host, then ran");
         handle.join().expect("resumer");
     }
 }

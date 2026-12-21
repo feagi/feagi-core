@@ -10,22 +10,15 @@ use feagi_trainer::adapters::{TabularCsvAdapter, TabularCsvConfig};
 use feagi_trainer::binding::encoding_scheme::{BinSpacing, EncodingScheme};
 use feagi_trainer::binding::profile::{DecoderBindingProfile, EncoderBindingProfile};
 use feagi_trainer::binding::{DecoderPlugin, EncoderPlugin, PainPleasureReward, StubFeagiRuntime};
-use feagi_trainer::contracts::common::{
-    BackendKind, ConnectomeHash, EvaluationProtocolVersion, PluginId, Split,
-};
+use feagi_trainer::contracts::common::{BackendKind, ConnectomeHash, EvaluationProtocolVersion, PluginId, Split};
 use feagi_trainer::contracts::ir_sample::Payload;
-use feagi_trainer::contracts::run_spec::{
-    CoderBinding, ExecutionMode, PinnedBinding, RewardPolicyBinding, SamplerBinding,
-};
+use feagi_trainer::contracts::run_spec::{CoderBinding, ExecutionMode, PinnedBinding, RewardPolicyBinding, SamplerBinding};
 use feagi_trainer::contracts::{
-    BackendFingerprint, ClassReadout, ContentHash, DatasetAssetId, DatasetVersionId, IRSample,
-    PluginRef, RunId, RunSpec, RunStatus, ScorecardId, ScorecardStatus, ScorecardVisibility,
-    SplitId, TypedPrediction,
+    BackendFingerprint, ClassReadout, ContentHash, DatasetAssetId, DatasetVersionId, IRSample, PluginRef, RunId, RunSpec, RunStatus, ScorecardId,
+    ScorecardStatus, ScorecardVisibility, SplitId, TypedPrediction,
 };
 use feagi_trainer::error::TrainerError;
-use feagi_trainer::executor::{
-    assemble_scorecard, run_rollout, ExecutorConfig, ScorecardProvenance,
-};
+use feagi_trainer::executor::{assemble_scorecard, run_rollout, ExecutorConfig, ScorecardProvenance};
 use feagi_trainer::metrics::ClassificationMetricPack;
 use feagi_trainer::plugins::{AdapterPlugin, DatasetSource, SamplerPlugin};
 use feagi_trainer::samplers::SequentialSampler;
@@ -51,11 +44,7 @@ impl EncoderPlugin for PassthroughEncoder {
         }
     }
 
-    fn encode(
-        &mut self,
-        sample: &IRSample,
-        _profile: &EncoderBindingProfile,
-    ) -> Result<Self::Frame, TrainerError> {
+    fn encode(&mut self, sample: &IRSample, _profile: &EncoderBindingProfile) -> Result<Self::Frame, TrainerError> {
         match &sample.payload {
             Payload::Tabular(features) => Ok(features.clone()),
             other => Err(TrainerError::Config(format!(
@@ -78,11 +67,7 @@ impl DecoderPlugin for ArgmaxDecoder {
         }
     }
 
-    fn decode(
-        &mut self,
-        motor: Self::Frame,
-        _profile: &DecoderBindingProfile,
-    ) -> Result<TypedPrediction, TrainerError> {
+    fn decode(&mut self, motor: Self::Frame, _profile: &DecoderBindingProfile) -> Result<TypedPrediction, TrainerError> {
         let argmax = motor
             .iter()
             .enumerate()
@@ -102,11 +87,7 @@ fn adapter_config() -> TabularCsvConfig {
         has_header: true,
         feature_columns: vec![0, 1, 2],
         label_column: 3,
-        class_labels: vec![
-            "setosa".to_string(),
-            "versicolor".to_string(),
-            "virginica".to_string(),
-        ],
+        class_labels: vec!["setosa".to_string(), "versicolor".to_string(), "virginica".to_string()],
         split: Split::Test,
         split_id: SplitId("test".to_string()),
         class_keep_percents: std::collections::BTreeMap::new(),
@@ -178,9 +159,7 @@ fn full_pipeline_produces_summary_and_scorecard() {
     };
     let manifest = adapter.discover(&source).expect("discover");
     assert!(adapter.validate(&manifest).expect("validate").passed);
-    let samples = adapter
-        .stream(&source, &SplitId("test".to_string()))
-        .expect("stream");
+    let samples = adapter.stream(&source, &SplitId("test".to_string())).expect("stream");
     let order = SequentialSampler::new().plan(samples.len(), 42);
     let ordered: Vec<IRSample> = order.iter().map(|&i| samples[i].clone()).collect();
     assert_eq!(ordered.len(), 4);
@@ -270,7 +249,6 @@ fn full_pipeline_produces_summary_and_scorecard() {
 
     // The scorecard must round-trip as a portable artifact.
     let json = serde_json::to_string(&card).expect("serialize scorecard");
-    let restored: feagi_trainer::contracts::Scorecard =
-        serde_json::from_str(&json).expect("deserialize scorecard");
+    let restored: feagi_trainer::contracts::Scorecard = serde_json::from_str(&json).expect("deserialize scorecard");
     assert_eq!(card, restored);
 }

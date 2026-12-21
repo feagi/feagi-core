@@ -71,12 +71,7 @@ pub trait FeagiLearningApi {
     fn memory_areas(&mut self) -> Result<Vec<String>, TrainerError>;
 
     /// Switch plasticity of `src -> dst` off (`true`) or on (`false`).
-    fn set_mapping_frozen(
-        &mut self,
-        src: &str,
-        dst: &str,
-        frozen: bool,
-    ) -> Result<(), TrainerError>;
+    fn set_mapping_frozen(&mut self, src: &str, dst: &str, frozen: bool) -> Result<(), TrainerError>;
 
     /// Switch learning of a memory area off (`true`) or on (`false`).
     fn set_memory_area_frozen(&mut self, area: &str, frozen: bool) -> Result<(), TrainerError>;
@@ -142,9 +137,7 @@ impl<A: FeagiLearningApi> LearningFreeze<A> {
 impl<A: FeagiLearningApi> PlasticityControl for LearningFreeze<A> {
     fn freeze(&mut self) -> Result<PlasticityFreezeOutcome, TrainerError> {
         if self.frozen_count() > 0 {
-            return Err(TrainerError::Runtime(
-                "learning is already frozen by this control".to_string(),
-            ));
+            return Err(TrainerError::Runtime("learning is already frozen by this control".to_string()));
         }
         let result = (|| -> Result<PlasticityFreezeOutcome, TrainerError> {
             let prior = self.api.frozen_state()?;
@@ -170,12 +163,8 @@ impl<A: FeagiLearningApi> PlasticityControl for LearningFreeze<A> {
                     (areas.len() as u32, true)
                 }
                 LearningFreezeScope::MappingsOnly => {
-                    let already = areas
-                        .iter()
-                        .filter(|area| prior.memory_areas.contains(*area))
-                        .count() as u32;
-                    let paused = !areas.is_empty()
-                        && areas.iter().all(|area| prior.memory_areas.contains(area));
+                    let already = areas.iter().filter(|area| prior.memory_areas.contains(*area)).count() as u32;
+                    let paused = !areas.is_empty() && areas.iter().all(|area| prior.memory_areas.contains(area));
                     (already, paused)
                 }
             };
@@ -192,9 +181,7 @@ impl<A: FeagiLearningApi> PlasticityControl for LearningFreeze<A> {
                     Ok(()) => String::new(),
                     Err(restore) => format!("; rollback also failed: {restore}"),
                 };
-                Err(TrainerError::Runtime(format!(
-                    "learning freeze failed: {error}{note}"
-                )))
+                Err(TrainerError::Runtime(format!("learning freeze failed: {error}{note}")))
             }
         }
     }
@@ -220,9 +207,7 @@ impl<A: FeagiLearningApi> PlasticityControl for LearningFreeze<A> {
         self.froze_areas = failed_areas;
         match first_error {
             None => Ok(()),
-            Some(message) => Err(TrainerError::Runtime(format!(
-                "learning restore failed for {message}"
-            ))),
+            Some(message) => Err(TrainerError::Runtime(format!("learning restore failed for {message}"))),
         }
     }
 }
@@ -289,12 +274,7 @@ mod tests {
         fn memory_areas(&mut self) -> Result<Vec<String>, TrainerError> {
             Ok(self.areas.clone())
         }
-        fn set_mapping_frozen(
-            &mut self,
-            src: &str,
-            dst: &str,
-            frozen: bool,
-        ) -> Result<(), TrainerError> {
+        fn set_mapping_frozen(&mut self, src: &str, dst: &str, frozen: bool) -> Result<(), TrainerError> {
             self.log.push(format!("map {src} {dst} {frozen}"));
             self.tick()?;
             let key = pair(src, dst);
@@ -318,8 +298,7 @@ mod tests {
     }
 
     fn all_frozen(state: &LearningFreezeState, mock: &MockFeagi) -> bool {
-        mock.plastic.iter().all(|m| state.mappings.contains(m))
-            && mock.areas.iter().all(|a| state.memory_areas.contains(a))
+        mock.plastic.iter().all(|m| state.mappings.contains(m)) && mock.areas.iter().all(|a| state.memory_areas.contains(a))
     }
 
     #[test]
@@ -336,11 +315,7 @@ mod tests {
         control.restore().expect("restore");
         assert_eq!(control.api().state, prior, "exactly the prior state");
         control.restore().expect("a second restore is a no-op");
-        assert!(control
-            .api()
-            .log
-            .iter()
-            .all(|l| !l.contains("c d false") && !l.contains("mem m2 false")));
+        assert!(control.api().log.iter().all(|l| !l.contains("c d false") && !l.contains("mem m2 false")));
     }
 
     #[test]
@@ -409,18 +384,13 @@ mod tests {
 
     #[test]
     fn mappings_only_does_not_freeze_memory_areas() {
-        let mut control =
-            LearningFreeze::with_scope(MockFeagi::standard(), LearningFreezeScope::MappingsOnly);
+        let mut control = LearningFreeze::with_scope(MockFeagi::standard(), LearningFreezeScope::MappingsOnly);
         let outcome = control.freeze().expect("freeze");
         assert_eq!(outcome.mappings_frozen, 3);
         assert_eq!(outcome.memory_areas_frozen, 0);
         assert!(!outcome.memory_formation_paused);
         assert!(control.api().state.memory_areas.is_empty());
-        assert!(control
-            .api()
-            .log
-            .iter()
-            .all(|line| !line.starts_with("mem ")));
+        assert!(control.api().log.iter().all(|line| !line.starts_with("mem ")));
         assert_eq!(control.api().state.mappings.len(), 3);
         control.restore().expect("restore");
         assert!(control.api().state.mappings.is_empty());
@@ -428,19 +398,12 @@ mod tests {
 
     #[test]
     fn mappings_only_leaves_a_memory_area_that_was_already_frozen() {
-        let mut control = LearningFreeze::with_scope(
-            MockFeagi::standard().with_prior(),
-            LearningFreezeScope::MappingsOnly,
-        );
+        let mut control = LearningFreeze::with_scope(MockFeagi::standard().with_prior(), LearningFreezeScope::MappingsOnly);
         let outcome = control.freeze().expect("freeze");
         assert_eq!(outcome.memory_areas_frozen, 1, "only the prior freeze");
         assert!(!outcome.memory_formation_paused);
         assert!(control.api().state.memory_areas.contains("m2"));
         assert!(!control.api().state.memory_areas.contains("m1"));
-        assert!(control
-            .api()
-            .log
-            .iter()
-            .all(|line| !line.starts_with("mem ")));
+        assert!(control.api().log.iter().all(|line| !line.starts_with("mem ")));
     }
 }

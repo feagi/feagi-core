@@ -24,23 +24,17 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implemen
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
-use feagi_core::runtimes::brain_server::designer_brain_server::{
-    DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder,
-};
+use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
 use feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
-use feagi_genome::data::containers::{
-    GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning,
-};
+use feagi_genome::data::containers::{GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
-use feagi_io_units::{
-    CorticalUnitSpawnRequest, MotorUnit, PercentageLayout, Placement, SensorUnit, Unit, ValueCount,
-};
+use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, PercentageLayout, Placement, SensorUnit, Unit, ValueCount};
 use feagi_trainer::binding::{
-    AffectChannel, AreaPlace, ClassDecoder, DecoderBindingProfile, DecoderPlugin, FeagiRuntime,
-    RemoteFeagiRuntime, RemoteRuntimeConfig, RewardSignal, RewardTargets, VoxelFrame,
+    AffectChannel, AreaPlace, ClassDecoder, DecoderBindingProfile, DecoderPlugin, FeagiRuntime, RemoteFeagiRuntime, RemoteRuntimeConfig,
+    RewardSignal, RewardTargets, VoxelFrame,
 };
 use feagi_trainer::contracts::prediction_record::{ClassReadout, TypedPrediction};
 use feagi_trainer::error::TrainerError;
@@ -101,15 +95,12 @@ fn genome() -> GenomeStorageLiteOrFull<Fiq> {
 
     let layout = || {
         let size = [usize::from(CLASSES), 1, BINS as usize, 1];
-        NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(
-            DimensionalCorticalAreaDimensions::new_from_usizes_unchecked(size),
-        )
+        NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked(size))
     };
     let mapper = ConnectivityRuleMapperProjector::init_generator(layout(), layout(), ())
         .unwrap()
         .into_enum();
-    let synapses = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper)
-        .into_storage_or_generator_enum();
+    let synapses = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum();
     builder
         .add_cortical_mapping_entry_voxel_to_voxel(
             sensor,
@@ -124,9 +115,7 @@ fn genome() -> GenomeStorageLiteOrFull<Fiq> {
 }
 
 fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .unwrap()
+    TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr()).unwrap()
 }
 
 fn start_brain(address: SocketAddr) -> DesignerBrainServerWorker {
@@ -139,10 +128,7 @@ fn start_brain(address: SocketAddr) -> DesignerBrainServerWorker {
         initial_genome: genome(),
         run_seed: 0,
     };
-    builder
-        .build_worker(&FeagiStdThreadSpawner, ())
-        .expect("the brain server starts")
-        .0
+    builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0
 }
 
 fn stop_brain(mut brain: DesignerBrainServerWorker) {
@@ -151,10 +137,7 @@ fn stop_brain(mut brain: DesignerBrainServerWorker) {
 }
 
 /// The timing a run gives, see `RunConfig::execute_remote_with_data_from`.
-fn connect(
-    address: SocketAddr,
-    units: Vec<CorticalUnitSpawnRequest>,
-) -> Result<RemoteFeagiRuntime, TrainerError> {
+fn connect(address: SocketAddr, units: Vec<CorticalUnitSpawnRequest>) -> Result<RemoteFeagiRuntime, TrainerError> {
     let burst_period = Duration::from_secs_f64(1.0 / BURSTS_PER_SECOND);
     RemoteFeagiRuntime::connect_and_register(RemoteRuntimeConfig {
         server: address,
@@ -172,8 +155,7 @@ fn connect(
 /// One value per class, as the Count Input coder writes them.
 fn sample(values: [f32; CLASSES as usize]) -> VoxelFrame {
     let channels = NonZeroU16::new(CLASSES).unwrap();
-    let layout =
-        PercentageLayout::new(channels, ValueCount::One, false, Placement::Linear, BINS).unwrap();
+    let layout = PercentageLayout::new(channels, ValueCount::One, false, Placement::Linear, BINS).unwrap();
     let mut voxels = Vec::new();
     for (channel, value) in values.into_iter().enumerate() {
         layout
@@ -184,10 +166,7 @@ fn sample(values: [f32; CLASSES as usize]) -> VoxelFrame {
             .unwrap();
     }
     let mut frame = VoxelFrame::new();
-    frame.insert(
-        AreaPlace::first_of(Unit::Sensor(SensorUnit::CountInput), 0),
-        voxels,
-    );
+    frame.insert(AreaPlace::first_of(Unit::Sensor(SensorUnit::CountInput), 0), voxels);
     frame
 }
 
@@ -218,11 +197,7 @@ fn assert_answer(runtime: &mut RemoteFeagiRuntime, index: usize) {
     let (sent, strongest) = values(index);
     let motor = runtime.collect_motor().unwrap();
     let (readout, scores) = decode(motor.expect("the brain answers"));
-    assert_eq!(
-        readout,
-        ClassReadout::Class(strongest as u32),
-        "sample {index}: {scores:?}"
-    );
+    assert_eq!(readout, ClassReadout::Class(strongest as u32), "sample {index}: {scores:?}");
     for (sent, score) in sent.into_iter().zip(&scores) {
         assert!(
             (f64::from(sent) - score).abs() <= 1.0 / f64::from(BINS),
@@ -294,10 +269,7 @@ fn what_this_feagi_cannot_do_is_refused_before_the_run() {
         channel: AffectChannel::Pleasure,
         magnitude: 1.0,
     };
-    assert!(matches!(
-        runtime.submit_reward(&[reward]),
-        Err(TrainerError::Unsupported(_))
-    ));
+    assert!(matches!(runtime.submit_reward(&[reward]), Err(TrainerError::Unsupported(_))));
     runtime.submit_reward(&[]).unwrap();
     runtime.shutdown().unwrap();
     stop_brain(brain);

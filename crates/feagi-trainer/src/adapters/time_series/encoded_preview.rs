@@ -51,12 +51,7 @@ impl TimeSeriesPackageAdapter {
     /// sample a run presents. Event windows are used whatever the presentation mode. The range
     /// setup is shared with ingest. The population code ignores the amplitude offset, so it is
     /// not applied here. Requires a `[0, 1]` normalization (not `None`).
-    pub fn preview_encoded(
-        &self,
-        source: &DatasetSource,
-        encoder_bins: u32,
-        frame_index: usize,
-    ) -> Result<EncodedWindowPreview, TrainerError> {
+    pub fn preview_encoded(&self, source: &DatasetSource, encoder_bins: u32, frame_index: usize) -> Result<EncodedWindowPreview, TrainerError> {
         if self.config.normalize == TimeSeriesNormalize::None {
             return Err(none_error());
         }
@@ -92,9 +87,7 @@ impl TimeSeriesPackageAdapter {
             };
             for (ordinal, event) in episode.events.iter().enumerate() {
                 let flat_before = scale.flat_skips;
-                let sample = window_event(
-                    episode, event, ordinal, &config, &version, source_uri, &mut scale,
-                )?;
+                let sample = window_event(episode, event, ordinal, &config, &version, source_uri, &mut scale)?;
                 let identity = |skipped_flat: bool, range: (f64, f64)| EncodedWindowPreview {
                     stream_ids: config.window.stream_ids.clone(),
                     values01: Vec::new(),
@@ -118,9 +111,7 @@ impl TimeSeriesPackageAdapter {
                 match sample {
                     Some(sample) => {
                         let Payload::TimeSeries { samples, .. } = sample.payload else {
-                            return Err(TrainerError::Parse(
-                                "time-series window produced a non-time-series payload".to_string(),
-                            ));
+                            return Err(TrainerError::Parse("time-series window produced a non-time-series payload".to_string()));
                         };
                         let range = range_used(&config, &scale, episode, event.sample_index)?;
                         let mut out = identity(false, range);
@@ -175,8 +166,7 @@ fn fill_values(out: &mut EncodedWindowPreview, samples: &[f64]) -> Result<(), Tr
 mod tests {
     use super::*;
     use crate::adapters::time_series::config::{
-        IncompleteWindowPolicy, TimeSeriesPresentation, TimeSeriesSourceKind,
-        TimeSeriesWindowConfig, UnknownLabelPolicy, WfdbChannelMap,
+        IncompleteWindowPolicy, TimeSeriesPresentation, TimeSeriesSourceKind, TimeSeriesWindowConfig, UnknownLabelPolicy, WfdbChannelMap,
     };
     use crate::adapters::time_series::{package, wfdb};
     use crate::contracts::{Split, SplitId};
@@ -228,15 +218,7 @@ mod tests {
     }
 
     fn write_ramp(dir: &std::path::Path, samples: &[f32]) {
-        package::write_test_package(
-            dir,
-            360.0,
-            "rec0",
-            "lead_0",
-            samples,
-            &[(8, "N"), (12, "V")],
-        )
-        .expect("write package");
+        package::write_test_package(dir, 360.0, "rec0", "lead_0", samples, &[(8, "N"), (12, "V")]).expect("write package");
     }
 
     #[test]
@@ -252,10 +234,7 @@ mod tests {
             let adapter = TimeSeriesPackageAdapter::new(config(mode));
             let src = source(&dir);
             let preview = adapter.preview_encoded(&src, 16, 0).expect("preview");
-            let first = adapter
-                .stream(&src, &SplitId("train".to_string()))
-                .expect("stream")
-                .remove(0);
+            let first = adapter.stream(&src, &SplitId("train".to_string())).expect("stream").remove(0);
             let Payload::TimeSeries { samples, .. } = first.payload else {
                 panic!("payload");
             };
@@ -280,17 +259,12 @@ mod tests {
         let samples: Vec<f32> = (0..20).map(|v| v as f32).collect();
         write_ramp(&dir, &samples);
         let adapter = TimeSeriesPackageAdapter::new(config(TimeSeriesNormalize::MinMaxDataset));
-        let preview = adapter
-            .preview_encoded(&source(&dir), 10, 0)
-            .expect("preview");
+        let preview = adapter.preview_encoded(&source(&dir), 10, 0).expect("preview");
         assert_eq!(preview.encoder_bins, 10);
         for (values, bins) in preview.values01.iter().zip(&preview.z_bins) {
             assert_eq!(values.len(), bins.len());
             for (value, bin) in values.iter().zip(bins) {
-                assert_eq!(
-                    *bin,
-                    PopulationEncoder::linear_z_index(*value, 10).expect("bin")
-                );
+                assert_eq!(*bin, PopulationEncoder::linear_z_index(*value, 10).expect("bin"));
             }
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -301,19 +275,9 @@ mod tests {
         let dir = temp_dir("flat");
         let mut samples = vec![1.0_f32; 10];
         samples.extend((0..10).map(|v| v as f32));
-        package::write_test_package(
-            &dir,
-            360.0,
-            "rec0",
-            "lead_0",
-            &samples,
-            &[(5, "N"), (15, "V")],
-        )
-        .expect("write package");
+        package::write_test_package(&dir, 360.0, "rec0", "lead_0", &samples, &[(5, "N"), (15, "V")]).expect("write package");
         let adapter = TimeSeriesPackageAdapter::new(config(TimeSeriesNormalize::MinMaxPerWindow));
-        let preview = adapter
-            .preview_encoded(&source(&dir), 8, 0)
-            .expect("preview");
+        let preview = adapter.preview_encoded(&source(&dir), 8, 0).expect("preview");
         assert!(preview.skipped_flat);
         assert!(preview.values01.is_empty() && preview.z_bins.is_empty());
         assert_eq!(preview.range_used, (1.0, 1.0));
@@ -355,15 +319,10 @@ mod tests {
             },
         ]);
         let adapter = TimeSeriesPackageAdapter::new(cfg);
-        let preview = adapter
-            .preview_encoded(&source(&dir), 4, 0)
-            .expect("preview");
+        let preview = adapter.preview_encoded(&source(&dir), 4, 0).expect("preview");
         assert_eq!(preview.stream_ids, vec!["lead_0", "lead_1"]);
         let close = |got: &[f64], want: [f64; 5]| {
-            assert!(
-                got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-5),
-                "{got:?}"
-            );
+            assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-5), "{got:?}");
         };
         close(&preview.values01[0], [0.0, 0.25, 0.5, 0.75, 1.0]);
         close(&preview.values01[1], [1.0, 0.75, 0.5, 0.25, 0.0]);
@@ -432,14 +391,8 @@ mod tests {
         let mut other = config(TimeSeriesNormalize::MinMaxDataset);
         other.source_kind = TimeSeriesSourceKind::Wfdb;
         let adapter = TimeSeriesPackageAdapter::new(other);
-        assert!(matches!(
-            adapter.preview_encoded_from(&loaded, 8, 0),
-            Err(TrainerError::Config(_))
-        ));
-        assert!(matches!(
-            adapter.preview_from(&loaded, 0, 1),
-            Err(TrainerError::Config(_))
-        ));
+        assert!(matches!(adapter.preview_encoded_from(&loaded, 8, 0), Err(TrainerError::Config(_))));
+        assert!(matches!(adapter.preview_from(&loaded, 0, 1), Err(TrainerError::Config(_))));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -461,15 +414,7 @@ mod tests {
     fn encoded_frame_index_matches_raw_frame_in_every_mode() {
         let dir = temp_dir("index");
         let samples: Vec<f32> = (0..30).map(|v| (v * v) as f32).collect();
-        package::write_test_package(
-            &dir,
-            360.0,
-            "rec0",
-            "lead_0",
-            &samples,
-            &[(4, "N"), (10, "V"), (16, "N"), (22, "V")],
-        )
-        .expect("write package");
+        package::write_test_package(&dir, 360.0, "rec0", "lead_0", &samples, &[(4, "N"), (10, "V"), (16, "N"), (22, "V")]).expect("write package");
         let src = source(&dir);
         for mode in [
             TimeSeriesNormalize::MinMaxPerWindow,
@@ -481,14 +426,9 @@ mod tests {
             for index in [0_usize, 1, 3] {
                 let raw = adapter.preview_from(&loaded, index, 1).expect("raw");
                 let frame = &raw.frames[0];
-                let enc = adapter
-                    .preview_encoded_from(&loaded, 16, index)
-                    .expect("encoded");
+                let enc = adapter.preview_encoded_from(&loaded, 16, index).expect("encoded");
                 assert_eq!(enc.episode_id, frame.record_id, "{mode:?} {index}");
-                assert_eq!(
-                    enc.sample_index, frame.event_sample_index,
-                    "{mode:?} {index}"
-                );
+                assert_eq!(enc.sample_index, frame.event_sample_index, "{mode:?} {index}");
                 assert_eq!(enc.class_label, frame.label, "{mode:?} {index}");
             }
         }
@@ -513,24 +453,11 @@ mod tests {
         let dir = temp_dir("flatindex");
         let mut samples = vec![1.0_f32; 10];
         samples.extend((0..10).map(|v| v as f32));
-        package::write_test_package(
-            &dir,
-            360.0,
-            "rec0",
-            "lead_0",
-            &samples,
-            &[(5, "N"), (15, "V")],
-        )
-        .expect("write package");
+        package::write_test_package(&dir, 360.0, "rec0", "lead_0", &samples, &[(5, "N"), (15, "V")]).expect("write package");
         let adapter = TimeSeriesPackageAdapter::new(config(TimeSeriesNormalize::MinMaxPerWindow));
-        let second = adapter
-            .preview_encoded(&source(&dir), 8, 1)
-            .expect("second");
+        let second = adapter.preview_encoded(&source(&dir), 8, 1).expect("second");
         assert!(!second.skipped_flat);
-        assert_eq!(
-            (second.sample_index, second.class_label.as_str()),
-            (15, "V")
-        );
+        assert_eq!((second.sample_index, second.class_label.as_str()), (15, "V"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

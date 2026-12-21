@@ -100,9 +100,7 @@ impl FeagiRuntime for StubFeagiRuntime {
 
     fn submit_target_motor(&mut self, target: Self::MotorFrame) -> Result<(), TrainerError> {
         if !self.teaching_supported {
-            return Err(TrainerError::Unsupported(
-                "stub runtime constructed without teaching support".to_string(),
-            ));
+            return Err(TrainerError::Unsupported("stub runtime constructed without teaching support".to_string()));
         }
         self.submitted_targets.push(target);
         Ok(())
@@ -191,10 +189,7 @@ mod tests {
     #[test]
     fn collect_before_submit_errors() {
         let mut runtime = StubFeagiRuntime::identity();
-        assert!(matches!(
-            runtime.collect_motor(),
-            Err(TrainerError::Runtime(_))
-        ));
+        assert!(matches!(runtime.collect_motor(), Err(TrainerError::Runtime(_))));
     }
 
     #[test]
@@ -211,19 +206,13 @@ mod tests {
     #[test]
     fn target_motor_default_is_unsupported() {
         let mut runtime = MinimalRuntime;
-        assert!(matches!(
-            runtime.submit_target_motor(()),
-            Err(TrainerError::Unsupported(_))
-        ));
+        assert!(matches!(runtime.submit_target_motor(()), Err(TrainerError::Unsupported(_))));
     }
 
     #[test]
     fn target_motor_unsupported_when_not_enabled() {
         let mut runtime = StubFeagiRuntime::identity();
-        assert!(matches!(
-            runtime.submit_target_motor(vec![0.0]),
-            Err(TrainerError::Unsupported(_))
-        ));
+        assert!(matches!(runtime.submit_target_motor(vec![0.0]), Err(TrainerError::Unsupported(_))));
         assert!(runtime.submitted_targets().is_empty());
     }
 

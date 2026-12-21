@@ -88,26 +88,15 @@ pub struct StubEnvironment {
 impl StubEnvironment {
     /// Creates a balance toy that fails when `|state| > fail_threshold`, truncates at
     /// `max_steps`, and clamps actions to `[force_low, force_high]`.
-    pub fn new(
-        fail_threshold: f64,
-        max_steps: u32,
-        force_low: f64,
-        force_high: f64,
-    ) -> Result<Self, TrainerError> {
+    pub fn new(fail_threshold: f64, max_steps: u32, force_low: f64, force_high: f64) -> Result<Self, TrainerError> {
         if fail_threshold <= 0.0 {
-            return Err(TrainerError::Config(
-                "StubEnvironment fail_threshold must be positive".to_string(),
-            ));
+            return Err(TrainerError::Config("StubEnvironment fail_threshold must be positive".to_string()));
         }
         if max_steps == 0 {
-            return Err(TrainerError::Config(
-                "StubEnvironment max_steps must be > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("StubEnvironment max_steps must be > 0".to_string()));
         }
         if force_low > force_high {
-            return Err(TrainerError::Config(
-                "StubEnvironment force_low must not exceed force_high".to_string(),
-            ));
+            return Err(TrainerError::Config("StubEnvironment force_low must not exceed force_high".to_string()));
         }
         Ok(Self {
             state: 0.0,
@@ -132,9 +121,7 @@ impl Environment for StubEnvironment {
     }
 
     fn step(&mut self, action: &Action) -> Result<StepOutcome, TrainerError> {
-        let force = *action
-            .first()
-            .ok_or_else(|| TrainerError::Runtime("empty action vector".to_string()))?;
+        let force = *action.first().ok_or_else(|| TrainerError::Runtime("empty action vector".to_string()))?;
         let clamped = force.clamp(self.force_low, self.force_high);
         // Constant drift away from center plus the corrective action integrates the state.
         self.state += self.state.signum() * 0.01 + clamped;

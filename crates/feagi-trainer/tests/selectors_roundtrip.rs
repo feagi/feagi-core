@@ -9,8 +9,8 @@ use std::num::NonZeroU16;
 
 use feagi_io_units::{MotorUnit, PercentageLayout, Placement, Unit, ValueCount, Voxel};
 use feagi_trainer::binding::{
-    AreaPlace, BinSpacing, ClassDecoder, DecoderBindingProfile, DecoderPlugin,
-    EncoderBindingProfile, EncoderPlugin, EncodingScheme, PopulationEncoder, VoxelFrame,
+    AreaPlace, BinSpacing, ClassDecoder, DecoderBindingProfile, DecoderPlugin, EncoderBindingProfile, EncoderPlugin, EncodingScheme,
+    PopulationEncoder, VoxelFrame,
 };
 use feagi_trainer::contracts::common::{DatasetVersionId, Modality, OutputType, SampleId, Split};
 use feagi_trainer::contracts::ir_sample::{IRSample, Payload};
@@ -56,10 +56,7 @@ fn population_profile(channels: u32) -> EncoderBindingProfile {
 /// A motor frame in which the area the class decoder reads has these voxels.
 fn count_output(voxels: Vec<Voxel>) -> VoxelFrame {
     let mut motor = VoxelFrame::new();
-    motor.insert(
-        AreaPlace::first_of(Unit::Motor(MotorUnit::CountOutput), 0),
-        voxels,
-    );
+    motor.insert(AreaPlace::first_of(Unit::Motor(MotorUnit::CountOutput), 0), voxels);
     motor
 }
 
@@ -67,18 +64,10 @@ fn count_output(voxels: Vec<Voxel>) -> VoxelFrame {
 fn encoder_produces_neurons_for_all_features() {
     let mut encoder = PopulationEncoder::new();
     let frame = encoder
-        .encode(
-            &tabular_sample(vec![0.1, 0.2, 0.3, 0.4]),
-            &population_profile(4),
-        )
+        .encode(&tabular_sample(vec![0.1, 0.2, 0.3, 0.4]), &population_profile(4))
         .expect("encode");
-    let voxels = frame
-        .voxels_of(&PopulationEncoder::target_area())
-        .expect("misc IPU area present");
-    assert!(
-        !voxels.is_empty(),
-        "expected spikes for the encoded features"
-    );
+    let voxels = frame.voxels_of(&PopulationEncoder::target_area()).expect("misc IPU area present");
+    assert!(!voxels.is_empty(), "expected spikes for the encoded features");
 }
 
 /// Encodes a single normalized scalar and decodes it back through the OPU path, returning
@@ -86,13 +75,9 @@ fn encoder_produces_neurons_for_all_features() {
 /// internal voxel layout.
 fn roundtrip_decode_single(value: f64) -> f64 {
     let mut encoder = PopulationEncoder::new();
-    let encoded = encoder
-        .encode(&tabular_sample(vec![value]), &population_profile(1))
-        .expect("encode");
+    let encoded = encoder.encode(&tabular_sample(vec![value]), &population_profile(1)).expect("encode");
 
-    let voxels = encoded
-        .voxels_of(&PopulationEncoder::target_area())
-        .expect("encoded neurons present");
+    let voxels = encoded.voxels_of(&PopulationEncoder::target_area()).expect("encoded neurons present");
     let motor = count_output(voxels.to_vec());
 
     let mut decoder = ClassDecoder::new();
@@ -114,10 +99,7 @@ fn roundtrip_decode_single(value: f64) -> f64 {
 fn encoder_is_monotonic_in_value() {
     let low = roundtrip_decode_single(0.05);
     let high = roundtrip_decode_single(0.95);
-    assert!(
-        high > low,
-        "higher value should decode to a higher activation (low={low}, high={high})"
-    );
+    assert!(high > low, "higher value should decode to a higher activation (low={low}, high={high})");
 }
 
 #[test]
@@ -138,8 +120,7 @@ fn encoder_rejects_out_of_range_feature() {
 fn decoder_argmaxes_strongest_class_channel() {
     // Produce genuine coder neurons for three per-class activations, highest on class 1.
     let channels = NonZeroU16::new(3).unwrap();
-    let layout =
-        PercentageLayout::new(channels, ValueCount::One, false, Placement::Linear, BINS).unwrap();
+    let layout = PercentageLayout::new(channels, ValueCount::One, false, Placement::Linear, BINS).unwrap();
     let mut voxels = Vec::new();
     for (channel, value) in [0.1_f32, 0.9, 0.2].into_iter().enumerate() {
         layout
@@ -163,11 +144,7 @@ fn decoder_argmaxes_strongest_class_channel() {
     let prediction = decoder.decode(motor, &profile).expect("decode");
     match prediction {
         TypedPrediction::Class { readout, scores } => {
-            assert_eq!(
-                readout,
-                ClassReadout::Class(1),
-                "class 1 had the strongest activation"
-            );
+            assert_eq!(readout, ClassReadout::Class(1), "class 1 had the strongest activation");
             assert_eq!(scores.len(), 3);
             assert!(scores[1] > scores[0] && scores[1] > scores[2]);
         }

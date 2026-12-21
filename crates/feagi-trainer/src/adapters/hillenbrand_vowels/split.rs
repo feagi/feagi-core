@@ -23,11 +23,7 @@ pub struct SpeakerAssignment {
 }
 
 /// Assigns each speaker to train or held-out. `speakers` may arrive in any order.
-pub fn assign_speakers(
-    speakers: &[(String, SpeakerGroup)],
-    fractions: &[GroupHeldOut],
-    seed: u64,
-) -> Result<Vec<SpeakerAssignment>, TrainerError> {
+pub fn assign_speakers(speakers: &[(String, SpeakerGroup)], fractions: &[GroupHeldOut], seed: u64) -> Result<Vec<SpeakerAssignment>, TrainerError> {
     let mut by_group: Vec<(SpeakerGroup, Vec<String>)> = Vec::new();
     for (speaker_id, group) in speakers {
         if speaker_id.is_empty() {
@@ -36,9 +32,7 @@ pub fn assign_speakers(
         match by_group.iter_mut().find(|(existing, _)| existing == group) {
             Some((_, ids)) => {
                 if ids.iter().any(|id| id == speaker_id) {
-                    return Err(TrainerError::Parse(format!(
-                        "speaker {speaker_id} is listed more than once"
-                    )));
+                    return Err(TrainerError::Parse(format!("speaker {speaker_id} is listed more than once")));
                 }
                 ids.push(speaker_id.clone());
             }
@@ -51,12 +45,7 @@ pub fn assign_speakers(
             .iter()
             .find(|row| row.group == group)
             .map(|row| row.held_out_fraction)
-            .ok_or_else(|| {
-                TrainerError::Config(format!(
-                    "speaker group {} has no held_out fraction",
-                    group.as_str()
-                ))
-            })?;
+            .ok_or_else(|| TrainerError::Config(format!("speaker group {} has no held_out fraction", group.as_str())))?;
         ids.sort();
         let hold = held_out_count(ids.len(), fraction).map_err(TrainerError::Config)?;
         let order = shuffled_order(ids.len(), group_seed(seed, group));
@@ -75,9 +64,7 @@ pub fn assign_speakers(
 /// `round(count * fraction)`, half away from zero, in `0..=count`.
 pub fn held_out_count(count: usize, fraction: f64) -> Result<usize, String> {
     if !fraction.is_finite() || !(0.0..=1.0).contains(&fraction) {
-        return Err(format!(
-            "held_out fraction must be finite and in [0, 1], got {fraction}"
-        ));
+        return Err(format!("held_out fraction must be finite and in [0, 1], got {fraction}"));
     }
     let product = count as f64 * fraction;
     let rounded = product.round();
@@ -128,12 +115,7 @@ mod tests {
         let first = assign_speakers(&speakers, &fractions, 7).expect("assign");
         let second = assign_speakers(&speakers, &fractions, 7).expect("assign");
         assert_eq!(first, second);
-        let held = |group| {
-            first
-                .iter()
-                .filter(|row| row.group == group && row.held_out)
-                .count()
-        };
+        let held = |group| first.iter().filter(|row| row.group == group && row.held_out).count();
         assert_eq!(held(SpeakerGroup::AdultMen), 1);
         assert_eq!(held(SpeakerGroup::AdultWomen), 0);
         assert_eq!(held(SpeakerGroup::Children), 1);

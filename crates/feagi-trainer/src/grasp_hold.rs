@@ -16,14 +16,13 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::attempt_loop::{
-    run_attempt, run_phase_loop, seconds_to_whole_bursts, AttemptData, AttemptFlow, AttemptRules,
-    AttemptTerminal, CoachWrite, HttpControl, PhaseSpec, ATTEMPTS_TABLE, STEPS_TABLE,
+    run_attempt, run_phase_loop, seconds_to_whole_bursts, AttemptData, AttemptFlow, AttemptRules, AttemptTerminal, CoachWrite, HttpControl,
+    PhaseSpec, ATTEMPTS_TABLE, STEPS_TABLE,
 };
 use crate::binding::reward::{AffectChannel, RewardSignal};
 use crate::contracts::{
-    BackendFingerprint, BackendKind, ConnectomeHash, ContentHash, DatasetAssetId,
-    EvaluationProtocolVersion, MetricScope, PluginId, PluginRef, RunEvent, RunEventKind, RunId,
-    Scorecard, ScorecardId, ScorecardStatus, ScorecardVisibility, SplitId,
+    BackendFingerprint, BackendKind, ConnectomeHash, ContentHash, DatasetAssetId, EvaluationProtocolVersion, MetricScope, PluginId, PluginRef,
+    RunEvent, RunEventKind, RunId, Scorecard, ScorecardId, ScorecardStatus, ScorecardVisibility, SplitId,
 };
 use crate::control::{CancelToken, RunEventSink};
 use crate::error::TrainerError;
@@ -197,48 +196,30 @@ impl GraspHoldCriterion {
     /// Rejects a criterion that cannot produce a success.
     pub fn validate(&self) -> Result<(), TrainerError> {
         if self.target_object_id.trim().is_empty() {
-            return Err(TrainerError::Config(
-                "target_object_id must be non-empty".to_string(),
-            ));
+            return Err(TrainerError::Config("target_object_id must be non-empty".to_string()));
         }
-        if self.grasping_bodies.is_empty()
-            || self
-                .grasping_bodies
-                .iter()
-                .any(|name| name.trim().is_empty())
-        {
-            return Err(TrainerError::Config(
-                "grasping_bodies must name at least one body".to_string(),
-            ));
+        if self.grasping_bodies.is_empty() || self.grasping_bodies.iter().any(|name| name.trim().is_empty()) {
+            return Err(TrainerError::Config("grasping_bodies must name at least one body".to_string()));
         }
         if self.min_contacts == 0 || self.min_contacts as usize > self.grasping_bodies.len() {
             return Err(TrainerError::Config(
-                "min_contacts must be at least 1 and at most the number of grasping bodies"
-                    .to_string(),
+                "min_contacts must be at least 1 and at most the number of grasping bodies".to_string(),
             ));
         }
         if self.attempt_burst_cap == 0 {
-            return Err(TrainerError::Config(
-                "attempt_burst_cap must be > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("attempt_burst_cap must be > 0".to_string()));
         }
         if !self.settle_s.is_finite() || self.settle_s < 0.0 {
-            return Err(TrainerError::Config(
-                "settle_s must be a finite value >= 0".to_string(),
-            ));
+            return Err(TrainerError::Config("settle_s must be a finite value >= 0".to_string()));
         }
         if let Some(height) = self.lift_height_mm {
             if !height.is_finite() || height <= 0.0 {
-                return Err(TrainerError::Config(
-                    "lift_height_mm must be a finite value > 0".to_string(),
-                ));
+                return Err(TrainerError::Config("lift_height_mm must be a finite value > 0".to_string()));
             }
         }
         if let Some(spread) = self.placement_spread_mm {
             if !spread.is_finite() || spread < 0.0 {
-                return Err(TrainerError::Config(
-                    "placement_spread_mm must be a finite value >= 0".to_string(),
-                ));
+                return Err(TrainerError::Config("placement_spread_mm must be a finite value >= 0".to_string()));
             }
         }
         Ok(())
@@ -258,15 +239,9 @@ impl GraspHoldCriterion {
             Some(seconds) => seconds_to_whole_bursts("contact grace", seconds, frequency_hz)?,
         };
         if hold > self.attempt_burst_cap {
-            return Err(TrainerError::Config(
-                "hold must fit inside attempt_burst_cap".to_string(),
-            ));
+            return Err(TrainerError::Config("hold must fit inside attempt_burst_cap".to_string()));
         }
-        Ok(GraspBursts {
-            hold,
-            settle,
-            grace,
-        })
+        Ok(GraspBursts { hold, settle, grace })
     }
 }
 
@@ -365,20 +340,13 @@ impl GraspSample {
     pub fn nearest_distance_mm(&self) -> Result<f64, TrainerError> {
         let mut best: Option<f64> = None;
         for body in &self.grasping_mm {
-            let d = ((body[0] - self.object_mm[0]).powi(2)
-                + (body[1] - self.object_mm[1]).powi(2)
-                + (body[2] - self.object_mm[2]).powi(2))
-            .sqrt();
+            let d = ((body[0] - self.object_mm[0]).powi(2) + (body[1] - self.object_mm[1]).powi(2) + (body[2] - self.object_mm[2]).powi(2)).sqrt();
             if !d.is_finite() {
-                return Err(TrainerError::Runtime(
-                    "grasp sample positions must be finite".to_string(),
-                ));
+                return Err(TrainerError::Runtime("grasp sample positions must be finite".to_string()));
             }
             best = Some(best.map_or(d, |b: f64| b.min(d)));
         }
-        best.ok_or_else(|| {
-            TrainerError::Runtime("grasp sample has no grasping body positions".to_string())
-        })
+        best.ok_or_else(|| TrainerError::Runtime("grasp sample has no grasping body positions".to_string()))
     }
 }
 
@@ -507,14 +475,10 @@ pub fn observe_grasp_sample(
         )));
     }
     if sample.object_mm.iter().any(|v| !v.is_finite()) {
-        return Err(TrainerError::Runtime(
-            "grasp object position must be finite".to_string(),
-        ));
+        return Err(TrainerError::Runtime("grasp object position must be finite".to_string()));
     }
     if !params.steps_per_burst.is_finite() || params.steps_per_burst <= 0.0 {
-        return Err(TrainerError::Config(
-            "steps_per_burst must be a finite value > 0".to_string(),
-        ));
+        return Err(TrainerError::Config("steps_per_burst must be a finite value > 0".to_string()));
     }
     let distance = sample.nearest_distance_mm()?;
     let z = sample.object_mm[2];
@@ -525,11 +489,7 @@ pub fn observe_grasp_sample(
         None => (1u32, sample.seq as f64),
         Some(last) => {
             let whole = ((sample.seq as f64 - last) / params.steps_per_burst + 1e-9).floor();
-            let k = if whole >= 1.0 {
-                whole.min(f64::from(u32::MAX)) as u32
-            } else {
-                0
-            };
+            let k = if whole >= 1.0 { whole.min(f64::from(u32::MAX)) as u32 } else { 0 };
             (k, last + f64::from(k) * params.steps_per_burst)
         }
     };
@@ -571,16 +531,10 @@ pub fn observe_grasp_sample(
             AttemptTerminal::Fence => GraspAttemptOutcome::Fence,
             AttemptTerminal::Interrupted => GraspAttemptOutcome::Interrupted,
         };
-        return Ok((
-            AttemptFlow::Finished(record(outcome, max_height_mm)),
-            Vec::new(),
-        ));
+        return Ok((AttemptFlow::Finished(record(outcome, max_height_mm)), Vec::new()));
     }
     if sample.fence_violated {
-        return Ok((
-            AttemptFlow::Finished(record(GraspAttemptOutcome::Fence, max_height_mm)),
-            Vec::new(),
-        ));
+        return Ok((AttemptFlow::Finished(record(GraspAttemptOutcome::Fence, max_height_mm)), Vec::new()));
     }
 
     let mut next = OpenGraspAttempt {
@@ -604,44 +558,21 @@ pub fn observe_grasp_sample(
         .zip(params.extents_mm)
         .map_or(params.min_extent_mm, |(side, extents)| extents.of(side));
     if z < knocked_off_below(rest, up_extent_mm, params.min_extent_mm) {
-        let signals = if train_affect {
-            vec![pain(1.0)]
-        } else {
-            Vec::new()
-        };
-        return Ok((
-            AttemptFlow::Finished(record(GraspAttemptOutcome::KnockedOff, max_height_mm)),
-            signals,
-        ));
+        let signals = if train_affect { vec![pain(1.0)] } else { Vec::new() };
+        return Ok((AttemptFlow::Finished(record(GraspAttemptOutcome::KnockedOff, max_height_mm)), signals));
     }
     if k_main == 0 {
         // The settle window just ended on this sample, or no burst has elapsed.
-        next.last_distance_mm = if k == 0 {
-            open.last_distance_mm
-        } else {
-            distance
-        };
+        next.last_distance_mm = if k == 0 { open.last_distance_mm } else { distance };
         return Ok((AttemptFlow::Continue(next), Vec::new()));
     }
 
     let grasped = sample.grasp_contacts >= criterion.min_contacts;
-    let held_up_now = lift
-        && height_mm >= params.lift_height_mm
-        && sample.grasp_contacts >= 1
-        && !sample.other_contact
-        && !sample.world_contact;
+    let held_up_now = lift && height_mm >= params.lift_height_mm && sample.grasp_contacts >= 1 && !sample.other_contact && !sample.world_contact;
     let condition = if lift { held_up_now } else { grasped };
-    let lost_bursts = if condition {
-        0
-    } else {
-        open.lost_bursts.saturating_add(k_main)
-    };
+    let lost_bursts = if condition { 0 } else { open.lost_bursts.saturating_add(k_main) };
     let effective = condition || (open.holding_bursts > 0 && lost_bursts <= params.bursts.grace);
-    let holding_bursts = if effective {
-        open.holding_bursts.saturating_add(k_main)
-    } else {
-        0
-    };
+    let holding_bursts = if effective { open.holding_bursts.saturating_add(k_main) } else { 0 };
     let was_held_up = open.was_held_up || held_up_now;
     let elsewhere = sample.other_contact || sample.world_contact;
     let drop_bursts = if lift && was_held_up && elsewhere && sample.grasp_contacts == 0 {
@@ -654,9 +585,7 @@ pub fn observe_grasp_sample(
     let mut signals = Vec::new();
     if let Some(best) = open.best_distance_mm {
         if distance < best && best > 0.0 && train_affect {
-            signals.push(pleasure(
-                ((best - distance) / best).clamp(f64::MIN_POSITIVE, 1.0),
-            ));
+            signals.push(pleasure(((best - distance) / best).clamp(f64::MIN_POSITIVE, 1.0)));
         }
     }
     if sample.grasp_contacts >= 1 && !open.touched && train_affect {
@@ -678,25 +607,16 @@ pub fn observe_grasp_sample(
 
     let max_height = max_height_mm;
     if holding_bursts >= params.bursts.hold {
-        return Ok((
-            AttemptFlow::Finished(record(GraspAttemptOutcome::Success, max_height)),
-            signals,
-        ));
+        return Ok((AttemptFlow::Finished(record(GraspAttemptOutcome::Success, max_height)), signals));
     }
     if drop_bursts > params.bursts.grace {
         if train_affect {
             signals.push(pain(1.0));
         }
-        return Ok((
-            AttemptFlow::Finished(record(GraspAttemptOutcome::Dropped, max_height)),
-            signals,
-        ));
+        return Ok((AttemptFlow::Finished(record(GraspAttemptOutcome::Dropped, max_height)), signals));
     }
     if bursts >= criterion.attempt_burst_cap {
-        return Ok((
-            AttemptFlow::Finished(record(GraspAttemptOutcome::Truncated, max_height)),
-            signals,
-        ));
+        return Ok((AttemptFlow::Finished(record(GraspAttemptOutcome::Truncated, max_height)), signals));
     }
     Ok((AttemptFlow::Continue(next), signals))
 }
@@ -744,9 +664,7 @@ impl GraspPhaseReport {
     /// Summarize finished attempts. An empty phase is an error.
     pub fn from_attempts(attempts: Vec<GraspAttemptRecord>) -> Result<Self, TrainerError> {
         if attempts.is_empty() {
-            return Err(TrainerError::Evaluation(
-                "grasp phase has no attempts".to_string(),
-            ));
+            return Err(TrainerError::Evaluation("grasp phase has no attempts".to_string()));
         }
         let count = attempts.len() as f64;
         let mut outcomes = GraspOutcomeCounts::default();
@@ -781,8 +699,7 @@ impl GraspPhaseReport {
         Ok(Self {
             success_rate: f64::from(outcomes.success) / count,
             median_bursts_to_success,
-            mean_final_distance_mm: attempts.iter().map(|a| a.final_distance_mm).sum::<f64>()
-                / count,
+            mean_final_distance_mm: attempts.iter().map(|a| a.final_distance_mm).sum::<f64>() / count,
             mean_max_height_mm: attempts.iter().map(|a| a.max_height_mm).sum::<f64>() / count,
             outcomes,
             attempts,
@@ -844,22 +761,16 @@ impl GraspHoldConfig {
     pub fn validate(&self) -> Result<(), TrainerError> {
         self.criterion.burst_counts(self.frequency_hz)?;
         if self.train_seeds.is_empty() {
-            return Err(TrainerError::Config(
-                "train_seeds must contain at least one seed".to_string(),
-            ));
+            return Err(TrainerError::Config("train_seeds must contain at least one seed".to_string()));
         }
         if self.test_seeds.is_empty() {
-            return Err(TrainerError::Config(
-                "test_seeds must contain at least one seed".to_string(),
-            ));
+            return Err(TrainerError::Config("test_seeds must contain at least one seed".to_string()));
         }
         if self.poll_timeout.is_zero() {
             return Err(TrainerError::Config("poll_timeout must be > 0".to_string()));
         }
         if !self.steps_per_burst.is_finite() || self.steps_per_burst <= 0.0 {
-            return Err(TrainerError::Config(
-                "steps_per_burst must be a finite value > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("steps_per_burst must be a finite value > 0".to_string()));
         }
         Ok(())
     }
@@ -869,16 +780,10 @@ impl GraspHoldConfig {
 pub fn grasp_phase_metrics(phase: &GraspPhaseReport) -> BTreeMap<String, f64> {
     let mut metrics = BTreeMap::new();
     metrics.insert("success_rate".to_string(), phase.success_rate);
-    metrics.insert(
-        "mean_final_distance_mm".to_string(),
-        phase.mean_final_distance_mm,
-    );
+    metrics.insert("mean_final_distance_mm".to_string(), phase.mean_final_distance_mm);
     metrics.insert("mean_max_height_mm".to_string(), phase.mean_max_height_mm);
     metrics.insert("dropped".to_string(), f64::from(phase.outcomes.dropped));
-    metrics.insert(
-        "knocked_off".to_string(),
-        f64::from(phase.outcomes.knocked_off),
-    );
+    metrics.insert("knocked_off".to_string(), f64::from(phase.outcomes.knocked_off));
     if let Some(median) = phase.median_bursts_to_success {
         metrics.insert("median_bursts_to_success".to_string(), median);
     }
@@ -896,18 +801,8 @@ pub fn grasp_phase_verdict(
 ) -> Option<crate::contracts::Verdict> {
     let request = request?;
     let attempts = phase.attempts.len() as u32;
-    let successes = phase
-        .attempts
-        .iter()
-        .filter(|a| a.outcome == GraspAttemptOutcome::Success)
-        .count() as u32;
-    crate::contracts::Verdict::evaluate(
-        request,
-        is_test_phase,
-        attempts,
-        successes,
-        "grasp held within the task's success rule",
-    )
+    let successes = phase.attempts.iter().filter(|a| a.outcome == GraspAttemptOutcome::Success).count() as u32;
+    crate::contracts::Verdict::evaluate(request, is_test_phase, attempts, successes, "grasp held within the task's success rule")
 }
 
 pub fn grasp_phase_scorecard(
@@ -1033,16 +928,7 @@ pub fn run_grasp_phase(
     cancel: &CancelToken,
     data: Option<&mut (dyn RunDataSink + '_)>,
 ) -> Result<GraspPhaseReport, TrainerError> {
-    run_grasp_phase_from(
-        run,
-        &ResumeFrom::default(),
-        probe,
-        coach,
-        events,
-        cancel,
-        data,
-    )
-    .map(|(report, _)| report)
+    run_grasp_phase_from(run, &ResumeFrom::default(), probe, coach, events, cancel, data).map(|(report, _)| report)
 }
 
 /// Run one phase from `resume.first_index` (the seeds before it ran in earlier segments).
@@ -1059,24 +945,17 @@ pub fn run_grasp_phase_from(
     data: Option<&mut (dyn RunDataSink + '_)>,
 ) -> Result<(GraspPhaseReport, ResumeExport), TrainerError> {
     if run.phase != "train" && run.phase != "test" {
-        return Err(TrainerError::Config(
-            "grasp phase must be train or test".to_string(),
-        ));
+        return Err(TrainerError::Config("grasp phase must be train or test".to_string()));
     }
     let bursts = run.criterion.burst_counts(run.frequency_hz)?;
     if run.seeds.is_empty() {
-        return Err(TrainerError::Config(format!(
-            "{} seeds must contain at least one seed",
-            run.phase
-        )));
+        return Err(TrainerError::Config(format!("{} seeds must contain at least one seed", run.phase)));
     }
     if run.poll_timeout.is_zero() {
         return Err(TrainerError::Config("poll_timeout must be > 0".to_string()));
     }
     if !run.steps_per_burst.is_finite() || run.steps_per_burst <= 0.0 {
-        return Err(TrainerError::Config(
-            "steps_per_burst must be a finite value > 0".to_string(),
-        ));
+        return Err(TrainerError::Config("steps_per_burst must be a finite value > 0".to_string()));
     }
     let train_affect = run.phase == "train";
     let mut rules = GraspRules {
@@ -1100,17 +979,7 @@ pub fn run_grasp_phase_from(
         events,
         cancel,
         data,
-        &mut |seed, attempt_data: AttemptData<'_, '_>| {
-            run_attempt(
-                &mut rules,
-                seed,
-                train_affect,
-                run.poll_timeout,
-                coach,
-                cancel,
-                attempt_data,
-            )
-        },
+        &mut |seed, attempt_data: AttemptData<'_, '_>| run_attempt(&mut rules, seed, train_affect, run.poll_timeout, coach, cancel, attempt_data),
         &|phase, attempt_index, record| {
             vec![
                 RunDataValue::text(phase),
@@ -1122,12 +991,8 @@ pub fn run_grasp_phase_from(
                 RunDataValue::Float(record.max_height_mm),
                 side_value(record.resting_side),
                 side_value(record.requested_side),
-                record
-                    .placed_mm
-                    .map_or(RunDataValue::Null, |p| RunDataValue::Float(p[0])),
-                record
-                    .placed_mm
-                    .map_or(RunDataValue::Null, |p| RunDataValue::Float(p[1])),
+                record.placed_mm.map_or(RunDataValue::Null, |p| RunDataValue::Float(p[0])),
+                record.placed_mm.map_or(RunDataValue::Null, |p| RunDataValue::Float(p[1])),
             ]
         },
     )?;
@@ -1164,26 +1029,14 @@ fn grasp_steps_spec() -> TableSpec {
             &format!("Object centre of mass, {axis} axis."),
         ));
     }
-    columns.push(ColumnSpec::unitless(
-        "grasp_contacts",
-        "Grasping bodies touching the object.",
-    ));
+    columns.push(ColumnSpec::unitless("grasp_contacts", "Grasping bodies touching the object."));
     columns.push(ColumnSpec::unitless(
         "other_contact",
         "The object touches a body that is neither grasping nor the world.",
     ));
-    columns.push(ColumnSpec::unitless(
-        "world_contact",
-        "The object touches the world.",
-    ));
-    columns.push(ColumnSpec::unitless(
-        "fence_violated",
-        "The watched body is outside the safety box.",
-    ));
-    columns.push(ColumnSpec::unitless(
-        "terminal",
-        "Latched end cause, when one was latched.",
-    ));
+    columns.push(ColumnSpec::unitless("world_contact", "The object touches the world."));
+    columns.push(ColumnSpec::unitless("fence_violated", "The watched body is outside the safety box."));
+    columns.push(ColumnSpec::unitless("terminal", "Latched end cause, when one was latched."));
     TableSpec {
         name: STEPS_TABLE.to_string(),
         description: "One row per controller reading.".to_string(),
@@ -1204,24 +1057,13 @@ fn grasp_attempts_spec() -> TableSpec {
                 "How the attempt ended (success, truncated, death, fence, interrupted, dropped, knocked_off).",
             ),
             ColumnSpec::unitless("bursts", "Bursts observed after the settle window."),
-            ColumnSpec::with_unit(
-                "final_distance",
-                "mm",
-                "Nearest grasping body at the terminal burst.",
-            ),
-            ColumnSpec::with_unit(
-                "max_height",
-                "mm",
-                "Highest the object got above its resting height.",
-            ),
+            ColumnSpec::with_unit("final_distance", "mm", "Nearest grasping body at the terminal burst."),
+            ColumnSpec::with_unit("max_height", "mm", "Highest the object got above its resting height."),
             ColumnSpec::unitless(
                 "resting_side",
                 "Face the object rested on at the end of the settle window (flat, edge, end). Results are scored under this side.",
             ),
-            ColumnSpec::unitless(
-                "requested_side",
-                "Face the Trainer asked for (flat, edge, end).",
-            ),
+            ColumnSpec::unitless("requested_side", "Face the Trainer asked for (flat, edge, end)."),
             ColumnSpec::with_unit("placed_x", "mm", "Where the controller placed the object, x."),
             ColumnSpec::with_unit("placed_y", "mm", "Where the controller placed the object, y."),
         ],
@@ -1258,9 +1100,7 @@ impl AttemptRules for GraspRules<'_, '_> {
             None => {
                 // The default is one times the object's largest dimension, read once per
                 // phase before the first placement.
-                let value = self
-                    .probe
-                    .object_max_extent_mm(&self.criterion.target_object_id)?;
+                let value = self.probe.object_max_extent_mm(&self.criterion.target_object_id)?;
                 if !value.is_finite() || value <= 0.0 {
                     return Err(TrainerError::Runtime(format!(
                         "object {} has no usable size (max extent {value})",
@@ -1275,10 +1115,7 @@ impl AttemptRules for GraspRules<'_, '_> {
             seed,
             &self.criterion.target_object_id,
             &self.criterion.grasping_bodies,
-            PlacementRequest {
-                spread_mm,
-                up_extent,
-            },
+            PlacementRequest { spread_mm, up_extent },
         )?;
         if placement.seed != seed {
             return Err(TrainerError::Runtime(format!(
@@ -1289,9 +1126,7 @@ impl AttemptRules for GraspRules<'_, '_> {
         let min_extent_mm = match self.min_extent_mm {
             Some(value) => value,
             None => {
-                let value = self
-                    .probe
-                    .object_min_extent_mm(&placement.object_body_name)?;
+                let value = self.probe.object_min_extent_mm(&placement.object_body_name)?;
                 if !value.is_finite() || value <= 0.0 {
                     return Err(TrainerError::Runtime(format!(
                         "object {} has no usable size (min extent {value})",
@@ -1336,21 +1171,14 @@ impl AttemptRules for GraspRules<'_, '_> {
             RunDataValue::count(attempt),
             RunDataValue::count(sample.seed),
             RunDataValue::count(sample.seq),
-            sample
-                .nearest_distance_mm()
-                .map_or(RunDataValue::Null, RunDataValue::Float),
+            sample.nearest_distance_mm().map_or(RunDataValue::Null, RunDataValue::Float),
         ];
         row.extend(sample.object_mm.iter().map(|v| RunDataValue::Float(*v)));
         row.push(RunDataValue::count(u64::from(sample.grasp_contacts)));
         row.push(RunDataValue::Bool(sample.other_contact));
         row.push(RunDataValue::Bool(sample.world_contact));
         row.push(RunDataValue::Bool(sample.fence_violated));
-        row.push(
-            sample
-                .terminal
-                .as_ref()
-                .map_or(RunDataValue::Null, |t| RunDataValue::Text(name_of(t))),
-        );
+        row.push(sample.terminal.as_ref().map_or(RunDataValue::Null, |t| RunDataValue::Text(name_of(t))));
         row
     }
 
@@ -1361,9 +1189,10 @@ impl AttemptRules for GraspRules<'_, '_> {
         seed: u64,
         train_affect: bool,
     ) -> Result<(GraspStep, Vec<RewardSignal>), TrainerError> {
-        let params = self.params.as_ref().ok_or_else(|| {
-            TrainerError::Runtime("grasp sample arrived before the attempt began".to_string())
-        })?;
+        let params = self
+            .params
+            .as_ref()
+            .ok_or_else(|| TrainerError::Runtime("grasp sample arrived before the attempt began".to_string()))?;
         observe_grasp_sample(open, sample, self.criterion, params, seed, train_affect)
     }
 
@@ -1402,9 +1231,7 @@ impl HttpGraspProbe {
     /// Physics timestep of the loaded model, seconds (`burst_period_s / timestep_s` is
     /// `steps_per_burst`).
     pub fn model_timestep_s(&self) -> Result<f64, TrainerError> {
-        let info = self
-            .control
-            .command(&serde_json::json!({"action": "get_model_info"}))?;
+        let info = self.control.command(&serde_json::json!({"action": "get_model_info"}))?;
         info.get("timestep_s")
             .and_then(serde_json::Value::as_f64)
             .filter(|value| value.is_finite() && *value > 0.0)
@@ -1447,9 +1274,8 @@ impl GraspProbe for HttpGraspProbe {
             "placement_spread_mm": placement.spread_mm,
             "up_extent": placement.up_extent.wire_name(),
         }))?;
-        let placed: GraspPlacement = serde_json::from_value(result).map_err(|error| {
-            TrainerError::Runtime(format!("grasp begin decode failed: {error}"))
-        })?;
+        let placed: GraspPlacement =
+            serde_json::from_value(result).map_err(|error| TrainerError::Runtime(format!("grasp begin decode failed: {error}")))?;
         self.object_body = placed.object_body_name.clone();
         self.grasping_bodies = grasping_bodies.to_vec();
         self.last_reach_seq = 0;
@@ -1457,74 +1283,53 @@ impl GraspProbe for HttpGraspProbe {
     }
 
     fn object_min_extent_mm(&mut self, object_body_name: &str) -> Result<f64, TrainerError> {
-        let info = self
-            .control
-            .command(&serde_json::json!({"action": "get_model_info"}))?;
+        let info = self.control.command(&serde_json::json!({"action": "get_model_info"}))?;
         info.get("bodies")
             .and_then(serde_json::Value::as_array)
             .and_then(|bodies| {
-                bodies.iter().find(|body| {
-                    body.get("name").and_then(serde_json::Value::as_str) == Some(object_body_name)
-                })
+                bodies
+                    .iter()
+                    .find(|body| body.get("name").and_then(serde_json::Value::as_str) == Some(object_body_name))
             })
             .and_then(|body| body.get("min_extent_mm"))
             .and_then(serde_json::Value::as_f64)
-            .ok_or_else(|| {
-                TrainerError::Runtime(format!(
-                    "model info has no size for body {object_body_name}"
-                ))
-            })
+            .ok_or_else(|| TrainerError::Runtime(format!("model info has no size for body {object_body_name}")))
     }
 
     fn object_max_extent_mm(&mut self, target_object_id: &str) -> Result<f64, TrainerError> {
-        let listed = self
-            .control
-            .command(&serde_json::json!({"action": "list_scene_objects"}))?;
+        let listed = self.control.command(&serde_json::json!({"action": "list_scene_objects"}))?;
         let body_name = listed
             .get("objects")
             .and_then(serde_json::Value::as_array)
             .and_then(|objects| {
-                objects.iter().find(|object| {
-                    object.get("id").and_then(serde_json::Value::as_str) == Some(target_object_id)
-                })
+                objects
+                    .iter()
+                    .find(|object| object.get("id").and_then(serde_json::Value::as_str) == Some(target_object_id))
             })
             .and_then(|object| object.get("body_name"))
             .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| {
-                TrainerError::Runtime(format!("scene has no body for object {target_object_id}"))
-            })?
+            .ok_or_else(|| TrainerError::Runtime(format!("scene has no body for object {target_object_id}")))?
             .to_string();
-        let info = self
-            .control
-            .command(&serde_json::json!({"action": "get_model_info"}))?;
+        let info = self.control.command(&serde_json::json!({"action": "get_model_info"}))?;
         info.get("bodies")
             .and_then(serde_json::Value::as_array)
             .and_then(|bodies| {
-                bodies.iter().find(|body| {
-                    body.get("name").and_then(serde_json::Value::as_str) == Some(body_name.as_str())
-                })
+                bodies
+                    .iter()
+                    .find(|body| body.get("name").and_then(serde_json::Value::as_str) == Some(body_name.as_str()))
             })
             .and_then(|body| body.get("extent_mm"))
             .and_then(serde_json::Value::as_array)
-            .map(|extent| {
-                extent
-                    .iter()
-                    .filter_map(serde_json::Value::as_f64)
-                    .collect::<Vec<_>>()
-            })
+            .map(|extent| extent.iter().filter_map(serde_json::Value::as_f64).collect::<Vec<_>>())
             .filter(|values| !values.is_empty())
             .map(|values| values.into_iter().fold(f64::MIN, f64::max))
-            .ok_or_else(|| {
-                TrainerError::Runtime(format!("model info has no extents for body {body_name}"))
-            })
+            .ok_or_else(|| TrainerError::Runtime(format!("model info has no extents for body {body_name}")))
     }
 
     fn poll(&mut self, _after_seq: u64, timeout: Duration) -> Result<GraspSample, TrainerError> {
         let timeout_s = timeout.as_secs_f64();
         if timeout_s <= 0.0 {
-            return Err(TrainerError::Config(
-                "grasp poll timeout must be > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("grasp poll timeout must be > 0".to_string()));
         }
         let reach = self.control.command(&serde_json::json!({
             "action": "poll_reach_outcome",
@@ -1536,14 +1341,11 @@ impl GraspProbe for HttpGraspProbe {
         }
         let terminal: Option<AttemptTerminal> = match reach.get("terminal") {
             None | Some(serde_json::Value::Null) => None,
-            Some(value) => Some(serde_json::from_value(value.clone()).map_err(|error| {
-                TrainerError::Runtime(format!("grasp terminal decode failed: {error}"))
-            })?),
+            Some(value) => {
+                Some(serde_json::from_value(value.clone()).map_err(|error| TrainerError::Runtime(format!("grasp terminal decode failed: {error}")))?)
+            }
         };
-        let fence_violated = reach
-            .get("fence_violated")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
+        let fence_violated = reach.get("fence_violated").and_then(serde_json::Value::as_bool).unwrap_or(false);
         let seed = reach
             .get("seed")
             .and_then(serde_json::Value::as_u64)
@@ -1567,29 +1369,17 @@ impl GraspProbe for HttpGraspProbe {
                 .get("bodies")
                 .and_then(|b| b.get(name))
                 .and_then(|b| b.get("com"))
-                .ok_or_else(|| {
-                    TrainerError::Runtime(format!("grasp measure has no position for {name}"))
-                })?;
+                .ok_or_else(|| TrainerError::Runtime(format!("grasp measure has no position for {name}")))?;
             vec3_mm(value, name)
         };
         let object_mm = com_of(&self.object_body)?;
-        let grasping_mm = self
-            .grasping_bodies
-            .iter()
-            .map(|name| com_of(name))
-            .collect::<Result<Vec<_>, _>>()?;
+        let grasping_mm = self.grasping_bodies.iter().map(|name| com_of(name)).collect::<Result<Vec<_>, _>>()?;
         let contacts = measured
             .get("contacts")
             .and_then(serde_json::Value::as_array)
             .filter(|sets| sets.len() == 3)
-            .ok_or_else(|| {
-                TrainerError::Runtime("grasp measure returned the wrong contact sets".to_string())
-            })?;
-        let touching = |set: &serde_json::Value| {
-            set.get("touching")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false)
-        };
+            .ok_or_else(|| TrainerError::Runtime("grasp measure returned the wrong contact sets".to_string()))?;
+        let touching = |set: &serde_json::Value| set.get("touching").and_then(serde_json::Value::as_bool).unwrap_or(false);
         let grasp_contacts = if touching(&contacts[0]) {
             contacts[0]
                 .get("bodies")
@@ -1604,16 +1394,14 @@ impl GraspProbe for HttpGraspProbe {
             .and_then(|b| b.get("up_extent"))
         {
             None | Some(serde_json::Value::Null) => None,
-            Some(value) => Some(serde_json::from_value(value.clone()).map_err(|error| {
-                TrainerError::Runtime(format!("grasp up_extent decode failed: {error}"))
-            })?),
+            Some(value) => Some(
+                serde_json::from_value(value.clone()).map_err(|error| TrainerError::Runtime(format!("grasp up_extent decode failed: {error}")))?,
+            ),
         };
         let seq = measured
             .get("physics_steps")
             .and_then(serde_json::Value::as_u64)
-            .ok_or_else(|| {
-                TrainerError::Runtime("grasp measure has no physics_steps".to_string())
-            })?;
+            .ok_or_else(|| TrainerError::Runtime("grasp measure has no physics_steps".to_string()))?;
         Ok(GraspSample {
             seq,
             seed,
@@ -1686,11 +1474,7 @@ mod tests {
             Ok(EXTENTS.largest)
         }
 
-        fn poll(
-            &mut self,
-            _after_seq: u64,
-            _timeout: Duration,
-        ) -> Result<GraspSample, TrainerError> {
+        fn poll(&mut self, _after_seq: u64, _timeout: Duration) -> Result<GraspSample, TrainerError> {
             self.samples
                 .pop_front()
                 .ok_or_else(|| TrainerError::Runtime("no scripted sample".to_string()))
@@ -1742,18 +1526,13 @@ mod tests {
     }
 
     /// Fold `samples` in order, collecting signals, until one finishes.
-    fn fold(
-        rule: GraspRule,
-        samples: &[GraspSample],
-        train: bool,
-    ) -> (Option<GraspAttemptRecord>, Vec<RewardSignal>) {
+    fn fold(rule: GraspRule, samples: &[GraspSample], train: bool) -> (Option<GraspAttemptRecord>, Vec<RewardSignal>) {
         let criterion = criterion(rule);
         let params = params(rule);
         let mut open = OpenGraspAttempt::fresh();
         let mut all = Vec::new();
         for sample in samples {
-            let (step, signals) =
-                observe_grasp_sample(&open, sample, &criterion, &params, 1, train).expect("step");
+            let (step, signals) = observe_grasp_sample(&open, sample, &criterion, &params, 1, train).expect("step");
             all.extend(signals);
             match step {
                 AttemptFlow::Continue(next) => open = next,
@@ -1789,16 +1568,9 @@ mod tests {
             samples.push(at(burst, 0.0, 1, false, true)); // contact, height 0, on the table
         }
         let (lift, _) = fold(GraspRule::Lift, &samples, false);
-        assert_ne!(
-            lift.map(|r| r.outcome),
-            Some(GraspAttemptOutcome::Success),
-            "a push is never a lift"
-        );
+        assert_ne!(lift.map(|r| r.outcome), Some(GraspAttemptOutcome::Success), "a push is never a lift");
         let (grab, _) = fold(GraspRule::GrabHold, &samples, false);
-        assert_eq!(
-            grab.expect("finished").outcome,
-            GraspAttemptOutcome::Success
-        );
+        assert_eq!(grab.expect("finished").outcome, GraspAttemptOutcome::Success);
     }
 
     #[test]
@@ -1811,8 +1583,7 @@ mod tests {
         samples.extend((3..=8).map(|b| at(b, 0.0, 1, false, true)));
         let mut done = None;
         for sample in &samples {
-            let (step, _) =
-                observe_grasp_sample(&open, sample, &crit, &params, 1, false).expect("step");
+            let (step, _) = observe_grasp_sample(&open, sample, &crit, &params, 1, false).expect("step");
             match step {
                 AttemptFlow::Continue(next) => open = next,
                 AttemptFlow::Finished(record) => {
@@ -1832,10 +1603,7 @@ mod tests {
         samples.push(at(5, 0.0, 0, false, true));
         samples.push(at(6, 0.0, 0, false, true));
         let (record, signals) = fold(GraspRule::Lift, &samples, true);
-        assert_eq!(
-            record.expect("finished").outcome,
-            GraspAttemptOutcome::Dropped
-        );
+        assert_eq!(record.expect("finished").outcome, GraspAttemptOutcome::Dropped);
         let last = signals.last().expect("pain");
         assert_eq!(last.channel, AffectChannel::Pain);
         assert_eq!(last.magnitude, 1.0);
@@ -1857,10 +1625,7 @@ mod tests {
         let mut samples = settled();
         samples.push(at(3, -25.0, 0, false, false)); // 25 mm below rest > 10 mm extent
         let (record, signals) = fold(GraspRule::Lift, &samples, true);
-        assert_eq!(
-            record.expect("finished").outcome,
-            GraspAttemptOutcome::KnockedOff
-        );
+        assert_eq!(record.expect("finished").outcome, GraspAttemptOutcome::KnockedOff);
         assert_eq!(signals.last().expect("pain").channel, AffectChannel::Pain);
     }
 
@@ -1874,10 +1639,7 @@ mod tests {
         let (record, _) = fold(GraspRule::Lift, &samples, false);
         let record = record.expect("finished");
         assert_eq!(record.outcome, GraspAttemptOutcome::Success);
-        assert_eq!(
-            record.bursts, 3,
-            "the flicker burst still counted toward the hold"
-        );
+        assert_eq!(record.bursts, 3, "the flicker burst still counted toward the hold");
     }
 
     #[test]
@@ -1895,30 +1657,14 @@ mod tests {
     fn bursts_are_counted_from_physics_steps() {
         let criterion = criterion(GraspRule::GrabHold);
         let params = params(GraspRule::GrabHold);
-        let (step, _) = observe_grasp_sample(
-            &OpenGraspAttempt::fresh(),
-            &at(1, 0.0, 0, false, true),
-            &criterion,
-            &params,
-            1,
-            false,
-        )
-        .expect("first");
+        let (step, _) = observe_grasp_sample(&OpenGraspAttempt::fresh(), &at(1, 0.0, 0, false, true), &criterion, &params, 1, false).expect("first");
         let open = match step {
             AttemptFlow::Continue(open) => open,
             AttemptFlow::Finished(_) => panic!("first sample must not finish"),
         };
         assert_eq!(open.settle_bursts, 1);
         // One sample spans three bursts: two finish the settle window, one counts.
-        let (step, _) = observe_grasp_sample(
-            &open,
-            &at(4, 0.0, 0, false, true),
-            &criterion,
-            &params,
-            1,
-            false,
-        )
-        .expect("batch");
+        let (step, _) = observe_grasp_sample(&open, &at(4, 0.0, 0, false, true), &criterion, &params, 1, false).expect("batch");
         let open = match step {
             AttemptFlow::Continue(open) => open,
             AttemptFlow::Finished(_) => panic!("must continue"),
@@ -1926,29 +1672,13 @@ mod tests {
         assert_eq!(open.settle_bursts, 2);
         assert_eq!(open.bursts, 2, "3 bursts elapsed: 1 settle + 2 counted");
         // A sample inside the same burst counts nothing.
-        let (step, _) = observe_grasp_sample(
-            &open,
-            &at(4, 0.0, 0, false, true),
-            &criterion,
-            &params,
-            1,
-            false,
-        )
-        .expect("repeat");
+        let (step, _) = observe_grasp_sample(&open, &at(4, 0.0, 0, false, true), &criterion, &params, 1, false).expect("repeat");
         match step {
             AttemptFlow::Continue(same) => assert_eq!(same.bursts, 2),
             AttemptFlow::Finished(_) => panic!("must continue"),
         }
         // Three bursts at once with the settle done count three.
-        let (step, _) = observe_grasp_sample(
-            &open,
-            &at(7, 0.0, 0, false, true),
-            &criterion,
-            &params,
-            1,
-            false,
-        )
-        .expect("three");
+        let (step, _) = observe_grasp_sample(&open, &at(7, 0.0, 0, false, true), &criterion, &params, 1, false).expect("three");
         match step {
             AttemptFlow::Continue(next) => assert_eq!(next.bursts, 5),
             AttemptFlow::Finished(_) => panic!("must continue"),
@@ -1973,11 +1703,7 @@ mod tests {
             .filter(|s| s.channel == AffectChannel::Pleasure)
             .map(|s| s.magnitude)
             .collect();
-        assert_eq!(
-            pleasures.len(),
-            2,
-            "closer once, contact once: {pleasures:?}"
-        );
+        assert_eq!(pleasures.len(), 2, "closer once, contact once: {pleasures:?}");
         assert!((pleasures[0] - 0.5).abs() < 1e-9, "5 -> 2.5 mm is half");
         assert_eq!(pleasures[1], 1.0);
     }
@@ -1995,10 +1721,7 @@ mod tests {
             .filter(|s| s.channel == AffectChannel::Pleasure && s.magnitude != 1.0)
             .map(|s| s.magnitude)
             .collect();
-        assert!(
-            heights.iter().any(|m| (m - 0.5).abs() < 1e-9),
-            "{heights:?}"
-        );
+        assert!(heights.iter().any(|m| (m - 0.5).abs() < 1e-9), "{heights:?}");
         let capped = signals
             .iter()
             .filter(|s| s.channel == AffectChannel::Pleasure && s.magnitude == 1.0)
@@ -2013,17 +1736,11 @@ mod tests {
         let mut samples = settled();
         samples.push(dead);
         let (record, _) = fold(GraspRule::Lift, &samples, true);
-        assert_eq!(
-            record.expect("finished").outcome,
-            GraspAttemptOutcome::Death
-        );
+        assert_eq!(record.expect("finished").outcome, GraspAttemptOutcome::Death);
         let mut fenced = at(1, 0.0, 0, false, true);
         fenced.fence_violated = true;
         let (record, _) = fold(GraspRule::Lift, &[fenced], true);
-        assert_eq!(
-            record.expect("finished").outcome,
-            GraspAttemptOutcome::Fence
-        );
+        assert_eq!(record.expect("finished").outcome, GraspAttemptOutcome::Fence);
     }
 
     #[test]
@@ -2039,10 +1756,9 @@ mod tests {
         let mut crit = criterion(GraspRule::Lift);
         crit.hold_s = 5.0;
         assert!(crit.burst_counts(HZ).is_err(), "hold longer than the cap");
-        let defaults: GraspHoldCriterion = serde_json::from_str(
-            r#"{"rule":"lift","target_object_id":"x","grasping_bodies":["a"],"hold_s":1.0,"attempt_burst_cap":50}"#,
-        )
-        .expect("defaults");
+        let defaults: GraspHoldCriterion =
+            serde_json::from_str(r#"{"rule":"lift","target_object_id":"x","grasping_bodies":["a"],"hold_s":1.0,"attempt_burst_cap":50}"#)
+                .expect("defaults");
         assert_eq!(defaults.min_contacts, 1);
         assert_eq!(defaults.settle_s, 0.5);
         assert!(defaults.contact_grace_s.is_none() && defaults.lift_height_mm.is_none());
@@ -2102,23 +1818,15 @@ mod tests {
         .expect("report");
         assert_eq!(report.train.outcomes.success, 1);
         assert_eq!(report.test.outcomes.success, 1);
-        let affects = writes
-            .iter()
-            .filter(|w| matches!(w, CoachWrite::Affect(_)))
-            .count();
+        let affects = writes.iter().filter(|w| matches!(w, CoachWrite::Affect(_))).count();
         // The train phase pays first contact once; the test phase reads the same contact and
         // pays nothing.
         assert_eq!(affects, 1);
         let steps = writes.iter().filter(|w| **w == CoachWrite::Step).count();
         assert_eq!(steps, 10, "5 bursts per phase");
-        let last_step = writes
-            .iter()
-            .rposition(|w| *w == CoachWrite::Step)
-            .expect("step");
+        let last_step = writes.iter().rposition(|w| *w == CoachWrite::Step).expect("step");
         assert!(
-            writes[..last_step - 4]
-                .iter()
-                .any(|w| matches!(w, CoachWrite::Affect(_))),
+            writes[..last_step - 4].iter().any(|w| matches!(w, CoachWrite::Affect(_))),
             "the one affect came during training"
         );
     }
@@ -2169,11 +1877,7 @@ mod tests {
         let spec = grasp_attempts_spec();
         let names: Vec<&str> = spec.columns.iter().map(|c| c.name.as_str()).collect();
         assert!(names.ends_with(&["resting_side", "requested_side", "placed_x", "placed_y"]));
-        assert_eq!(
-            data.rows_of("attempts")[0].len(),
-            spec.columns.len(),
-            "row width matches the columns"
-        );
+        assert_eq!(data.rows_of("attempts")[0].len(), spec.columns.len(), "row width matches the columns");
         assert_eq!(data.rows_of("steps").len(), 10);
     }
 
@@ -2191,9 +1895,7 @@ mod tests {
 
     #[test]
     fn mixed_covers_all_three_sides_by_seed() {
-        let sides: Vec<UpExtent> = (0..6)
-            .map(|seed| RestingSide::Mixed.requested_for(seed))
-            .collect();
+        let sides: Vec<UpExtent> = (0..6).map(|seed| RestingSide::Mixed.requested_for(seed)).collect();
         assert_eq!(
             sides,
             vec![
@@ -2223,10 +1925,7 @@ mod tests {
         assert!(falls(UpExtent::Middle, 25.0).is_some());
         assert!(falls(UpExtent::Largest, 45.0).is_none());
         assert!(falls(UpExtent::Largest, 55.0).is_some());
-        assert_eq!(
-            falls(UpExtent::Largest, 55.0).expect("finished").outcome,
-            GraspAttemptOutcome::KnockedOff
-        );
+        assert_eq!(falls(UpExtent::Largest, 55.0).expect("finished").outcome, GraspAttemptOutcome::KnockedOff);
     }
 
     #[test]

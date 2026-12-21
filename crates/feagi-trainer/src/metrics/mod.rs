@@ -10,7 +10,5 @@ pub mod spike_cost;
 pub use classification::ClassificationMetricPack;
 pub use episodic_control::EpisodicControlMetricPack;
 pub use segmentation::SegmentationMetricPack;
-pub use spectral_sequence::{
-    score_spectral_sequence, SpectralScoreFlag, SpectralSequenceScore, SpectralSequenceScoreConfig,
-};
+pub use spectral_sequence::{score_spectral_sequence, SpectralScoreFlag, SpectralSequenceScore, SpectralSequenceScoreConfig};
 pub use spike_cost::NetworkSpikeCostPack;

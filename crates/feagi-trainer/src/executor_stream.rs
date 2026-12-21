@@ -13,14 +13,10 @@ use crate::binding::{FeagiRuntime, RewardPolicy};
 use crate::contracts::ir_sample::{HoldEnd, Payload};
 use crate::contracts::prediction_record::SCHEMA_VERSION as PREDICTION_RECORD_SCHEMA_VERSION;
 use crate::contracts::TypedPrediction;
-use crate::contracts::{
-    IRSample, MetricScope, PredictionRecord, RunEvent, RunEventKind, RunId, TypedTarget,
-};
+use crate::contracts::{IRSample, MetricScope, PredictionRecord, RunEvent, RunEventKind, RunId, TypedTarget};
 use crate::control::{CancelToken, RunEventSink};
 use crate::error::TrainerError;
-use crate::executor::{
-    emit_no_detection_warning, evaluate_or_empty, rollout_summary, ExecutorConfig, RolloutOutcome,
-};
+use crate::executor::{emit_no_detection_warning, evaluate_or_empty, rollout_summary, ExecutorConfig, RolloutOutcome};
 use crate::plugins::MetricPackPlugin;
 use crate::resume::{PredictionState, ResumeFrom};
 use crate::run_data::{ColumnSpec, EventTime, RunDataSink, RunDataValue, TableSpec};
@@ -100,19 +96,17 @@ where
     M: MetricPackPlugin,
 {
     if config.ticks_per_sample == 0 {
-        return Err(TrainerError::Config(
-            "ExecutorConfig.ticks_per_sample must be non-zero".to_string(),
-        ));
+        return Err(TrainerError::Config("ExecutorConfig.ticks_per_sample must be non-zero".to_string()));
     }
     if config.silence_bursts > 0 {
         return Err(TrainerError::Config(
-            "silence_bursts applies between discrete samples; stream presentation does not support a non-zero gap"
-                .to_string(),
+            "silence_bursts applies between discrete samples; stream presentation does not support a non-zero gap".to_string(),
         ));
     }
-    let stream = encoder_profile.stream.as_ref().ok_or_else(|| {
-        TrainerError::Config("stream rollout requires encoder_profile.stream".to_string())
-    })?;
+    let stream = encoder_profile
+        .stream
+        .as_ref()
+        .ok_or_else(|| TrainerError::Config("stream rollout requires encoder_profile.stream".to_string()))?;
     stream.validate()?;
     if decoder_profile.class_count == 0 {
         return Err(TrainerError::Config(
@@ -256,15 +250,10 @@ where
         if cancel.is_skipped() {
             break 'train;
         }
-        let series: Vec<&[f64]> = batch
-            .iter()
-            .map(time_series_samples)
-            .collect::<Result<Vec<_>, _>>()?;
+        let series: Vec<&[f64]> = batch.iter().map(time_series_samples).collect::<Result<Vec<_>, _>>()?;
         let length = series[0].len();
         if length == 0 {
-            return Err(TrainerError::Config(
-                "stream train sample has an empty time series".to_string(),
-            ));
+            return Err(TrainerError::Config("stream train sample has an empty time series".to_string()));
         }
         for (index, values) in series.iter().enumerate() {
             if values.len() != length {
@@ -274,10 +263,7 @@ where
                 )));
             }
         }
-        let class_ids: Vec<Option<u32>> = batch
-            .iter()
-            .map(|sample| class_id(sample).map(Some))
-            .collect::<Result<Vec<_>, _>>()?;
+        let class_ids: Vec<Option<u32>> = batch.iter().map(|sample| class_id(sample).map(Some)).collect::<Result<Vec<_>, _>>()?;
 
         for tick in 0..length {
             cancel.interrupt(format!("stopped after {done} of {total_samples} samples"))?;
@@ -285,12 +271,7 @@ where
                 break 'train;
             }
             let amplitudes: Vec<f64> = series.iter().map(|values| values[tick]).collect();
-            let frame = encoder.encode_tick(
-                &amplitudes,
-                &class_ids,
-                encoder_profile,
-                decoder_profile.class_count,
-            )?;
+            let frame = encoder.encode_tick(&amplitudes, &class_ids, encoder_profile, decoder_profile.class_count)?;
             runtime.submit_sensory(frame)?;
             runtime.step(config.ticks_per_sample)?;
             if let Some(sink) = data.as_deref_mut() {
@@ -302,8 +283,7 @@ where
                             RunDataValue::count(slot as u64),
                             RunDataValue::count(tick as u64),
                             RunDataValue::Float(*amplitude),
-                            class_ids[slot]
-                                .map_or(RunDataValue::Null, |c| RunDataValue::Int(i64::from(c))),
+                            class_ids[slot].map_or(RunDataValue::Null, |c| RunDataValue::Int(i64::from(c))),
                         ],
                     );
                 }
@@ -317,11 +297,7 @@ where
                     repeat_total: 1,
                     sent_values: amplitudes,
                     tick_index: Some(tick as u64),
-                    window_values: if tick == 0 {
-                        series[0].to_vec()
-                    } else {
-                        Vec::new()
-                    },
+                    window_values: if tick == 0 { series[0].to_vec() } else { Vec::new() },
                     image_png_base64: None,
                     mask_png_base64: None,
                     preview_name: None,
@@ -400,9 +376,7 @@ where
         .into_iter()
         .sum();
     if total_holds == 0 {
-        return Err(TrainerError::Config(
-            "stream infer produced no hold ends".to_string(),
-        ));
+        return Err(TrainerError::Config("stream infer produced no hold ends".to_string()));
     }
     resume.check_within(total_holds, "hold")?;
     let mut done = resume.first_index;
@@ -432,29 +406,17 @@ where
     'infer: for (sample_index, sample) in samples.iter().enumerate().skip(start_sample) {
         let series = time_series_samples(sample)?;
         let holds = infer_hold_ends(sample)?;
-        let hold_by_tick: BTreeMap<usize, u32> = holds
-            .iter()
-            .map(|hold| (hold.sample_index as usize, hold.class_id))
-            .collect();
+        let hold_by_tick: BTreeMap<usize, u32> = holds.iter().map(|hold| (hold.sample_index as usize, hold.class_id)).collect();
         if resume.boundary_stop && cancel.is_skipped() && done > resume.first_index {
             break 'infer;
         }
-        let first_tick = if sample_index == start_sample {
-            start_tick
-        } else {
-            0
-        };
+        let first_tick = if sample_index == start_sample { start_tick } else { 0 };
         for (tick, amplitude) in series.iter().enumerate().skip(first_tick) {
             cancel.interrupt(format!("stopped after {done} of {total_holds} holds"))?;
             if cancel.is_skipped() && !resume.boundary_stop {
                 break 'infer;
             }
-            let frame = encoder.encode_tick(
-                &[*amplitude],
-                &[None],
-                encoder_profile,
-                decoder_profile.class_count,
-            )?;
+            let frame = encoder.encode_tick(&[*amplitude], &[None], encoder_profile, decoder_profile.class_count)?;
             runtime.submit_sensory(frame)?;
             runtime.step(config.ticks_per_sample)?;
             if let Some(sink) = data.as_deref_mut() {
@@ -493,15 +455,10 @@ where
             match runtime.collect_motor()? {
                 Some(motor) => {
                     let mut slots = decoder.decode_slots(motor, decoder_profile, 1)?;
-                    let prediction = slots.pop().ok_or_else(|| {
-                        TrainerError::Evaluation(
-                            "stream infer decoder returned no slot".to_string(),
-                        )
-                    })?;
-                    let target = TypedTarget::Class {
-                        class_id,
-                        label: None,
-                    };
+                    let prediction = slots
+                        .pop()
+                        .ok_or_else(|| TrainerError::Evaluation("stream infer decoder returned no slot".to_string()))?;
+                    let target = TypedTarget::Class { class_id, label: None };
                     if let Some(sink) = data.as_deref_mut() {
                         sink.row(
                             HOLDS_TABLE,
@@ -509,20 +466,11 @@ where
                                 RunDataValue::Text(sample.sample_id.0.clone()),
                                 RunDataValue::count(tick as u64),
                                 RunDataValue::Int(i64::from(class_id)),
-                                RunDataValue::Text(crate::executor::describe_prediction(
-                                    &prediction,
-                                )),
-                                crate::executor::prediction_matches(&prediction, &target)
-                                    .map_or(RunDataValue::Null, RunDataValue::Bool),
+                                RunDataValue::Text(crate::executor::describe_prediction(&prediction)),
+                                crate::executor::prediction_matches(&prediction, &target).map_or(RunDataValue::Null, RunDataValue::Bool),
                                 match &prediction {
                                     TypedPrediction::Class { scores, .. } if !scores.is_empty() => {
-                                        RunDataValue::Text(
-                                            scores
-                                                .iter()
-                                                .map(f64::to_string)
-                                                .collect::<Vec<_>>()
-                                                .join(";"),
-                                        )
+                                        RunDataValue::Text(scores.iter().map(f64::to_string).collect::<Vec<_>>().join(";"))
                                     }
                                     _ => RunDataValue::Null,
                                 },
@@ -568,11 +516,8 @@ where
             // Pause-save stops right after a hold end that is not the sample's last (the hold
             // boundary); after the last one it waits for the sample's trailing ticks and stops
             // at the top of the next sample, so no tick is lost on resume.
-            let last_of_sample = holds
-                .iter()
-                .all(|hold| (hold.sample_index as usize) <= tick);
-            if resume.boundary_stop && cancel.is_skipped() && done < total_holds && !last_of_sample
-            {
+            let last_of_sample = holds.iter().all(|hold| (hold.sample_index as usize) <= tick);
+            if resume.boundary_stop && cancel.is_skipped() && done < total_holds && !last_of_sample {
                 break 'infer;
             }
         }
@@ -609,10 +554,7 @@ fn finish_rollout<M: MetricPackPlugin>(
         run_id.clone(),
         RunEventKind::MetricUpdate {
             scope: MetricScope::Aggregate,
-            class_breakdown: crate::executor::class_breakdown_event(
-                &metric_result,
-                &scored_targets,
-            ),
+            class_breakdown: crate::executor::class_breakdown_event(&metric_result, &scored_targets),
             confusion: crate::executor::confusion_event(&metric_result, &scored_targets),
             metrics: metric_result.metrics.clone(),
         },
@@ -625,8 +567,7 @@ fn finish_rollout<M: MetricPackPlugin>(
         metric_result.metrics.clone(),
         skipped,
     );
-    let resume =
-        crate::resume::PredictionState::export(processed_samples, total_samples, &predictions);
+    let resume = crate::resume::PredictionState::export(processed_samples, total_samples, &predictions);
     Ok(RolloutOutcome {
         summary,
         predictions,
@@ -637,11 +578,7 @@ fn finish_rollout<M: MetricPackPlugin>(
 
 fn time_series_samples(sample: &IRSample) -> Result<&[f64], TrainerError> {
     match &sample.payload {
-        Payload::TimeSeries {
-            samples,
-            channel_ids,
-            ..
-        } => {
+        Payload::TimeSeries { samples, channel_ids, .. } => {
             if channel_ids.len() != 1 {
                 return Err(TrainerError::Config(
                     "stream presentation requires a single-channel time-series payload".to_string(),
@@ -658,31 +595,16 @@ fn time_series_samples(sample: &IRSample) -> Result<&[f64], TrainerError> {
 fn class_id(sample: &IRSample) -> Result<u32, TrainerError> {
     match &sample.target {
         Some(TypedTarget::Class { class_id, .. }) => Ok(*class_id),
-        Some(other) => Err(TrainerError::Config(format!(
-            "stream train requires a class target, got {other:?}"
-        ))),
-        None => Err(TrainerError::Config(
-            "stream train requires a labeled class target".to_string(),
-        )),
+        Some(other) => Err(TrainerError::Config(format!("stream train requires a class target, got {other:?}"))),
+        None => Err(TrainerError::Config("stream train requires a labeled class target".to_string())),
     }
 }
 
 fn infer_hold_ends(sample: &IRSample) -> Result<&[HoldEnd], TrainerError> {
     match &sample.payload {
-        Payload::TimeSeries {
-            hold_ends: Some(ends),
-            ..
-        } if !ends.is_empty() => Ok(ends.as_slice()),
-        Payload::TimeSeries {
-            hold_ends: Some(_), ..
-        } => Err(TrainerError::Config(
-            "stream infer sample has an empty hold_ends list".to_string(),
-        )),
-        Payload::TimeSeries {
-            hold_ends: None, ..
-        } => Err(TrainerError::Config(
-            "stream infer sample is missing hold_ends".to_string(),
-        )),
+        Payload::TimeSeries { hold_ends: Some(ends), .. } if !ends.is_empty() => Ok(ends.as_slice()),
+        Payload::TimeSeries { hold_ends: Some(_), .. } => Err(TrainerError::Config("stream infer sample has an empty hold_ends list".to_string())),
+        Payload::TimeSeries { hold_ends: None, .. } => Err(TrainerError::Config("stream infer sample is missing hold_ends".to_string())),
         other => Err(TrainerError::Config(format!(
             "stream infer requires a time-series payload, got {other:?}"
         ))),
@@ -704,9 +626,7 @@ mod tests {
     use crate::binding::profile::StreamBinding;
     use crate::binding::reward::PainPleasureReward;
     use crate::binding::StubFeagiRuntime;
-    use crate::contracts::common::{
-        DatasetVersionId, Modality, OutputType, PluginId, SampleId, Split,
-    };
+    use crate::contracts::common::{DatasetVersionId, Modality, OutputType, PluginId, SampleId, Split};
     use crate::contracts::prediction_record::TypedPrediction;
     use crate::contracts::PluginRef;
     use crate::control::NoopEventSink;
@@ -761,9 +681,7 @@ mod tests {
             slot_count: u32,
         ) -> Result<Vec<TypedPrediction>, TrainerError> {
             if slot_count != 1 {
-                return Err(TrainerError::Config(
-                    "test tail argmax supports slot_count = 1".to_string(),
-                ));
+                return Err(TrainerError::Config("test tail argmax supports slot_count = 1".to_string()));
             }
             let start = motor.len().saturating_sub(profile.class_count as usize);
             let scores = motor[start..].to_vec();
@@ -819,10 +737,7 @@ mod tests {
                 samples: values,
                 hold_ends: None,
             },
-            target: Some(TypedTarget::Class {
-                class_id,
-                label: None,
-            }),
+            target: Some(TypedTarget::Class { class_id, label: None }),
             output_type: OutputType::Class,
             coordinate_frame: None,
             timestamp: None,
@@ -938,9 +853,7 @@ mod tests {
                     window_values,
                     sent_values,
                     ..
-                } if tick_index.is_some() => {
-                    Some((*tick_index, window_values.clone(), sent_values.clone()))
-                }
+                } if tick_index.is_some() => Some((*tick_index, window_values.clone(), sent_values.clone())),
                 _ => None,
             })
             .collect();
@@ -1072,10 +985,7 @@ mod tests {
             None,
         )
         .expect("rollout");
-        assert_eq!(
-            outcome.summary.status,
-            crate::contracts::RunStatus::Completed
-        );
+        assert_eq!(outcome.summary.status, crate::contracts::RunStatus::Completed);
         assert!(outcome.predictions.is_empty());
         assert_eq!(runtime.motor_collects(), 1);
         let warnings: Vec<_> = sink
@@ -1109,10 +1019,7 @@ mod tests {
                 self.inner.submit_sensory(frame)
             }
 
-            fn submit_reward(
-                &mut self,
-                signals: &[crate::binding::reward::RewardSignal],
-            ) -> Result<(), TrainerError> {
+            fn submit_reward(&mut self, signals: &[crate::binding::reward::RewardSignal]) -> Result<(), TrainerError> {
                 self.inner.submit_reward(signals)
             }
 
@@ -1219,10 +1126,7 @@ mod tests {
             self.inner.submit_sensory(frame)
         }
 
-        fn submit_reward(
-            &mut self,
-            signals: &[crate::binding::reward::RewardSignal],
-        ) -> Result<(), TrainerError> {
+        fn submit_reward(&mut self, signals: &[crate::binding::reward::RewardSignal]) -> Result<(), TrainerError> {
             self.inner.submit_reward(signals)
         }
 
@@ -1285,12 +1189,7 @@ mod tests {
         }
     }
 
-    fn run_stream(
-        samples: &[IRSample],
-        profile: &EncoderBindingProfile,
-        from: &ResumeFrom,
-        skip_at: Option<u32>,
-    ) -> (RolloutOutcome, u64, usize) {
+    fn run_stream(samples: &[IRSample], profile: &EncoderBindingProfile, from: &ResumeFrom, skip_at: Option<u32>) -> (RolloutOutcome, u64, usize) {
         let cancel = CancelToken::new();
         let mut runtime = class_zero_runtime(&cancel, skip_at);
         let mut encoder = EchoTickEncoder;
@@ -1326,44 +1225,23 @@ mod tests {
 
     #[test]
     fn infer_split_at_a_hold_equals_unsplit_including_a_mid_sample_resume() {
-        let samples = vec![
-            infer_episode("ep-a", &[(1, 0), (3, 1)]),
-            infer_episode("ep-b", &[(2, 0), (4, 1)]),
-        ];
+        let samples = vec![infer_episode("ep-a", &[(1, 0), (3, 1)]), infer_episode("ep-b", &[(2, 0), (4, 1)])];
         let profile = stream_profile(StreamMode::Infer);
-        let (unsplit, unsplit_bursts, unsplit_rows) =
-            run_stream(&samples, &profile, &ResumeFrom::default(), None);
+        let (unsplit, unsplit_bursts, unsplit_rows) = run_stream(&samples, &profile, &ResumeFrom::default(), None);
         assert_eq!(unsplit.summary.evaluated_samples, 4);
         // Pause asked at step 1 (the first hold's tick) and at step 3 (inside the second hold).
         for (skip_at, expected_done) in [(1u32, 1u64), (3, 2)] {
-            let (first, first_bursts, first_rows) = run_stream(
-                &samples,
-                &profile,
-                &ResumeFrom::default().at_boundary(),
-                Some(skip_at),
-            );
+            let (first, first_bursts, first_rows) = run_stream(&samples, &profile, &ResumeFrom::default().at_boundary(), Some(skip_at));
             assert!(first.resume.partial);
-            assert_eq!(
-                first.resume.units_done, expected_done,
-                "stops at a hold end"
-            );
-            let export: crate::resume::ResumeExport =
-                serde_json::from_str(&serde_json::to_string(&first.resume).unwrap()).unwrap();
-            let (second, second_bursts, second_rows) =
-                run_stream(&samples, &profile, &ResumeFrom::from_export(&export), None);
+            assert_eq!(first.resume.units_done, expected_done, "stops at a hold end");
+            let export: crate::resume::ResumeExport = serde_json::from_str(&serde_json::to_string(&first.resume).unwrap()).unwrap();
+            let (second, second_bursts, second_rows) = run_stream(&samples, &profile, &ResumeFrom::from_export(&export), None);
             assert!(!second.resume.partial);
             assert_eq!(second.predictions, unsplit.predictions);
             assert_eq!(second.metric_result, unsplit.metric_result);
-            assert_eq!(
-                second.summary.evaluated_samples,
-                unsplit.summary.evaluated_samples
-            );
+            assert_eq!(second.summary.evaluated_samples, unsplit.summary.evaluated_samples);
             assert_eq!(second.summary.status, unsplit.summary.status);
-            assert_eq!(
-                first_bursts + second_bursts,
-                unsplit_bursts,
-                "no tick lost or repeated"
-            );
+            assert_eq!(first_bursts + second_bursts, unsplit_bursts, "no tick lost or repeated");
             assert_eq!(first_rows + second_rows, unsplit_rows);
         }
     }
@@ -1373,36 +1251,19 @@ mod tests {
         let samples: Vec<IRSample> = (0..4).map(|i| beat(i % 3, vec![0.1, 0.2, 0.3])).collect();
         let mut profile = stream_profile(StreamMode::Train);
         profile.stream.as_mut().unwrap().parallel_width = 2;
-        let (unsplit, unsplit_bursts, _) =
-            run_stream(&samples, &profile, &ResumeFrom::default(), None);
-        assert_eq!(
-            unsplit.summary.status,
-            crate::contracts::RunStatus::Completed
-        );
+        let (unsplit, unsplit_bursts, _) = run_stream(&samples, &profile, &ResumeFrom::default(), None);
+        assert_eq!(unsplit.summary.status, crate::contracts::RunStatus::Completed);
 
         // Without the boundary mode a skip cuts the batch after its first tick.
         let (cut, _, _) = run_stream(&samples, &profile, &ResumeFrom::default(), Some(1));
         assert_eq!(cut.resume.units_done, 0);
 
-        let (first, first_bursts, _) = run_stream(
-            &samples,
-            &profile,
-            &ResumeFrom::default().at_boundary(),
-            Some(1),
-        );
+        let (first, first_bursts, _) = run_stream(&samples, &profile, &ResumeFrom::default().at_boundary(), Some(1));
         assert!(first.resume.partial);
         assert_eq!(first.resume.units_done, 2, "the batch in progress finished");
-        let (second, second_bursts, _) = run_stream(
-            &samples,
-            &profile,
-            &ResumeFrom::from_export(&first.resume),
-            None,
-        );
+        let (second, second_bursts, _) = run_stream(&samples, &profile, &ResumeFrom::from_export(&first.resume), None);
         assert!(!second.resume.partial);
-        assert_eq!(
-            second.summary.status,
-            crate::contracts::RunStatus::Completed
-        );
+        assert_eq!(second.summary.status, crate::contracts::RunStatus::Completed);
         assert_eq!(second.summary.total_samples, 4);
         assert_eq!(first_bursts + second_bursts, unsplit_bursts);
     }

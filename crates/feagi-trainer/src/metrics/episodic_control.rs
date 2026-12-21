@@ -30,13 +30,9 @@ impl EpisodicControlMetricPack {
     /// success). The threshold must be non-zero; it is sourced from the `EvaluationSpec`.
     pub fn new(success_threshold_steps: u32) -> Result<Self, TrainerError> {
         if success_threshold_steps == 0 {
-            return Err(TrainerError::Config(
-                "episodic_control success_threshold_steps must be > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("episodic_control success_threshold_steps must be > 0".to_string()));
         }
-        Ok(Self {
-            success_threshold_steps,
-        })
+        Ok(Self { success_threshold_steps })
     }
 }
 
@@ -50,9 +46,7 @@ impl EpisodicMetricPack for EpisodicControlMetricPack {
 
     fn evaluate(&self, episodes: &[EpisodeTrajectory]) -> Result<MetricResult, TrainerError> {
         if episodes.is_empty() {
-            return Err(TrainerError::Evaluation(
-                "cannot evaluate an empty episode set".to_string(),
-            ));
+            return Err(TrainerError::Evaluation("cannot evaluate an empty episode set".to_string()));
         }
 
         let n = episodes.len() as f64;
@@ -60,19 +54,12 @@ impl EpisodicMetricPack for EpisodicControlMetricPack {
 
         let mean_episode_length = durations.iter().sum::<f64>() / n;
         let mean_return = episodes.iter().map(|e| e.cumulative_reward()).sum::<f64>() / n;
-        let successes = episodes
-            .iter()
-            .filter(|e| e.duration() as u32 >= self.success_threshold_steps)
-            .count() as f64;
+        let successes = episodes.iter().filter(|e| e.duration() as u32 >= self.success_threshold_steps).count() as f64;
         let success_rate = successes / n;
 
         // Population standard deviation of episode duration (n-normalized; the rollout is the
         // whole population for this run, not a sample of a larger one).
-        let variance = durations
-            .iter()
-            .map(|d| (d - mean_episode_length).powi(2))
-            .sum::<f64>()
-            / n;
+        let variance = durations.iter().map(|d| (d - mean_episode_length).powi(2)).sum::<f64>() / n;
         let duration_stddev = variance.sqrt();
 
         let mut metrics = BTreeMap::new();
@@ -81,10 +68,7 @@ impl EpisodicMetricPack for EpisodicControlMetricPack {
         metrics.insert("mean_return".to_string(), mean_return);
         metrics.insert("duration_stddev".to_string(), duration_stddev);
 
-        Ok(MetricResult {
-            metrics,
-            confusion: None,
-        })
+        Ok(MetricResult { metrics, confusion: None })
     }
 }
 
@@ -94,10 +78,7 @@ mod tests {
     use crate::plugins::episodic_metric::EpisodeOutcome;
 
     fn episode(step_rewards: Vec<f64>, outcome: EpisodeOutcome) -> EpisodeTrajectory {
-        EpisodeTrajectory {
-            step_rewards,
-            outcome,
-        }
+        EpisodeTrajectory { step_rewards, outcome }
     }
 
     #[test]

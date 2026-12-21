@@ -288,11 +288,7 @@ impl PushTracker {
     /// One sample at simulation time `t_s`.
     pub fn observe(&mut self, t_s: f64, lean: Lean) {
         self.history.push_back((t_s, lean));
-        while self
-            .history
-            .front()
-            .is_some_and(|(t, _)| t_s - *t > self.cfg.pre_window_s)
-        {
+        while self.history.front().is_some_and(|(t, _)| t_s - *t > self.cfg.pre_window_s) {
             self.history.pop_front();
         }
         let Some(open) = self.open.as_mut() else {
@@ -336,10 +332,9 @@ impl PushTracker {
             Some(true) => Some(false),
             Some(false) => (elapsed >= self.cfg.survive_window_s).then_some(true),
         };
-        let recovery = open.recovery_s.or_else(|| {
-            (!open.excursion && open.peak.is_some() && elapsed >= self.cfg.settle_hold_s)
-                .then_some(0.0)
-        });
+        let recovery = open
+            .recovery_s
+            .or_else(|| (!open.excursion && open.peak.is_some() && elapsed >= self.cfg.settle_hold_s).then_some(0.0));
         self.done.push(PushRecord {
             at_s: open.start_s,
             pre_tilt_mean: open.baseline.map(|b| b.0),

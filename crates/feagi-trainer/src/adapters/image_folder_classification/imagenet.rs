@@ -12,18 +12,14 @@ use crate::error::TrainerError;
 
 use super::ilsvrc2012::ILSVRC2012_WNIDS;
 use super::{
-    class_folder_images, class_id_for_label, file_name_utf8, is_image_file, list_dir,
-    split_dir_name, ClassVoxel, ClassifiedImage, ImageClassificationScan,
-    ImageClassificationSchema, PackedRecord,
+    class_folder_images, class_id_for_label, file_name_utf8, is_image_file, list_dir, split_dir_name, ClassVoxel, ClassifiedImage,
+    ImageClassificationScan, ImageClassificationSchema, PackedRecord,
 };
 
 const GROUND_TRUTH_NAME: &str = "ILSVRC2012_validation_ground_truth.txt";
-const DEVKIT_GROUND_TRUTH: &str =
-    "ILSVRC2012_devkit_t12/data/ILSVRC2012_validation_ground_truth.txt";
+const DEVKIT_GROUND_TRUTH: &str = "ILSVRC2012_devkit_t12/data/ILSVRC2012_validation_ground_truth.txt";
 
-pub(super) fn scan_if_flat_val(
-    root: &Path,
-) -> Result<Option<ImageClassificationScan>, TrainerError> {
+pub(super) fn scan_if_flat_val(root: &Path) -> Result<Option<ImageClassificationScan>, TrainerError> {
     let train = root.join("train");
     let val = root.join("val");
     if !train.is_dir() || !val.is_dir() || !train_is_wnid_folders(&train)? || !val_is_flat(&val)? {
@@ -42,14 +38,11 @@ pub(super) fn scan_if_flat_val(
         ));
     }
     let classes = wnid_classes(&train)?;
-    let known: std::collections::BTreeSet<&str> =
-        classes.iter().map(|row| row.label.as_str()).collect();
+    let known: std::collections::BTreeSet<&str> = classes.iter().map(|row| row.label.as_str()).collect();
     for id in &ids {
         let wnid = wnid_for_id(*id)?;
         if !known.contains(wnid) {
-            issues.push(format!(
-                "validation id {id} is WordNet {wnid}, which is not a train folder"
-            ));
+            issues.push(format!("validation id {id} is WordNet {wnid}, which is not a train folder"));
             break;
         }
     }
@@ -65,12 +58,7 @@ pub(super) fn scan_if_flat_val(
     }))
 }
 
-pub(super) fn discover_split(
-    root: &Path,
-    split: &Split,
-    class_map: &[ClassVoxel],
-    class_count: u32,
-) -> Result<Vec<ClassifiedImage>, TrainerError> {
+pub(super) fn discover_split(root: &Path, split: &Split, class_map: &[ClassVoxel], class_count: u32) -> Result<Vec<ClassifiedImage>, TrainerError> {
     let split_name = split_dir_name(split)?;
     match split_name {
         "train" => {
@@ -88,20 +76,12 @@ pub(super) fn discover_split(
             Ok(images)
         }
         "val" => discover_flat_val(root, class_map, class_count),
-        "test" => Err(TrainerError::Parse(
-            "ILSVRC2012 has no labeled test split".to_string(),
-        )),
-        other => Err(TrainerError::Parse(format!(
-            "ImageNet has no split '{other}'"
-        ))),
+        "test" => Err(TrainerError::Parse("ILSVRC2012 has no labeled test split".to_string())),
+        other => Err(TrainerError::Parse(format!("ImageNet has no split '{other}'"))),
     }
 }
 
-fn discover_flat_val(
-    root: &Path,
-    class_map: &[ClassVoxel],
-    class_count: u32,
-) -> Result<Vec<ClassifiedImage>, TrainerError> {
+fn discover_flat_val(root: &Path, class_map: &[ClassVoxel], class_count: u32) -> Result<Vec<ClassifiedImage>, TrainerError> {
     let val = root.join("val");
     let ids = read_ground_truth(&ground_truth_file(root)?)?;
     let images_on_disk = flat_images(&val)?;
@@ -139,12 +119,8 @@ fn ground_truth_file(root: &Path) -> Result<PathBuf, TrainerError> {
         (true, false) => Ok(beside),
         (false, true) => Ok(devkit),
         (true, true) => {
-            let left = std::fs::read(&beside).map_err(|error| {
-                TrainerError::Parse(format!("cannot read '{}': {error}", beside.display()))
-            })?;
-            let right = std::fs::read(&devkit).map_err(|error| {
-                TrainerError::Parse(format!("cannot read '{}': {error}", devkit.display()))
-            })?;
+            let left = std::fs::read(&beside).map_err(|error| TrainerError::Parse(format!("cannot read '{}': {error}", beside.display())))?;
+            let right = std::fs::read(&devkit).map_err(|error| TrainerError::Parse(format!("cannot read '{}': {error}", devkit.display())))?;
             if left != right {
                 return Err(TrainerError::Parse(format!(
                     "'{}' and '{}' are both present and they differ",
@@ -162,22 +138,16 @@ fn ground_truth_file(root: &Path) -> Result<PathBuf, TrainerError> {
 }
 
 fn read_ground_truth(path: &Path) -> Result<Vec<u32>, TrainerError> {
-    let text = std::fs::read_to_string(path).map_err(|error| {
-        TrainerError::Parse(format!("cannot read '{}': {error}", path.display()))
-    })?;
+    let text = std::fs::read_to_string(path).map_err(|error| TrainerError::Parse(format!("cannot read '{}': {error}", path.display())))?;
     let mut ids = Vec::new();
     for (line_index, line) in text.lines().enumerate() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        let id: u32 = trimmed.parse().map_err(|_| {
-            TrainerError::Parse(format!(
-                "'{}' line {} is not an ILSVRC2012_ID",
-                path.display(),
-                line_index + 1
-            ))
-        })?;
+        let id: u32 = trimmed
+            .parse()
+            .map_err(|_| TrainerError::Parse(format!("'{}' line {} is not an ILSVRC2012_ID", path.display(), line_index + 1)))?;
         if id == 0 || id > ILSVRC2012_WNIDS.len() as u32 {
             return Err(TrainerError::Parse(format!(
                 "'{}' line {} id {id} is outside 1 through {}",
@@ -189,10 +159,7 @@ fn read_ground_truth(path: &Path) -> Result<Vec<u32>, TrainerError> {
         ids.push(id);
     }
     if ids.is_empty() {
-        return Err(TrainerError::Parse(format!(
-            "'{}' has no validation ids",
-            path.display()
-        )));
+        return Err(TrainerError::Parse(format!("'{}' has no validation ids", path.display())));
     }
     Ok(ids)
 }
@@ -299,13 +266,9 @@ mod tests {
         image.save(train.join("a.jpg")).expect("train image");
         let val = root.path().join("val");
         std::fs::create_dir_all(&val).expect("val");
-        image
-            .save(val.join("ILSVRC2012_val_00000001.jpg"))
-            .expect("val image");
+        image.save(val.join("ILSVRC2012_val_00000001.jpg")).expect("val image");
         std::fs::write(root.path().join(GROUND_TRUTH_NAME), "1\n").expect("gt");
-        let scan = scan_if_flat_val(root.path())
-            .expect("scan")
-            .expect("imagenet");
+        let scan = scan_if_flat_val(root.path()).expect("scan").expect("imagenet");
         assert_eq!(scan.schema, Some(ImageClassificationSchema::ImageNet));
         assert_eq!(scan.classes.len(), 1);
         assert_eq!(scan.classes[0].label, "n02119789");

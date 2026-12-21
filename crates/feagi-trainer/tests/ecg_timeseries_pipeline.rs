@@ -3,9 +3,8 @@
 //! Uses a synthetic two-channel format-212 record (not a downloaded PhysioNet archive).
 
 use feagi_trainer::adapters::{
-    IncompleteWindowPolicy, TimeSeriesNormalize, TimeSeriesPackageAdapter, TimeSeriesPackageConfig,
-    TimeSeriesPresentation, TimeSeriesSourceKind, TimeSeriesWindowConfig, UnknownLabelPolicy,
-    WfdbChannelMap,
+    IncompleteWindowPolicy, TimeSeriesNormalize, TimeSeriesPackageAdapter, TimeSeriesPackageConfig, TimeSeriesPresentation, TimeSeriesSourceKind,
+    TimeSeriesWindowConfig, UnknownLabelPolicy, WfdbChannelMap,
 };
 use feagi_trainer::contracts::common::Split;
 use feagi_trainer::contracts::ir_sample::Payload;
@@ -18,10 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 #[test]
 fn wfdb_event_windows_compose_with_classification_metrics() {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("time")
-        .as_nanos();
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("time").as_nanos();
     let dir = std::env::temp_dir().join(format!("feagi-ecg-pipeline-{nanos}"));
     std::fs::create_dir_all(&dir).expect("temp");
 
@@ -30,14 +26,7 @@ fn wfdb_event_windows_compose_with_classification_metrics() {
         samples.push(t as i16);
         samples.push((40 - t) as i16);
     }
-    feagi_trainer::adapters::time_series_test::write_wfdb_record(
-        &dir,
-        "100",
-        &samples,
-        2,
-        &[(8, 1), (16, 5), (24, 1)],
-    )
-    .expect("write wfdb");
+    feagi_trainer::adapters::time_series_test::write_wfdb_record(&dir, "100", &samples, 2, &[(8, 1), (16, 5), (24, 1)]).expect("write wfdb");
 
     let adapter = TimeSeriesPackageAdapter::new(TimeSeriesPackageConfig {
         dataset_name: "synthetic_ecg".to_string(),
@@ -78,22 +67,13 @@ fn wfdb_event_windows_compose_with_classification_metrics() {
         bytes: Vec::new(),
     };
     let manifest = adapter.discover(&source).expect("discover");
-    assert_eq!(
-        manifest.modality,
-        feagi_trainer::contracts::Modality::TimeSeries
-    );
+    assert_eq!(manifest.modality, feagi_trainer::contracts::Modality::TimeSeries);
     assert!(adapter.validate(&manifest).expect("validate").passed);
 
-    let ir = adapter
-        .stream(&source, &SplitId("train".to_string()))
-        .expect("stream");
+    let ir = adapter.stream(&source, &SplitId("train".to_string())).expect("stream");
     assert_eq!(ir.len(), 3);
     match &ir[0].payload {
-        Payload::TimeSeries {
-            samples,
-            channel_ids,
-            ..
-        } => {
+        Payload::TimeSeries { samples, channel_ids, .. } => {
             assert_eq!(channel_ids, &["lead_0".to_string()]);
             assert_eq!(samples.len(), 5);
         }
@@ -107,18 +87,13 @@ fn wfdb_event_windows_compose_with_classification_metrics() {
         let TypedTarget::Class { class_id, .. } = ir[idx].target.clone().expect("labeled") else {
             panic!("expected class target");
         };
-        targets.push(TypedTarget::Class {
-            class_id,
-            label: None,
-        });
+        targets.push(TypedTarget::Class { class_id, label: None });
         predictions.push(TypedPrediction::Class {
             readout: ClassReadout::Class(class_id),
             scores: vec![],
         });
     }
-    let result = ClassificationMetricPack::new()
-        .evaluate(&predictions, &targets)
-        .expect("evaluate");
+    let result = ClassificationMetricPack::new().evaluate(&predictions, &targets).expect("evaluate");
     assert!((result.metrics["accuracy"] - 1.0).abs() < 1e-12);
 
     let _ = std::fs::remove_dir_all(&dir);

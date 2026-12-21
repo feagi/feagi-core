@@ -8,9 +8,7 @@
 use std::collections::BTreeMap;
 
 use crate::contracts::common::{PluginId, PluginRef};
-use crate::contracts::{
-    ClassBreakdown, ClassReadout, ConfusionSummary, TypedPrediction, TypedTarget,
-};
+use crate::contracts::{ClassBreakdown, ClassReadout, ConfusionSummary, TypedPrediction, TypedTarget};
 use crate::error::TrainerError;
 use crate::plugins::{ClassMetrics, ConfusionMatrix, MetricPackPlugin, MetricResult};
 
@@ -95,10 +93,7 @@ pub fn confusion_summary(matrix: &ConfusionMatrix, targets: &[TypedTarget]) -> C
 ///
 /// A class is included only when at least one scored target used it. The label is the first
 /// target label recorded for that class id. When a target has no label, the class id text is used.
-pub fn class_breakdown_rows(
-    matrix: &ConfusionMatrix,
-    targets: &[TypedTarget],
-) -> Vec<ClassBreakdown> {
+pub fn class_breakdown_rows(matrix: &ConfusionMatrix, targets: &[TypedTarget]) -> Vec<ClassBreakdown> {
     let labels = target_labels(targets);
     matrix
         .class_ids
@@ -114,10 +109,7 @@ pub fn class_breakdown_rows(
             let correct = matrix.counts[index][index];
             Some(ClassBreakdown {
                 class_id: *class_id,
-                label: labels
-                    .get(class_id)
-                    .cloned()
-                    .unwrap_or_else(|| class_id.to_string()),
+                label: labels.get(class_id).cloned().unwrap_or_else(|| class_id.to_string()),
                 correct,
                 total,
                 no_answer,
@@ -135,11 +127,7 @@ impl MetricPackPlugin for ClassificationMetricPack {
         }
     }
 
-    fn evaluate(
-        &self,
-        predictions: &[TypedPrediction],
-        targets: &[TypedTarget],
-    ) -> Result<MetricResult, TrainerError> {
+    fn evaluate(&self, predictions: &[TypedPrediction], targets: &[TypedTarget]) -> Result<MetricResult, TrainerError> {
         if predictions.len() != targets.len() {
             return Err(TrainerError::Evaluation(format!(
                 "prediction/target length mismatch: {} vs {}",
@@ -148,19 +136,11 @@ impl MetricPackPlugin for ClassificationMetricPack {
             )));
         }
         if predictions.is_empty() {
-            return Err(TrainerError::Evaluation(
-                "cannot evaluate an empty prediction set".to_string(),
-            ));
+            return Err(TrainerError::Evaluation("cannot evaluate an empty prediction set".to_string()));
         }
 
-        let predicted: Vec<ClassReadout> = predictions
-            .iter()
-            .map(Self::predicted_readout)
-            .collect::<Result<_, _>>()?;
-        let actual: Vec<u32> = targets
-            .iter()
-            .map(Self::target_class)
-            .collect::<Result<_, _>>()?;
+        let predicted: Vec<ClassReadout> = predictions.iter().map(Self::predicted_readout).collect::<Result<_, _>>()?;
+        let actual: Vec<u32> = targets.iter().map(Self::target_class).collect::<Result<_, _>>()?;
 
         // Sorted union of target classes and answered prediction classes defines the axes.
         let mut class_ids: Vec<u32> = predicted
@@ -172,11 +152,7 @@ impl MetricPackPlugin for ClassificationMetricPack {
             .collect();
         class_ids.sort_unstable();
 
-        let index_of: BTreeMap<u32, usize> = class_ids
-            .iter()
-            .enumerate()
-            .map(|(idx, id)| (*id, idx))
-            .collect();
+        let index_of: BTreeMap<u32, usize> = class_ids.iter().enumerate().map(|(idx, id)| (*id, idx)).collect();
         let n = class_ids.len();
 
         let mut counts = vec![vec![0u64; n]; n];
@@ -212,21 +188,13 @@ impl MetricPackPlugin for ClassificationMetricPack {
             } else {
                 tp / predicted_positives as f64
             };
-            let recall = if actual_positives == 0 {
-                0.0
-            } else {
-                tp / actual_positives as f64
-            };
+            let recall = if actual_positives == 0 { 0.0 } else { tp / actual_positives as f64 };
             let f1 = if precision + recall == 0.0 {
                 0.0
             } else {
                 2.0 * precision * recall / (precision + recall)
             };
-            per_class.push(ClassMetrics {
-                precision,
-                recall,
-                f1,
-            });
+            per_class.push(ClassMetrics { precision, recall, f1 });
         }
 
         let class_count = n as f64;
@@ -264,10 +232,7 @@ mod tests {
     }
 
     fn class_target(id: u32) -> TypedTarget {
-        TypedTarget::Class {
-            class_id: id,
-            label: None,
-        }
+        TypedTarget::Class { class_id: id, label: None }
     }
 
     #[test]
@@ -422,9 +387,7 @@ mod tests {
     #[test]
     fn length_mismatch_is_error() {
         let pack = ClassificationMetricPack::new();
-        let err = pack
-            .evaluate(&[class_pred(0)], &[class_target(0), class_target(1)])
-            .unwrap_err();
+        let err = pack.evaluate(&[class_pred(0)], &[class_target(0), class_target(1)]).unwrap_err();
         assert!(matches!(err, TrainerError::Evaluation(_)));
     }
 
@@ -437,9 +400,7 @@ mod tests {
     #[test]
     fn non_class_prediction_is_error() {
         let pack = ClassificationMetricPack::new();
-        let err = pack
-            .evaluate(&[TypedPrediction::Scalar(1.0)], &[class_target(0)])
-            .unwrap_err();
+        let err = pack.evaluate(&[TypedPrediction::Scalar(1.0)], &[class_target(0)]).unwrap_err();
         assert!(matches!(err, TrainerError::Evaluation(_)));
     }
 }

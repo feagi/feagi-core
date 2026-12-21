@@ -20,8 +20,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::common::{
-    BackendKind, ConnectomeHash, ContentHash, DatasetAssetId, EvaluationProtocolVersion,
-    GenomeVersionId, MetadataMap, PluginRef, QuantizationFingerprint, ScorecardId, SplitId,
+    BackendKind, ConnectomeHash, ContentHash, DatasetAssetId, EvaluationProtocolVersion, GenomeVersionId, MetadataMap, PluginRef,
+    QuantizationFingerprint, ScorecardId, SplitId,
 };
 use super::metric_stats::MetricStat;
 use super::run_event::{ClassBreakdown, ConfusionSummary};
@@ -291,9 +291,7 @@ mod tests {
     #[test]
     fn sample_draw_seed_is_omitted_when_absent_and_round_trips_when_present() {
         let card = iris_scorecard();
-        assert!(!serde_json::to_string(&card)
-            .expect("serialize")
-            .contains("sample_draw_seed"));
+        assert!(!serde_json::to_string(&card).expect("serialize").contains("sample_draw_seed"));
         let mut drawn = card;
         drawn.sample_draw_seed = Some(4_000_000_007);
         let json = serde_json::to_string(&drawn).expect("serialize");
@@ -340,9 +338,7 @@ mod tests {
         assert_eq!(back.confusion, with_matrix.confusion);
 
         // A breakdown row written before `no_answer` existed still loads, with zero.
-        let old: ClassBreakdown =
-            serde_json::from_str(r#"{"class_id":1,"label":"1","correct":3,"total":4}"#)
-                .expect("deserialize old row");
+        let old: ClassBreakdown = serde_json::from_str(r#"{"class_id":1,"label":"1","correct":3,"total":4}"#).expect("deserialize old row");
         assert_eq!(old.no_answer, 0);
     }
 

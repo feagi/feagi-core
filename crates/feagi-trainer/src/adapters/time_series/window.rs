@@ -1,8 +1,7 @@
 //! Event-centered windowing and explicit analog normalization.
 
 use crate::adapters::time_series::config::{
-    apply_amplitude_offset, IncompleteWindowPolicy, TimeSeriesNormalize, TimeSeriesPackageConfig,
-    UnknownLabelPolicy,
+    apply_amplitude_offset, IncompleteWindowPolicy, TimeSeriesNormalize, TimeSeriesPackageConfig, UnknownLabelPolicy,
 };
 use crate::adapters::time_series::corpus::{AnalogEpisode, AnalogEvent};
 use crate::contracts::common::{MetadataValue, Modality, OutputType, SampleId};
@@ -100,8 +99,7 @@ pub fn window_event(
             scale.flat_skips += 1;
             return Ok(None);
         };
-        let shifted = apply_amplitude_offset(&normalized, config.amplitude_offset)
-            .map_err(TrainerError::Config)?;
+        let shifted = apply_amplitude_offset(&normalized, config.amplitude_offset).map_err(TrainerError::Config)?;
         channel_series.push(shifted);
     }
 
@@ -114,21 +112,12 @@ pub fn window_event(
     }
 
     let mut metadata = BTreeMap::new();
-    metadata.insert(
-        "episode_id".to_string(),
-        MetadataValue::Text(episode.episode_id.clone()),
-    );
-    metadata.insert(
-        "event_sample_index".to_string(),
-        MetadataValue::Int(event.sample_index as i64),
-    );
+    metadata.insert("episode_id".to_string(), MetadataValue::Text(episode.episode_id.clone()));
+    metadata.insert("event_sample_index".to_string(), MetadataValue::Int(event.sample_index as i64));
 
     Ok(Some(IRSample {
         schema_version: SCHEMA_VERSION,
-        sample_id: SampleId(format!(
-            "{source_uri}#{}#{event_ordinal}",
-            episode.episode_id
-        )),
+        sample_id: SampleId(format!("{source_uri}#{}#{event_ordinal}", episode.episode_id)),
         dataset_version_id: dataset_version_id.clone(),
         split: config.split.clone(),
         modality: Modality::TimeSeries,
@@ -161,11 +150,11 @@ pub(crate) fn raw_window_range(
     let mut min = f64::INFINITY;
     let mut max = f64::NEG_INFINITY;
     for stream_id in &config.window.stream_ids {
-        let series = episode.streams.get(stream_id).ok_or_else(|| {
-            TrainerError::Parse(format!("window stream '{stream_id}' is not in the corpus"))
-        })?;
-        let resampled =
-            resample_linear(&series[start..=end], config.window.feature_count as usize)?;
+        let series = episode
+            .streams
+            .get(stream_id)
+            .ok_or_else(|| TrainerError::Parse(format!("window stream '{stream_id}' is not in the corpus")))?;
+        let resampled = resample_linear(&series[start..=end], config.window.feature_count as usize)?;
         for value in resampled {
             min = min.min(value);
             max = max.max(value);
@@ -175,10 +164,7 @@ pub(crate) fn raw_window_range(
 }
 
 pub(crate) fn class_id_for_label(label: &str, class_labels: &[String]) -> Option<u32> {
-    class_labels
-        .iter()
-        .position(|item| item == label)
-        .map(|idx| idx as u32)
+    class_labels.iter().position(|item| item == label).map(|idx| idx as u32)
 }
 
 fn edge_error(episode: &AnalogEpisode, event: &AnalogEvent) -> TrainerError {
@@ -188,14 +174,9 @@ fn edge_error(episode: &AnalogEpisode, event: &AnalogEvent) -> TrainerError {
     ))
 }
 
-pub(crate) fn resample_linear(
-    values: &[f32],
-    feature_count: usize,
-) -> Result<Vec<f64>, TrainerError> {
+pub(crate) fn resample_linear(values: &[f32], feature_count: usize) -> Result<Vec<f64>, TrainerError> {
     if values.is_empty() {
-        return Err(TrainerError::Parse(
-            "cannot resample an empty analog window".to_string(),
-        ));
+        return Err(TrainerError::Parse("cannot resample an empty analog window".to_string()));
     }
     if feature_count == values.len() {
         return Ok(values.iter().map(|v| f64::from(*v)).collect());
@@ -216,11 +197,7 @@ pub(crate) fn resample_linear(
     Ok(out)
 }
 
-fn require_finite(
-    values: &[f64],
-    episode: &AnalogEpisode,
-    event: &AnalogEvent,
-) -> Result<(), TrainerError> {
+fn require_finite(values: &[f64], episode: &AnalogEpisode, event: &AnalogEvent) -> Result<(), TrainerError> {
     if values.iter().any(|value| !value.is_finite()) {
         return Err(TrainerError::Parse(format!(
             "episode '{}': non-finite analog value at sample {}",
@@ -243,16 +220,12 @@ fn normalize_window(
     require_finite(values, episode, event)?;
     let (min, max) = match mode {
         TimeSeriesNormalize::None => return Ok(Some(values.to_vec())),
-        TimeSeriesNormalize::MinMaxDataset => dataset_range.ok_or_else(|| {
-            TrainerError::Config(
-                "min_max_dataset requires the recording range before encoding".to_string(),
-            )
-        })?,
-        TimeSeriesNormalize::MinMaxPerEpisode => episode_range.ok_or_else(|| {
-            TrainerError::Config(
-                "min_max_per_episode requires the episode range before encoding".to_string(),
-            )
-        })?,
+        TimeSeriesNormalize::MinMaxDataset => {
+            dataset_range.ok_or_else(|| TrainerError::Config("min_max_dataset requires the recording range before encoding".to_string()))?
+        }
+        TimeSeriesNormalize::MinMaxPerEpisode => {
+            episode_range.ok_or_else(|| TrainerError::Config("min_max_per_episode requires the episode range before encoding".to_string()))?
+        }
         TimeSeriesNormalize::MinMaxPerWindow => (
             values.iter().copied().fold(f64::INFINITY, f64::min),
             values.iter().copied().fold(f64::NEG_INFINITY, f64::max),
@@ -458,10 +431,8 @@ mod tests {
         let mut ep = episode();
         // Window around event 2 spans 1..=3 (range 0..2 after shift), window around event 6
         // spans values 10..=30.
-        ep.streams.insert(
-            "lead_0".to_string(),
-            vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 20.0, 30.0, 40.0, 50.0],
-        );
+        ep.streams
+            .insert("lead_0".to_string(), vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 20.0, 30.0, 40.0, 50.0]);
         ep.events = vec![
             AnalogEvent {
                 sample_index: 2,
@@ -475,26 +446,13 @@ mod tests {
         ep
     }
 
-    fn run_event(
-        cfg: &TimeSeriesPackageConfig,
-        ep: &AnalogEpisode,
-        idx: usize,
-        scale: &mut EpisodeScale,
-    ) -> Option<Vec<f64>> {
-        window_event(
-            ep,
-            &ep.events[idx],
-            idx,
-            cfg,
-            &DatasetVersionId("ecg@1".to_string()),
-            "file://pkg",
-            scale,
-        )
-        .expect("window")
-        .map(|sample| match sample.payload {
-            Payload::TimeSeries { samples, .. } => samples,
-            other => panic!("unexpected payload {other:?}"),
-        })
+    fn run_event(cfg: &TimeSeriesPackageConfig, ep: &AnalogEpisode, idx: usize, scale: &mut EpisodeScale) -> Option<Vec<f64>> {
+        window_event(ep, &ep.events[idx], idx, cfg, &DatasetVersionId("ecg@1".to_string()), "file://pkg", scale)
+            .expect("window")
+            .map(|sample| match sample.payload {
+                Payload::TimeSeries { samples, .. } => samples,
+                other => panic!("unexpected payload {other:?}"),
+            })
     }
 
     #[test]
@@ -525,10 +483,8 @@ mod tests {
     fn flat_window_is_skipped_and_counted_while_others_are_kept() {
         let cfg = config();
         let mut ep = two_window_episode();
-        ep.streams.insert(
-            "lead_0".to_string(),
-            vec![1.0, 1.0, 1.0, 1.0, 1.0, 5.0, 6.0, 7.0, 8.0, 9.0],
-        );
+        ep.streams
+            .insert("lead_0".to_string(), vec![1.0, 1.0, 1.0, 1.0, 1.0, 5.0, 6.0, 7.0, 8.0, 9.0]);
         let mut scale = EpisodeScale::default();
         assert!(run_event(&cfg, &ep, 0, &mut scale).is_none());
         assert_eq!(scale.flat_skips, 1);

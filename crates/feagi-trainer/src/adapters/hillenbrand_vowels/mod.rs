@@ -24,10 +24,7 @@ pub use config::{GroupHeldOut, HillenbrandVowelsConfig, SpeakerGroup, VOWEL_CODE
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::contracts::common::{
-    ContentHash, DatasetAssetId, DatasetVersionId, MetadataValue, Modality, OutputType, PluginId,
-    PluginRef, SampleId,
-};
+use crate::contracts::common::{ContentHash, DatasetAssetId, DatasetVersionId, MetadataValue, Modality, OutputType, PluginId, PluginRef, SampleId};
 use crate::contracts::dataset_manifest::SCHEMA_VERSION as MANIFEST_SCHEMA_VERSION;
 use crate::contracts::ir_sample::SCHEMA_VERSION as IR_SCHEMA_VERSION;
 use crate::contracts::{DatasetManifest, IRSample, Payload, SplitDescriptor, SplitId, TypedTarget};
@@ -103,12 +100,7 @@ impl HillenbrandVowelsAdapter {
                 excluded_by_group += 1;
                 continue;
             }
-            if !self
-                .config
-                .vowel_codes
-                .iter()
-                .any(|code| code == &token.name.vowel)
-            {
+            if !self.config.vowel_codes.iter().any(|code| code == &token.name.vowel) {
                 excluded_by_vowel += 1;
                 continue;
             }
@@ -123,11 +115,7 @@ impl HillenbrandVowelsAdapter {
             }
         }
         let speakers = unique_speakers(&candidates);
-        let assignments = split::assign_speakers(
-            &speakers,
-            &self.config.held_out_by_group,
-            self.config.split_seed,
-        )?;
+        let assignments = split::assign_speakers(&speakers, &self.config.held_out_by_group, self.config.split_seed)?;
         let kept = candidates
             .into_iter()
             .map(|token| {
@@ -135,12 +123,7 @@ impl HillenbrandVowelsAdapter {
                     .iter()
                     .find(|row| row.speaker_id == token.name.speaker_id)
                     .map(|row| row.held_out)
-                    .ok_or_else(|| {
-                        TrainerError::Parse(format!(
-                            "speaker {} was not assigned a split",
-                            token.name.speaker_id
-                        ))
-                    })?;
+                    .ok_or_else(|| TrainerError::Parse(format!("speaker {} was not assigned a split", token.name.speaker_id)))?;
                 Ok(KeptToken { token, held_out })
             })
             .collect::<Result<Vec<_>, TrainerError>>()?;
@@ -187,16 +170,10 @@ impl AdapterPlugin for HillenbrandVowelsAdapter {
     fn validate(&self, manifest: &DatasetManifest) -> Result<ValidationReport, TrainerError> {
         let mut issues = Vec::new();
         if manifest.modality != Modality::TimeSeries {
-            issues.push(format!(
-                "modality {:?} is not TimeSeries",
-                manifest.modality
-            ));
+            issues.push(format!("modality {:?} is not TimeSeries", manifest.modality));
         }
         if manifest.output_type != OutputType::Class {
-            issues.push(format!(
-                "output_type {:?} is not Class",
-                manifest.output_type
-            ));
+            issues.push(format!("output_type {:?} is not Class", manifest.output_type));
         }
         match manifest.metadata.get(UNPLACEABLE_KEY) {
             Some(MetadataValue::List(items)) => {
@@ -218,11 +195,7 @@ impl AdapterPlugin for HillenbrandVowelsAdapter {
         })
     }
 
-    fn stream(
-        &self,
-        source: &DatasetSource,
-        split: &SplitId,
-    ) -> Result<Vec<IRSample>, TrainerError> {
+    fn stream(&self, source: &DatasetSource, split: &SplitId) -> Result<Vec<IRSample>, TrainerError> {
         if split.0 != self.config.train_split_id.0 && split.0 != self.config.held_out_split_id.0 {
             return Err(TrainerError::Parse(format!(
                 "unknown split '{}' (adapter configured for '{}' and '{}')",
@@ -240,29 +213,18 @@ impl AdapterPlugin for HillenbrandVowelsAdapter {
         let version = version_id(&self.config.dataset_name, &indexed.fingerprint)?;
         let held_out = split.0 == self.config.held_out_split_id.0;
         let mut samples = Vec::new();
-        for kept in indexed
-            .kept
-            .iter()
-            .filter(|token| token.held_out == held_out)
-        {
+        for kept in indexed.kept.iter().filter(|token| token.held_out == held_out) {
             samples.push(to_sample(&self.config, kept, &indexed.unit, &version)?);
         }
         Ok(samples)
     }
 }
 
-fn manifest_from(
-    config: &HillenbrandVowelsConfig,
-    source: &DatasetSource,
-    indexed: &Indexed,
-) -> Result<DatasetManifest, TrainerError> {
+fn manifest_from(config: &HillenbrandVowelsConfig, source: &DatasetSource, indexed: &Indexed) -> Result<DatasetManifest, TrainerError> {
     let train_count = indexed.kept.iter().filter(|token| !token.held_out).count() as u64;
     let held_count = indexed.kept.iter().filter(|token| token.held_out).count() as u64;
     let mut metadata = BTreeMap::new();
-    metadata.insert(
-        "time_unit".to_string(),
-        MetadataValue::Text(indexed.unit.clone()),
-    );
+    metadata.insert("time_unit".to_string(), MetadataValue::Text(indexed.unit.clone()));
     metadata.insert(
         "excluded_by_group".to_string(),
         MetadataValue::Int(metadata_count(indexed.excluded_by_group)?),
@@ -289,25 +251,11 @@ fn manifest_from(
     );
     metadata.insert(
         "vowel_codes".to_string(),
-        MetadataValue::List(
-            indexed
-                .vowel_codes
-                .iter()
-                .cloned()
-                .map(MetadataValue::Text)
-                .collect(),
-        ),
+        MetadataValue::List(indexed.vowel_codes.iter().cloned().map(MetadataValue::Text).collect()),
     );
     metadata.insert(
         UNPLACEABLE_KEY.to_string(),
-        MetadataValue::List(
-            indexed
-                .unplaceable
-                .iter()
-                .cloned()
-                .map(MetadataValue::Text)
-                .collect(),
-        ),
+        MetadataValue::List(indexed.unplaceable.iter().cloned().map(MetadataValue::Text).collect()),
     );
     Ok(DatasetManifest {
         schema_version: MANIFEST_SCHEMA_VERSION,
@@ -316,10 +264,7 @@ fn manifest_from(
         dataset_version: "1.0.0".to_string(),
         source_uri: source.uri.clone(),
         content_hash: ContentHash(indexed.fingerprint.clone()),
-        schema_fingerprint: ContentHash(format!(
-            "hillenbrand-vowels:{}",
-            config.vowel_codes.join(",")
-        )),
+        schema_fingerprint: ContentHash(format!("hillenbrand-vowels:{}", config.vowel_codes.join(","))),
         modality: Modality::TimeSeries,
         output_type: OutputType::Class,
         splits: vec![
@@ -345,16 +290,13 @@ fn version_id(dataset_name: &str, fingerprint: &str) -> Result<DatasetVersionId,
         .filter(|part| !part.is_empty())
         .ok_or_else(|| TrainerError::Parse("content fingerprint is empty".to_string()))?;
     if parts.next().is_none() {
-        return Err(TrainerError::Parse(
-            "content fingerprint has no algorithm prefix".to_string(),
-        ));
+        return Err(TrainerError::Parse("content fingerprint has no algorithm prefix".to_string()));
     }
     Ok(DatasetVersionId(format!("{dataset_name}@{short}")))
 }
 
 fn metadata_count(count: u64) -> Result<i64, TrainerError> {
-    i64::try_from(count)
-        .map_err(|_| TrainerError::Parse(format!("count {count} does not fit a metadata integer")))
+    i64::try_from(count).map_err(|_| TrainerError::Parse(format!("count {count} does not fit a metadata integer")))
 }
 
 fn to_sample(
@@ -367,45 +309,19 @@ fn to_sample(
         .vowel_codes
         .iter()
         .position(|code| code == &kept.token.name.vowel)
-        .ok_or_else(|| {
-            TrainerError::Parse(format!(
-                "vowel {} is not in the configured subset",
-                kept.token.name.vowel
-            ))
-        })? as u32;
+        .ok_or_else(|| TrainerError::Parse(format!("vowel {} is not in the configured subset", kept.token.name.vowel)))? as u32;
     let mut metadata = BTreeMap::new();
-    metadata.insert(
-        "speaker_id".to_string(),
-        MetadataValue::Text(kept.token.name.speaker_id.clone()),
-    );
+    metadata.insert("speaker_id".to_string(), MetadataValue::Text(kept.token.name.speaker_id.clone()));
     metadata.insert(
         "speaker_group".to_string(),
         MetadataValue::Text(kept.token.name.group.as_str().to_string()),
     );
-    metadata.insert(
-        "vowel_code".to_string(),
-        MetadataValue::Text(kept.token.name.vowel.clone()),
-    );
-    metadata.insert(
-        "time_unit".to_string(),
-        MetadataValue::Text(unit.to_string()),
-    );
-    metadata.insert(
-        "steady_state_judge_1".to_string(),
-        MetadataValue::Float(kept.token.steady_judge_1),
-    );
-    metadata.insert(
-        "steady_state_judge_2".to_string(),
-        MetadataValue::Float(kept.token.steady_judge_2),
-    );
-    metadata.insert(
-        "source_file".to_string(),
-        MetadataValue::Text(kept.token.relative_path.clone()),
-    );
-    metadata.insert(
-        "misidentified".to_string(),
-        MetadataValue::Bool(kept.token.misidentified),
-    );
+    metadata.insert("vowel_code".to_string(), MetadataValue::Text(kept.token.name.vowel.clone()));
+    metadata.insert("time_unit".to_string(), MetadataValue::Text(unit.to_string()));
+    metadata.insert("steady_state_judge_1".to_string(), MetadataValue::Float(kept.token.steady_judge_1));
+    metadata.insert("steady_state_judge_2".to_string(), MetadataValue::Float(kept.token.steady_judge_2));
+    metadata.insert("source_file".to_string(), MetadataValue::Text(kept.token.relative_path.clone()));
+    metadata.insert("misidentified".to_string(), MetadataValue::Bool(kept.token.misidentified));
     let split = if kept.held_out {
         config.held_out_split.clone()
     } else {
@@ -423,12 +339,7 @@ fn to_sample(
         payload: Payload::TimeSeries {
             sample_rate_hz: f64::from(kept.token.sample_rate_hz),
             channel_ids: vec!["pcm".to_string()],
-            samples: kept
-                .token
-                .samples
-                .iter()
-                .map(|sample| f64::from(*sample))
-                .collect(),
+            samples: kept.token.samples.iter().map(|sample| f64::from(*sample)).collect(),
             hold_ends: None,
         },
         target: Some(TypedTarget::Class {

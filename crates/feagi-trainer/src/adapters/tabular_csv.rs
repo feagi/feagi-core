@@ -15,10 +15,7 @@ use std::hash::{Hash, Hasher};
 
 use serde::{Deserialize, Serialize};
 
-use crate::contracts::common::{
-    ContentHash, DatasetAssetId, DatasetVersionId, Modality, OutputType, PluginId, PluginRef,
-    SampleId, Split, SplitId,
-};
+use crate::contracts::common::{ContentHash, DatasetAssetId, DatasetVersionId, Modality, OutputType, PluginId, PluginRef, SampleId, Split, SplitId};
 use crate::contracts::dataset_manifest::SCHEMA_VERSION as MANIFEST_SCHEMA_VERSION;
 use crate::contracts::ir_sample::SCHEMA_VERSION as IR_SCHEMA_VERSION;
 use crate::contracts::{DatasetManifest, IRSample, Payload, SplitDescriptor, TypedTarget};
@@ -84,10 +81,7 @@ impl TabularCsvAdapter {
 
     fn dataset_version_id(&self, content_fingerprint: &str) -> DatasetVersionId {
         // Bind the version id to content so different bytes are a different version.
-        let short = content_fingerprint
-            .rsplit(':')
-            .next()
-            .unwrap_or(content_fingerprint);
+        let short = content_fingerprint.rsplit(':').next().unwrap_or(content_fingerprint);
         DatasetVersionId(format!("{}@{}", self.config.dataset_name, short))
     }
 
@@ -105,49 +99,33 @@ impl TabularCsvAdapter {
     }
 
     fn decode(source: &DatasetSource) -> Result<&str, TrainerError> {
-        std::str::from_utf8(&source.bytes)
-            .map_err(|e| TrainerError::Parse(format!("source is not valid UTF-8: {e}")))
+        std::str::from_utf8(&source.bytes).map_err(|e| TrainerError::Parse(format!("source is not valid UTF-8: {e}")))
     }
 
     /// Parses one data row into an `IRSample`.
-    fn map_row_to_ir(
-        &self,
-        row_index: usize,
-        row: &str,
-        source_uri: &str,
-        dataset_version_id: &DatasetVersionId,
-    ) -> Result<IRSample, TrainerError> {
+    fn map_row_to_ir(&self, row_index: usize, row: &str, source_uri: &str, dataset_version_id: &DatasetVersionId) -> Result<IRSample, TrainerError> {
         let cols: Vec<&str> = row.split(',').map(|c| c.trim()).collect();
 
         let mut features: Vec<f64> = Vec::with_capacity(self.config.feature_columns.len());
         for &col in &self.config.feature_columns {
-            let field = cols.get(col).ok_or_else(|| {
-                TrainerError::Parse(format!("row {row_index}: missing feature column {col}"))
-            })?;
-            let value: f64 = field.parse().map_err(|_| {
-                TrainerError::Parse(format!(
-                    "row {row_index}: cannot parse '{field}' (column {col}) as a number"
-                ))
-            })?;
+            let field = cols
+                .get(col)
+                .ok_or_else(|| TrainerError::Parse(format!("row {row_index}: missing feature column {col}")))?;
+            let value: f64 = field
+                .parse()
+                .map_err(|_| TrainerError::Parse(format!("row {row_index}: cannot parse '{field}' (column {col}) as a number")))?;
             features.push(value);
         }
 
-        let label_field = cols.get(self.config.label_column).ok_or_else(|| {
-            TrainerError::Parse(format!(
-                "row {row_index}: missing label column {}",
-                self.config.label_column
-            ))
-        })?;
+        let label_field = cols
+            .get(self.config.label_column)
+            .ok_or_else(|| TrainerError::Parse(format!("row {row_index}: missing label column {}", self.config.label_column)))?;
         let class_id = self
             .config
             .class_labels
             .iter()
             .position(|label| label == label_field)
-            .ok_or_else(|| {
-                TrainerError::Parse(format!(
-                    "row {row_index}: unknown class label '{label_field}'"
-                ))
-            })? as u32;
+            .ok_or_else(|| TrainerError::Parse(format!("row {row_index}: unknown class label '{label_field}'")))? as u32;
 
         Ok(IRSample {
             schema_version: IR_SCHEMA_VERSION,
@@ -177,11 +155,7 @@ impl TabularCsvAdapter {
         for (row_index, row) in rows.iter().enumerate() {
             samples.push(self.map_row_to_ir(row_index, row, &source.uri, &dataset_version_id)?);
         }
-        let samples = crate::adapters::class_keep::apply_class_keep_percents(
-            samples,
-            &self.config.class_keep_percents,
-            &self.config.class_labels,
-        )?;
+        let samples = crate::adapters::class_keep::apply_class_keep_percents(samples, &self.config.class_keep_percents, &self.config.class_labels)?;
         crate::adapters::class_keep::apply_balanced_max_samples(
             samples,
             self.config.max_samples,
@@ -201,11 +175,7 @@ impl AdapterPlugin for TabularCsvAdapter {
 
     fn discover(&self, source: &DatasetSource) -> Result<DatasetManifest, TrainerError> {
         let text = Self::decode(source)?;
-        let header = if self.config.has_header {
-            text.lines().next().unwrap_or("")
-        } else {
-            ""
-        };
+        let header = if self.config.has_header { text.lines().next().unwrap_or("") } else { "" };
         let samples = self.ingest_samples(source)?;
         let content_fingerprint = Self::fingerprint(&source.bytes);
         let dataset_version_id = self.dataset_version_id(&content_fingerprint);
@@ -241,10 +211,7 @@ impl AdapterPlugin for TabularCsvAdapter {
             issues.push(format!("modality {:?} is not Tabular", manifest.modality));
         }
         if manifest.output_type != OutputType::Class {
-            issues.push(format!(
-                "output_type {:?} is not Class",
-                manifest.output_type
-            ));
+            issues.push(format!("output_type {:?} is not Class", manifest.output_type));
         }
         if manifest.splits.is_empty() {
             issues.push("manifest declares no splits".to_string());
@@ -264,11 +231,7 @@ impl AdapterPlugin for TabularCsvAdapter {
         })
     }
 
-    fn stream(
-        &self,
-        source: &DatasetSource,
-        split: &SplitId,
-    ) -> Result<Vec<IRSample>, TrainerError> {
+    fn stream(&self, source: &DatasetSource, split: &SplitId) -> Result<Vec<IRSample>, TrainerError> {
         if split != &self.config.split_id {
             return Err(TrainerError::Validation(format!(
                 "unknown split '{split}'; this source only provides '{}'",
@@ -294,11 +257,7 @@ mod tests {
             has_header: true,
             feature_columns: vec![0, 1, 2, 3],
             label_column: 4,
-            class_labels: vec![
-                "setosa".to_string(),
-                "versicolor".to_string(),
-                "virginica".to_string(),
-            ],
+            class_labels: vec!["setosa".to_string(), "versicolor".to_string(), "virginica".to_string()],
             split: Split::Train,
             split_id: SplitId("train".to_string()),
             class_keep_percents: BTreeMap::new(),
@@ -335,14 +294,9 @@ mod tests {
     #[test]
     fn stream_maps_rows_to_ir_samples() {
         let adapter = TabularCsvAdapter::new(config());
-        let samples = adapter
-            .stream(&source(), &SplitId("train".to_string()))
-            .expect("stream");
+        let samples = adapter.stream(&source(), &SplitId("train".to_string())).expect("stream");
         assert_eq!(samples.len(), 3);
-        assert_eq!(
-            samples[0].payload,
-            Payload::Tabular(vec![5.1, 3.5, 1.4, 0.2])
-        );
+        assert_eq!(samples[0].payload, Payload::Tabular(vec![5.1, 3.5, 1.4, 0.2]));
         assert_eq!(
             samples[2].target,
             Some(TypedTarget::Class {
@@ -355,9 +309,7 @@ mod tests {
     #[test]
     fn unknown_split_is_error() {
         let adapter = TabularCsvAdapter::new(config());
-        let err = adapter
-            .stream(&source(), &SplitId("test".to_string()))
-            .unwrap_err();
+        let err = adapter.stream(&source(), &SplitId("test".to_string())).unwrap_err();
         assert!(matches!(err, TrainerError::Validation(_)));
     }
 
@@ -366,13 +318,9 @@ mod tests {
         let adapter = TabularCsvAdapter::new(config());
         let bad = DatasetSource {
             uri: "mem://bad.csv".to_string(),
-            bytes: "a,b,c,d,species\nx,3.5,1.4,0.2,setosa\n"
-                .as_bytes()
-                .to_vec(),
+            bytes: "a,b,c,d,species\nx,3.5,1.4,0.2,setosa\n".as_bytes().to_vec(),
         };
-        let err = adapter
-            .stream(&bad, &SplitId("train".to_string()))
-            .unwrap_err();
+        let err = adapter.stream(&bad, &SplitId("train".to_string())).unwrap_err();
         assert!(matches!(err, TrainerError::Parse(_)));
     }
 
@@ -381,13 +329,9 @@ mod tests {
         let adapter = TabularCsvAdapter::new(config());
         let bad = DatasetSource {
             uri: "mem://bad.csv".to_string(),
-            bytes: "a,b,c,d,species\n5.1,3.5,1.4,0.2,daffodil\n"
-                .as_bytes()
-                .to_vec(),
+            bytes: "a,b,c,d,species\n5.1,3.5,1.4,0.2,daffodil\n".as_bytes().to_vec(),
         };
-        let err = adapter
-            .stream(&bad, &SplitId("train".to_string()))
-            .unwrap_err();
+        let err = adapter.stream(&bad, &SplitId("train".to_string())).unwrap_err();
         assert!(matches!(err, TrainerError::Parse(_)));
     }
 
@@ -411,15 +355,11 @@ mod tests {
                 .as_bytes()
                 .to_vec(),
         };
-        let samples = adapter
-            .stream(&source, &SplitId("train".to_string()))
-            .expect("stream");
+        let samples = adapter.stream(&source, &SplitId("train".to_string())).expect("stream");
         let labels: Vec<_> = samples
             .iter()
             .map(|sample| match &sample.target {
-                Some(TypedTarget::Class {
-                    label: Some(label), ..
-                }) => label.clone(),
+                Some(TypedTarget::Class { label: Some(label), .. }) => label.clone(),
                 other => panic!("unexpected {other:?}"),
             })
             .collect();

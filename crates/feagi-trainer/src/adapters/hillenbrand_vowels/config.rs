@@ -9,9 +9,7 @@ use crate::contracts::{Split, SplitId};
 
 /// Vowel codes in the Hillenbrand filenames (characters 4-5). This is the file format's
 /// inventory, not a tunable default: a code outside it cannot be placed.
-pub const VOWEL_CODES: [&str; 12] = [
-    "ae", "ah", "aw", "eh", "ei", "er", "ih", "iy", "oa", "oo", "uh", "uw",
-];
+pub const VOWEL_CODES: [&str; 12] = ["ae", "ah", "aw", "eh", "ei", "er", "ih", "iy", "oa", "oo", "uh", "uw"];
 
 /// Speaker group selected by the caller. Children are the boy and girl talkers together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -104,10 +102,7 @@ impl HillenbrandVowelsConfig {
             }
         }
         if self.held_out_by_group.len() != self.speaker_groups.len() {
-            return Err(
-                "held_out_by_group must list one fraction for each chosen speaker group"
-                    .to_string(),
-            );
+            return Err("held_out_by_group must list one fraction for each chosen speaker group".to_string());
         }
         let mut seen = Vec::new();
         for row in &self.held_out_by_group {
@@ -118,10 +113,7 @@ impl HillenbrandVowelsConfig {
                 ));
             }
             if seen.contains(&row.group) {
-                return Err(format!(
-                    "held_out fraction for {} is listed more than once",
-                    row.group.as_str()
-                ));
+                return Err(format!("held_out fraction for {} is listed more than once", row.group.as_str()));
             }
             seen.push(row.group);
             if !row.held_out_fraction.is_finite() || !(0.0..=1.0).contains(&row.held_out_fraction) {
@@ -134,10 +126,7 @@ impl HillenbrandVowelsConfig {
         }
         for group in &self.speaker_groups {
             if !seen.contains(group) {
-                return Err(format!(
-                    "speaker group {} has no held_out fraction",
-                    group.as_str()
-                ));
+                return Err(format!("speaker group {} has no held_out fraction", group.as_str()));
             }
         }
         if self.train_split_id.0.trim().is_empty() || self.held_out_split_id.0.trim().is_empty() {
@@ -161,8 +150,5 @@ impl HillenbrandVowelsConfig {
 
 /// True when every item appears once.
 fn unique<T: PartialEq>(items: &[T]) -> bool {
-    items
-        .iter()
-        .enumerate()
-        .all(|(index, item)| !items[..index].contains(item))
+    items.iter().enumerate().all(|(index, item)| !items[..index].contains(item))
 }

@@ -79,30 +79,19 @@ pub struct LoadedVowels {
 /// Loads the root named by the caller. Does not download anything.
 pub fn load(root: &Path, include_misidentified: bool) -> Result<LoadedVowels, TrainerError> {
     if !root.is_dir() {
-        return Err(TrainerError::Parse(format!(
-            "hillenbrand root '{}' is not a directory",
-            root.display()
-        )));
+        return Err(TrainerError::Parse(format!("hillenbrand root '{}' is not a directory", root.display())));
     }
     let (vowdata_text, vowdata_path) = read_required(root, "vowdata.dat")?;
     let vowdata = parse_vowdata(&vowdata_text).map_err(TrainerError::Parse)?;
     let (timedata_path, timedata_text) = read_timedata(root)?;
     let timedata = super::timedata::parse_timedata(&timedata_text).map_err(TrainerError::Parse)?;
     let unit = resolved_unit(timedata.unit, vowdata.unit)?;
-    let pairs: Vec<(String, f64, f64)> = timedata
-        .rows
-        .iter()
-        .map(|row| (row.token.clone(), row.start, row.end))
-        .collect();
-    let mismatches =
-        duration_mismatches(&pairs, &vowdata.rows, unit).map_err(TrainerError::Parse)?;
-    let checked = pairs
-        .iter()
-        .any(|(token, _, _)| vowdata.rows.iter().any(|row| row.token == *token));
+    let pairs: Vec<(String, f64, f64)> = timedata.rows.iter().map(|row| (row.token.clone(), row.start, row.end)).collect();
+    let mismatches = duration_mismatches(&pairs, &vowdata.rows, unit).map_err(TrainerError::Parse)?;
+    let checked = pairs.iter().any(|(token, _, _)| vowdata.rows.iter().any(|row| row.token == *token));
     if !checked {
         return Err(TrainerError::Parse(
-            "no token is in both timedata and vowdata, so the duration unit cannot be checked"
-                .to_string(),
+            "no token is in both timedata and vowdata, so the duration unit cannot be checked".to_string(),
         ));
     }
     if !mismatches.is_empty() {
@@ -126,14 +115,7 @@ pub fn load(root: &Path, include_misidentified: bool) -> Result<LoadedVowels, Tr
     misid_text.hash(&mut hasher);
 
     let mut wavs = Vec::new();
-    collect_wavs(
-        root,
-        &timedata_path,
-        &vowdata_path,
-        &mut wavs,
-        &mut unplaceable,
-        &mut hasher,
-    )?;
+    collect_wavs(root, &timedata_path, &vowdata_path, &mut wavs, &mut unplaceable, &mut hasher)?;
 
     let mut tokens = Vec::new();
     let mut used_rows = Vec::new();
@@ -216,10 +198,7 @@ pub fn load(root: &Path, include_misidentified: bool) -> Result<LoadedVowels, Tr
     })
 }
 
-fn resolved_unit(
-    timedata_unit: Option<TimedataUnit>,
-    vowdata_unit: TimedataUnit,
-) -> Result<TimedataUnit, TrainerError> {
+fn resolved_unit(timedata_unit: Option<TimedataUnit>, vowdata_unit: TimedataUnit) -> Result<TimedataUnit, TrainerError> {
     match timedata_unit {
         None => Ok(vowdata_unit),
         Some(unit) if unit == vowdata_unit => Ok(unit),
@@ -275,9 +254,7 @@ fn collect_wavs(
                 continue;
             }
             if !name.ends_with(".wav") {
-                let bytes = fs::read(&path).map_err(|error| {
-                    TrainerError::Io(format!("reading {}: {error}", path.display()))
-                })?;
+                let bytes = fs::read(&path).map_err(|error| TrainerError::Io(format!("reading {}: {error}", path.display())))?;
                 bytes.hash(hasher);
                 relative.hash(hasher);
                 unplaceable.push(format!("{relative} is not a .wav token"));
@@ -299,8 +276,7 @@ fn push_wav(
 ) -> Result<(), TrainerError> {
     use std::hash::Hash;
     let path = root.join(relative);
-    let bytes = fs::read(&path)
-        .map_err(|error| TrainerError::Io(format!("reading {}: {error}", path.display())))?;
+    let bytes = fs::read(&path).map_err(|error| TrainerError::Io(format!("reading {}: {error}", path.display())))?;
     bytes.hash(hasher);
     relative.hash(hasher);
     let file_name = relative.rsplit('/').next().unwrap_or(relative);
@@ -328,13 +304,10 @@ fn place(
     let start = time_to_sample_index(row.start, unit, wav.sample_rate_hz)?;
     let end = time_to_sample_index(row.end, unit, wav.sample_rate_hz)?;
     if start > end {
-        return Err(format!(
-            "vowel nucleus start sample {start} is after end sample {end}"
-        ));
+        return Err(format!("vowel nucleus start sample {start} is after end sample {end}"));
     }
     let end_usize = usize::try_from(end).map_err(|_| format!("end sample {end} does not fit"))?;
-    let start_usize =
-        usize::try_from(start).map_err(|_| format!("start sample {start} does not fit"))?;
+    let start_usize = usize::try_from(start).map_err(|_| format!("start sample {start} does not fit"))?;
     if end_usize >= wav.samples.len() {
         return Err(format!(
             "vowel nucleus sample {end} is outside the recording of {} samples",
@@ -359,8 +332,7 @@ fn read_required(root: &Path, name: &str) -> Result<(String, PathBuf), TrainerEr
             "{name} is missing from the dataset root; the vowel codes and the duration unit are read from it"
         )));
     }
-    let text = fs::read_to_string(&path)
-        .map_err(|error| TrainerError::Io(format!("reading {}: {error}", path.display())))?;
+    let text = fs::read_to_string(&path).map_err(|error| TrainerError::Io(format!("reading {}: {error}", path.display())))?;
     Ok((text, path))
 }
 
@@ -369,8 +341,7 @@ fn read_misid(root: &Path) -> Result<(Vec<String>, Vec<String>, String), Trainer
     if !path.is_file() {
         return Ok((Vec::new(), Vec::new(), String::new()));
     }
-    let text = fs::read_to_string(&path)
-        .map_err(|error| TrainerError::Io(format!("reading {}: {error}", path.display())))?;
+    let text = fs::read_to_string(&path).map_err(|error| TrainerError::Io(format!("reading {}: {error}", path.display())))?;
     let parsed = parse_misid(&text);
     Ok((parsed.tokens, parsed.row_issues, text))
 }
@@ -382,9 +353,7 @@ fn read_timedata(root: &Path) -> Result<(PathBuf, String), TrainerError> {
         (true, false) => dat,
         (false, true) => dat_txt,
         (true, true) => {
-            return Err(TrainerError::Parse(
-                "both timedata.dat and timedata.dat.txt are present".to_string(),
-            ));
+            return Err(TrainerError::Parse("both timedata.dat and timedata.dat.txt are present".to_string()));
         }
         (false, false) => {
             return Err(TrainerError::Parse(
@@ -392,24 +361,18 @@ fn read_timedata(root: &Path) -> Result<(PathBuf, String), TrainerError> {
             ));
         }
     };
-    let text = fs::read_to_string(&path)
-        .map_err(|error| TrainerError::Io(format!("reading {}: {error}", path.display())))?;
+    let text = fs::read_to_string(&path).map_err(|error| TrainerError::Io(format!("reading {}: {error}", path.display())))?;
     Ok((path, text))
 }
 
 fn read_names(dir: &Path) -> Result<Vec<String>, TrainerError> {
     let mut names = Vec::new();
-    let entries = fs::read_dir(dir)
-        .map_err(|error| TrainerError::Io(format!("reading {}: {error}", dir.display())))?;
+    let entries = fs::read_dir(dir).map_err(|error| TrainerError::Io(format!("reading {}: {error}", dir.display())))?;
     for entry in entries {
-        let entry = entry
-            .map_err(|error| TrainerError::Io(format!("reading {}: {error}", dir.display())))?;
+        let entry = entry.map_err(|error| TrainerError::Io(format!("reading {}: {error}", dir.display())))?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else {
-            return Err(TrainerError::Parse(format!(
-                "file name in {} is not valid Unicode",
-                dir.display()
-            )));
+            return Err(TrainerError::Parse(format!("file name in {} is not valid Unicode", dir.display())));
         };
         names.push(name.to_string());
     }

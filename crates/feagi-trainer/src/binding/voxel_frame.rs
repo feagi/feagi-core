@@ -20,11 +20,7 @@ pub struct AreaPlace {
 impl AreaPlace {
     /// The first area of a unit. For a unit with one area this is the only one.
     pub const fn first_of(unit: Unit, group: u16) -> Self {
-        Self {
-            unit,
-            group,
-            area: 0,
-        }
+        Self { unit, group, area: 0 }
     }
 }
 
@@ -57,17 +53,12 @@ impl VoxelFrame {
 
     /// The voxels of an area, or `None` when the frame doesn't have the area.
     pub fn voxels_of(&self, place: &AreaPlace) -> Option<&[Voxel]> {
-        self.areas
-            .iter()
-            .find(|area| area.place == *place)
-            .map(|area| area.voxels.as_slice())
+        self.areas.iter().find(|area| area.place == *place).map(|area| area.voxels.as_slice())
     }
 
     /// Every area of the frame with its voxels.
     pub fn areas(&self) -> impl Iterator<Item = (&AreaPlace, &[Voxel])> {
-        self.areas
-            .iter()
-            .map(|area| (&area.place, area.voxels.as_slice()))
+        self.areas.iter().map(|area| (&area.place, area.voxels.as_slice()))
     }
 
     /// How many areas the frame has, silent ones included.
@@ -107,10 +98,7 @@ mod tests {
         frame.insert(silent, Vec::new());
         assert_eq!(frame.voxels_of(&silent), Some(&[][..]));
         assert_eq!(frame.voxels_of(&AreaPlace { group: 1, ..silent }), None);
-        assert_eq!(
-            frame.voxels_of(&AreaPlace::first_of(Unit::Motor(MotorUnit::MiscOutput), 0)),
-            None
-        );
+        assert_eq!(frame.voxels_of(&AreaPlace::first_of(Unit::Motor(MotorUnit::MiscOutput), 0)), None);
         assert!(!frame.is_empty());
     }
 
@@ -121,10 +109,7 @@ mod tests {
         frame.insert(place, vec![Voxel::new(0, 0, 1, 1.0)]);
         frame.insert(place, vec![Voxel::new(0, 0, 2, 0.5)]);
         assert_eq!(frame.len(), 1);
-        assert_eq!(
-            frame.voxels_of(&place),
-            Some(&[Voxel::new(0, 0, 2, 0.5)][..])
-        );
+        assert_eq!(frame.voxels_of(&place), Some(&[Voxel::new(0, 0, 2, 0.5)][..]));
         assert_eq!(frame.silenced().voxels_of(&place), Some(&[][..]));
     }
 }

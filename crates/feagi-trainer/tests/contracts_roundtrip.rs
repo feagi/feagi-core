@@ -8,11 +8,10 @@ use std::collections::BTreeMap;
 
 use feagi_trainer::contracts::common::PluginId;
 use feagi_trainer::contracts::{
-    dataset_manifest, ir_sample, run_spec, scorecard, BackendFingerprint, BackendKind,
-    CoderBinding, ConnectomeHash, ContentHash, DatasetAssetId, DatasetManifest, DatasetVersionId,
-    EvaluationProtocolVersion, IRSample, Modality, OutputType, Payload, PinnedBinding, PluginRef,
-    RewardPolicyBinding, RunId, RunSpec, SampleId, SamplerBinding, Scorecard, ScorecardId,
-    ScorecardStatus, ScorecardVisibility, Split, SplitDescriptor, SplitId, TypedTarget,
+    dataset_manifest, ir_sample, run_spec, scorecard, BackendFingerprint, BackendKind, CoderBinding, ConnectomeHash, ContentHash, DatasetAssetId,
+    DatasetManifest, DatasetVersionId, EvaluationProtocolVersion, IRSample, Modality, OutputType, Payload, PinnedBinding, PluginRef,
+    RewardPolicyBinding, RunId, RunSpec, SampleId, SamplerBinding, Scorecard, ScorecardId, ScorecardStatus, ScorecardVisibility, Split,
+    SplitDescriptor, SplitId, TypedTarget,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;

@@ -170,10 +170,7 @@ impl RecordingRunDataSink {
 
     /// Index of a column in a declared table.
     pub fn column_index(&self, table: &str, column: &str) -> Option<usize> {
-        self.table(table)?
-            .columns
-            .iter()
-            .position(|spec| spec.name == column)
+        self.table(table)?.columns.iter().position(|spec| spec.name == column)
     }
 
     /// Kinds of the events, in arrival order.
@@ -186,18 +183,14 @@ impl RunDataSink for RecordingRunDataSink {
     fn declare_table(&mut self, spec: &TableSpec) {
         match self.tables.iter().find(|known| known.name == spec.name) {
             Some(known) if known.columns == spec.columns => {}
-            Some(_) => self.errors.push(format!(
-                "table {:?} re-declared with different columns",
-                spec.name
-            )),
+            Some(_) => self.errors.push(format!("table {:?} re-declared with different columns", spec.name)),
             None => self.tables.push(spec.clone()),
         }
     }
 
     fn row(&mut self, table: &str, values: &[RunDataValue]) {
         let Some(spec) = self.tables.iter().find(|spec| spec.name == table) else {
-            self.errors
-                .push(format!("row for undeclared table {table:?}"));
+            self.errors.push(format!("row for undeclared table {table:?}"));
             return;
         };
         if spec.columns.len() != values.len() {
@@ -208,10 +201,7 @@ impl RunDataSink for RecordingRunDataSink {
             ));
             return;
         }
-        self.rows
-            .entry(table.to_string())
-            .or_default()
-            .push(values.to_vec());
+        self.rows.entry(table.to_string()).or_default().push(values.to_vec());
     }
 
     fn event(&mut self, at: EventTime, kind: &str, label: &str) {
@@ -231,10 +221,7 @@ mod tests {
         TableSpec {
             name: "t".to_string(),
             description: "d".to_string(),
-            columns: columns
-                .iter()
-                .map(|name| ColumnSpec::unitless(name, "c"))
-                .collect(),
+            columns: columns.iter().map(|name| ColumnSpec::unitless(name, "c")).collect(),
         }
     }
 

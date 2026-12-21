@@ -43,20 +43,13 @@ impl DecoderPlugin for ClassDecoder {
         }
     }
 
-    fn decode(
-        &mut self,
-        motor: Self::Frame,
-        profile: &DecoderBindingProfile,
-    ) -> Result<TypedPrediction, TrainerError> {
+    fn decode(&mut self, motor: Self::Frame, profile: &DecoderBindingProfile) -> Result<TypedPrediction, TrainerError> {
         if profile.class_count == 0 {
-            return Err(TrainerError::Config(
-                "class decoder requires class_count > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("class decoder requires class_count > 0".to_string()));
         }
 
         let area = AreaPlace::first_of(Unit::Motor(MotorUnit::CountOutput), IRIS_MOTOR_UNIT);
-        let scores =
-            count_output_values(motor.voxels_of(&area), profile.class_count, profile.bins)?;
+        let scores = count_output_values(motor.voxels_of(&area), profile.class_count, profile.bins)?;
 
         Ok(TypedPrediction::Class {
             readout: class_from_scores(&scores),

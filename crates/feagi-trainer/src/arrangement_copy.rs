@@ -19,15 +19,12 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::attempt_loop::{
-    run_phase_loop, AttemptData, CoachWrite, HttpControl, PhaseSpec, ATTEMPTS_TABLE,
-};
+use crate::attempt_loop::{run_phase_loop, AttemptData, CoachWrite, HttpControl, PhaseSpec, ATTEMPTS_TABLE};
 use crate::binding::reward::{AffectChannel, RewardSignal};
 use crate::contracts::{
-    BackendFingerprint, BackendKind, ConnectomeHash, ContentHash, DatasetAssetId,
-    EvaluationProtocolVersion, MetricScope, PluginId, PluginRef, RunEvent, RunEventKind, RunId,
-    Scorecard, ScorecardId, ScorecardStatus, ScorecardVisibility, SplitId, Verdict, VerdictBar,
-    VerdictBarSource, VerdictRequest,
+    BackendFingerprint, BackendKind, ConnectomeHash, ContentHash, DatasetAssetId, EvaluationProtocolVersion, MetricScope, PluginId, PluginRef,
+    RunEvent, RunEventKind, RunId, Scorecard, ScorecardId, ScorecardStatus, ScorecardVisibility, SplitId, Verdict, VerdictBar, VerdictBarSource,
+    VerdictRequest,
 };
 use crate::control::{CancelToken, RunEventSink};
 use crate::error::TrainerError;
@@ -63,15 +60,10 @@ impl RegionSpec {
     /// Centre (x, y) of a cell index (`row * cols + col`), millimetres.
     pub fn cell_center_mm(&self, cell: u32) -> [f64; 2] {
         let (row, col) = (cell / self.cols, cell % self.cols);
-        let lx =
-            (f64::from(col) + 0.5) / f64::from(self.cols) * self.size_mm[0] - self.size_mm[0] / 2.0;
-        let ly =
-            (f64::from(row) + 0.5) / f64::from(self.rows) * self.size_mm[1] - self.size_mm[1] / 2.0;
+        let lx = (f64::from(col) + 0.5) / f64::from(self.cols) * self.size_mm[0] - self.size_mm[0] / 2.0;
+        let ly = (f64::from(row) + 0.5) / f64::from(self.rows) * self.size_mm[1] - self.size_mm[1] / 2.0;
         let (s, c) = self.yaw_deg.to_radians().sin_cos();
-        [
-            self.center_mm[0] + lx * c - ly * s,
-            self.center_mm[1] + lx * s + ly * c,
-        ]
+        [self.center_mm[0] + lx * c - ly * s, self.center_mm[1] + lx * s + ly * c]
     }
 
     /// Cell index containing a world point, or `None` outside the region.
@@ -108,9 +100,7 @@ pub struct ObjectSpec {
 impl ObjectSpec {
     /// Heading of the forward axis at the identity orientation, degrees.
     fn base_heading_deg(&self) -> f64 {
-        self.forward_axis_local[1]
-            .atan2(self.forward_axis_local[0])
-            .to_degrees()
+        self.forward_axis_local[1].atan2(self.forward_axis_local[0]).to_degrees()
     }
 }
 
@@ -212,10 +202,7 @@ impl ArrangementConfig {
     /// Reject a config that cannot run.
     pub fn validate(&self) -> Result<(), TrainerError> {
         let bad = |m: &str| Err(TrainerError::Config(m.to_string()));
-        for (name, r) in [
-            ("demonstrator", &self.demonstrator),
-            ("copier", &self.copier),
-        ] {
+        for (name, r) in [("demonstrator", &self.demonstrator), ("copier", &self.copier)] {
             if r.rows == 0 || r.cols == 0 {
                 return bad(&format!("{name} grid must have rows and cols > 0"));
             }
@@ -224,11 +211,8 @@ impl ArrangementConfig {
             }
         }
         let (d, c) = (&self.demonstrator, &self.copier);
-        if (d.rows, d.cols) != (c.rows, c.cols) || d.size_mm != c.size_mm || d.yaw_deg != c.yaw_deg
-        {
-            return bad(
-                "copier region must be the demonstrator region translated (same size, grid, yaw)",
-            );
+        if (d.rows, d.cols) != (c.rows, c.cols) || d.size_mm != c.size_mm || d.yaw_deg != c.yaw_deg {
+            return bad("copier region must be the demonstrator region translated (same size, grid, yaw)");
         }
         if self.demonstrator_objects.is_empty() || self.copier_objects.is_empty() {
             return bad("demonstrator and copier object sets must be non-empty");
@@ -236,14 +220,9 @@ impl ArrangementConfig {
         let mut seen = BTreeSet::new();
         for o in self.demonstrator_objects.iter().chain(&self.copier_objects) {
             if !seen.insert(o.body.as_str()) {
-                return bad(&format!(
-                    "object {} appears twice: demonstrator and copier sets must be disjoint",
-                    o.body
-                ));
+                return bad(&format!("object {} appears twice: demonstrator and copier sets must be disjoint", o.body));
             }
-            if !matches!(o.symmetry_period_deg as i64, 90 | 180 | 360)
-                || o.symmetry_period_deg.fract() != 0.0
-            {
+            if !matches!(o.symmetry_period_deg as i64, 90 | 180 | 360) || o.symmetry_period_deg.fract() != 0.0 {
                 return bad("symmetry_period_deg must be 90, 180 or 360");
             }
             let f = o.forward_axis_local;
@@ -277,9 +256,7 @@ impl ArrangementConfig {
         if self.turns_per_attempt == 0 {
             return bad("turns_per_attempt must be > 0");
         }
-        if self.angle_choices_deg.is_empty()
-            || self.angle_choices_deg.iter().any(|a| !a.is_finite())
-        {
+        if self.angle_choices_deg.is_empty() || self.angle_choices_deg.iter().any(|a| !a.is_finite()) {
             return bad("angle_choices_deg must list at least one finite angle");
         }
         for o in self.demonstrator_objects.iter().chain(&self.copier_objects) {
@@ -324,12 +301,7 @@ pub struct HeldOutSplit {
     pub test_angles: Vec<u32>,
 }
 
-fn partition(
-    n: u32,
-    fraction: f64,
-    seed: u64,
-    salt: u64,
-) -> Result<(Vec<u32>, Vec<u32>), TrainerError> {
+fn partition(n: u32, fraction: f64, seed: u64, salt: u64) -> Result<(Vec<u32>, Vec<u32>), TrainerError> {
     let mut state = seed ^ salt;
     let mut ranked: Vec<(u64, u32)> = (0..n).map(|i| (next_u64(&mut state), i)).collect();
     ranked.sort();
@@ -350,22 +322,10 @@ impl HeldOutSplit {
     /// Partition from the config; train and test never share a cell or an angle choice.
     pub fn new(config: &ArrangementConfig) -> Result<Self, TrainerError> {
         if !(config.test_fraction > 0.0 && config.test_fraction < 1.0) {
-            return Err(TrainerError::Config(
-                "test_fraction must be in (0, 1)".to_string(),
-            ));
+            return Err(TrainerError::Config("test_fraction must be in (0, 1)".to_string()));
         }
-        let (train_cells, test_cells) = partition(
-            config.demonstrator.cell_count(),
-            config.test_fraction,
-            config.split_seed,
-            0xC311,
-        )?;
-        let (train_angles, test_angles) = partition(
-            config.angle_choices_deg.len() as u32,
-            config.test_fraction,
-            config.split_seed,
-            0xA461,
-        )?;
+        let (train_cells, test_cells) = partition(config.demonstrator.cell_count(), config.test_fraction, config.split_seed, 0xC311)?;
+        let (train_angles, test_angles) = partition(config.angle_choices_deg.len() as u32, config.test_fraction, config.split_seed, 0xA461)?;
         Ok(Self {
             train_cells,
             test_cells,
@@ -377,8 +337,7 @@ impl HeldOutSplit {
     /// True when no cell and no angle choice is in both sets.
     pub fn is_disjoint(&self) -> bool {
         let overlap = |a: &[u32], b: &[u32]| a.iter().any(|x| b.contains(x));
-        !overlap(&self.train_cells, &self.test_cells)
-            && !overlap(&self.train_angles, &self.test_angles)
+        !overlap(&self.train_cells, &self.test_cells) && !overlap(&self.train_angles, &self.test_angles)
     }
 
     fn for_phase(&self, phase: &str) -> (&[u32], &[u32]) {
@@ -419,12 +378,7 @@ pub struct PlacedObject {
 }
 
 /// Do the copier's counted objects match what the demonstrator placed?
-pub fn regions_match(
-    level: MatchLevel,
-    expected: &[PlacedObject],
-    counted: &[CountedObject],
-    tolerance_deg: f64,
-) -> bool {
+pub fn regions_match(level: MatchLevel, expected: &[PlacedObject], counted: &[CountedObject], tolerance_deg: f64) -> bool {
     if expected.len() != counted.len() {
         return false;
     }
@@ -433,11 +387,10 @@ pub fn regions_match(
         MatchLevel::CellAndAngle => {
             let mut free: Vec<&CountedObject> = counted.iter().collect();
             for want in expected {
-                let Some(at) = free.iter().position(|got| {
-                    got.cell == want.cell
-                        && circular_diff_deg(got.yaw_deg, want.yaw_deg, got.period_deg)
-                            <= tolerance_deg
-                }) else {
+                let Some(at) = free
+                    .iter()
+                    .position(|got| got.cell == want.cell && circular_diff_deg(got.yaw_deg, want.yaw_deg, got.period_deg) <= tolerance_deg)
+                else {
                     return false;
                 };
                 free.swap_remove(at);
@@ -476,18 +429,9 @@ pub trait ArrangementControl {
     /// Return the robot to its start pose for a new attempt.
     fn begin(&mut self, seed: u64, keyframe: Option<&str>) -> Result<(), TrainerError>;
     /// Put one body at a pose (`quat` is w, x, y, z); nothing else is reset.
-    fn set_pose(
-        &mut self,
-        body: &str,
-        position_mm: [f64; 3],
-        quat: [f64; 4],
-    ) -> Result<Vec<PoseContact>, TrainerError>;
+    fn set_pose(&mut self, body: &str, position_mm: [f64; 3], quat: [f64; 4]) -> Result<Vec<PoseContact>, TrainerError>;
     /// Measure objects, in the order given, including contact with `robot_bodies`.
-    fn measure(
-        &mut self,
-        objects: &[&ObjectSpec],
-        robot_bodies: &[String],
-    ) -> Result<Vec<ObjectReading>, TrainerError>;
+    fn measure(&mut self, objects: &[&ObjectSpec], robot_bodies: &[String]) -> Result<Vec<ObjectReading>, TrainerError>;
 }
 
 /// What the demonstrator did in a turn.
@@ -586,14 +530,8 @@ impl ArrangementPhaseReport {
     pub fn metrics(&self) -> BTreeMap<String, f64> {
         BTreeMap::from([
             ("turn_match_rate".to_string(), self.rate(None)),
-            (
-                "add_match_rate".to_string(),
-                self.rate(Some(TurnAction::Add)),
-            ),
-            (
-                "remove_match_rate".to_string(),
-                self.rate(Some(TurnAction::Remove)),
-            ),
+            ("add_match_rate".to_string(), self.rate(Some(TurnAction::Add))),
+            ("remove_match_rate".to_string(), self.rate(Some(TurnAction::Remove))),
         ])
     }
 }
@@ -620,17 +558,9 @@ pub fn default_pass_bar(level: MatchLevel) -> VerdictBar {
 /// the copier to act; a turn is a success when the copier matched in time). `None` unless
 /// `is_test_phase`, a `request` is given and at least one turn was judged. The bar's rate
 /// applies to the judged turns whatever their number (see [`Verdict::evaluate_units`]).
-pub fn arrangement_phase_verdict(
-    phase: &ArrangementPhaseReport,
-    is_test_phase: bool,
-    request: Option<&VerdictRequest>,
-) -> Option<Verdict> {
+pub fn arrangement_phase_verdict(phase: &ArrangementPhaseReport, is_test_phase: bool, request: Option<&VerdictRequest>) -> Option<Verdict> {
     let request = request?;
-    let turns = phase
-        .attempts
-        .iter()
-        .flat_map(|a| &a.turns)
-        .filter(|t| t.judged);
+    let turns = phase.attempts.iter().flat_map(|a| &a.turns).filter(|t| t.judged);
     let total = turns.clone().count() as u32;
     let matched = turns.filter(|t| t.matched).count() as u32;
     let mut judged_request = request.clone();
@@ -653,11 +583,7 @@ struct SettleTracker {
 impl SettleTracker {
     fn update(&mut self, cfg: &ArrangementConfig, i: usize, t: f64, r: &ObjectReading) -> bool {
         let entry = self.since.entry(i).or_insert((t, r.position_mm, r.yaw_deg));
-        let moved = (0..3)
-            .map(|k| (r.position_mm[k] - entry.1[k]).powi(2))
-            .sum::<f64>()
-            .sqrt()
-            > cfg.settle_move_mm;
+        let moved = (0..3).map(|k| (r.position_mm[k] - entry.1[k]).powi(2)).sum::<f64>().sqrt() > cfg.settle_move_mm;
         let turned = match (r.yaw_deg, entry.2) {
             (Some(a), Some(b)) => circular_diff_deg(a, b, 360.0) > cfg.settle_turn_deg,
             (None, None) => false,
@@ -710,11 +636,7 @@ pub fn run_arrangement_attempt(
     train_affect: bool,
     io: AttemptIo<'_, '_, '_>,
 ) -> Result<ArrangementAttemptRecord, TrainerError> {
-    let AttemptIo {
-        coach,
-        cancel,
-        mut data,
-    } = io;
+    let AttemptIo { coach, cancel, mut data } = io;
     let phase = data.phase.to_string();
     let attempt = data.attempt;
     let at = |step: u64| EventTime {
@@ -754,8 +676,7 @@ pub fn run_arrangement_attempt(
         let mut judged = true;
         let (cell, yaw_deg) = match action {
             TurnAction::Add => {
-                let (cell, yaw, pose) =
-                    add_object(cfg, control, &mut rng, &cells, &angles, &mut placed)?;
+                let (cell, yaw, pose) = add_object(cfg, control, &mut rng, &cells, &angles, &mut placed)?;
                 placement = Some(pose);
                 (cell, yaw)
             }
@@ -764,9 +685,7 @@ pub fn run_arrangement_attempt(
                 park(control, &cfg.demonstrator_objects[victim.object])?;
                 // The copier's state as the turn starts, before it can act.
                 let readings = control.measure(&copier_objects, &cfg.robot_bodies)?;
-                let mut fresh = SettleTracker {
-                    since: BTreeMap::new(),
-                };
+                let mut fresh = SettleTracker { since: BTreeMap::new() };
                 let counted = counted_objects(cfg, &mut fresh, 0.0, &readings, false);
                 judged = remove_needs_action(cfg, &victim, &counted);
                 (victim.cell, victim.yaw_deg)
@@ -774,9 +693,7 @@ pub fn run_arrangement_attempt(
         };
 
         // Wait for the copier to match or the time to run out.
-        let mut tracker = SettleTracker {
-            since: BTreeMap::new(),
-        };
+        let mut tracker = SettleTracker { since: BTreeMap::new() };
         let mut elapsed = 0.0;
         let mut matched_at = None;
         let objects: Vec<&ObjectSpec> = cfg.copier_objects.iter().collect();
@@ -831,11 +748,7 @@ pub fn run_arrangement_attempt(
         }
         if train_affect {
             let signal = RewardSignal {
-                channel: if matched {
-                    AffectChannel::Pleasure
-                } else {
-                    AffectChannel::Pain
-                },
+                channel: if matched { AffectChannel::Pleasure } else { AffectChannel::Pain },
                 magnitude: cfg.reward_magnitude,
             };
             if let Some(sink) = data.sink.as_deref_mut() {
@@ -862,18 +775,12 @@ pub fn run_arrangement_attempt(
 
 /// Does a remove turn need the copier to act? True when the copier area holds an object that
 /// matches the one removed (level count: any object; level cell_and_angle: same cell and angle).
-fn remove_needs_action(
-    cfg: &ArrangementConfig,
-    victim: &PlacedObject,
-    counted: &[CountedObject],
-) -> bool {
+fn remove_needs_action(cfg: &ArrangementConfig, victim: &PlacedObject, counted: &[CountedObject]) -> bool {
     match cfg.level {
         MatchLevel::Count => !counted.is_empty(),
-        MatchLevel::CellAndAngle => counted.iter().any(|c| {
-            c.cell == victim.cell
-                && circular_diff_deg(c.yaw_deg, victim.yaw_deg, c.period_deg)
-                    <= cfg.angle_tolerance_deg
-        }),
+        MatchLevel::CellAndAngle => counted
+            .iter()
+            .any(|c| c.cell == victim.cell && circular_diff_deg(c.yaw_deg, victim.yaw_deg, c.period_deg) <= cfg.angle_tolerance_deg),
     }
 }
 
@@ -889,8 +796,7 @@ fn counted_objects(
     let mut out = Vec::new();
     for (i, r) in readings.iter().enumerate() {
         let settled = tracker.update(cfg, i, t, r) || !require_settled;
-        let flat =
-            r.tilt_rad <= max_tilt && r.up_extent.as_deref().is_none_or(|u| u == cfg.flat_up_rank);
+        let flat = r.tilt_rad <= max_tilt && r.up_extent.as_deref().is_none_or(|u| u == cfg.flat_up_rank);
         let Some(cell) = cfg.copier.cell_of(r.position_mm[0], r.position_mm[1]) else {
             continue;
         };
@@ -916,16 +822,11 @@ fn add_object(
     placed: &mut Vec<PlacedObject>,
 ) -> Result<(u32, f64, PlacementPose), TrainerError> {
     let in_use: BTreeSet<usize> = placed.iter().map(|p| p.object).collect();
-    let free_objects: Vec<usize> = (0..cfg.demonstrator_objects.len())
-        .filter(|i| !in_use.contains(i))
-        .collect();
+    let free_objects: Vec<usize> = (0..cfg.demonstrator_objects.len()).filter(|i| !in_use.contains(i)).collect();
     let object = free_objects[pick(rng, free_objects.len())];
     let spec = &cfg.demonstrator_objects[object];
     // A cell is free when the engine has nothing there and no placed object measures there.
-    let measured: Vec<&ObjectSpec> = placed
-        .iter()
-        .map(|p| &cfg.demonstrator_objects[p.object])
-        .collect();
+    let measured: Vec<&ObjectSpec> = placed.iter().map(|p| &cfg.demonstrator_objects[p.object]).collect();
     let mut taken: BTreeSet<u32> = placed.iter().map(|p| p.cell).collect();
     if !measured.is_empty() {
         for r in control.measure(&measured, &cfg.robot_bodies)? {
@@ -934,11 +835,7 @@ fn add_object(
             }
         }
     }
-    let mut candidates: Vec<u32> = cells
-        .iter()
-        .copied()
-        .filter(|c| !taken.contains(c))
-        .collect();
+    let mut candidates: Vec<u32> = cells.iter().copied().filter(|c| !taken.contains(c)).collect();
     for _ in 0..=cfg.place_retries {
         if candidates.is_empty() {
             break;
@@ -948,23 +845,11 @@ fn add_object(
         let yaw_deg = cfg.angle_choices_deg[k as usize];
         let target = on_surface(&cfg.demonstrator, spec, cell);
         let contacts = control.set_pose(&spec.body, target, heading_quat(spec, yaw_deg))?;
-        if contacts
-            .iter()
-            .all(|c| c.penetration_mm <= cfg.max_penetration_mm)
-        {
-            placed.push(PlacedObject {
-                object,
-                cell,
-                yaw_deg,
-            });
+        if contacts.iter().all(|c| c.penetration_mm <= cfg.max_penetration_mm) {
+            placed.push(PlacedObject { object, cell, yaw_deg });
             // Read the pose back right after placing.
-            let reading = control
-                .measure(&[spec], &cfg.robot_bodies)?
-                .into_iter()
-                .next();
-            let measured_mm = reading
-                .as_ref()
-                .map(|r| [r.position_mm[0], r.position_mm[1]]);
+            let reading = control.measure(&[spec], &cfg.robot_bodies)?.into_iter().next();
+            let measured_mm = reading.as_ref().map(|r| [r.position_mm[0], r.position_mm[1]]);
             let measured_yaw_deg = reading.as_ref().and_then(|r| r.yaw_deg);
             let pose = PlacementPose {
                 requested_mm: [target[0], target[1]],
@@ -972,16 +857,13 @@ fn add_object(
                 measured_mm,
                 measured_yaw_deg,
                 position_error_mm: measured_mm.map(|m| (m[0] - target[0]).hypot(m[1] - target[1])),
-                yaw_error_deg: measured_yaw_deg
-                    .map(|m| circular_diff_deg(m, yaw_deg, spec.symmetry_period_deg)),
+                yaw_error_deg: measured_yaw_deg.map(|m| circular_diff_deg(m, yaw_deg, spec.symmetry_period_deg)),
             };
             return Ok((cell, yaw_deg, pose));
         }
         park(control, spec)?;
     }
-    Err(TrainerError::Runtime(
-        "no free cell accepted the placement without overlap".to_string(),
-    ))
+    Err(TrainerError::Runtime("no free cell accepted the placement without overlap".to_string()))
 }
 
 fn turns_spec() -> TableSpec {
@@ -1105,17 +987,11 @@ pub fn run_arrangement_phase(
     data: Option<&mut (dyn RunDataSink + '_)>,
 ) -> Result<(ArrangementPhaseReport, ResumeExport), TrainerError> {
     if run.phase != "train" && run.phase != "test" {
-        return Err(TrainerError::Config(
-            "arrangement phase must be train or test".to_string(),
-        ));
+        return Err(TrainerError::Config("arrangement phase must be train or test".to_string()));
     }
     cfg.validate()?;
     let split = HeldOutSplit::new(cfg)?;
-    let seeds = if run.phase == "train" {
-        &cfg.train_seeds
-    } else {
-        &cfg.test_seeds
-    };
+    let seeds = if run.phase == "train" { &cfg.train_seeds } else { &cfg.test_seeds };
     let train_affect = run.phase == "train";
     let outcome = run_phase_loop(
         &PhaseSpec {
@@ -1192,12 +1068,7 @@ impl ArrangementControl for HttpArrangementControl {
         self.http.command(&body).map(|_| ())
     }
 
-    fn set_pose(
-        &mut self,
-        body: &str,
-        position_mm: [f64; 3],
-        quat: [f64; 4],
-    ) -> Result<Vec<PoseContact>, TrainerError> {
+    fn set_pose(&mut self, body: &str, position_mm: [f64; 3], quat: [f64; 4]) -> Result<Vec<PoseContact>, TrainerError> {
         let reply = self.http.command(&serde_json::json!({
             "action": "set_body_pose",
             "body": body,
@@ -1211,36 +1082,23 @@ impl ArrangementControl for HttpArrangementControl {
         list.iter()
             .map(|c| {
                 Ok(PoseContact {
-                    body: c
-                        .get("body")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
+                    body: c.get("body").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                     penetration_mm: c
                         .get("penetration_mm")
                         .and_then(serde_json::Value::as_f64)
-                        .ok_or_else(|| {
-                            TrainerError::Runtime("contact has no penetration_mm".into())
-                        })?,
+                        .ok_or_else(|| TrainerError::Runtime("contact has no penetration_mm".into()))?,
                 })
             })
             .collect()
     }
 
-    fn measure(
-        &mut self,
-        objects: &[&ObjectSpec],
-        robot_bodies: &[String],
-    ) -> Result<Vec<ObjectReading>, TrainerError> {
+    fn measure(&mut self, objects: &[&ObjectSpec], robot_bodies: &[String]) -> Result<Vec<ObjectReading>, TrainerError> {
         let names: Vec<&str> = objects.iter().map(|o| o.body.as_str()).collect();
         let forward: serde_json::Map<String, serde_json::Value> = objects
             .iter()
             .map(|o| (o.body.clone(), serde_json::json!(o.forward_axis_local)))
             .collect();
-        let contacts: Vec<serde_json::Value> = names
-            .iter()
-            .map(|n| serde_json::json!({"a": [n], "b": robot_bodies}))
-            .collect();
+        let contacts: Vec<serde_json::Value> = names.iter().map(|n| serde_json::json!({"a": [n], "b": robot_bodies})).collect();
         let reply = self.http.command(&serde_json::json!({
             "action": "measure",
             "bodies": names,
@@ -1251,9 +1109,7 @@ impl ArrangementControl for HttpArrangementControl {
             .get("contacts")
             .and_then(serde_json::Value::as_array)
             .filter(|s| s.len() == objects.len())
-            .ok_or_else(|| {
-                TrainerError::Runtime("measure returned the wrong contact sets".into())
-            })?;
+            .ok_or_else(|| TrainerError::Runtime("measure returned the wrong contact sets".into()))?;
         objects
             .iter()
             .zip(sets)
@@ -1261,9 +1117,7 @@ impl ArrangementControl for HttpArrangementControl {
                 let b = reply
                     .get("bodies")
                     .and_then(|b| b.get(&o.body))
-                    .ok_or_else(|| {
-                        TrainerError::Runtime(format!("measure has no body {}", o.body))
-                    })?;
+                    .ok_or_else(|| TrainerError::Runtime(format!("measure has no body {}", o.body)))?;
                 let pos = b
                     .get("pos")
                     .and_then(serde_json::Value::as_array)
@@ -1277,18 +1131,9 @@ impl ArrangementControl for HttpArrangementControl {
                         .and_then(|h| h.get("yaw_rad"))
                         .and_then(serde_json::Value::as_f64)
                         .map(f64::to_degrees),
-                    tilt_rad: b
-                        .get("tilt_rad")
-                        .and_then(serde_json::Value::as_f64)
-                        .unwrap_or(0.0),
-                    up_extent: b
-                        .get("up_extent")
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string),
-                    robot_contact: set
-                        .get("touching")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false),
+                    tilt_rad: b.get("tilt_rad").and_then(serde_json::Value::as_f64).unwrap_or(0.0),
+                    up_extent: b.get("up_extent").and_then(|v| v.as_str()).map(str::to_string),
+                    robot_contact: set.get("touching").and_then(|v| v.as_bool()).unwrap_or(false),
                 })
             })
             .collect()
@@ -1422,12 +1267,10 @@ mod tests {
             if key != self.last_demo {
                 self.last_demo = key;
                 self.turn_changes += 1;
-                let wrong = self.copier == Copier::OddTurnsWrongAngle
-                    && self.turn_changes.is_multiple_of(2);
+                let wrong = self.copier == Copier::OddTurnsWrongAngle && self.turn_changes.is_multiple_of(2);
                 self.truth.push(!wrong || demo.is_empty());
             }
-            let wrong =
-                self.copier == Copier::OddTurnsWrongAngle && self.turn_changes.is_multiple_of(2);
+            let wrong = self.copier == Copier::OddTurnsWrongAngle && self.turn_changes.is_multiple_of(2);
             let cfg = self.cfg.clone();
             for (k, o) in cfg.copier_objects.iter().enumerate() {
                 let b = self.bodies.get_mut(&o.body).unwrap();
@@ -1448,12 +1291,7 @@ mod tests {
         fn begin(&mut self, _s: u64, _k: Option<&str>) -> Result<(), TrainerError> {
             Ok(())
         }
-        fn set_pose(
-            &mut self,
-            body: &str,
-            p: [f64; 3],
-            q: [f64; 4],
-        ) -> Result<Vec<PoseContact>, TrainerError> {
+        fn set_pose(&mut self, body: &str, p: [f64; 3], q: [f64; 4]) -> Result<Vec<PoseContact>, TrainerError> {
             let mut w = self.0.borrow_mut();
             let spec = w
                 .cfg
@@ -1465,10 +1303,7 @@ mod tests {
                 .clone();
             let heading = 2.0 * q[3].atan2(q[0]).to_degrees() + spec.base_heading_deg();
             // Overlap with any other body within 10 mm in the plane.
-            let crowded = w
-                .bodies
-                .iter()
-                .any(|(n, b)| n != body && (b.pos[0] - p[0]).hypot(b.pos[1] - p[1]) < 10.0);
+            let crowded = w.bodies.iter().any(|(n, b)| n != body && (b.pos[0] - p[0]).hypot(b.pos[1] - p[1]) < 10.0);
             w.bodies.insert(
                 body.to_string(),
                 Body {
@@ -1487,11 +1322,7 @@ mod tests {
                 vec![]
             })
         }
-        fn measure(
-            &mut self,
-            objects: &[&ObjectSpec],
-            _r: &[String],
-        ) -> Result<Vec<ObjectReading>, TrainerError> {
+        fn measure(&mut self, objects: &[&ObjectSpec], _r: &[String]) -> Result<Vec<ObjectReading>, TrainerError> {
             let w = self.0.borrow();
             Ok(objects
                 .iter()
@@ -1516,12 +1347,7 @@ mod tests {
         world: Shared,
     }
 
-    fn run_with(
-        cfg: &ArrangementConfig,
-        copier: Copier,
-        phase: &str,
-        tweak: impl Fn(&mut World),
-    ) -> Run {
+    fn run_with(cfg: &ArrangementConfig, copier: Copier, phase: &str, tweak: impl Fn(&mut World)) -> Run {
         let world = new_world(cfg, copier);
         tweak(&mut world.borrow_mut());
         let mut control = FakeControl(world.clone());
@@ -1583,10 +1409,7 @@ mod tests {
     fn noop_copier_matches_no_add_turn() {
         for level in [MatchLevel::Count, MatchLevel::CellAndAngle] {
             let r = run_with(&config(level), Copier::NoOp, "train", |_| {});
-            let adds: Vec<_> = all_turns(&r)
-                .into_iter()
-                .filter(|t| t.action == TurnAction::Add)
-                .collect();
+            let adds: Vec<_> = all_turns(&r).into_iter().filter(|t| t.action == TurnAction::Add).collect();
             assert!(!adds.is_empty());
             assert_eq!(adds.iter().filter(|t| t.matched).count(), 0);
         }
@@ -1602,15 +1425,8 @@ mod tests {
         let turns = all_turns(&r);
         assert_eq!(turns.len(), 50);
         assert_eq!(w.truth.len(), 50);
-        let agree = turns
-            .iter()
-            .zip(&w.truth)
-            .filter(|(t, truth)| t.matched == **truth)
-            .count();
-        println!(
-            "scorer agrees with ground truth on {agree}/50 turns (steps {})",
-            w.steps
-        );
+        let agree = turns.iter().zip(&w.truth).filter(|(t, truth)| t.matched == **truth).count();
+        println!("scorer agrees with ground truth on {agree}/50 turns (steps {})", w.steps);
         assert_eq!(agree, 50);
     }
 
@@ -1636,57 +1452,35 @@ mod tests {
             cell: 4,
             yaw_deg: 1.0,
         }];
-        assert!(
-            regions_match(MatchLevel::CellAndAngle, &one, &got(179.0), 20.0),
-            "179 vs 1 at period 180"
-        );
+        assert!(regions_match(MatchLevel::CellAndAngle, &one, &got(179.0), 20.0), "179 vs 1 at period 180");
         let quarter = [CountedObject {
             cell: 4,
             yaw_deg: 89.0,
             period_deg: 90.0,
         }];
-        assert!(
-            regions_match(MatchLevel::CellAndAngle, &one, &quarter, 20.0),
-            "89 vs 1 at period 90"
-        );
+        assert!(regions_match(MatchLevel::CellAndAngle, &one, &quarter, 20.0), "89 vs 1 at period 90");
         let wrong_cell = [CountedObject {
             cell: 5,
             yaw_deg: 10.0,
             period_deg: 180.0,
         }];
-        assert!(!regions_match(
-            MatchLevel::CellAndAngle,
-            &want,
-            &wrong_cell,
-            20.0
-        ));
+        assert!(!regions_match(MatchLevel::CellAndAngle, &want, &wrong_cell, 20.0));
         assert!(regions_match(MatchLevel::Count, &want, &wrong_cell, 20.0));
     }
 
     #[test]
     fn held_object_does_not_score() {
         for level in [MatchLevel::Count, MatchLevel::CellAndAngle] {
-            let r = run_with(&config(level), Copier::Exact, "train", |w| {
-                w.hold_all = true
-            });
-            let adds = all_turns(&r)
-                .into_iter()
-                .filter(|t| t.action == TurnAction::Add);
+            let r = run_with(&config(level), Copier::Exact, "train", |w| w.hold_all = true);
+            let adds = all_turns(&r).into_iter().filter(|t| t.action == TurnAction::Add);
             assert_eq!(adds.filter(|t| t.matched).count(), 0);
         }
     }
 
     #[test]
     fn tilted_object_fails_level_two() {
-        let r = run_with(
-            &config(MatchLevel::CellAndAngle),
-            Copier::Exact,
-            "train",
-            |w| w.tilt_all = true,
-        );
-        let adds = all_turns(&r)
-            .into_iter()
-            .filter(|t| t.action == TurnAction::Add);
+        let r = run_with(&config(MatchLevel::CellAndAngle), Copier::Exact, "train", |w| w.tilt_all = true);
+        let adds = all_turns(&r).into_iter().filter(|t| t.action == TurnAction::Add);
         assert_eq!(adds.filter(|t| t.matched).count(), 0);
     }
 
@@ -1698,16 +1492,9 @@ mod tests {
         assert_eq!(split, HeldOutSplit::new(&cfg).unwrap(), "deterministic");
         assert!(!split.test_cells.is_empty() && !split.test_angles.is_empty());
         let test = run_with(&cfg, Copier::Exact, "test", |_| {});
-        assert!(
-            test.affects.is_empty(),
-            "test phase wrote {} signals",
-            test.affects.len()
-        );
+        assert!(test.affects.is_empty(), "test phase wrote {} signals", test.affects.len());
         for t in all_turns(&test) {
-            assert!(
-                split.test_cells.contains(&t.cell),
-                "test turn used a train cell"
-            );
+            assert!(split.test_cells.contains(&t.cell), "test turn used a train cell");
         }
         let train = run_with(&cfg, Copier::Exact, "train", |_| {});
         assert_eq!(train.affects.len(), 50);
@@ -1745,10 +1532,7 @@ mod tests {
                 }
             }
         });
-        let adds: Vec<_> = all_turns(&r)
-            .into_iter()
-            .filter(|t| t.action == TurnAction::Add)
-            .collect();
+        let adds: Vec<_> = all_turns(&r).into_iter().filter(|t| t.action == TurnAction::Add).collect();
         assert!(!adds.is_empty());
         assert!(adds.iter().all(|t| t.cell == free));
     }
@@ -1783,14 +1567,11 @@ mod tests {
     #[test]
     fn count_level_passes_only_when_every_test_turn_matched() {
         let req = request_for(MatchLevel::Count);
-        let pass =
-            arrangement_phase_verdict(&phase_of(10, 10, MatchLevel::Count), true, Some(&req))
-                .unwrap();
+        let pass = arrangement_phase_verdict(&phase_of(10, 10, MatchLevel::Count), true, Some(&req)).unwrap();
         assert!(pass.passed);
         assert_eq!((pass.attempts, pass.successes), (10, 10));
         assert!(pass.rule.contains("judged turns"), "{}", pass.rule);
-        let fail = arrangement_phase_verdict(&phase_of(9, 10, MatchLevel::Count), true, Some(&req))
-            .unwrap();
+        let fail = arrangement_phase_verdict(&phase_of(9, 10, MatchLevel::Count), true, Some(&req)).unwrap();
         assert!(!fail.passed);
     }
 
@@ -1820,19 +1601,10 @@ mod tests {
         for level in [MatchLevel::Count, MatchLevel::CellAndAngle] {
             let r = run_with(&config(level), Copier::NoOp, "test", |_| {});
             let turns = all_turns(&r);
-            let removes: Vec<_> = turns
-                .iter()
-                .filter(|t| t.action == TurnAction::Remove)
-                .collect();
+            let removes: Vec<_> = turns.iter().filter(|t| t.action == TurnAction::Remove).collect();
             assert!(!removes.is_empty());
-            assert!(
-                removes.iter().all(|t| !t.judged),
-                "a remove on an empty copier area is not judged"
-            );
-            assert!(turns
-                .iter()
-                .filter(|t| t.action == TurnAction::Add)
-                .all(|t| t.judged));
+            assert!(removes.iter().all(|t| !t.judged), "a remove on an empty copier area is not judged");
+            assert!(turns.iter().filter(|t| t.action == TurnAction::Add).all(|t| t.judged));
             assert_eq!(turns.iter().filter(|t| t.judged && t.matched).count(), 0);
             let m = r.report.metrics();
             assert_eq!(m["turn_match_rate"], 0.0, "{level:?}");
@@ -1848,10 +1620,7 @@ mod tests {
     fn a_remove_with_a_matching_copier_object_is_judged() {
         for level in [MatchLevel::Count, MatchLevel::CellAndAngle] {
             let r = run_with(&config(level), Copier::Exact, "test", |_| {});
-            let removes: Vec<_> = all_turns(&r)
-                .into_iter()
-                .filter(|t| t.action == TurnAction::Remove)
-                .collect();
+            let removes: Vec<_> = all_turns(&r).into_iter().filter(|t| t.action == TurnAction::Remove).collect();
             assert!(!removes.is_empty());
             assert!(removes.iter().all(|t| t.judged && t.matched), "{level:?}");
         }
@@ -1878,28 +1647,15 @@ mod tests {
         assert!(v.passed);
         assert_eq!((v.attempts, v.successes), (10, 8));
         let mut only_unjudged = phase_of(0, 3, level);
-        only_unjudged.attempts[0]
-            .turns
-            .iter_mut()
-            .for_each(|t| t.judged = false);
-        assert!(
-            arrangement_phase_verdict(&only_unjudged, true, Some(&request_for(level))).is_none()
-        );
+        only_unjudged.attempts[0].turns.iter_mut().for_each(|t| t.judged = false);
+        assert!(arrangement_phase_verdict(&only_unjudged, true, Some(&request_for(level))).is_none());
         assert_eq!(only_unjudged.metrics()["turn_match_rate"], 0.0);
     }
 
     #[test]
     fn placement_pose_columns_hold_requested_measured_and_errors() {
-        let r = run_with(
-            &config(MatchLevel::CellAndAngle),
-            Copier::Exact,
-            "train",
-            |_| {},
-        );
-        let adds: Vec<_> = all_turns(&r)
-            .into_iter()
-            .filter(|t| t.action == TurnAction::Add)
-            .collect();
+        let r = run_with(&config(MatchLevel::CellAndAngle), Copier::Exact, "train", |_| {});
+        let adds: Vec<_> = all_turns(&r).into_iter().filter(|t| t.action == TurnAction::Add).collect();
         for t in &adds {
             let p = t.placement.as_ref().expect("add turns carry a pose");
             assert!(p.position_error_mm.unwrap() < 1e-6);

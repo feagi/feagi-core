@@ -22,17 +22,11 @@ pub(crate) type BandMagnitudes = Vec<f32>;
 
 /// Refuses settings the analyser can't work with.
 pub(crate) fn check_settings(config: &SpectralSequenceScoreConfig) -> Result<(), TrainerError> {
-    let bad = |message: String| {
-        Err(TrainerError::Config(format!(
-            "spectral score analyser: {message}"
-        )))
-    };
+    let bad = |message: String| Err(TrainerError::Config(format!("spectral score analyser: {message}")));
     if config.sample_rate_hz == 0 {
         return bad("Audio sample rate must be greater than 0 Hz".to_string());
     }
-    if !config.window_size.is_power_of_two()
-        || !(MIN_WINDOW_SIZE..=MAX_WINDOW_SIZE).contains(&config.window_size)
-    {
+    if !config.window_size.is_power_of_two() || !(MIN_WINDOW_SIZE..=MAX_WINDOW_SIZE).contains(&config.window_size) {
         return bad(format!(
             "Audio window size {} must be a power of two between {MIN_WINDOW_SIZE} and {MAX_WINDOW_SIZE}",
             config.window_size
@@ -58,10 +52,7 @@ pub(crate) fn check_settings(config: &SpectralSequenceScoreConfig) -> Result<(),
         ));
     }
     if config.band_count == 0 || config.band_count > MAX_BAND_COUNT {
-        return bad(format!(
-            "Audio column count {} must be between 1 and {MAX_BAND_COUNT}",
-            config.band_count
-        ));
+        return bad(format!("Audio column count {} must be between 1 and {MAX_BAND_COUNT}", config.band_count));
     }
     if config.min_frequency_hz == 0 {
         return bad("Logarithmic audio minimum frequency must be above 0 Hz".to_string());
@@ -103,9 +94,7 @@ impl RadixTwoFft {
             sin_table.push(angle.sin() as f32);
         }
         let bits = size.trailing_zeros();
-        let bit_reverse = (0..size)
-            .map(|index| index.reverse_bits() >> (usize::BITS - bits))
-            .collect();
+        let bit_reverse = (0..size).map(|index| index.reverse_bits() >> (usize::BITS - bits)).collect();
         Self {
             size,
             cos_table,

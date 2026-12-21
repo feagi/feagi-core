@@ -14,8 +14,8 @@ mod wfdb;
 mod window;
 
 pub use config::{
-    IncompleteWindowPolicy, TimeSeriesNormalize, TimeSeriesPackageConfig, TimeSeriesPresentation,
-    TimeSeriesSourceKind, TimeSeriesWindowConfig, UnknownLabelPolicy, WfdbChannelMap,
+    IncompleteWindowPolicy, TimeSeriesNormalize, TimeSeriesPackageConfig, TimeSeriesPresentation, TimeSeriesSourceKind, TimeSeriesWindowConfig,
+    UnknownLabelPolicy, WfdbChannelMap,
 };
 pub use encoded_preview::EncodedWindowPreview;
 pub use preview::{PreviewClassCount, TimeSeriesPreview, TimeSeriesPreviewFrame};
@@ -27,10 +27,7 @@ use std::path::Path;
 use crate::adapters::time_series::corpus::AnalogEpisode;
 use crate::adapters::time_series::stream_episode::episode_stream_sample;
 use crate::adapters::time_series::window::{window_event, EpisodeScale};
-use crate::contracts::common::{
-    ContentHash, DatasetAssetId, DatasetVersionId, MetadataValue, Modality, OutputType, PluginId,
-    PluginRef,
-};
+use crate::contracts::common::{ContentHash, DatasetAssetId, DatasetVersionId, MetadataValue, Modality, OutputType, PluginId, PluginRef};
 use crate::contracts::dataset_manifest::SCHEMA_VERSION as MANIFEST_SCHEMA_VERSION;
 use crate::contracts::{DatasetManifest, IRSample, SplitDescriptor};
 use crate::error::TrainerError;
@@ -42,15 +39,11 @@ pub const SKIPPED_FLAT_WINDOWS_KEY: &str = "skipped_flat_windows";
 
 /// Per-episode range for `MinMaxPerEpisode`, `None` for other modes. Shared by ingest and the
 /// encoded preview.
-fn episode_range_for(
-    config: &TimeSeriesPackageConfig,
-    episode: &AnalogEpisode,
-) -> Result<Option<(f64, f64)>, TrainerError> {
+fn episode_range_for(config: &TimeSeriesPackageConfig, episode: &AnalogEpisode) -> Result<Option<(f64, f64)>, TrainerError> {
     if config.normalize != TimeSeriesNormalize::MinMaxPerEpisode {
         return Ok(None);
     }
-    preview::streamed_value_range(std::slice::from_ref(episode), &config.window.stream_ids)
-        .map(Some)
+    preview::streamed_value_range(std::slice::from_ref(episode), &config.window.stream_ids).map(Some)
 }
 
 /// What a load depends on. Window, normalize and feature settings are applied at preview time and
@@ -88,9 +81,7 @@ impl TimeSeriesPackageAdapter {
 
     fn root<'a>(&self, source: &'a DatasetSource) -> Result<&'a Path, TrainerError> {
         if source.uri.is_empty() {
-            return Err(TrainerError::Config(
-                "time-series source uri must be a filesystem directory".to_string(),
-            ));
+            return Err(TrainerError::Config("time-series source uri must be a filesystem directory".to_string()));
         }
         Ok(Path::new(&source.uri))
     }
@@ -104,23 +95,13 @@ impl TimeSeriesPackageAdapter {
     }
 
     /// Loads the corpus and returns one page of raw event windows.
-    pub fn preview(
-        &self,
-        source: &DatasetSource,
-        frame_offset: usize,
-        frame_count: usize,
-    ) -> Result<TimeSeriesPreview, TrainerError> {
+    pub fn preview(&self, source: &DatasetSource, frame_offset: usize, frame_count: usize) -> Result<TimeSeriesPreview, TrainerError> {
         let loaded = self.load_series(source)?;
         self.preview_from(&loaded, frame_offset, frame_count)
     }
 
     /// One page of raw event windows from an already loaded corpus.
-    pub fn preview_from(
-        &self,
-        loaded: &LoadedTimeSeries,
-        frame_offset: usize,
-        frame_count: usize,
-    ) -> Result<TimeSeriesPreview, TrainerError> {
+    pub fn preview_from(&self, loaded: &LoadedTimeSeries, frame_offset: usize, frame_count: usize) -> Result<TimeSeriesPreview, TrainerError> {
         self.check_loaded(loaded)?;
         preview::preview_episodes(&loaded.episodes, &self.config, frame_offset, frame_count)
     }
@@ -177,16 +158,10 @@ impl TimeSeriesPackageAdapter {
 
     /// Config with the dataset-wide range resolved when the normalize mode needs it.
     /// The one place the dataset range is set up, shared by ingest and the encoded preview.
-    fn config_with_dataset_range(
-        &self,
-        episodes: &[AnalogEpisode],
-    ) -> Result<TimeSeriesPackageConfig, TrainerError> {
+    fn config_with_dataset_range(&self, episodes: &[AnalogEpisode]) -> Result<TimeSeriesPackageConfig, TrainerError> {
         let mut config = self.config.clone();
         if config.normalize == TimeSeriesNormalize::MinMaxDataset {
-            config.dataset_unit_range = Some(preview::streamed_value_range(
-                episodes,
-                &config.window.stream_ids,
-            )?);
+            config.dataset_unit_range = Some(preview::streamed_value_range(episodes, &config.window.stream_ids)?);
         }
         Ok(config)
     }
@@ -206,15 +181,7 @@ impl TimeSeriesPackageAdapter {
                 for episode in episodes {
                     scale.episode_range = episode_range_for(&config, episode)?;
                     for (ordinal, event) in episode.events.iter().enumerate() {
-                        if let Some(sample) = window_event(
-                            episode,
-                            event,
-                            ordinal,
-                            &config,
-                            dataset_version_id,
-                            &source.uri,
-                            &mut scale,
-                        )? {
+                        if let Some(sample) = window_event(episode, event, ordinal, &config, dataset_version_id, &source.uri, &mut scale)? {
                             samples.push(sample);
                         }
                     }
@@ -222,13 +189,7 @@ impl TimeSeriesPackageAdapter {
             }
             TimeSeriesPresentation::StreamInfer => {
                 for episode in episodes {
-                    if let Some(sample) = episode_stream_sample(
-                        episode,
-                        &config,
-                        dataset_version_id,
-                        &source.uri,
-                        &mut flat_skips,
-                    )? {
+                    if let Some(sample) = episode_stream_sample(episode, &config, dataset_version_id, &source.uri, &mut flat_skips)? {
                         samples.push(sample);
                     }
                 }
@@ -241,11 +202,7 @@ impl TimeSeriesPackageAdapter {
                 flat_skips + scale.flat_skips
             )));
         }
-        let samples = crate::adapters::class_keep::apply_class_keep_percents(
-            samples,
-            &self.config.class_keep_percents,
-            &self.config.class_labels,
-        )?;
+        let samples = crate::adapters::class_keep::apply_class_keep_percents(samples, &self.config.class_keep_percents, &self.config.class_labels)?;
         let samples = crate::adapters::class_keep::apply_balanced_max_samples(
             samples,
             self.config.max_samples,
@@ -270,10 +227,7 @@ impl AdapterPlugin for TimeSeriesPackageAdapter {
         let version_id = DatasetVersionId(format!("{}@{fingerprint}", self.config.dataset_name));
         let (samples, flat_skips) = self.emit_samples(source, &episodes, &version_id)?;
         let mut metadata = std::collections::BTreeMap::new();
-        metadata.insert(
-            SKIPPED_FLAT_WINDOWS_KEY.to_string(),
-            MetadataValue::Int(flat_skips as i64),
-        );
+        metadata.insert(SKIPPED_FLAT_WINDOWS_KEY.to_string(), MetadataValue::Int(flat_skips as i64));
         Ok(DatasetManifest {
             schema_version: MANIFEST_SCHEMA_VERSION,
             dataset_version_id: version_id,
@@ -296,16 +250,10 @@ impl AdapterPlugin for TimeSeriesPackageAdapter {
     fn validate(&self, manifest: &DatasetManifest) -> Result<ValidationReport, TrainerError> {
         let mut issues = Vec::new();
         if manifest.modality != Modality::TimeSeries {
-            issues.push(format!(
-                "modality {:?} is not TimeSeries",
-                manifest.modality
-            ));
+            issues.push(format!("modality {:?} is not TimeSeries", manifest.modality));
         }
         if manifest.output_type != OutputType::Class {
-            issues.push(format!(
-                "output_type {:?} is not Class",
-                manifest.output_type
-            ));
+            issues.push(format!("output_type {:?} is not Class", manifest.output_type));
         }
         if manifest.splits.iter().all(|split| split.sample_count == 0) {
             issues.push("all splits have zero samples".to_string());
@@ -316,38 +264,28 @@ impl AdapterPlugin for TimeSeriesPackageAdapter {
         })
     }
 
-    fn stream(
-        &self,
-        source: &DatasetSource,
-        split: &crate::contracts::SplitId,
-    ) -> Result<Vec<IRSample>, TrainerError> {
+    fn stream(&self, source: &DatasetSource, split: &crate::contracts::SplitId) -> Result<Vec<IRSample>, TrainerError> {
         if split != &self.config.split_id {
             return Err(TrainerError::Parse(format!("unknown split '{}'", split.0)));
         }
         let episodes = self.load_episodes(source)?;
         let fingerprint = Self::fingerprint(&episodes);
         let version_id = DatasetVersionId(format!("{}@{fingerprint}", self.config.dataset_name));
-        self.emit_samples(source, &episodes, &version_id)
-            .map(|(samples, _)| samples)
+        self.emit_samples(source, &episodes, &version_id).map(|(samples, _)| samples)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapters::time_series::config::{
-        IncompleteWindowPolicy, TimeSeriesNormalize, TimeSeriesWindowConfig, UnknownLabelPolicy,
-    };
+    use crate::adapters::time_series::config::{IncompleteWindowPolicy, TimeSeriesNormalize, TimeSeriesWindowConfig, UnknownLabelPolicy};
     use crate::contracts::ir_sample::Payload;
     use crate::contracts::{Split, SplitId};
     use std::collections::BTreeMap;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("time")
-            .as_nanos();
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("time").as_nanos();
         let dir = std::env::temp_dir().join(format!("feagi-ts-{tag}-{nanos}"));
         std::fs::create_dir_all(&dir).expect("temp");
         dir
@@ -384,15 +322,7 @@ mod tests {
     fn package_discover_and_stream() {
         let dir = temp_dir("pkg");
         let samples: Vec<f32> = (0..20).map(|v| v as f32).collect();
-        package::write_test_package(
-            &dir,
-            360.0,
-            "rec0",
-            "lead_0",
-            &samples,
-            &[(8, "N"), (12, "V")],
-        )
-        .expect("write package");
+        package::write_test_package(&dir, 360.0, "rec0", "lead_0", &samples, &[(8, "N"), (12, "V")]).expect("write package");
         let adapter = TimeSeriesPackageAdapter::new(package_config());
         let source = DatasetSource {
             uri: dir.to_string_lossy().into_owned(),
@@ -403,9 +333,7 @@ mod tests {
         assert_eq!(manifest.splits[0].sample_count, 2);
         let report = adapter.validate(&manifest).expect("validate");
         assert!(report.passed);
-        let ir = adapter
-            .stream(&source, &SplitId("train".to_string()))
-            .expect("stream");
+        let ir = adapter.stream(&source, &SplitId("train".to_string())).expect("stream");
         assert_eq!(ir.len(), 2);
         match &ir[0].payload {
             Payload::TimeSeries { samples, .. } => assert_eq!(samples.len(), 5),
@@ -418,15 +346,7 @@ mod tests {
     fn class_keep_percents_keep_first_windows_per_class() {
         let dir = temp_dir("keep");
         let samples: Vec<f32> = (0..24).map(|v| v as f32).collect();
-        package::write_test_package(
-            &dir,
-            360.0,
-            "rec0",
-            "lead_0",
-            &samples,
-            &[(4, "N"), (8, "N"), (12, "V"), (16, "N")],
-        )
-        .expect("write package");
+        package::write_test_package(&dir, 360.0, "rec0", "lead_0", &samples, &[(4, "N"), (8, "N"), (12, "V"), (16, "N")]).expect("write package");
         let mut config = package_config();
         config.class_keep_percents.insert("N".to_string(), 50);
         config.class_keep_percents.insert("V".to_string(), 100);
@@ -435,15 +355,11 @@ mod tests {
             uri: dir.to_string_lossy().into_owned(),
             bytes: Vec::new(),
         };
-        let ir = adapter
-            .stream(&source, &SplitId("train".to_string()))
-            .expect("stream");
+        let ir = adapter.stream(&source, &SplitId("train".to_string())).expect("stream");
         let labels: Vec<_> = ir
             .iter()
             .map(|sample| match &sample.target {
-                Some(crate::contracts::TypedTarget::Class {
-                    label: Some(label), ..
-                }) => label.clone(),
+                Some(crate::contracts::TypedTarget::Class { label: Some(label), .. }) => label.clone(),
                 other => panic!("unexpected {other:?}"),
             })
             .collect();
@@ -500,9 +416,7 @@ mod tests {
             uri: dir.to_string_lossy().into_owned(),
             bytes: Vec::new(),
         };
-        let ir = adapter
-            .stream(&source, &SplitId("train".to_string()))
-            .expect("stream");
+        let ir = adapter.stream(&source, &SplitId("train".to_string())).expect("stream");
         assert_eq!(ir.len(), 2);
         let preview = adapter.preview(&source, 0, 2).expect("preview");
         assert_eq!(preview.record_id, "100");
@@ -517,15 +431,7 @@ mod tests {
         let dir = temp_dir("flat");
         let mut samples = vec![1.0_f32; 10];
         samples.extend((0..10).map(|v| v as f32));
-        package::write_test_package(
-            &dir,
-            360.0,
-            "rec0",
-            "lead_0",
-            &samples,
-            &[(5, "N"), (15, "V")],
-        )
-        .expect("write package");
+        package::write_test_package(&dir, 360.0, "rec0", "lead_0", &samples, &[(5, "N"), (15, "V")]).expect("write package");
         let adapter = TimeSeriesPackageAdapter::new(package_config());
         let source = DatasetSource {
             uri: dir.to_string_lossy().into_owned(),
@@ -533,10 +439,7 @@ mod tests {
         };
         let manifest = adapter.discover(&source).expect("discover");
         assert_eq!(manifest.splits[0].sample_count, 1);
-        assert_eq!(
-            manifest.metadata.get(SKIPPED_FLAT_WINDOWS_KEY),
-            Some(&MetadataValue::Int(1))
-        );
+        assert_eq!(manifest.metadata.get(SKIPPED_FLAT_WINDOWS_KEY), Some(&MetadataValue::Int(1)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

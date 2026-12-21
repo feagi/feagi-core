@@ -61,11 +61,7 @@ impl MetricPackPlugin for SegmentationMetricPack {
         }
     }
 
-    fn evaluate(
-        &self,
-        predictions: &[TypedPrediction],
-        targets: &[TypedTarget],
-    ) -> Result<MetricResult, TrainerError> {
+    fn evaluate(&self, predictions: &[TypedPrediction], targets: &[TypedTarget]) -> Result<MetricResult, TrainerError> {
         if predictions.len() != targets.len() {
             return Err(TrainerError::Evaluation(format!(
                 "prediction/target length mismatch: {} vs {}",
@@ -74,9 +70,7 @@ impl MetricPackPlugin for SegmentationMetricPack {
             )));
         }
         if predictions.is_empty() {
-            return Err(TrainerError::Evaluation(
-                "cannot evaluate an empty prediction set".to_string(),
-            ));
+            return Err(TrainerError::Evaluation("cannot evaluate an empty prediction set".to_string()));
         }
 
         let mut correct = 0_u64;
@@ -111,9 +105,7 @@ impl MetricPackPlugin for SegmentationMetricPack {
         }
 
         if total == 0 {
-            return Err(TrainerError::Evaluation(
-                "no labeled pixels after applying ignore_label".to_string(),
-            ));
+            return Err(TrainerError::Evaluation("no labeled pixels after applying ignore_label".to_string()));
         }
 
         let pixel_accuracy = correct as f64 / total as f64;
@@ -130,19 +122,12 @@ impl MetricPackPlugin for SegmentationMetricPack {
             iou_sum += tp as f64 / denom as f64;
             iou_count += 1;
         }
-        let mean_iou = if iou_count > 0 {
-            iou_sum / iou_count as f64
-        } else {
-            0.0
-        };
+        let mean_iou = if iou_count > 0 { iou_sum / iou_count as f64 } else { 0.0 };
 
         Ok(MetricResult {
-            metrics: [
-                ("pixel_accuracy".to_string(), pixel_accuracy),
-                ("mean_iou".to_string(), mean_iou),
-            ]
-            .into_iter()
-            .collect(),
+            metrics: [("pixel_accuracy".to_string(), pixel_accuracy), ("mean_iou".to_string(), mean_iou)]
+                .into_iter()
+                .collect(),
             confusion: None,
         })
     }
@@ -175,9 +160,7 @@ mod tests {
     fn perfect_mask_scores_one() {
         let pack = SegmentationMetricPack::new();
         let labels = vec![0, 1, 2, 3];
-        let result = pack
-            .evaluate(&[mask(&labels)], &[target(&labels)])
-            .expect("evaluate");
+        let result = pack.evaluate(&[mask(&labels)], &[target(&labels)]).expect("evaluate");
         assert_eq!(result.metrics["pixel_accuracy"], 1.0);
         assert_eq!(result.metrics["mean_iou"], 1.0);
     }
@@ -185,9 +168,7 @@ mod tests {
     #[test]
     fn half_wrong_pixel_accuracy() {
         let pack = SegmentationMetricPack::new();
-        let result = pack
-            .evaluate(&[mask(&[0, 0, 0, 0])], &[target(&[0, 1, 0, 0])])
-            .expect("evaluate");
+        let result = pack.evaluate(&[mask(&[0, 0, 0, 0])], &[target(&[0, 1, 0, 0])]).expect("evaluate");
         assert_eq!(result.metrics["pixel_accuracy"], 0.75);
     }
 
@@ -200,9 +181,7 @@ mod tests {
             labels: vec![0, UNPREDICTED_PIXEL, 1, 1],
             unpredicted_label: Some(UNPREDICTED_PIXEL),
         };
-        let result = pack
-            .evaluate(&[prediction], &[target(&[0, 0, 1, 1])])
-            .expect("evaluate");
+        let result = pack.evaluate(&[prediction], &[target(&[0, 0, 1, 1])]).expect("evaluate");
         assert_eq!(result.metrics["pixel_accuracy"], 0.75);
         // class 0: tp 1, fn 1 -> 0.5. class 1: tp 2 -> 1.0. No IoU entry for the silent label.
         assert_eq!(result.metrics["mean_iou"], 0.75);

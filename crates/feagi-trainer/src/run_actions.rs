@@ -21,11 +21,7 @@ pub enum ScheduledAction {
         psc_multiplier: f64,
     },
     /// Set one parameter of an area.
-    SetAreaParameter {
-        area: String,
-        key: String,
-        value: serde_json::Value,
-    },
+    SetAreaParameter { area: String, key: String, value: serde_json::Value },
     /// Force-fire `voxels` of an area on every FEAGI burst for `bursts` bursts, or for `seconds`
     /// of wall-clock time converted with the burst interval. Exactly one of the two is given.
     /// Nothing is stored, so there is nothing to restore; a hold in progress is stopped when the
@@ -168,9 +164,7 @@ impl ScheduledEvent {
             )));
         }
         if self.label.trim().is_empty() {
-            return Err(TrainerError::Config(
-                "scheduled event label must be non-empty".to_string(),
-            ));
+            return Err(TrainerError::Config("scheduled event label must be non-empty".to_string()));
         }
         let named = |what: &str, value: &str| {
             if value.trim().is_empty() {
@@ -183,11 +177,7 @@ impl ScheduledEvent {
             }
         };
         match &self.action {
-            ScheduledAction::SetMappingPsc {
-                src,
-                dst,
-                psc_multiplier,
-            } => {
+            ScheduledAction::SetMappingPsc { src, dst, psc_multiplier } => {
                 named("src", src)?;
                 named("dst", dst)?;
                 if !psc_multiplier.is_finite() {
@@ -258,8 +248,7 @@ impl ScheduledEvent {
                     )));
                 }
                 // The sample rate is known when the phase starts, which checks the upper limit.
-                crate::vibration_tracker::check_segment(&self.label, *frequency_hz, *cycles, 0.0)
-                    .map_err(TrainerError::Config)?;
+                crate::vibration_tracker::check_segment(&self.label, *frequency_hz, *cycles, 0.0).map_err(TrainerError::Config)?;
             }
             ScheduledAction::AttemptStart => {
                 return Err(TrainerError::Config(format!(
@@ -351,23 +340,12 @@ mod tests {
             action: push,
         };
         assert!(event.validate().is_ok());
-        if let ScheduledAction::BodyPush {
-            magnitude_fraction, ..
-        } = &mut event.action
-        {
+        if let ScheduledAction::BodyPush { magnitude_fraction, .. } = &mut event.action {
             *magnitude_fraction = 0.0;
         }
         assert!(event.validate().is_err());
         // m = 2 kg, g = 10, h = 0.5 m, heading along +X.
-        let (torque, force, nm) = body_push_wrench(
-            BodyPushKind::Torque,
-            BodyPushAxis::Forward,
-            0.1,
-            0.0,
-            2.0,
-            10.0,
-            0.5,
-        );
+        let (torque, force, nm) = body_push_wrench(BodyPushKind::Torque, BodyPushAxis::Forward, 0.1, 0.0, 2.0, 10.0, 0.5);
         assert!((nm - 0.1 * 2.0 * 10.0 * 0.5).abs() < 1e-12);
         assert_eq!(force, [0.0; 3]);
         // Forward = +X: the top tips toward +X, so the torque is about +Y (up x forward).
@@ -383,15 +361,7 @@ mod tests {
             0.5,
         );
         assert!((torque[0] + nm).abs() < 1e-12 && torque[1].abs() < 1e-12);
-        let (_, force, n) = body_push_wrench(
-            BodyPushKind::Force,
-            BodyPushAxis::Left,
-            0.25,
-            0.0,
-            2.0,
-            10.0,
-            0.5,
-        );
+        let (_, force, n) = body_push_wrench(BodyPushKind::Force, BodyPushAxis::Left, 0.25, 0.0, 2.0, 10.0, 0.5);
         assert!((n - 5.0).abs() < 1e-12 && (force[1] - 5.0).abs() < 1e-12);
     }
 
@@ -456,15 +426,11 @@ mod tests {
             serde_json::to_value(&event.action).unwrap(),
             json!({"type": "stimulate_area", "area": "src", "voxels": [[0, 0, 0], [1, 0, 2]], "bursts": 30})
         );
-        let with = |action: serde_json::Value| -> ScheduledEvent {
-            serde_json::from_value(json!({"at_s": 0.0, "label": "l", "action": action})).unwrap()
-        };
+        let with =
+            |action: serde_json::Value| -> ScheduledEvent { serde_json::from_value(json!({"at_s": 0.0, "label": "l", "action": action})).unwrap() };
         let stim = |extra: serde_json::Value| {
             let mut action = json!({"type": "stimulate_area", "area": "a", "voxels": [[0, 0, 0]]});
-            action
-                .as_object_mut()
-                .unwrap()
-                .extend(extra.as_object().unwrap().clone());
+            action.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
             with(action)
         };
         assert!(stim(json!({"seconds": 0.2})).validate().is_ok());
@@ -485,8 +451,6 @@ mod tests {
             voxels.clear();
         }
         assert!(empty.validate().is_err());
-        assert!(
-            serde_json::from_value::<ScheduledAction>(json!({"type": "attempt_start"})).is_err()
-        );
+        assert!(serde_json::from_value::<ScheduledAction>(json!({"type": "attempt_start"})).is_err());
     }
 }

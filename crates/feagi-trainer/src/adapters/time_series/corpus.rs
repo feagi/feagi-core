@@ -28,18 +28,13 @@ impl AnalogEpisode {
     /// Number of samples in each stream; errors if streams disagree or are empty.
     pub fn sample_count(&self) -> Result<u64, String> {
         let mut counts = self.streams.values().map(Vec::len);
-        let first = counts
-            .next()
-            .ok_or_else(|| format!("episode '{}': no streams", self.episode_id))?;
+        let first = counts.next().ok_or_else(|| format!("episode '{}': no streams", self.episode_id))?;
         if first == 0 {
             return Err(format!("episode '{}': empty stream", self.episode_id));
         }
         for len in counts {
             if len != first {
-                return Err(format!(
-                    "episode '{}': stream lengths differ",
-                    self.episode_id
-                ));
+                return Err(format!("episode '{}': stream lengths differ", self.episode_id));
             }
         }
         Ok(first as u64)

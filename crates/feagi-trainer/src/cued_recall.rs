@@ -264,8 +264,7 @@ pub struct PhaseBursts {
 impl CuedRecallConfig {
     /// Parses and validates the parts that need no brain.
     pub fn from_json(text: &str) -> Result<Self, TrainerError> {
-        let cfg: Self = serde_json::from_str(text)
-            .map_err(|e| TrainerError::Config(format!("cued recall config: {e}")))?;
+        let cfg: Self = serde_json::from_str(text).map_err(|e| TrainerError::Config(format!("cued recall config: {e}")))?;
         cfg.validate()?;
         Ok(cfg)
     }
@@ -303,10 +302,7 @@ impl CuedRecallConfig {
                 continue;
             }
             let Some(bin) = s.cue_bin else {
-                return cfg_err(format!(
-                    "slot {} needs a cue_bin (or a skip reason)",
-                    s.slot
-                ));
+                return cfg_err(format!("slot {} needs a cue_bin (or a skip reason)", s.slot));
             };
             if bin == p.cue.home_bin {
                 return cfg_err(format!("slot {} cue_bin {bin} equals home_bin", s.slot));
@@ -326,13 +322,8 @@ impl CuedRecallConfig {
         if !(frac(t.learned) && frac(t.unsure) && t.unsure <= t.learned) {
             return cfg_err("thresholds need 0 <= unsure <= learned <= 1");
         }
-        if !frac(t.follow_share)
-            || !frac(t.max_missed_burst_share)
-            || !(t.follow_s.is_finite() && t.follow_s > 0.0)
-        {
-            return cfg_err(
-                "follow_share and max_missed_burst_share are fractions; follow_s is > 0",
-            );
+        if !frac(t.follow_share) || !frac(t.max_missed_burst_share) || !(t.follow_s.is_finite() && t.follow_s > 0.0) {
+            return cfg_err("follow_share and max_missed_burst_share are fractions; follow_s is > 0");
         }
         if self.phases.is_empty() {
             return cfg_err("phases must not be empty");
@@ -371,10 +362,7 @@ pub struct CuedRecallPlan {
 
 /// Reads the refresh rate and area depths, then validates. Cue bins (slot and home) must be
 /// inside the cue area's depth; each joint's recall and robot-state strips must have equal depth.
-pub fn start<B: CuedRecallBrain>(
-    brain: &mut B,
-    config: CuedRecallConfig,
-) -> Result<CuedRecallPlan, TrainerError> {
+pub fn start<B: CuedRecallBrain>(brain: &mut B, config: CuedRecallConfig) -> Result<CuedRecallPlan, TrainerError> {
     config.validate()?;
     let hz = brain.burst_frequency_hz()?;
     let bursts = config.bursts(hz)?;
@@ -382,16 +370,12 @@ pub fn start<B: CuedRecallBrain>(
     let mut bins = vec![config.ports.cue.home_bin];
     bins.extend(config.active_slots().filter_map(|s| s.cue_bin));
     if let Some(bad) = bins.iter().find(|b| **b >= depth) {
-        return cfg_err(format!(
-            "cue bin {bad} is outside the cue area depth {depth}"
-        ));
+        return cfg_err(format!("cue bin {bad} is outside the cue area depth {depth}"));
     }
     for (r, s) in config.ports.recall.iter().zip(&config.ports.robot_state) {
         let (dr, ds) = (brain.area_depth(&r.area)?, brain.area_depth(&s.area)?);
         if dr != ds {
-            return cfg_err(format!(
-                "recall depth {dr} differs from robot_state depth {ds}"
-            ));
+            return cfg_err(format!("recall depth {dr} differs from robot_state depth {ds}"));
         }
     }
     Ok(CuedRecallPlan { config, hz, bursts })
@@ -404,12 +388,7 @@ pub fn joint_pattern(frame: &BurstFrame, strips: &[StripPort]) -> Option<Vec<u32
     strips
         .iter()
         .map(|s| {
-            let mut hits = frame
-                .fired
-                .get(&s.area)?
-                .iter()
-                .filter(|v| v[0] == s.x)
-                .map(|v| v[2]);
+            let mut hits = frame.fired.get(&s.area)?.iter().filter(|v| v[0] == s.x).map(|v| v[2]);
             let first = hits.next()?;
             hits.next().is_none().then_some(first)
         })
@@ -438,10 +417,7 @@ fn mode<T: Ord + Clone>(items: impl Iterator<Item = T>) -> Option<T> {
         *counts.entry(i).or_default() += 1;
     }
     // Highest count; ties go to the smallest pattern, so the result is deterministic.
-    counts
-        .into_iter()
-        .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))
-        .map(|(k, _)| k)
+    counts.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0))).map(|(k, _)| k)
 }
 
 /// The most common item and its count (ties go to the smallest item).
@@ -450,17 +426,12 @@ fn mode_count<T: Ord + Clone>(items: impl Iterator<Item = T>) -> Option<(T, u32)
     for i in items {
         *counts.entry(i).or_default() += 1;
     }
-    counts
-        .into_iter()
-        .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))
+    counts.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))
 }
 
 fn frames_checked(frames: Vec<BurstFrame>, want: u32) -> Result<Vec<BurstFrame>, TrainerError> {
     if frames.len() != want as usize {
-        return Err(TrainerError::Runtime(format!(
-            "brain returned {} frames for {want} bursts",
-            frames.len()
-        )));
+        return Err(TrainerError::Runtime(format!("brain returned {} frames for {want} bursts", frames.len())));
     }
     Ok(frames)
 }
@@ -572,10 +543,7 @@ pub struct SlotSamples {
 
 /// Learn, first step: releases every hold, holds the cue at the home bin without learning and
 /// reads the home reference. Skipped slots get their note here.
-pub fn run_learn_start<B: CuedRecallBrain>(
-    brain: &mut B,
-    plan: &CuedRecallPlan,
-) -> Result<LearnSession, TrainerError> {
+pub fn run_learn_start<B: CuedRecallBrain>(brain: &mut B, plan: &CuedRecallPlan) -> Result<LearnSession, TrainerError> {
     let cfg = &plan.config;
     let b = plan.bursts;
     let ports = &cfg.ports;
@@ -587,11 +555,7 @@ pub fn run_learn_start<B: CuedRecallBrain>(
     })?;
     let frames = frames_checked(brain.advance(b.prepare + b.hold)?, b.prepare + b.hold)?;
     let from = (b.prepare + b.settle) as usize;
-    session.home_robot_ref = mode(
-        frames[from..]
-            .iter()
-            .filter_map(|f| joint_pattern(f, &ports.robot_state)),
-    );
+    session.home_robot_ref = mode(frames[from..].iter().filter_map(|f| joint_pattern(f, &ports.robot_state)));
     for s in &cfg.slots {
         if let Some(reason) = &s.skip {
             session.results.push(LearnSlotResult {
@@ -608,11 +572,7 @@ pub fn run_learn_start<B: CuedRecallBrain>(
 /// `learn_enable` too for `hold` bursts and release it; the cue stays held. The caller may
 /// abandon the step on any error and call it again: it starts from its prepare step and leaves
 /// no state behind but the holds, which the caller releases.
-pub fn run_learn_slot<B: CuedRecallBrain>(
-    brain: &mut B,
-    plan: &CuedRecallPlan,
-    slot: u32,
-) -> Result<SlotSamples, TrainerError> {
+pub fn run_learn_slot<B: CuedRecallBrain>(brain: &mut B, plan: &CuedRecallPlan, slot: u32) -> Result<SlotSamples, TrainerError> {
     let cfg = &plan.config;
     let b = plan.bursts;
     let ports = &cfg.ports;
@@ -634,9 +594,7 @@ pub fn run_learn_slot<B: CuedRecallBrain>(
         })?;
         let frames = frames_checked(brain.advance(b.hold)?, b.hold)?;
         // Cue stays held; only learning is released.
-        brain.apply(&CueAction::ReleaseRole {
-            role: Role::LearnEnable,
-        })?;
+        brain.apply(&CueAction::ReleaseRole { role: Role::LearnEnable })?;
         for f in &frames[b.settle as usize..] {
             if let Some(r) = joint_pattern(f, &ports.robot_state) {
                 out.robots.push(r);
@@ -658,18 +616,9 @@ pub fn run_learn_finish<B: CuedRecallBrain>(
 ) -> Result<LearnSession, TrainerError> {
     brain.apply(&CueAction::ReleaseAll)?;
     for (slot, samples) in pooled {
-        match (
-            mode(samples.robots.into_iter()),
-            mode(samples.humans.into_iter()),
-        ) {
+        match (mode(samples.robots.into_iter()), mode(samples.humans.into_iter())) {
             (Some(robot_ref), Some(human_ref)) => {
-                session.refs.insert(
-                    slot,
-                    SlotRef {
-                        robot_ref,
-                        human_ref,
-                    },
-                );
+                session.refs.insert(slot, SlotRef { robot_ref, human_ref });
             }
             _ => session.results.push(LearnSlotResult {
                 slot,
@@ -679,14 +628,9 @@ pub fn run_learn_finish<B: CuedRecallBrain>(
         }
     }
     // Slots that cannot be told apart from home or from each other score 0.
-    let robots: Vec<(u32, Vec<u32>)> = session
-        .refs
-        .iter()
-        .map(|(k, r)| (*k, r.robot_ref.clone()))
-        .collect();
+    let robots: Vec<(u32, Vec<u32>)> = session.refs.iter().map(|(k, r)| (*k, r.robot_ref.clone())).collect();
     for (slot, r) in &robots {
-        let clash = session.home_robot_ref.as_ref() == Some(r)
-            || robots.iter().any(|(k, o)| k != slot && o == r);
+        let clash = session.home_robot_ref.as_ref() == Some(r) || robots.iter().any(|(k, o)| k != slot && o == r);
         session.results.push(LearnSlotResult {
             slot: *slot,
             robot_ref: Some(r.clone()),
@@ -699,10 +643,7 @@ pub fn run_learn_finish<B: CuedRecallBrain>(
 
 /// Learn, all served slots, in order: [`run_learn_start`], [`run_learn_slot`] per served slot,
 /// [`run_learn_finish`].
-pub fn run_learn<B: CuedRecallBrain>(
-    brain: &mut B,
-    plan: &CuedRecallPlan,
-) -> Result<LearnSession, TrainerError> {
+pub fn run_learn<B: CuedRecallBrain>(brain: &mut B, plan: &CuedRecallPlan) -> Result<LearnSession, TrainerError> {
     let session = run_learn_start(brain, plan)?;
     let mut pooled = Vec::new();
     for s in plan.config.active_slots() {
@@ -713,12 +654,7 @@ pub fn run_learn<B: CuedRecallBrain>(
 
 /// Check one gesture: refused unless Learn in `session` produced references for `slot`.
 /// `learn_enable` is released and the cue sits at the home bin for the whole step.
-pub fn run_check<B: CuedRecallBrain>(
-    brain: &mut B,
-    plan: &CuedRecallPlan,
-    session: &LearnSession,
-    slot: u32,
-) -> Result<CheckResult, TrainerError> {
+pub fn run_check<B: CuedRecallBrain>(brain: &mut B, plan: &CuedRecallPlan, session: &LearnSession, slot: u32) -> Result<CheckResult, TrainerError> {
     let cfg = &plan.config;
     let b = plan.bursts;
     let ports = &cfg.ports;
@@ -738,27 +674,19 @@ pub fn run_check<B: CuedRecallBrain>(
         human_modal_share: None,
     };
     let Some(sref) = session.refs.get(&slot) else {
-        return cfg_err(format!(
-            "check of slot {slot} refused: no Learn reference for it in this session"
-        ));
+        return cfg_err(format!("check of slot {slot} refused: no Learn reference for it in this session"));
     };
     let clash = session
         .results
         .iter()
         .any(|r| r.slot == slot && r.note == Some(SlotNote::Indistinguishable));
     if clash {
-        let mut r = blank(
-            Some(SlotNote::Indistinguishable),
-            Some(0.0),
-            Some(Verdict::NotLearned),
-        );
+        let mut r = blank(Some(SlotNote::Indistinguishable), Some(0.0), Some(Verdict::NotLearned));
         r.robot_ref = Some(sref.robot_ref.clone());
         return Ok(r);
     }
 
-    brain.apply(&CueAction::ReleaseRole {
-        role: Role::LearnEnable,
-    })?;
+    brain.apply(&CueAction::ReleaseRole { role: Role::LearnEnable })?;
     brain.apply(&CueAction::HoldRole {
         role: Role::Cue,
         voxels: cue_voxel(&ports.cue, ports.cue.home_bin),
@@ -796,16 +724,8 @@ pub fn run_check<B: CuedRecallBrain>(
         .count() as u32;
     let recall = f64::from(matched) / f64::from(n);
     let share = |c: u32| f64::from(c) / f64::from(n);
-    let recalled = mode_count(
-        window
-            .iter()
-            .filter_map(|f| joint_pattern(f, &ports.recall)),
-    );
-    let humans = mode_count(
-        window
-            .iter()
-            .filter_map(|f| human_pattern(f, &ports.human_state)),
-    );
+    let recalled = mode_count(window.iter().filter_map(|f| joint_pattern(f, &ports.recall)));
+    let humans = mode_count(window.iter().filter_map(|f| human_pattern(f, &ports.human_state)));
     Ok(CheckResult {
         slot,
         recall: Some(recall),
@@ -825,17 +745,10 @@ pub fn run_check<B: CuedRecallBrain>(
 
 /// Follow is named in the config but not run in this stage. `unbound` lists the Follow roles
 /// the caller could not bind in the live brain; the result names them.
-pub fn run_follow(
-    plan: &CuedRecallPlan,
-    session: &LearnSession,
-    slot: u32,
-    unbound: &[Role],
-) -> Result<FollowResult, TrainerError> {
+pub fn run_follow(plan: &CuedRecallPlan, session: &LearnSession, slot: u32, unbound: &[Role]) -> Result<FollowResult, TrainerError> {
     let _ = plan;
     if !session.refs.contains_key(&slot) {
-        return cfg_err(format!(
-            "follow of slot {slot} refused: no Learn reference for it in this session"
-        ));
+        return cfg_err(format!("follow of slot {slot} refused: no Learn reference for it in this session"));
     }
     let mut missing: Vec<String> = unbound.iter().map(|r| r.hold_id().to_string()).collect();
     if missing.is_empty() {
@@ -948,8 +861,7 @@ mod tests {
                     f.fired.insert(a.into(), vec![[h, 0, 0]]);
                 }
             }
-            if !learning && cue_bin == Some(0) && n >= self.human_from && n % 10 < self.recall_hits
-            {
+            if !learning && cue_bin == Some(0) && n >= self.human_from && n % 10 < self.recall_hits {
                 let r = self.pose(self.human_bin);
                 for a in ["rec0", "rec1"] {
                     f.fired.insert(a.into(), vec![[0, 0, r]]);
@@ -1007,10 +919,7 @@ mod tests {
         })
         .is_err());
         assert!(edit(|v| {
-            v["ports"]
-                .as_object_mut()
-                .unwrap()
-                .remove("sequencer_quiet");
+            v["ports"].as_object_mut().unwrap().remove("sequencer_quiet");
         })
         .is_err());
     }
@@ -1022,22 +931,16 @@ mod tests {
         assert_eq!(t.prepare, TimingS::default().prepare);
         assert!(TimingS::default().settle < TimingS::default().hold);
         let c = edit(|v| {
-            v.as_object_mut()
-                .unwrap()
-                .insert("timing_s".into(), serde_json::json!({}));
+            v.as_object_mut().unwrap().insert("timing_s".into(), serde_json::json!({}));
         });
         assert!(c.is_ok(), "{c:?}");
     }
 
     #[test]
     fn duplicate_or_home_cue_bins_are_refused() {
-        let e = edit(|v| v["slots"][1]["cue_bin"] = 1.into())
-            .unwrap_err()
-            .to_string();
+        let e = edit(|v| v["slots"][1]["cue_bin"] = 1.into()).unwrap_err().to_string();
         assert!(e.contains("more than one slot"), "{e}");
-        let e = edit(|v| v["slots"][1]["cue_bin"] = 0.into())
-            .unwrap_err()
-            .to_string();
+        let e = edit(|v| v["slots"][1]["cue_bin"] = 0.into()).unwrap_err().to_string();
         assert!(e.contains("home_bin"), "{e}");
         assert!(edit(|v| {
             v["slots"][0].as_object_mut().unwrap().remove("cue_bin");
@@ -1065,28 +968,18 @@ mod tests {
         let (plan, s) = learned(&mut brain);
         // 2 active slots x 2 repeats x 40 hold bursts.
         assert_eq!(brain.learn_held_bursts, 2 * 2 * u64::from(plan.bursts.hold));
-        assert!(
-            brain.cue_during_learn_held,
-            "cue stayed held while learn_enable was held"
-        );
+        assert!(brain.cue_during_learn_held, "cue stayed held while learn_enable was held");
         let rel = brain
             .log
             .iter()
-            .filter(|(_, a)| {
-                *a == CueAction::ReleaseRole {
-                    role: Role::LearnEnable,
-                }
-            })
+            .filter(|(_, a)| *a == CueAction::ReleaseRole { role: Role::LearnEnable })
             .count();
         assert_eq!(rel, 4);
         assert!(brain.held.is_empty(), "everything released at the end");
         assert_eq!(s.refs[&0].robot_ref, vec![1, 1]);
         assert_eq!(s.refs[&1].robot_ref, vec![2, 2]);
         assert_eq!(s.home_robot_ref, Some(vec![0, 0]));
-        assert!(s
-            .results
-            .iter()
-            .any(|r| r.slot == 2 && matches!(r.note, Some(SlotNote::Skipped(_)))));
+        assert!(s.results.iter().any(|r| r.slot == 2 && matches!(r.note, Some(SlotNote::Skipped(_)))));
     }
 
     #[test]
@@ -1099,16 +992,7 @@ mod tests {
         let log_len = brain.log.len();
         let again = run_learn_slot(&mut brain, &plan, 0).unwrap();
         assert_eq!(a.robots, again.robots);
-        assert!(matches!(
-            &brain.log[log_len],
-            (
-                _,
-                CueAction::HoldRole {
-                    role: Role::Cue,
-                    ..
-                }
-            )
-        ));
+        assert!(matches!(&brain.log[log_len], (_, CueAction::HoldRole { role: Role::Cue, .. })));
         let b = run_learn_slot(&mut brain, &plan, 1).unwrap();
         let s = run_learn_finish(&mut brain, session, vec![(0, again), (1, b)]).unwrap();
         let mut other = Fake::new();
@@ -1166,11 +1050,7 @@ mod tests {
         assert_eq!(r.verdict, Some(Verdict::NotLearned));
         // Recalled nothing in 24 of 30 bursts: the modal is the pose that did show, not the ref.
         assert!(r.robot_ref.is_some());
-        assert!(
-            r.recalled_modal_share.is_none_or(|s| s <= 0.2 + 1e-9),
-            "{:?}",
-            r.recalled_modal_share
-        );
+        assert!(r.recalled_modal_share.is_none_or(|s| s <= 0.2 + 1e-9), "{:?}", r.recalled_modal_share);
     }
 
     #[test]
@@ -1203,9 +1083,7 @@ mod tests {
         let mut brain = Fake::new();
         let plan = start(&mut brain, cfg()).unwrap();
         let empty = LearnSession::default();
-        let e = run_check(&mut brain, &plan, &empty, 0)
-            .unwrap_err()
-            .to_string();
+        let e = run_check(&mut brain, &plan, &empty, 0).unwrap_err().to_string();
         assert!(e.contains("refused"), "{e}");
         let (plan, s) = learned(&mut brain);
         // Skipped slot 2 has no Learn.
@@ -1242,10 +1120,7 @@ mod tests {
 
     #[test]
     fn patterns_need_exactly_one_bin_per_joint() {
-        let strips = vec![StripPort {
-            area: "a".into(),
-            x: 0,
-        }];
+        let strips = vec![StripPort { area: "a".into(), x: 0 }];
         let mut f = BurstFrame::default();
         assert_eq!(joint_pattern(&f, &strips), None);
         f.fired.insert("a".into(), vec![[0, 0, 2], [0, 0, 3]]);

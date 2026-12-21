@@ -12,10 +12,7 @@ mod imagenet;
 mod preview;
 mod svhn_mat;
 
-pub use preview::{
-    preview_image_classification, ImageClassificationPreviewFrame, ImageClassificationPreviewPage,
-    ImageClassificationPreviewRequest,
-};
+pub use preview::{preview_image_classification, ImageClassificationPreviewFrame, ImageClassificationPreviewPage, ImageClassificationPreviewRequest};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
@@ -26,8 +23,7 @@ use image::ImageFormat;
 use serde::{Deserialize, Serialize};
 
 use crate::contracts::common::{
-    ContentHash, DatasetAssetId, DatasetVersionId, MetadataValue, Modality, OutputType, PluginId,
-    PluginRef, SampleId, Split, SplitId,
+    ContentHash, DatasetAssetId, DatasetVersionId, MetadataValue, Modality, OutputType, PluginId, PluginRef, SampleId, Split, SplitId,
 };
 use crate::contracts::dataset_manifest::SCHEMA_VERSION as MANIFEST_SCHEMA_VERSION;
 use crate::contracts::ir_sample::SCHEMA_VERSION as IR_SCHEMA_VERSION;
@@ -182,35 +178,27 @@ impl ImageFolderClassificationAdapter {
     /// Teacher depth. Every class `z` is in `0..class_count`.
     pub fn class_count(class_map: &[ClassVoxel]) -> Result<u32, TrainerError> {
         validate_class_map(class_map)?;
-        let max_z = class_map.iter().map(|row| row.z).max().ok_or_else(|| {
-            TrainerError::Config("image classification class_map is empty".to_string())
-        })?;
-        max_z.checked_add(1).ok_or_else(|| {
-            TrainerError::Config("image classification class index overflows u32".to_string())
-        })
+        let max_z = class_map
+            .iter()
+            .map(|row| row.z)
+            .max()
+            .ok_or_else(|| TrainerError::Config("image classification class_map is empty".to_string()))?;
+        max_z
+            .checked_add(1)
+            .ok_or_else(|| TrainerError::Config("image classification class index overflows u32".to_string()))
     }
 
-    pub fn index(
-        &self,
-        source: &DatasetSource,
-    ) -> Result<(DatasetManifest, Vec<ClassifiedImage>), TrainerError> {
+    pub fn index(&self, source: &DatasetSource) -> Result<(DatasetManifest, Vec<ClassifiedImage>), TrainerError> {
         let root = dataset_root(source)?;
         let images = self.discover_images(root)?;
         // Dataset identity is the split on disk; class keep and the cap are run settings.
         let fingerprint = fingerprint_images(&images);
-        let labels: Vec<String> = self
-            .config
-            .class_map
-            .iter()
-            .map(|row| row.label.clone())
-            .collect();
+        let labels: Vec<String> = self.config.class_map.iter().map(|row| row.label.clone()).collect();
         let images = apply_image_class_keep(images, &self.config.class_keep_percents, &labels)?;
-        let images = crate::adapters::class_keep::apply_balanced_max_samples(
-            images,
-            self.config.max_samples,
-            self.config.sample_draw_seed,
-            |image| Ok(image.class_id),
-        )?;
+        let images =
+            crate::adapters::class_keep::apply_balanced_max_samples(images, self.config.max_samples, self.config.sample_draw_seed, |image| {
+                Ok(image.class_id)
+            })?;
         Ok((self.manifest(source, &images, fingerprint), images))
     }
 
@@ -221,37 +209,13 @@ impl ImageFolderClassificationAdapter {
         dataset_version_id: &DatasetVersionId,
     ) -> Result<IRSample, TrainerError> {
         let png = match &image.packed {
-            PackedRecord::File => {
-                load_resized_png(&image.path, self.config.feed_width, self.config.feed_height)?
+            PackedRecord::File => load_resized_png(&image.path, self.config.feed_width, self.config.feed_height)?,
+            PackedRecord::Idx(record) => load_idx_png(&image.path, record, self.config.feed_width, self.config.feed_height)?,
+            PackedRecord::Cifar10 { record } => cifar::load_cifar10_png(&image.path, *record, self.config.feed_width, self.config.feed_height)?,
+            PackedRecord::Cifar100 { record } => cifar::load_cifar100_png(&image.path, *record, self.config.feed_width, self.config.feed_height)?,
+            PackedRecord::Svhn { record, data_offset } => {
+                svhn_mat::load_svhn_png(&image.path, *record, *data_offset, self.config.feed_width, self.config.feed_height)?
             }
-            PackedRecord::Idx(record) => load_idx_png(
-                &image.path,
-                record,
-                self.config.feed_width,
-                self.config.feed_height,
-            )?,
-            PackedRecord::Cifar10 { record } => cifar::load_cifar10_png(
-                &image.path,
-                *record,
-                self.config.feed_width,
-                self.config.feed_height,
-            )?,
-            PackedRecord::Cifar100 { record } => cifar::load_cifar100_png(
-                &image.path,
-                *record,
-                self.config.feed_width,
-                self.config.feed_height,
-            )?,
-            PackedRecord::Svhn {
-                record,
-                data_offset,
-            } => svhn_mat::load_svhn_png(
-                &image.path,
-                *record,
-                *data_offset,
-                self.config.feed_width,
-                self.config.feed_height,
-            )?,
         };
         Ok(IRSample {
             schema_version: IR_SCHEMA_VERSION,
@@ -267,10 +231,7 @@ impl ImageFolderClassificationAdapter {
             output_type: OutputType::Class,
             coordinate_frame: None,
             timestamp: None,
-            metadata: BTreeMap::from([(
-                "image_path".to_string(),
-                MetadataValue::Text(image.path.to_string_lossy().into_owned()),
-            )]),
+            metadata: BTreeMap::from([("image_path".to_string(), MetadataValue::Text(image.path.to_string_lossy().into_owned()))]),
         })
     }
 
@@ -278,44 +239,18 @@ impl ImageFolderClassificationAdapter {
         let class_count = Self::class_count(&self.config.class_map)?;
         match self.config.image_schema {
             ImageClassificationSchema::IdxImages => {
-                let idx_dir = resolve_idx_directory(root)?.ok_or_else(|| {
-                    TrainerError::Parse(format!(
-                        "MNIST IDX files were not found under '{}'",
-                        root.display()
-                    ))
-                })?;
-                return discover_idx_split(
-                    &idx_dir,
-                    &self.config.split,
-                    &self.config.class_map,
-                    class_count,
-                );
+                let idx_dir = resolve_idx_directory(root)?
+                    .ok_or_else(|| TrainerError::Parse(format!("MNIST IDX files were not found under '{}'", root.display())))?;
+                return discover_idx_split(&idx_dir, &self.config.split, &self.config.class_map, class_count);
             }
-            ImageClassificationSchema::Cifar10Binary
-            | ImageClassificationSchema::Cifar100Binary => {
-                return cifar::discover_split(
-                    root,
-                    &self.config.image_schema,
-                    &self.config.split,
-                    &self.config.class_map,
-                    class_count,
-                );
+            ImageClassificationSchema::Cifar10Binary | ImageClassificationSchema::Cifar100Binary => {
+                return cifar::discover_split(root, &self.config.image_schema, &self.config.split, &self.config.class_map, class_count);
             }
             ImageClassificationSchema::SvhnMat => {
-                return svhn_mat::discover_split(
-                    root,
-                    &self.config.split,
-                    &self.config.class_map,
-                    class_count,
-                );
+                return svhn_mat::discover_split(root, &self.config.split, &self.config.class_map, class_count);
             }
             ImageClassificationSchema::ImageNet => {
-                return imagenet::discover_split(
-                    root,
-                    &self.config.split,
-                    &self.config.class_map,
-                    class_count,
-                );
+                return imagenet::discover_split(root, &self.config.split, &self.config.class_map, class_count);
             }
             ImageClassificationSchema::ClassFolders | ImageClassificationSchema::FilenameXyz => {}
         }
@@ -329,20 +264,14 @@ impl ImageFolderClassificationAdapter {
         }
         let entries = list_dir(&split_dir)?;
         let images = match self.config.image_schema {
-            ImageClassificationSchema::ClassFolders => {
-                class_folder_images(&split_dir, &entries, &self.config.class_map)?
-            }
-            ImageClassificationSchema::FilenameXyz => {
-                filename_images(&split_dir, &entries, &self.config.class_map)?
-            }
+            ImageClassificationSchema::ClassFolders => class_folder_images(&split_dir, &entries, &self.config.class_map)?,
+            ImageClassificationSchema::FilenameXyz => filename_images(&split_dir, &entries, &self.config.class_map)?,
             ImageClassificationSchema::IdxImages
             | ImageClassificationSchema::Cifar10Binary
             | ImageClassificationSchema::Cifar100Binary
             | ImageClassificationSchema::ImageNet
             | ImageClassificationSchema::SvhnMat => {
-                return Err(TrainerError::Config(
-                    "packed image formats are resolved before split folders".to_string(),
-                ));
+                return Err(TrainerError::Config("packed image formats are resolved before split folders".to_string()));
             }
         };
         for image in &images {
@@ -354,30 +283,17 @@ impl ImageFolderClassificationAdapter {
             }
         }
         if images.is_empty() {
-            return Err(TrainerError::Parse(format!(
-                "image classification split '{split_name}' has no images"
-            )));
+            return Err(TrainerError::Parse(format!("image classification split '{split_name}' has no images")));
         }
         Ok(images)
     }
 
-    fn manifest(
-        &self,
-        source: &DatasetSource,
-        images: &[ClassifiedImage],
-        fingerprint: String,
-    ) -> DatasetManifest {
+    fn manifest(&self, source: &DatasetSource, images: &[ClassifiedImage], fingerprint: String) -> DatasetManifest {
         let class_count = Self::class_count(&self.config.class_map).unwrap_or(0);
         DatasetManifest {
             schema_version: MANIFEST_SCHEMA_VERSION,
-            dataset_version_id: DatasetVersionId(format!(
-                "{}@{fingerprint}",
-                self.config.dataset_name
-            )),
-            dataset_asset_id: DatasetAssetId(format!(
-                "image-classification:{}",
-                self.config.dataset_name
-            )),
+            dataset_version_id: DatasetVersionId(format!("{}@{fingerprint}", self.config.dataset_name)),
+            dataset_asset_id: DatasetAssetId(format!("image-classification:{}", self.config.dataset_name)),
             dataset_version: "1.0.0".to_string(),
             source_uri: source.uri.clone(),
             content_hash: ContentHash(fingerprint.clone()),
@@ -415,10 +331,7 @@ impl AdapterPlugin for ImageFolderClassificationAdapter {
             issues.push(format!("modality {:?} is not Image", manifest.modality));
         }
         if manifest.output_type != OutputType::Class {
-            issues.push(format!(
-                "output_type {:?} is not Class",
-                manifest.output_type
-            ));
+            issues.push(format!("output_type {:?} is not Class", manifest.output_type));
         }
         if self.config.feed_width == 0 || self.config.feed_height == 0 {
             issues.push("feed_width and feed_height must be non-zero".to_string());
@@ -435,11 +348,7 @@ impl AdapterPlugin for ImageFolderClassificationAdapter {
         })
     }
 
-    fn stream(
-        &self,
-        source: &DatasetSource,
-        split: &SplitId,
-    ) -> Result<Vec<IRSample>, TrainerError> {
+    fn stream(&self, source: &DatasetSource, split: &SplitId) -> Result<Vec<IRSample>, TrainerError> {
         if split.0 != self.config.split_id.0 {
             return Err(TrainerError::Parse(format!(
                 "unknown split '{}' (adapter configured for '{}')",
@@ -456,9 +365,7 @@ impl AdapterPlugin for ImageFolderClassificationAdapter {
 }
 
 /// Reads `train` / `val` / `test` and suggests one schema plus a class row per label.
-pub fn scan_image_classification_root(
-    root: &Path,
-) -> Result<ImageClassificationScan, TrainerError> {
+pub fn scan_image_classification_root(root: &Path) -> Result<ImageClassificationScan, TrainerError> {
     // A rescan means the dataset may have changed: drop the preview index.
     preview::drop_cache();
     if !root.is_dir() {
@@ -519,9 +426,7 @@ pub fn scan_image_classification_root(
             Ok((schema, classes)) => {
                 if let Some(prior) = detected {
                     if prior != schema {
-                        issues.push(format!(
-                            "split '{name}' schema does not match the other splits"
-                        ));
+                        issues.push(format!("split '{name}' schema does not match the other splits"));
                     }
                 } else {
                     detected = Some(schema);
@@ -538,9 +443,7 @@ pub fn scan_image_classification_root(
     }
     let mut image_size = ImageSizeSet::default();
     for name in per_split.keys() {
-        if let Err(message) =
-            observe_split_image_sizes(&root.join(name), &mut image_size, &mut issues)
-        {
+        if let Err(message) = observe_split_image_sizes(&root.join(name), &mut image_size, &mut issues) {
             issues.push(format!("split '{name}': {message}"));
         }
     }
@@ -565,11 +468,7 @@ pub fn scan_image_classification_root(
 
 /// Counts class-folder images under one split directory.
 fn class_folder_split_stats(split_dir: &Path) -> Result<SplitSampleStats, String> {
-    let split = split_dir
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("split")
-        .to_string();
+    let split = split_dir.file_name().and_then(|name| name.to_str()).unwrap_or("split").to_string();
     let entries = list_dir(split_dir).map_err(|error| error.to_string())?;
     let mut class_counts = Vec::new();
     let mut sample_count = 0_u64;
@@ -605,10 +504,7 @@ fn class_folder_split_stats(split_dir: &Path) -> Result<SplitSampleStats, String
     })
 }
 
-fn suggest_classes(
-    per_split: &BTreeMap<&str, Vec<ClassVoxel>>,
-    issues: &mut Vec<String>,
-) -> Vec<ClassVoxel> {
+fn suggest_classes(per_split: &BTreeMap<&str, Vec<ClassVoxel>>, issues: &mut Vec<String>) -> Vec<ClassVoxel> {
     let source = if per_split.contains_key("train") {
         per_split.get("train").cloned().unwrap_or_default()
     } else {
@@ -626,10 +522,7 @@ fn suggest_classes(
             }
             for row in classes {
                 if !train_labels.contains(&row.label) {
-                    issues.push(format!(
-                        "label '{}' appears in '{name}' and not in train",
-                        row.label
-                    ));
+                    issues.push(format!("label '{}' appears in '{name}' and not in train", row.label));
                 }
             }
         }
@@ -655,10 +548,7 @@ fn suggest_classes(
     let mut seen_z = BTreeSet::new();
     for row in &classes {
         if !seen_z.insert(row.z) {
-            issues.push(format!(
-                "class voxel z {} is used by more than one label",
-                row.z
-            ));
+            issues.push(format!("class voxel z {} is used by more than one label", row.z));
         }
     }
     classes
@@ -693,11 +583,7 @@ impl ImageSizeSet {
     }
 }
 
-fn observe_split_image_sizes(
-    split_dir: &Path,
-    sizes: &mut ImageSizeSet,
-    _issues: &mut Vec<String>,
-) -> Result<(), String> {
+fn observe_split_image_sizes(split_dir: &Path, sizes: &mut ImageSizeSet, _issues: &mut Vec<String>) -> Result<(), String> {
     let Some(path) = first_image(split_dir)? else {
         return Ok(());
     };
@@ -724,8 +610,7 @@ fn first_image(split_dir: &Path) -> Result<Option<PathBuf>, String> {
 }
 
 fn observe_file_size(path: &Path, sizes: &mut ImageSizeSet) -> Result<(), String> {
-    let (width, height) = image::image_dimensions(path)
-        .map_err(|error| format!("could not read the size of '{}': {error}", path.display()))?;
+    let (width, height) = image::image_dimensions(path).map_err(|error| format!("could not read the size of '{}': {error}", path.display()))?;
     sizes.observe(width, height);
     Ok(())
 }
@@ -755,9 +640,7 @@ fn detect_split(split_dir: &Path) -> Result<(ImageClassificationSchema, Vec<Clas
     filename_suggestion(&files)
 }
 
-fn class_folder_suggestion(
-    dirs: &[PathBuf],
-) -> Result<(ImageClassificationSchema, Vec<ClassVoxel>), String> {
+fn class_folder_suggestion(dirs: &[PathBuf]) -> Result<(ImageClassificationSchema, Vec<ClassVoxel>), String> {
     let mut labels = Vec::new();
     for dir in dirs {
         let label = file_name_utf8(dir)?;
@@ -770,10 +653,7 @@ fn class_folder_suggestion(
                 return Err(format!("class folder '{label}' contains a subdirectory"));
             }
             if !is_image_file(&child) {
-                return Err(format!(
-                    "class folder '{label}' contains non-image '{}'",
-                    child.display()
-                ));
+                return Err(format!("class folder '{label}' contains non-image '{}'", child.display()));
             }
         }
         labels.push(label);
@@ -792,9 +672,7 @@ fn class_folder_suggestion(
     Ok((ImageClassificationSchema::ClassFolders, classes))
 }
 
-fn filename_suggestion(
-    files: &[PathBuf],
-) -> Result<(ImageClassificationSchema, Vec<ClassVoxel>), String> {
+fn filename_suggestion(files: &[PathBuf]) -> Result<(ImageClassificationSchema, Vec<ClassVoxel>), String> {
     let mut classes = Vec::new();
     for file in files {
         if !is_image_file(file) {
@@ -806,11 +684,7 @@ fn filename_suggestion(
     Ok((ImageClassificationSchema::FilenameXyz, classes))
 }
 
-fn class_folder_images(
-    split_dir: &Path,
-    entries: &[PathBuf],
-    class_map: &[ClassVoxel],
-) -> Result<Vec<ClassifiedImage>, TrainerError> {
+fn class_folder_images(split_dir: &Path, entries: &[PathBuf], class_map: &[ClassVoxel]) -> Result<Vec<ClassifiedImage>, TrainerError> {
     let mut images = Vec::new();
     for path in entries {
         if path.is_file() {
@@ -821,18 +695,13 @@ fn class_folder_images(
             )));
         }
         if !path.is_dir() {
-            return Err(TrainerError::Parse(format!(
-                "'{}' is not a class folder",
-                path.display()
-            )));
+            return Err(TrainerError::Parse(format!("'{}' is not a class folder", path.display())));
         }
         let label = file_name_utf8(path).map_err(TrainerError::Parse)?;
         let class_id = class_id_for_label(&label, class_map)?;
         let children = list_dir(path)?;
         if children.is_empty() {
-            return Err(TrainerError::Parse(format!(
-                "class folder '{label}' has no images"
-            )));
+            return Err(TrainerError::Parse(format!("class folder '{label}' has no images")));
         }
         for child in children {
             if !child.is_file() || !is_image_file(&child) {
@@ -853,11 +722,7 @@ fn class_folder_images(
     Ok(images)
 }
 
-fn filename_images(
-    split_dir: &Path,
-    entries: &[PathBuf],
-    class_map: &[ClassVoxel],
-) -> Result<Vec<ClassifiedImage>, TrainerError> {
+fn filename_images(split_dir: &Path, entries: &[PathBuf], class_map: &[ClassVoxel]) -> Result<Vec<ClassifiedImage>, TrainerError> {
     let mut images = Vec::new();
     for path in entries {
         if path.is_dir() {
@@ -868,18 +733,13 @@ fn filename_images(
             )));
         }
         if !is_image_file(path) {
-            return Err(TrainerError::Parse(format!(
-                "'{}' is not a jpg or png image",
-                path.display()
-            )));
+            return Err(TrainerError::Parse(format!("'{}' is not a jpg or png image", path.display())));
         }
         let (label, x, y, z) = parse_filename_voxel(path).map_err(TrainerError::Parse)?;
         let mapped = class_map
             .iter()
             .find(|row| row.label == label)
-            .ok_or_else(|| {
-                TrainerError::Parse(format!("label '{label}' is not in the class map"))
-            })?;
+            .ok_or_else(|| TrainerError::Parse(format!("label '{label}' is not in the class map")))?;
         if mapped.x != x || mapped.y != y || mapped.z != z {
             return Err(TrainerError::Parse(format!(
                 "'{}' voxel ({x}, {y}, {z}) does not match class map ({}, {}, {})",
@@ -910,35 +770,22 @@ fn class_id_for_label(label: &str, class_map: &[ClassVoxel]) -> Result<u32, Trai
 
 fn validate_class_map(class_map: &[ClassVoxel]) -> Result<(), TrainerError> {
     if class_map.is_empty() {
-        return Err(TrainerError::Config(
-            "image classification class_map is empty".to_string(),
-        ));
+        return Err(TrainerError::Config("image classification class_map is empty".to_string()));
     }
     let mut labels = BTreeSet::new();
     let mut zs = BTreeSet::new();
     for row in class_map {
         if row.label.trim().is_empty() {
-            return Err(TrainerError::Config(
-                "image classification class label is empty".to_string(),
-            ));
+            return Err(TrainerError::Config("image classification class label is empty".to_string()));
         }
         if row.x != 0 || row.y != 0 {
-            return Err(TrainerError::Config(format!(
-                "label '{}' must use voxel (0, 0, {})",
-                row.label, row.z
-            )));
+            return Err(TrainerError::Config(format!("label '{}' must use voxel (0, 0, {})", row.label, row.z)));
         }
         if !labels.insert(row.label.clone()) {
-            return Err(TrainerError::Config(format!(
-                "duplicate class label '{}'",
-                row.label
-            )));
+            return Err(TrainerError::Config(format!("duplicate class label '{}'", row.label)));
         }
         if !zs.insert(row.z) {
-            return Err(TrainerError::Config(format!(
-                "duplicate class voxel z {}",
-                row.z
-            )));
+            return Err(TrainerError::Config(format!("duplicate class voxel z {}", row.z)));
         }
     }
     Ok(())
@@ -949,9 +796,7 @@ fn split_dir_name(split: &Split) -> Result<&'static str, TrainerError> {
         Split::Train => Ok("train"),
         Split::Val => Ok("val"),
         Split::Test => Ok("test"),
-        Split::Custom(name) => Err(TrainerError::Config(format!(
-            "image classification does not use custom split '{name}'"
-        ))),
+        Split::Custom(name) => Err(TrainerError::Config(format!("image classification does not use custom split '{name}'"))),
     }
 }
 
@@ -968,9 +813,7 @@ fn dataset_root(source: &DatasetSource) -> Result<&Path, TrainerError> {
 
 fn list_dir(dir: &Path) -> Result<Vec<PathBuf>, TrainerError> {
     let mut paths = Vec::new();
-    for entry in std::fs::read_dir(dir)
-        .map_err(|error| TrainerError::Parse(format!("cannot read '{}': {error}", dir.display())))?
-    {
+    for entry in std::fs::read_dir(dir).map_err(|error| TrainerError::Parse(format!("cannot read '{}': {error}", dir.display())))? {
         let entry = entry.map_err(|error| TrainerError::Parse(error.to_string()))?;
         paths.push(entry.path());
     }
@@ -979,9 +822,7 @@ fn list_dir(dir: &Path) -> Result<Vec<PathBuf>, TrainerError> {
 }
 
 fn file_name_utf8(path: &Path) -> Result<String, String> {
-    let name = path
-        .file_name()
-        .ok_or_else(|| format!("'{}' has no file name", path.display()))?;
+    let name = path.file_name().ok_or_else(|| format!("'{}' has no file name", path.display()))?;
     name.to_str()
         .map(|value| value.to_string())
         .ok_or_else(|| format!("'{}' is not UTF-8", path.display()))
@@ -1000,23 +841,12 @@ fn parse_filename_voxel(path: &Path) -> Result<(String, u32, u32, u32), String> 
         .and_then(|value| value.to_str())
         .ok_or_else(|| format!("'{}' has no UTF-8 file stem", path.display()))?;
     let mut parts = stem.rsplitn(4, '_');
-    let z_text = parts
-        .next()
-        .ok_or_else(|| format!("'{}' does not end in _x_y_z", path.display()))?;
-    let y_text = parts
-        .next()
-        .ok_or_else(|| format!("'{}' does not end in _x_y_z", path.display()))?;
-    let x_text = parts
-        .next()
-        .ok_or_else(|| format!("'{}' does not end in _x_y_z", path.display()))?;
-    let label = parts
-        .next()
-        .ok_or_else(|| format!("'{}' does not end in _x_y_z", path.display()))?;
+    let z_text = parts.next().ok_or_else(|| format!("'{}' does not end in _x_y_z", path.display()))?;
+    let y_text = parts.next().ok_or_else(|| format!("'{}' does not end in _x_y_z", path.display()))?;
+    let x_text = parts.next().ok_or_else(|| format!("'{}' does not end in _x_y_z", path.display()))?;
+    let label = parts.next().ok_or_else(|| format!("'{}' does not end in _x_y_z", path.display()))?;
     if label.is_empty() {
-        return Err(format!(
-            "'{}' has an empty label before _x_y_z",
-            path.display()
-        ));
+        return Err(format!("'{}' has an empty label before _x_y_z", path.display()));
     }
     let x = x_text
         .parse::<u32>()
@@ -1083,17 +913,11 @@ fn scan_idx_root(root: &Path) -> Result<Option<ImageClassificationScan>, Trainer
             }
             (Some(_), None) => {
                 any = true;
-                issues.push(format!(
-                    "IDX split '{}' has images and no label file",
-                    role.split
-                ));
+                issues.push(format!("IDX split '{}' has images and no label file", role.split));
             }
             (None, Some(_)) => {
                 any = true;
-                issues.push(format!(
-                    "IDX split '{}' has labels and no image file",
-                    role.split
-                ));
+                issues.push(format!("IDX split '{}' has labels and no image file", role.split));
             }
         }
     }
@@ -1119,32 +943,17 @@ fn scan_idx_root(root: &Path) -> Result<Option<ImageClassificationScan>, Trainer
     }))
 }
 
-fn discover_idx_split(
-    root: &Path,
-    split: &Split,
-    class_map: &[ClassVoxel],
-    class_count: u32,
-) -> Result<Vec<ClassifiedImage>, TrainerError> {
+fn discover_idx_split(root: &Path, split: &Split, class_map: &[ClassVoxel], class_count: u32) -> Result<Vec<ClassifiedImage>, TrainerError> {
     let split_name = split_dir_name(split)?;
     let Some(role) = IDX_ROLES.iter().find(|role| role.split == split_name) else {
         return Err(TrainerError::Parse(format!(
             "IDX classification has no {split_name} split. MNIST provides train and t10k (test)."
         )));
     };
-    let images_path = locate_idx_file(root, role.image_names)?.ok_or_else(|| {
-        TrainerError::Parse(format!(
-            "IDX {} image file is missing under '{}'",
-            role.split,
-            root.display()
-        ))
-    })?;
-    let labels_path = locate_idx_file(root, role.label_names)?.ok_or_else(|| {
-        TrainerError::Parse(format!(
-            "IDX {} label file is missing under '{}'",
-            role.split,
-            root.display()
-        ))
-    })?;
+    let images_path = locate_idx_file(root, role.image_names)?
+        .ok_or_else(|| TrainerError::Parse(format!("IDX {} image file is missing under '{}'", role.split, root.display())))?;
+    let labels_path = locate_idx_file(root, role.label_names)?
+        .ok_or_else(|| TrainerError::Parse(format!("IDX {} label file is missing under '{}'", role.split, root.display())))?;
     let label_bytes = read_idx_labels(&labels_path)?;
     let header = read_idx_image_header(&images_path)?;
     if header.count != label_bytes.len() as u32 {
@@ -1181,10 +990,7 @@ fn discover_idx_split(
         });
     }
     if images.is_empty() {
-        return Err(TrainerError::Parse(format!(
-            "IDX split '{}' has no images",
-            role.split
-        )));
+        return Err(TrainerError::Parse(format!("IDX split '{}' has no images", role.split)));
     }
     Ok(images)
 }
@@ -1237,8 +1043,7 @@ fn apply_image_class_keep(
     if percents.is_empty() {
         return Ok(images);
     }
-    crate::adapters::class_keep::validate_class_keep_percents(percents, class_labels)
-        .map_err(TrainerError::Config)?;
+    crate::adapters::class_keep::validate_class_keep_percents(percents, class_labels).map_err(TrainerError::Config)?;
     let mut totals: BTreeMap<String, u64> = BTreeMap::new();
     for image in &images {
         *totals.entry(image.label.clone()).or_insert(0) += 1;
@@ -1249,18 +1054,14 @@ fn apply_image_class_keep(
         let percent = percents.get(label).copied().unwrap_or(100);
         remaining.insert(
             label.clone(),
-            crate::adapters::class_keep::class_keep_count(total, percent)
-                .map_err(TrainerError::Config)?,
+            crate::adapters::class_keep::class_keep_count(total, percent).map_err(TrainerError::Config)?,
         );
     }
     let mut kept = Vec::new();
     for image in images {
-        let left = remaining.get_mut(&image.label).ok_or_else(|| {
-            TrainerError::Config(format!(
-                "class keep saw unlabeled class '{}' not in class_map",
-                image.label
-            ))
-        })?;
+        let left = remaining
+            .get_mut(&image.label)
+            .ok_or_else(|| TrainerError::Config(format!("class keep saw unlabeled class '{}' not in class_map", image.label)))?;
         if *left == 0 {
             continue;
         }
@@ -1268,9 +1069,7 @@ fn apply_image_class_keep(
         kept.push(image);
     }
     if kept.is_empty() {
-        return Err(TrainerError::Parse(
-            "class keep percents removed every sample".to_string(),
-        ));
+        return Err(TrainerError::Parse("class keep percents removed every sample".to_string()));
     }
     Ok(kept)
 }
@@ -1281,9 +1080,7 @@ fn canonical_idx_name(name: &str) -> String {
 
 fn directory_has_idx(dir: &Path) -> Result<bool, TrainerError> {
     for role in IDX_ROLES {
-        if locate_idx_file(dir, role.image_names)?.is_some()
-            || locate_idx_file(dir, role.label_names)?.is_some()
-        {
+        if locate_idx_file(dir, role.image_names)?.is_some() || locate_idx_file(dir, role.label_names)?.is_some() {
             return Ok(true);
         }
     }
@@ -1405,12 +1202,9 @@ fn read_idx_labels(path: &Path) -> Result<Vec<u8>, TrainerError> {
         )));
     }
     let count = read_u32(&bytes, 4) as usize;
-    let labels = bytes.get(8..8 + count).ok_or_else(|| {
-        TrainerError::Parse(format!(
-            "IDX label file '{}' declares {count} labels and is too short",
-            path.display()
-        ))
-    })?;
+    let labels = bytes
+        .get(8..8 + count)
+        .ok_or_else(|| TrainerError::Parse(format!("IDX label file '{}' declares {count} labels and is too short", path.display())))?;
     Ok(labels.to_vec())
 }
 
@@ -1448,38 +1242,21 @@ fn read_idx_image_header(path: &Path) -> Result<IdxImageHeader, TrainerError> {
     Ok(IdxImageHeader { count, rows, cols })
 }
 
-fn load_idx_png(
-    path: &Path,
-    record: &IdxRecord,
-    width: u32,
-    height: u32,
-) -> Result<Vec<u8>, TrainerError> {
+fn load_idx_png(path: &Path, record: &IdxRecord, width: u32, height: u32) -> Result<Vec<u8>, TrainerError> {
     let bytes = read_idx_bytes(path)?;
     let header = read_idx_image_header(path)?;
     if header.rows != record.rows || header.cols != record.cols {
-        return Err(TrainerError::Parse(format!(
-            "IDX image '{}' dimensions changed",
-            path.display()
-        )));
+        return Err(TrainerError::Parse(format!("IDX image '{}' dimensions changed", path.display())));
     }
     let pixels = (record.rows as usize)
         .checked_mul(record.cols as usize)
         .ok_or_else(|| TrainerError::Parse("IDX frame size overflows".to_string()))?;
     let start = 16 + (record.record as usize) * pixels;
-    let frame = bytes.get(start..start + pixels).ok_or_else(|| {
-        TrainerError::Parse(format!(
-            "IDX record {} is outside '{}'",
-            record.record,
-            path.display()
-        ))
-    })?;
-    let gray =
-        image::GrayImage::from_raw(record.cols, record.rows, frame.to_vec()).ok_or_else(|| {
-            TrainerError::Parse(format!(
-                "cannot build a grayscale frame from '{}'",
-                path.display()
-            ))
-        })?;
+    let frame = bytes
+        .get(start..start + pixels)
+        .ok_or_else(|| TrainerError::Parse(format!("IDX record {} is outside '{}'", record.record, path.display())))?;
+    let gray = image::GrayImage::from_raw(record.cols, record.rows, frame.to_vec())
+        .ok_or_else(|| TrainerError::Parse(format!("cannot build a grayscale frame from '{}'", path.display())))?;
     let rgb = image::DynamicImage::ImageLuma8(gray).to_rgb8();
     let resized = image::imageops::resize(&rgb, width, height, FilterType::Nearest);
     let mut out = Vec::new();
@@ -1490,15 +1267,12 @@ fn load_idx_png(
 }
 
 fn read_idx_bytes(path: &Path) -> Result<Vec<u8>, TrainerError> {
-    let raw = std::fs::read(path).map_err(|error| {
-        TrainerError::Parse(format!("cannot read '{}': {error}", path.display()))
-    })?;
+    let raw = std::fs::read(path).map_err(|error| TrainerError::Parse(format!("cannot read '{}': {error}", path.display())))?;
     if path.extension().and_then(|ext| ext.to_str()) == Some("gz") {
         let mut decoder = flate2::read::GzDecoder::new(raw.as_slice());
         let mut inflated = Vec::new();
-        std::io::Read::read_to_end(&mut decoder, &mut inflated).map_err(|error| {
-            TrainerError::Parse(format!("cannot gunzip '{}': {error}", path.display()))
-        })?;
+        std::io::Read::read_to_end(&mut decoder, &mut inflated)
+            .map_err(|error| TrainerError::Parse(format!("cannot gunzip '{}': {error}", path.display())))?;
         Ok(inflated)
     } else {
         Ok(raw)
@@ -1506,19 +1280,10 @@ fn read_idx_bytes(path: &Path) -> Result<Vec<u8>, TrainerError> {
 }
 
 fn read_u32(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_be_bytes([
-        bytes[offset],
-        bytes[offset + 1],
-        bytes[offset + 2],
-        bytes[offset + 3],
-    ])
+    u32::from_be_bytes([bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]])
 }
 
-pub(super) fn resized_rgb_png(
-    rgb: image::RgbImage,
-    width: u32,
-    height: u32,
-) -> Result<Vec<u8>, TrainerError> {
+pub(super) fn resized_rgb_png(rgb: image::RgbImage, width: u32, height: u32) -> Result<Vec<u8>, TrainerError> {
     let resized = image::imageops::resize(&rgb, width, height, FilterType::Nearest);
     let mut out = Vec::new();
     image::DynamicImage::ImageRgb8(resized)
@@ -1528,12 +1293,8 @@ pub(super) fn resized_rgb_png(
 }
 
 fn load_resized_png(path: &Path, width: u32, height: u32) -> Result<Vec<u8>, TrainerError> {
-    let bytes = std::fs::read(path).map_err(|error| {
-        TrainerError::Parse(format!("cannot read '{}': {error}", path.display()))
-    })?;
-    let image = image::load_from_memory(&bytes).map_err(|error| {
-        TrainerError::Parse(format!("cannot decode '{}': {error}", path.display()))
-    })?;
+    let bytes = std::fs::read(path).map_err(|error| TrainerError::Parse(format!("cannot read '{}': {error}", path.display())))?;
+    let image = image::load_from_memory(&bytes).map_err(|error| TrainerError::Parse(format!("cannot decode '{}': {error}", path.display())))?;
     let resized = image.resize_exact(width, height, FilterType::Nearest);
     let mut out = Vec::new();
     resized
@@ -1573,10 +1334,7 @@ mod tests {
         let scan = scan_image_classification_root(root.path()).expect("scan");
         assert_eq!(scan.schema, Some(ImageClassificationSchema::FilenameXyz));
         assert_eq!(scan.splits, vec!["train".to_string(), "val".to_string()]);
-        assert!(scan
-            .issues
-            .iter()
-            .any(|issue| issue.contains("blue") && issue.contains("not in train")));
+        assert!(scan.issues.iter().any(|issue| issue.contains("blue") && issue.contains("not in train")));
     }
 
     #[test]
@@ -1609,10 +1367,7 @@ mod tests {
         let map = &adapter.config().class_map;
         assert_eq!(map[1].x, 0);
         assert_eq!(map[1].z, 1);
-        assert_eq!(
-            ImageFolderClassificationAdapter::class_count(map).expect("count"),
-            2
-        );
+        assert_eq!(ImageFolderClassificationAdapter::class_count(map).expect("count"), 2);
     }
 
     #[test]
@@ -1684,12 +1439,7 @@ mod tests {
             "train-labels-idx1-ubyte",
             &[(1, [9, 9, 9, 9]), (0, [1, 1, 1, 1])],
         );
-        write_idx_pair(
-            root.path(),
-            "t10k-images-idx3-ubyte",
-            "t10k-labels-idx1-ubyte",
-            &[(1, [8, 8, 8, 8])],
-        );
+        write_idx_pair(root.path(), "t10k-images-idx3-ubyte", "t10k-labels-idx1-ubyte", &[(1, [8, 8, 8, 8])]);
         let scan = scan_image_classification_root(root.path()).expect("scan");
         assert_eq!(scan.schema, Some(ImageClassificationSchema::IdxImages));
         assert_eq!(scan.splits, vec!["train".to_string(), "test".to_string()]);
@@ -1717,9 +1467,7 @@ mod tests {
             max_samples: None,
             sample_draw_seed: None,
         });
-        let samples = adapter
-            .stream(&source, &SplitId("train".to_string()))
-            .expect("stream");
+        let samples = adapter.stream(&source, &SplitId("train".to_string())).expect("stream");
         let ids: Vec<u32> = samples
             .iter()
             .map(|sample| match &sample.target {
@@ -1750,21 +1498,20 @@ mod tests {
         // hash stays the split's.
         let full_hash = adapter.index(&source).expect("full index").0.content_hash;
         for seed in 0..32 {
-            let (manifest, images) =
-                ImageFolderClassificationAdapter::new(ImageFolderClassificationConfig {
-                    dataset_name: "mnist".to_string(),
-                    image_schema: ImageClassificationSchema::IdxImages,
-                    split: Split::Train,
-                    split_id: SplitId("train".to_string()),
-                    feed_width: 2,
-                    feed_height: 2,
-                    class_map: scan.classes.clone(),
-                    class_keep_percents: BTreeMap::new(),
-                    max_samples: Some(1),
-                    sample_draw_seed: Some(seed),
-                })
-                .index(&source)
-                .expect("drawn index");
+            let (manifest, images) = ImageFolderClassificationAdapter::new(ImageFolderClassificationConfig {
+                dataset_name: "mnist".to_string(),
+                image_schema: ImageClassificationSchema::IdxImages,
+                split: Split::Train,
+                split_id: SplitId("train".to_string()),
+                feed_width: 2,
+                feed_height: 2,
+                class_map: scan.classes.clone(),
+                class_keep_percents: BTreeMap::new(),
+                max_samples: Some(1),
+                sample_draw_seed: Some(seed),
+            })
+            .index(&source)
+            .expect("drawn index");
             assert_eq!(images.len(), 1);
             assert_eq!(images[0].label, "0");
             assert_eq!(manifest.content_hash, full_hash);
@@ -1775,12 +1522,7 @@ mod tests {
     fn gzip_idx_is_the_same_train_split() {
         let root = tempfile::tempdir().expect("temp");
         let plain = tempfile::tempdir().expect("plain");
-        write_idx_pair(
-            plain.path(),
-            "train-images-idx3-ubyte",
-            "train-labels-idx1-ubyte",
-            &[(7, [3, 3, 3, 3])],
-        );
+        write_idx_pair(plain.path(), "train-images-idx3-ubyte", "train-labels-idx1-ubyte", &[(7, [3, 3, 3, 3])]);
         for name in ["train-images-idx3-ubyte", "train-labels-idx1-ubyte"] {
             let raw = fs::read(plain.path().join(name)).expect("raw");
             let file = fs::File::create(root.path().join(format!("{name}.gz"))).expect("gz");
@@ -1799,12 +1541,7 @@ mod tests {
         let root = tempfile::tempdir().expect("temp");
         let raw = root.path().join("raw");
         fs::create_dir(&raw).expect("raw");
-        write_idx_pair(
-            &raw,
-            "train-images.idx3-ubyte",
-            "train-labels.idx1-ubyte",
-            &[(4, [2, 2, 2, 2])],
-        );
+        write_idx_pair(&raw, "train-images.idx3-ubyte", "train-labels.idx1-ubyte", &[(4, [2, 2, 2, 2])]);
         let scan = scan_image_classification_root(root.path()).expect("scan");
         assert_eq!(scan.schema, Some(ImageClassificationSchema::IdxImages));
         assert_eq!(scan.classes[0].z, 4);

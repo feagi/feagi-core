@@ -40,22 +40,14 @@ impl PopulationEncoder {
         Self::misc_area(SNAPSHOT_MISC_UNIT)
     }
 
-    fn write_misc_volume(
-        size: [u32; 3],
-        cells: impl IntoIterator<Item = ([u32; 3], f32)>,
-    ) -> Result<Vec<Voxel>, TrainerError> {
+    fn write_misc_volume(size: [u32; 3], cells: impl IntoIterator<Item = ([u32; 3], f32)>) -> Result<Vec<Voxel>, TrainerError> {
         grid_voxels(size, cells, "snapshot voxel")
     }
 
     /// One class spike at `(0, 0, z = class_id)` on a `1 × 1 × C` volume.
-    pub fn class_teacher_voxels(
-        class_id: u32,
-        class_count: u32,
-    ) -> Result<Vec<Voxel>, TrainerError> {
+    pub fn class_teacher_voxels(class_id: u32, class_count: u32) -> Result<Vec<Voxel>, TrainerError> {
         if class_count == 0 {
-            return Err(TrainerError::Config(
-                "class teacher requires class_count > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("class teacher requires class_count > 0".to_string()));
         }
         if class_id >= class_count {
             return Err(TrainerError::Config(format!(
@@ -68,35 +60,21 @@ impl PopulationEncoder {
     /// Empty `1 × 1 × C` teacher so FEAGI Absolute frame handling clears the last class.
     pub fn silent_class_teacher_voxels(class_count: u32) -> Result<Vec<Voxel>, TrainerError> {
         if class_count == 0 {
-            return Err(TrainerError::Config(
-                "class teacher requires class_count > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("class teacher requires class_count > 0".to_string()));
         }
         Self::write_misc_volume([1, 1, class_count], [])
     }
 
     /// Train clamps the labeled class. Val/test write a silent teacher; labels stay on the sample.
-    pub fn encode_class_teacher(
-        split: &Split,
-        target: &Option<TypedTarget>,
-        teacher: &ClassTeacherBinding,
-    ) -> Result<Vec<Voxel>, TrainerError> {
+    pub fn encode_class_teacher(split: &Split, target: &Option<TypedTarget>, teacher: &ClassTeacherBinding) -> Result<Vec<Voxel>, TrainerError> {
         teacher.validate()?;
         if !matches!(split, Split::Train) {
             return Self::silent_class_teacher_voxels(teacher.class_count);
         }
         let class_id = match target {
             Some(TypedTarget::Class { class_id, .. }) => *class_id,
-            Some(other) => {
-                return Err(TrainerError::Config(format!(
-                    "class teacher requires a class target, got {other:?}"
-                )))
-            }
-            None => {
-                return Err(TrainerError::Config(
-                    "class teacher requires a labeled class target".to_string(),
-                ))
-            }
+            Some(other) => return Err(TrainerError::Config(format!("class teacher requires a class target, got {other:?}"))),
+            None => return Err(TrainerError::Config("class teacher requires a labeled class target".to_string())),
         };
         Self::class_teacher_voxels(class_id, teacher.class_count)
     }
@@ -104,14 +82,10 @@ impl PopulationEncoder {
     /// Linear inverted Z: value 1.0 → z 0; value 0.0 → z bins-1.
     pub fn linear_z_index(value01: f64, bins: u32) -> Result<u32, TrainerError> {
         if bins == 0 {
-            return Err(TrainerError::Config(
-                "population encoder requires bins > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("population encoder requires bins > 0".to_string()));
         }
         if !(0.0..=1.0).contains(&value01) {
-            return Err(TrainerError::Config(format!(
-                "feature = {value01} is not a normalized value in [0,1]"
-            )));
+            return Err(TrainerError::Config(format!("feature = {value01} is not a normalized value in [0,1]")));
         }
         let max_idx = bins.saturating_sub(1);
         let raw_idx = ((1.0 - value01) * f64::from(bins)).floor() as u32;
@@ -119,15 +93,11 @@ impl PopulationEncoder {
     }
 
     /// Writes voxels without the grid coder's [-1, 1] clamp so graded P stays physical-unit.
-    fn write_raw_cells(
-        cells: impl IntoIterator<Item = ([u32; 3], f32)>,
-    ) -> Result<Vec<Voxel>, TrainerError> {
+    fn write_raw_cells(cells: impl IntoIterator<Item = ([u32; 3], f32)>) -> Result<Vec<Voxel>, TrainerError> {
         let mut voxels = Vec::new();
         for ([x, y, z], value) in cells {
             if !value.is_finite() {
-                return Err(TrainerError::Config(format!(
-                    "snapshot feature at ({x},{y},{z}) is not finite"
-                )));
+                return Err(TrainerError::Config(format!("snapshot feature at ({x},{y},{z}) is not finite")));
             }
             voxels.push(Voxel::new(x, y, z, value));
         }
@@ -139,12 +109,7 @@ impl PopulationEncoder {
     /// Value scheme writes each feature as graded P at `(x, 0, 0)`. Population scheme
     /// maps `[0, 1]` onto Z and writes P = 1.0. Snapshot training uses unit 0.
     /// Balance and pole goals use the unit reserved for that area name.
-    pub fn encode_features_on_unit(
-        &self,
-        features: &[f64],
-        profile: &EncoderBindingProfile,
-        unit: u16,
-    ) -> Result<VoxelFrame, TrainerError> {
+    pub fn encode_features_on_unit(&self, features: &[f64], profile: &EncoderBindingProfile, unit: u16) -> Result<VoxelFrame, TrainerError> {
         if features.len() != profile.channels as usize {
             return Err(TrainerError::Config(format!(
                 "feature count {} does not match profile channels {}",
@@ -153,9 +118,7 @@ impl PopulationEncoder {
             )));
         }
         if profile.channels == 0 {
-            return Err(TrainerError::Config(
-                "population encoder requires channels > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("population encoder requires channels > 0".to_string()));
         }
 
         let voxels = match &profile.scheme {
@@ -163,9 +126,7 @@ impl PopulationEncoder {
                 let mut collected = Vec::with_capacity(features.len());
                 for (channel, &feature) in features.iter().enumerate() {
                     if !feature.is_finite() {
-                        return Err(TrainerError::Config(format!(
-                            "feature[{channel}] = {feature} is not finite"
-                        )));
+                        return Err(TrainerError::Config(format!("feature[{channel}] = {feature} is not finite")));
                     }
                     collected.push(([channel as u32, 0, 0], feature as f32));
                 }
@@ -175,8 +136,7 @@ impl PopulationEncoder {
                 let resolved = profile.scheme.resolve()?;
                 if resolved.spacing != BinSpacing::Linear {
                     return Err(TrainerError::Config(
-                        "population encoder on Miscellaneous IPU supports linear bin spacing only"
-                            .to_string(),
+                        "population encoder on Miscellaneous IPU supports linear bin spacing only".to_string(),
                     ));
                 }
                 let mut collected = Vec::with_capacity(features.len());
@@ -199,11 +159,7 @@ impl PopulationEncoder {
     }
 
     /// Snapshot path. Writes Miscellaneous IPU unit 0.
-    fn encode_features(
-        &self,
-        features: &[f64],
-        profile: &EncoderBindingProfile,
-    ) -> Result<VoxelFrame, TrainerError> {
+    fn encode_features(&self, features: &[f64], profile: &EncoderBindingProfile) -> Result<VoxelFrame, TrainerError> {
         self.encode_features_on_unit(features, profile, SNAPSHOT_MISC_UNIT)
     }
 }
@@ -218,11 +174,7 @@ impl EncoderPlugin for PopulationEncoder {
         }
     }
 
-    fn encode(
-        &mut self,
-        sample: &IRSample,
-        profile: &EncoderBindingProfile,
-    ) -> Result<Self::Frame, TrainerError> {
+    fn encode(&mut self, sample: &IRSample, profile: &EncoderBindingProfile) -> Result<Self::Frame, TrainerError> {
         let features = match &sample.payload {
             Payload::Tabular(values) => values.as_slice(),
             Payload::TimeSeries { samples, .. } => samples.as_slice(),
@@ -234,8 +186,7 @@ impl EncoderPlugin for PopulationEncoder {
         };
         let mut frame = self.encode_features(features, profile)?;
         if let Some(teacher) = &profile.teacher {
-            let teacher_voxels =
-                Self::encode_class_teacher(&sample.split, &sample.target, teacher)?;
+            let teacher_voxels = Self::encode_class_teacher(&sample.split, &sample.target, teacher)?;
             frame.insert(Self::misc_area(teacher.unit), teacher_voxels);
         }
         Ok(frame)
@@ -291,9 +242,7 @@ mod tests {
         let encoder = PopulationEncoder::new();
         let mut bound = profile(3, 1);
         bound.scheme = EncodingScheme::Value;
-        let frame = encoder
-            .encode_features_on_unit(&[0.25, 0.0, 0.5], &bound, 2)
-            .expect("encode");
+        let frame = encoder.encode_features_on_unit(&[0.25, 0.0, 0.5], &bound, 2).expect("encode");
         assert!(frame.voxels_of(&PopulationEncoder::misc_area(2)).is_some());
         assert!(frame.voxels_of(&PopulationEncoder::target_area()).is_none());
     }
@@ -309,12 +258,8 @@ mod tests {
     #[test]
     fn writes_population_spikes_on_misc_ipu() {
         let encoder = PopulationEncoder::new();
-        let frame = encoder
-            .encode_features(&[1.0, 0.0], &profile(2, 4))
-            .expect("encode");
-        let neurons = frame
-            .voxels_of(&PopulationEncoder::target_area())
-            .expect("misc area");
+        let frame = encoder.encode_features(&[1.0, 0.0], &profile(2, 4)).expect("encode");
+        let neurons = frame.voxels_of(&PopulationEncoder::target_area()).expect("misc area");
         let voxels: Vec<_> = neurons
             .iter()
             .map(|voxel| {
@@ -375,10 +320,7 @@ mod tests {
                 samples: vec![1.0, 0.0],
                 hold_ends: None,
             },
-            target: Some(TypedTarget::Class {
-                class_id: 2,
-                label: None,
-            }),
+            target: Some(TypedTarget::Class { class_id: 2, label: None }),
             output_type: OutputType::Class,
             coordinate_frame: None,
             timestamp: None,
@@ -386,9 +328,7 @@ mod tests {
         };
         let mut encoder = PopulationEncoder::new();
         let frame = encoder.encode(&sample, &profile).expect("encode");
-        let teacher = frame
-            .voxels_of(&PopulationEncoder::misc_area(1))
-            .expect("teacher");
+        let teacher = frame.voxels_of(&PopulationEncoder::misc_area(1)).expect("teacher");
         let voxels: Vec<_> = teacher
             .iter()
             .map(|voxel| {
@@ -425,10 +365,7 @@ mod tests {
                 samples: vec![1.0, 0.0],
                 hold_ends: None,
             },
-            target: Some(TypedTarget::Class {
-                class_id: 2,
-                label: None,
-            }),
+            target: Some(TypedTarget::Class { class_id: 2, label: None }),
             output_type: OutputType::Class,
             coordinate_frame: None,
             timestamp: None,
@@ -436,9 +373,7 @@ mod tests {
         };
         let mut encoder = PopulationEncoder::new();
         let frame = encoder.encode(&sample, &profile).expect("encode");
-        let teacher = frame
-            .voxels_of(&PopulationEncoder::misc_area(1))
-            .expect("teacher");
+        let teacher = frame.voxels_of(&PopulationEncoder::misc_area(1)).expect("teacher");
         assert_eq!(teacher.len(), 0);
     }
 
@@ -458,12 +393,8 @@ mod tests {
             segmented_vision: None,
         };
         let encoder = PopulationEncoder::new();
-        let frame = encoder
-            .encode_features(&[-1.5, 0.0, 2.25], &profile)
-            .expect("encode");
-        let neurons = frame
-            .voxels_of(&PopulationEncoder::target_area())
-            .expect("misc area");
+        let frame = encoder.encode_features(&[-1.5, 0.0, 2.25], &profile).expect("encode");
+        let neurons = frame.voxels_of(&PopulationEncoder::target_area()).expect("misc area");
         let voxels: Vec<_> = neurons
             .iter()
             .map(|voxel| {
@@ -471,9 +402,6 @@ mod tests {
                 (x, y, z, voxel.strength_value())
             })
             .collect();
-        assert_eq!(
-            voxels,
-            vec![(0, 0, 0, -1.5), (1, 0, 0, 0.0), (2, 0, 0, 2.25)]
-        );
+        assert_eq!(voxels, vec![(0, 0, 0, -1.5), (1, 0, 0, 0.0), (2, 0, 0, 2.25)]);
     }
 }

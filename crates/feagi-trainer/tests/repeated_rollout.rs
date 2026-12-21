@@ -14,22 +14,15 @@ use feagi_trainer::adapters::{TabularCsvAdapter, TabularCsvConfig};
 use feagi_trainer::binding::encoding_scheme::{BinSpacing, EncodingScheme};
 use feagi_trainer::binding::profile::{DecoderBindingProfile, EncoderBindingProfile};
 use feagi_trainer::binding::{DecoderPlugin, EncoderPlugin, PainPleasureReward, StubFeagiRuntime};
-use feagi_trainer::contracts::common::{
-    BackendKind, ConnectomeHash, EvaluationProtocolVersion, PluginId, Split,
-};
+use feagi_trainer::contracts::common::{BackendKind, ConnectomeHash, EvaluationProtocolVersion, PluginId, Split};
 use feagi_trainer::contracts::ir_sample::Payload;
-use feagi_trainer::contracts::run_spec::{
-    CoderBinding, ExecutionMode, PinnedBinding, RewardPolicyBinding, SamplerBinding,
-};
+use feagi_trainer::contracts::run_spec::{CoderBinding, ExecutionMode, PinnedBinding, RewardPolicyBinding, SamplerBinding};
 use feagi_trainer::contracts::{
-    BackendFingerprint, ClassReadout, ContentHash, DatasetAssetId, DatasetVersionId, IRSample,
-    PluginRef, RunId, RunSpec, ScorecardId, ScorecardStatus, ScorecardVisibility, SplitId,
-    TypedPrediction,
+    BackendFingerprint, ClassReadout, ContentHash, DatasetAssetId, DatasetVersionId, IRSample, PluginRef, RunId, RunSpec, ScorecardId,
+    ScorecardStatus, ScorecardVisibility, SplitId, TypedPrediction,
 };
 use feagi_trainer::error::TrainerError;
-use feagi_trainer::executor::{
-    assemble_scorecard_with_stats, run_rollout, ExecutorConfig, ScorecardProvenance,
-};
+use feagi_trainer::executor::{assemble_scorecard_with_stats, run_rollout, ExecutorConfig, ScorecardProvenance};
 use feagi_trainer::metrics::ClassificationMetricPack;
 use feagi_trainer::plugins::{AdapterPlugin, DatasetSource, SamplerPlugin};
 use feagi_trainer::samplers::SequentialSampler;
@@ -54,11 +47,7 @@ impl EncoderPlugin for PassthroughEncoder {
         }
     }
 
-    fn encode(
-        &mut self,
-        sample: &IRSample,
-        _profile: &EncoderBindingProfile,
-    ) -> Result<Self::Frame, TrainerError> {
+    fn encode(&mut self, sample: &IRSample, _profile: &EncoderBindingProfile) -> Result<Self::Frame, TrainerError> {
         match &sample.payload {
             Payload::Tabular(features) => Ok(features.clone()),
             other => Err(TrainerError::Config(format!(
@@ -81,11 +70,7 @@ impl DecoderPlugin for ArgmaxDecoder {
         }
     }
 
-    fn decode(
-        &mut self,
-        motor: Self::Frame,
-        _profile: &DecoderBindingProfile,
-    ) -> Result<TypedPrediction, TrainerError> {
+    fn decode(&mut self, motor: Self::Frame, _profile: &DecoderBindingProfile) -> Result<TypedPrediction, TrainerError> {
         let argmax = motor
             .iter()
             .enumerate()
@@ -105,11 +90,7 @@ fn adapter_config() -> TabularCsvConfig {
         has_header: true,
         feature_columns: vec![0, 1, 2],
         label_column: 3,
-        class_labels: vec![
-            "setosa".to_string(),
-            "versicolor".to_string(),
-            "virginica".to_string(),
-        ],
+        class_labels: vec!["setosa".to_string(), "versicolor".to_string(), "virginica".to_string()],
         split: Split::Test,
         split_id: SplitId("test".to_string()),
         class_keep_percents: std::collections::BTreeMap::new(),
@@ -203,11 +184,7 @@ fn decoder_profile() -> DecoderBindingProfile {
 
 /// Runs one full rollout for a given seed against a freshly reset stub runtime, returning its
 /// metric map. Re-planning the order from `seed` is the variance source for multi-seed repeats.
-fn rollout_for_seed(
-    spec: &RunSpec,
-    samples: &[IRSample],
-    seed: u64,
-) -> Result<BTreeMap<String, f64>, TrainerError> {
+fn rollout_for_seed(spec: &RunSpec, samples: &[IRSample], seed: u64) -> Result<BTreeMap<String, f64>, TrainerError> {
     let order = SequentialSampler::new().plan(samples.len(), seed);
     let ordered: Vec<IRSample> = order.iter().map(|&i| samples[i].clone()).collect();
 
@@ -247,9 +224,7 @@ fn repeated_rollout_produces_scorecard_with_metric_stats() {
     };
     let manifest = adapter.discover(&source).expect("discover");
     assert!(adapter.validate(&manifest).expect("validate").passed);
-    let samples = adapter
-        .stream(&source, &SplitId("test".to_string()))
-        .expect("stream");
+    let samples = adapter.stream(&source, &SplitId("test".to_string())).expect("stream");
 
     let spec = run_spec();
     let config = RepeatConfig {
@@ -257,10 +232,7 @@ fn repeated_rollout_produces_scorecard_with_metric_stats() {
         confidence_level: 0.95,
     };
 
-    let repeated = run_repeated(&config, spec.sampler.seed, |seed| {
-        rollout_for_seed(&spec, &samples, seed)
-    })
-    .expect("repeated rollout");
+    let repeated = run_repeated(&config, spec.sampler.seed, |seed| rollout_for_seed(&spec, &samples, seed)).expect("repeated rollout");
 
     // Five repeats, each scored.
     assert_eq!(repeated.per_repeat_metrics.len(), 5);
@@ -302,7 +274,6 @@ fn repeated_rollout_produces_scorecard_with_metric_stats() {
 
     let json = serde_json::to_string(&card).expect("serialize scorecard");
     assert!(json.contains("metric_stats"));
-    let restored: feagi_trainer::contracts::Scorecard =
-        serde_json::from_str(&json).expect("deserialize scorecard");
+    let restored: feagi_trainer::contracts::Scorecard = serde_json::from_str(&json).expect("deserialize scorecard");
     assert_eq!(card, restored);
 }

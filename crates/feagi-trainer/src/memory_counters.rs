@@ -41,12 +41,7 @@ pub trait MemoryCounterSource {
 /// `reactivated / (reactivated + created + creation_failed + formation_suppressed)`. Empty
 /// when no presentation was counted or the reactivation or creation counter is missing. The
 /// failure and suppression counters count as 0 when an older FEAGI lacks them.
-pub fn rematch_rate(
-    reactivated: Option<u64>,
-    created: Option<u64>,
-    creation_failed: Option<u64>,
-    formation_suppressed: Option<u64>,
-) -> Option<f64> {
+pub fn rematch_rate(reactivated: Option<u64>, created: Option<u64>, creation_failed: Option<u64>, formation_suppressed: Option<u64>) -> Option<f64> {
     let total = reactivated?
         .saturating_add(created?)
         .saturating_add(creation_failed.unwrap_or(0))
@@ -139,11 +134,7 @@ impl<'a> MemoryAreasRecorder<'a> {
             Ok(areas) => Some(areas),
             Err(error) => {
                 self.failed = true;
-                sink.event(
-                    EventTime::default(),
-                    "memory_counters_unavailable",
-                    &error.to_string(),
-                );
+                sink.event(EventTime::default(), "memory_counters_unavailable", &error.to_string());
                 None
             }
         }
@@ -159,18 +150,9 @@ impl<'a> MemoryAreasRecorder<'a> {
         for area in &now {
             let was = before.iter().find(|b| b.area == area.area);
             let d_created = delta(was.and_then(|w| w.created_total), area.created_total);
-            let d_reactivated = delta(
-                was.and_then(|w| w.reactivated_total),
-                area.reactivated_total,
-            );
-            let d_failed = delta(
-                was.and_then(|w| w.creation_failed_total),
-                area.creation_failed_total,
-            );
-            let d_suppressed = delta(
-                was.and_then(|w| w.formation_suppressed_total),
-                area.formation_suppressed_total,
-            );
+            let d_reactivated = delta(was.and_then(|w| w.reactivated_total), area.reactivated_total);
+            let d_failed = delta(was.and_then(|w| w.creation_failed_total), area.creation_failed_total);
+            let d_suppressed = delta(was.and_then(|w| w.formation_suppressed_total), area.formation_suppressed_total);
             let count = |v: Option<u64>| v.map_or(RunDataValue::Null, RunDataValue::count);
             sink.row(
                 MEMORY_AREAS_TABLE,
@@ -186,12 +168,7 @@ impl<'a> MemoryAreasRecorder<'a> {
                     count(d_reactivated),
                     count(d_failed),
                     count(d_suppressed),
-                    RunDataValue::opt_float(rematch_rate(
-                        d_reactivated,
-                        d_created,
-                        d_failed,
-                        d_suppressed,
-                    )),
+                    RunDataValue::opt_float(rematch_rate(d_reactivated, d_created, d_failed, d_suppressed)),
                 ],
             );
         }
@@ -262,11 +239,7 @@ mod tests {
         recorder.after_attempt(&mut sink, "observe", 1);
         recorder.after_attempt(&mut sink, "observe", 2);
         assert!(sink.rows_of(MEMORY_AREAS_TABLE).is_empty());
-        let events: Vec<_> = sink
-            .events
-            .iter()
-            .filter(|e| e.kind == "memory_counters_unavailable")
-            .collect();
+        let events: Vec<_> = sink.events.iter().filter(|e| e.kind == "memory_counters_unavailable").collect();
         assert_eq!(events.len(), 1);
         assert!(events[0].label.contains("health_check down"));
     }

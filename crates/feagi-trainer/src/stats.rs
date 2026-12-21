@@ -41,9 +41,7 @@ impl RepeatConfig {
     /// strictly inside `(0, 1)`.
     pub fn validate(&self) -> Result<(), TrainerError> {
         if self.repeats == 0 {
-            return Err(TrainerError::Config(
-                "RepeatConfig.repeats must be >= 1".to_string(),
-            ));
+            return Err(TrainerError::Config("RepeatConfig.repeats must be >= 1".to_string()));
         }
         validate_confidence_level(self.confidence_level)
     }
@@ -82,11 +80,7 @@ pub fn repeat_seed(base_seed: u64, repeat_index: u32) -> u64 {
 /// # Errors
 /// Propagates the first error from `config.validate()` or any `run_once` call, and any
 /// aggregation error (see [`aggregate_metric_stats`]).
-pub fn run_repeated<F>(
-    config: &RepeatConfig,
-    base_seed: u64,
-    mut run_once: F,
-) -> Result<RepeatedRolloutOutcome, TrainerError>
+pub fn run_repeated<F>(config: &RepeatConfig, base_seed: u64, mut run_once: F) -> Result<RepeatedRolloutOutcome, TrainerError>
 where
     F: FnMut(u64) -> Result<BTreeMap<String, f64>, TrainerError>,
 {
@@ -99,10 +93,7 @@ where
     }
 
     let metric_stats = aggregate_metric_stats(&per_repeat_metrics, config.confidence_level)?;
-    let mean_metrics = metric_stats
-        .iter()
-        .map(|(name, stat)| (name.clone(), stat.mean))
-        .collect();
+    let mean_metrics = metric_stats.iter().map(|(name, stat)| (name.clone(), stat.mean)).collect();
 
     Ok(RepeatedRolloutOutcome {
         per_repeat_metrics,
@@ -122,17 +113,12 @@ where
 /// # Errors
 /// [`TrainerError::Evaluation`] on empty input, a metric-key mismatch across repeats, or a
 /// non-finite metric value; [`TrainerError::Config`] on an invalid `confidence_level`.
-pub fn aggregate_metric_stats(
-    per_repeat: &[BTreeMap<String, f64>],
-    confidence_level: f64,
-) -> Result<BTreeMap<String, MetricStat>, TrainerError> {
+pub fn aggregate_metric_stats(per_repeat: &[BTreeMap<String, f64>], confidence_level: f64) -> Result<BTreeMap<String, MetricStat>, TrainerError> {
     validate_confidence_level(confidence_level)?;
 
     let n = per_repeat.len();
     if n == 0 {
-        return Err(TrainerError::Evaluation(
-            "cannot aggregate metric stats over zero repeats".to_string(),
-        ));
+        return Err(TrainerError::Evaluation("cannot aggregate metric stats over zero repeats".to_string()));
     }
 
     // The first repeat fixes the expected metric-key set; every other repeat must match exactly.
@@ -154,9 +140,7 @@ pub fn aggregate_metric_stats(
             // Key presence is guaranteed by the equality check above.
             let value = repeat[name];
             if !value.is_finite() {
-                return Err(TrainerError::Evaluation(format!(
-                    "metric '{name}' has a non-finite value ({value})"
-                )));
+                return Err(TrainerError::Evaluation(format!("metric '{name}' has a non-finite value ({value})")));
             }
             values.push(value);
         }
@@ -233,11 +217,7 @@ mod tests {
     #[test]
     fn mean_and_sample_stddev_are_correct() {
         // values 0.8, 0.9, 1.0 -> mean 0.9, sample variance 0.01, stddev 0.1.
-        let per_repeat = vec![
-            map(&[("accuracy", 0.8)]),
-            map(&[("accuracy", 0.9)]),
-            map(&[("accuracy", 1.0)]),
-        ];
+        let per_repeat = vec![map(&[("accuracy", 0.8)]), map(&[("accuracy", 0.9)]), map(&[("accuracy", 1.0)])];
         let stats = aggregate_metric_stats(&per_repeat, 0.95).unwrap();
         let stat = &stats["accuracy"];
         assert_eq!(stat.n, 3);
@@ -267,38 +247,26 @@ mod tests {
 
     #[test]
     fn empty_input_is_an_error() {
-        assert!(matches!(
-            aggregate_metric_stats(&[], 0.95),
-            Err(TrainerError::Evaluation(_))
-        ));
+        assert!(matches!(aggregate_metric_stats(&[], 0.95), Err(TrainerError::Evaluation(_))));
     }
 
     #[test]
     fn mismatched_metric_keys_are_an_error() {
         let per_repeat = vec![map(&[("a", 1.0)]), map(&[("b", 1.0)])];
-        assert!(matches!(
-            aggregate_metric_stats(&per_repeat, 0.95),
-            Err(TrainerError::Evaluation(_))
-        ));
+        assert!(matches!(aggregate_metric_stats(&per_repeat, 0.95), Err(TrainerError::Evaluation(_))));
     }
 
     #[test]
     fn non_finite_value_is_an_error() {
         let per_repeat = vec![map(&[("a", 1.0)]), map(&[("a", f64::NAN)])];
-        assert!(matches!(
-            aggregate_metric_stats(&per_repeat, 0.95),
-            Err(TrainerError::Evaluation(_))
-        ));
+        assert!(matches!(aggregate_metric_stats(&per_repeat, 0.95), Err(TrainerError::Evaluation(_))));
     }
 
     #[test]
     fn invalid_confidence_level_is_an_error() {
         let per_repeat = vec![map(&[("a", 1.0)])];
         for bad in [0.0, 1.0, -0.5, 1.5, f64::NAN] {
-            assert!(matches!(
-                aggregate_metric_stats(&per_repeat, bad),
-                Err(TrainerError::Config(_))
-            ));
+            assert!(matches!(aggregate_metric_stats(&per_repeat, bad), Err(TrainerError::Config(_))));
         }
     }
 
@@ -337,8 +305,7 @@ mod tests {
             repeats: 4,
             confidence_level: 0.9,
         };
-        let run =
-            || run_repeated(&config, 7, |seed| Ok(map(&[("score", (seed % 5) as f64)]))).unwrap();
+        let run = || run_repeated(&config, 7, |seed| Ok(map(&[("score", (seed % 5) as f64)]))).unwrap();
         assert_eq!(run(), run());
     }
 
@@ -358,9 +325,7 @@ mod tests {
             repeats: 2,
             confidence_level: 0.95,
         };
-        let result = run_repeated(&config, 0, |_| {
-            Err(TrainerError::Runtime("boom".to_string()))
-        });
+        let result = run_repeated(&config, 0, |_| Err(TrainerError::Runtime("boom".to_string())));
         assert!(matches!(result, Err(TrainerError::Runtime(_))));
     }
 }

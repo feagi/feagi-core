@@ -74,21 +74,8 @@ impl Verdict {
     /// `None` when the phase is not a test phase, when fewer than `attempts_required`
     /// attempts ran (unmeasured), or when the bar sets neither `rate_min` nor `successes_min`.
     /// When both are set, both must hold.
-    pub fn evaluate(
-        request: &VerdictRequest,
-        is_test_phase: bool,
-        attempts: u32,
-        successes: u32,
-        rule_label: &str,
-    ) -> Option<Self> {
-        Self::evaluate_units(
-            request,
-            is_test_phase,
-            attempts,
-            successes,
-            rule_label,
-            "attempts",
-        )
+    pub fn evaluate(request: &VerdictRequest, is_test_phase: bool, attempts: u32, successes: u32, rule_label: &str) -> Option<Self> {
+        Self::evaluate_units(request, is_test_phase, attempts, successes, rule_label, "attempts")
     }
 
     /// [`Self::evaluate`] for a task whose scored unit is not the attempt (for example a turn):
@@ -125,10 +112,7 @@ impl Verdict {
             attempts,
             successes,
             bar: bar.clone(),
-            rule: format!(
-                "{rule_label}: {} over {attempts} unassisted test {unit}",
-                parts.join(" and ")
-            ),
+            rule: format!("{rule_label}: {} over {attempts} unassisted test {unit}", parts.join(" and ")),
         })
     }
 }

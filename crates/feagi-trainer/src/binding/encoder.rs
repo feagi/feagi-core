@@ -23,11 +23,7 @@ pub trait EncoderPlugin {
     fn plugin_ref(&self) -> PluginRef;
 
     /// Encodes one sample into a runtime sensory frame according to `profile`.
-    fn encode(
-        &mut self,
-        sample: &IRSample,
-        profile: &EncoderBindingProfile,
-    ) -> Result<Self::Frame, TrainerError>;
+    fn encode(&mut self, sample: &IRSample, profile: &EncoderBindingProfile) -> Result<Self::Frame, TrainerError>;
 }
 
 /// Encodes one streamed tick (parallel amplitudes + optional class teacher) into a frame.
@@ -66,9 +62,5 @@ pub trait ObservationEncoder {
     fn plugin_ref(&self) -> PluginRef;
 
     /// Encodes one normalized observation into a runtime sensory frame according to `profile`.
-    fn encode_observation(
-        &mut self,
-        observation: &Observation,
-        profile: &EncoderBindingProfile,
-    ) -> Result<Self::Frame, TrainerError>;
+    fn encode_observation(&mut self, observation: &Observation, profile: &EncoderBindingProfile) -> Result<Self::Frame, TrainerError>;
 }

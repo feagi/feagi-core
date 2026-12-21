@@ -1,8 +1,7 @@
 //! Continuous-record IR emission for stream-infer presentation.
 
 use crate::adapters::time_series::config::{
-    apply_amplitude_offset, IncompleteWindowPolicy, TimeSeriesNormalize, TimeSeriesPackageConfig,
-    UnknownLabelPolicy,
+    apply_amplitude_offset, IncompleteWindowPolicy, TimeSeriesNormalize, TimeSeriesPackageConfig, UnknownLabelPolicy,
 };
 use crate::adapters::time_series::corpus::AnalogEpisode;
 use crate::adapters::time_series::window::class_id_for_label;
@@ -21,9 +20,7 @@ pub fn episode_stream_sample(
     flat_skips: &mut u64,
 ) -> Result<Option<IRSample>, TrainerError> {
     if config.window.stream_ids.len() != 1 {
-        return Err(TrainerError::Config(
-            "stream infer requires exactly one window stream_id".to_string(),
-        ));
+        return Err(TrainerError::Config("stream infer requires exactly one window stream_id".to_string()));
     }
     let stream_id = &config.window.stream_ids[0];
     let series = episode.streams.get(stream_id).ok_or_else(|| {
@@ -40,14 +37,7 @@ pub fn episode_stream_sample(
     }
 
     let as_f64: Vec<f64> = series.iter().map(|v| f64::from(*v)).collect();
-    let Some(samples) = prepare_episode_samples(
-        &as_f64,
-        episode,
-        config.normalize,
-        config.amplitude_offset,
-        config.dataset_unit_range,
-    )?
-    else {
+    let Some(samples) = prepare_episode_samples(&as_f64, episode, config.normalize, config.amplitude_offset, config.dataset_unit_range)? else {
         *flat_skips += 1;
         return Ok(None);
     };
@@ -109,10 +99,7 @@ pub fn episode_stream_sample(
                 )));
             }
         }
-        hold_ends.push(HoldEnd {
-            sample_index: end,
-            class_id,
-        });
+        hold_ends.push(HoldEnd { sample_index: end, class_id });
     }
 
     if hold_ends.is_empty() {
@@ -120,10 +107,7 @@ pub fn episode_stream_sample(
     }
 
     let mut metadata = BTreeMap::new();
-    metadata.insert(
-        "episode_id".to_string(),
-        MetadataValue::Text(episode.episode_id.clone()),
-    );
+    metadata.insert("episode_id".to_string(), MetadataValue::Text(episode.episode_id.clone()));
 
     Ok(Some(IRSample {
         schema_version: SCHEMA_VERSION,
@@ -153,26 +137,17 @@ fn prepare_episode_samples(
     dataset_range: Option<(f64, f64)>,
 ) -> Result<Option<Vec<f64>>, TrainerError> {
     if values.iter().any(|value| !value.is_finite()) {
-        return Err(TrainerError::Parse(format!(
-            "episode '{}': non-finite analog value",
-            episode.episode_id
-        )));
+        return Err(TrainerError::Parse(format!("episode '{}': non-finite analog value", episode.episode_id)));
     }
     let (min, max) = match mode {
         TimeSeriesNormalize::None => {
-            return apply_amplitude_offset(values, amplitude_offset)
-                .map(Some)
-                .map_err(TrainerError::Config);
+            return apply_amplitude_offset(values, amplitude_offset).map(Some).map_err(TrainerError::Config);
         }
-        TimeSeriesNormalize::MinMaxDataset => dataset_range.ok_or_else(|| {
-            TrainerError::Config(
-                "min_max_dataset requires the recording range before encoding".to_string(),
-            )
-        })?,
+        TimeSeriesNormalize::MinMaxDataset => {
+            dataset_range.ok_or_else(|| TrainerError::Config("min_max_dataset requires the recording range before encoding".to_string()))?
+        }
         TimeSeriesNormalize::MinMaxPerWindow => {
-            return Err(TrainerError::Config(
-                "stream infer cannot use min_max_per_window".to_string(),
-            ));
+            return Err(TrainerError::Config("stream infer cannot use min_max_per_window".to_string()));
         }
         TimeSeriesNormalize::MinMaxPerEpisode => (
             values.iter().copied().fold(f64::INFINITY, f64::min),
@@ -184,17 +159,13 @@ fn prepare_episode_samples(
         return Ok(None);
     }
     let scaled: Vec<f64> = values.iter().map(|v| (v - min) / span).collect();
-    apply_amplitude_offset(&scaled, amplitude_offset)
-        .map(Some)
-        .map_err(TrainerError::Config)
+    apply_amplitude_offset(&scaled, amplitude_offset).map(Some).map_err(TrainerError::Config)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapters::time_series::config::{
-        TimeSeriesNormalize, TimeSeriesPresentation, TimeSeriesSourceKind, TimeSeriesWindowConfig,
-    };
+    use crate::adapters::time_series::config::{TimeSeriesNormalize, TimeSeriesPresentation, TimeSeriesSourceKind, TimeSeriesWindowConfig};
     use crate::adapters::time_series::corpus::AnalogEvent;
     use crate::contracts::{Split, SplitId};
     use std::collections::BTreeMap;
@@ -239,19 +210,11 @@ mod tests {
                 label: "N".to_string(),
             }],
         };
-        let sample = episode_stream_sample(
-            &episode,
-            &config(),
-            &DatasetVersionId("v".to_string()),
-            "/tmp/x",
-            &mut 0,
-        )
-        .expect("emit")
-        .expect("present");
+        let sample = episode_stream_sample(&episode, &config(), &DatasetVersionId("v".to_string()), "/tmp/x", &mut 0)
+            .expect("emit")
+            .expect("present");
         match sample.payload {
-            Payload::TimeSeries {
-                samples, hold_ends, ..
-            } => {
+            Payload::TimeSeries { samples, hold_ends, .. } => {
                 assert_eq!(samples.len(), 5);
                 assert_eq!(
                     hold_ends.expect("holds")[0],
@@ -280,15 +243,9 @@ mod tests {
                 label: "N".to_string(),
             }],
         };
-        let sample = episode_stream_sample(
-            &episode,
-            &cfg,
-            &DatasetVersionId("v".to_string()),
-            "/tmp/x",
-            &mut 0,
-        )
-        .expect("emit")
-        .expect("present");
+        let sample = episode_stream_sample(&episode, &cfg, &DatasetVersionId("v".to_string()), "/tmp/x", &mut 0)
+            .expect("emit")
+            .expect("present");
         match sample.payload {
             Payload::TimeSeries { samples, .. } => {
                 assert_eq!(samples, vec![-1.5, 0.0, 2.25, 3.0, 4.0]);

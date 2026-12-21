@@ -1,8 +1,6 @@
 //! Planned visits over a split: tables/ECG stay in memory; image folders keep paths until visit.
 
-use crate::adapters::image_folder_classification::{
-    ClassifiedImage, ImageFolderClassificationAdapter,
-};
+use crate::adapters::image_folder_classification::{ClassifiedImage, ImageFolderClassificationAdapter};
 use crate::adapters::image_folder_segmentation::{ImageFolderSegmentationAdapter, ImageLabelPair};
 use crate::contracts::{DatasetVersionId, IRSample};
 use crate::error::TrainerError;
@@ -109,12 +107,9 @@ impl PlannedSamples {
     pub fn as_ordered_slice(&self) -> Result<&[IRSample], TrainerError> {
         match &self.store {
             SampleStore::Memory(samples) => Ok(samples),
-            SampleStore::ImageFolder { .. } | SampleStore::ImageClassification { .. } => {
-                Err(TrainerError::Config(
-                    "image-folder plans load one sample per visit and have no materialized slice"
-                        .to_string(),
-                ))
-            }
+            SampleStore::ImageFolder { .. } | SampleStore::ImageClassification { .. } => Err(TrainerError::Config(
+                "image-folder plans load one sample per visit and have no materialized slice".to_string(),
+            )),
         }
     }
 }
@@ -123,31 +118,25 @@ impl SampleVisit for PlannedSamples {
     fn visit_count(&self) -> usize {
         match &self.store {
             SampleStore::Memory(samples) => samples.len(),
-            SampleStore::ImageFolder { order, .. }
-            | SampleStore::ImageClassification { order, .. } => order.len(),
+            SampleStore::ImageFolder { order, .. } | SampleStore::ImageClassification { order, .. } => order.len(),
         }
     }
 
     fn load_visit(&self, index: usize) -> Result<IRSample, TrainerError> {
         match &self.store {
-            SampleStore::Memory(samples) => samples.get(index).cloned().ok_or_else(|| {
-                TrainerError::Config(format!(
-                    "visit {index} is outside {} planned samples",
-                    samples.len()
-                ))
-            }),
+            SampleStore::Memory(samples) => samples
+                .get(index)
+                .cloned()
+                .ok_or_else(|| TrainerError::Config(format!("visit {index} is outside {} planned samples", samples.len()))),
             SampleStore::ImageFolder {
                 adapter,
                 pairs,
                 dataset_version_id,
                 order,
             } => {
-                let source_index = *order.get(index).ok_or_else(|| {
-                    TrainerError::Config(format!(
-                        "visit {index} is outside {} planned samples",
-                        order.len()
-                    ))
-                })?;
+                let source_index = *order
+                    .get(index)
+                    .ok_or_else(|| TrainerError::Config(format!("visit {index} is outside {} planned samples", order.len())))?;
                 adapter.load_indexed_sample(&pairs[source_index], source_index, dataset_version_id)
             }
             SampleStore::ImageClassification {
@@ -156,12 +145,9 @@ impl SampleVisit for PlannedSamples {
                 dataset_version_id,
                 order,
             } => {
-                let source_index = *order.get(index).ok_or_else(|| {
-                    TrainerError::Config(format!(
-                        "visit {index} is outside {} planned samples",
-                        order.len()
-                    ))
-                })?;
+                let source_index = *order
+                    .get(index)
+                    .ok_or_else(|| TrainerError::Config(format!("visit {index} is outside {} planned samples", order.len())))?;
                 adapter.load_indexed_sample(&images[source_index], source_index, dataset_version_id)
             }
         }
@@ -174,12 +160,9 @@ impl SampleVisit for [IRSample] {
     }
 
     fn load_visit(&self, index: usize) -> Result<IRSample, TrainerError> {
-        self.get(index).cloned().ok_or_else(|| {
-            TrainerError::Config(format!(
-                "visit {index} is outside {} planned samples",
-                self.len()
-            ))
-        })
+        self.get(index)
+            .cloned()
+            .ok_or_else(|| TrainerError::Config(format!("visit {index} is outside {} planned samples", self.len())))
     }
 }
 

@@ -47,14 +47,12 @@ impl SpikeCostMetricPack for NetworkSpikeCostPack {
     fn evaluate(&self, observation: &SpikeCostObservation) -> Result<MetricResult, TrainerError> {
         if observation.bursts_delta == 0 {
             return Err(TrainerError::Evaluation(
-                "spike-cost observation has zero bursts; cannot define per-burst metrics"
-                    .to_string(),
+                "spike-cost observation has zero bursts; cannot define per-burst metrics".to_string(),
             ));
         }
         if observation.network_neuron_count == 0 {
             return Err(TrainerError::Evaluation(
-                "spike-cost observation has zero network neurons; spike density is undefined"
-                    .to_string(),
+                "spike-cost observation has zero network neurons; spike density is undefined".to_string(),
             ));
         }
 
@@ -64,16 +62,10 @@ impl SpikeCostMetricPack for NetworkSpikeCostPack {
 
         let mut metrics = BTreeMap::new();
         metrics.insert(Self::KEY_TOTAL_SPIKES.to_string(), total_spikes);
-        metrics.insert(
-            Self::KEY_MEAN_SPIKES_PER_BURST.to_string(),
-            mean_spikes_per_burst,
-        );
+        metrics.insert(Self::KEY_MEAN_SPIKES_PER_BURST.to_string(), mean_spikes_per_burst);
         metrics.insert(Self::KEY_MEAN_SPIKE_DENSITY.to_string(), mean_spike_density);
 
-        Ok(MetricResult {
-            metrics,
-            confusion: None,
-        })
+        Ok(MetricResult { metrics, confusion: None })
     }
 }
 
@@ -93,17 +85,9 @@ mod tests {
     fn aggregates_total_mean_and_density() {
         // 1000 spikes over 10 bursts in a 200-neuron network:
         //   total = 1000, mean/burst = 100, density = 100/200 = 0.5.
-        let result = NetworkSpikeCostPack::new()
-            .evaluate(&observation(1000, 10, 200))
-            .expect("evaluate");
-        assert_eq!(
-            result.metrics[NetworkSpikeCostPack::KEY_TOTAL_SPIKES],
-            1000.0
-        );
-        assert_eq!(
-            result.metrics[NetworkSpikeCostPack::KEY_MEAN_SPIKES_PER_BURST],
-            100.0
-        );
+        let result = NetworkSpikeCostPack::new().evaluate(&observation(1000, 10, 200)).expect("evaluate");
+        assert_eq!(result.metrics[NetworkSpikeCostPack::KEY_TOTAL_SPIKES], 1000.0);
+        assert_eq!(result.metrics[NetworkSpikeCostPack::KEY_MEAN_SPIKES_PER_BURST], 100.0);
         assert!((result.metrics[NetworkSpikeCostPack::KEY_MEAN_SPIKE_DENSITY] - 0.5).abs() < 1e-12);
         assert!(result.confusion.is_none());
     }
@@ -111,37 +95,26 @@ mod tests {
     #[test]
     fn zero_spikes_is_valid_and_yields_zero_cost() {
         // A silent window is a legitimate, informative measurement (not an error).
-        let result = NetworkSpikeCostPack::new()
-            .evaluate(&observation(0, 5, 100))
-            .expect("evaluate");
+        let result = NetworkSpikeCostPack::new().evaluate(&observation(0, 5, 100)).expect("evaluate");
         assert_eq!(result.metrics[NetworkSpikeCostPack::KEY_TOTAL_SPIKES], 0.0);
-        assert_eq!(
-            result.metrics[NetworkSpikeCostPack::KEY_MEAN_SPIKE_DENSITY],
-            0.0
-        );
+        assert_eq!(result.metrics[NetworkSpikeCostPack::KEY_MEAN_SPIKE_DENSITY], 0.0);
     }
 
     #[test]
     fn zero_bursts_is_explicit_error() {
-        let err = NetworkSpikeCostPack::new()
-            .evaluate(&observation(10, 0, 100))
-            .unwrap_err();
+        let err = NetworkSpikeCostPack::new().evaluate(&observation(10, 0, 100)).unwrap_err();
         assert!(matches!(err, TrainerError::Evaluation(_)));
     }
 
     #[test]
     fn zero_network_neurons_is_explicit_error() {
-        let err = NetworkSpikeCostPack::new()
-            .evaluate(&observation(10, 5, 0))
-            .unwrap_err();
+        let err = NetworkSpikeCostPack::new().evaluate(&observation(10, 5, 0)).unwrap_err();
         assert!(matches!(err, TrainerError::Evaluation(_)));
     }
 
     #[test]
     fn keys_are_cost_namespaced_for_collision_free_scorecard_merge() {
-        let result = NetworkSpikeCostPack::new()
-            .evaluate(&observation(10, 5, 100))
-            .expect("evaluate");
+        let result = NetworkSpikeCostPack::new().evaluate(&observation(10, 5, 100)).expect("evaluate");
         assert!(result.metrics.keys().all(|k| k.starts_with("cost.")));
     }
 
@@ -153,16 +126,11 @@ mod tests {
         scorecard_metrics.insert("accuracy".to_string(), 0.9);
         scorecard_metrics.insert("macro_f1".to_string(), 0.88);
 
-        let cost = NetworkSpikeCostPack::new()
-            .evaluate(&observation(1000, 10, 200))
-            .expect("evaluate");
+        let cost = NetworkSpikeCostPack::new().evaluate(&observation(1000, 10, 200)).expect("evaluate");
         cost.merge_into(&mut scorecard_metrics).expect("merge");
 
         assert_eq!(scorecard_metrics["accuracy"], 0.9);
-        assert_eq!(
-            scorecard_metrics[NetworkSpikeCostPack::KEY_MEAN_SPIKES_PER_BURST],
-            100.0
-        );
+        assert_eq!(scorecard_metrics[NetworkSpikeCostPack::KEY_MEAN_SPIKES_PER_BURST], 100.0);
         assert_eq!(scorecard_metrics.len(), 5);
     }
 
@@ -170,9 +138,7 @@ mod tests {
     fn merge_refuses_to_overwrite_existing_key() {
         let mut metrics = BTreeMap::new();
         metrics.insert(NetworkSpikeCostPack::KEY_TOTAL_SPIKES.to_string(), 1.0);
-        let cost = NetworkSpikeCostPack::new()
-            .evaluate(&observation(1000, 10, 200))
-            .expect("evaluate");
+        let cost = NetworkSpikeCostPack::new().evaluate(&observation(1000, 10, 200)).expect("evaluate");
         assert!(cost.merge_into(&mut metrics).is_err());
     }
 }

@@ -1,8 +1,6 @@
 //! Spectral-sequence acceptance on synthesised formant-like vowels.
 
-use feagi_trainer::metrics::{
-    score_spectral_sequence, SpectralScoreFlag, SpectralSequenceScoreConfig,
-};
+use feagi_trainer::metrics::{score_spectral_sequence, SpectralScoreFlag, SpectralSequenceScoreConfig};
 
 fn config() -> SpectralSequenceScoreConfig {
     SpectralSequenceScoreConfig {
@@ -52,9 +50,7 @@ fn vowel(peaks: &[usize], length: usize, lead: usize) -> Vec<f32> {
 
 fn flat(length: usize) -> Vec<f32> {
     let count = 16;
-    let parts: Vec<(f64, f64)> = (0..count)
-        .map(|band| (band_hz(band, count), 0.02))
-        .collect();
+    let parts: Vec<(f64, f64)> = (0..count).map(|band| (band_hz(band, count), 0.02)).collect();
     pcm(&parts, length, 0)
 }
 
@@ -79,25 +75,14 @@ fn identical_is_one_silence_is_zero_and_gain_stays_within_two_hundredths() {
         let scale = 10.0_f64.powf(decibels / 20.0) as f32;
         let gained: Vec<f32> = target.iter().map(|sample| sample * scale).collect();
         let scored = score_spectral_sequence(&settings, &target, &gained, true).expect("gain");
-        assert!(
-            (scored.score - 1.0).abs() <= 0.02,
-            "{decibels} dB score {}",
-            scored.score
-        );
+        assert!((scored.score - 1.0).abs() <= 0.02, "{decibels} dB score {}", scored.score);
     }
 }
 
 #[test]
 fn same_vowel_pairs_rank_above_different_vowel_pairs() {
     let settings = config();
-    let peaks: [&[usize]; 6] = [
-        &[1, 6, 12],
-        &[2, 8, 14],
-        &[3, 9, 13],
-        &[0, 7, 11],
-        &[4, 10, 15],
-        &[5, 8, 12],
-    ];
+    let peaks: [&[usize]; 6] = [&[1, 6, 12], &[2, 8, 14], &[3, 9, 13], &[0, 7, 11], &[4, 10, 15], &[5, 8, 12]];
     let length = 3968;
     let lead = 256;
     let originals: Vec<Vec<f32>> = peaks.iter().map(|peak| vowel(peak, length, 0)).collect();
@@ -105,14 +90,12 @@ fn same_vowel_pairs_rank_above_different_vowel_pairs() {
     let mut wins = 0u32;
     let mut total = 0u32;
     for (index, original) in originals.iter().enumerate() {
-        let same =
-            score_spectral_sequence(&settings, original, &shifted[index], true).expect("same");
+        let same = score_spectral_sequence(&settings, original, &shifted[index], true).expect("same");
         for (other_index, other) in originals.iter().enumerate() {
             if other_index == index {
                 continue;
             }
-            let different =
-                score_spectral_sequence(&settings, original, other, true).expect("different");
+            let different = score_spectral_sequence(&settings, original, other, true).expect("different");
             total += 1;
             if same.score > different.score {
                 wins += 1;

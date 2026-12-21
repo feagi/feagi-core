@@ -75,26 +75,18 @@ pub fn preview_pairs(
     frame_count: usize,
 ) -> Result<SegmentationPreview, TrainerError> {
     if frame_count == 0 {
-        return Err(TrainerError::Config(
-            "preview frame_count must be greater than zero".to_string(),
-        ));
+        return Err(TrainerError::Config("preview frame_count must be greater than zero".to_string()));
     }
     if adapter.config.feed_width == 0 || adapter.config.feed_height == 0 {
-        return Err(TrainerError::Config(
-            "preview requires non-zero feed_width and feed_height".to_string(),
-        ));
+        return Err(TrainerError::Config("preview requires non-zero feed_width and feed_height".to_string()));
     }
     if adapter.config.class_count == 0 {
-        return Err(TrainerError::Config(
-            "preview requires a non-zero class_count".to_string(),
-        ));
+        return Err(TrainerError::Config("preview requires a non-zero class_count".to_string()));
     }
     let root = ImageFolderSegmentationAdapter::dataset_root(source)?;
     let pairs = adapter.discover_pairs(root)?;
     if pairs.is_empty() {
-        return Err(TrainerError::Parse(
-            "segmentation preview found no image/mask pairs".to_string(),
-        ));
+        return Err(TrainerError::Parse("segmentation preview found no image/mask pairs".to_string()));
     }
     let total_frames = pairs.len();
     if frame_offset >= total_frames {
@@ -116,9 +108,7 @@ pub fn preview_pairs(
         )?);
     }
     if frames.is_empty() {
-        return Err(TrainerError::Parse(
-            "preview page is empty after applying frame_offset".to_string(),
-        ));
+        return Err(TrainerError::Parse("preview page is empty after applying frame_offset".to_string()));
     }
     Ok(SegmentationPreview {
         frame_offset: frame_offset as u64,
@@ -139,8 +129,7 @@ fn load_preview_frame(
     class_count: u32,
     ignore_label: u8,
 ) -> Result<SegmentationPreviewFrame, TrainerError> {
-    let image_png =
-        ImageFolderSegmentationAdapter::load_resized_png_bytes(&pair.image_path, width, height)?;
+    let image_png = ImageFolderSegmentationAdapter::load_resized_png_bytes(&pair.image_path, width, height)?;
     let labels = adapter.load_resized_label_mask(pair, width, height)?;
     if labels.len() != (width as usize) * (height as usize) {
         return Err(TrainerError::Parse(format!(
@@ -158,11 +147,7 @@ fn load_preview_frame(
 }
 
 fn pair_display_name(pair: &ImageLabelPair) -> String {
-    let file = pair
-        .image_path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("image");
+    let file = pair.image_path.file_name().and_then(|name| name.to_str()).unwrap_or("image");
     match pair
         .image_path
         .parent()
@@ -192,13 +177,7 @@ fn class_pixel_counts(labels: &[u8], ignore_label: u8) -> Vec<PreviewClassCount>
 }
 
 /// Paints trainId labels with the Cityscapes palette. Unknown ids fail.
-pub fn colorize_mask_png(
-    labels: &[u8],
-    width: u32,
-    height: u32,
-    class_count: u32,
-    ignore_label: Option<u8>,
-) -> Result<Vec<u8>, TrainerError> {
+pub fn colorize_mask_png(labels: &[u8], width: u32, height: u32, class_count: u32, ignore_label: Option<u8>) -> Result<Vec<u8>, TrainerError> {
     if class_count as usize > CITYSCAPES_TRAIN_ID_COLORS.len() {
         return Err(TrainerError::Config(format!(
             "preview class_count {class_count} exceeds the {}-class Cityscapes palette",
@@ -214,9 +193,7 @@ pub fn colorize_mask_png(
         } else if (label as u32) < class_count {
             CITYSCAPES_TRAIN_ID_COLORS[label as usize]
         } else {
-            return Err(TrainerError::Parse(format!(
-                "mask label {label} is outside class_count {class_count}"
-            )));
+            return Err(TrainerError::Parse(format!("mask label {label} is outside class_count {class_count}")));
         };
         rgb.put_pixel(x, y, Rgb(color));
     }
@@ -229,9 +206,7 @@ pub fn colorize_mask_png(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapters::image_folder_segmentation::{
-        ImageFolderSegmentationConfig, SegmentationDatasetLayout,
-    };
+    use crate::adapters::image_folder_segmentation::{ImageFolderSegmentationConfig, SegmentationDatasetLayout};
     use crate::contracts::common::{Split, SplitId};
     use crate::plugins::DatasetSource;
     use std::fs;
@@ -371,18 +346,8 @@ mod tests {
         let lbl_dir = root.join("gtFine").join("train").join("aachen");
         fs::create_dir_all(&img_dir).expect("mkdir");
         fs::create_dir_all(&lbl_dir).expect("mkdir");
-        write_rgb_png(
-            &img_dir.join("aachen_000000_000019_leftImg8bit.png"),
-            2,
-            2,
-            [10, 20, 30],
-        );
-        write_label_png(
-            &lbl_dir.join("aachen_000000_000019_gtFine_labelTrainIds.png"),
-            2,
-            2,
-            &[0, 13, 255, 8],
-        );
+        write_rgb_png(&img_dir.join("aachen_000000_000019_leftImg8bit.png"), 2, 2, [10, 20, 30]);
+        write_label_png(&lbl_dir.join("aachen_000000_000019_gtFine_labelTrainIds.png"), 2, 2, &[0, 13, 255, 8]);
 
         let config = ImageFolderSegmentationConfig {
             dataset_name: "cityscapes".to_string(),
@@ -407,10 +372,7 @@ mod tests {
         };
         let preview = adapter.preview(&source, 0, 1).expect("preview");
         assert_eq!(preview.total_frames, 1);
-        assert_eq!(
-            preview.frames[0].name,
-            "aachen/aachen_000000_000019_leftImg8bit.png"
-        );
+        assert_eq!(preview.frames[0].name, "aachen/aachen_000000_000019_leftImg8bit.png");
         assert_eq!(
             preview.frames[0]
                 .classes_present
@@ -428,12 +390,7 @@ mod tests {
         let img_dir = root.join("leftImg8bit").join("train").join("aachen");
         fs::create_dir_all(&img_dir).expect("mkdir");
         fs::create_dir_all(root.join("gtFine").join("train").join("aachen")).expect("mkdir");
-        write_rgb_png(
-            &img_dir.join("aachen_000000_000019_leftImg8bit.png"),
-            4,
-            2,
-            [10, 20, 30],
-        );
+        write_rgb_png(&img_dir.join("aachen_000000_000019_leftImg8bit.png"), 4, 2, [10, 20, 30]);
 
         let config = ImageFolderSegmentationConfig {
             dataset_name: "cityscapes".to_string(),

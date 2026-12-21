@@ -15,9 +15,8 @@ use image::imageops::FilterType;
 use image::ImageFormat;
 
 use super::{
-    cifar, read_idx_bytes, read_idx_image_header, scan_image_classification_root, svhn_mat,
-    ClassifiedImage, ImageClassCount, ImageClassificationSchema, ImageFolderClassificationAdapter,
-    ImageFolderClassificationConfig, PackedRecord,
+    cifar, read_idx_bytes, read_idx_image_header, scan_image_classification_root, svhn_mat, ClassifiedImage, ImageClassCount,
+    ImageClassificationSchema, ImageFolderClassificationAdapter, ImageFolderClassificationConfig, PackedRecord,
 };
 use crate::adapters::sample_draw::shuffled_order;
 use crate::contracts::{Split, SplitId};
@@ -79,33 +78,23 @@ pub(super) fn drop_cache() {
 /// # Errors
 /// An unknown class label, an unavailable or unlabelled split, an offset past the end of the
 /// filtered list, or an image that cannot be read.
-pub fn preview_image_classification(
-    request: &ImageClassificationPreviewRequest<'_>,
-) -> Result<ImageClassificationPreviewPage, TrainerError> {
+pub fn preview_image_classification(request: &ImageClassificationPreviewRequest<'_>) -> Result<ImageClassificationPreviewPage, TrainerError> {
     if request.count == 0 {
-        return Err(TrainerError::Config(
-            "image preview count must be greater than zero".to_string(),
-        ));
+        return Err(TrainerError::Config("image preview count must be greater than zero".to_string()));
     }
     let (images, class_counts) = cached_index(request.root, request.split)?;
     if let Some(label) = request.class_label {
         if !class_counts.iter().any(|entry| entry.label == label) {
             return Err(TrainerError::Parse(format!(
                 "class '{label}' is not in this dataset. Known classes: {}",
-                class_counts
-                    .iter()
-                    .map(|entry| entry.label.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                class_counts.iter().map(|entry| entry.label.as_str()).collect::<Vec<_>>().join(", ")
             )));
         }
     }
     let matching: Vec<usize> = images
         .iter()
         .enumerate()
-        .filter(|(_, image)| {
-            request.class_label.is_none() || request.class_label == Some(image.label.as_str())
-        })
+        .filter(|(_, image)| request.class_label.is_none() || request.class_label == Some(image.label.as_str()))
         .map(|(index, _)| index)
         .collect();
     let total = matching.len();
@@ -140,10 +129,7 @@ pub fn preview_image_classification(
     })
 }
 
-fn cached_index(
-    root: &Path,
-    split: &str,
-) -> Result<(Arc<Vec<ClassifiedImage>>, Vec<ImageClassCount>), TrainerError> {
+fn cached_index(root: &Path, split: &str) -> Result<(Arc<Vec<ClassifiedImage>>, Vec<ImageClassCount>), TrainerError> {
     if let Ok(guard) = CACHE.lock() {
         if let Some(entry) = guard.as_ref() {
             if entry.root == root && entry.split == split {
@@ -152,12 +138,9 @@ fn cached_index(
         }
     }
     let scan = scan_image_classification_root(root)?;
-    let schema = scan.schema.ok_or_else(|| {
-        TrainerError::Parse(format!(
-            "no image classification dataset was found under '{}'",
-            root.display()
-        ))
-    })?;
+    let schema = scan
+        .schema
+        .ok_or_else(|| TrainerError::Parse(format!("no image classification dataset was found under '{}'", root.display())))?;
     if !scan.splits.iter().any(|name| name == split) {
         let unlabelled = if schema == ImageClassificationSchema::ImageNet && split == "test" {
             " This split is unlabelled, so its images have no class to show."
@@ -173,11 +156,7 @@ fn cached_index(
         "train" => Split::Train,
         "val" => Split::Val,
         "test" => Split::Test,
-        other => {
-            return Err(TrainerError::Config(format!(
-                "image classification does not use split '{other}'"
-            )))
-        }
+        other => return Err(TrainerError::Config(format!("image classification does not use split '{other}'"))),
     };
     let adapter = ImageFolderClassificationAdapter::new(ImageFolderClassificationConfig {
         dataset_name: "preview".to_string(),
@@ -217,11 +196,7 @@ fn cached_index(
 }
 
 /// Encodes the picked images, in the order given.
-fn thumbnails(
-    images: &[ClassifiedImage],
-    picked: &[usize],
-    max_side: u32,
-) -> Result<Vec<Vec<u8>>, TrainerError> {
+fn thumbnails(images: &[ClassifiedImage], picked: &[usize], max_side: u32) -> Result<Vec<Vec<u8>>, TrainerError> {
     // IDX: read and gunzip the image file once for the whole page.
     let mut idx_bytes: Option<(PathBuf, Vec<u8>)> = None;
     let mut out = Vec::with_capacity(picked.len());
@@ -237,16 +212,9 @@ fn thumbnails(
                 let bytes = &idx_bytes.as_ref().expect("idx bytes just loaded").1;
                 idx_frame_png(bytes, record.record, record.rows, record.cols, &image.path)?
             }
-            PackedRecord::Cifar10 { record } => {
-                cifar::load_cifar10_png(&image.path, *record, 32, 32)?
-            }
-            PackedRecord::Cifar100 { record } => {
-                cifar::load_cifar100_png(&image.path, *record, 32, 32)?
-            }
-            PackedRecord::Svhn {
-                record,
-                data_offset,
-            } => svhn_mat::load_svhn_png(&image.path, *record, *data_offset, 32, 32)?,
+            PackedRecord::Cifar10 { record } => cifar::load_cifar10_png(&image.path, *record, 32, 32)?,
+            PackedRecord::Cifar100 { record } => cifar::load_cifar100_png(&image.path, *record, 32, 32)?,
+            PackedRecord::Svhn { record, data_offset } => svhn_mat::load_svhn_png(&image.path, *record, *data_offset, 32, 32)?,
         };
         out.push(png);
     }
@@ -255,12 +223,8 @@ fn thumbnails(
 
 /// Decodes one file and fits it inside `max_side` with its aspect kept. Small images stay as is.
 fn file_thumbnail(path: &Path, max_side: u32) -> Result<Vec<u8>, TrainerError> {
-    let bytes = std::fs::read(path).map_err(|error| {
-        TrainerError::Parse(format!("cannot read '{}': {error}", path.display()))
-    })?;
-    let decoded = image::load_from_memory(&bytes).map_err(|error| {
-        TrainerError::Parse(format!("cannot decode '{}': {error}", path.display()))
-    })?;
+    let bytes = std::fs::read(path).map_err(|error| TrainerError::Parse(format!("cannot read '{}': {error}", path.display())))?;
+    let decoded = image::load_from_memory(&bytes).map_err(|error| TrainerError::Parse(format!("cannot decode '{}': {error}", path.display())))?;
     let fitted = if decoded.width() > max_side || decoded.height() > max_side {
         decoded.resize(max_side, max_side, FilterType::Triangle)
     } else {
@@ -269,29 +233,16 @@ fn file_thumbnail(path: &Path, max_side: u32) -> Result<Vec<u8>, TrainerError> {
     encode_png(&image::DynamicImage::ImageRgb8(fitted.to_rgb8()))
 }
 
-fn idx_frame_png(
-    bytes: &[u8],
-    record: u32,
-    rows: u32,
-    cols: u32,
-    path: &Path,
-) -> Result<Vec<u8>, TrainerError> {
+fn idx_frame_png(bytes: &[u8], record: u32, rows: u32, cols: u32, path: &Path) -> Result<Vec<u8>, TrainerError> {
     let pixels = (rows as usize)
         .checked_mul(cols as usize)
         .ok_or_else(|| TrainerError::Parse("IDX frame size overflows".to_string()))?;
     let start = 16 + (record as usize) * pixels;
-    let frame = bytes.get(start..start + pixels).ok_or_else(|| {
-        TrainerError::Parse(format!(
-            "IDX record {record} is outside '{}'",
-            path.display()
-        ))
-    })?;
-    let gray = image::GrayImage::from_raw(cols, rows, frame.to_vec()).ok_or_else(|| {
-        TrainerError::Parse(format!(
-            "cannot build a grayscale frame from '{}'",
-            path.display()
-        ))
-    })?;
+    let frame = bytes
+        .get(start..start + pixels)
+        .ok_or_else(|| TrainerError::Parse(format!("IDX record {record} is outside '{}'", path.display())))?;
+    let gray = image::GrayImage::from_raw(cols, rows, frame.to_vec())
+        .ok_or_else(|| TrainerError::Parse(format!("cannot build a grayscale frame from '{}'", path.display())))?;
     encode_png(&image::DynamicImage::ImageLuma8(gray))
 }
 
@@ -308,13 +259,7 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn page(
-        root: &Path,
-        split: &str,
-        class: Option<&str>,
-        offset: usize,
-        count: usize,
-    ) -> Result<ImageClassificationPreviewPage, TrainerError> {
+    fn page(root: &Path, split: &str, class: Option<&str>, offset: usize, count: usize) -> Result<ImageClassificationPreviewPage, TrainerError> {
         preview_image_classification(&ImageClassificationPreviewRequest {
             root,
             split,
@@ -364,11 +309,7 @@ mod tests {
         let red = page(root.path(), "train", Some("red"), 0, 24).expect("red");
         assert_eq!(red.total_for_filter, 2);
         assert!(red.frames.iter().all(|frame| frame.label == "red"));
-        let counts: Vec<(&str, u64)> = red
-            .class_counts
-            .iter()
-            .map(|entry| (entry.label.as_str(), entry.count))
-            .collect();
+        let counts: Vec<(&str, u64)> = red.class_counts.iter().map(|entry| (entry.label.as_str(), entry.count)).collect();
         assert_eq!(counts, vec![("blue", 1), ("red", 2)]);
         let wide = red
             .frames
@@ -430,11 +371,7 @@ mod tests {
         let root = tempfile::tempdir().expect("temp");
         write_image(&root.path().join("train/n02119789/a.jpg"), 4, 4);
         write_image(&root.path().join("val/ILSVRC2012_val_00000001.jpg"), 4, 4);
-        fs::write(
-            root.path().join("ILSVRC2012_validation_ground_truth.txt"),
-            "1\n",
-        )
-        .expect("gt");
+        fs::write(root.path().join("ILSVRC2012_validation_ground_truth.txt"), "1\n").expect("gt");
         let val = page(root.path(), "val", Some("n02119789"), 0, 24).expect("val");
         assert_eq!(val.total_for_filter, 1);
         assert_eq!(val.frames[0].label, "n02119789");

@@ -113,34 +113,22 @@ pub fn score_spectral_sequence(
     })
 }
 
-fn analyse(
-    config: &SpectralSequenceScoreConfig,
-    pcm: &[f32],
-    label: &str,
-) -> Result<Vec<BandMagnitudes>, TrainerError> {
+fn analyse(config: &SpectralSequenceScoreConfig, pcm: &[f32], label: &str) -> Result<Vec<BandMagnitudes>, TrainerError> {
     if pcm.is_empty() {
-        return Err(TrainerError::Evaluation(format!(
-            "{label} recording is empty"
-        )));
+        return Err(TrainerError::Evaluation(format!("{label} recording is empty")));
     }
     if pcm.iter().any(|sample| !sample.is_finite()) {
-        return Err(TrainerError::Evaluation(format!(
-            "{label} recording has a non-finite sample"
-        )));
+        return Err(TrainerError::Evaluation(format!("{label} recording has a non-finite sample")));
     }
     let frames = LogSpectrumAnalyser::new(config)?.push_samples(pcm);
     if frames.is_empty() {
-        return Err(TrainerError::Evaluation(format!(
-            "{label} recording is shorter than one hop"
-        )));
+        return Err(TrainerError::Evaluation(format!("{label} recording is shorter than one hop")));
     }
     Ok(frames)
 }
 
 fn is_silent(frames: &[BandMagnitudes]) -> bool {
-    frames
-        .iter()
-        .all(|frame| frame.iter().all(|magnitude| *magnitude == 0.0))
+    frames.iter().all(|frame| frame.iter().all(|magnitude| *magnitude == 0.0))
 }
 
 fn features(frames: &[BandMagnitudes]) -> Vec<Vec<f64>> {
@@ -152,11 +140,7 @@ fn normalise(magnitudes: &[f32]) -> Vec<f64> {
     let values: Vec<f64> = magnitudes.iter().map(|value| f64::from(*value)).collect();
     let mean = values.iter().sum::<f64>() / values.len() as f64;
     let centered: Vec<f64> = values.iter().map(|value| value - mean).collect();
-    let norm = centered
-        .iter()
-        .map(|value| value * value)
-        .sum::<f64>()
-        .sqrt();
+    let norm = centered.iter().map(|value| value * value).sum::<f64>().sqrt();
     if norm == 0.0 {
         return vec![0.0; values.len()];
     }

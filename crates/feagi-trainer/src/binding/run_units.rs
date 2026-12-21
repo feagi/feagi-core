@@ -17,14 +17,10 @@ use crate::error::TrainerError;
 
 /// Joins the units of a run's encoders and decoders. An error when two of them are the same unit
 /// in the same group, because their frames could not be told apart.
-pub fn join_units(
-    parts: impl IntoIterator<Item = Vec<CorticalUnitSpawnRequest>>,
-) -> Result<Vec<CorticalUnitSpawnRequest>, TrainerError> {
+pub fn join_units(parts: impl IntoIterator<Item = Vec<CorticalUnitSpawnRequest>>) -> Result<Vec<CorticalUnitSpawnRequest>, TrainerError> {
     let mut joined: Vec<CorticalUnitSpawnRequest> = Vec::new();
     for unit in parts.into_iter().flatten() {
-        let is_taken = joined
-            .iter()
-            .any(|other| other.unit() == unit.unit() && other.group() == unit.group());
+        let is_taken = joined.iter().any(|other| other.unit() == unit.unit() && other.group() == unit.group());
         if is_taken {
             return Err(TrainerError::Config(format!(
                 "the run uses {} group {} twice",
@@ -46,11 +42,7 @@ pub(crate) fn unit_name(unit: Unit) -> String {
 }
 
 /// One unit whose only channel has this size.
-fn single_channel(
-    unit: Unit,
-    group: u16,
-    size: [u32; 3],
-) -> Result<CorticalUnitSpawnRequest, TrainerError> {
+fn single_channel(unit: Unit, group: u16, size: [u32; 3]) -> Result<CorticalUnitSpawnRequest, TrainerError> {
     CorticalUnitSpawnRequest::new(unit)
         .with_group(group)
         .with_channels(NonZeroU16::MIN)
@@ -68,10 +60,7 @@ fn depth_of(scheme: &EncodingScheme) -> Result<u32, TrainerError> {
     match scheme {
         EncodingScheme::Value => Ok(1),
         EncodingScheme::PopulationSingleSpike { .. } => Ok(scheme.resolve()?.bins),
-        other => Err(TrainerError::Config(format!(
-            "a misc unit does not support scheme '{}'",
-            other.name()
-        ))),
+        other => Err(TrainerError::Config(format!("a misc unit does not support scheme '{}'", other.name()))),
     }
 }
 
@@ -82,18 +71,13 @@ fn class_teacher(teacher: &ClassTeacherBinding) -> Result<CorticalUnitSpawnReque
 
 /// The misc unit that
 /// [`encode_features_on_unit`](crate::binding::PopulationEncoder::encode_features_on_unit) writes.
-pub fn feature_unit(
-    profile: &EncoderBindingProfile,
-    group: u16,
-) -> Result<CorticalUnitSpawnRequest, TrainerError> {
+pub fn feature_unit(profile: &EncoderBindingProfile, group: u16) -> Result<CorticalUnitSpawnRequest, TrainerError> {
     misc_input(group, [profile.channels, 1, depth_of(&profile.scheme)?])
 }
 
 /// The units of a [`PopulationEncoder`](crate::binding::PopulationEncoder): the features on misc
 /// group 0, and the class teacher if the profile has one.
-pub fn population_encoder_units(
-    profile: &EncoderBindingProfile,
-) -> Result<Vec<CorticalUnitSpawnRequest>, TrainerError> {
+pub fn population_encoder_units(profile: &EncoderBindingProfile) -> Result<Vec<CorticalUnitSpawnRequest>, TrainerError> {
     let mut units = vec![feature_unit(profile, 0)?];
     if let Some(teacher) = &profile.teacher {
         units.push(class_teacher(teacher)?);
@@ -103,29 +87,22 @@ pub fn population_encoder_units(
 
 /// The units of a [`MiscStreamEncoder`](crate::binding::MiscStreamEncoder): the amplitudes and the
 /// class teacher.
-pub fn stream_encoder_units(
-    profile: &EncoderBindingProfile,
-    class_count: u32,
-) -> Result<Vec<CorticalUnitSpawnRequest>, TrainerError> {
-    let stream = profile.stream.as_ref().ok_or_else(|| {
-        TrainerError::Config("misc stream encoder requires encoder_profile.stream".to_string())
-    })?;
+pub fn stream_encoder_units(profile: &EncoderBindingProfile, class_count: u32) -> Result<Vec<CorticalUnitSpawnRequest>, TrainerError> {
+    let stream = profile
+        .stream
+        .as_ref()
+        .ok_or_else(|| TrainerError::Config("misc stream encoder requires encoder_profile.stream".to_string()))?;
     stream.validate()?;
     let width = stream.parallel_width;
     Ok(vec![
-        misc_input(
-            stream.amplitude_unit,
-            [width, 1, depth_of(&profile.scheme)?],
-        )?,
+        misc_input(stream.amplitude_unit, [width, 1, depth_of(&profile.scheme)?])?,
         misc_input(stream.teacher_unit, [1, width, class_count])?,
     ])
 }
 
 /// The units of an [`ImageFrameEncoder`]: the picture, and the class or mask teacher if the
 /// profile has one.
-pub fn image_encoder_units(
-    profile: &EncoderBindingProfile,
-) -> Result<Vec<CorticalUnitSpawnRequest>, TrainerError> {
+pub fn image_encoder_units(profile: &EncoderBindingProfile) -> Result<Vec<CorticalUnitSpawnRequest>, TrainerError> {
     let mut units = vec![ImageFrameEncoder::vision_unit(profile)?];
     if let Some(teacher) = &profile.teacher {
         units.push(class_teacher(teacher)?);
@@ -145,10 +122,7 @@ pub fn image_encoder_units(
 /// depth: a [`ClassDecoder`](crate::binding::ClassDecoder) with a channel per class, or a
 /// [`ContinuousMotorDecoder`](crate::binding::ContinuousMotorDecoder) with its
 /// [`channel_count`](crate::binding::ContinuousMotorDecoder::channel_count).
-pub fn count_output_units(
-    channels: u32,
-    bins: u32,
-) -> Result<Vec<CorticalUnitSpawnRequest>, TrainerError> {
+pub fn count_output_units(channels: u32, bins: u32) -> Result<Vec<CorticalUnitSpawnRequest>, TrainerError> {
     let unit = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::CountOutput))
         .with_channels(unit_channels(channels)?)
         .with_channel_size(0, [1, 1, bins])
@@ -158,22 +132,13 @@ pub fn count_output_units(
 
 /// The units of a [`MiscClassDecoder`](crate::binding::MiscClassDecoder) with `slots` parallel
 /// slots.
-pub fn misc_class_decoder_units(
-    profile: &DecoderBindingProfile,
-    slots: u32,
-) -> Result<Vec<CorticalUnitSpawnRequest>, TrainerError> {
+pub fn misc_class_decoder_units(profile: &DecoderBindingProfile, slots: u32) -> Result<Vec<CorticalUnitSpawnRequest>, TrainerError> {
     let size = [1, slots, profile.class_count];
-    Ok(vec![single_channel(
-        Unit::Motor(MotorUnit::MiscOutput),
-        0,
-        size,
-    )?])
+    Ok(vec![single_channel(Unit::Motor(MotorUnit::MiscOutput), 0, size)?])
 }
 
 /// The units of a [`SegmentationMaskDecoder`](crate::binding::SegmentationMaskDecoder).
-pub fn segmentation_decoder_units(
-    profile: &DecoderBindingProfile,
-) -> Result<Vec<CorticalUnitSpawnRequest>, TrainerError> {
+pub fn segmentation_decoder_units(profile: &DecoderBindingProfile) -> Result<Vec<CorticalUnitSpawnRequest>, TrainerError> {
     let (Some(width), Some(height)) = (profile.mask_width, profile.mask_height) else {
         return Err(TrainerError::Config(
             "segmentation decoder requires decoder_profile.mask_width and mask_height".to_string(),

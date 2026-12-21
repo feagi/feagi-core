@@ -33,16 +33,9 @@ const EPS_S: f64 = 1.0e-9;
 
 /// Rejects a segment the sample rate cannot resolve or that is too short to analyse.
 /// `sample_period_s` is the time between samples (the burst period).
-pub fn check_segment(
-    label: &str,
-    frequency_hz: f64,
-    cycles: u32,
-    sample_period_s: f64,
-) -> Result<(), String> {
+pub fn check_segment(label: &str, frequency_hz: f64, cycles: u32, sample_period_s: f64) -> Result<(), String> {
     if !frequency_hz.is_finite() || frequency_hz <= 0.0 {
-        return Err(format!(
-            "scheduled event {label:?}: frequency_hz must be finite and > 0"
-        ));
+        return Err(format!("scheduled event {label:?}: frequency_hz must be finite and > 0"));
     }
     if cycles < MIN_CYCLES {
         return Err(format!(
@@ -147,13 +140,22 @@ pub fn vibration_table_spec() -> TableSpec {
 pub fn vibration_summary_table_spec() -> TableSpec {
     TableSpec {
         name: VIBRATION_SUMMARY_TABLE.to_string(),
-        description: "One row per attempt and drive frequency: the largest vibration the body survived and the first one that made it fall.".to_string(),
+        description: "One row per attempt and drive frequency: the largest vibration the body survived and the first one that made it fall."
+            .to_string(),
         columns: vec![
             ColumnSpec::unitless("phase", "Phase the attempt belongs to."),
             ColumnSpec::unitless("attempt", "Attempt index within the phase."),
             ColumnSpec::with_unit("frequency_hz", "Hz", "Drive frequency."),
-            ColumnSpec::with_unit("max_magnitude_survived", "N or N*m", "Largest drive amplitude at this frequency the body survived. Empty when none was survived."),
-            ColumnSpec::with_unit("first_fall_magnitude", "N or N*m", "Drive amplitude of the first segment at this frequency that ended in a fall. Empty when none did."),
+            ColumnSpec::with_unit(
+                "max_magnitude_survived",
+                "N or N*m",
+                "Largest drive amplitude at this frequency the body survived. Empty when none was survived.",
+            ),
+            ColumnSpec::with_unit(
+                "first_fall_magnitude",
+                "N or N*m",
+                "Drive amplitude of the first segment at this frequency that ended in a fall. Empty when none did.",
+            ),
         ],
     }
 }
@@ -200,10 +202,7 @@ pub fn summarize(records: &[VibrationRecord]) -> Vec<VibrationSummaryRow> {
     let mut ordered: Vec<&VibrationRecord> = records.iter().collect();
     ordered.sort_by(|a, b| a.spec.start_s.total_cmp(&b.spec.start_s));
     for record in ordered {
-        let at = match rows
-            .iter()
-            .position(|row| row.frequency_hz == record.spec.frequency_hz)
-        {
+        let at = match rows.iter().position(|row| row.frequency_hz == record.spec.frequency_hz) {
             Some(at) => at,
             None => {
                 rows.push(VibrationSummaryRow {
@@ -217,14 +216,10 @@ pub fn summarize(records: &[VibrationRecord]) -> Vec<VibrationSummaryRow> {
         let row = &mut rows[at];
         match record.survived {
             Some(true) => {
-                row.max_magnitude_survived = Some(
-                    row.max_magnitude_survived
-                        .map_or(record.spec.magnitude, |m| m.max(record.spec.magnitude)),
-                );
+                row.max_magnitude_survived = Some(row.max_magnitude_survived.map_or(record.spec.magnitude, |m| m.max(record.spec.magnitude)));
             }
             Some(false) => {
-                row.first_fall_magnitude
-                    .get_or_insert(record.spec.magnitude);
+                row.first_fall_magnitude.get_or_insert(record.spec.magnitude);
             }
             None => {}
         }
@@ -281,18 +276,11 @@ impl VibrationTracker {
     /// The attempt ended at `end_s`; `fell` when it ended in a fall. Returns every row.
     pub fn finish(self, end_s: f64, fell: bool) -> Vec<VibrationRecord> {
         let mut order: Vec<usize> = (0..self.segments.len()).collect();
-        order.sort_by(|&a, &b| {
-            self.segments[a]
-                .start_s
-                .total_cmp(&self.segments[b].start_s)
-        });
+        order.sort_by(|&a, &b| self.segments[a].start_s.total_cmp(&self.segments[b].start_s));
         let mut out = Vec::with_capacity(order.len());
         for (rank, &i) in order.iter().enumerate() {
             let spec = &self.segments[i];
-            let next_start = order
-                .get(rank + 1)
-                .map(|&n| self.segments[n].start_s)
-                .unwrap_or(f64::INFINITY);
+            let next_start = order.get(rank + 1).map(|&n| self.segments[n].start_s).unwrap_or(f64::INFINITY);
             let window_end = (spec.end_s() + self.survive_window_s).min(next_start);
             let (survived, fall_s) = if fell {
                 if end_s <= window_end + EPS_S {
@@ -317,17 +305,13 @@ impl VibrationTracker {
             let drive = spec.magnitude;
             let main = bin(&signals, spec.frequency_hz, spec.start_s, w0, w1);
             let floor_w0 = spec.start_s - whole * cycle_s;
-            let floor_clear = self.segments.iter().enumerate().all(|(j, other)| {
-                j == i || other.start_s >= spec.start_s || other.end_s() <= floor_w0 + EPS_S
-            });
+            let floor_clear = self
+                .segments
+                .iter()
+                .enumerate()
+                .all(|(j, other)| j == i || other.start_s >= spec.start_s || other.end_s() <= floor_w0 + EPS_S);
             let floor = if floor_clear {
-                bin(
-                    &signals,
-                    spec.frequency_hz,
-                    floor_w0,
-                    floor_w0,
-                    spec.start_s,
-                )
+                bin(&signals, spec.frequency_hz, floor_w0, floor_w0, spec.start_s)
             } else {
                 None
             };
@@ -356,11 +340,7 @@ fn bin(signals: &[(f64, f64)], frequency_hz: f64, t_ref: f64, w0: f64, w1: f64) 
     if w1 <= w0 {
         return None;
     }
-    let window: Vec<(f64, f64)> = signals
-        .iter()
-        .copied()
-        .filter(|(t, _)| *t >= w0 - EPS_S && *t < w1 - EPS_S)
-        .collect();
+    let window: Vec<(f64, f64)> = signals.iter().copied().filter(|(t, _)| *t >= w0 - EPS_S && *t < w1 - EPS_S).collect();
     let n = window.len();
     let cycles = (w1 - w0) * frequency_hz;
     if (n as f64) < 4.0 * cycles || n < 2 {
@@ -417,9 +397,7 @@ mod tests {
 
     /// Deterministic noise in [-1, 1).
     fn noise(state: &mut u64) -> f64 {
-        *state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
+        *state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         ((*state >> 33) as f64 / (1u64 << 31) as f64) * 2.0 - 1.0
     }
 
@@ -432,17 +410,12 @@ mod tests {
         let signals: Vec<(f64, f64)> = (0..3000)
             .map(|k| {
                 let t = k as f64 * DT;
-                let x = amp * (2.0 * std::f64::consts::PI * f * t - lag).sin()
-                    + 0.3 * noise(&mut state);
+                let x = amp * (2.0 * std::f64::consts::PI * f * t - lag).sin() + 0.3 * noise(&mut state);
                 (t, x)
             })
             .collect();
         let b = bin(&signals, f, 0.0, 2.0, 9.0).unwrap();
-        assert!(
-            (b.amplitude - amp).abs() < 0.05,
-            "amplitude {}",
-            b.amplitude
-        );
+        assert!((b.amplitude - amp).abs() < 0.05, "amplitude {}", b.amplitude);
         assert!((-b.phase_rad - lag).abs() < 0.05, "phase {}", b.phase_rad);
     }
 
@@ -464,11 +437,7 @@ mod tests {
         let rows = tracker.finish(20.0, false);
         let r = &rows[0];
         assert!((r.gain.unwrap() - 2.0).abs() < 0.02, "gain {:?}", r.gain);
-        assert!(
-            r.phase_lag_deg.unwrap().abs() < 1.0,
-            "lag {:?}",
-            r.phase_lag_deg
-        );
+        assert!(r.phase_lag_deg.unwrap().abs() < 1.0, "lag {:?}", r.phase_lag_deg);
         assert!((r.tilt_rms.unwrap() - (0.5_f64).sqrt()).abs() < 0.01);
         assert_eq!(r.survived, Some(true));
         // Quiet window [-2, 5) is not fully sampled: the attempt started at 0.
@@ -546,9 +515,7 @@ mod tests {
         assert!(check_segment("v", 20.0, 10, 0.005).is_ok());
         let high = check_segment("v", 20.5, 10, 0.005).unwrap_err();
         assert!(high.contains("sample rate"), "{high}");
-        assert!(check_segment("v", 1.0, 3, 0.005)
-            .unwrap_err()
-            .contains("cycles"));
+        assert!(check_segment("v", 1.0, 3, 0.005).unwrap_err().contains("cycles"));
         assert!(check_segment("v", 0.0, 10, 0.005).is_err());
     }
 }

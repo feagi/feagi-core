@@ -11,19 +11,15 @@ use std::collections::BTreeMap;
 
 use feagi_trainer::binding::encoding_scheme::{BinSpacing, EncodingScheme};
 use feagi_trainer::binding::profile::{DecoderBindingProfile, EncoderBindingProfile};
-use feagi_trainer::binding::{
-    DecoderPlugin, EncoderPlugin, FeagiRuntime, PainPleasureReward, StubFeagiRuntime,
-};
+use feagi_trainer::binding::{DecoderPlugin, EncoderPlugin, FeagiRuntime, PainPleasureReward, StubFeagiRuntime};
 use feagi_trainer::contracts::common::{PluginId, Split};
 use feagi_trainer::contracts::ir_sample::Payload;
 use feagi_trainer::contracts::run_summary::SCHEMA_VERSION as RUN_SUMMARY_SCHEMA_VERSION;
 use feagi_trainer::contracts::{
-    ClassReadout, DatasetVersionId, IRSample, Modality, OutputType, PluginRef, RunEventKind, RunId,
-    RunStatus, RunSummary, SampleId, ScorecardId, TypedPrediction, TypedTarget,
+    ClassReadout, DatasetVersionId, IRSample, Modality, OutputType, PluginRef, RunEventKind, RunId, RunStatus, RunSummary, SampleId, ScorecardId,
+    TypedPrediction, TypedTarget,
 };
-use feagi_trainer::control::{
-    CancelToken, ClosureRunControl, CollectingEventSink, RunControl, RunEventSink,
-};
+use feagi_trainer::control::{CancelToken, ClosureRunControl, CollectingEventSink, RunControl, RunEventSink};
 use feagi_trainer::error::TrainerError;
 use feagi_trainer::executor::{run_rollout_with_events, ExecutorConfig};
 use feagi_trainer::metrics::ClassificationMetricPack;
@@ -40,11 +36,7 @@ impl EncoderPlugin for PassthroughEncoder {
         }
     }
 
-    fn encode(
-        &mut self,
-        sample: &IRSample,
-        _profile: &EncoderBindingProfile,
-    ) -> Result<Self::Frame, TrainerError> {
+    fn encode(&mut self, sample: &IRSample, _profile: &EncoderBindingProfile) -> Result<Self::Frame, TrainerError> {
         match &sample.payload {
             Payload::Tabular(features) => Ok(features.clone()),
             other => Err(TrainerError::Config(format!(
@@ -66,11 +58,7 @@ impl DecoderPlugin for ArgmaxDecoder {
         }
     }
 
-    fn decode(
-        &mut self,
-        motor: Self::Frame,
-        _profile: &DecoderBindingProfile,
-    ) -> Result<TypedPrediction, TrainerError> {
+    fn decode(&mut self, motor: Self::Frame, _profile: &DecoderBindingProfile) -> Result<TypedPrediction, TrainerError> {
         let argmax = motor
             .iter()
             .enumerate()
@@ -85,9 +73,7 @@ impl DecoderPlugin for ArgmaxDecoder {
 }
 
 fn one_hot(class_id: u32) -> Vec<f64> {
-    (0..3)
-        .map(|c| if c == class_id { 1.0 } else { 0.0 })
-        .collect()
+    (0..3).map(|c| if c == class_id { 1.0 } else { 0.0 }).collect()
 }
 
 fn sample(idx: usize, class_id: u32) -> IRSample {
@@ -98,10 +84,7 @@ fn sample(idx: usize, class_id: u32) -> IRSample {
         split: Split::Test,
         modality: Modality::Tabular,
         payload: Payload::Tabular(one_hot(class_id)),
-        target: Some(TypedTarget::Class {
-            class_id,
-            label: None,
-        }),
+        target: Some(TypedTarget::Class { class_id, label: None }),
         output_type: OutputType::Class,
         coordinate_frame: None,
         timestamp: None,
@@ -155,9 +138,7 @@ fn controller_runs_full_rollout_and_streams_lifecycle_events() {
     let rollout = {
         let run_id = run_id.clone();
         let scorecard_id = scorecard_id.clone();
-        move |events: &mut dyn RunEventSink,
-              cancel: &CancelToken|
-              -> Result<RunSummary, TrainerError> {
+        move |events: &mut dyn RunEventSink, cancel: &CancelToken| -> Result<RunSummary, TrainerError> {
             let mut runtime = StubFeagiRuntime::identity();
             let mut encoder = PassthroughEncoder;
             let mut decoder = ArgmaxDecoder;
@@ -204,17 +185,10 @@ fn controller_runs_full_rollout_and_streams_lifecycle_events() {
     // then Completed.
     assert!(matches!(kinds.first(), Some(RunEventKind::Running)));
     assert!(matches!(kinds.last(), Some(RunEventKind::Completed)));
-    let progress = kinds
-        .iter()
-        .filter(|k| matches!(k, RunEventKind::Progress { .. }))
-        .count();
+    let progress = kinds.iter().filter(|k| matches!(k, RunEventKind::Progress { .. })).count();
     assert_eq!(progress, 3);
-    assert!(kinds
-        .iter()
-        .any(|k| matches!(k, RunEventKind::MetricUpdate { .. })));
-    assert!(kinds
-        .iter()
-        .any(|k| matches!(k, RunEventKind::ScorecardReady { .. })));
+    assert!(kinds.iter().any(|k| matches!(k, RunEventKind::MetricUpdate { .. })));
+    assert!(kinds.iter().any(|k| matches!(k, RunEventKind::ScorecardReady { .. })));
 }
 
 #[test]
@@ -222,9 +196,7 @@ fn controller_surfaces_cancellation_as_cancelled() {
     let run_id = RunId("run-ctrl-cancel".to_string());
     let data = samples();
 
-    let rollout = move |events: &mut dyn RunEventSink,
-                        cancel: &CancelToken|
-          -> Result<RunSummary, TrainerError> {
+    let rollout = move |events: &mut dyn RunEventSink, cancel: &CancelToken| -> Result<RunSummary, TrainerError> {
         let mut runtime = StubFeagiRuntime::identity();
         let mut encoder = PassthroughEncoder;
         let mut decoder = ArgmaxDecoder;
@@ -269,9 +241,7 @@ fn controller_surfaces_cancellation_as_cancelled() {
     // Running first, Cancelled last; no Completed, no Failed.
     assert!(matches!(kinds.first(), Some(RunEventKind::Running)));
     assert!(matches!(kinds.last(), Some(RunEventKind::Cancelled { .. })));
-    assert!(!kinds
-        .iter()
-        .any(|k| matches!(k, RunEventKind::Failed { .. })));
+    assert!(!kinds.iter().any(|k| matches!(k, RunEventKind::Failed { .. })));
     assert!(!kinds.iter().any(|k| matches!(k, RunEventKind::Completed)));
 }
 
@@ -295,10 +265,7 @@ fn controller_skip_scores_seen_samples_and_emits_skipped() {
             self.inner.submit_sensory(frame)
         }
 
-        fn submit_reward(
-            &mut self,
-            signals: &[feagi_trainer::binding::reward::RewardSignal],
-        ) -> Result<(), TrainerError> {
+        fn submit_reward(&mut self, signals: &[feagi_trainer::binding::reward::RewardSignal]) -> Result<(), TrainerError> {
             self.inner.submit_reward(signals)
         }
 
@@ -319,9 +286,7 @@ fn controller_skip_scores_seen_samples_and_emits_skipped() {
     let rollout = {
         let run_id = run_id.clone();
         let scorecard_id = scorecard_id.clone();
-        move |events: &mut dyn RunEventSink,
-              cancel: &CancelToken|
-              -> Result<RunSummary, TrainerError> {
+        move |events: &mut dyn RunEventSink, cancel: &CancelToken| -> Result<RunSummary, TrainerError> {
             let mut runtime = SkipAfterFirstStep {
                 inner: StubFeagiRuntime::identity(),
                 cancel: cancel.clone(),
@@ -375,11 +340,7 @@ fn controller_skip_scores_seen_samples_and_emits_skipped() {
             samples_total: 3
         })
     ));
-    assert!(kinds
-        .iter()
-        .any(|k| matches!(k, RunEventKind::ScorecardReady { .. })));
+    assert!(kinds.iter().any(|k| matches!(k, RunEventKind::ScorecardReady { .. })));
     assert!(!kinds.iter().any(|k| matches!(k, RunEventKind::Completed)));
-    assert!(!kinds
-        .iter()
-        .any(|k| matches!(k, RunEventKind::Failed { .. })));
+    assert!(!kinds.iter().any(|k| matches!(k, RunEventKind::Failed { .. })));
 }

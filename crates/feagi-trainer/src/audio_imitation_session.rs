@@ -13,20 +13,15 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::audio_imitation::{
-    AudioArm, AudioImitationReward, AudioPhase, AudioPhaseBursts, AudioPhaseSchedule,
-};
+use crate::audio_imitation::{AudioArm, AudioImitationReward, AudioPhase, AudioPhaseBursts, AudioPhaseSchedule};
 use crate::binding::reward::{AffectChannel, RewardSignal};
 use crate::contracts::{
-    BackendFingerprint, BackendKind, ConnectomeHash, ContentHash, DatasetAssetId,
-    EvaluationProtocolVersion, PluginId, PluginRef, Scorecard, ScorecardId, ScorecardStatus,
-    ScorecardVisibility, SplitId,
+    BackendFingerprint, BackendKind, ConnectomeHash, ContentHash, DatasetAssetId, EvaluationProtocolVersion, PluginId, PluginRef, Scorecard,
+    ScorecardId, ScorecardStatus, ScorecardVisibility, SplitId,
 };
 use crate::error::TrainerError;
 use crate::metrics::{score_spectral_sequence, SpectralScoreFlag, SpectralSequenceScoreConfig};
-use crate::plasticity_freeze::{
-    FeagiLearningApi, LearningFreeze, LearningFreezeScope, PlasticityControl,
-};
+use crate::plasticity_freeze::{FeagiLearningApi, LearningFreeze, LearningFreezeScope, PlasticityControl};
 use crate::run_data::{ColumnSpec, RunDataSink, RunDataValue, TableSpec};
 
 /// Metric pack id recorded on an audio-imitation scorecard.
@@ -93,8 +88,7 @@ pub struct SensorySourceCount {
 
 impl SensorySourceCount {
     fn total(&self) -> u64 {
-        self.frames_received
-            .saturating_add(self.sequential_frames_received)
+        self.frames_received.saturating_add(self.sequential_frames_received)
     }
 }
 
@@ -115,20 +109,11 @@ pub trait AudioImitationBody: FeagiLearningApi {
     /// Output from `mark` to now.
     fn output_clip_since(&mut self, mark: &AudioTimeMark) -> Result<AudioOutputClip, TrainerError>;
     /// Write one attempt wav. Returns the path that was written.
-    fn write_attempt_wav(
-        &mut self,
-        file_name: &str,
-        pcm: &[f32],
-        sample_rate_hz: u32,
-    ) -> Result<String, TrainerError>;
+    fn write_attempt_wav(&mut self, file_name: &str, pcm: &[f32], sample_rate_hz: u32) -> Result<String, TrainerError>;
     /// Per-source frame counts. `None` when the engine does not expose them.
     fn sensory_sources(&mut self) -> Result<Option<Vec<SensorySourceCount>>, TrainerError>;
     /// One reward signal on the trained arm, when reward is enabled.
-    fn deliver_reward(
-        &mut self,
-        modulator_ids: &[String],
-        signal: &RewardSignal,
-    ) -> Result<(), TrainerError>;
+    fn deliver_reward(&mut self, modulator_ids: &[String], signal: &RewardSignal) -> Result<(), TrainerError>;
 }
 
 /// Caller-supplied settings for one session.
@@ -178,11 +163,7 @@ pub struct AudioImitationSessionReport {
 }
 
 /// Sources other than `body_source_id` whose combined frame count rose.
-pub fn raised_foreign_sources(
-    body_source_id: &str,
-    baseline: &[SensorySourceCount],
-    now: &[SensorySourceCount],
-) -> Vec<String> {
+pub fn raised_foreign_sources(body_source_id: &str, baseline: &[SensorySourceCount], now: &[SensorySourceCount]) -> Vec<String> {
     let base_total = |id: &str| {
         baseline
             .iter()
@@ -208,10 +189,7 @@ pub fn voiced_fraction(samples: &[f32]) -> f64 {
     if samples.is_empty() {
         return 0.0;
     }
-    let voiced = samples
-        .iter()
-        .filter(|sample| sample.abs() >= VOICED_PEAK)
-        .count();
+    let voiced = samples.iter().filter(|sample| sample.abs() >= VOICED_PEAK).count();
     voiced as f64 / samples.len() as f64
 }
 
@@ -228,10 +206,7 @@ pub fn audio_imitation_attempts_spec() -> TableSpec {
             ColumnSpec::unitless("arm", "trained or frozen_mappings_only."),
             ColumnSpec::unitless("score", "Spectral match in [0, 1]."),
             ColumnSpec::unitless("flags", "Comma-separated score flags, or empty."),
-            ColumnSpec::unitless(
-                "voiced_fraction",
-                "Fraction of attempt samples at or above the audible peak.",
-            ),
+            ColumnSpec::unitless("voiced_fraction", "Fraction of attempt samples at or above the audible peak."),
             ColumnSpec::unitless("attempt_wav_path", "Path of the attempt wav."),
         ],
     }
@@ -265,9 +240,7 @@ pub fn audio_imitation_scorecard(
         dataset_asset_id: DatasetAssetId(dataset_asset_id.to_string()),
         dataset_version: "1".to_string(),
         dataset_content_hash: ContentHash(dataset_content_hash.to_string()),
-        evaluation_protocol_version: EvaluationProtocolVersion(
-            crate::contracts::run_spec::AUDIO_IMITATION_EVALUATION_PROTOCOL.to_string(),
-        ),
+        evaluation_protocol_version: EvaluationProtocolVersion(crate::contracts::run_spec::AUDIO_IMITATION_EVALUATION_PROTOCOL.to_string()),
         metric_pack: PluginRef {
             id: PluginId(AUDIO_IMITATION_METRIC_PACK_ID.to_string()),
             version: version.to_string(),
@@ -302,9 +275,7 @@ pub fn run_audio_imitation_session<B: AudioImitationBody>(
     data: &mut dyn RunDataSink,
 ) -> Result<AudioImitationSessionReport, TrainerError> {
     if tokens.is_empty() {
-        return Err(TrainerError::Config(
-            "audio imitation needs at least one held-out clip".to_string(),
-        ));
+        return Err(TrainerError::Config("audio imitation needs at least one held-out clip".to_string()));
     }
     if session.body_source_id.trim().is_empty() {
         return Err(TrainerError::Config(
@@ -313,15 +284,10 @@ pub fn run_audio_imitation_session<B: AudioImitationBody>(
     }
     session.reward.validate()?;
     if control.frozen_count() > 0 {
-        return Err(TrainerError::Runtime(
-            "learning is already frozen".to_string(),
-        ));
+        return Err(TrainerError::Runtime("learning is already frozen".to_string()));
     }
     for token in tokens {
-        if token.clip_id.trim().is_empty()
-            || token.clip_id.contains('/')
-            || token.clip_id.contains('\\')
-        {
+        if token.clip_id.trim().is_empty() || token.clip_id.contains('/') || token.clip_id.contains('\\') {
             return Err(TrainerError::Config(format!(
                 "clip id '{}' cannot be used as a wav file name",
                 token.clip_id
@@ -338,12 +304,7 @@ pub fn run_audio_imitation_session<B: AudioImitationBody>(
     let bursts = session.schedule.to_bursts(frequency_hz)?;
     let baseline = control.api_mut().sensory_sources()?;
     let source_count_gap = baseline.as_ref().map_or_else(
-        || {
-            Some(
-                "per-source sensory frame counts are not exposed, so a second source cannot be detected"
-                    .to_string(),
-            )
-        },
+        || Some("per-source sensory frame counts are not exposed, so a second source cannot be detected".to_string()),
         |_| None,
     );
     data.declare_table(&audio_imitation_attempts_spec());
@@ -361,20 +322,11 @@ pub fn run_audio_imitation_session<B: AudioImitationBody>(
         let _ = control.set_scope(previous);
         return Err(error);
     }
-    let ran = run_arm(
-        control,
-        AudioArm::FrozenMappingsOnly,
-        &arm,
-        &mut attempts,
-        data,
-    );
+    let ran = run_arm(control, AudioArm::FrozenMappingsOnly, &arm, &mut attempts, data);
     let restored = control.restore();
     let scoped = control.set_scope(previous);
     finish(ran, restored, scoped)?;
-    Ok(AudioImitationSessionReport {
-        attempts,
-        source_count_gap,
-    })
+    Ok(AudioImitationSessionReport { attempts, source_count_gap })
 }
 
 struct ArmCtx<'a> {
@@ -394,9 +346,7 @@ fn run_arm<B: AudioImitationBody>(
     let session = ctx.session;
     for token in ctx.tokens {
         check_sources(control.api_mut(), &session.body_source_id, ctx.baseline)?;
-        control
-            .api_mut()
-            .queue_world_sound(&token.samples, token.sample_rate_hz)?;
+        control.api_mut().queue_world_sound(&token.samples, token.sample_rate_hz)?;
         advance(control.api_mut(), ctx.bursts.target, AudioPhase::Target)?;
         control.api_mut().clear_world_sound()?;
         advance(control.api_mut(), ctx.bursts.gap, AudioPhase::Gap)?;
@@ -404,18 +354,10 @@ fn run_arm<B: AudioImitationBody>(
         advance(control.api_mut(), ctx.bursts.attempt, AudioPhase::Attempt)?;
         let clip = control.api_mut().output_clip_since(&mark)?;
         let voiced = voiced_fraction(&clip.samples);
-        let attempt_pcm =
-            resample_linear(&clip.samples, clip.sample_rate_hz, token.sample_rate_hz)?;
-        let scored = match score_spectral_sequence(
-            &session.score,
-            &token.samples,
-            &attempt_pcm,
-            clip.brain_active,
-        ) {
+        let attempt_pcm = resample_linear(&clip.samples, clip.sample_rate_hz, token.sample_rate_hz)?;
+        let scored = match score_spectral_sequence(&session.score, &token.samples, &attempt_pcm, clip.brain_active) {
             Ok(score) => score,
-            Err(TrainerError::Evaluation(message))
-                if message.contains("empty") || message.contains("shorter than one hop") =>
-            {
+            Err(TrainerError::Evaluation(message)) if message.contains("empty") || message.contains("shorter than one hop") => {
                 crate::metrics::SpectralSequenceScore {
                     score: 0.0,
                     distance: 0.0,
@@ -435,10 +377,7 @@ fn run_arm<B: AudioImitationBody>(
             )?;
         }
         let file_name = format!("{}_{}.wav", token.clip_id, arm_file(arm));
-        let attempt_wav_path =
-            control
-                .api_mut()
-                .write_attempt_wav(&file_name, &clip.samples, clip.sample_rate_hz)?;
+        let attempt_wav_path = control.api_mut().write_attempt_wav(&file_name, &clip.samples, clip.sample_rate_hz)?;
         let flags = scored
             .flags
             .iter()
@@ -486,11 +425,7 @@ fn arm_file(arm: AudioArm) -> &'static str {
     }
 }
 
-fn check_sources<B: AudioImitationBody>(
-    body: &mut B,
-    body_source_id: &str,
-    baseline: Option<&[SensorySourceCount]>,
-) -> Result<(), TrainerError> {
+fn check_sources<B: AudioImitationBody>(body: &mut B, body_source_id: &str, baseline: Option<&[SensorySourceCount]>) -> Result<(), TrainerError> {
     let Some(baseline) = baseline else {
         return Ok(());
     };
@@ -509,32 +444,20 @@ fn check_sources<B: AudioImitationBody>(
     )))
 }
 
-fn advance<B: AudioImitationBody>(
-    body: &mut B,
-    bursts: u32,
-    phase: AudioPhase,
-) -> Result<(), TrainerError> {
+fn advance<B: AudioImitationBody>(body: &mut B, bursts: u32, phase: AudioPhase) -> Result<(), TrainerError> {
     let start = body.burst_count()?;
-    let target = start.checked_add(u64::from(bursts)).ok_or_else(|| {
-        TrainerError::Runtime(format!(
-            "{phase:?} burst target overflows from {start} + {bursts}"
-        ))
-    })?;
+    let target = start
+        .checked_add(u64::from(bursts))
+        .ok_or_else(|| TrainerError::Runtime(format!("{phase:?} burst target overflows from {start} + {bursts}")))?;
     body.wait_until_burst(target)?;
     let now = body.burst_count()?;
     if now < target {
-        return Err(TrainerError::Runtime(format!(
-            "{phase:?} needed burst {target} and the counter is {now}"
-        )));
+        return Err(TrainerError::Runtime(format!("{phase:?} needed burst {target} and the counter is {now}")));
     }
     Ok(())
 }
 
-fn finish(
-    ran: Result<(), TrainerError>,
-    restored: Result<(), TrainerError>,
-    scoped: Result<(), TrainerError>,
-) -> Result<(), TrainerError> {
+fn finish(ran: Result<(), TrainerError>, restored: Result<(), TrainerError>, scoped: Result<(), TrainerError>) -> Result<(), TrainerError> {
     let mut notes = Vec::new();
     if let Err(error) = restored {
         notes.push(format!("rollback also failed: {error}"));
@@ -546,10 +469,7 @@ fn finish(
         Ok(()) if notes.is_empty() => Ok(()),
         Ok(()) => Err(TrainerError::Runtime(notes.join("; "))),
         Err(error) if notes.is_empty() => Err(error),
-        Err(error) => Err(TrainerError::Runtime(format!(
-            "{error}; {}",
-            notes.join("; ")
-        ))),
+        Err(error) => Err(TrainerError::Runtime(format!("{error}; {}", notes.join("; ")))),
     }
 }
 
@@ -579,15 +499,9 @@ pub fn resample_linear(input: &[f32], from_hz: u32, to_hz: u32) -> Result<Vec<f3
 }
 
 /// Writes 16-bit mono PCM. `path`'s parent must exist.
-pub fn write_pcm16_wav(
-    path: &Path,
-    samples: &[f32],
-    sample_rate_hz: u32,
-) -> Result<(), TrainerError> {
+pub fn write_pcm16_wav(path: &Path, samples: &[f32], sample_rate_hz: u32) -> Result<(), TrainerError> {
     if sample_rate_hz == 0 {
-        return Err(TrainerError::Config(
-            "attempt wav sample rate is 0".to_string(),
-        ));
+        return Err(TrainerError::Config("attempt wav sample rate is 0".to_string()));
     }
     let mut data = Vec::with_capacity(samples.len() * 2);
     for sample in samples {
@@ -609,6 +523,5 @@ pub fn write_pcm16_wav(
     bytes.extend_from_slice(b"data");
     bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
     bytes.extend(data);
-    std::fs::write(path, bytes)
-        .map_err(|error| TrainerError::Io(format!("writing {}: {error}", path.display())))
+    std::fs::write(path, bytes).map_err(|error| TrainerError::Io(format!("writing {}: {error}", path.display())))
 }

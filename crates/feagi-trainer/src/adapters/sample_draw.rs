@@ -202,12 +202,7 @@ mod tests {
     fn counts_by_group(groups: &[Vec<usize>], selected: &[usize]) -> Vec<usize> {
         groups
             .iter()
-            .map(|group| {
-                selected
-                    .iter()
-                    .filter(|index| group.contains(index))
-                    .count()
-            })
+            .map(|group| selected.iter().filter(|index| group.contains(index)).count())
             .collect()
     }
 

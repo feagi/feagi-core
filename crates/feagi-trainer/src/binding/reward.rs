@@ -42,11 +42,7 @@ pub trait RewardPolicy {
     fn plugin_ref(&self) -> PluginRef;
 
     /// Produces the reward signals for one prediction/target pair.
-    fn reward(
-        &self,
-        predicted: &TypedPrediction,
-        target: &TypedTarget,
-    ) -> Result<Vec<RewardSignal>, TrainerError>;
+    fn reward(&self, predicted: &TypedPrediction, target: &TypedTarget) -> Result<Vec<RewardSignal>, TrainerError>;
 }
 
 /// Single-label classification reward: Pleasure on a correct class, Pain otherwise.
@@ -59,9 +55,7 @@ impl PainPleasureReward {
     /// Creates a policy with a fixed stimulation magnitude in `[0.0, 1.0]`.
     pub fn new(magnitude: f64) -> Result<Self, TrainerError> {
         if !(0.0..=1.0).contains(&magnitude) {
-            return Err(TrainerError::Config(format!(
-                "reward magnitude must be in [0.0, 1.0], got {magnitude}"
-            )));
+            return Err(TrainerError::Config(format!("reward magnitude must be in [0.0, 1.0], got {magnitude}")));
         }
         Ok(Self { magnitude })
     }
@@ -75,11 +69,7 @@ impl RewardPolicy for PainPleasureReward {
         }
     }
 
-    fn reward(
-        &self,
-        predicted: &TypedPrediction,
-        target: &TypedTarget,
-    ) -> Result<Vec<RewardSignal>, TrainerError> {
+    fn reward(&self, predicted: &TypedPrediction, target: &TypedTarget) -> Result<Vec<RewardSignal>, TrainerError> {
         let predicted_class = match predicted {
             // No answer or a tie: nothing fires, neither pleasure nor pain.
             TypedPrediction::Class {
@@ -92,8 +82,8 @@ impl RewardPolicy for PainPleasureReward {
             } => *id,
             other => {
                 return Err(TrainerError::Config(format!(
-                "pain_pleasure reward supports single-label class predictions only, got {other:?}"
-            )))
+                    "pain_pleasure reward supports single-label class predictions only, got {other:?}"
+                )))
             }
         };
         let target_class = match target {
@@ -135,14 +125,9 @@ impl RewardPolicy for NoAffectReward {
         }
     }
 
-    fn reward(
-        &self,
-        _predicted: &TypedPrediction,
-        _target: &TypedTarget,
-    ) -> Result<Vec<RewardSignal>, TrainerError> {
+    fn reward(&self, _predicted: &TypedPrediction, _target: &TypedTarget) -> Result<Vec<RewardSignal>, TrainerError> {
         Err(TrainerError::Config(
-            "reward.none does not inject affect; labeled runs leave Pain/Pleasure to the genome"
-                .to_string(),
+            "reward.none does not inject affect; labeled runs leave Pain/Pleasure to the genome".to_string(),
         ))
     }
 }
@@ -167,17 +152,10 @@ impl SegmentationOverlapReward {
                 )));
             }
         }
-        Ok(Self {
-            magnitude,
-            iou_threshold,
-        })
+        Ok(Self { magnitude, iou_threshold })
     }
 
-    fn mask_iou(
-        predicted: &[u8],
-        target: &[u8],
-        ignore_label: Option<u8>,
-    ) -> Result<f64, TrainerError> {
+    fn mask_iou(predicted: &[u8], target: &[u8], ignore_label: Option<u8>) -> Result<f64, TrainerError> {
         if predicted.len() != target.len() {
             return Err(TrainerError::Config(format!(
                 "segmentation reward mask length mismatch: {} vs {}",
@@ -212,11 +190,7 @@ impl SegmentationOverlapReward {
             iou_sum += tp as f64 / denom as f64;
             iou_count += 1;
         }
-        Ok(if iou_count > 0 {
-            iou_sum / iou_count as f64
-        } else {
-            0.0
-        })
+        Ok(if iou_count > 0 { iou_sum / iou_count as f64 } else { 0.0 })
     }
 }
 
@@ -228,18 +202,12 @@ impl RewardPolicy for SegmentationOverlapReward {
         }
     }
 
-    fn reward(
-        &self,
-        predicted: &TypedPrediction,
-        target: &TypedTarget,
-    ) -> Result<Vec<RewardSignal>, TrainerError> {
+    fn reward(&self, predicted: &TypedPrediction, target: &TypedTarget) -> Result<Vec<RewardSignal>, TrainerError> {
         let (pred_labels, tgt_labels, ignore_label) = match (predicted, target) {
             (
                 TypedPrediction::SegmentationMask { labels: pred, .. },
                 TypedTarget::SegmentationMask {
-                    labels: tgt,
-                    ignore_label,
-                    ..
+                    labels: tgt, ignore_label, ..
                 },
             ) => (pred.as_slice(), tgt.as_slice(), *ignore_label),
             other => {
@@ -281,8 +249,7 @@ pub trait EnvironmentRewardPolicy {
     /// `step_reward` is the environment's scalar reward for the step; `terminated` is true when
     /// the step ended the episode in an MDP-terminal failure (e.g. the pole fell) — distinct
     /// from a healthy time-limit truncation.
-    fn reward(&self, step_reward: f64, terminated: bool)
-        -> Result<Vec<RewardSignal>, TrainerError>;
+    fn reward(&self, step_reward: f64, terminated: bool) -> Result<Vec<RewardSignal>, TrainerError>;
 }
 
 /// Survival reward for balance-style control: Pleasure while progressing, Pain on failure.
@@ -304,14 +271,9 @@ impl SurvivalReward {
 
     /// Creates a policy with fixed Pleasure/Pain magnitudes, each in `[0.0, 1.0]`.
     pub fn new(pleasure_magnitude: f64, pain_magnitude: f64) -> Result<Self, TrainerError> {
-        for (name, m) in [
-            ("pleasure_magnitude", pleasure_magnitude),
-            ("pain_magnitude", pain_magnitude),
-        ] {
+        for (name, m) in [("pleasure_magnitude", pleasure_magnitude), ("pain_magnitude", pain_magnitude)] {
             if !(0.0..=1.0).contains(&m) {
-                return Err(TrainerError::Config(format!(
-                    "survival reward {name} must be in [0.0, 1.0], got {m}"
-                )));
+                return Err(TrainerError::Config(format!("survival reward {name} must be in [0.0, 1.0], got {m}")));
             }
         }
         Ok(Self {
@@ -329,11 +291,7 @@ impl EnvironmentRewardPolicy for SurvivalReward {
         }
     }
 
-    fn reward(
-        &self,
-        step_reward: f64,
-        terminated: bool,
-    ) -> Result<Vec<RewardSignal>, TrainerError> {
+    fn reward(&self, step_reward: f64, terminated: bool) -> Result<Vec<RewardSignal>, TrainerError> {
         if terminated {
             return Ok(vec![RewardSignal {
                 channel: AffectChannel::Pain,
@@ -362,10 +320,7 @@ mod tests {
     use super::*;
 
     fn class(id: u32) -> TypedTarget {
-        TypedTarget::Class {
-            class_id: id,
-            label: None,
-        }
+        TypedTarget::Class { class_id: id, label: None }
     }
 
     fn predict(id: u32) -> TypedPrediction {
@@ -412,9 +367,7 @@ mod tests {
     #[test]
     fn non_class_prediction_rejected() {
         let policy = PainPleasureReward::new(0.5).unwrap();
-        assert!(policy
-            .reward(&TypedPrediction::Scalar(0.5), &class(0))
-            .is_err());
+        assert!(policy.reward(&TypedPrediction::Scalar(0.5), &class(0)).is_err());
     }
 
     #[test]
@@ -456,9 +409,7 @@ mod tests {
 
     #[test]
     fn no_affect_reward_refuses_to_inject() {
-        let err = NoAffectReward
-            .reward(&predict(0), &class(0))
-            .expect_err("none");
+        let err = NoAffectReward.reward(&predict(0), &class(0)).expect_err("none");
         assert!(err.to_string().contains("does not inject affect"));
     }
 }

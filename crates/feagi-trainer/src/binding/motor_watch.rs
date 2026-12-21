@@ -26,15 +26,9 @@ pub(crate) struct MotorWatch {
 
 impl MotorWatch {
     /// Takes in one frame. An error when the brain can't go on with this run.
-    pub(crate) fn note(
-        &mut self,
-        header: &BrainHeader,
-        motor: VoxelFrame,
-    ) -> Result<(), TrainerError> {
+    pub(crate) fn note(&mut self, header: &BrainHeader, motor: VoxelFrame) -> Result<(), TrainerError> {
         if let Some((sequence, error)) = header.refused {
-            return Err(TrainerError::Runtime(format!(
-                "FEAGI refused sensor frame {sequence}: {error}"
-            )));
+            return Err(TrainerError::Runtime(format!("FEAGI refused sensor frame {sequence}: {error}")));
         }
         match header.state {
             BrainState::Running => self.paused = false,
@@ -42,26 +36,10 @@ impl MotorWatch {
                 self.paused = true;
                 return Ok(());
             }
-            BrainState::Replaced => {
-                return Err(TrainerError::Runtime(
-                    "FEAGI loaded another brain during the run".to_string(),
-                ))
-            }
-            BrainState::AreasChanged => {
-                return Err(TrainerError::Runtime(
-                    "FEAGI's areas were replaced during the run".to_string(),
-                ))
-            }
-            BrainState::Stopping => {
-                return Err(TrainerError::Runtime(
-                    "FEAGI stopped during the run".to_string(),
-                ))
-            }
-            BrainState::Unknown => {
-                return Err(TrainerError::Runtime(
-                    "FEAGI reports a state this Trainer doesn't know".to_string(),
-                ))
-            }
+            BrainState::Replaced => return Err(TrainerError::Runtime("FEAGI loaded another brain during the run".to_string())),
+            BrainState::AreasChanged => return Err(TrainerError::Runtime("FEAGI's areas were replaced during the run".to_string())),
+            BrainState::Stopping => return Err(TrainerError::Runtime("FEAGI stopped during the run".to_string())),
+            BrainState::Unknown => return Err(TrainerError::Runtime("FEAGI reports a state this Trainer doesn't know".to_string())),
         }
         self.bursts_seen += 1;
         self.newest_used = header.newest_sensor_frame;
@@ -82,8 +60,7 @@ impl MotorWatch {
 
     /// Whether a burst has used sensor frame `sequence` or a newer one.
     pub(crate) fn has_used(&self, sequence: u32) -> bool {
-        self.newest_used
-            .is_some_and(|used| !is_newer(sequence, used))
+        self.newest_used.is_some_and(|used| !is_newer(sequence, used))
     }
 
     /// How many bursts were seen since the start of the run.
@@ -180,9 +157,7 @@ mod tests {
     fn a_refused_frame_and_a_brain_that_leaves_are_errors() {
         let mut refused = header(1, None);
         refused.refused = Some((7, FrameError::TooShort));
-        let error = MotorWatch::default()
-            .note(&refused, VoxelFrame::new())
-            .unwrap_err();
+        let error = MotorWatch::default().note(&refused, VoxelFrame::new()).unwrap_err();
         assert!(error.to_string().contains("sensor frame 7"), "{error}");
         for state in [BrainState::Replaced, BrainState::AreasChanged, BrainState::Stopping] {
             let mut last = header(0, None);

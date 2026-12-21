@@ -32,9 +32,9 @@ pub mod environment;
 pub mod image_frame_encoder;
 pub mod misc_class_decoder;
 pub mod misc_stream_encoder;
+pub mod motor_decoder;
 #[cfg(feature = "remote-runtime")]
 mod motor_watch;
-pub mod motor_decoder;
 pub mod population_encoder;
 pub mod profile;
 #[cfg(feature = "remote-runtime")]
@@ -57,15 +57,11 @@ pub use misc_class_decoder::MiscClassDecoder;
 pub use misc_stream_encoder::MiscStreamEncoder;
 pub use motor_decoder::{ContinuousDecodeScheme, ContinuousMotorDecoder};
 pub use population_encoder::PopulationEncoder;
-pub use profile::{
-    ClassTeacherBinding, DecoderBindingProfile, EncoderBindingProfile, SegmentationTeacherBinding,
-    StreamBinding, StreamMode,
-};
+pub use profile::{ClassTeacherBinding, DecoderBindingProfile, EncoderBindingProfile, SegmentationTeacherBinding, StreamBinding, StreamMode};
 #[cfg(feature = "remote-runtime")]
 pub use remote_runtime::{RemoteFeagiRuntime, RemoteRuntimeConfig};
 pub use reward::{
-    AffectChannel, EnvironmentRewardPolicy, NoAffectReward, PainPleasureReward, RewardPolicy,
-    RewardSignal, SegmentationOverlapReward, SurvivalReward,
+    AffectChannel, EnvironmentRewardPolicy, NoAffectReward, PainPleasureReward, RewardPolicy, RewardSignal, SegmentationOverlapReward, SurvivalReward,
 };
 pub use reward_targets::{RewardModulatorTarget, RewardTargets, REWARD_MODULATOR_TYPE};
 pub use runtime::FeagiRuntime;

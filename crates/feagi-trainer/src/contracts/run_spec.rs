@@ -15,8 +15,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::common::{
-    BackendKind, ConnectomeHash, DatasetVersionId, EvaluationProtocolVersion, GenomeVersionId,
-    PluginRef, QuantizationFingerprint, RunId, SplitId,
+    BackendKind, ConnectomeHash, DatasetVersionId, EvaluationProtocolVersion, GenomeVersionId, PluginRef, QuantizationFingerprint, RunId, SplitId,
 };
 
 /// Wire/format version of the `RunSpec` contract.

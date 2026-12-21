@@ -25,9 +25,7 @@ pub struct ParsedTokenName {
 pub fn parse_token_stem(stem: &str, vowel_codes: &[String]) -> Result<ParsedTokenName, String> {
     let bytes = stem.as_bytes();
     if bytes.len() != 5 || !stem.is_ascii() {
-        return Err(format!(
-            "token name '{stem}' is not a 5-character Hillenbrand stem"
-        ));
+        return Err(format!("token name '{stem}' is not a 5-character Hillenbrand stem"));
     }
     let letter = bytes[0] as char;
     let group = match letter {
@@ -35,15 +33,11 @@ pub fn parse_token_stem(stem: &str, vowel_codes: &[String]) -> Result<ParsedToke
         'w' => SpeakerGroup::AdultWomen,
         'b' | 'g' => SpeakerGroup::Children,
         _ => {
-            return Err(format!(
-                "token name '{stem}' group letter '{letter}' is not m, w, b, or g"
-            ));
+            return Err(format!("token name '{stem}' group letter '{letter}' is not m, w, b, or g"));
         }
     };
     if !bytes[1].is_ascii_digit() || !bytes[2].is_ascii_digit() {
-        return Err(format!(
-            "token name '{stem}' talker number is not two digits"
-        ));
+        return Err(format!("token name '{stem}' talker number is not two digits"));
     }
     let vowel = stem[3..5].to_string();
     if !vowel_codes.iter().any(|code| code == &vowel) {
@@ -84,9 +78,6 @@ impl TokenFolder {
 
     /// True when `letter` is the group that folder holds.
     pub fn accepts(self, letter: char) -> bool {
-        matches!(
-            (self, letter),
-            (Self::Men, 'm') | (Self::Women, 'w') | (Self::Kids, 'b' | 'g')
-        )
+        matches!((self, letter), (Self::Men, 'm') | (Self::Women, 'w') | (Self::Kids, 'b' | 'g'))
     }
 }

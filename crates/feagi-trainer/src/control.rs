@@ -128,17 +128,9 @@ impl CancelToken {
 
     /// Blocks while paused. Returns immediately when not paused, cancelled, or skipped.
     pub fn park_if_paused(&self) {
-        let mut guard = self
-            .0
-            .park
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.0.park.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         while self.is_paused() && !self.is_cancelled() && !self.is_skipped() {
-            guard = self
-                .0
-                .cv
-                .wait(guard)
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard = self.0.cv.wait(guard).unwrap_or_else(|poisoned| poisoned.into_inner());
         }
     }
 
@@ -146,11 +138,7 @@ impl CancelToken {
     /// run is cancelled. Pause, resume and skip do not end the wait.
     pub fn wait_cancelled(&self, duration: Duration) -> bool {
         let deadline = Instant::now() + duration;
-        let mut guard = self
-            .0
-            .park
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.0.park.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         while !self.is_cancelled() {
             let now = Instant::now();
             if now >= deadline {
@@ -293,9 +281,7 @@ where
                     events.emit(RunEvent::new(
                         self.run_id.clone(),
                         RunEventKind::Skipped {
-                            samples_done: summary
-                                .processed_samples
-                                .unwrap_or(summary.evaluated_samples),
+                            samples_done: summary.processed_samples.unwrap_or(summary.evaluated_samples),
                             samples_total: summary.total_samples,
                         },
                     ));
@@ -307,22 +293,12 @@ where
                 Ok(summary)
             }
             Err(TrainerError::Cancelled(message)) => {
-                events.emit(RunEvent::new(
-                    self.run_id.clone(),
-                    RunEventKind::Cancelled {
-                        message: message.clone(),
-                    },
-                ));
+                events.emit(RunEvent::new(self.run_id.clone(), RunEventKind::Cancelled { message: message.clone() }));
                 self.status = RunStatus::Cancelled;
                 Err(TrainerError::Cancelled(message))
             }
             Err(error) => {
-                events.emit(RunEvent::new(
-                    self.run_id.clone(),
-                    RunEventKind::Failed {
-                        message: error.to_string(),
-                    },
-                ));
+                events.emit(RunEvent::new(self.run_id.clone(), RunEventKind::Failed { message: error.to_string() }));
                 self.status = RunStatus::Failed;
                 Err(error)
             }
@@ -442,10 +418,7 @@ mod tests {
     fn interrupt_fails_after_cancel() {
         let token = CancelToken::new();
         token.cancel();
-        assert!(matches!(
-            token.interrupt("stopped".to_string()),
-            Err(TrainerError::Cancelled(_))
-        ));
+        assert!(matches!(token.interrupt("stopped".to_string()), Err(TrainerError::Cancelled(_))));
     }
 
     #[test]
@@ -468,10 +441,7 @@ mod tests {
         let token = CancelToken::new();
         token.skip();
         token.cancel();
-        assert!(matches!(
-            token.interrupt("stopped".to_string()),
-            Err(TrainerError::Cancelled(_))
-        ));
+        assert!(matches!(token.interrupt("stopped".to_string()), Err(TrainerError::Cancelled(_))));
     }
 
     #[test]
@@ -506,9 +476,7 @@ mod tests {
     #[test]
     fn successful_run_emits_running_scorecard_then_completed() {
         let run_id = RunId("run-ok".to_string());
-        let mut control = ClosureRunControl::new(run_id.clone(), |_events, _cancel| {
-            Ok(summary(&run_id, Some("sc-1")))
-        });
+        let mut control = ClosureRunControl::new(run_id.clone(), |_events, _cancel| Ok(summary(&run_id, Some("sc-1"))));
         let mut sink = CollectingEventSink::default();
 
         let result = control.execute(&mut sink).expect("run ok");
@@ -516,35 +484,24 @@ mod tests {
         assert_eq!(control.status(), RunStatus::Completed);
         assert!(matches!(
             event_kinds(&sink).as_slice(),
-            [
-                RunEventKind::Running,
-                RunEventKind::ScorecardReady { .. },
-                RunEventKind::Completed
-            ]
+            [RunEventKind::Running, RunEventKind::ScorecardReady { .. }, RunEventKind::Completed]
         ));
     }
 
     #[test]
     fn run_without_scorecard_skips_scorecard_ready() {
         let run_id = RunId("run-no-card".to_string());
-        let mut control = ClosureRunControl::new(run_id.clone(), |_events, _cancel| {
-            Ok(summary(&run_id, None))
-        });
+        let mut control = ClosureRunControl::new(run_id.clone(), |_events, _cancel| Ok(summary(&run_id, None)));
         let mut sink = CollectingEventSink::default();
 
         control.execute(&mut sink).expect("run ok");
-        assert!(matches!(
-            event_kinds(&sink).as_slice(),
-            [RunEventKind::Running, RunEventKind::Completed]
-        ));
+        assert!(matches!(event_kinds(&sink).as_slice(), [RunEventKind::Running, RunEventKind::Completed]));
     }
 
     #[test]
     fn failed_run_emits_failed_and_sets_status() {
         let run_id = RunId("run-fail".to_string());
-        let mut control = ClosureRunControl::new(run_id, |_events, _cancel| {
-            Err(TrainerError::Runtime("boom".to_string()))
-        });
+        let mut control = ClosureRunControl::new(run_id, |_events, _cancel| Err(TrainerError::Runtime("boom".to_string())));
         let mut sink = CollectingEventSink::default();
 
         let error = control.execute(&mut sink).unwrap_err();

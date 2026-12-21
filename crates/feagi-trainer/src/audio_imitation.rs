@@ -12,10 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::binding::reward::{AffectChannel, RewardSignal};
 use crate::error::TrainerError;
-use crate::plasticity_freeze::{
-    FeagiLearningApi, LearningFreeze, LearningFreezeScope, PlasticityControl,
-    PlasticityFreezeOutcome,
-};
+use crate::plasticity_freeze::{FeagiLearningApi, LearningFreeze, LearningFreezeScope, PlasticityControl, PlasticityFreezeOutcome};
 use crate::reach_hold::seconds_to_whole_bursts;
 
 /// The four phases of one imitation attempt, in schedule order.
@@ -32,12 +29,7 @@ pub enum AudioPhase {
     Rest,
 }
 
-const PHASES: [AudioPhase; 4] = [
-    AudioPhase::Target,
-    AudioPhase::Gap,
-    AudioPhase::Attempt,
-    AudioPhase::Rest,
-];
+const PHASES: [AudioPhase; 4] = [AudioPhase::Target, AudioPhase::Gap, AudioPhase::Attempt, AudioPhase::Rest];
 
 /// Which arm an attempt is running on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -124,23 +116,14 @@ impl AudioImitationReward {
             return Ok(());
         }
         if self.reward_modulator_ids.is_empty() {
-            return Err(TrainerError::Config(
-                "reward is enabled and reward_modulator_ids is empty".to_string(),
-            ));
+            return Err(TrainerError::Config("reward is enabled and reward_modulator_ids is empty".to_string()));
         }
         for (index, id) in self.reward_modulator_ids.iter().enumerate() {
             if id.trim().is_empty() {
-                return Err(TrainerError::Config(
-                    "reward_modulator_ids contains a blank id".to_string(),
-                ));
+                return Err(TrainerError::Config("reward_modulator_ids contains a blank id".to_string()));
             }
-            if self.reward_modulator_ids[..index]
-                .iter()
-                .any(|earlier| earlier == id)
-            {
-                return Err(TrainerError::Config(format!(
-                    "reward_modulator_ids lists '{id}' more than once"
-                )));
+            if self.reward_modulator_ids[..index].iter().any(|earlier| earlier == id) {
+                return Err(TrainerError::Config(format!("reward_modulator_ids lists '{id}' more than once")));
             }
         }
         Ok(())
@@ -171,11 +154,7 @@ pub trait AudioPhaseHost: FeagiLearningApi {
     /// Score of the attempt phase that just finished, in `[0, 1]`. Called only when reward is on.
     fn attempt_score(&mut self) -> Result<f64, TrainerError>;
     /// Deliver one reward signal to `modulator_ids`.
-    fn deliver_reward(
-        &mut self,
-        modulator_ids: &[String],
-        signal: &RewardSignal,
-    ) -> Result<(), TrainerError>;
+    fn deliver_reward(&mut self, modulator_ids: &[String], signal: &RewardSignal) -> Result<(), TrainerError>;
 }
 
 /// Result of running both arms on one held-out speaker list.
@@ -206,34 +185,20 @@ pub fn run_audio_imitation<H: AudioPhaseHost>(
     reward: &AudioImitationReward,
 ) -> Result<AudioImitationReport, TrainerError> {
     if speakers.is_empty() {
-        return Err(TrainerError::Config(
-            "audio imitation needs at least one held-out speaker".to_string(),
-        ));
+        return Err(TrainerError::Config("audio imitation needs at least one held-out speaker".to_string()));
     }
     if speakers.iter().any(|speaker| speaker.trim().is_empty()) {
-        return Err(TrainerError::Config(
-            "held-out speaker id is blank".to_string(),
-        ));
+        return Err(TrainerError::Config("held-out speaker id is blank".to_string()));
     }
     if control.frozen_count() > 0 {
-        return Err(TrainerError::Runtime(
-            "learning is already frozen".to_string(),
-        ));
+        return Err(TrainerError::Runtime("learning is already frozen".to_string()));
     }
     reward.validate()?;
     let frequency_hz = control.api_mut().burst_frequency_hz()?;
     let bursts = schedule.to_bursts(frequency_hz)?;
     let mut steps = Vec::new();
     let mut reward_deliveries = 0u32;
-    run_arm(
-        control,
-        AudioArm::Trained,
-        &bursts,
-        speakers,
-        reward,
-        &mut steps,
-        &mut reward_deliveries,
-    )?;
+    run_arm(control, AudioArm::Trained, &bursts, speakers, reward, &mut steps, &mut reward_deliveries)?;
     let previous = control.scope();
     control.set_scope(LearningFreezeScope::MappingsOnly)?;
     let frozen = control.freeze();
@@ -309,11 +274,7 @@ fn run_arm<H: AudioPhaseHost>(
     Ok(())
 }
 
-fn finish(
-    ran: Result<(), TrainerError>,
-    restored: Result<(), TrainerError>,
-    scoped: Result<(), TrainerError>,
-) -> Result<(), TrainerError> {
+fn finish(ran: Result<(), TrainerError>, restored: Result<(), TrainerError>, scoped: Result<(), TrainerError>) -> Result<(), TrainerError> {
     let mut notes = Vec::new();
     if let Err(error) = restored {
         notes.push(format!("rollback also failed: {error}"));
@@ -325,10 +286,7 @@ fn finish(
         Ok(()) if notes.is_empty() => Ok(()),
         Ok(()) => Err(TrainerError::Runtime(notes.join("; "))),
         Err(error) if notes.is_empty() => Err(error),
-        Err(error) => Err(TrainerError::Runtime(format!(
-            "{error}; {}",
-            notes.join("; ")
-        ))),
+        Err(error) => Err(TrainerError::Runtime(format!("{error}; {}", notes.join("; ")))),
     }
 }
 
@@ -337,9 +295,9 @@ fn dropped(attempts: u32, steps: &[AudioPhaseStep]) -> u32 {
     for attempt in 0..attempts {
         for arm in [AudioArm::Trained, AudioArm::FrozenMappingsOnly] {
             for phase in PHASES {
-                let found = steps.iter().any(|step| {
-                    step.attempt_index == attempt && step.arm == arm && step.phase == phase
-                });
+                let found = steps
+                    .iter()
+                    .any(|step| step.attempt_index == attempt && step.arm == arm && step.phase == phase);
                 if !found {
                     missing += 1;
                 }

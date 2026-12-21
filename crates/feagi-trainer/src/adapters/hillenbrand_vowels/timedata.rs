@@ -67,10 +67,7 @@ pub struct TimedataFile {
 
 /// Parses timedata text. Header failures are errors. Bad data rows are `row_issues`.
 pub fn parse_timedata(text: &str) -> Result<TimedataFile, String> {
-    let lines: Vec<&str> = text
-        .lines()
-        .map(|line| line.trim_end_matches('\r'))
-        .collect();
+    let lines: Vec<&str> = text.lines().map(|line| line.trim_end_matches('\r')).collect();
     let mut definitions: Vec<(String, String)> = Vec::new();
     let mut index = 0usize;
     while index < lines.len() {
@@ -89,10 +86,7 @@ pub fn parse_timedata(text: &str) -> Result<TimedataFile, String> {
         index += 1;
     }
     if definitions.is_empty() {
-        return Err(
-            "timedata header is absent: expected 'Name = meaning' lines before the column titles"
-                .to_string(),
-        );
+        return Err("timedata header is absent: expected 'Name = meaning' lines before the column titles".to_string());
     }
     while index < lines.len() && lines[index].trim().is_empty() {
         index += 1;
@@ -105,16 +99,10 @@ pub fn parse_timedata(text: &str) -> Result<TimedataFile, String> {
     let keys: Vec<&str> = definitions.iter().map(|(key, _)| key.as_str()).collect();
     for key in &keys {
         if !titles.contains(key) {
-            return Err(format!(
-                "timedata column '{key}' is defined but missing from the title line"
-            ));
+            return Err(format!("timedata column '{key}' is defined but missing from the title line"));
         }
     }
-    let token_titles: Vec<&str> = titles
-        .iter()
-        .copied()
-        .filter(|title| !keys.contains(title))
-        .collect();
+    let token_titles: Vec<&str> = titles.iter().copied().filter(|title| !keys.contains(title)).collect();
     if token_titles.len() != 1 {
         return Err(format!(
             "timedata title line must have exactly one token column beside the defined times, found {}",
@@ -125,10 +113,7 @@ pub fn parse_timedata(text: &str) -> Result<TimedataFile, String> {
     for (key, meaning) in &definitions {
         let role = role_of(meaning)?;
         if roles.contains_key(&role) {
-            return Err(format!(
-                "timedata header defines {} more than once",
-                role_name(role)
-            ));
+            return Err(format!("timedata header defines {} more than once", role_name(role)));
         }
         let column = titles
             .iter()
@@ -152,17 +137,9 @@ pub fn parse_timedata(text: &str) -> Result<TimedataFile, String> {
     } else {
         Some(shared_unit(&roles)?)
     };
-    for role in [
-        TimeRole::Start,
-        TimeRole::End,
-        TimeRole::SteadyJudge1,
-        TimeRole::SteadyJudge2,
-    ] {
+    for role in [TimeRole::Start, TimeRole::End, TimeRole::SteadyJudge1, TimeRole::SteadyJudge2] {
         if !roles.contains_key(&role) {
-            return Err(format!(
-                "timedata header does not define {}",
-                role_name(role)
-            ));
+            return Err(format!("timedata header does not define {}", role_name(role)));
         }
     }
     let token_column = titles
@@ -229,22 +206,14 @@ pub fn parse_timedata(text: &str) -> Result<TimedataFile, String> {
             steady_judge_2,
         });
     }
-    Ok(TimedataFile {
-        unit,
-        rows,
-        row_issues,
-    })
+    Ok(TimedataFile { unit, rows, row_issues })
 }
 
 /// Converts a header time into a sample index.
 ///
 /// Milliseconds and seconds land on the nearest sample (`round`, half away from zero).
 /// A sample-unit value must already be a whole sample.
-pub fn time_to_sample_index(
-    value: f64,
-    unit: TimedataUnit,
-    sample_rate_hz: u32,
-) -> Result<u64, String> {
+pub fn time_to_sample_index(value: f64, unit: TimedataUnit, sample_rate_hz: u32) -> Result<u64, String> {
     if !value.is_finite() || value < 0.0 {
         return Err(format!("timedata value {value} is not a finite value >= 0"));
     }
@@ -256,9 +225,7 @@ pub fn time_to_sample_index(
         TimedataUnit::Seconds => value * f64::from(sample_rate_hz),
         TimedataUnit::Samples => {
             if (value - value.round()).abs() > 1e-6 {
-                return Err(format!(
-                    "timedata sample index {value} is not a whole sample"
-                ));
+                return Err(format!("timedata sample index {value} is not a whole sample"));
             }
             value
         }
@@ -296,11 +263,7 @@ fn words(text: &str) -> Vec<String> {
 fn role_of(meaning: &str) -> Result<TimeRole, String> {
     let words = words(meaning);
     let has = |word: &str| words.iter().any(|item| item == word);
-    let judge = |digit: &str| {
-        words
-            .windows(2)
-            .any(|pair| pair[0] == "judge" && pair[1] == digit)
-    };
+    let judge = |digit: &str| words.windows(2).any(|pair| pair[0] == "judge" && pair[1] == digit);
     if has("steady") && has("state") {
         if judge("1") {
             return Ok(TimeRole::SteadyJudge1);
@@ -308,9 +271,7 @@ fn role_of(meaning: &str) -> Result<TimeRole, String> {
         if judge("2") {
             return Ok(TimeRole::SteadyJudge2);
         }
-        return Err(format!(
-            "steady-state column does not name judge 1 or judge 2: {meaning}"
-        ));
+        return Err(format!("steady-state column does not name judge 1 or judge 2: {meaning}"));
     }
     if has("start") && has("vowel") {
         return Ok(TimeRole::Start);
@@ -356,9 +317,7 @@ pub(super) fn unit_from_text(text: &str) -> Result<Option<TimedataUnit>, String>
     Ok(found)
 }
 
-fn shared_unit(
-    roles: &BTreeMap<TimeRole, (usize, Option<TimedataUnit>, String)>,
-) -> Result<TimedataUnit, String> {
+fn shared_unit(roles: &BTreeMap<TimeRole, (usize, Option<TimedataUnit>, String)>) -> Result<TimedataUnit, String> {
     let mut unit = None;
     for (role, (_, column_unit, _)) in roles {
         let Some(column_unit) = column_unit else {
@@ -385,9 +344,7 @@ fn parse_time(cell: &str, line_number: usize) -> Result<f64, String> {
         .parse()
         .map_err(|_| format!("timedata line {line_number} value '{cell}' is not a number"))?;
     if !value.is_finite() {
-        return Err(format!(
-            "timedata line {line_number} value '{cell}' is not finite"
-        ));
+        return Err(format!("timedata line {line_number} value '{cell}' is not finite"));
     }
     Ok(value)
 }
@@ -416,16 +373,8 @@ m01ae  177.3   500.4   304.0    297.0\n";
 
     #[test]
     fn reads_roles_from_the_header_and_not_from_column_order() {
-        let swapped = WITH_UNIT.replacen(
-            "File   Start    End   Center1  Center2",
-            "End File Center2 Start Center1",
-            1,
-        );
-        let swapped = swapped.replacen(
-            "m01ae  10.0   40.0   20.0    25.0",
-            "40.0 m01ae 25.0 10.0 20.0",
-            1,
-        );
+        let swapped = WITH_UNIT.replacen("File   Start    End   Center1  Center2", "End File Center2 Start Center1", 1);
+        let swapped = swapped.replacen("m01ae  10.0   40.0   20.0    25.0", "40.0 m01ae 25.0 10.0 20.0", 1);
         let parsed = parse_timedata(&swapped).expect("parse");
         assert_eq!(parsed.unit, Some(TimedataUnit::Milliseconds));
         assert_eq!(parsed.rows[0].token, "m01ae");

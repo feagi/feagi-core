@@ -61,14 +61,10 @@ impl ClassTeacherBinding {
             ));
         }
         if self.cortical_area_id.trim().is_empty() {
-            return Err(TrainerError::Config(
-                "snapshot teacher cortical_area_id must be non-empty".to_string(),
-            ));
+            return Err(TrainerError::Config("snapshot teacher cortical_area_id must be non-empty".to_string()));
         }
         if self.class_count == 0 {
-            return Err(TrainerError::Config(
-                "snapshot teacher class_count must be > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("snapshot teacher class_count must be > 0".to_string()));
         }
         Ok(())
     }
@@ -78,9 +74,7 @@ impl StreamBinding {
     /// Returns blocking configuration errors. Never repairs values.
     pub fn validate(&self) -> Result<(), TrainerError> {
         if self.parallel_width == 0 {
-            return Err(TrainerError::Config(
-                "stream parallel_width must be >= 1".to_string(),
-            ));
+            return Err(TrainerError::Config("stream parallel_width must be >= 1".to_string()));
         }
         if self.amplitude_unit == self.teacher_unit {
             return Err(TrainerError::Config(
@@ -88,14 +82,10 @@ impl StreamBinding {
             ));
         }
         if self.teacher_cortical_area_id.trim().is_empty() {
-            return Err(TrainerError::Config(
-                "stream teacher_cortical_area_id must be non-empty".to_string(),
-            ));
+            return Err(TrainerError::Config("stream teacher_cortical_area_id must be non-empty".to_string()));
         }
         if self.mode == StreamMode::Infer && self.parallel_width != 1 {
-            return Err(TrainerError::Config(
-                "stream infer requires parallel_width = 1".to_string(),
-            ));
+            return Err(TrainerError::Config("stream infer requires parallel_width = 1".to_string()));
         }
         Ok(())
     }
@@ -131,9 +121,7 @@ impl SegmentedVisionBinding {
     /// Returns blocking configuration errors. Never repairs values.
     pub fn validate(&self) -> Result<(), TrainerError> {
         if self.center_width == 0 || self.center_height == 0 {
-            return Err(TrainerError::Config(
-                "segmented vision center width and height must be > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("segmented vision center width and height must be > 0".to_string()));
         }
         if self.peripheral_width == 0 || self.peripheral_height == 0 {
             return Err(TrainerError::Config(
@@ -146,9 +134,7 @@ impl SegmentedVisionBinding {
             ("gaze_modulation", self.gaze_modulation),
         ] {
             if !(0.0..=1.0).contains(&value) {
-                return Err(TrainerError::Config(format!(
-                    "segmented vision {name} must be in [0, 1], got {value}"
-                )));
+                return Err(TrainerError::Config(format!("segmented vision {name} must be in [0, 1], got {value}")));
             }
         }
         Ok(())
@@ -312,10 +298,7 @@ mod tests {
         let parsed: EncoderBindingProfile = serde_json::from_str(&json).expect("parse");
         assert_eq!(parsed.cortical_name.as_deref(), Some("ECG Amplitude IPU"));
         assert_eq!(
-            parsed
-                .stream
-                .as_ref()
-                .and_then(|stream| stream.teacher_cortical_name.as_deref()),
+            parsed.stream.as_ref().and_then(|stream| stream.teacher_cortical_name.as_deref()),
             Some("ECG Class Teacher IPU")
         );
     }

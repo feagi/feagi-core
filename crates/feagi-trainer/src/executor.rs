@@ -33,19 +33,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::adapters::image_folder_segmentation::colorize_mask_png;
 use crate::binding::profile::{DecoderBindingProfile, EncoderBindingProfile};
-use crate::binding::{
-    DecoderPlugin, EncoderPlugin, Environment, EnvironmentRewardPolicy, FeagiRuntime,
-    ObservationEncoder, RewardPolicy,
-};
+use crate::binding::{DecoderPlugin, EncoderPlugin, Environment, EnvironmentRewardPolicy, FeagiRuntime, ObservationEncoder, RewardPolicy};
 use crate::contracts::common::MetadataValue;
 use crate::contracts::ir_sample::{Payload, TypedTarget};
 use crate::contracts::prediction_record::SCHEMA_VERSION as PREDICTION_RECORD_SCHEMA_VERSION;
 use crate::contracts::run_summary::SCHEMA_VERSION as RUN_SUMMARY_SCHEMA_VERSION;
 use crate::contracts::scorecard::SCHEMA_VERSION as SCORECARD_SCHEMA_VERSION;
 use crate::contracts::{
-    BackendFingerprint, ContentHash, DatasetAssetId, IRSample, PredictionRecord, RunId, RunSpec,
-    RunStatus, RunSummary, SampleId, Scorecard, ScorecardId, ScorecardSkip, ScorecardStatus,
-    ScorecardVisibility, Split,
+    BackendFingerprint, ContentHash, DatasetAssetId, IRSample, PredictionRecord, RunId, RunSpec, RunStatus, RunSummary, SampleId, Scorecard,
+    ScorecardId, ScorecardSkip, ScorecardStatus, ScorecardVisibility, Split,
 };
 use crate::contracts::{ClassReadout, TypedPrediction};
 use crate::contracts::{MetricScope, RunEvent, RunEventKind};
@@ -102,10 +98,7 @@ pub(crate) fn evaluate_or_empty<M: MetricPackPlugin>(
 }
 
 /// Per-class correct counts for a classification result. Other metric packs emit none.
-pub(crate) fn class_breakdown_event(
-    result: &MetricResult,
-    targets: &[crate::contracts::TypedTarget],
-) -> Vec<crate::contracts::ClassBreakdown> {
+pub(crate) fn class_breakdown_event(result: &MetricResult, targets: &[crate::contracts::TypedTarget]) -> Vec<crate::contracts::ClassBreakdown> {
     match &result.confusion {
         Some(matrix) => crate::metrics::classification::class_breakdown_rows(matrix, targets),
         None => Vec::new(),
@@ -113,10 +106,7 @@ pub(crate) fn class_breakdown_event(
 }
 
 /// Sparse confusion matrix for a classification result. Other metric packs emit none.
-pub(crate) fn confusion_event(
-    result: &MetricResult,
-    targets: &[crate::contracts::TypedTarget],
-) -> Option<crate::contracts::ConfusionSummary> {
+pub(crate) fn confusion_event(result: &MetricResult, targets: &[crate::contracts::TypedTarget]) -> Option<crate::contracts::ConfusionSummary> {
     result
         .confusion
         .as_ref()
@@ -124,11 +114,7 @@ pub(crate) fn confusion_event(
 }
 
 /// Emits a non-fatal warning that no OPU detection frame arrived for `sample_id`.
-pub(crate) fn emit_no_detection_warning(
-    events: &mut dyn RunEventSink,
-    run_id: &RunId,
-    sample_id: &SampleId,
-) {
+pub(crate) fn emit_no_detection_warning(events: &mut dyn RunEventSink, run_id: &RunId, sample_id: &SampleId) {
     events.emit(RunEvent::new(
         run_id.clone(),
         RunEventKind::Warning {
@@ -150,11 +136,7 @@ fn split_name(split: &Split) -> String {
 }
 
 fn join_numbers(values: &[f64]) -> String {
-    values
-        .iter()
-        .map(|v| v.to_string())
-        .collect::<Vec<_>>()
-        .join(";")
+    values.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(";")
 }
 
 /// Compact text of a target: class id, class set, scalar or vector. Dense masks are summarised
@@ -177,9 +159,7 @@ pub(crate) fn describe_prediction(prediction: &TypedPrediction) -> String {
             ClassReadout::NoAnswer => "no answer".to_string(),
             ClassReadout::Tied => "tied".to_string(),
         },
-        TypedPrediction::ClassSet(ids) => {
-            ids.iter().map(u32::to_string).collect::<Vec<_>>().join(";")
-        }
+        TypedPrediction::ClassSet(ids) => ids.iter().map(u32::to_string).collect::<Vec<_>>().join(";"),
         TypedPrediction::SegmentationMask { width, height, .. } => {
             format!("mask {width}x{height}")
         }
@@ -189,14 +169,9 @@ pub(crate) fn describe_prediction(prediction: &TypedPrediction) -> String {
 }
 
 /// Whether a prediction equals its target, for the kinds where equality is defined.
-pub(crate) fn prediction_matches(
-    prediction: &TypedPrediction,
-    target: &TypedTarget,
-) -> Option<bool> {
+pub(crate) fn prediction_matches(prediction: &TypedPrediction, target: &TypedTarget) -> Option<bool> {
     match (prediction, target) {
-        (TypedPrediction::Class { readout, .. }, TypedTarget::Class { class_id: want, .. }) => {
-            Some(readout.class_id() == Some(*want))
-        }
+        (TypedPrediction::Class { readout, .. }, TypedTarget::Class { class_id: want, .. }) => Some(readout.class_id() == Some(*want)),
         (TypedPrediction::ClassSet(got), TypedTarget::ClassSet(want)) => Some(got == want),
         _ => None,
     }
@@ -214,14 +189,8 @@ pub(crate) fn samples_table_spec() -> TableSpec {
             ColumnSpec::unitless("sample_id", "Stable sample id."),
             ColumnSpec::unitless("target", "Target, when the sample is labeled."),
             ColumnSpec::unitless("predicted", "Decoded prediction, when one was collected."),
-            ColumnSpec::unitless(
-                "correct",
-                "Whether the prediction equals the target, when defined.",
-            ),
-            ColumnSpec::unitless(
-                "scores",
-                "Per-class scores of the prediction, separated by semicolons.",
-            ),
+            ColumnSpec::unitless("correct", "Whether the prediction equals the target, when defined."),
+            ColumnSpec::unitless("scores", "Per-class scores of the prediction, separated by semicolons."),
         ],
     }
 }
@@ -256,21 +225,12 @@ impl<'a> SampleDataWriter<'a> {
     }
 
     /// Record one visited sample with the prediction collected for it, if any.
-    pub(crate) fn sample(
-        &mut self,
-        index: u64,
-        sample: &IRSample,
-        prediction: Option<&TypedPrediction>,
-    ) {
+    pub(crate) fn sample(&mut self, index: u64, sample: &IRSample, prediction: Option<&TypedPrediction>) {
         let name = split_name(&sample.split);
         let at = self.at(index);
         let repeat = self.repeat;
         let changed = self.open_split.as_deref() != Some(name.as_str());
-        let previous = if changed {
-            self.open_split.replace(name.clone())
-        } else {
-            None
-        };
+        let previous = if changed { self.open_split.replace(name.clone()) } else { None };
         let Some(sink) = self.sink.as_deref_mut() else {
             return;
         };
@@ -281,15 +241,11 @@ impl<'a> SampleDataWriter<'a> {
             sink.event(at, "split_start", &name);
         }
         let correct = match (prediction, sample.target.as_ref()) {
-            (Some(p), Some(t)) => {
-                prediction_matches(p, t).map_or(RunDataValue::Null, RunDataValue::Bool)
-            }
+            (Some(p), Some(t)) => prediction_matches(p, t).map_or(RunDataValue::Null, RunDataValue::Bool),
             _ => RunDataValue::Null,
         };
         let scores = match prediction {
-            Some(TypedPrediction::Class { scores, .. }) if !scores.is_empty() => {
-                RunDataValue::Text(join_numbers(scores))
-            }
+            Some(TypedPrediction::Class { scores, .. }) if !scores.is_empty() => RunDataValue::Text(join_numbers(scores)),
             _ => RunDataValue::Null,
         };
         sink.row(
@@ -299,12 +255,11 @@ impl<'a> SampleDataWriter<'a> {
                 RunDataValue::Text(name),
                 RunDataValue::count(index),
                 RunDataValue::Text(sample.sample_id.0.clone()),
-                sample.target.as_ref().map_or(RunDataValue::Null, |t| {
-                    RunDataValue::Text(describe_target(t))
-                }),
-                prediction.map_or(RunDataValue::Null, |p| {
-                    RunDataValue::Text(describe_prediction(p))
-                }),
+                sample
+                    .target
+                    .as_ref()
+                    .map_or(RunDataValue::Null, |t| RunDataValue::Text(describe_target(t))),
+                prediction.map_or(RunDataValue::Null, |p| RunDataValue::Text(describe_prediction(p))),
                 correct,
                 scores,
             ],
@@ -331,10 +286,7 @@ fn prediction_confidence(record: &PredictionRecord) -> (Option<ClassReadout>, Ve
 /// Analog scalars submitted as graded P for the live trainer preview.
 pub(crate) fn analog_sent_values(sample: &IRSample) -> Vec<f64> {
     match &sample.payload {
-        Payload::Tabular(values)
-        | Payload::TimeSeries {
-            samples: values, ..
-        } => values.clone(),
+        Payload::Tabular(values) | Payload::TimeSeries { samples: values, .. } => values.clone(),
         Payload::Text(_) | Payload::Bytes(_) => Vec::new(),
     }
 }
@@ -346,10 +298,7 @@ const PNG_SIGNATURE: [u8; 4] = [137, 80, 78, 71];
 /// Live run preview of the image just submitted to an image input, plus the colorized mask when
 /// the target is a segmentation mask. An image-input sample with any other target (a class label)
 /// previews the image alone; a byte payload that is not a PNG previews nothing.
-fn segmentation_progress_preview(
-    sample: &IRSample,
-    decoder_profile: &DecoderBindingProfile,
-) -> Result<SegmentationProgressPreview, TrainerError> {
+fn segmentation_progress_preview(sample: &IRSample, decoder_profile: &DecoderBindingProfile) -> Result<SegmentationProgressPreview, TrainerError> {
     let Payload::Bytes(image_png) = &sample.payload else {
         return Ok((None, None, None));
     };
@@ -367,19 +316,10 @@ fn segmentation_progress_preview(
     else {
         return Ok((Some(image_b64), None, name));
     };
-    let mask_png = colorize_mask_png(
-        labels,
-        *width,
-        *height,
-        decoder_profile.class_count,
-        *ignore_label,
-    )?;
+    let mask_png = colorize_mask_png(labels, *width, *height, decoder_profile.class_count, *ignore_label)?;
     Ok((
         Some(image_b64),
-        Some(base64::Engine::encode(
-            &base64::engine::general_purpose::STANDARD,
-            mask_png,
-        )),
+        Some(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, mask_png)),
         name,
     ))
 }
@@ -606,9 +546,7 @@ where
     S: SampleVisit + ?Sized,
 {
     if config.ticks_per_sample == 0 {
-        return Err(TrainerError::Config(
-            "ExecutorConfig.ticks_per_sample must be non-zero".to_string(),
-        ));
+        return Err(TrainerError::Config("ExecutorConfig.ticks_per_sample must be non-zero".to_string()));
     }
 
     let total_samples = samples.visit_count() as u64;
@@ -681,12 +619,8 @@ where
         }
 
         data.sample(index as u64, &sample, collected.as_ref());
-        let (image_png_base64, mask_png_base64, preview_name) =
-            segmentation_progress_preview(&sample, decoder_profile)?;
-        let (readout, class_scores) = predictions
-            .last()
-            .map(prediction_confidence)
-            .unwrap_or((None, Vec::new()));
+        let (image_png_base64, mask_png_base64, preview_name) = segmentation_progress_preview(&sample, decoder_profile)?;
+        let (readout, class_scores) = predictions.last().map(prediction_confidence).unwrap_or((None, Vec::new()));
         events.emit(RunEvent::new(
             run_id.clone(),
             RunEventKind::Progress {
@@ -711,10 +645,7 @@ where
         processed_samples += 1;
 
         if config.silence_bursts > 0 && index + 1 < samples.visit_count() {
-            cancel.interrupt(format!(
-                "stopped after {} of {total_samples} samples",
-                index + 1
-            ))?;
+            cancel.interrupt(format!("stopped after {} of {total_samples} samples", index + 1))?;
             if cancel.is_skipped() {
                 break;
             }
@@ -760,11 +691,7 @@ where
 /// the metric map, or the supplied [`ScorecardProvenance`]). It performs no I/O and invents no
 /// identity — consistent with the Scorecard being generated entirely locally and offline
 /// (ADR-006, ADR-012).
-pub fn assemble_scorecard(
-    run_spec: &RunSpec,
-    metrics: &BTreeMap<String, f64>,
-    provenance: ScorecardProvenance,
-) -> Scorecard {
+pub fn assemble_scorecard(run_spec: &RunSpec, metrics: &BTreeMap<String, f64>, provenance: ScorecardProvenance) -> Scorecard {
     assemble_scorecard_inner(run_spec, metrics, None, None, provenance, Vec::new(), None)
 }
 
@@ -780,15 +707,7 @@ pub fn assemble_scorecard_with_stats(
     metric_stats: BTreeMap<String, crate::contracts::MetricStat>,
     provenance: ScorecardProvenance,
 ) -> Scorecard {
-    assemble_scorecard_inner(
-        run_spec,
-        metrics,
-        Some(metric_stats),
-        None,
-        provenance,
-        Vec::new(),
-        None,
-    )
+    assemble_scorecard_inner(run_spec, metrics, Some(metric_stats), None, provenance, Vec::new(), None)
 }
 
 /// Same as [`assemble_scorecard`] with skip facts when the operator ended the split early.
@@ -800,15 +719,7 @@ pub fn assemble_scorecard_with_skip(
     class_breakdown: Vec<crate::contracts::ClassBreakdown>,
     confusion: Option<crate::contracts::ConfusionSummary>,
 ) -> Scorecard {
-    assemble_scorecard_inner(
-        run_spec,
-        metrics,
-        None,
-        skip,
-        provenance,
-        class_breakdown,
-        confusion,
-    )
+    assemble_scorecard_inner(run_spec, metrics, None, skip, provenance, class_breakdown, confusion)
 }
 
 /// Shared pure mapping for both the single-run and repeated-run scorecard assemblers.
@@ -860,17 +771,9 @@ pub(crate) fn rollout_summary(
     RunSummary {
         schema_version: RUN_SUMMARY_SCHEMA_VERSION,
         run_id: run_id.clone(),
-        status: if skipped {
-            RunStatus::Skipped
-        } else {
-            RunStatus::Completed
-        },
+        status: if skipped { RunStatus::Skipped } else { RunStatus::Completed },
         total_samples,
-        processed_samples: if skipped {
-            Some(processed_samples)
-        } else {
-            None
-        },
+        processed_samples: if skipped { Some(processed_samples) } else { None },
         evaluated_samples,
         metrics,
         started_at: None,
@@ -887,9 +790,7 @@ pub fn scorecard_skip_from_summary(summary: &RunSummary) -> Option<ScorecardSkip
     }
     Some(ScorecardSkip {
         samples_planned: summary.total_samples,
-        samples_done: summary
-            .processed_samples
-            .unwrap_or(summary.evaluated_samples),
+        samples_done: summary.processed_samples.unwrap_or(summary.evaluated_samples),
         evaluated_samples: summary.evaluated_samples,
     })
 }
@@ -935,18 +836,8 @@ fn control_steps_spec(action_dim: usize, observation_dim: usize) -> TableSpec {
         ColumnSpec::unitless("terminated", "The step ended the episode in failure."),
         ColumnSpec::unitless("truncated", "The step hit the step cap while healthy."),
     ];
-    columns.extend((0..action_dim).map(|i| {
-        ColumnSpec::unitless(
-            &format!("action_{i}"),
-            "Applied action component, in actuator units.",
-        )
-    }));
-    columns.extend((0..observation_dim).map(|i| {
-        ColumnSpec::unitless(
-            &format!("observation_{i}"),
-            "Observation component after the step.",
-        )
-    }));
+    columns.extend((0..action_dim).map(|i| ColumnSpec::unitless(&format!("action_{i}"), "Applied action component, in actuator units.")));
+    columns.extend((0..observation_dim).map(|i| ColumnSpec::unitless(&format!("observation_{i}"), "Observation component after the step.")));
     TableSpec {
         name: CONTROL_STEPS_TABLE.to_string(),
         description: "One row per control step.".to_string(),
@@ -970,10 +861,7 @@ fn control_episodes_spec() -> TableSpec {
 
 /// Scales a normalized action (each component in `[-1, 1]`) to the environment's per-dimension
 /// actuator bounds `(low, high)`, clamping defensively. Length mismatch is an explicit error.
-fn scale_action(
-    normalized: &[f64],
-    bounds: &(Vec<f64>, Vec<f64>),
-) -> Result<Vec<f64>, TrainerError> {
+fn scale_action(normalized: &[f64], bounds: &(Vec<f64>, Vec<f64>)) -> Result<Vec<f64>, TrainerError> {
     let (low, high) = bounds;
     if normalized.len() != low.len() || low.len() != high.len() {
         return Err(TrainerError::Config(format!(
@@ -1034,19 +922,13 @@ where
     M: EpisodicMetricPack,
 {
     if config.episodes == 0 {
-        return Err(TrainerError::Config(
-            "ControlConfig.episodes must be non-zero".to_string(),
-        ));
+        return Err(TrainerError::Config("ControlConfig.episodes must be non-zero".to_string()));
     }
     if config.max_steps == 0 {
-        return Err(TrainerError::Config(
-            "ControlConfig.max_steps must be non-zero".to_string(),
-        ));
+        return Err(TrainerError::Config("ControlConfig.max_steps must be non-zero".to_string()));
     }
     if config.ticks_per_step == 0 {
-        return Err(TrainerError::Config(
-            "ControlConfig.ticks_per_step must be non-zero".to_string(),
-        ));
+        return Err(TrainerError::Config("ControlConfig.ticks_per_step must be non-zero".to_string()));
     }
 
     let bounds = env.action_bounds();
@@ -1079,11 +961,9 @@ where
             let frame = encoder.encode_observation(&observation, encoder_profile)?;
             runtime.submit_sensory(frame)?;
             runtime.step(config.ticks_per_step)?;
-            let motor = runtime.collect_motor()?.ok_or_else(|| {
-                TrainerError::Runtime(
-                    "no motor frame received from FEAGI within the collect timeout".to_string(),
-                )
-            })?;
+            let motor = runtime
+                .collect_motor()?
+                .ok_or_else(|| TrainerError::Runtime("no motor frame received from FEAGI within the collect timeout".to_string()))?;
             let prediction = decoder.decode(motor, decoder_profile)?;
 
             let normalized = match prediction {
@@ -1102,10 +982,7 @@ where
 
             if let Some(sink) = data.as_deref_mut() {
                 if !steps_declared {
-                    sink.declare_table(&control_steps_spec(
-                        action.len(),
-                        outcome.observation.len(),
-                    ));
+                    sink.declare_table(&control_steps_spec(action.len(), outcome.observation.len()));
                     steps_declared = true;
                 }
                 let mut row = vec![
@@ -1131,11 +1008,7 @@ where
             }
         }
 
-        let outcome_name = if terminated {
-            "terminated"
-        } else {
-            "truncated"
-        };
+        let outcome_name = if terminated { "terminated" } else { "truncated" };
         if let Some(sink) = data.as_deref_mut() {
             sink.row(
                 CONTROL_EPISODES_TABLE,
@@ -1206,17 +1079,10 @@ mod tests {
     use crate::binding::encoding_scheme::{BinSpacing, EncodingScheme};
     use crate::binding::reward::PainPleasureReward;
     use crate::binding::StubFeagiRuntime;
-    use crate::contracts::common::{
-        BackendKind, ConnectomeHash, EvaluationProtocolVersion, PluginId, Split,
-    };
+    use crate::contracts::common::{BackendKind, ConnectomeHash, EvaluationProtocolVersion, PluginId, Split};
     use crate::contracts::ir_sample::Payload;
-    use crate::contracts::run_spec::{
-        CoderBinding, ExecutionMode, PinnedBinding, RewardPolicyBinding, SamplerBinding,
-    };
-    use crate::contracts::{
-        DatasetVersionId, Modality, OutputType, PluginRef, SampleId, SplitId, TypedPrediction,
-        TypedTarget,
-    };
+    use crate::contracts::run_spec::{CoderBinding, ExecutionMode, PinnedBinding, RewardPolicyBinding, SamplerBinding};
+    use crate::contracts::{DatasetVersionId, Modality, OutputType, PluginRef, SampleId, SplitId, TypedPrediction, TypedTarget};
     use crate::metrics::ClassificationMetricPack;
     use serde_json::json;
 
@@ -1234,11 +1100,7 @@ mod tests {
             }
         }
 
-        fn encode(
-            &mut self,
-            sample: &IRSample,
-            _profile: &EncoderBindingProfile,
-        ) -> Result<Self::Frame, TrainerError> {
+        fn encode(&mut self, sample: &IRSample, _profile: &EncoderBindingProfile) -> Result<Self::Frame, TrainerError> {
             match &sample.payload {
                 Payload::Tabular(features) => Ok(features.clone()),
                 other => Err(TrainerError::Config(format!(
@@ -1261,11 +1123,7 @@ mod tests {
             }
         }
 
-        fn decode(
-            &mut self,
-            motor: Self::Frame,
-            _profile: &DecoderBindingProfile,
-        ) -> Result<TypedPrediction, TrainerError> {
+        fn decode(&mut self, motor: Self::Frame, _profile: &DecoderBindingProfile) -> Result<TypedPrediction, TrainerError> {
             let argmax = motor
                 .iter()
                 .enumerate()
@@ -1280,9 +1138,7 @@ mod tests {
     }
 
     fn one_hot(class_id: u32, classes: u32) -> Vec<f64> {
-        (0..classes)
-            .map(|c| if c == class_id { 1.0 } else { 0.0 })
-            .collect()
+        (0..classes).map(|c| if c == class_id { 1.0 } else { 0.0 }).collect()
     }
 
     /// One labeled tabular sample whose features one-hot encode its own class, so an identity
@@ -1295,10 +1151,7 @@ mod tests {
             split: Split::Test,
             modality: Modality::Tabular,
             payload: Payload::Tabular(one_hot(class_id, classes)),
-            target: Some(TypedTarget::Class {
-                class_id,
-                label: None,
-            }),
+            target: Some(TypedTarget::Class { class_id, label: None }),
             output_type: OutputType::Class,
             coordinate_frame: None,
             timestamp: None,
@@ -1344,15 +1197,10 @@ mod tests {
     }
 
     fn rgb_png(width: u32, height: u32) -> Vec<u8> {
-        let img = image::RgbImage::from_fn(width, height, |x, y| {
-            image::Rgb([(x % 256) as u8, (y % 256) as u8, 80])
-        });
+        let img = image::RgbImage::from_fn(width, height, |x, y| image::Rgb([(x % 256) as u8, (y % 256) as u8, 80]));
         let mut bytes = Vec::new();
         image::DynamicImage::ImageRgb8(img)
-            .write_to(
-                &mut std::io::Cursor::new(&mut bytes),
-                image::ImageFormat::Png,
-            )
+            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
             .expect("png");
         bytes
     }
@@ -1382,19 +1230,13 @@ mod tests {
             timestamp: None,
             metadata: BTreeMap::from([(
                 "image_path".to_string(),
-                crate::contracts::common::MetadataValue::Text(
-                    "/data/hamburg/hamburg_000000_000019_leftImg8bit.png".to_string(),
-                ),
+                crate::contracts::common::MetadataValue::Text("/data/hamburg/hamburg_000000_000019_leftImg8bit.png".to_string()),
             )]),
         };
         let mut profile = decoder_profile();
         profile.class_count = 2;
-        let (image, mask, name) =
-            segmentation_progress_preview(&sample, &profile).expect("preview");
-        assert_eq!(
-            name.as_deref(),
-            Some("hamburg/hamburg_000000_000019_leftImg8bit.png")
-        );
+        let (image, mask, name) = segmentation_progress_preview(&sample, &profile).expect("preview");
+        assert_eq!(name.as_deref(), Some("hamburg/hamburg_000000_000019_leftImg8bit.png"));
         let image = image.expect("image");
         let mask = mask.expect("mask");
         assert_eq!(
@@ -1402,10 +1244,8 @@ mod tests {
             Vec::<f64>::new(),
             "image samples do not produce analog sent_values"
         );
-        let image_bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, image)
-            .expect("image b64");
-        let mask_bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, mask)
-            .expect("mask b64");
+        let image_bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, image).expect("image b64");
+        let mask_bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, mask).expect("mask b64");
         assert_eq!(image_bytes, png);
         assert!(image_bytes.starts_with(&[137, 80, 78, 71]));
         assert!(mask_bytes.starts_with(&[137, 80, 78, 71]));
@@ -1433,29 +1273,18 @@ mod tests {
         };
         let profile = decoder_profile();
         let (image, mask, name) = segmentation_progress_preview(&sample, &profile).expect("p");
-        let bytes = base64::Engine::decode(
-            &base64::engine::general_purpose::STANDARD,
-            image.expect("image"),
-        )
-        .expect("b64");
+        let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, image.expect("image")).expect("b64");
         assert_eq!(bytes, png);
         assert!(mask.is_none(), "no mask without a mask target");
         assert_eq!(name.as_deref(), Some("s-7"));
         sample.payload = Payload::Bytes(vec![1, 2, 3, 4, 5]);
         let (image, mask, _) = segmentation_progress_preview(&sample, &profile).expect("p");
-        assert!(
-            image.is_none() && mask.is_none(),
-            "non-PNG bytes preview nothing"
-        );
+        assert!(image.is_none() && mask.is_none(), "non-PNG bytes preview nothing");
     }
 
     #[test]
     fn rollout_scores_all_correct_and_rewards_pleasure() {
-        let samples = vec![
-            one_hot_sample(0, 0, 3),
-            one_hot_sample(1, 1, 3),
-            one_hot_sample(2, 2, 3),
-        ];
+        let samples = vec![one_hot_sample(0, 0, 3), one_hot_sample(1, 1, 3), one_hot_sample(2, 2, 3)];
         let mut runtime = StubFeagiRuntime::identity();
         let mut encoder = PassthroughEncoder;
         let mut decoder = ArgmaxDecoder;
@@ -1501,11 +1330,7 @@ mod tests {
 
     #[test]
     fn rollout_reflects_misclassification_and_rewards_pain() {
-        let samples = vec![
-            one_hot_sample(0, 0, 3),
-            one_hot_sample(1, 1, 3),
-            one_hot_sample(2, 2, 3),
-        ];
+        let samples = vec![one_hot_sample(0, 0, 3), one_hot_sample(1, 1, 3), one_hot_sample(2, 2, 3)];
         // A runtime that rotates the one-hot frame forces a wrong argmax for every sample.
         let mut runtime = StubFeagiRuntime::new(
             |s| {
@@ -1545,10 +1370,7 @@ mod tests {
         let mut labeled = one_hot_sample(0, 0, 3);
         let mut unlabeled = one_hot_sample(1, 1, 3);
         unlabeled.target = None;
-        labeled.target = Some(TypedTarget::Class {
-            class_id: 0,
-            label: None,
-        });
+        labeled.target = Some(TypedTarget::Class { class_id: 0, label: None });
         let samples = vec![labeled, unlabeled];
 
         let mut runtime = StubFeagiRuntime::identity();
@@ -1618,11 +1440,7 @@ mod tests {
 
     #[test]
     fn silence_bursts_advance_between_samples_only() {
-        let samples = vec![
-            one_hot_sample(0, 0, 3),
-            one_hot_sample(1, 1, 3),
-            one_hot_sample(2, 2, 3),
-        ];
+        let samples = vec![one_hot_sample(0, 0, 3), one_hot_sample(1, 1, 3), one_hot_sample(2, 2, 3)];
         let mut runtime = StubFeagiRuntime::identity();
         let mut encoder = PassthroughEncoder;
         let mut decoder = ArgmaxDecoder;
@@ -1732,11 +1550,7 @@ mod tests {
     fn rollout_with_events_streams_progress_then_aggregate_metrics() {
         use crate::control::CollectingEventSink;
 
-        let samples = vec![
-            one_hot_sample(0, 0, 3),
-            one_hot_sample(1, 1, 3),
-            one_hot_sample(2, 2, 3),
-        ];
+        let samples = vec![one_hot_sample(0, 0, 3), one_hot_sample(1, 1, 3), one_hot_sample(2, 2, 3)];
         let mut runtime = StubFeagiRuntime::identity();
         let mut encoder = PassthroughEncoder;
         let mut decoder = ArgmaxDecoder;
@@ -1792,11 +1606,7 @@ mod tests {
     fn rollout_with_events_stops_on_cancellation() {
         use crate::control::CollectingEventSink;
 
-        let samples = vec![
-            one_hot_sample(0, 0, 3),
-            one_hot_sample(1, 1, 3),
-            one_hot_sample(2, 2, 3),
-        ];
+        let samples = vec![one_hot_sample(0, 0, 3), one_hot_sample(1, 1, 3), one_hot_sample(2, 2, 3)];
         let mut runtime = StubFeagiRuntime::identity();
         let mut encoder = PassthroughEncoder;
         let mut decoder = ArgmaxDecoder;
@@ -1848,10 +1658,7 @@ mod tests {
                 self.inner.submit_sensory(frame)
             }
 
-            fn submit_reward(
-                &mut self,
-                signals: &[crate::binding::reward::RewardSignal],
-            ) -> Result<(), TrainerError> {
+            fn submit_reward(&mut self, signals: &[crate::binding::reward::RewardSignal]) -> Result<(), TrainerError> {
                 self.inner.submit_reward(signals)
             }
 
@@ -1869,11 +1676,7 @@ mod tests {
             }
         }
 
-        let samples = vec![
-            one_hot_sample(0, 0, 3),
-            one_hot_sample(1, 1, 3),
-            one_hot_sample(2, 2, 3),
-        ];
+        let samples = vec![one_hot_sample(0, 0, 3), one_hot_sample(1, 1, 3), one_hot_sample(2, 2, 3)];
         let cancel = CancelToken::new();
         let mut runtime = SkipAfterFirstStep {
             inner: StubFeagiRuntime::identity(),
@@ -2058,11 +1861,7 @@ mod tests {
             }
         }
 
-        fn encode_observation(
-            &mut self,
-            observation: &Observation,
-            _profile: &EncoderBindingProfile,
-        ) -> Result<Self::Frame, TrainerError> {
+        fn encode_observation(&mut self, observation: &Observation, _profile: &EncoderBindingProfile) -> Result<Self::Frame, TrainerError> {
             Ok(observation.clone())
         }
     }
@@ -2080,11 +1879,7 @@ mod tests {
             }
         }
 
-        fn decode(
-            &mut self,
-            _motor: Self::Frame,
-            _profile: &DecoderBindingProfile,
-        ) -> Result<TypedPrediction, TrainerError> {
+        fn decode(&mut self, _motor: Self::Frame, _profile: &DecoderBindingProfile) -> Result<TypedPrediction, TrainerError> {
             Ok(TypedPrediction::Vector(vec![self.0]))
         }
     }
@@ -2135,9 +1930,7 @@ mod tests {
         // Every surviving step yields one Pleasure signal; no failure -> no Pain.
         let rewards = runtime.submitted_rewards();
         assert_eq!(rewards.len(), 3 * 5);
-        assert!(rewards
-            .iter()
-            .all(|r| r.channel == crate::binding::AffectChannel::Pleasure));
+        assert!(rewards.iter().all(|r| r.channel == crate::binding::AffectChannel::Pleasure));
     }
 
     #[test]
@@ -2163,17 +1956,11 @@ mod tests {
         )
         .expect("rollout");
         assert!(data.errors.is_empty(), "{:?}", data.errors);
-        let predicted = data
-            .column_index("samples", "predicted")
-            .expect("predicted");
+        let predicted = data.column_index("samples", "predicted").expect("predicted");
         let rows = data.rows_of("samples");
         assert_eq!(rows[0][predicted], RunDataValue::Null);
         assert_ne!(rows[1][predicted], RunDataValue::Null);
-        let labels: Vec<(&str, &str)> = data
-            .events
-            .iter()
-            .map(|e| (e.kind.as_str(), e.label.as_str()))
-            .collect();
+        let labels: Vec<(&str, &str)> = data.events.iter().map(|e| (e.kind.as_str(), e.label.as_str())).collect();
         assert_eq!(
             labels,
             vec![
@@ -2235,15 +2022,7 @@ mod tests {
         assert_eq!(data.rows_of("steps").len(), 6);
         assert_eq!(data.rows_of("episodes").len(), 2);
         assert!(data.column_index("steps", "action_0").is_some());
-        assert_eq!(
-            data.event_kinds(),
-            vec![
-                "episode_start",
-                "episode_end",
-                "episode_start",
-                "episode_end"
-            ]
-        );
+        assert_eq!(data.event_kinds(), vec!["episode_start", "episode_end", "episode_start", "episode_end"]);
         assert_eq!(data.events[1].label, "truncated");
     }
 
@@ -2339,10 +2118,7 @@ mod tests {
         assert_eq!(card.genome_schema_version, run_spec.genome_schema_version);
         assert_eq!(card.metric_pack, run_spec.metric_pack);
         assert_eq!(card.split_id, run_spec.split_id);
-        assert_eq!(
-            card.evaluation_protocol_version,
-            run_spec.evaluation_protocol_version
-        );
+        assert_eq!(card.evaluation_protocol_version, run_spec.evaluation_protocol_version);
         assert!((card.metrics["accuracy"] - 0.75).abs() < 1e-12);
         assert_eq!(card.status, ScorecardStatus::SelfReported);
         assert_eq!(card.visibility, ScorecardVisibility::Local);
@@ -2383,14 +2159,7 @@ mod tests {
             no_answer: 1,
             tied: 0,
         }];
-        let card = assemble_scorecard_with_skip(
-            &run_spec,
-            &metrics,
-            Some(skip.clone()),
-            provenance,
-            rows.clone(),
-            None,
-        );
+        let card = assemble_scorecard_with_skip(&run_spec, &metrics, Some(skip.clone()), provenance, rows.clone(), None);
         assert_eq!(card.skip, Some(skip));
         assert_eq!(card.class_breakdown, rows);
     }
@@ -2411,10 +2180,7 @@ mod tests {
             self.inner.submit_sensory(frame)
         }
 
-        fn submit_reward(
-            &mut self,
-            signals: &[crate::binding::reward::RewardSignal],
-        ) -> Result<(), TrainerError> {
+        fn submit_reward(&mut self, signals: &[crate::binding::reward::RewardSignal]) -> Result<(), TrainerError> {
             self.inner.submit_reward(signals)
         }
 
@@ -2437,9 +2203,7 @@ mod tests {
         use crate::control::CollectingEventSink;
         use crate::resume::ResumeFrom;
 
-        let samples: Vec<_> = (0..6)
-            .map(|i| one_hot_sample(i, (i % 3) as u32, 3))
-            .collect();
+        let samples: Vec<_> = (0..6).map(|i| one_hot_sample(i, (i % 3) as u32, 3)).collect();
         let run = |from: &ResumeFrom, skip_at: Option<u32>| {
             let cancel = CancelToken::new();
             let mut runtime = SkipAtStep {
@@ -2478,10 +2242,7 @@ mod tests {
 
         let first = run(&ResumeFrom::default(), Some(3));
         assert_eq!(first.summary.status, RunStatus::Skipped);
-        assert!(
-            first.resume.partial,
-            "a pause-stop segment is marked partial"
-        );
+        assert!(first.resume.partial, "a pause-stop segment is marked partial");
         assert_eq!(first.resume.units_done, 3);
         assert_eq!(first.predictions.len(), 3);
         // The state survives a JSON round trip, as it does through the saved cursor.
@@ -2491,14 +2252,8 @@ mod tests {
 
         assert_eq!(second.summary.status, RunStatus::Completed);
         assert!(!second.resume.partial);
-        assert_eq!(
-            second.summary.processed_samples,
-            unsplit.summary.processed_samples
-        );
-        assert_eq!(
-            second.summary.evaluated_samples,
-            unsplit.summary.evaluated_samples
-        );
+        assert_eq!(second.summary.processed_samples, unsplit.summary.processed_samples);
+        assert_eq!(second.summary.evaluated_samples, unsplit.summary.evaluated_samples);
         assert_eq!(second.summary.total_samples, unsplit.summary.total_samples);
         assert_eq!(second.predictions, unsplit.predictions);
         assert_eq!(second.metric_result, unsplit.metric_result);

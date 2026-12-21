@@ -45,9 +45,5 @@ pub trait AdapterPlugin {
     ///
     /// Returns an explicit error for an unknown split or malformed rows; it never silently
     /// drops or coerces data.
-    fn stream(
-        &self,
-        source: &DatasetSource,
-        split: &SplitId,
-    ) -> Result<Vec<IRSample>, TrainerError>;
+    fn stream(&self, source: &DatasetSource, split: &SplitId) -> Result<Vec<IRSample>, TrainerError>;
 }

@@ -26,14 +26,9 @@ pub fn parse_misid(text: &str) -> MisidFile {
         let Some(field) = line.split_whitespace().next() else {
             continue;
         };
-        let stem = field
-            .strip_suffix(".wav")
-            .or_else(|| field.strip_suffix(".w"))
-            .unwrap_or(field);
+        let stem = field.strip_suffix(".wav").or_else(|| field.strip_suffix(".w")).unwrap_or(field);
         if !is_stem(stem) {
-            row_issues.push(format!(
-                "misid line {display} token '{field}' is not a Hillenbrand stem"
-            ));
+            row_issues.push(format!("misid line {display} token '{field}' is not a Hillenbrand stem"));
             continue;
         }
         if tokens.iter().any(|earlier| earlier == stem) {

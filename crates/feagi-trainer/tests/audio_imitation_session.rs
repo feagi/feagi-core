@@ -4,9 +4,8 @@ use std::collections::BTreeSet;
 
 use feagi_trainer::audio_imitation::{AudioArm, AudioImitationReward, AudioPhaseSchedule};
 use feagi_trainer::audio_imitation_session::{
-    raised_foreign_sources, run_audio_imitation_session, voiced_fraction, write_pcm16_wav,
-    AudioImitationBody, AudioImitationSession, AudioOutputClip, AudioTimeMark, ImitationToken,
-    SensorySourceCount,
+    raised_foreign_sources, run_audio_imitation_session, voiced_fraction, write_pcm16_wav, AudioImitationBody, AudioImitationSession,
+    AudioOutputClip, AudioTimeMark, ImitationToken, SensorySourceCount,
 };
 use feagi_trainer::binding::reward::RewardSignal;
 use feagi_trainer::error::TrainerError;
@@ -50,12 +49,7 @@ impl FeagiLearningApi for Stub {
     fn memory_areas(&mut self) -> Result<Vec<String>, TrainerError> {
         Ok(vec!["memory".to_string()])
     }
-    fn set_mapping_frozen(
-        &mut self,
-        src: &str,
-        dst: &str,
-        frozen: bool,
-    ) -> Result<(), TrainerError> {
+    fn set_mapping_frozen(&mut self, src: &str, dst: &str, frozen: bool) -> Result<(), TrainerError> {
         let key = (src.to_string(), dst.to_string());
         if frozen {
             self.state.mappings.insert(key);
@@ -115,12 +109,7 @@ impl AudioImitationBody for Stub {
             end_s: 1024.0 / 16_000.0,
         })
     }
-    fn write_attempt_wav(
-        &mut self,
-        file_name: &str,
-        pcm: &[f32],
-        sample_rate_hz: u32,
-    ) -> Result<String, TrainerError> {
+    fn write_attempt_wav(&mut self, file_name: &str, pcm: &[f32], sample_rate_hz: u32) -> Result<String, TrainerError> {
         let path = std::env::temp_dir().join(file_name);
         write_pcm16_wav(&path, pcm, sample_rate_hz)?;
         self.wavs.push(path.display().to_string());
@@ -140,11 +129,7 @@ impl AudioImitationBody for Stub {
         }
         Ok(sources)
     }
-    fn deliver_reward(
-        &mut self,
-        ids: &[String],
-        signal: &RewardSignal,
-    ) -> Result<(), TrainerError> {
+    fn deliver_reward(&mut self, ids: &[String], signal: &RewardSignal) -> Result<(), TrainerError> {
         if ids.is_empty() || !signal.magnitude.is_finite() {
             return Err(TrainerError::Config("reward was not deliverable".into()));
         }
@@ -209,23 +194,15 @@ fn both_arms_score_the_attempt_and_write_a_row() {
         sequential_frames_received: 0,
     }])));
     let mut data = RecordingRunDataSink::default();
-    let report = run_audio_imitation_session(&mut control, &session(false), &[token()], &mut data)
-        .expect("session");
+    let report = run_audio_imitation_session(&mut control, &session(false), &[token()], &mut data).expect("session");
     assert!(report.source_count_gap.is_none());
     assert_eq!(report.attempts.len(), 2);
     assert_eq!(report.attempts[0].arm, AudioArm::Trained);
     assert_eq!(report.attempts[1].arm, AudioArm::FrozenMappingsOnly);
-    assert!(report
-        .attempts
-        .iter()
-        .all(|row| (0.0..=1.0).contains(&row.score)));
+    assert!(report.attempts.iter().all(|row| (0.0..=1.0).contains(&row.score)));
     assert!(report.attempts.iter().all(|row| row.voiced_fraction > 0.0));
     assert_eq!(data.rows_of("audio_imitation_attempts").len(), 2);
-    let speakers: BTreeSet<_> = report
-        .attempts
-        .iter()
-        .map(|row| row.speaker.as_str())
-        .collect();
+    let speakers: BTreeSet<_> = report.attempts.iter().map(|row| row.speaker.as_str()).collect();
     assert_eq!(speakers.len(), 1);
     assert!(matches!(
         &data.rows_of("audio_imitation_attempts")[0][8],
@@ -243,14 +220,9 @@ fn a_second_source_stops_the_run() {
     }]));
     stub.inject_second_source = true;
     let mut control = LearningFreeze::new(stub);
-    let error = run_audio_imitation_session(
-        &mut control,
-        &session(false),
-        &[token()],
-        &mut RecordingRunDataSink::default(),
-    )
-    .unwrap_err()
-    .to_string();
+    let error = run_audio_imitation_session(&mut control, &session(false), &[token()], &mut RecordingRunDataSink::default())
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("mic"), "{error}");
     let raised = raised_foreign_sources(
         "voice-body",
@@ -271,13 +243,7 @@ fn a_second_source_stops_the_run() {
 #[test]
 fn missing_source_counts_are_a_gap_and_the_run_finishes() {
     let mut control = LearningFreeze::new(Stub::new(None));
-    let report = run_audio_imitation_session(
-        &mut control,
-        &session(true),
-        &[token()],
-        &mut RecordingRunDataSink::default(),
-    )
-    .expect("gap");
+    let report = run_audio_imitation_session(&mut control, &session(true), &[token()], &mut RecordingRunDataSink::default()).expect("gap");
     assert!(report.source_count_gap.unwrap().contains("not exposed"));
     assert_eq!(report.attempts.len(), 2);
 }

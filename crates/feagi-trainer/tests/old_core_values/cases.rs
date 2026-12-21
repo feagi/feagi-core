@@ -6,8 +6,8 @@ use std::io::Cursor;
 
 use feagi_trainer::binding::profile::{SegmentedVisionBinding, VisionLayout};
 use feagi_trainer::binding::{
-    BinSpacing, ClassTeacherBinding, DecoderBindingProfile, EncoderBindingProfile, EncodingScheme,
-    SegmentationTeacherBinding, StreamBinding, StreamMode,
+    BinSpacing, ClassTeacherBinding, DecoderBindingProfile, EncoderBindingProfile, EncodingScheme, SegmentationTeacherBinding, StreamBinding,
+    StreamMode,
 };
 use feagi_trainer::contracts::common::{DatasetVersionId, Modality, OutputType, SampleId, Split};
 use feagi_trainer::contracts::ir_sample::{IRSample, Payload, TypedTarget};
@@ -122,10 +122,7 @@ fn sample(payload: Payload, split: Split, target: Option<TypedTarget>) -> IRSamp
 }
 
 fn class(class_id: u32) -> Option<TypedTarget> {
-    Some(TypedTarget::Class {
-        class_id,
-        label: None,
-    })
+    Some(TypedTarget::Class { class_id, label: None })
 }
 
 fn teacher(class_count: u32) -> Option<ClassTeacherBinding> {
@@ -141,11 +138,7 @@ fn teacher(class_count: u32) -> Option<ClassTeacherBinding> {
 fn png(width: u32, height: u32) -> Vec<u8> {
     let picture = image::RgbImage::from_fn(width, height, |x, y| {
         let place = y * width + x;
-        image::Rgb([
-            (place * 37 % 256) as u8,
-            (place % 4) as u8,
-            255 - (place * 11 % 256) as u8,
-        ])
+        image::Rgb([(place * 37 % 256) as u8, (place % 4) as u8, 255 - (place * 11 % 256) as u8])
     });
     let mut bytes = Cursor::new(Vec::new());
     image::DynamicImage::ImageRgb8(picture)
@@ -167,10 +160,7 @@ pub fn sample_cases() -> Vec<SampleCase> {
     let mut with_teacher = encoder_profile(5, population(10));
     with_teacher.teacher = teacher(4);
     let features = vec![0.0, 0.05, 0.3, 0.95, 1.0];
-    for (name, split) in [
-        ("population train", Split::Train),
-        ("population test", Split::Test),
-    ] {
+    for (name, split) in [("population train", Split::Train), ("population test", Split::Test)] {
         add(
             name,
             SampleEncoder::Population,
@@ -181,11 +171,7 @@ pub fn sample_cases() -> Vec<SampleCase> {
     add(
         "values",
         SampleEncoder::Population,
-        sample(
-            Payload::Tabular(vec![-3.75, 0.0, 0.00005, 0.1, 17.3]),
-            Split::Test,
-            None,
-        ),
+        sample(Payload::Tabular(vec![-3.75, 0.0, 0.00005, 0.1, 17.3]), Split::Test, None),
         encoder_profile(5, EncodingScheme::Value),
     );
 
@@ -300,21 +286,10 @@ pub fn motor_cases() -> Vec<MotorCase> {
         voxels,
     };
     // several voxels in one column, a silent channel, both ends of the depth
-    let columns = vec![
-        (0, 0, 0, 1.0),
-        (1, 0, 9, 1.0),
-        (3, 0, 2, 1.0),
-        (3, 0, 3, 1.0),
-        (3, 0, 7, 0.2),
-    ];
+    let columns = vec![(0, 0, 0, 1.0), (1, 0, 9, 1.0), (3, 0, 2, 1.0), (3, 0, 3, 1.0), (3, 0, 7, 0.2)];
     // voxels a decoder must leave alone: strength 0, a Y above the row, places outside the area
     let mut with_strays = columns.clone();
-    with_strays.extend([
-        (0, 0, 5, 0.0),
-        (1, 1, 0, 1.0),
-        (4, 0, 0, 1.0),
-        (0, 0, 10, 1.0),
-    ]);
+    with_strays.extend([(0, 0, 5, 0.0), (1, 1, 0, 1.0), (4, 0, 0, 1.0), (0, 0, 10, 1.0)]);
     let mut mask = decoder_profile(19, 1);
     mask.mask_width = Some(4);
     mask.mask_height = Some(3);
@@ -323,34 +298,10 @@ pub fn motor_cases() -> Vec<MotorCase> {
         .map(|place| (place % 4, place / 4, 0, (place * 3 % 19 + 1) as f32 / 19.0))
         .collect();
     vec![
-        case(
-            "class",
-            MotorDecoder::Class,
-            1,
-            decoder_profile(4, 10),
-            columns.clone(),
-        ),
-        case(
-            "class with strays",
-            MotorDecoder::Class,
-            1,
-            decoder_profile(4, 10),
-            with_strays,
-        ),
-        case(
-            "class silent",
-            MotorDecoder::Class,
-            1,
-            decoder_profile(4, 10),
-            Vec::new(),
-        ),
-        case(
-            "class one bin",
-            MotorDecoder::Class,
-            1,
-            decoder_profile(2, 1),
-            vec![(1, 0, 0, 1.0)],
-        ),
+        case("class", MotorDecoder::Class, 1, decoder_profile(4, 10), columns.clone()),
+        case("class with strays", MotorDecoder::Class, 1, decoder_profile(4, 10), with_strays),
+        case("class silent", MotorDecoder::Class, 1, decoder_profile(4, 10), Vec::new()),
+        case("class one bin", MotorDecoder::Class, 1, decoder_profile(2, 1), vec![(1, 0, 0, 1.0)]),
         case(
             "action single",
             MotorDecoder::ContinuousSingle,
@@ -358,13 +309,7 @@ pub fn motor_cases() -> Vec<MotorCase> {
             decoder_profile(4, 10),
             columns.clone(),
         ),
-        case(
-            "action pair",
-            MotorDecoder::ContinuousPair,
-            1,
-            decoder_profile(4, 10),
-            columns,
-        ),
+        case("action pair", MotorDecoder::ContinuousPair, 1, decoder_profile(4, 10), columns),
         case(
             "misc class",
             MotorDecoder::MiscClass,
@@ -379,13 +324,7 @@ pub fn motor_cases() -> Vec<MotorCase> {
                 (0, 0, 3, 1.0),
             ],
         ),
-        case(
-            "mask",
-            MotorDecoder::SegmentationMask,
-            1,
-            mask.clone(),
-            pixels,
-        ),
+        case("mask", MotorDecoder::SegmentationMask, 1, mask.clone(), pixels),
         case(
             "mask odd strengths",
             MotorDecoder::SegmentationMask,
@@ -417,29 +356,19 @@ fn tones(parts: &[(f64, f64)], rate: u32, length: usize) -> Vec<f32> {
 }
 
 pub fn spectral_cases() -> Vec<SpectralCase> {
-    let config = |window_size, hop_size, band_count, min_frequency_hz, max_frequency_hz| {
-        SpectralSequenceScoreConfig {
-            sample_rate_hz: 16_000,
-            window_size,
-            hop_size,
-            band_count,
-            phase_steps: 1,
-            min_frequency_hz,
-            max_frequency_hz,
-            magnitude_floor_db: -90,
-            magnitude_ceiling_db: 0,
-        }
+    let config = |window_size, hop_size, band_count, min_frequency_hz, max_frequency_hz| SpectralSequenceScoreConfig {
+        sample_rate_hz: 16_000,
+        window_size,
+        hop_size,
+        band_count,
+        phase_steps: 1,
+        min_frequency_hz,
+        max_frequency_hz,
+        magnitude_floor_db: -90,
+        magnitude_ceiling_db: 0,
     };
-    let target = tones(
-        &[(310.0, 0.2), (870.0, 0.1), (2_240.0, 0.05)],
-        16_000,
-        4_096,
-    );
-    let attempt = tones(
-        &[(330.0, 0.15), (1_150.0, 0.12), (3_100.0, 0.02)],
-        16_000,
-        5_000,
-    );
+    let target = tones(&[(310.0, 0.2), (870.0, 0.1), (2_240.0, 0.05)], 16_000, 4_096);
+    let attempt = tones(&[(330.0, 0.15), (1_150.0, 0.12), (3_100.0, 0.02)], 16_000, 5_000);
     let case = |name, config| SpectralCase {
         name,
         config,

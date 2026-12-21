@@ -12,13 +12,11 @@ use crate::adapters::time_series::corpus::{AnalogEpisode, AnalogEvent};
 use crate::error::TrainerError;
 
 /// Loads every WFDB record in `root` that has a `.hea` file.
-pub fn load_wfdb_directory(
-    root: &Path,
-    config: &TimeSeriesPackageConfig,
-) -> Result<Vec<AnalogEpisode>, TrainerError> {
-    let suffix = config.annotation_suffix.as_deref().ok_or_else(|| {
-        TrainerError::Config("wfdb ingest requires annotation_suffix".to_string())
-    })?;
+pub fn load_wfdb_directory(root: &Path, config: &TimeSeriesPackageConfig) -> Result<Vec<AnalogEpisode>, TrainerError> {
+    let suffix = config
+        .annotation_suffix
+        .as_deref()
+        .ok_or_else(|| TrainerError::Config("wfdb ingest requires annotation_suffix".to_string()))?;
     let channel_map = config
         .channel_map
         .as_ref()
@@ -36,10 +34,7 @@ pub fn load_wfdb_directory(
         .collect();
     headers.sort();
     if headers.is_empty() {
-        return Err(TrainerError::Parse(format!(
-            "no .hea records under '{}'",
-            root.display()
-        )));
+        return Err(TrainerError::Parse(format!("no .hea records under '{}'", root.display())));
     }
 
     let mut episodes = Vec::with_capacity(headers.len());
@@ -47,31 +42,15 @@ pub fn load_wfdb_directory(
         let stem = header_path
             .file_stem()
             .and_then(|s| s.to_str())
-            .ok_or_else(|| {
-                TrainerError::Parse(format!(
-                    "WFDB header '{}' has no utf-8 stem",
-                    header_path.display()
-                ))
-            })?;
-        episodes.push(load_wfdb_record(
-            header_path.parent().unwrap_or(root),
-            stem,
-            suffix,
-            channel_map,
-        )?);
+            .ok_or_else(|| TrainerError::Parse(format!("WFDB header '{}' has no utf-8 stem", header_path.display())))?;
+        episodes.push(load_wfdb_record(header_path.parent().unwrap_or(root), stem, suffix, channel_map)?);
     }
     Ok(episodes)
 }
 
-fn load_wfdb_record(
-    dir: &Path,
-    record: &str,
-    annotation_suffix: &str,
-    channel_map: &[WfdbChannelMap],
-) -> Result<AnalogEpisode, TrainerError> {
+fn load_wfdb_record(dir: &Path, record: &str, annotation_suffix: &str, channel_map: &[WfdbChannelMap]) -> Result<AnalogEpisode, TrainerError> {
     let header = parse_header(
-        &fs::read_to_string(dir.join(format!("{record}.hea")))
-            .map_err(|e| TrainerError::Io(format!("cannot read {record}.hea: {e}")))?,
+        &fs::read_to_string(dir.join(format!("{record}.hea"))).map_err(|e| TrainerError::Io(format!("cannot read {record}.hea: {e}")))?,
     )?;
     if header.signals.len() != channel_map.len() {
         return Err(TrainerError::Parse(format!(
@@ -98,20 +77,12 @@ fn load_wfdb_record(
             )));
         }
         if signal.format != header.signals[0].format {
-            return Err(TrainerError::Parse(format!(
-                "record '{record}': mixed signal formats are not supported"
-            )));
+            return Err(TrainerError::Parse(format!("record '{record}': mixed signal formats are not supported")));
         }
     }
 
-    let raw = fs::read(dir.join(dat_name))
-        .map_err(|e| TrainerError::Io(format!("cannot read '{dat_name}': {e}")))?;
-    let adu = decode_signal_file(
-        &raw,
-        header.signals[0].format,
-        header.sample_count,
-        header.signals.len(),
-    )?;
+    let raw = fs::read(dir.join(dat_name)).map_err(|e| TrainerError::Io(format!("cannot read '{dat_name}': {e}")))?;
+    let adu = decode_signal_file(&raw, header.signals[0].format, header.sample_count, header.signals.len())?;
     if adu.len() != header.sample_count * header.signals.len() {
         return Err(TrainerError::Parse(format!(
             "record '{record}': decoded {} values, expected {}",
@@ -139,12 +110,9 @@ fn load_wfdb_record(
     }
 
     let atr_path = dir.join(format!("{record}.{annotation_suffix}"));
-    let atr_bytes = fs::read(&atr_path)
-        .map_err(|e| TrainerError::Io(format!("cannot read '{}': {e}", atr_path.display())))?;
+    let atr_bytes = fs::read(&atr_path).map_err(|e| TrainerError::Io(format!("cannot read '{}': {e}", atr_path.display())))?;
     let events = read_mit_annotations(&atr_bytes).map_err(|e| match e {
-        TrainerError::Parse(message) => {
-            TrainerError::Parse(format!("record '{record}': {message}"))
-        }
+        TrainerError::Parse(message) => TrainerError::Parse(format!("record '{record}': {message}")),
         other => other,
     })?;
 
@@ -173,14 +141,10 @@ struct WfdbHeader {
 
 fn parse_header(text: &str) -> Result<WfdbHeader, TrainerError> {
     let mut lines = text.lines().filter(|line| !line.starts_with('#'));
-    let record_line = lines
-        .next()
-        .ok_or_else(|| TrainerError::Parse("WFDB header is empty".to_string()))?;
+    let record_line = lines.next().ok_or_else(|| TrainerError::Parse("WFDB header is empty".to_string()))?;
     let rec_fields: Vec<&str> = record_line.split_whitespace().collect();
     if rec_fields.len() < 3 {
-        return Err(TrainerError::Parse(format!(
-            "WFDB record line is incomplete: '{record_line}'"
-        )));
+        return Err(TrainerError::Parse(format!("WFDB record line is incomplete: '{record_line}'")));
     }
     let n_signals: usize = rec_fields[1]
         .parse()
@@ -202,9 +166,9 @@ fn parse_header(text: &str) -> Result<WfdbHeader, TrainerError> {
 
     let mut signals = Vec::with_capacity(n_signals);
     for _ in 0..n_signals {
-        let line = lines.next().ok_or_else(|| {
-            TrainerError::Parse("WFDB header has fewer signal lines than declared".to_string())
-        })?;
+        let line = lines
+            .next()
+            .ok_or_else(|| TrainerError::Parse("WFDB header has fewer signal lines than declared".to_string()))?;
         signals.push(parse_signal_line(line)?);
     }
     Ok(WfdbHeader {
@@ -217,9 +181,7 @@ fn parse_header(text: &str) -> Result<WfdbHeader, TrainerError> {
 fn parse_signal_line(line: &str) -> Result<WfdbSignalSpec, TrainerError> {
     let fields: Vec<&str> = line.split_whitespace().collect();
     if fields.len() < 5 {
-        return Err(TrainerError::Parse(format!(
-            "WFDB signal line is incomplete: '{line}'"
-        )));
+        return Err(TrainerError::Parse(format!("WFDB signal line is incomplete: '{line}'")));
     }
     let format: u32 = fields[1]
         .parse()
@@ -241,12 +203,7 @@ fn parse_signal_line(line: &str) -> Result<WfdbSignalSpec, TrainerError> {
     })
 }
 
-fn decode_signal_file(
-    bytes: &[u8],
-    format: u32,
-    sample_count: usize,
-    n_signals: usize,
-) -> Result<Vec<i32>, TrainerError> {
+fn decode_signal_file(bytes: &[u8], format: u32, sample_count: usize, n_signals: usize) -> Result<Vec<i32>, TrainerError> {
     match format {
         16 => decode_format_16(bytes, sample_count, n_signals),
         212 => decode_format_212(bytes, sample_count, n_signals),
@@ -256,11 +213,7 @@ fn decode_signal_file(
     }
 }
 
-fn decode_format_16(
-    bytes: &[u8],
-    sample_count: usize,
-    n_signals: usize,
-) -> Result<Vec<i32>, TrainerError> {
+fn decode_format_16(bytes: &[u8], sample_count: usize, n_signals: usize) -> Result<Vec<i32>, TrainerError> {
     let expected = sample_count * n_signals * 2;
     if bytes.len() < expected {
         return Err(TrainerError::Parse(format!(
@@ -275,11 +228,7 @@ fn decode_format_16(
     Ok(out)
 }
 
-fn decode_format_212(
-    bytes: &[u8],
-    sample_count: usize,
-    n_signals: usize,
-) -> Result<Vec<i32>, TrainerError> {
+fn decode_format_212(bytes: &[u8], sample_count: usize, n_signals: usize) -> Result<Vec<i32>, TrainerError> {
     let n_values = sample_count * n_signals;
     let n_pairs = n_values.div_ceil(2);
     let expected = n_pairs * 3;
@@ -358,9 +307,7 @@ fn annotation_symbol(code: u8) -> Result<&'static str, TrainerError> {
         39 => Ok("("),
         40 => Ok(")"),
         41 => Ok("r"),
-        other => Err(TrainerError::Parse(format!(
-            "unsupported WFDB annotation code {other}"
-        ))),
+        other => Err(TrainerError::Parse(format!("unsupported WFDB annotation code {other}"))),
     }
 }
 
@@ -381,15 +328,13 @@ fn read_mit_annotations(bytes: &[u8]) -> Result<Vec<AnalogEvent>, TrainerError> 
         let delta = (word & 0x03ff) as i64;
         if code == SKIP {
             if i + 4 > bytes.len() {
-                return Err(TrainerError::Parse(
-                    "truncated WFDB SKIP annotation".to_string(),
-                ));
+                return Err(TrainerError::Parse("truncated WFDB SKIP annotation".to_string()));
             }
             let extra = i32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
             i += 4;
-            time = time.checked_add(extra as i64).ok_or_else(|| {
-                TrainerError::Parse("WFDB SKIP annotation time overflow".to_string())
-            })?;
+            time = time
+                .checked_add(extra as i64)
+                .ok_or_else(|| TrainerError::Parse("WFDB SKIP annotation time overflow".to_string()))?;
             continue;
         }
         if code == NUM || code == SUB || code == CHN {
@@ -402,9 +347,7 @@ fn read_mit_annotations(bytes: &[u8]) -> Result<Vec<AnalogEvent>, TrainerError> 
             let aux_len = (word & 0x00ff) as usize;
             let padded = (aux_len + 1) & !1;
             if i + padded > bytes.len() {
-                return Err(TrainerError::Parse(
-                    "truncated WFDB AUX annotation".to_string(),
-                ));
+                return Err(TrainerError::Parse("truncated WFDB AUX annotation".to_string()));
             }
             i += padded;
             continue;
@@ -419,9 +362,7 @@ fn read_mit_annotations(bytes: &[u8]) -> Result<Vec<AnalogEvent>, TrainerError> 
             .checked_add(delta)
             .ok_or_else(|| TrainerError::Parse("WFDB annotation time overflow".to_string()))?;
         if time < 0 {
-            return Err(TrainerError::Parse(format!(
-                "WFDB annotation time is negative ({time})"
-            )));
+            return Err(TrainerError::Parse(format!("WFDB annotation time is negative ({time})")));
         }
         events.push(AnalogEvent {
             sample_index: time as u64,
@@ -432,39 +373,20 @@ fn read_mit_annotations(bytes: &[u8]) -> Result<Vec<AnalogEvent>, TrainerError> 
 }
 
 /// Writes a minimal format-212 record for tests and integration fixtures.
-pub fn write_test_record(
-    dir: &Path,
-    record: &str,
-    samples: &[i16],
-    n_signals: usize,
-    annotations: &[(u64, u8)],
-) -> Result<(), TrainerError> {
+pub fn write_test_record(dir: &Path, record: &str, samples: &[i16], n_signals: usize, annotations: &[(u64, u8)]) -> Result<(), TrainerError> {
     // `is_multiple_of` needs Rust 1.87. Workspace MSRV is 1.75.
     #[allow(clippy::manual_is_multiple_of)]
     if n_signals == 0 || samples.len() % n_signals != 0 {
-        return Err(TrainerError::Config(
-            "test sample count is not divisible by n_signals".to_string(),
-        ));
+        return Err(TrainerError::Config("test sample count is not divisible by n_signals".to_string()));
     }
     let sample_count = samples.len() / n_signals;
     let mut hea = format!("{record} {n_signals} 360 {sample_count}\n");
     for signal_i in 0..n_signals {
-        hea.push_str(&format!(
-            "{record}.dat 212 200 11 0 0 0 {signal_i} lead{signal_i}\n"
-        ));
+        hea.push_str(&format!("{record}.dat 212 200 11 0 0 0 {signal_i} lead{signal_i}\n"));
     }
-    fs::write(dir.join(format!("{record}.hea")), hea)
-        .map_err(|e| TrainerError::Io(e.to_string()))?;
-    fs::write(
-        dir.join(format!("{record}.dat")),
-        encode_format_212(samples),
-    )
-    .map_err(|e| TrainerError::Io(e.to_string()))?;
-    fs::write(
-        dir.join(format!("{record}.atr")),
-        encode_mit_annotations(annotations)?,
-    )
-    .map_err(|e| TrainerError::Io(e.to_string()))?;
+    fs::write(dir.join(format!("{record}.hea")), hea).map_err(|e| TrainerError::Io(e.to_string()))?;
+    fs::write(dir.join(format!("{record}.dat")), encode_format_212(samples)).map_err(|e| TrainerError::Io(e.to_string()))?;
+    fs::write(dir.join(format!("{record}.atr")), encode_mit_annotations(annotations)?).map_err(|e| TrainerError::Io(e.to_string()))?;
     Ok(())
 }
 
@@ -473,11 +395,7 @@ fn encode_format_212(samples: &[i16]) -> Vec<u8> {
     let mut i = 0;
     while i < samples.len() {
         let s0 = samples[i] as i32;
-        let s1 = if i + 1 < samples.len() {
-            samples[i + 1] as i32
-        } else {
-            0
-        };
+        let s1 = if i + 1 < samples.len() { samples[i + 1] as i32 } else { 0 };
         let high = ((s0 >> 8) & 0x0f) | ((s1 >> 4) & 0xf0);
         out.push((s0 & 0xff) as u8);
         out.push(high as u8);
@@ -492,16 +410,13 @@ fn encode_mit_annotations(annotations: &[(u64, u8)]) -> Result<Vec<u8>, TrainerE
     let mut prev = 0u64;
     for &(time, code) in annotations {
         if time < prev {
-            return Err(TrainerError::Config(
-                "test annotations must be non-decreasing".to_string(),
-            ));
+            return Err(TrainerError::Config("test annotations must be non-decreasing".to_string()));
         }
         let delta = time - prev;
         if delta > 0x03ff {
             let skip = (SKIP as u16) << 10;
             out.extend_from_slice(&skip.to_le_bytes());
-            let extra = i32::try_from(delta)
-                .map_err(|_| TrainerError::Config("annotation delta exceeds i32".to_string()))?;
+            let extra = i32::try_from(delta).map_err(|_| TrainerError::Config("annotation delta exceeds i32".to_string()))?;
             out.extend_from_slice(&extra.to_le_bytes());
             let word = (code as u16) << 10;
             out.extend_from_slice(&word.to_le_bytes());
@@ -519,18 +434,14 @@ fn encode_mit_annotations(annotations: &[(u64, u8)]) -> Result<Vec<u8>, TrainerE
 mod tests {
     use super::*;
     use crate::adapters::time_series::config::{
-        IncompleteWindowPolicy, TimeSeriesNormalize, TimeSeriesSourceKind, TimeSeriesWindowConfig,
-        UnknownLabelPolicy,
+        IncompleteWindowPolicy, TimeSeriesNormalize, TimeSeriesSourceKind, TimeSeriesWindowConfig, UnknownLabelPolicy,
     };
     use crate::contracts::{Split, SplitId};
     use std::collections::BTreeMap;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_dir() -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("time")
-            .as_nanos();
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("time").as_nanos();
         let dir = std::env::temp_dir().join(format!("feagi-wfdb-{nanos}"));
         fs::create_dir_all(&dir).expect("temp dir");
         dir

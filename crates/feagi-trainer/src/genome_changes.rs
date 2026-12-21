@@ -42,17 +42,10 @@ impl ChangesPage {
             .and_then(Value::as_u64)
             .ok_or("changes reply has no latest_sequence")?;
         Ok(Self {
-            changes: value
-                .get("changes")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default(),
+            changes: value.get("changes").and_then(Value::as_array).cloned().unwrap_or_default(),
             latest_sequence,
             gap: value.get("gap").and_then(Value::as_bool).unwrap_or(false),
-            has_more: value
-                .get("has_more")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            has_more: value.get("has_more").and_then(Value::as_bool).unwrap_or(false),
         })
     }
 }
@@ -83,12 +76,7 @@ pub struct GenomeChangeSink<'a> {
 impl<'a> GenomeChangeSink<'a> {
     /// Wrap `inner`. The cursor is read now (run start). `table` is the table whose rows end an
     /// attempt, and `column` its attempt-number column.
-    pub fn new(
-        inner: &'a mut dyn RunDataSink,
-        source: &'a mut dyn GenomeChangeSource,
-        table: &str,
-        column: &str,
-    ) -> Self {
+    pub fn new(inner: &'a mut dyn RunDataSink, source: &'a mut dyn GenomeChangeSource, table: &str, column: &str) -> Self {
         let mut sink = Self {
             inner,
             source,
@@ -165,13 +153,10 @@ impl RunDataSink for GenomeChangeSink<'_> {
         if table != self.table {
             return;
         }
-        let episode = self
-            .column_index
-            .and_then(|i| values.get(i))
-            .and_then(|v| match v {
-                RunDataValue::Int(n) => u64::try_from(*n).ok(),
-                _ => None,
-            });
+        let episode = self.column_index.and_then(|i| values.get(i)).and_then(|v| match v {
+            RunDataValue::Int(n) => u64::try_from(*n).ok(),
+            _ => None,
+        });
         self.collect(episode);
     }
 
@@ -194,10 +179,7 @@ fn short_value(value: &Value) -> String {
         Value::Number(n) => match n.as_f64() {
             Some(f) if n.is_f64() => {
                 let rounded = format!("{f:.4}");
-                rounded
-                    .trim_end_matches('0')
-                    .trim_end_matches('.')
-                    .to_string()
+                rounded.trim_end_matches('0').trim_end_matches('.').to_string()
             }
             _ => n.to_string(),
         },
@@ -224,11 +206,7 @@ fn diff(before: &Value, after: &Value, path: &str, depth: usize, out: &mut Vec<S
             keys.sort();
             keys.dedup();
             for key in keys {
-                let child = if path.is_empty() {
-                    key.clone()
-                } else {
-                    format!("{path}.{key}")
-                };
+                let child = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
                 diff(
                     b.get(key).unwrap_or(&Value::Null),
                     a.get(key).unwrap_or(&Value::Null),
@@ -241,11 +219,7 @@ fn diff(before: &Value, after: &Value, path: &str, depth: usize, out: &mut Vec<S
         _ if before == after => {}
         _ => {
             let name = if path.is_empty() { "value" } else { path };
-            out.push(format!(
-                "{name} {} → {}",
-                short_value(before),
-                short_value(after)
-            ));
+            out.push(format!("{name} {} → {}", short_value(before), short_value(after)));
         }
     }
 }
@@ -258,16 +232,8 @@ pub fn change_label(change: &Value, source: &mut dyn GenomeChangeSource) -> Stri
         Some(target) => {
             let kind = target.get("kind").and_then(Value::as_str).unwrap_or("");
             // A mapping's ends are areas.
-            let name_kind = if kind == "cortical_mapping" {
-                "cortical_area"
-            } else {
-                kind
-            };
-            let name = |source: &mut dyn GenomeChangeSource, id: &str| {
-                source
-                    .display_name(name_kind, id)
-                    .unwrap_or_else(|| id.to_string())
-            };
+            let name_kind = if kind == "cortical_mapping" { "cortical_area" } else { kind };
+            let name = |source: &mut dyn GenomeChangeSource, id: &str| source.display_name(name_kind, id).unwrap_or_else(|| id.to_string());
             let id = target.get("id").and_then(Value::as_str).unwrap_or("");
             let mut text = name(source, id);
             if let Some(related) = target.get("related_id").and_then(Value::as_str) {
@@ -282,10 +248,7 @@ pub fn change_label(change: &Value, source: &mut dyn GenomeChangeSource) -> Stri
         None => "genome".to_string(),
     };
     let operation = change.get("operation");
-    let op_kind = operation
-        .and_then(|o| o.get("kind"))
-        .and_then(Value::as_str)
-        .unwrap_or("change");
+    let op_kind = operation.and_then(|o| o.get("kind")).and_then(Value::as_str).unwrap_or("change");
     let mut parts = Vec::new();
     if let (Some(before), Some(after)) = (change.get("before"), change.get("after")) {
         diff(before, after, "", 0, &mut parts);
@@ -299,10 +262,7 @@ pub fn change_label(change: &Value, source: &mut dyn GenomeChangeSource) -> Stri
             Some(map) if !map.is_empty() => {
                 let mut keys: Vec<&String> = map.keys().collect();
                 keys.sort();
-                parts.extend(
-                    keys.into_iter()
-                        .map(|k| format!("{k} = {}", short_value(&map[k]))),
-                );
+                parts.extend(keys.into_iter().map(|k| format!("{k} = {}", short_value(&map[k]))));
             }
             _ => parts.push(op_kind.replace('_', " ")),
         }
@@ -326,9 +286,7 @@ mod tests {
     impl GenomeChangeSource for FakeSource {
         fn page(&mut self, since: u64, _limit: usize) -> Result<ChangesPage, String> {
             self.asked.push(since);
-            self.pages
-                .pop_front()
-                .unwrap_or_else(|| Ok(ChangesPage::default()))
+            self.pages.pop_front().unwrap_or_else(|| Ok(ChangesPage::default()))
         }
 
         fn display_name(&mut self, kind: &str, id: &str) -> Option<String> {
@@ -359,10 +317,7 @@ mod tests {
         TableSpec {
             name: "attempts".to_string(),
             description: "d".to_string(),
-            columns: vec![
-                ColumnSpec::unitless("phase", "p"),
-                ColumnSpec::unitless("attempt", "a"),
-            ],
+            columns: vec![ColumnSpec::unitless("phase", "p"), ColumnSpec::unitless("attempt", "a")],
         }
     }
 
@@ -410,28 +365,19 @@ mod tests {
         let mut inner = RecordingRunDataSink::default();
         let mut source = FakeSource::default();
         source.pages.push_back(Ok(page(vec![], 0, false, false)));
-        source.pages.push_back(Ok(page(
-            vec![area_change(1, json!({"a": 1}), json!({"a": 2}))],
-            2,
-            true,
-            true,
-        )));
-        source.pages.push_back(Ok(page(
-            vec![area_change(2, json!({"a": 2}), json!({"a": 3}))],
-            2,
-            false,
-            false,
-        )));
+        source
+            .pages
+            .push_back(Ok(page(vec![area_change(1, json!({"a": 1}), json!({"a": 2}))], 2, true, true)));
+        source
+            .pages
+            .push_back(Ok(page(vec![area_change(2, json!({"a": 2}), json!({"a": 3}))], 2, false, false)));
         {
             let mut sink = GenomeChangeSink::new(&mut inner, &mut source, "attempts", "attempt");
             sink.declare_table(&attempts_spec());
             sink.row("attempts", &attempt_row(4));
         }
         assert_eq!(source.asked, vec![0, 0, 1]);
-        assert_eq!(
-            inner.event_kinds(),
-            vec!["genome_change_gap", "genome_change", "genome_change"]
-        );
+        assert_eq!(inner.event_kinds(), vec!["genome_change_gap", "genome_change", "genome_change"]);
         assert!(inner.events.iter().all(|e| e.at.episode == Some(4)));
     }
 
@@ -476,23 +422,13 @@ mod tests {
             "operation": {"kind": "update_cortical_mapping"},
             "before": [1], "after": [2],
         });
-        assert_eq!(
-            change_label(&mapping, &mut source),
-            "mapping alpha → id2: value [1] → [2]"
-        );
+        assert_eq!(change_label(&mapping, &mut source), "mapping alpha → id2: value [1] → [2]");
         let requested = json!({
             "targets": [{"kind": "cortical_area", "id": "id1"}],
             "operation": {"kind": "update_cortical_area", "changes": {"leak": 0.5}},
         });
-        assert_eq!(
-            change_label(&requested, &mut source),
-            "area alpha: leak = 0.5"
-        );
-        let long = area_change(
-            1,
-            json!({"k": "a".repeat(200)}),
-            json!({"k": "b".repeat(200)}),
-        );
+        assert_eq!(change_label(&requested, &mut source), "area alpha: leak = 0.5");
+        let long = area_change(1, json!({"k": "a".repeat(200)}), json!({"k": "b".repeat(200)}));
         assert!(change_label(&long, &mut source).chars().count() <= LABEL_MAX_CHARS);
     }
 }

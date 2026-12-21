@@ -24,11 +24,7 @@ fn config() -> TabularCsvConfig {
         has_header: true,
         feature_columns: vec![0, 1, 2, 3],
         label_column: 4,
-        class_labels: vec![
-            "setosa".to_string(),
-            "versicolor".to_string(),
-            "virginica".to_string(),
-        ],
+        class_labels: vec!["setosa".to_string(), "versicolor".to_string(), "virginica".to_string()],
         split: Split::Train,
         split_id: SplitId("train".to_string()),
         class_keep_percents: std::collections::BTreeMap::new(),
@@ -50,9 +46,7 @@ fn iris_pure_pipeline_composes() {
     assert!(adapter.validate(&manifest).expect("validate").passed);
 
     // Stream samples and plan a deterministic order over them.
-    let samples = adapter
-        .stream(&source, &SplitId("train".to_string()))
-        .expect("stream");
+    let samples = adapter.stream(&source, &SplitId("train".to_string())).expect("stream");
     assert_eq!(samples.len(), 4);
     let order = SequentialSampler::new().plan(samples.len(), 42);
     assert_eq!(order, vec![0, 1, 2, 3]);
@@ -66,15 +60,8 @@ fn iris_pure_pipeline_composes() {
             panic!("expected class target");
         };
         // Misclassify exactly the last visited sample.
-        let predicted = if visit + 1 == order.len() {
-            (class_id + 1) % 3
-        } else {
-            class_id
-        };
-        targets.push(TypedTarget::Class {
-            class_id,
-            label: None,
-        });
+        let predicted = if visit + 1 == order.len() { (class_id + 1) % 3 } else { class_id };
+        targets.push(TypedTarget::Class { class_id, label: None });
         predictions.push(TypedPrediction::Class {
             readout: ClassReadout::Class(predicted),
             scores: vec![],
@@ -82,9 +69,7 @@ fn iris_pure_pipeline_composes() {
     }
 
     // Evaluate: 3 of 4 correct.
-    let result = ClassificationMetricPack::new()
-        .evaluate(&predictions, &targets)
-        .expect("evaluate");
+    let result = ClassificationMetricPack::new().evaluate(&predictions, &targets).expect("evaluate");
     assert!((result.metrics["accuracy"] - 0.75).abs() < 1e-12);
     assert!(result.confusion.is_some());
 }

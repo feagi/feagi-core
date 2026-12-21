@@ -12,8 +12,8 @@ use crate::contracts::Split;
 use crate::error::TrainerError;
 
 use super::{
-    class_id_for_label, locate_single_child, resized_rgb_png, split_dir_name, ClassVoxel,
-    ClassifiedImage, ImageClassificationScan, ImageClassificationSchema, PackedRecord,
+    class_id_for_label, locate_single_child, resized_rgb_png, split_dir_name, ClassVoxel, ClassifiedImage, ImageClassificationScan,
+    ImageClassificationSchema, PackedRecord,
 };
 
 const WIDTH: u32 = 32;
@@ -33,18 +33,7 @@ const CIFAR10_TEST: &str = "test_batch.bin";
 const CIFAR100_TRAIN: &str = "train.bin";
 const CIFAR100_TEST: &str = "test.bin";
 
-const CIFAR10_LABELS: [&str; 10] = [
-    "airplane",
-    "automobile",
-    "bird",
-    "cat",
-    "deer",
-    "dog",
-    "frog",
-    "horse",
-    "ship",
-    "truck",
-];
+const CIFAR10_LABELS: [&str; 10] = ["airplane", "automobile", "bird", "cat", "deer", "dog", "frog", "horse", "ship", "truck"];
 
 /// Fine-label order published with the CIFAR-100 binary batches.
 const CIFAR100_FINE_LABELS: [&str; 100] = [
@@ -150,9 +139,7 @@ const CIFAR100_FINE_LABELS: [&str; 100] = [
     "worm",
 ];
 
-pub(super) fn scan_if_present(
-    root: &Path,
-) -> Result<Option<ImageClassificationScan>, TrainerError> {
+pub(super) fn scan_if_present(root: &Path) -> Result<Option<ImageClassificationScan>, TrainerError> {
     let Some(dir) = locate_single_child(root, directory_has_cifar, "CIFAR")? else {
         return Ok(None);
     };
@@ -169,12 +156,8 @@ pub(super) fn discover_split(
     class_map: &[ClassVoxel],
     class_count: u32,
 ) -> Result<Vec<ClassifiedImage>, TrainerError> {
-    let dir = locate_single_child(root, directory_has_cifar, "CIFAR")?.ok_or_else(|| {
-        TrainerError::Parse(format!(
-            "CIFAR batches were not found under '{}'",
-            root.display()
-        ))
-    })?;
+    let dir = locate_single_child(root, directory_has_cifar, "CIFAR")?
+        .ok_or_else(|| TrainerError::Parse(format!("CIFAR batches were not found under '{}'", root.display())))?;
     let split_name = split_dir_name(split)?;
     let files = match (schema, split_name) {
         (ImageClassificationSchema::Cifar10Binary, "train") => CIFAR10_TRAIN
@@ -193,14 +176,10 @@ pub(super) fn discover_split(
         (ImageClassificationSchema::Cifar100Binary, "train") => existing_file(&dir, CIFAR100_TRAIN),
         (ImageClassificationSchema::Cifar100Binary, "test") => existing_file(&dir, CIFAR100_TEST),
         (_, "val") => {
-            return Err(TrainerError::Parse(
-                "CIFAR has no validation split".to_string(),
-            ));
+            return Err(TrainerError::Parse("CIFAR has no validation split".to_string()));
         }
         _ => {
-            return Err(TrainerError::Config(
-                "CIFAR discovery was called for a different schema".to_string(),
-            ));
+            return Err(TrainerError::Config("CIFAR discovery was called for a different schema".to_string()));
         }
     };
     if files.is_empty() {
@@ -213,9 +192,7 @@ pub(super) fn discover_split(
         ImageClassificationSchema::Cifar10Binary => CIFAR10_STRIDE,
         ImageClassificationSchema::Cifar100Binary => CIFAR100_STRIDE,
         _ => {
-            return Err(TrainerError::Config(
-                "CIFAR discovery was called for a different schema".to_string(),
-            ));
+            return Err(TrainerError::Config("CIFAR discovery was called for a different schema".to_string()));
         }
     };
     let packed = |record| match schema {
@@ -245,53 +222,27 @@ pub(super) fn discover_split(
     Ok(images)
 }
 
-pub(super) fn load_cifar10_png(
-    path: &Path,
-    record: u32,
-    width: u32,
-    height: u32,
-) -> Result<Vec<u8>, TrainerError> {
+pub(super) fn load_cifar10_png(path: &Path, record: u32, width: u32, height: u32) -> Result<Vec<u8>, TrainerError> {
     load_png(path, record, CIFAR10_STRIDE, 1, width, height)
 }
 
-pub(super) fn load_cifar100_png(
-    path: &Path,
-    record: u32,
-    width: u32,
-    height: u32,
-) -> Result<Vec<u8>, TrainerError> {
+pub(super) fn load_cifar100_png(path: &Path, record: u32, width: u32, height: u32) -> Result<Vec<u8>, TrainerError> {
     load_png(path, record, CIFAR100_STRIDE, 2, width, height)
 }
 
-fn load_png(
-    path: &Path,
-    record: u32,
-    stride: usize,
-    pixel_offset: usize,
-    width: u32,
-    height: u32,
-) -> Result<Vec<u8>, TrainerError> {
+fn load_png(path: &Path, record: u32, stride: usize, pixel_offset: usize, width: u32, height: u32) -> Result<Vec<u8>, TrainerError> {
     let record_bytes = read_record(path, record, stride)?;
     let pixels = record_bytes
         .get(pixel_offset..pixel_offset + CHANNEL_BYTES * 3)
-        .ok_or_else(|| {
-            TrainerError::Parse(format!(
-                "CIFAR record {record} in '{}' is shorter than one image",
-                path.display()
-            ))
-        })?;
+        .ok_or_else(|| TrainerError::Parse(format!("CIFAR record {record} in '{}' is shorter than one image", path.display())))?;
     let mut rgb = Vec::with_capacity(CHANNEL_BYTES * 3);
     for index in 0..CHANNEL_BYTES {
         rgb.push(pixels[index]);
         rgb.push(pixels[CHANNEL_BYTES + index]);
         rgb.push(pixels[CHANNEL_BYTES * 2 + index]);
     }
-    let image = image::RgbImage::from_raw(WIDTH, HEIGHT, rgb).ok_or_else(|| {
-        TrainerError::Parse(format!(
-            "cannot build a CIFAR frame from '{}'",
-            path.display()
-        ))
-    })?;
+    let image = image::RgbImage::from_raw(WIDTH, HEIGHT, rgb)
+        .ok_or_else(|| TrainerError::Parse(format!("cannot build a CIFAR frame from '{}'", path.display())))?;
     resized_rgb_png(image, width, height)
 }
 
@@ -312,12 +263,7 @@ fn scan_cifar10(dir: &Path) -> Result<ImageClassificationScan, TrainerError> {
         check_stride(&test, CIFAR10_STRIDE, &mut issues)?;
         splits.push("test".to_string());
     }
-    Ok(scan_result(
-        ImageClassificationSchema::Cifar10Binary,
-        &CIFAR10_LABELS,
-        splits,
-        issues,
-    ))
+    Ok(scan_result(ImageClassificationSchema::Cifar10Binary, &CIFAR10_LABELS, splits, issues))
 }
 
 fn scan_cifar100(dir: &Path) -> Result<ImageClassificationScan, TrainerError> {
@@ -338,12 +284,7 @@ fn scan_cifar100(dir: &Path) -> Result<ImageClassificationScan, TrainerError> {
     ))
 }
 
-fn scan_result(
-    schema: ImageClassificationSchema,
-    labels: &[&str],
-    splits: Vec<String>,
-    issues: Vec<String>,
-) -> ImageClassificationScan {
+fn scan_result(schema: ImageClassificationSchema, labels: &[&str], splits: Vec<String>, issues: Vec<String>) -> ImageClassificationScan {
     ImageClassificationScan {
         schema: Some(schema),
         classes: labels
@@ -369,8 +310,7 @@ fn directory_has_cifar(dir: &Path) -> Result<bool, TrainerError> {
 }
 
 fn directory_has_cifar10(dir: &Path) -> Result<bool, TrainerError> {
-    Ok(CIFAR10_TRAIN.iter().any(|name| dir.join(name).is_file())
-        || dir.join(CIFAR10_TEST).is_file())
+    Ok(CIFAR10_TRAIN.iter().any(|name| dir.join(name).is_file()) || dir.join(CIFAR10_TEST).is_file())
 }
 
 fn directory_has_cifar100(dir: &Path) -> Result<bool, TrainerError> {
@@ -380,8 +320,7 @@ fn directory_has_cifar100(dir: &Path) -> Result<bool, TrainerError> {
         return Ok(false);
     }
     // A CIFAR-10 folder does not use these names. A stray train.bin must be the 3074-byte stride.
-    Ok(file_matches_stride(&train, CIFAR100_STRIDE)?
-        || file_matches_stride(&test, CIFAR100_STRIDE)?)
+    Ok(file_matches_stride(&train, CIFAR100_STRIDE)? || file_matches_stride(&test, CIFAR100_STRIDE)?)
 }
 
 fn file_matches_stride(path: &Path, stride: usize) -> Result<bool, TrainerError> {
@@ -408,10 +347,7 @@ fn existing_file(dir: &Path, name: &str) -> Vec<PathBuf> {
 
 fn check_stride(path: &Path, stride: usize, issues: &mut Vec<String>) -> Result<(), TrainerError> {
     if !file_matches_stride(path, stride)? {
-        issues.push(format!(
-            "'{}' length is not a multiple of {stride} bytes",
-            path.display()
-        ));
+        issues.push(format!("'{}' length is not a multiple of {stride} bytes", path.display()));
     }
     Ok(())
 }
@@ -427,28 +363,19 @@ fn record_count(path: &Path, stride: usize) -> Result<u32, TrainerError> {
             path.display()
         )));
     }
-    u32::try_from(length / stride as u64).map_err(|_| {
-        TrainerError::Parse(format!("'{}' has too many CIFAR records", path.display()))
-    })
+    u32::try_from(length / stride as u64).map_err(|_| TrainerError::Parse(format!("'{}' has too many CIFAR records", path.display())))
 }
 
-fn read_label_index(
-    path: &Path,
-    record: u32,
-    stride: usize,
-    schema: &ImageClassificationSchema,
-) -> Result<u8, TrainerError> {
+fn read_label_index(path: &Path, record: u32, stride: usize, schema: &ImageClassificationSchema) -> Result<u8, TrainerError> {
     let bytes = read_record(path, record, stride)?;
     let index = match schema {
         ImageClassificationSchema::Cifar100Binary => 1,
         _ => 0,
     };
-    bytes.get(index).copied().ok_or_else(|| {
-        TrainerError::Parse(format!(
-            "CIFAR record {record} in '{}' has no label",
-            path.display()
-        ))
-    })
+    bytes
+        .get(index)
+        .copied()
+        .ok_or_else(|| TrainerError::Parse(format!("CIFAR record {record} in '{}' has no label", path.display())))
 }
 
 fn label_name(schema: &ImageClassificationSchema, index: u8) -> Result<String, TrainerError> {
@@ -456,39 +383,23 @@ fn label_name(schema: &ImageClassificationSchema, index: u8) -> Result<String, T
         ImageClassificationSchema::Cifar10Binary => &CIFAR10_LABELS,
         ImageClassificationSchema::Cifar100Binary => &CIFAR100_FINE_LABELS,
         _ => {
-            return Err(TrainerError::Config(
-                "CIFAR label lookup was called for a different schema".to_string(),
-            ));
+            return Err(TrainerError::Config("CIFAR label lookup was called for a different schema".to_string()));
         }
     };
     labels
         .get(index as usize)
         .map(|label| (*label).to_string())
-        .ok_or_else(|| {
-            TrainerError::Parse(format!(
-                "CIFAR label byte {index} is outside the class list"
-            ))
-        })
+        .ok_or_else(|| TrainerError::Parse(format!("CIFAR label byte {index} is outside the class list")))
 }
 
 fn read_record(path: &Path, record: u32, stride: usize) -> Result<Vec<u8>, TrainerError> {
-    let mut file = File::open(path).map_err(|error| {
-        TrainerError::Parse(format!("cannot read '{}': {error}", path.display()))
-    })?;
+    let mut file = File::open(path).map_err(|error| TrainerError::Parse(format!("cannot read '{}': {error}", path.display())))?;
     let offset = u64::from(record) * stride as u64;
-    file.seek(SeekFrom::Start(offset)).map_err(|error| {
-        TrainerError::Parse(format!(
-            "cannot seek to CIFAR record {record} in '{}': {error}",
-            path.display()
-        ))
-    })?;
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|error| TrainerError::Parse(format!("cannot seek to CIFAR record {record} in '{}': {error}", path.display())))?;
     let mut bytes = vec![0_u8; stride];
-    file.read_exact(&mut bytes).map_err(|error| {
-        TrainerError::Parse(format!(
-            "cannot read CIFAR record {record} from '{}': {error}",
-            path.display()
-        ))
-    })?;
+    file.read_exact(&mut bytes)
+        .map_err(|error| TrainerError::Parse(format!("cannot read CIFAR record {record} from '{}': {error}", path.display())))?;
     Ok(bytes)
 }
 
@@ -521,14 +432,7 @@ mod tests {
         assert_eq!(scan.classes[3].label, "cat");
         assert_eq!(scan.image_width, Some(32));
         let class_map = scan.classes.clone();
-        let images = discover_split(
-            root.path(),
-            &ImageClassificationSchema::Cifar10Binary,
-            &Split::Train,
-            &class_map,
-            10,
-        )
-        .expect("discover");
+        let images = discover_split(root.path(), &ImageClassificationSchema::Cifar10Binary, &Split::Train, &class_map, 10).expect("discover");
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].label, "cat");
         assert_eq!(images[0].class_id, 3);

@@ -26,11 +26,7 @@ impl MiscClassDecoder {
         AreaPlace::first_of(Unit::Motor(MotorUnit::MiscOutput), 0)
     }
 
-    fn scores_by_slot(
-        motor: &VoxelFrame,
-        class_count: u32,
-        slot_count: u32,
-    ) -> Result<Vec<Vec<f64>>, TrainerError> {
+    fn scores_by_slot(motor: &VoxelFrame, class_count: u32, slot_count: u32) -> Result<Vec<Vec<f64>>, TrainerError> {
         if class_count == 0 || slot_count == 0 {
             return Err(TrainerError::Config(
                 "misc class decoder requires class_count > 0 and slot_count > 0".to_string(),
@@ -49,9 +45,7 @@ impl MiscClassDecoder {
 
     fn prediction(scores: Vec<f64>) -> Result<TypedPrediction, TrainerError> {
         if scores.is_empty() {
-            return Err(TrainerError::Evaluation(
-                "misc class decoder received an empty score vector".to_string(),
-            ));
+            return Err(TrainerError::Evaluation("misc class decoder received an empty score vector".to_string()));
         }
         Ok(TypedPrediction::Class {
             readout: class_from_scores(&scores),
@@ -70,15 +64,11 @@ impl DecoderPlugin for MiscClassDecoder {
         }
     }
 
-    fn decode(
-        &mut self,
-        motor: Self::Frame,
-        profile: &DecoderBindingProfile,
-    ) -> Result<TypedPrediction, TrainerError> {
+    fn decode(&mut self, motor: Self::Frame, profile: &DecoderBindingProfile) -> Result<TypedPrediction, TrainerError> {
         let mut slots = self.decode_slots(motor, profile, 1)?;
-        slots.pop().ok_or_else(|| {
-            TrainerError::Evaluation("misc class decoder produced no slot".to_string())
-        })
+        slots
+            .pop()
+            .ok_or_else(|| TrainerError::Evaluation("misc class decoder produced no slot".to_string()))
     }
 }
 
@@ -89,12 +79,7 @@ impl SlotDecoder for MiscClassDecoder {
         DecoderPlugin::plugin_ref(self)
     }
 
-    fn decode_slots(
-        &mut self,
-        motor: Self::Frame,
-        profile: &DecoderBindingProfile,
-        slot_count: u32,
-    ) -> Result<Vec<TypedPrediction>, TrainerError> {
+    fn decode_slots(&mut self, motor: Self::Frame, profile: &DecoderBindingProfile, slot_count: u32) -> Result<Vec<TypedPrediction>, TrainerError> {
         let rows = Self::scores_by_slot(&motor, profile.class_count, slot_count)?;
         rows.into_iter().map(Self::prediction).collect()
     }

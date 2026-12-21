@@ -14,8 +14,7 @@ use image::ImageFormat;
 use serde::{Deserialize, Serialize};
 
 use crate::contracts::common::{
-    ContentHash, DatasetAssetId, DatasetVersionId, MetadataValue, Modality, OutputType, PluginId,
-    PluginRef, SampleId, Split, SplitId,
+    ContentHash, DatasetAssetId, DatasetVersionId, MetadataValue, Modality, OutputType, PluginId, PluginRef, SampleId, Split, SplitId,
 };
 use crate::contracts::dataset_manifest::SCHEMA_VERSION as MANIFEST_SCHEMA_VERSION;
 use crate::contracts::ir_sample::SCHEMA_VERSION as IR_SCHEMA_VERSION;
@@ -88,8 +87,7 @@ pub struct ImageLabelPair {
 /// Official Cityscapes `id` → evaluation `trainId` (Cordts et al., cityscapesscripts `labels.py`).
 /// Index is the class `id` stored in the official `gtFine` zip (`*_gtFine_labelIds.png`).
 const CITYSCAPES_ID_TO_TRAIN_ID: [u8; 34] = [
-    255, 255, 255, 255, 255, 255, 255, 0, 1, 255, 255, 2, 3, 4, 255, 255, 255, 5, 255, 6, 7, 8, 9,
-    10, 11, 12, 13, 14, 15, 255, 255, 16, 17, 18,
+    255, 255, 255, 255, 255, 255, 255, 0, 1, 255, 255, 2, 3, 4, 255, 255, 255, 5, 255, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 255, 255, 16, 17, 18,
 ];
 
 fn cityscapes_label_id_to_train_id(label_id: u8) -> Result<u8, TrainerError> {
@@ -123,9 +121,7 @@ pub struct ImageFolderSegmentationAdapter {
 
 impl std::fmt::Debug for ImageFolderSegmentationAdapter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ImageFolderSegmentationAdapter")
-            .field("config", &self.config)
-            .finish()
+        f.debug_struct("ImageFolderSegmentationAdapter").field("config", &self.config).finish()
     }
 }
 
@@ -163,37 +159,22 @@ impl ImageFolderSegmentationAdapter {
     }
 
     fn dataset_version_id(&self, content_fingerprint: &str) -> DatasetVersionId {
-        let short = content_fingerprint
-            .rsplit(':')
-            .next()
-            .unwrap_or(content_fingerprint);
+        let short = content_fingerprint.rsplit(':').next().unwrap_or(content_fingerprint);
         DatasetVersionId(format!("{}@{}", self.config.dataset_name, short))
     }
 
     /// One page of image + colorized-mask pairs for the Trainer source step.
-    pub fn preview(
-        &self,
-        source: &DatasetSource,
-        frame_offset: usize,
-        frame_count: usize,
-    ) -> Result<SegmentationPreview, TrainerError> {
+    pub fn preview(&self, source: &DatasetSource, frame_offset: usize, frame_count: usize) -> Result<SegmentationPreview, TrainerError> {
         preview::preview_pairs(self, source, frame_offset, frame_count)
     }
 
     /// Indexes image/mask paths and builds the manifest without decoding pixels.
-    pub fn index(
-        &self,
-        source: &DatasetSource,
-    ) -> Result<(DatasetManifest, Vec<ImageLabelPair>), TrainerError> {
+    pub fn index(&self, source: &DatasetSource) -> Result<(DatasetManifest, Vec<ImageLabelPair>), TrainerError> {
         let root = Self::dataset_root(source)?;
         let pairs = self.discover_pairs(root)?;
         // Dataset identity is the split on disk; the cap is a run setting.
         let mut manifest = self.manifest_from_pairs(source, &pairs);
-        let pairs = crate::adapters::class_keep::apply_max_samples(
-            pairs,
-            self.config.max_samples,
-            self.config.sample_draw_seed,
-        )?;
+        let pairs = crate::adapters::class_keep::apply_max_samples(pairs, self.config.max_samples, self.config.sample_draw_seed)?;
         if self.config.max_samples.is_some() {
             if let Some(split) = manifest.splits.first_mut() {
                 split.sample_count = pairs.len() as u64;
@@ -203,12 +184,7 @@ impl ImageFolderSegmentationAdapter {
     }
 
     /// Decodes one indexed pair into an [`IRSample`].
-    pub fn load_indexed_sample(
-        &self,
-        pair: &ImageLabelPair,
-        index: usize,
-        dataset_version_id: &DatasetVersionId,
-    ) -> Result<IRSample, TrainerError> {
+    pub fn load_indexed_sample(&self, pair: &ImageLabelPair, index: usize, dataset_version_id: &DatasetVersionId) -> Result<IRSample, TrainerError> {
         let width = self.config.feed_width;
         let height = self.config.feed_height;
         let image_bytes = Self::load_resized_png_bytes(&pair.image_path, width, height)?;
@@ -248,11 +224,7 @@ impl ImageFolderSegmentationAdapter {
         })
     }
 
-    fn manifest_from_pairs(
-        &self,
-        source: &DatasetSource,
-        pairs: &[ImageLabelPair],
-    ) -> DatasetManifest {
+    fn manifest_from_pairs(&self, source: &DatasetSource, pairs: &[ImageLabelPair]) -> DatasetManifest {
         let content_fingerprint = Self::fingerprint_pairs(pairs);
         let dataset_version_id = self.dataset_version_id(&content_fingerprint);
         DatasetManifest {
@@ -294,31 +266,25 @@ impl ImageFolderSegmentationAdapter {
     }
 
     fn discover_cityscapes_pairs(&self, root: &Path) -> Result<Vec<ImageLabelPair>, TrainerError> {
-        let split = self.config.cityscapes_split.as_deref().ok_or_else(|| {
-            TrainerError::Config(
-                "cityscapes_fine layout requires cityscapes_split (train or val)".to_string(),
-            )
-        })?;
+        let split = self
+            .config
+            .cityscapes_split
+            .as_deref()
+            .ok_or_else(|| TrainerError::Config("cityscapes_fine layout requires cityscapes_split (train or val)".to_string()))?;
         let (img_root, lbl_root) = cityscapes_split_dirs(root, split)?;
 
         let mut pairs = Vec::new();
-        for city_entry in std::fs::read_dir(&img_root).map_err(|e| {
-            TrainerError::Parse(format!("cannot read '{}': {e}", img_root.display()))
-        })? {
+        for city_entry in std::fs::read_dir(&img_root).map_err(|e| TrainerError::Parse(format!("cannot read '{}': {e}", img_root.display())))? {
             let city_entry = city_entry.map_err(|e| TrainerError::Parse(e.to_string()))?;
-            if !city_entry
-                .file_type()
-                .map_err(|e| TrainerError::Parse(e.to_string()))?
-                .is_dir()
-            {
+            if !city_entry.file_type().map_err(|e| TrainerError::Parse(e.to_string()))?.is_dir() {
                 continue;
             }
             let city_name = city_entry.file_name();
             let city_img_dir = city_entry.path();
             let city_lbl_dir = lbl_root.join(&city_name);
-            for img_entry in std::fs::read_dir(&city_img_dir).map_err(|e| {
-                TrainerError::Parse(format!("cannot read '{}': {e}", city_img_dir.display()))
-            })? {
+            for img_entry in
+                std::fs::read_dir(&city_img_dir).map_err(|e| TrainerError::Parse(format!("cannot read '{}': {e}", city_img_dir.display())))?
+            {
                 let img_entry = img_entry.map_err(|e| TrainerError::Parse(e.to_string()))?;
                 let img_path = img_entry.path();
                 if img_path.extension().and_then(|s| s.to_str()) != Some("png") {
@@ -332,9 +298,7 @@ impl ImageFolderSegmentationAdapter {
                     continue;
                 }
                 let stem = file_name.trim_end_matches("_leftImg8bit.png");
-                let Some((label_path, map_label_ids_to_train_ids)) =
-                    cityscapes_label_for_stem(&city_lbl_dir, stem)
-                else {
+                let Some((label_path, map_label_ids_to_train_ids)) = cityscapes_label_for_stem(&city_lbl_dir, stem) else {
                     continue;
                 };
                 pairs.push(ImageLabelPair {
@@ -356,12 +320,16 @@ impl ImageFolderSegmentationAdapter {
     }
 
     fn discover_paired_folders(&self, root: &Path) -> Result<Vec<ImageLabelPair>, TrainerError> {
-        let images_subdir = self.config.images_subdir.as_deref().ok_or_else(|| {
-            TrainerError::Config("paired_folders layout requires images_subdir".to_string())
-        })?;
-        let labels_subdir = self.config.labels_subdir.as_deref().ok_or_else(|| {
-            TrainerError::Config("paired_folders layout requires labels_subdir".to_string())
-        })?;
+        let images_subdir = self
+            .config
+            .images_subdir
+            .as_deref()
+            .ok_or_else(|| TrainerError::Config("paired_folders layout requires images_subdir".to_string()))?;
+        let labels_subdir = self
+            .config
+            .labels_subdir
+            .as_deref()
+            .ok_or_else(|| TrainerError::Config("paired_folders layout requires labels_subdir".to_string()))?;
         let img_root = root.join(images_subdir);
         let lbl_root = root.join(labels_subdir);
         if !img_root.is_dir() || !lbl_root.is_dir() {
@@ -374,15 +342,10 @@ impl ImageFolderSegmentationAdapter {
 
         let mut pairs = Vec::new();
         for img_entry in walk_png_files(&img_root)? {
-            let rel = img_entry
-                .strip_prefix(&img_root)
-                .map_err(|e| TrainerError::Parse(e.to_string()))?;
+            let rel = img_entry.strip_prefix(&img_root).map_err(|e| TrainerError::Parse(e.to_string()))?;
             let label_path = lbl_root.join(rel);
             if !label_path.is_file() {
-                return Err(TrainerError::Parse(format!(
-                    "missing label file for '{}'",
-                    img_entry.display()
-                )));
+                return Err(TrainerError::Parse(format!("missing label file for '{}'", img_entry.display())));
             }
             pairs.push(ImageLabelPair {
                 image_path: img_entry,
@@ -394,16 +357,10 @@ impl ImageFolderSegmentationAdapter {
         Ok(pairs)
     }
 
-    fn load_resized_png_bytes(
-        path: &Path,
-        width: u32,
-        height: u32,
-    ) -> Result<Vec<u8>, TrainerError> {
-        let bytes = std::fs::read(path)
-            .map_err(|e| TrainerError::Parse(format!("cannot read '{}': {e}", path.display())))?;
-        let img = image::load_from_memory_with_format(&bytes, ImageFormat::Png).map_err(|e| {
-            TrainerError::Parse(format!("cannot decode png '{}': {e}", path.display()))
-        })?;
+    fn load_resized_png_bytes(path: &Path, width: u32, height: u32) -> Result<Vec<u8>, TrainerError> {
+        let bytes = std::fs::read(path).map_err(|e| TrainerError::Parse(format!("cannot read '{}': {e}", path.display())))?;
+        let img = image::load_from_memory_with_format(&bytes, ImageFormat::Png)
+            .map_err(|e| TrainerError::Parse(format!("cannot decode png '{}': {e}", path.display())))?;
         let resized = img.resize_exact(width, height, FilterType::Nearest);
         let mut out = Vec::new();
         resized
@@ -426,9 +383,10 @@ impl ImageFolderSegmentationAdapter {
                 continue;
             }
             let source = usize::from(*label);
-            let dest = remap.get(source).copied().ok_or_else(|| {
-                TrainerError::Parse(format!("mask trainId {label} is outside train_id_remap"))
-            })?;
+            let dest = remap
+                .get(source)
+                .copied()
+                .ok_or_else(|| TrainerError::Parse(format!("mask trainId {label} is outside train_id_remap")))?;
             if dest != self.config.ignore_label && u32::from(dest) >= self.config.class_count {
                 return Err(TrainerError::Parse(format!(
                     "train_id_remap destination {dest} is outside class_count {}",
@@ -440,18 +398,11 @@ impl ImageFolderSegmentationAdapter {
         Ok(())
     }
 
-    fn load_resized_label_mask(
-        &self,
-        pair: &ImageLabelPair,
-        width: u32,
-        height: u32,
-    ) -> Result<Vec<u8>, TrainerError> {
+    fn load_resized_label_mask(&self, pair: &ImageLabelPair, width: u32, height: u32) -> Result<Vec<u8>, TrainerError> {
         let path = &pair.label_path;
-        let bytes = std::fs::read(path)
-            .map_err(|e| TrainerError::Parse(format!("cannot read '{}': {e}", path.display())))?;
-        let img = image::load_from_memory_with_format(&bytes, ImageFormat::Png).map_err(|e| {
-            TrainerError::Parse(format!("cannot decode label png '{}': {e}", path.display()))
-        })?;
+        let bytes = std::fs::read(path).map_err(|e| TrainerError::Parse(format!("cannot read '{}': {e}", path.display())))?;
+        let img = image::load_from_memory_with_format(&bytes, ImageFormat::Png)
+            .map_err(|e| TrainerError::Parse(format!("cannot decode label png '{}': {e}", path.display())))?;
         let gray = img.to_luma8();
         let resized = image::imageops::resize(&gray, width, height, FilterType::Nearest);
         let mut labels = resized.into_raw();
@@ -468,10 +419,7 @@ impl ImageFolderSegmentationAdapter {
 /// Image prefix and matching label prefix. Zip extracts are tried before a combined tree
 /// so a leftover `gtFine/` cannot steal pairs from `gtFine_trainvaltest/`.
 const CITYSCAPES_LAYOUTS: &[(&[&str], &[&str])] = &[
-    (
-        &["leftImg8bit_trainvaltest", "leftImg8bit"],
-        &["gtFine_trainvaltest", "gtFine"],
-    ),
+    (&["leftImg8bit_trainvaltest", "leftImg8bit"], &["gtFine_trainvaltest", "gtFine"]),
     (&["leftImg8bit"], &["gtFine"]),
 ];
 
@@ -485,17 +433,15 @@ fn join_prefixed(root: &Path, prefix: &[&str], split: &str) -> PathBuf {
 }
 
 fn first_matching_cityscapes_dirs(root: &Path, split: &str) -> Option<(PathBuf, PathBuf)> {
-    CITYSCAPES_LAYOUTS
-        .iter()
-        .find_map(|(image_prefix, label_prefix)| {
-            let img_root = join_prefixed(root, image_prefix, split);
-            let lbl_root = join_prefixed(root, label_prefix, split);
-            if img_root.is_dir() && lbl_root.is_dir() {
-                Some((img_root, lbl_root))
-            } else {
-                None
-            }
-        })
+    CITYSCAPES_LAYOUTS.iter().find_map(|(image_prefix, label_prefix)| {
+        let img_root = join_prefixed(root, image_prefix, split);
+        let lbl_root = join_prefixed(root, label_prefix, split);
+        if img_root.is_dir() && lbl_root.is_dir() {
+            Some((img_root, lbl_root))
+        } else {
+            None
+        }
+    })
 }
 
 /// Official zip-extract folder names. A click inside one of these resolves to its parent.
@@ -546,27 +492,18 @@ fn cityscapes_city_selection_note(selected: &Path) -> Option<String> {
     let gt_index = parts.iter().position(|part| *part == "gtFine")?;
     let after = &parts[gt_index + 1..];
     match after {
-        [split, city, ..] if *split == "train" || *split == "val" || *split == "test" => Some(
-            format!(
-                "Selected folder is Cityscapes label city '{city}' inside gtFine/{split}. That city folder is not the dataset root. "
-            ),
-        ),
+        [split, city, ..] if *split == "train" || *split == "val" || *split == "test" => Some(format!(
+            "Selected folder is Cityscapes label city '{city}' inside gtFine/{split}. That city folder is not the dataset root. "
+        )),
         [split] if *split == "train" || *split == "val" || *split == "test" => Some(format!(
             "Selected folder is Cityscapes label split gtFine/{split}. That split folder is not the dataset root. "
         )),
-        [] => Some(
-            "Selected folder is the Cityscapes gtFine label tree. That tree has no RGB frames. "
-                .to_string(),
-        ),
+        [] => Some("Selected folder is the Cityscapes gtFine label tree. That tree has no RGB frames. ".to_string()),
         _ => None,
     }
 }
 
-fn diagnose_cityscapes_dirs(
-    selected: &Path,
-    candidate: &Path,
-    split: &str,
-) -> Result<(PathBuf, PathBuf), TrainerError> {
+fn diagnose_cityscapes_dirs(selected: &Path, candidate: &Path, split: &str) -> Result<(PathBuf, PathBuf), TrainerError> {
     let matched = first_matching_cityscapes_dirs(candidate, split);
     let img_root = matched.as_ref().map(|(img, _)| img.clone()).or_else(|| {
         CITYSCAPES_LAYOUTS
@@ -614,9 +551,7 @@ fn walk_png_files(root: &Path) -> Result<Vec<PathBuf>, TrainerError> {
     let mut files = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir)
-            .map_err(|e| TrainerError::Parse(format!("cannot read '{}': {e}", dir.display())))?
-        {
+        for entry in std::fs::read_dir(&dir).map_err(|e| TrainerError::Parse(format!("cannot read '{}': {e}", dir.display())))? {
             let entry = entry.map_err(|e| TrainerError::Parse(e.to_string()))?;
             let path = entry.path();
             if path.is_dir() {
@@ -649,10 +584,7 @@ impl AdapterPlugin for ImageFolderSegmentationAdapter {
             issues.push(format!("modality {:?} is not Image", manifest.modality));
         }
         if manifest.output_type != OutputType::SegmentationMask {
-            issues.push(format!(
-                "output_type {:?} is not SegmentationMask",
-                manifest.output_type
-            ));
+            issues.push(format!("output_type {:?} is not SegmentationMask", manifest.output_type));
         }
         if self.config.feed_width == 0 || self.config.feed_height == 0 {
             issues.push("feed_width and feed_height must be non-zero".to_string());
@@ -665,8 +597,7 @@ impl AdapterPlugin for ImageFolderSegmentationAdapter {
                 issues.push("train_id_remap must have 19 entries".to_string());
             }
             for dest in remap {
-                if *dest != self.config.ignore_label && u32::from(*dest) >= self.config.class_count
-                {
+                if *dest != self.config.ignore_label && u32::from(*dest) >= self.config.class_count {
                     issues.push(format!(
                         "train_id_remap destination {dest} is outside class_count {}",
                         self.config.class_count
@@ -686,11 +617,7 @@ impl AdapterPlugin for ImageFolderSegmentationAdapter {
         })
     }
 
-    fn stream(
-        &self,
-        source: &DatasetSource,
-        split: &SplitId,
-    ) -> Result<Vec<IRSample>, TrainerError> {
+    fn stream(&self, source: &DatasetSource, split: &SplitId) -> Result<Vec<IRSample>, TrainerError> {
         if split.0 != self.config.split_id.0 {
             return Err(TrainerError::Parse(format!(
                 "unknown split '{}' (adapter configured for '{}')",
@@ -768,9 +695,7 @@ mod tests {
             let manifest = adapter.discover(&source).expect("discover");
             let report = adapter.validate(&manifest).expect("validate");
             assert!(report.passed, "{:?}", report.issues);
-            let samples = adapter
-                .stream(&source, &SplitId("train".to_string()))
-                .expect("stream");
+            let samples = adapter.stream(&source, &SplitId("train".to_string())).expect("stream");
             (manifest, samples)
         };
         assert_eq!(manifest.output_type, OutputType::SegmentationMask);
@@ -783,12 +708,7 @@ mod tests {
             .expect("load one");
         assert_eq!(loaded.sample_id, samples[0].sample_id);
         match &samples[0].target {
-            Some(TypedTarget::SegmentationMask {
-                width,
-                height,
-                labels,
-                ..
-            }) => {
+            Some(TypedTarget::SegmentationMask { width, height, labels, .. }) => {
                 assert_eq!(*width, 2);
                 assert_eq!(*height, 2);
                 assert_eq!(labels.len(), 4);
@@ -830,13 +750,9 @@ mod tests {
             uri: root.to_string_lossy().into_owned(),
             bytes: Vec::new(),
         };
-        let all = ImageFolderSegmentationAdapter::new(config(None, None))
-            .index(&source)
-            .expect("index");
+        let all = ImageFolderSegmentationAdapter::new(config(None, None)).index(&source).expect("index");
         assert_eq!(all.1.len(), 3);
-        let first = ImageFolderSegmentationAdapter::new(config(Some(2), None))
-            .index(&source)
-            .expect("index");
+        let first = ImageFolderSegmentationAdapter::new(config(Some(2), None)).index(&source).expect("index");
         assert_eq!(first.1.len(), 2);
         assert_eq!(first.0.splits[0].sample_count, 2);
         // The dataset identity is the split on disk, not the cap.
@@ -891,14 +807,9 @@ mod tests {
             uri: root.to_string_lossy().into_owned(),
             bytes: Vec::new(),
         };
-        let samples = adapter
-            .stream(&source, &SplitId("train".to_string()))
-            .expect("stream");
+        let samples = adapter.stream(&source, &SplitId("train".to_string())).expect("stream");
         assert_eq!(samples.len(), 2);
-        assert_eq!(
-            reports.lock().expect("progress lock").as_slice(),
-            &[(0, 2), (1, 2), (2, 2)]
-        );
+        assert_eq!(reports.lock().expect("progress lock").as_slice(), &[(0, 2), (1, 2), (2, 2)]);
         let reports = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let index_adapter = ImageFolderSegmentationAdapter::new(config).with_ingest_progress({
             let reports = std::sync::Arc::clone(&reports);
@@ -934,34 +845,19 @@ mod tests {
     fn cityscapes_accepts_official_zip_extract_folder_names() {
         let dir = tempdir().expect("tempdir");
         let root = dir.path();
-        let img_dir = root
-            .join("leftImg8bit_trainvaltest")
-            .join("leftImg8bit")
-            .join("train")
-            .join("aachen");
-        let lbl_dir = root
-            .join("gtFine_trainvaltest")
-            .join("gtFine")
-            .join("train")
-            .join("aachen");
+        let img_dir = root.join("leftImg8bit_trainvaltest").join("leftImg8bit").join("train").join("aachen");
+        let lbl_dir = root.join("gtFine_trainvaltest").join("gtFine").join("train").join("aachen");
         fs::create_dir_all(&img_dir).expect("mkdir");
         fs::create_dir_all(&lbl_dir).expect("mkdir");
         write_rgb_png(&img_dir.join("aachen_000000_000019_leftImg8bit.png"), 2, 2);
-        write_png(
-            &lbl_dir.join("aachen_000000_000019_gtFine_labelTrainIds.png"),
-            2,
-            2,
-            3,
-        );
+        write_png(&lbl_dir.join("aachen_000000_000019_gtFine_labelTrainIds.png"), 2, 2, 3);
 
         let adapter = ImageFolderSegmentationAdapter::new(cityscapes_config());
         let source = DatasetSource {
             uri: root.to_string_lossy().into_owned(),
             bytes: Vec::new(),
         };
-        let samples = adapter
-            .stream(&source, &SplitId("train".to_string()))
-            .expect("stream");
+        let samples = adapter.stream(&source, &SplitId("train".to_string())).expect("stream");
         assert_eq!(samples.len(), 1);
     }
 
@@ -969,46 +865,26 @@ mod tests {
     fn cityscapes_city_folder_resolves_to_parent_of_both_zip_extracts() {
         let dir = tempdir().expect("tempdir");
         let parent = dir.path();
-        let img_dir = parent
-            .join("leftImg8bit_trainvaltest")
-            .join("leftImg8bit")
-            .join("train")
-            .join("hamburg");
-        let lbl_city = parent
-            .join("gtFine_trainvaltest")
-            .join("gtFine")
-            .join("train")
-            .join("hamburg");
+        let img_dir = parent.join("leftImg8bit_trainvaltest").join("leftImg8bit").join("train").join("hamburg");
+        let lbl_city = parent.join("gtFine_trainvaltest").join("gtFine").join("train").join("hamburg");
         fs::create_dir_all(&img_dir).expect("mkdir");
         fs::create_dir_all(&lbl_city).expect("mkdir");
         write_rgb_png(&img_dir.join("hamburg_000000_000019_leftImg8bit.png"), 2, 2);
-        write_png(
-            &lbl_city.join("hamburg_000000_000019_gtFine_labelTrainIds.png"),
-            2,
-            2,
-            8,
-        );
+        write_png(&lbl_city.join("hamburg_000000_000019_gtFine_labelTrainIds.png"), 2, 2, 8);
 
         let adapter = ImageFolderSegmentationAdapter::new(cityscapes_config());
         let source = DatasetSource {
             uri: lbl_city.to_string_lossy().into_owned(),
             bytes: Vec::new(),
         };
-        let samples = adapter
-            .stream(&source, &SplitId("train".to_string()))
-            .expect("stream from city folder");
+        let samples = adapter.stream(&source, &SplitId("train".to_string())).expect("stream from city folder");
         assert_eq!(samples.len(), 1);
     }
 
     #[test]
     fn cityscapes_city_folder_without_images_names_hamburg_and_the_image_zip() {
         let dir = tempdir().expect("tempdir");
-        let city = dir
-            .path()
-            .join("gtFine_trainvaltest")
-            .join("gtFine")
-            .join("train")
-            .join("hamburg");
+        let city = dir.path().join("gtFine_trainvaltest").join("gtFine").join("train").join("hamburg");
         fs::create_dir_all(&city).expect("mkdir");
         let adapter = ImageFolderSegmentationAdapter::new(cityscapes_config());
         let source = DatasetSource {
@@ -1049,34 +925,19 @@ mod tests {
     fn cityscapes_reads_official_gtfine_label_ids() {
         let dir = tempdir().expect("tempdir");
         let root = dir.path();
-        let img_dir = root
-            .join("leftImg8bit_trainvaltest")
-            .join("leftImg8bit")
-            .join("train")
-            .join("zurich");
-        let lbl_dir = root
-            .join("gtFine_trainvaltest")
-            .join("gtFine")
-            .join("train")
-            .join("zurich");
+        let img_dir = root.join("leftImg8bit_trainvaltest").join("leftImg8bit").join("train").join("zurich");
+        let lbl_dir = root.join("gtFine_trainvaltest").join("gtFine").join("train").join("zurich");
         fs::create_dir_all(&img_dir).expect("mkdir");
         fs::create_dir_all(&lbl_dir).expect("mkdir");
         write_rgb_png(&img_dir.join("zurich_000069_000019_leftImg8bit.png"), 2, 2);
-        write_png(
-            &lbl_dir.join("zurich_000069_000019_gtFine_labelIds.png"),
-            2,
-            2,
-            26,
-        );
+        write_png(&lbl_dir.join("zurich_000069_000019_gtFine_labelIds.png"), 2, 2, 26);
 
         let adapter = ImageFolderSegmentationAdapter::new(cityscapes_config());
         let source = DatasetSource {
             uri: root.to_string_lossy().into_owned(),
             bytes: Vec::new(),
         };
-        let samples = adapter
-            .stream(&source, &SplitId("train".to_string()))
-            .expect("official labelIds");
+        let samples = adapter.stream(&source, &SplitId("train".to_string())).expect("official labelIds");
         assert_eq!(samples.len(), 1);
         match &samples[0].target {
             Some(TypedTarget::SegmentationMask { labels, .. }) => {
@@ -1095,12 +956,7 @@ mod tests {
         fs::create_dir_all(&img_dir).expect("mkdir");
         fs::create_dir_all(&lbl_dir).expect("mkdir");
         write_rgb_png(&img_dir.join("zurich_000069_000019_leftImg8bit.png"), 2, 2);
-        write_png(
-            &lbl_dir.join("zurich_000069_000019_gtFine_color.png"),
-            2,
-            2,
-            1,
-        );
+        write_png(&lbl_dir.join("zurich_000069_000019_gtFine_color.png"), 2, 2, 1);
 
         let adapter = ImageFolderSegmentationAdapter::new(cityscapes_config());
         let source = DatasetSource {
@@ -1110,10 +966,7 @@ mod tests {
         let error = adapter.discover(&source).expect_err("color only");
         let message = error.to_string();
         assert!(message.contains("labelIds.png"), "{message}");
-        assert!(
-            message.contains("no Cityscapes image/mask pairs"),
-            "{message}"
-        );
+        assert!(message.contains("no Cityscapes image/mask pairs"), "{message}");
     }
 
     #[test]
@@ -1126,26 +979,16 @@ mod tests {
         fs::create_dir_all(&lbl_dir).expect("mkdir");
         write_rgb_png(&img_dir.join("hamburg_000000_000019_leftImg8bit.png"), 2, 2);
         write_rgb_png(&img_dir.join("hamburg_000000_061790_leftImg8bit.png"), 2, 2);
-        write_png(
-            &lbl_dir.join("hamburg_000000_000019_gtFine_labelIds.png"),
-            2,
-            2,
-            26,
-        );
+        write_png(&lbl_dir.join("hamburg_000000_000019_gtFine_labelIds.png"), 2, 2, 26);
 
         let adapter = ImageFolderSegmentationAdapter::new(cityscapes_config());
         let source = DatasetSource {
             uri: root.to_string_lossy().into_owned(),
             bytes: Vec::new(),
         };
-        let samples = adapter
-            .stream(&source, &SplitId("train".to_string()))
-            .expect("skip unlabeled");
+        let samples = adapter.stream(&source, &SplitId("train".to_string())).expect("skip unlabeled");
         assert_eq!(samples.len(), 1);
-        assert!(samples[0]
-            .sample_id
-            .0
-            .contains("hamburg_000000_000019_leftImg8bit.png"));
+        assert!(samples[0].sample_id.0.contains("hamburg_000000_000019_leftImg8bit.png"));
     }
 
     #[test]
@@ -1157,12 +1000,7 @@ mod tests {
         fs::create_dir_all(&img_dir).expect("mkdir");
         fs::create_dir_all(&lbl_dir).expect("mkdir");
         write_rgb_png(&img_dir.join("aachen_000000_000019_leftImg8bit.png"), 2, 2);
-        write_png(
-            &lbl_dir.join("aachen_000000_000019_gtFine_labelTrainIds.png"),
-            2,
-            2,
-            14,
-        );
+        write_png(&lbl_dir.join("aachen_000000_000019_gtFine_labelTrainIds.png"), 2, 2, 14);
         let mut config = cityscapes_config();
         config.class_count = 1;
         let mut remap = vec![255_u8; 19];
@@ -1175,9 +1013,7 @@ mod tests {
             uri: root.to_string_lossy().into_owned(),
             bytes: Vec::new(),
         };
-        let samples = adapter
-            .stream(&source, &SplitId("train".to_string()))
-            .expect("remap");
+        let samples = adapter.stream(&source, &SplitId("train".to_string())).expect("remap");
         match &samples[0].target {
             Some(TypedTarget::SegmentationMask { labels, .. }) => {
                 assert!(labels.iter().all(|&v| v == 0), "{labels:?}");
@@ -1190,36 +1026,21 @@ mod tests {
     fn cityscapes_prefers_zip_extract_labels_over_stub_gtfine() {
         let dir = tempdir().expect("tempdir");
         let root = dir.path();
-        let img_dir = root
-            .join("leftImg8bit_trainvaltest")
-            .join("leftImg8bit")
-            .join("train")
-            .join("hamburg");
+        let img_dir = root.join("leftImg8bit_trainvaltest").join("leftImg8bit").join("train").join("hamburg");
         let stub = root.join("gtFine").join("train").join("hamburg");
-        let lbl_dir = root
-            .join("gtFine_trainvaltest")
-            .join("gtFine")
-            .join("train")
-            .join("hamburg");
+        let lbl_dir = root.join("gtFine_trainvaltest").join("gtFine").join("train").join("hamburg");
         fs::create_dir_all(&img_dir).expect("mkdir");
         fs::create_dir_all(&stub).expect("mkdir");
         fs::create_dir_all(&lbl_dir).expect("mkdir");
         write_rgb_png(&img_dir.join("hamburg_000000_061790_leftImg8bit.png"), 2, 2);
-        write_png(
-            &lbl_dir.join("hamburg_000000_061790_gtFine_labelIds.png"),
-            2,
-            2,
-            26,
-        );
+        write_png(&lbl_dir.join("hamburg_000000_061790_gtFine_labelIds.png"), 2, 2, 26);
 
         let adapter = ImageFolderSegmentationAdapter::new(cityscapes_config());
         let source = DatasetSource {
             uri: root.to_string_lossy().into_owned(),
             bytes: Vec::new(),
         };
-        let samples = adapter
-            .stream(&source, &SplitId("train".to_string()))
-            .expect("zip extract labels");
+        let samples = adapter.stream(&source, &SplitId("train".to_string())).expect("zip extract labels");
         assert_eq!(samples.len(), 1);
         match &samples[0].target {
             Some(TypedTarget::SegmentationMask { labels, .. }) => {

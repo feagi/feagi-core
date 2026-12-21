@@ -4,12 +4,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
-use feagi_trainer::adapters::{
-    GroupHeldOut, HillenbrandVowelsAdapter, HillenbrandVowelsConfig, SpeakerGroup,
-};
+use feagi_trainer::adapters::{GroupHeldOut, HillenbrandVowelsAdapter, HillenbrandVowelsConfig, SpeakerGroup};
 use feagi_trainer::audio_imitation::{
-    run_audio_imitation, AudioArm, AudioImitationReward, AudioPhase, AudioPhaseHost,
-    AudioPhaseSchedule, AudioPhaseStep,
+    run_audio_imitation, AudioArm, AudioImitationReward, AudioPhase, AudioPhaseHost, AudioPhaseSchedule, AudioPhaseStep,
 };
 use feagi_trainer::binding::reward::RewardSignal;
 use feagi_trainer::contracts::{MetadataValue, Payload, Split, SplitId, TypedTarget};
@@ -18,9 +15,7 @@ use feagi_trainer::plasticity_freeze::{FeagiLearningApi, LearningFreeze, Learnin
 use feagi_trainer::plugins::{AdapterPlugin, DatasetSource};
 
 fn fixture(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
 }
 
 fn ensure_folders(root: &std::path::Path) {
@@ -29,11 +24,7 @@ fn ensure_folders(root: &std::path::Path) {
     }
 }
 
-fn config(
-    groups: Vec<SpeakerGroup>,
-    vowels: &[&str],
-    fractions: Vec<GroupHeldOut>,
-) -> HillenbrandVowelsConfig {
+fn config(groups: Vec<SpeakerGroup>, vowels: &[&str], fractions: Vec<GroupHeldOut>) -> HillenbrandVowelsConfig {
     HillenbrandVowelsConfig {
         dataset_name: "vowels".to_string(),
         speaker_groups: groups,
@@ -50,11 +41,7 @@ fn config(
 
 fn all_groups() -> HillenbrandVowelsConfig {
     config(
-        vec![
-            SpeakerGroup::AdultMen,
-            SpeakerGroup::AdultWomen,
-            SpeakerGroup::Children,
-        ],
+        vec![SpeakerGroup::AdultMen, SpeakerGroup::AdultWomen, SpeakerGroup::Children],
         &["ae", "iy"],
         vec![
             GroupHeldOut {
@@ -96,21 +83,11 @@ fn fixture_splits_by_speaker_and_keeps_the_labelled_nucleus() {
     let manifest = adapter.discover(&source).expect("discover");
     let report = adapter.validate(&manifest).expect("validate");
     assert!(report.passed, "{:?}", report.issues);
-    assert_eq!(
-        manifest.metadata.get("excluded_by_vowel"),
-        Some(&MetadataValue::Int(2))
-    );
-    assert_eq!(
-        manifest.metadata.get("time_unit"),
-        Some(&MetadataValue::Text("milliseconds".to_string()))
-    );
+    assert_eq!(manifest.metadata.get("excluded_by_vowel"), Some(&MetadataValue::Int(2)));
+    assert_eq!(manifest.metadata.get("time_unit"), Some(&MetadataValue::Text("milliseconds".to_string())));
 
-    let train = adapter
-        .stream(&source, &SplitId("train".to_string()))
-        .expect("train");
-    let held = adapter
-        .stream(&source, &SplitId("held_out".to_string()))
-        .expect("held out");
+    let train = adapter.stream(&source, &SplitId("train".to_string())).expect("train");
+    let held = adapter.stream(&source, &SplitId("held_out".to_string())).expect("held out");
     let train_speakers: BTreeSet<_> = train.iter().map(speaker_of).collect();
     let held_speakers: BTreeSet<_> = held.iter().map(speaker_of).collect();
     assert!(train_speakers.is_disjoint(&held_speakers));
@@ -121,27 +98,18 @@ fn fixture_splits_by_speaker_and_keeps_the_labelled_nucleus() {
         .iter()
         .chain(&held)
         .map(|sample| match &sample.target {
-            Some(TypedTarget::Class { label, class_id }) => {
-                (label.clone().expect("label"), *class_id)
-            }
+            Some(TypedTarget::Class { label, class_id }) => (label.clone().expect("label"), *class_id),
             other => panic!("{other:?}"),
         })
         .collect();
     assert!(vowels.contains(&("ae".to_string(), 0)));
     assert!(vowels.contains(&("iy".to_string(), 1)));
-    assert!(train
-        .iter()
-        .chain(&held)
-        .all(|sample| match &sample.payload {
-            Payload::TimeSeries {
-                samples,
-                sample_rate_hz,
-                ..
-            } => {
-                samples.len() == 481 && *sample_rate_hz == 16_000.0
-            }
-            _ => false,
-        }));
+    assert!(train.iter().chain(&held).all(|sample| match &sample.payload {
+        Payload::TimeSeries { samples, sample_rate_hz, .. } => {
+            samples.len() == 481 && *sample_rate_hz == 16_000.0
+        }
+        _ => false,
+    }));
     assert!(train.iter().chain(&held).all(|sample| {
         sample.metadata.get("steady_state_judge_1") == Some(&MetadataValue::Float(20.0))
             && sample.metadata.get("steady_state_judge_2") == Some(&MetadataValue::Float(25.0))
@@ -168,10 +136,7 @@ fn unplaceable_files_are_reported_and_not_streamed() {
     for needle in ["bad.wav", "notes.txt", "w01ae.wav", "m02ae.wav", "m09ae"] {
         assert!(joined.contains(needle), "missing {needle} in {joined}");
     }
-    let error = adapter
-        .stream(&source, &SplitId("train".to_string()))
-        .unwrap_err()
-        .to_string();
+    let error = adapter.stream(&source, &SplitId("train".to_string())).unwrap_err().to_string();
     assert!(error.contains("unplaceable"), "{error}");
 }
 
@@ -204,11 +169,7 @@ fn timedata_dat_txt_is_accepted_when_it_is_the_only_timedata_file() {
             fs::copy(entry.path(), to.join(entry.file_name())).expect("copy");
         }
     }
-    fs::copy(
-        root.join("timedata.dat"),
-        temp.path().join("timedata.dat.txt"),
-    )
-    .expect("copy timedata");
+    fs::copy(root.join("timedata.dat"), temp.path().join("timedata.dat.txt")).expect("copy timedata");
     fs::copy(root.join("vowdata.dat"), temp.path().join("vowdata.dat")).expect("copy vowdata");
     let adapter = HillenbrandVowelsAdapter::new(all_groups());
     let manifest = adapter.discover(&source(temp.path())).expect("discover");
@@ -221,9 +182,7 @@ fn held_out_speakers_run_on_both_arms() {
     ensure_folders(&root);
     let adapter = HillenbrandVowelsAdapter::new(all_groups());
     let source = source(&root);
-    let held = adapter
-        .stream(&source, &SplitId("held_out".to_string()))
-        .expect("held out");
+    let held = adapter.stream(&source, &SplitId("held_out".to_string())).expect("held out");
     let mut speakers: Vec<String> = held.iter().map(speaker_of).collect();
     speakers.sort();
     speakers.dedup();
@@ -269,10 +228,7 @@ fn a_flat_root_groups_tokens_from_the_filename() {
     let adapter = HillenbrandVowelsAdapter::new(all_groups());
     let manifest = adapter.discover(&source(temp.path())).expect("discover");
     assert!(adapter.validate(&manifest).expect("validate").passed);
-    assert_eq!(
-        manifest.metadata.get("tokens_children"),
-        Some(&MetadataValue::Int(3))
-    );
+    assert_eq!(manifest.metadata.get("tokens_children"), Some(&MetadataValue::Int(3)));
 }
 
 #[test]
@@ -294,20 +250,14 @@ fn misidentified_tokens_are_excluded_unless_the_flag_is_set() {
     let manifest = HillenbrandVowelsAdapter::new(excluded.clone())
         .discover(&source(temp.path()))
         .expect("discover");
-    assert_eq!(
-        manifest.metadata.get("excluded_misidentified"),
-        Some(&MetadataValue::Int(1))
-    );
+    assert_eq!(manifest.metadata.get("excluded_misidentified"), Some(&MetadataValue::Int(1)));
     let train = HillenbrandVowelsAdapter::new(excluded.clone())
         .stream(&source(temp.path()), &SplitId("train".to_string()))
         .expect("train");
     let held = HillenbrandVowelsAdapter::new(excluded.clone())
         .stream(&source(temp.path()), &SplitId("held_out".to_string()))
         .expect("held");
-    assert!(train
-        .iter()
-        .chain(&held)
-        .all(|sample| { sample.sample_id.0 != "vowels-m01-ae" }));
+    assert!(train.iter().chain(&held).all(|sample| { sample.sample_id.0 != "vowels-m01-ae" }));
     excluded.include_misidentified = true;
     let kept = HillenbrandVowelsAdapter::new(excluded)
         .stream(&source(temp.path()), &SplitId("train".to_string()))
@@ -324,10 +274,7 @@ fn misidentified_tokens_are_excluded_unless_the_flag_is_set() {
         )
         .find(|sample| sample.sample_id.0 == "vowels-m01-ae")
         .expect("m01ae kept");
-    assert_eq!(
-        kept.metadata.get("misidentified"),
-        Some(&MetadataValue::Bool(true))
-    );
+    assert_eq!(kept.metadata.get("misidentified"), Some(&MetadataValue::Bool(true)));
 }
 
 #[test]
@@ -357,20 +304,13 @@ fn a_duration_that_disagrees_with_vowdata_refuses_the_load() {
 
 #[test]
 fn the_real_hillenbrand_tree_parses_and_speakers_do_not_leak() {
-    let root =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../datasets/hillenbrand_1995/raw");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../datasets/hillenbrand_1995/raw");
     if !root.join("vowdata.dat").is_file() {
         eprintln!("hillenbrand raw folder is not present; skipping");
         return;
     }
-    let vowels = [
-        "ae", "ah", "aw", "eh", "ei", "er", "ih", "iy", "oa", "oo", "uh", "uw",
-    ];
-    let groups = vec![
-        SpeakerGroup::AdultMen,
-        SpeakerGroup::AdultWomen,
-        SpeakerGroup::Children,
-    ];
+    let vowels = ["ae", "ah", "aw", "eh", "ei", "er", "ih", "iy", "oa", "oo", "uh", "uw"];
+    let groups = vec![SpeakerGroup::AdultMen, SpeakerGroup::AdultWomen, SpeakerGroup::Children];
     let fractions: Vec<GroupHeldOut> = groups
         .iter()
         .copied()
@@ -386,21 +326,11 @@ fn the_real_hillenbrand_tree_parses_and_speakers_do_not_leak() {
     let report = adapter.validate(&manifest).expect("validate");
     let wavs: Vec<String> = fs::read_dir(&root)
         .expect("read")
-        .map(|entry| {
-            entry
-                .expect("entry")
-                .file_name()
-                .to_string_lossy()
-                .to_string()
-        })
+        .map(|entry| entry.expect("entry").file_name().to_string_lossy().to_string())
         .filter(|name| name.ends_with(".wav"))
         .collect();
     let account = report.issues.join("\n");
-    let placed = manifest
-        .splits
-        .iter()
-        .map(|split| split.sample_count)
-        .sum::<u64>()
+    let placed = manifest.splits.iter().map(|split| split.sample_count).sum::<u64>()
         + match manifest.metadata.get("excluded_by_vowel") {
             Some(MetadataValue::Int(count)) => *count as u64,
             _ => 0,
@@ -414,29 +344,16 @@ fn the_real_hillenbrand_tree_parses_and_speakers_do_not_leak() {
             _ => 0,
         };
     assert!(manifest.metadata.contains_key("vowel_codes"));
-    let unlisted = wavs
-        .iter()
-        .filter(|name| !account.contains(name.trim_end_matches(".wav")))
-        .count();
-    assert_eq!(
-        unlisted as u64, placed,
-        "a wav was neither placed nor reported"
-    );
+    let unlisted = wavs.iter().filter(|name| !account.contains(name.trim_end_matches(".wav"))).count();
+    assert_eq!(unlisted as u64, placed, "a wav was neither placed nor reported");
     for seed in [1u64, 2, 3] {
         base.split_seed = seed;
         let adapter = HillenbrandVowelsAdapter::new(base.clone());
-        let train = adapter
-            .stream(&source, &SplitId("train".to_string()))
-            .expect("train");
-        let held = adapter
-            .stream(&source, &SplitId("held_out".to_string()))
-            .expect("held");
+        let train = adapter.stream(&source, &SplitId("train".to_string())).expect("train");
+        let held = adapter.stream(&source, &SplitId("held_out".to_string())).expect("held");
         let train_speakers: BTreeSet<_> = train.iter().map(speaker_of).collect();
         let held_speakers: BTreeSet<_> = held.iter().map(speaker_of).collect();
-        assert!(
-            train_speakers.is_disjoint(&held_speakers),
-            "seed {seed} leaks"
-        );
+        assert!(train_speakers.is_disjoint(&held_speakers), "seed {seed} leaks");
         assert!(!train_speakers.is_empty() && !held_speakers.is_empty());
     }
     eprintln!(
@@ -473,12 +390,7 @@ impl FeagiLearningApi for PhaseStub {
     fn memory_areas(&mut self) -> Result<Vec<String>, TrainerError> {
         Ok(vec!["memory".to_string()])
     }
-    fn set_mapping_frozen(
-        &mut self,
-        src: &str,
-        dst: &str,
-        frozen: bool,
-    ) -> Result<(), TrainerError> {
+    fn set_mapping_frozen(&mut self, src: &str, dst: &str, frozen: bool) -> Result<(), TrainerError> {
         let key = (src.to_string(), dst.to_string());
         if frozen {
             self.state.mappings.insert(key);
@@ -507,11 +419,7 @@ impl AudioPhaseHost for PhaseStub {
     fn attempt_score(&mut self) -> Result<f64, TrainerError> {
         Ok(0.0)
     }
-    fn deliver_reward(
-        &mut self,
-        _ids: &[String],
-        _signal: &RewardSignal,
-    ) -> Result<(), TrainerError> {
+    fn deliver_reward(&mut self, _ids: &[String], _signal: &RewardSignal) -> Result<(), TrainerError> {
         Ok(())
     }
 }

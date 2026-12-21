@@ -25,20 +25,12 @@ use crate::run_data::{EventTime, RunDataSink, RunDataValue, TableSpec};
 /// One burst lasts `1 / frequency_hz` seconds, so the duration is
 /// `seconds * frequency_hz`. The product must already be a whole burst.
 /// `label` is the operator-facing name used in the error, such as `hold`.
-pub fn seconds_to_whole_bursts(
-    label: &str,
-    seconds: f64,
-    frequency_hz: f64,
-) -> Result<u32, TrainerError> {
+pub fn seconds_to_whole_bursts(label: &str, seconds: f64, frequency_hz: f64) -> Result<u32, TrainerError> {
     if !seconds.is_finite() || seconds <= 0.0 {
-        return Err(TrainerError::Config(format!(
-            "{label} must be a finite value > 0 seconds"
-        )));
+        return Err(TrainerError::Config(format!("{label} must be a finite value > 0 seconds")));
     }
     if !frequency_hz.is_finite() || frequency_hz <= 0.0 {
-        return Err(TrainerError::Config(
-            "burst frequency must be a finite value > 0 Hz".to_string(),
-        ));
+        return Err(TrainerError::Config("burst frequency must be a finite value > 0 Hz".to_string()));
     }
     let bursts = seconds * frequency_hz;
     let whole = bursts.round();
@@ -111,13 +103,7 @@ pub trait AttemptRules {
     fn step_row(&self, phase: &str, attempt: u64, sample: &Self::Sample) -> Vec<RunDataValue>;
     /// Fold one sample into the attempt. The signals are what a train phase sends to FEAGI (a
     /// test phase passes `train_affect = false` and must get none).
-    fn observe(
-        &mut self,
-        open: &Self::Open,
-        sample: &Self::Sample,
-        seed: u64,
-        train_affect: bool,
-    ) -> Result<Observed<Self>, TrainerError>;
+    fn observe(&mut self, open: &Self::Open, sample: &Self::Sample, seed: u64, train_affect: bool) -> Result<Observed<Self>, TrainerError>;
     /// Bursts of a finished attempt (event step index).
     fn record_bursts(&self, record: &Self::Record) -> u32;
     /// Outcome name of a finished attempt (event label).
@@ -163,9 +149,7 @@ pub fn run_attempt<R: AttemptRules>(
     let mut open = rules.fresh();
     loop {
         if cancel.is_cancelled() {
-            return Err(TrainerError::Cancelled(
-                rules.cancelled_message().to_string(),
-            ));
+            return Err(TrainerError::Cancelled(rules.cancelled_message().to_string()));
         }
         coach(CoachWrite::Step)?;
         let after_seq = rules.open_seq(&open);
@@ -189,11 +173,7 @@ pub fn run_attempt<R: AttemptRules>(
             AttemptFlow::Continue(next) => open = next,
             AttemptFlow::Finished(record) => {
                 if let Some(sink) = data.sink.as_deref_mut() {
-                    sink.event(
-                        at(u64::from(rules.record_bursts(&record))),
-                        "attempt_end",
-                        &rules.record_outcome(&record),
-                    );
+                    sink.event(at(u64::from(rules.record_bursts(&record))), "attempt_end", &rules.record_outcome(&record));
                 }
                 return Ok(record);
             }
@@ -269,10 +249,7 @@ pub fn run_phase_loop<Record>(
             },
         )?;
         if let Some(sink) = data.as_deref_mut() {
-            sink.row(
-                ATTEMPTS_TABLE,
-                &attempt_row(spec.phase, attempt_index, &record),
-            );
+            sink.row(ATTEMPTS_TABLE, &attempt_row(spec.phase, attempt_index, &record));
         }
         attempts.push(record);
         events.emit(RunEvent::new(
@@ -310,11 +287,7 @@ pub fn run_phase_loop<Record>(
         engine_state: serde_json::Value::Null,
         partial: done < samples_total,
     };
-    Ok(PhaseOutcome {
-        attempts,
-        skipped,
-        export,
-    })
+    Ok(PhaseOutcome { attempts, skipped, export })
 }
 
 /// HTTP client for the neutral actions of a controller control server.
@@ -329,29 +302,18 @@ pub struct HttpControl {
 
 impl HttpControl {
     /// `base_url` is `http://host:port` with no path.
-    pub fn new(
-        base_url: &str,
-        timeout: Duration,
-        label: &'static str,
-    ) -> Result<Self, TrainerError> {
+    pub fn new(base_url: &str, timeout: Duration, label: &'static str) -> Result<Self, TrainerError> {
         if timeout.is_zero() {
             return Err(TrainerError::Config(format!("{label} timeout must be > 0")));
         }
         let (host, port) = split_http_base(base_url, label)?;
-        Ok(Self {
-            host,
-            port,
-            timeout,
-            label,
-        })
+        Ok(Self { host, port, timeout, label })
     }
 
     /// Send one `POST /command` and return the `result` of the reply.
     pub fn command(&self, body: &serde_json::Value) -> Result<serde_json::Value, TrainerError> {
         let label = self.label;
-        let payload = serde_json::to_vec(body).map_err(|error| {
-            TrainerError::Runtime(format!("{label} command encode failed: {error}"))
-        })?;
+        let payload = serde_json::to_vec(body).map_err(|error| TrainerError::Runtime(format!("{label} command encode failed: {error}")))?;
         let request = format!(
             "POST /command HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             self.host,
@@ -363,11 +325,9 @@ impl HttpControl {
             .to_socket_addrs()
             .map_err(|error| TrainerError::Runtime(format!("{label} address: {error}")))?
             .next()
-            .ok_or_else(|| {
-                TrainerError::Runtime(format!("{label} address {address} did not resolve"))
-            })?;
-        let mut stream = TcpStream::connect_timeout(&socket, self.timeout)
-            .map_err(|error| TrainerError::Runtime(format!("{label} connect failed: {error}")))?;
+            .ok_or_else(|| TrainerError::Runtime(format!("{label} address {address} did not resolve")))?;
+        let mut stream =
+            TcpStream::connect_timeout(&socket, self.timeout).map_err(|error| TrainerError::Runtime(format!("{label} connect failed: {error}")))?;
         stream
             .set_read_timeout(Some(self.timeout))
             .map_err(|error| TrainerError::Runtime(format!("{label} timeout: {error}")))?;
@@ -393,9 +353,7 @@ fn split_http_base(base_url: &str, label: &str) -> Result<(String, u16), Trainer
         .strip_prefix("http://")
         .ok_or_else(|| TrainerError::Config(format!("{label} URL must start with http://")))?;
     if rest.contains('/') {
-        return Err(TrainerError::Config(format!(
-            "{label} URL must be http://host:port with no path"
-        )));
+        return Err(TrainerError::Config(format!("{label} URL must be http://host:port with no path")));
     }
     let (host, port_text) = rest
         .split_once(':')
@@ -416,12 +374,10 @@ fn parse_http_json(raw: &[u8], label: &str) -> Result<serde_json::Value, Trainer
         .ok_or_else(|| TrainerError::Runtime(format!("{label} response has no HTTP body")))?;
     let status_line = head.lines().next().unwrap_or("");
     if !status_line.contains(" 200 ") {
-        return Err(TrainerError::Runtime(format!(
-            "{label} HTTP failed: {status_line}"
-        )));
+        return Err(TrainerError::Runtime(format!("{label} HTTP failed: {status_line}")));
     }
-    let envelope: serde_json::Value = serde_json::from_str(body.trim())
-        .map_err(|error| TrainerError::Runtime(format!("{label} JSON failed: {error}")))?;
+    let envelope: serde_json::Value =
+        serde_json::from_str(body.trim()).map_err(|error| TrainerError::Runtime(format!("{label} JSON failed: {error}")))?;
     let ok = envelope
         .get("ok")
         .and_then(|value| value.as_bool())

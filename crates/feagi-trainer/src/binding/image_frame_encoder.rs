@@ -9,8 +9,7 @@
 //! empty teacher so the class IPU does not receive labels during evaluation.
 
 use feagi_io_units::{
-    ColourSpace, Colours, CorticalUnitSpawnRequest, Frames, GazeState, PictureLayout, PictureShape,
-    Segmentation, SensorUnit, Unit, UnitCoder, Voxel,
+    ColourSpace, Colours, CorticalUnitSpawnRequest, Frames, GazeState, PictureLayout, PictureShape, Segmentation, SensorUnit, Unit, UnitCoder, Voxel,
 };
 use image::{DynamicImage, ImageFormat};
 
@@ -45,10 +44,7 @@ impl ImageFrameEncoder {
 
     /// The area the mask teacher writes: Object Segmentation Input unit 0.
     pub fn iseg_area() -> AreaPlace {
-        AreaPlace::first_of(
-            Unit::Sensor(SensorUnit::ObjectSegmentationInput),
-            ISEG_SENSORY_UNIT,
-        )
+        AreaPlace::first_of(Unit::Sensor(SensorUnit::ObjectSegmentationInput), ISEG_SENSORY_UNIT)
     }
 
     fn vision_area(unit: SensorUnit, area: u8) -> AreaPlace {
@@ -61,19 +57,17 @@ impl ImageFrameEncoder {
 
     /// The size and colours every picture of this profile must have.
     fn picture_shape(profile: &EncoderBindingProfile) -> Result<PictureShape, TrainerError> {
-        let width = profile.image_width.ok_or_else(|| {
-            TrainerError::Config("image encoder requires encoder_profile.image_width".to_string())
-        })?;
-        let height = profile.image_height.ok_or_else(|| {
-            TrainerError::Config("image encoder requires encoder_profile.image_height".to_string())
-        })?;
+        let width = profile
+            .image_width
+            .ok_or_else(|| TrainerError::Config("image encoder requires encoder_profile.image_width".to_string()))?;
+        let height = profile
+            .image_height
+            .ok_or_else(|| TrainerError::Config("image encoder requires encoder_profile.image_height".to_string()))?;
         PictureShape::new(width, height, Colours::Rgb).map_err(config_error)
     }
 
     /// The vision unit this encoder writes for `profile`.
-    pub(crate) fn vision_unit(
-        profile: &EncoderBindingProfile,
-    ) -> Result<CorticalUnitSpawnRequest, TrainerError> {
+    pub(crate) fn vision_unit(profile: &EncoderBindingProfile) -> Result<CorticalUnitSpawnRequest, TrainerError> {
         let shape = Self::picture_shape(profile)?;
         let colours = shape.colours().count();
         let channels = unit_channels(profile.channels)?;
@@ -90,35 +84,18 @@ impl ImageFrameEncoder {
             VisionLayout::Segmented => {
                 let segmented = segmented_vision(profile)?;
                 let center = [segmented.center_width, segmented.center_height, colours];
-                let peripheral = [
-                    segmented.peripheral_width,
-                    segmented.peripheral_height,
-                    colours,
-                ];
-                (0..SEGMENTED_VISION_PARTS).try_fold(
-                    request(SensorUnit::SegmentedVision),
-                    |request, part| {
-                        let size = if part == SEGMENTED_VISION_CENTER {
-                            center
-                        } else {
-                            peripheral
-                        };
-                        request.with_channel_size(part, size).map_err(config_error)
-                    },
-                )
+                let peripheral = [segmented.peripheral_width, segmented.peripheral_height, colours];
+                (0..SEGMENTED_VISION_PARTS).try_fold(request(SensorUnit::SegmentedVision), |request, part| {
+                    let size = if part == SEGMENTED_VISION_CENTER { center } else { peripheral };
+                    request.with_channel_size(part, size).map_err(config_error)
+                })
             }
         }
     }
 
     /// One voxel per kept pixel at `(x, y, 0)` whose potential encodes the class.
     /// Ignore pixels are omitted.
-    fn write_iseg_mask(
-        width: u32,
-        height: u32,
-        class_count: u32,
-        labels: &[u8],
-        ignore_label: Option<u8>,
-    ) -> Result<Vec<Voxel>, TrainerError> {
+    fn write_iseg_mask(width: u32, height: u32, class_count: u32, labels: &[u8], ignore_label: Option<u8>) -> Result<Vec<Voxel>, TrainerError> {
         let expected_len = (width as usize)
             .checked_mul(height as usize)
             .ok_or_else(|| TrainerError::Config("iseg mask dimensions overflow".to_string()))?;
@@ -137,9 +114,7 @@ impl ImageFrameEncoder {
                 }
                 let class_id = u32::from(label);
                 if class_id >= class_count {
-                    return Err(TrainerError::Config(format!(
-                        "iseg class {label} is outside class count {class_count}"
-                    )));
+                    return Err(TrainerError::Config(format!("iseg class {label} is outside class count {class_count}")));
                 }
                 let potential = encode_class_potential(class_id, class_count)?;
                 voxels.push(Voxel::new(x, y, 0, potential));
@@ -150,22 +125,18 @@ impl ImageFrameEncoder {
 }
 
 /// The checked segmented-vision settings of a profile.
-fn segmented_vision(
-    profile: &EncoderBindingProfile,
-) -> Result<&SegmentedVisionBinding, TrainerError> {
-    let segmented = profile.segmented_vision.as_ref().ok_or_else(|| {
-        TrainerError::Config(
-            "segmented vision requires encoder_profile.segmented_vision".to_string(),
-        )
-    })?;
+fn segmented_vision(profile: &EncoderBindingProfile) -> Result<&SegmentedVisionBinding, TrainerError> {
+    let segmented = profile
+        .segmented_vision
+        .as_ref()
+        .ok_or_else(|| TrainerError::Config("segmented vision requires encoder_profile.segmented_vision".to_string()))?;
     segmented.validate()?;
     Ok(segmented)
 }
 
 /// Reads a PNG as rows of RGB bytes and refuses one that doesn't have the profile's size.
 fn read_rgb_png(png_bytes: &[u8], shape: PictureShape) -> Result<Vec<u8>, TrainerError> {
-    let picture =
-        image::load_from_memory_with_format(png_bytes, ImageFormat::Png).map_err(config_error)?;
+    let picture = image::load_from_memory_with_format(png_bytes, ImageFormat::Png).map_err(config_error)?;
     let DynamicImage::ImageRgb8(picture) = picture else {
         return Err(TrainerError::Config(format!(
             "image encoder requires an RGB PNG with 8 bits per color, got {:?}",
@@ -185,16 +156,10 @@ fn read_rgb_png(png_bytes: &[u8], shape: PictureShape) -> Result<Vec<u8>, Traine
 }
 
 /// Writes one picture to the vision areas of `profile`.
-fn write_vision(
-    frame: &mut VoxelFrame,
-    picture: &[u8],
-    shape: PictureShape,
-    profile: &EncoderBindingProfile,
-) -> Result<(), TrainerError> {
+fn write_vision(frame: &mut VoxelFrame, picture: &[u8], shape: PictureShape, profile: &EncoderBindingProfile) -> Result<(), TrainerError> {
     match profile.vision_layout {
         VisionLayout::Simple => {
-            let layout = PictureLayout::new(unit_channels(profile.channels)?, shape)
-                .map_err(config_error)?;
+            let layout = PictureLayout::new(unit_channels(profile.channels)?, shape).map_err(config_error)?;
             let mut voxels = Vec::new();
             layout
                 .encode(0, picture, |voxel| {
@@ -202,10 +167,7 @@ fn write_vision(
                     Ok(())
                 })
                 .map_err(config_error)?;
-            frame.insert(
-                ImageFrameEncoder::vision_area(SensorUnit::SimpleVision, 0),
-                voxels,
-            );
+            frame.insert(ImageFrameEncoder::vision_area(SensorUnit::SimpleVision, 0), voxels);
         }
         VisionLayout::Segmented => {
             let segmented = segmented_vision(profile)?;
@@ -214,21 +176,16 @@ fn write_vision(
                     "segmented vision source width and height must be at least 3".to_string(),
                 ));
             }
-            let unit = ImageFrameEncoder::vision_unit(profile)?
-                .check()
-                .map_err(config_error)?;
+            let unit = ImageFrameEncoder::vision_unit(profile)?.check().map_err(config_error)?;
             let UnitCoder::Areas(coders) = unit.coder().map_err(config_error)? else {
-                return Err(TrainerError::Config(
-                    "segmented vision needs one coder for each area".to_string(),
-                ));
+                return Err(TrainerError::Config("segmented vision needs one coder for each area".to_string()));
             };
             let gaze = GazeState::from_numbers(
                 segmented.gaze_eccentricity_x as f32,
                 segmented.gaze_eccentricity_y as f32,
                 segmented.gaze_modulation as f32,
             );
-            let segmentation = Segmentation::new(shape, &coders, gaze, ColourSpace::Gamma)
-                .map_err(config_error)?;
+            let segmentation = Segmentation::new(shape, &coders, gaze, ColourSpace::Gamma).map_err(config_error)?;
             for part in 0..SEGMENTED_VISION_PARTS {
                 let mut voxels = Vec::new();
                 segmentation
@@ -237,10 +194,7 @@ fn write_vision(
                         Ok(())
                     })
                     .map_err(config_error)?;
-                frame.insert(
-                    ImageFrameEncoder::vision_area(SensorUnit::SegmentedVision, part),
-                    voxels,
-                );
+                frame.insert(ImageFrameEncoder::vision_area(SensorUnit::SegmentedVision, part), voxels);
             }
         }
     }
@@ -257,18 +211,10 @@ impl EncoderPlugin for ImageFrameEncoder {
         }
     }
 
-    fn encode(
-        &mut self,
-        sample: &IRSample,
-        profile: &EncoderBindingProfile,
-    ) -> Result<Self::Frame, TrainerError> {
+    fn encode(&mut self, sample: &IRSample, profile: &EncoderBindingProfile) -> Result<Self::Frame, TrainerError> {
         let png_bytes = match &sample.payload {
             Payload::Bytes(bytes) => bytes,
-            other => {
-                return Err(TrainerError::Config(format!(
-                    "image encoder requires a bytes payload, got {other:?}"
-                )))
-            }
+            other => return Err(TrainerError::Config(format!("image encoder requires a bytes payload, got {other:?}"))),
         };
 
         let shape = Self::picture_shape(profile)?;
@@ -277,13 +223,11 @@ impl EncoderPlugin for ImageFrameEncoder {
         write_vision(&mut frame, &picture, shape, profile)?;
         if profile.teacher.is_some() && profile.segmentation_teacher.is_some() {
             return Err(TrainerError::Config(
-                "image encoder cannot write a class teacher and an iseg mask teacher together"
-                    .to_string(),
+                "image encoder cannot write a class teacher and an iseg mask teacher together".to_string(),
             ));
         }
         if let Some(teacher) = &profile.teacher {
-            let teacher_voxels =
-                PopulationEncoder::encode_class_teacher(&sample.split, &sample.target, teacher)?;
+            let teacher_voxels = PopulationEncoder::encode_class_teacher(&sample.split, &sample.target, teacher)?;
             frame.insert(PopulationEncoder::misc_area(teacher.unit), teacher_voxels);
         }
         if let Some(teacher) = &profile.segmentation_teacher {
@@ -296,8 +240,7 @@ impl EncoderPlugin for ImageFrameEncoder {
             }) = &sample.target
             else {
                 return Err(TrainerError::Config(
-                    "image encoder segmentation_teacher requires a SegmentationMask target"
-                        .to_string(),
+                    "image encoder segmentation_teacher requires a SegmentationMask target".to_string(),
                 ));
             };
             if *width != teacher.mask_width || *height != teacher.mask_height {
@@ -306,13 +249,7 @@ impl EncoderPlugin for ImageFrameEncoder {
                     width, height, teacher.mask_width, teacher.mask_height
                 )));
             }
-            let voxels = Self::write_iseg_mask(
-                teacher.mask_width,
-                teacher.mask_height,
-                teacher.class_count,
-                labels,
-                *ignore_label,
-            )?;
+            let voxels = Self::write_iseg_mask(teacher.mask_width, teacher.mask_height, teacher.class_count, labels, *ignore_label)?;
             frame.insert(Self::iseg_area(), voxels);
         }
         Ok(frame)
@@ -331,9 +268,7 @@ mod tests {
     use std::io::Cursor;
 
     fn rgb_png(width: u32, height: u32) -> Vec<u8> {
-        let img = RgbImage::from_fn(width, height, |x, y| {
-            Rgb([(x % 256) as u8, (y % 256) as u8, 80])
-        });
+        let img = RgbImage::from_fn(width, height, |x, y| Rgb([(x % 256) as u8, (y % 256) as u8, 80]));
         let mut bytes = Vec::new();
         image::DynamicImage::ImageRgb8(img)
             .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
@@ -391,23 +326,16 @@ mod tests {
             gaze_modulation: 0.5,
         });
         let mut encoder = ImageFrameEncoder::new();
-        let frame = encoder
-            .encode(&sample(rgb_png(8, 8), None), &profile)
-            .expect("encode");
+        let frame = encoder.encode(&sample(rgb_png(8, 8), None), &profile).expect("encode");
         let center = ImageFrameEncoder::vision_area(SensorUnit::SegmentedVision, 4);
-        assert!(
-            frame.voxels_of(&center).is_some(),
-            "segmented vision must write the center tile"
-        );
+        assert!(frame.voxels_of(&center).is_some(), "segmented vision must write the center tile");
     }
 
     #[test]
     fn vision_only_encode_omits_iseg() {
         let profile = vision_profile(2, 2);
         let mut encoder = ImageFrameEncoder::new();
-        let frame = encoder
-            .encode(&sample(rgb_png(2, 2), None), &profile)
-            .expect("encode");
+        let frame = encoder.encode(&sample(rgb_png(2, 2), None), &profile).expect("encode");
         assert!(
             frame.voxels_of(&ImageFrameEncoder::iseg_area()).is_none(),
             "vision-only encode must not write iseg"
@@ -432,12 +360,8 @@ mod tests {
             ignore_label: Some(255),
         };
         let mut encoder = ImageFrameEncoder::new();
-        let frame = encoder
-            .encode(&sample(rgb_png(2, 2), Some(target)), &profile)
-            .expect("encode");
-        let teacher = frame
-            .voxels_of(&ImageFrameEncoder::iseg_area())
-            .expect("iseg");
+        let frame = encoder.encode(&sample(rgb_png(2, 2), Some(target)), &profile).expect("encode");
+        let teacher = frame.voxels_of(&ImageFrameEncoder::iseg_area()).expect("iseg");
         let mut voxels: Vec<_> = teacher
             .iter()
             .map(|voxel| {
@@ -448,11 +372,7 @@ mod tests {
         voxels.sort_by_key(|v| (v.1, v.0, v.2));
         assert_eq!(
             voxels,
-            vec![
-                (0, 0, 0, 1.0 / 3.0),
-                (1, 0, 0, 3.0 / 3.0),
-                (1, 1, 0, 2.0 / 3.0)
-            ],
+            vec![(0, 0, 0, 1.0 / 3.0), (1, 0, 0, 3.0 / 3.0), (1, 1, 0, 2.0 / 3.0)],
             "one layer; each pixel's potential is (class + 1) / class_count"
         );
     }
@@ -487,10 +407,7 @@ mod tests {
             split,
             modality: Modality::Image,
             payload: Payload::Bytes(png),
-            target: Some(TypedTarget::Class {
-                class_id: 3,
-                label: None,
-            }),
+            target: Some(TypedTarget::Class { class_id: 3, label: None }),
             output_type: OutputType::Class,
             coordinate_frame: None,
             timestamp: None,
@@ -513,12 +430,8 @@ mod tests {
     fn class_teacher_on_train_writes_the_class_voxel() {
         let profile = class_teacher_profile(2, 2);
         let mut encoder = ImageFrameEncoder::new();
-        let frame = encoder
-            .encode(&class_sample(rgb_png(2, 2), Split::Train), &profile)
-            .expect("encode");
-        let teacher = frame
-            .voxels_of(&PopulationEncoder::misc_area(1))
-            .expect("teacher");
+        let frame = encoder.encode(&class_sample(rgb_png(2, 2), Split::Train), &profile).expect("encode");
+        let teacher = frame.voxels_of(&PopulationEncoder::misc_area(1)).expect("teacher");
         let voxels: Vec<_> = teacher
             .iter()
             .map(|voxel| {
@@ -533,12 +446,8 @@ mod tests {
     fn class_teacher_on_test_is_silent() {
         let profile = class_teacher_profile(2, 2);
         let mut encoder = ImageFrameEncoder::new();
-        let frame = encoder
-            .encode(&class_sample(rgb_png(2, 2), Split::Test), &profile)
-            .expect("encode");
-        let teacher = frame
-            .voxels_of(&PopulationEncoder::misc_area(1))
-            .expect("teacher");
+        let frame = encoder.encode(&class_sample(rgb_png(2, 2), Split::Test), &profile).expect("encode");
+        let teacher = frame.voxels_of(&PopulationEncoder::misc_area(1)).expect("teacher");
         assert_eq!(teacher.len(), 0);
     }
 
@@ -553,9 +462,7 @@ mod tests {
             class_count: 2,
         });
         let mut encoder = ImageFrameEncoder::new();
-        let err = encoder
-            .encode(&sample(rgb_png(2, 2), None), &profile)
-            .expect_err("missing mask");
+        let err = encoder.encode(&sample(rgb_png(2, 2), None), &profile).expect_err("missing mask");
         assert!(err.to_string().contains("SegmentationMask"));
     }
 }

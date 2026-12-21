@@ -49,14 +49,9 @@ impl ContinuousMotorDecoder {
     /// Creates a decoder for `output_dims` action dimensions using `scheme`.
     pub fn new(scheme: ContinuousDecodeScheme, output_dims: u32) -> Result<Self, TrainerError> {
         if output_dims == 0 {
-            return Err(TrainerError::Config(
-                "continuous motor decoder requires output_dims > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("continuous motor decoder requires output_dims > 0".to_string()));
         }
-        Ok(Self {
-            scheme,
-            output_dims,
-        })
+        Ok(Self { scheme, output_dims })
     }
 
     /// Number of OPU channels the area must expose for this scheme/dimensionality.
@@ -81,10 +76,7 @@ impl ContinuousMotorDecoder {
             )));
         }
         let action = match self.scheme {
-            ContinuousDecodeScheme::BipolarSingleChannel => activations
-                .iter()
-                .map(|a| (2.0 * a - 1.0).clamp(-1.0, 1.0))
-                .collect(),
+            ContinuousDecodeScheme::BipolarSingleChannel => activations.iter().map(|a| (2.0 * a - 1.0).clamp(-1.0, 1.0)).collect(),
             ContinuousDecodeScheme::BipolarOpposingPair => (0..self.output_dims as usize)
                 .map(|d| {
                     let negative = activations[2 * d];
@@ -107,11 +99,7 @@ impl DecoderPlugin for ContinuousMotorDecoder {
         }
     }
 
-    fn decode(
-        &mut self,
-        motor: Self::Frame,
-        profile: &DecoderBindingProfile,
-    ) -> Result<TypedPrediction, TrainerError> {
+    fn decode(&mut self, motor: Self::Frame, profile: &DecoderBindingProfile) -> Result<TypedPrediction, TrainerError> {
         let channels = self.channel_count();
         // The pinned binding profile must agree with the decoder's channel layout, so a genome
         // mismatch fails explicitly rather than silently decoding the wrong shape.
@@ -135,25 +123,20 @@ mod tests {
 
     #[test]
     fn rejects_zero_dims() {
-        assert!(
-            ContinuousMotorDecoder::new(ContinuousDecodeScheme::BipolarSingleChannel, 0).is_err()
-        );
+        assert!(ContinuousMotorDecoder::new(ContinuousDecodeScheme::BipolarSingleChannel, 0).is_err());
     }
 
     #[test]
     fn channel_count_matches_scheme() {
-        let single =
-            ContinuousMotorDecoder::new(ContinuousDecodeScheme::BipolarSingleChannel, 3).unwrap();
+        let single = ContinuousMotorDecoder::new(ContinuousDecodeScheme::BipolarSingleChannel, 3).unwrap();
         assert_eq!(single.channel_count(), 3);
-        let pair =
-            ContinuousMotorDecoder::new(ContinuousDecodeScheme::BipolarOpposingPair, 3).unwrap();
+        let pair = ContinuousMotorDecoder::new(ContinuousDecodeScheme::BipolarOpposingPair, 3).unwrap();
         assert_eq!(pair.channel_count(), 6);
     }
 
     #[test]
     fn single_channel_maps_to_bipolar_range() {
-        let d =
-            ContinuousMotorDecoder::new(ContinuousDecodeScheme::BipolarSingleChannel, 1).unwrap();
+        let d = ContinuousMotorDecoder::new(ContinuousDecodeScheme::BipolarSingleChannel, 1).unwrap();
         assert_eq!(d.normalize(&[0.0]).unwrap(), vec![-1.0]);
         assert_eq!(d.normalize(&[1.0]).unwrap(), vec![1.0]);
         assert_eq!(d.normalize(&[0.5]).unwrap(), vec![0.0]);
@@ -161,15 +144,13 @@ mod tests {
 
     #[test]
     fn single_channel_handles_multiple_dims() {
-        let d =
-            ContinuousMotorDecoder::new(ContinuousDecodeScheme::BipolarSingleChannel, 2).unwrap();
+        let d = ContinuousMotorDecoder::new(ContinuousDecodeScheme::BipolarSingleChannel, 2).unwrap();
         assert_eq!(d.normalize(&[0.0, 1.0]).unwrap(), vec![-1.0, 1.0]);
     }
 
     #[test]
     fn opposing_pair_subtracts_negative_from_positive() {
-        let d =
-            ContinuousMotorDecoder::new(ContinuousDecodeScheme::BipolarOpposingPair, 1).unwrap();
+        let d = ContinuousMotorDecoder::new(ContinuousDecodeScheme::BipolarOpposingPair, 1).unwrap();
         // (neg=0.2, pos=0.8) -> 0.6
         assert!((d.normalize(&[0.2, 0.8]).unwrap()[0] - 0.6).abs() < 1e-12);
         // (neg=1.0, pos=0.0) -> -1.0
@@ -178,8 +159,7 @@ mod tests {
 
     #[test]
     fn wrong_activation_length_is_error() {
-        let d =
-            ContinuousMotorDecoder::new(ContinuousDecodeScheme::BipolarSingleChannel, 2).unwrap();
+        let d = ContinuousMotorDecoder::new(ContinuousDecodeScheme::BipolarSingleChannel, 2).unwrap();
         assert!(d.normalize(&[0.5]).is_err());
     }
 }

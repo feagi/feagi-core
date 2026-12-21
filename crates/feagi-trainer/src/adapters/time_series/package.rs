@@ -62,9 +62,7 @@ pub fn load_package(root: &Path) -> Result<Vec<AnalogEpisode>, TrainerError> {
         )));
     }
     if manifest.sample_rate_hz <= 0.0 || !manifest.sample_rate_hz.is_finite() {
-        return Err(TrainerError::Parse(
-            "manifest.sample_rate_hz must be a positive finite value".to_string(),
-        ));
+        return Err(TrainerError::Parse("manifest.sample_rate_hz must be a positive finite value".to_string()));
     }
 
     let schema: StreamSchemaFile = read_json(root, STREAM_SCHEMA_NAME)?;
@@ -75,9 +73,7 @@ pub fn load_package(root: &Path) -> Result<Vec<AnalogEpisode>, TrainerError> {
         )));
     }
     if schema.streams.is_empty() {
-        return Err(TrainerError::Parse(
-            "stream_schema.streams must not be empty".to_string(),
-        ));
+        return Err(TrainerError::Parse("stream_schema.streams must not be empty".to_string()));
     }
     for stream in &schema.streams {
         if stream.dtype != "f32le" {
@@ -96,21 +92,16 @@ pub fn load_package(root: &Path) -> Result<Vec<AnalogEpisode>, TrainerError> {
         )));
     }
     if episodes_file.episodes.is_empty() {
-        return Err(TrainerError::Parse(
-            "episodes.json must list at least one episode".to_string(),
-        ));
+        return Err(TrainerError::Parse("episodes.json must list at least one episode".to_string()));
     }
 
     let events = read_events(&root.join(EVENTS_NAME))?;
     let mut events_by_episode: BTreeMap<String, Vec<AnalogEvent>> = BTreeMap::new();
     for event in events {
-        events_by_episode
-            .entry(event.episode_id.clone())
-            .or_default()
-            .push(AnalogEvent {
-                sample_index: event.sample_index,
-                label: event.label,
-            });
+        events_by_episode.entry(event.episode_id.clone()).or_default().push(AnalogEvent {
+            sample_index: event.sample_index,
+            label: event.label,
+        });
     }
 
     let mut episodes = Vec::with_capacity(episodes_file.episodes.len());
@@ -123,24 +114,15 @@ pub fn load_package(root: &Path) -> Result<Vec<AnalogEpisode>, TrainerError> {
                     entry.episode_id
                 )));
             }
-            let path = root
-                .join("streams")
-                .join(&entry.episode_id)
-                .join(format!("{stream_id}.f32le"));
-            let bytes = fs::read(&path)
-                .map_err(|e| TrainerError::Io(format!("cannot read '{}': {e}", path.display())))?;
+            let path = root.join("streams").join(&entry.episode_id).join(format!("{stream_id}.f32le"));
+            let bytes = fs::read(&path).map_err(|e| TrainerError::Io(format!("cannot read '{}': {e}", path.display())))?;
             if bytes.len() % 4 != 0 {
                 return Err(TrainerError::Parse(format!(
                     "stream file '{}' length is not a multiple of 4",
                     path.display()
                 )));
             }
-            let values: Vec<f32> = bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|chunk| f32::from_le_bytes(*chunk))
-                .collect();
+            let values: Vec<f32> = bytes.as_chunks::<4>().0.iter().map(|chunk| f32::from_le_bytes(*chunk)).collect();
             if values.len() as u64 != entry.sample_count {
                 return Err(TrainerError::Parse(format!(
                     "episode '{}': stream '{stream_id}' has {} samples, expected {}",
@@ -155,9 +137,7 @@ pub fn load_package(root: &Path) -> Result<Vec<AnalogEpisode>, TrainerError> {
             episode_id: entry.episode_id.clone(),
             sample_rate_hz: manifest.sample_rate_hz,
             streams,
-            events: events_by_episode
-                .remove(&entry.episode_id)
-                .unwrap_or_default(),
+            events: events_by_episode.remove(&entry.episode_id).unwrap_or_default(),
         });
     }
     if !events_by_episode.is_empty() {
@@ -172,21 +152,18 @@ pub fn load_package(root: &Path) -> Result<Vec<AnalogEpisode>, TrainerError> {
 
 fn read_json<T: for<'de> Deserialize<'de>>(root: &Path, name: &str) -> Result<T, TrainerError> {
     let path = root.join(name);
-    let text = fs::read_to_string(&path)
-        .map_err(|e| TrainerError::Io(format!("cannot read '{}': {e}", path.display())))?;
+    let text = fs::read_to_string(&path).map_err(|e| TrainerError::Io(format!("cannot read '{}': {e}", path.display())))?;
     serde_json::from_str(&text).map_err(|e| TrainerError::Parse(format!("invalid {name}: {e}")))
 }
 
 fn read_events(path: &Path) -> Result<Vec<EventLine>, TrainerError> {
-    let text = fs::read_to_string(path)
-        .map_err(|e| TrainerError::Io(format!("cannot read '{}': {e}", path.display())))?;
+    let text = fs::read_to_string(path).map_err(|e| TrainerError::Io(format!("cannot read '{}': {e}", path.display())))?;
     let mut events = Vec::new();
     for (idx, line) in text.lines().enumerate() {
         if line.trim().is_empty() {
             continue;
         }
-        let event: EventLine = serde_json::from_str(line)
-            .map_err(|e| TrainerError::Parse(format!("events.jsonl line {}: {e}", idx + 1)))?;
+        let event: EventLine = serde_json::from_str(line).map_err(|e| TrainerError::Parse(format!("events.jsonl line {}: {e}", idx + 1)))?;
         events.push(event);
     }
     Ok(events)
@@ -204,8 +181,7 @@ pub fn write_test_package(
 ) -> Result<(), TrainerError> {
     use std::io::Write;
 
-    fs::create_dir_all(root.join("streams").join(episode_id))
-        .map_err(|e| TrainerError::Io(e.to_string()))?;
+    fs::create_dir_all(root.join("streams").join(episode_id)).map_err(|e| TrainerError::Io(e.to_string()))?;
     fs::write(
         root.join(MANIFEST_NAME),
         serde_json::json!({
@@ -238,8 +214,7 @@ pub fn write_test_package(
     )
     .map_err(|e| TrainerError::Io(e.to_string()))?;
 
-    let mut events_file =
-        fs::File::create(root.join(EVENTS_NAME)).map_err(|e| TrainerError::Io(e.to_string()))?;
+    let mut events_file = fs::File::create(root.join(EVENTS_NAME)).map_err(|e| TrainerError::Io(e.to_string()))?;
     for (sample_index, label) in events {
         writeln!(
             events_file,
@@ -252,12 +227,6 @@ pub fn write_test_package(
     for sample in samples {
         bytes.extend_from_slice(&sample.to_le_bytes());
     }
-    fs::write(
-        root.join("streams")
-            .join(episode_id)
-            .join(format!("{stream_id}.f32le")),
-        bytes,
-    )
-    .map_err(|e| TrainerError::Io(e.to_string()))?;
+    fs::write(root.join("streams").join(episode_id).join(format!("{stream_id}.f32le")), bytes).map_err(|e| TrainerError::Io(e.to_string()))?;
     Ok(())
 }

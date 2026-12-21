@@ -8,10 +8,7 @@ use crate::error::TrainerError;
 /// Rejects unknown labels and percents outside 0..=100.
 ///
 /// A missing label keeps 100% of that class. An empty map keeps every sample.
-pub fn validate_class_keep_percents(
-    percents: &BTreeMap<String, u32>,
-    class_labels: &[String],
-) -> Result<(), String> {
+pub fn validate_class_keep_percents(percents: &BTreeMap<String, u32>, class_labels: &[String]) -> Result<(), String> {
     if percents.is_empty() {
         return Ok(());
     }
@@ -20,9 +17,7 @@ pub fn validate_class_keep_percents(
             return Err(format!("class_keep_percents has unknown label '{key}'"));
         }
         if *percent > 100 {
-            return Err(format!(
-                "class_keep_percents '{key}' is {percent}; must be 0..=100"
-            ));
+            return Err(format!("class_keep_percents '{key}' is {percent}; must be 0..=100"));
         }
     }
     Ok(())
@@ -35,9 +30,7 @@ pub fn class_keep_count(total: u64, percent: u32) -> Result<u64, String> {
     }
     let keep = total.saturating_mul(u64::from(percent)) / 100;
     if percent > 0 && total > 0 && keep == 0 {
-        return Err(format!(
-            "class keep {percent}% of {total} samples is 0; raise the percent"
-        ));
+        return Err(format!("class keep {percent}% of {total} samples is 0; raise the percent"));
     }
     Ok(keep)
 }
@@ -61,19 +54,14 @@ pub fn apply_class_keep_percents(
     for label in class_labels {
         let total = totals.get(label).copied().unwrap_or(0);
         let percent = percents.get(label).copied().unwrap_or(100);
-        remaining.insert(
-            label.clone(),
-            class_keep_count(total, percent).map_err(TrainerError::Config)?,
-        );
+        remaining.insert(label.clone(), class_keep_count(total, percent).map_err(TrainerError::Config)?);
     }
     let mut kept = Vec::new();
     for sample in samples {
         let label = class_label(&sample)?;
-        let left = remaining.get_mut(&label).ok_or_else(|| {
-            TrainerError::Config(format!(
-                "class keep saw unlabeled class '{label}' not in class_labels"
-            ))
-        })?;
+        let left = remaining
+            .get_mut(&label)
+            .ok_or_else(|| TrainerError::Config(format!("class keep saw unlabeled class '{label}' not in class_labels")))?;
         if *left == 0 {
             continue;
         }
@@ -81,9 +69,7 @@ pub fn apply_class_keep_percents(
         kept.push(sample);
     }
     if kept.is_empty() {
-        return Err(TrainerError::Parse(
-            "class keep percents removed every sample".to_string(),
-        ));
+        return Err(TrainerError::Parse("class keep percents removed every sample".to_string()));
     }
     Ok(kept)
 }
@@ -94,23 +80,15 @@ pub fn apply_class_keep_percents(
 /// seeded uniform subset is kept, still in encounter order (see [`super::sample_draw`]).
 /// Classification adapters use [`apply_balanced_max_samples`] so a seeded cap covers classes
 /// evenly instead of this uniform draw.
-pub fn apply_max_samples<T>(
-    samples: Vec<T>,
-    max_samples: Option<u64>,
-    draw_seed: Option<u64>,
-) -> Result<Vec<T>, TrainerError> {
+pub fn apply_max_samples<T>(samples: Vec<T>, max_samples: Option<u64>, draw_seed: Option<u64>) -> Result<Vec<T>, TrainerError> {
     let Some(max) = max_samples else {
         return Ok(samples);
     };
     if max == 0 {
-        return Err(TrainerError::Config(
-            "max_samples must be greater than zero when set".to_string(),
-        ));
+        return Err(TrainerError::Config("max_samples must be greater than zero when set".to_string()));
     }
     if samples.is_empty() {
-        return Err(TrainerError::Parse(
-            "max_samples cannot be applied to an empty sample list".to_string(),
-        ));
+        return Err(TrainerError::Parse("max_samples cannot be applied to an empty sample list".to_string()));
     }
     let keep = (max as usize).min(samples.len());
     let Some(seed) = draw_seed else {
@@ -152,14 +130,10 @@ pub fn apply_balanced_max_samples<T>(
         return Ok(samples);
     };
     if max == 0 {
-        return Err(TrainerError::Config(
-            "max_samples must be greater than zero when set".to_string(),
-        ));
+        return Err(TrainerError::Config("max_samples must be greater than zero when set".to_string()));
     }
     if samples.is_empty() {
-        return Err(TrainerError::Parse(
-            "max_samples cannot be applied to an empty sample list".to_string(),
-        ));
+        return Err(TrainerError::Parse("max_samples cannot be applied to an empty sample list".to_string()));
     }
     let keep = (max as usize).min(samples.len());
     let mut groups: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
@@ -195,18 +169,11 @@ pub fn ir_sample_class_id(sample: &IRSample) -> Result<u32, TrainerError> {
 
 fn class_label(sample: &IRSample) -> Result<String, TrainerError> {
     match &sample.target {
-        Some(TypedTarget::Class {
-            label: Some(label), ..
-        }) => Ok(label.clone()),
-        Some(TypedTarget::Class {
-            class_id,
-            label: None,
-        }) => Err(TrainerError::Parse(format!(
+        Some(TypedTarget::Class { label: Some(label), .. }) => Ok(label.clone()),
+        Some(TypedTarget::Class { class_id, label: None }) => Err(TrainerError::Parse(format!(
             "class keep requires a class label on sample (class_id {class_id})"
         ))),
-        other => Err(TrainerError::Parse(format!(
-            "class keep requires a class target, got {other:?}"
-        ))),
+        other => Err(TrainerError::Parse(format!("class keep requires a class target, got {other:?}"))),
     }
 }
 
@@ -237,35 +204,19 @@ mod tests {
 
     #[test]
     fn keeps_first_windows_in_order() {
-        let samples = vec![
-            sample("N", 0),
-            sample("N", 0),
-            sample("V", 1),
-            sample("N", 0),
-            sample("V", 1),
-        ];
+        let samples = vec![sample("N", 0), sample("N", 0), sample("V", 1), sample("N", 0), sample("V", 1)];
         let mut percents = BTreeMap::new();
         percents.insert("N".to_string(), 50);
         percents.insert("V".to_string(), 100);
-        let kept =
-            apply_class_keep_percents(samples, &percents, &["N".to_string(), "V".to_string()])
-                .expect("keep");
-        let labels: Vec<_> = kept
-            .iter()
-            .map(|sample| class_label(sample).expect("label"))
-            .collect();
+        let kept = apply_class_keep_percents(samples, &percents, &["N".to_string(), "V".to_string()]).expect("keep");
+        let labels: Vec<_> = kept.iter().map(|sample| class_label(sample).expect("label")).collect();
         assert_eq!(labels, vec!["N", "V", "V"]);
     }
 
     #[test]
     fn empty_percents_keep_all() {
         let samples = vec![sample("N", 0), sample("V", 1)];
-        let kept = apply_class_keep_percents(
-            samples.clone(),
-            &BTreeMap::new(),
-            &["N".to_string(), "V".to_string()],
-        )
-        .expect("keep");
+        let kept = apply_class_keep_percents(samples.clone(), &BTreeMap::new(), &["N".to_string(), "V".to_string()]).expect("keep");
         assert_eq!(kept.len(), 2);
     }
 
@@ -280,13 +231,8 @@ mod tests {
         let samples = vec![sample("N", 0), sample("N", 0), sample("V", 1)];
         let mut percents = BTreeMap::new();
         percents.insert("N".to_string(), 50);
-        let kept =
-            apply_class_keep_percents(samples, &percents, &["N".to_string(), "V".to_string()])
-                .expect("keep");
-        let labels: Vec<_> = kept
-            .iter()
-            .map(|sample| class_label(sample).expect("label"))
-            .collect();
+        let kept = apply_class_keep_percents(samples, &percents, &["N".to_string(), "V".to_string()]).expect("keep");
+        let labels: Vec<_> = kept.iter().map(|sample| class_label(sample).expect("label")).collect();
         assert_eq!(labels, vec!["N", "V"]);
     }
 
@@ -341,8 +287,7 @@ mod tests {
         for _ in 0..50 {
             samples.push(sample("2", 2));
         }
-        let kept = apply_balanced_max_samples(samples, Some(9), Some(11), ir_sample_class_id)
-            .expect("cap");
+        let kept = apply_balanced_max_samples(samples, Some(9), Some(11), ir_sample_class_id).expect("cap");
         let mut counts = [0u32; 3];
         for sample in &kept {
             counts[ir_sample_class_id(sample).expect("class") as usize] += 1;
@@ -353,8 +298,7 @@ mod tests {
     #[test]
     fn unseeded_balanced_cap_keeps_the_prefix() {
         let samples = vec![sample("N", 0), sample("V", 1), sample("N", 0)];
-        let kept =
-            apply_balanced_max_samples(samples, Some(2), None, ir_sample_class_id).expect("cap");
+        let kept = apply_balanced_max_samples(samples, Some(2), None, ir_sample_class_id).expect("cap");
         assert_eq!(kept.len(), 2);
         assert_eq!(class_label(&kept[0]).expect("label"), "N");
         assert_eq!(class_label(&kept[1]).expect("label"), "V");

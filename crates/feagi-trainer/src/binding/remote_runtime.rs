@@ -22,16 +22,11 @@ use std::num::NonZeroU32;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use feagi_interop::transport::zenoh::zenoh_configuration::{
-    ZenohConfiguration, ZenohConfigurationBuilder,
-};
+use feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfiguration, ZenohConfigurationBuilder};
 use feagi_io_units::CorticalUnitSpawnRequest;
 use feagi_pns::connection::{Connection, ConnectionError};
 use feagi_pns::frames::{place_of, FrameWriter, SensorHeader, SENSOR_HEADER_BYTES};
-use feagi_pns::registration::{
-    check_units, AcceptedRegistration, FeagiAgentIdentifier, RegisteredArea, RegistrationRefusal,
-    MAX_UNITS_OF_AGENT,
-};
+use feagi_pns::registration::{check_units, AcceptedRegistration, FeagiAgentIdentifier, RegisteredArea, RegistrationRefusal, MAX_UNITS_OF_AGENT};
 
 use crate::binding::motor_watch::MotorWatch;
 use crate::binding::reward::RewardSignal;
@@ -116,10 +111,7 @@ fn rt<E: Display>(error: E) -> TrainerError {
 }
 
 fn rewards_unsupported() -> TrainerError {
-    TrainerError::Unsupported(
-        "this FEAGI can't receive rewards from the Trainer yet; use a run without affect rewards"
-            .to_string(),
-    )
+    TrainerError::Unsupported("this FEAGI can't receive rewards from the Trainer yet; use a run without affect rewards".to_string())
 }
 
 /// What a step does, in order.
@@ -134,9 +126,7 @@ enum StepAction {
 fn step_actions(holds_frame: bool, ticks: u32) -> impl Iterator<Item = StepAction> {
     (0..ticks).flat_map(move |tick| {
         let publish = (holds_frame && tick > 0).then_some(StepAction::PublishHeld);
-        publish
-            .into_iter()
-            .chain(std::iter::once(StepAction::WaitOneBurst))
+        publish.into_iter().chain(std::iter::once(StepAction::WaitOneBurst))
     })
 }
 
@@ -159,10 +149,7 @@ impl LiveAreas {
             .areas
             .iter()
             .position(|area| usize::from(area.unit) == unit && area.area == place.area)?;
-        Some((
-            u16::try_from(number).ok()?,
-            self.registration.areas.get(number)?,
-        ))
+        Some((u16::try_from(number).ok()?, self.registration.areas.get(number)?))
     }
 
     /// The place of the area with this number in frames, and its size.
@@ -186,33 +173,20 @@ impl LiveAreas {
         Ok(&self.buffer[..length])
     }
 
-    fn write_into(
-        &self,
-        buffer: &mut [u8],
-        header: SensorHeader,
-        frame: &VoxelFrame,
-    ) -> Result<usize, TrainerError> {
+    fn write_into(&self, buffer: &mut [u8], header: SensorHeader, frame: &VoxelFrame) -> Result<usize, TrainerError> {
         let mut writer = FrameWriter::new_sensor(buffer, header).map_err(rt)?;
         for (place, voxels) in frame.areas() {
-            let (number, area) = self.find(place).ok_or_else(|| {
-                TrainerError::Config(format!(
-                    "{} is not among the units this run registered",
-                    describe(place)
-                ))
-            })?;
+            let (number, area) = self
+                .find(place)
+                .ok_or_else(|| TrainerError::Config(format!("{} is not among the units this run registered", describe(place))))?;
             writer.start_area(number).map_err(rt)?;
             for voxel in voxels {
                 let [x, y, z] = voxel.xyz();
                 let voxel_place = place_of([x, y, z], area.size).ok_or_else(|| {
                     let [width, height, depth] = area.size;
-                    TrainerError::Config(format!(
-                        "voxel ({x},{y},{z}) of {} is outside {width}x{height}x{depth}",
-                        describe(place)
-                    ))
+                    TrainerError::Config(format!("voxel ({x},{y},{z}) of {} is outside {width}x{height}x{depth}", describe(place)))
                 })?;
-                writer
-                    .write_voxel(voxel_place, voxel.strength_value())
-                    .map_err(rt)?;
+                writer.write_voxel(voxel_place, voxel.strength_value()).map_err(rt)?;
             }
         }
         Ok(writer.finish().len())
@@ -229,13 +203,7 @@ fn unit_list(units: &[CorticalUnitSpawnRequest]) -> String {
     units
         .iter()
         .enumerate()
-        .map(|(number, unit)| {
-            format!(
-                "unit {number} ({} group {})",
-                unit_name(unit.unit()),
-                unit.group()
-            )
-        })
+        .map(|(number, unit)| format!("unit {number} ({} group {})", unit_name(unit.unit()), unit.group()))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -244,9 +212,7 @@ fn unit_list(units: &[CorticalUnitSpawnRequest]) -> String {
 fn is_worth_another_try(error: &ConnectionError) -> bool {
     matches!(
         error,
-        ConnectionError::NoBrainFound
-            | ConnectionError::NoReply
-            | ConnectionError::Refused(RegistrationRefusal::BrainNotReady)
+        ConnectionError::NoBrainFound | ConnectionError::NoReply | ConnectionError::Refused(RegistrationRefusal::BrainNotReady)
     )
 }
 
@@ -261,14 +227,11 @@ impl RemoteFeagiRuntime {
     ///
     /// Each unit's areas must be in the loaded genome with the size the unit asks for.
     pub fn connect_and_register(config: RemoteRuntimeConfig) -> Result<Self, TrainerError> {
-        let agent = FeagiAgentIdentifier::try_new(&config.agent_name).map_err(|error| {
-            TrainerError::Config(format!("agent name '{}': {error}", config.agent_name))
-        })?;
-        let area_bytes =
-            check_units(&config.units).map_err(|error| TrainerError::Config(error.to_string()))?;
+        let agent = FeagiAgentIdentifier::try_new(&config.agent_name)
+            .map_err(|error| TrainerError::Config(format!("agent name '{}': {error}", config.agent_name)))?;
+        let area_bytes = check_units(&config.units).map_err(|error| TrainerError::Config(error.to_string()))?;
         let area_bytes = usize::try_from(area_bytes).map_err(rt)?;
-        let units: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT> =
-            config.units.iter().copied().collect();
+        let units: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT> = config.units.iter().copied().collect();
 
         let deadline = Instant::now() + config.registration_timeout;
         let connection = loop {
@@ -339,9 +302,10 @@ impl RemoteFeagiRuntime {
             session: self.session.get(),
             sequence,
         };
-        let connection = self.connection.as_ref().ok_or_else(|| {
-            TrainerError::Runtime("the connection to FEAGI is closed".to_string())
-        })?;
+        let connection = self
+            .connection
+            .as_ref()
+            .ok_or_else(|| TrainerError::Runtime("the connection to FEAGI is closed".to_string()))?;
         connection.send_sensor_frame(self.areas.write(header, frame)?);
         self.last_sequence = sequence;
         Ok(sequence)
@@ -366,11 +330,7 @@ impl RemoteFeagiRuntime {
                     self.watch.note(&header, motor)?;
                 }
                 Ok(None) => return Ok(()),
-                Err(_closed) => {
-                    return Err(TrainerError::Runtime(
-                        "the connection to FEAGI ended".to_string(),
-                    ))
-                }
+                Err(_closed) => return Err(TrainerError::Runtime("the connection to FEAGI ended".to_string())),
             }
         }
     }
@@ -382,10 +342,7 @@ impl RemoteFeagiRuntime {
             return Ok(());
         }
         let (since, limit) = match self.last_heard {
-            Some(heard) => (
-                heard,
-                (self.burst_period * SILENT_BURSTS).max(SHORTEST_SILENCE),
-            ),
+            Some(heard) => (heard, (self.burst_period * SILENT_BURSTS).max(SHORTEST_SILENCE)),
             None => (self.registered_at, FIRST_FRAME_TIMEOUT),
         };
         let silent_for = since.elapsed();
@@ -574,10 +531,7 @@ mod tests {
         }
     }
 
-    const HEADER: SensorHeader = SensorHeader {
-        session: 1,
-        sequence: 1,
-    };
+    const HEADER: SensorHeader = SensorHeader { session: 1, sequence: 1 };
 
     fn count_input(group: u16) -> AreaPlace {
         AreaPlace::first_of(Unit::Sensor(SensorUnit::CountInput), group)
@@ -615,11 +569,7 @@ mod tests {
 
     #[test]
     fn a_brain_that_is_still_starting_is_worth_another_try() {
-        assert!(is_worth_another_try(&ConnectionError::Refused(
-            RegistrationRefusal::BrainNotReady
-        )));
-        assert!(!is_worth_another_try(&ConnectionError::Refused(
-            RegistrationRefusal::NoUnits
-        )));
+        assert!(is_worth_another_try(&ConnectionError::Refused(RegistrationRefusal::BrainNotReady)));
+        assert!(!is_worth_another_try(&ConnectionError::Refused(RegistrationRefusal::NoUnits)));
     }
 }

@@ -14,31 +14,25 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::balance_recovery::{
-    AttemptSlot, AttemptVerdict, AttemptWatch, BurstClock, DiscardedAttempt, LinkReading,
-    RecoveryConfig, RecoveryState,
-};
+use crate::balance_recovery::{AttemptSlot, AttemptVerdict, AttemptWatch, BurstClock, DiscardedAttempt, LinkReading, RecoveryConfig, RecoveryState};
 use crate::binding::reward::{AffectChannel, RewardSignal};
 use crate::contracts::{
-    AttemptStand, BackendFingerprint, BackendKind, ConnectomeHash, ContentHash, DatasetAssetId,
-    EvaluationProtocolVersion, MetadataValue, MetricScope, PluginId, PluginRef, RunEvent,
-    RunEventKind, RunId, Scorecard, ScorecardId, ScorecardStatus, ScorecardVisibility, SplitId,
+    AttemptStand, BackendFingerprint, BackendKind, ConnectomeHash, ContentHash, DatasetAssetId, EvaluationProtocolVersion, MetadataValue,
+    MetricScope, PluginId, PluginRef, RunEvent, RunEventKind, RunId, Scorecard, ScorecardId, ScorecardStatus, ScorecardVisibility, SplitId,
 };
 use crate::control::{CancelToken, RunEventSink};
 use crate::error::TrainerError;
 use crate::memory_counters::{MemoryAreasRecorder, MemoryCounterSource};
 use crate::metrics::episodic_control::EpisodicControlMetricPack;
 use crate::plasticity_freeze::PlasticityControl;
-use crate::push_tracker::{
-    pushes_table_spec, Lean, PushDir, PushSpec, PushTracker, PushTrackingConfig, PUSHES_TABLE,
-};
+use crate::push_tracker::{pushes_table_spec, Lean, PushDir, PushSpec, PushTracker, PushTrackingConfig, PUSHES_TABLE};
 use crate::reach_hold::trainer_package_version;
 use crate::resume::{ResumeExport, ResumeFrom};
 use crate::run_actions::{ApplyEvent, ScheduledEvent};
 use crate::run_data::{name_of, ColumnSpec, EventTime, RunDataSink, RunDataValue, TableSpec};
 use crate::vibration_tracker::{
-    check_segment, summarize, vibration_summary_table_spec, vibration_table_spec, VibrationRecord,
-    VibrationSpec, VibrationTracker, VIBRATION_SUMMARY_TABLE, VIBRATION_TABLE,
+    check_segment, summarize, vibration_summary_table_spec, vibration_table_spec, VibrationRecord, VibrationSpec, VibrationTracker,
+    VIBRATION_SUMMARY_TABLE, VIBRATION_TABLE,
 };
 use std::ops::Not;
 
@@ -359,11 +353,7 @@ impl WalkGoal {
     /// The heading this attempt scores along, degrees: the explicit `forward_heading_deg`, else
     /// the torso's measured yaw at the reset pose. A reply without a heading is an error, never
     /// a silent 0.
-    pub fn resolve_heading_deg(
-        &self,
-        torso: &str,
-        reading: &BodyMeasure,
-    ) -> Result<f64, TrainerError> {
+    pub fn resolve_heading_deg(&self, torso: &str, reading: &BodyMeasure) -> Result<f64, TrainerError> {
         if let Some(explicit) = self.forward_heading_deg {
             return Ok(explicit);
         }
@@ -390,10 +380,7 @@ impl WalkGoal {
         if !self.speed_tolerance.is_finite() || !(0.0..1.0).contains(&self.speed_tolerance) {
             return fail("walk speed_tolerance must be a finite value in [0, 1)");
         }
-        if !self.heading_tolerance_deg.is_finite()
-            || self.heading_tolerance_deg <= 0.0
-            || self.heading_tolerance_deg > 90.0
-        {
+        if !self.heading_tolerance_deg.is_finite() || self.heading_tolerance_deg <= 0.0 || self.heading_tolerance_deg > 90.0 {
             return fail("walk heading_tolerance_deg must be a finite value in (0, 90]");
         }
         if self.forward_heading_deg.is_some_and(|h| !h.is_finite()) {
@@ -414,10 +401,7 @@ impl WalkGoal {
             Some(distance) => (distance, "walk distance_m".to_string()),
             None => (
                 self.min_speed_m_s() * hold_s,
-                format!(
-                    "the slowest passing speed ({:.4} m/s) times hold_s ({hold_s} s)",
-                    self.min_speed_m_s()
-                ),
+                format!("the slowest passing speed ({:.4} m/s) times hold_s ({hold_s} s)", self.min_speed_m_s()),
             ),
         };
         if reach + 1.0e-12 < needed {
@@ -657,10 +641,7 @@ pub struct BalanceFeetCriterion {
     /// Episode source only: seconds the controller keeps an ended episode held while it waits for
     /// the next call from the Trainer; past it the controller releases the hold and resets the
     /// environment itself. > 0; default 30.
-    #[serde(
-        default = "default_episode_hold_timeout_s",
-        alias = "episodeHoldTimeoutS"
-    )]
+    #[serde(default = "default_episode_hold_timeout_s", alias = "episodeHoldTimeoutS")]
     pub episode_hold_timeout_s: f64,
     /// Lowering harness: load step added to the load target after each earned hold, as a share
     /// of the body weight. In (0, 1]; default 0.05.
@@ -866,11 +847,7 @@ impl BalanceFeetCriterion {
         contacts.sort_unstable();
         // `rel`: tilts are measured from the reset pose; saved loss tilts from the older
         // from-vertical measure do not carry over.
-        format!(
-            "rel|{}|{}",
-            self.posture_top_body.trim(),
-            contacts.join(",")
-        )
+        format!("rel|{}|{}", self.posture_top_body.trim(), contacts.join(","))
     }
 
     /// The contact bodies satisfy the stance: every one touches the world, or at least one when a
@@ -924,20 +901,14 @@ impl BalanceFeetCriterion {
     /// Rejects a criterion that cannot produce a success.
     pub fn validate(&self) -> Result<(), TrainerError> {
         if !(self.episode_hold_timeout_s.is_finite() && self.episode_hold_timeout_s > 0.0) {
-            return Err(TrainerError::Config(
-                "episode_hold_timeout_s must be a finite value > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("episode_hold_timeout_s must be a finite value > 0".to_string()));
         }
         let torso = self.torso_body.trim();
         if torso.is_empty() {
-            return Err(TrainerError::Config(
-                "torso body must be non-empty".to_string(),
-            ));
+            return Err(TrainerError::Config("torso body must be non-empty".to_string()));
         }
         if self.contact_bodies.is_empty() {
-            return Err(TrainerError::Config(
-                "contact_bodies must name at least one body".to_string(),
-            ));
+            return Err(TrainerError::Config("contact_bodies must name at least one body".to_string()));
         }
         let top = self.posture_top_body.trim();
         if top.is_empty() {
@@ -957,164 +928,103 @@ impl BalanceFeetCriterion {
         for name in &self.contact_bodies {
             let name = name.trim();
             if name.is_empty() {
-                return Err(TrainerError::Config(
-                    "contact_bodies must not contain an empty name".to_string(),
-                ));
+                return Err(TrainerError::Config("contact_bodies must not contain an empty name".to_string()));
             }
             if seen.contains(&name) {
-                return Err(TrainerError::Config(format!(
-                    "contact body {name} is listed twice"
-                )));
+                return Err(TrainerError::Config(format!("contact body {name} is listed twice")));
             }
             seen.push(name);
         }
         if !self.max_tilt_deg.is_finite() || self.max_tilt_deg <= 0.0 || self.max_tilt_deg > 90.0 {
-            return Err(TrainerError::Config(
-                "max_tilt_deg must be a finite value in (0, 90]".to_string(),
-            ));
+            return Err(TrainerError::Config("max_tilt_deg must be a finite value in (0, 90]".to_string()));
         }
         let positive = |value: f64| value.is_finite() && value > 0.0;
         let non_negative = |value: f64| value.is_finite() && value >= 0.0;
-        if !self.fall_tilt_deg.is_finite()
-            || !(self.fall_tilt_deg == 0.0
-                || (self.fall_tilt_deg > self.max_tilt_deg && self.fall_tilt_deg <= 180.0))
+        if !self.fall_tilt_deg.is_finite() || !(self.fall_tilt_deg == 0.0 || (self.fall_tilt_deg > self.max_tilt_deg && self.fall_tilt_deg <= 180.0))
         {
             return Err(TrainerError::Config(
                 "fall_tilt_deg must be 0 (off) or greater than max_tilt_deg and <= 180".to_string(),
             ));
         }
         if !self.min_height_fraction.is_finite()
-            || !(self.min_height_fraction == 0.0
-                || (self.min_height_fraction > 0.0 && self.min_height_fraction <= 1.0))
+            || !(self.min_height_fraction == 0.0 || (self.min_height_fraction > 0.0 && self.min_height_fraction <= 1.0))
         {
-            return Err(TrainerError::Config(
-                "min_height_fraction must be 0 (off) or in (0, 1]".to_string(),
-            ));
+            return Err(TrainerError::Config("min_height_fraction must be 0 (off) or in (0, 1]".to_string()));
         }
         if !self.lift_tolerance.is_finite() || !(0.0..=10.0).contains(&self.lift_tolerance) {
-            return Err(TrainerError::Config(
-                "lift_tolerance must be a finite value in [0, 10]".to_string(),
-            ));
+            return Err(TrainerError::Config("lift_tolerance must be a finite value in [0, 10]".to_string()));
         }
         if !self.over_assist_margin.is_finite() || !(0.0..=1.0).contains(&self.over_assist_margin) {
-            return Err(TrainerError::Config(
-                "over_assist_margin must be a finite value in [0, 1]".to_string(),
-            ));
+            return Err(TrainerError::Config("over_assist_margin must be a finite value in [0, 1]".to_string()));
         }
-        if !self.over_support_flag_fraction.is_finite()
-            || !(0.0..=1.0).contains(&self.over_support_flag_fraction)
-        {
+        if !self.over_support_flag_fraction.is_finite() || !(0.0..=1.0).contains(&self.over_support_flag_fraction) {
             return Err(TrainerError::Config(
                 "over_support_flag_fraction must be a finite value in [0, 1]".to_string(),
             ));
         }
         if !positive(self.fade_tau_s) {
-            return Err(TrainerError::Config(
-                "fade_tau_s must be finite and > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("fade_tau_s must be finite and > 0".to_string()));
         }
         if !positive(self.catch_tau_s) || self.catch_tau_s >= self.fade_tau_s {
-            return Err(TrainerError::Config(
-                "catch_tau_s must be finite, > 0 and < fade_tau_s".to_string(),
-            ));
+            return Err(TrainerError::Config("catch_tau_s must be finite, > 0 and < fade_tau_s".to_string()));
         }
         if !non_negative(self.hold_after_catch_s) {
-            return Err(TrainerError::Config(
-                "hold_after_catch_s must be finite and >= 0".to_string(),
-            ));
+            return Err(TrainerError::Config("hold_after_catch_s must be finite and >= 0".to_string()));
         }
         if !non_negative(self.cone_min_deg) || self.cone_min_deg >= self.max_tilt_deg {
-            return Err(TrainerError::Config(
-                "cone_min_deg must be finite, >= 0 and < max_tilt_deg".to_string(),
-            ));
+            return Err(TrainerError::Config("cone_min_deg must be finite, >= 0 and < max_tilt_deg".to_string()));
         }
-        if !self.loss_margin_fraction.is_finite()
-            || !(0.0..1.0).contains(&self.loss_margin_fraction)
-        {
-            return Err(TrainerError::Config(
-                "loss_margin_fraction must be a finite value in [0, 1)".to_string(),
-            ));
+        if !self.loss_margin_fraction.is_finite() || !(0.0..1.0).contains(&self.loss_margin_fraction) {
+            return Err(TrainerError::Config("loss_margin_fraction must be a finite value in [0, 1)".to_string()));
         }
         if !self.fail_tighten.is_finite() || !(0.0..=1.0).contains(&self.fail_tighten) {
-            return Err(TrainerError::Config(
-                "fail_tighten must be a finite value in [0, 1]".to_string(),
-            ));
+            return Err(TrainerError::Config("fail_tighten must be a finite value in [0, 1]".to_string()));
         }
         if self.loss_window == 0 {
             return Err(TrainerError::Config("loss_window must be >= 1".to_string()));
         }
         if self.own_average_window == 0 || self.own_average_warmup > self.own_average_window {
             return Err(TrainerError::Config(
-                "own_average_window must be >= 1 and own_average_warmup at most the window"
-                    .to_string(),
+                "own_average_window must be >= 1 and own_average_warmup at most the window".to_string(),
             ));
         }
-        if !self.baseline_percentile.is_finite()
-            || !(0.0..=100.0).contains(&self.baseline_percentile)
-        {
-            return Err(TrainerError::Config(
-                "baseline_percentile must be a finite value in [0, 100]".to_string(),
-            ));
+        if !self.baseline_percentile.is_finite() || !(0.0..=100.0).contains(&self.baseline_percentile) {
+            return Err(TrainerError::Config("baseline_percentile must be a finite value in [0, 100]".to_string()));
         }
-        if !self.own_average_pleasure.is_finite()
-            || !(self.own_average_pleasure > 0.0 && self.own_average_pleasure <= 1.0)
-        {
-            return Err(TrainerError::Config(
-                "own_average_pleasure must be a finite value in (0, 1]".to_string(),
-            ));
+        if !self.own_average_pleasure.is_finite() || !(self.own_average_pleasure > 0.0 && self.own_average_pleasure <= 1.0) {
+            return Err(TrainerError::Config("own_average_pleasure must be a finite value in (0, 1]".to_string()));
         }
         if !self.catch_threshold.is_finite() || !(0.0..=1.0).contains(&self.catch_threshold) {
-            return Err(TrainerError::Config(
-                "catch_threshold must be a finite value in [0, 1]".to_string(),
-            ));
+            return Err(TrainerError::Config("catch_threshold must be a finite value in [0, 1]".to_string()));
         }
         if !self.idle_fraction.is_finite() || !(0.0..=1.0).contains(&self.idle_fraction) {
-            return Err(TrainerError::Config(
-                "idle_fraction must be a finite value in [0, 1]".to_string(),
-            ));
+            return Err(TrainerError::Config("idle_fraction must be a finite value in [0, 1]".to_string()));
         }
         if !positive(self.lean_grace_s) {
-            return Err(TrainerError::Config(
-                "lean_grace_s must be finite and > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("lean_grace_s must be finite and > 0".to_string()));
         }
         if !positive(self.stance_grace_s) {
-            return Err(TrainerError::Config(
-                "stance_grace_s must be finite and > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("stance_grace_s must be finite and > 0".to_string()));
         }
-        if !self.standing_fraction_for_success.is_finite()
-            || self.standing_fraction_for_success <= 0.0
-            || self.standing_fraction_for_success > 1.0
-        {
+        if !self.standing_fraction_for_success.is_finite() || self.standing_fraction_for_success <= 0.0 || self.standing_fraction_for_success > 1.0 {
             return Err(TrainerError::Config(
                 "standing_fraction_for_success must be finite and in (0, 1]".to_string(),
             ));
         }
         if self.probe_every > MAX_PROBE_EVERY {
-            return Err(TrainerError::Config(format!(
-                "probe_every must be 0 (off) or at most {MAX_PROBE_EVERY}"
-            )));
+            return Err(TrainerError::Config(format!("probe_every must be 0 (off) or at most {MAX_PROBE_EVERY}")));
         }
         if !non_negative(self.fall_confirm_s) {
-            return Err(TrainerError::Config(
-                "fall_confirm_s must be finite and >= 0".to_string(),
-            ));
+            return Err(TrainerError::Config("fall_confirm_s must be finite and >= 0".to_string()));
         }
         if !positive(self.hold_s) {
-            return Err(TrainerError::Config(
-                "hold_s must be finite and > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("hold_s must be finite and > 0".to_string()));
         }
         if !positive(self.attempt_cap_s) {
-            return Err(TrainerError::Config(
-                "attempt_cap_s must be finite and > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("attempt_cap_s must be finite and > 0".to_string()));
         }
         if self.hold_s > self.attempt_cap_s {
-            return Err(TrainerError::Config(
-                "hold_s must be <= attempt_cap_s".to_string(),
-            ));
+            return Err(TrainerError::Config("hold_s must be <= attempt_cap_s".to_string()));
         }
         // An attempt ends at `hold_s` (success) or `attempt_cap_s`, and hold_s <= cap, so no
         // attempt can balance longer than `hold_s`: a larger threshold can never graduate.
@@ -1132,74 +1042,44 @@ impl BalanceFeetCriterion {
         }
         self.support_config().validate()?;
         if !non_negative(self.settle_s) {
-            return Err(TrainerError::Config(
-                "settle_s must be finite and >= 0".to_string(),
-            ));
+            return Err(TrainerError::Config("settle_s must be finite and >= 0".to_string()));
         }
         if !positive(self.burst_period_s) {
-            return Err(TrainerError::Config(
-                "burst_period_s must be finite and > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("burst_period_s must be finite and > 0".to_string()));
         }
         if !non_negative(self.support_deadband_deg) {
-            return Err(TrainerError::Config(
-                "support_deadband_deg must be finite and >= 0".to_string(),
-            ));
+            return Err(TrainerError::Config("support_deadband_deg must be finite and >= 0".to_string()));
         }
         if !non_negative(self.need_lookahead_s) {
-            return Err(TrainerError::Config(
-                "need_lookahead_s must be finite and >= 0".to_string(),
-            ));
+            return Err(TrainerError::Config("need_lookahead_s must be finite and >= 0".to_string()));
         }
         if !non_negative(self.perturb_interval_s) {
-            return Err(TrainerError::Config(
-                "perturb_interval_s must be finite and >= 0".to_string(),
-            ));
+            return Err(TrainerError::Config("perturb_interval_s must be finite and >= 0".to_string()));
         }
         if !non_negative(self.perturb_torque_nm) {
-            return Err(TrainerError::Config(
-                "perturb_torque_nm must be finite and >= 0".to_string(),
-            ));
+            return Err(TrainerError::Config("perturb_torque_nm must be finite and >= 0".to_string()));
         }
-        self.push_tracking
-            .validate()
-            .map_err(TrainerError::Config)?;
+        self.push_tracking.validate().map_err(TrainerError::Config)?;
         if !positive(self.perturb_duration_s) {
-            return Err(TrainerError::Config(
-                "perturb_duration_s must be finite and > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("perturb_duration_s must be finite and > 0".to_string()));
         }
         let strictly_positive = [
             ("support_com_height_m", self.support_com_height_m),
-            (
-                "support_rot_stiffness_nm_per_rad",
-                self.support_rot_stiffness_nm_per_rad,
-            ),
+            ("support_rot_stiffness_nm_per_rad", self.support_rot_stiffness_nm_per_rad),
         ];
         for (name, value) in strictly_positive {
             if value.is_some_and(|v| !positive(v)) {
-                return Err(TrainerError::Config(format!(
-                    "{name} must be finite and > 0"
-                )));
+                return Err(TrainerError::Config(format!("{name} must be finite and > 0")));
             }
         }
-        let damping = [(
-            "support_rot_damping_nm_s_per_rad",
-            self.support_rot_damping_nm_s_per_rad,
-        )];
+        let damping = [("support_rot_damping_nm_s_per_rad", self.support_rot_damping_nm_s_per_rad)];
         for (name, value) in damping {
             if value.is_some_and(|v| !non_negative(v)) {
-                return Err(TrainerError::Config(format!(
-                    "{name} must be finite and >= 0"
-                )));
+                return Err(TrainerError::Config(format!("{name} must be finite and >= 0")));
             }
         }
-        if !self.bws_max_fraction.is_finite()
-            || !(0.0..=MAX_BWS_FRACTION).contains(&self.bws_max_fraction)
-        {
-            return Err(TrainerError::Config(format!(
-                "bws_max_fraction must be in [0, {MAX_BWS_FRACTION}]"
-            )));
+        if !self.bws_max_fraction.is_finite() || !(0.0..=MAX_BWS_FRACTION).contains(&self.bws_max_fraction) {
+            return Err(TrainerError::Config(format!("bws_max_fraction must be in [0, {MAX_BWS_FRACTION}]")));
         }
         self.validate_harness()?;
         for event in &self.scheduled_events {
@@ -1228,64 +1108,29 @@ impl BalanceFeetCriterion {
         fraction("harness_load_tol", self.harness_load_tol, false, true)?;
         fraction("harness_sag_tol", self.harness_sag_tol, false, true)?;
         fraction("harness_sag_max", self.harness_sag_max, true, false)?;
-        fraction(
-            "harness_sag_fraction",
-            self.harness_sag_fraction,
-            true,
-            false,
-        )?;
-        fraction(
-            "harness_clearance_fraction",
-            self.harness_clearance_fraction,
-            false,
-            true,
-        )?;
+        fraction("harness_sag_fraction", self.harness_sag_fraction, true, false)?;
+        fraction("harness_clearance_fraction", self.harness_clearance_fraction, false, true)?;
         fraction("harness_seek_rate", self.harness_seek_rate, true, false)?;
-        fraction(
-            "harness_lift_fraction",
-            self.harness_lift_fraction,
-            false,
-            true,
-        )?;
-        fraction(
-            "harness_reward_floor",
-            self.harness_reward_floor,
-            false,
-            true,
-        )?;
+        fraction("harness_lift_fraction", self.harness_lift_fraction, false, true)?;
+        fraction("harness_reward_floor", self.harness_reward_floor, false, true)?;
         if let Some(min) = self.harness_stance_min_fraction {
             fraction("harness_stance_min_fraction", min, false, true)?;
         }
-        fraction(
-            "harness_relief_pleasure",
-            self.harness_relief_pleasure,
-            false,
-            true,
-        )?;
+        fraction("harness_relief_pleasure", self.harness_relief_pleasure, false, true)?;
         if !(self.harness_lift_s.is_finite() && self.harness_lift_s > 0.0) {
-            return Err(TrainerError::Config(
-                "harness_lift_s must be finite and > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("harness_lift_s must be finite and > 0".to_string()));
         }
         if !(self.harness_settle_s.is_finite() && self.harness_settle_s >= 0.0) {
-            return Err(TrainerError::Config(
-                "harness_settle_s must be finite and >= 0".to_string(),
-            ));
+            return Err(TrainerError::Config("harness_settle_s must be finite and >= 0".to_string()));
         }
         if !(self.harness_freeze_s.is_finite() && self.harness_freeze_s > 0.0) {
-            return Err(TrainerError::Config(
-                "harness_freeze_s must be finite and > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("harness_freeze_s must be finite and > 0".to_string()));
         }
         if !(self.harness_hold_s.is_finite() && self.harness_hold_s > 0.0) {
-            return Err(TrainerError::Config(
-                "harness_hold_s must be finite and > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("harness_hold_s must be finite and > 0".to_string()));
         }
         if self.harness_sag_max <= self.harness_sag_tol {
-            return Err(TrainerError::Config(
-                "harness_sag_max must be greater than harness_sag_tol".to_string(),
-            ));
+            return Err(TrainerError::Config("harness_sag_max must be greater than harness_sag_tol".to_string()));
         }
         Ok(())
     }
@@ -1303,27 +1148,16 @@ impl SupportConfig {
             ));
         }
         if !(self.step > 0.0 && self.step <= 1.0) {
-            return Err(TrainerError::Config(
-                "support_step must be in (0, 1]".to_string(),
-            ));
+            return Err(TrainerError::Config("support_step must be in (0, 1]".to_string()));
         }
         if !(self.graduate_success_rate > 0.0 && self.graduate_success_rate <= 1.0) {
-            return Err(TrainerError::Config(
-                "graduate_success_rate must be in (0, 1]".to_string(),
-            ));
+            return Err(TrainerError::Config("graduate_success_rate must be in (0, 1]".to_string()));
         }
         if self.attempts_per_level == 0 {
-            return Err(TrainerError::Config(
-                "attempts_per_level must be > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("attempts_per_level must be > 0".to_string()));
         }
-        if self
-            .graduate_balanced_s
-            .is_some_and(|s| !s.is_finite() || s <= 0.0)
-        {
-            return Err(TrainerError::Config(
-                "graduate_balanced_s must be finite and > 0".to_string(),
-            ));
+        if self.graduate_balanced_s.is_some_and(|s| !s.is_finite() || s <= 0.0) {
+            return Err(TrainerError::Config("graduate_balanced_s must be finite and > 0".to_string()));
         }
         Ok(())
     }
@@ -1529,13 +1363,9 @@ impl HarnessState {
     /// existed counts as hung from the torso.
     pub fn for_body(self, criterion: &BalanceFeetCriterion) -> Self {
         let key = harness_body_key(criterion.harness_body_name());
-        let legacy_ok =
-            self.body_key == 0 && criterion.harness_body_name() == criterion.torso_body.trim();
+        let legacy_ok = self.body_key == 0 && criterion.harness_body_name() == criterion.torso_body.trim();
         if self.body_key == key || legacy_ok {
-            Self {
-                body_key: key,
-                ..self
-            }
+            Self { body_key: key, ..self }
         } else {
             Self {
                 body_key: key,
@@ -1613,12 +1443,7 @@ pub struct HarnessSizing {
 /// Size the harness: `sag_len = harness_sag_fraction * h_stand`, `k_up = m g / sag_len`, `d_up`
 /// critically damped against `m`. Every reset hooks the body at full weight: the anchor starts
 /// at `h_reset + m g / k_up` (see [`HarnessSizing::hook_anchor_up_m`]).
-pub fn size_harness(
-    inputs: &SizingInputs,
-    h_stand_m: f64,
-    h_reset_m: f64,
-    criterion: &BalanceFeetCriterion,
-) -> Result<HarnessSizing, TrainerError> {
+pub fn size_harness(inputs: &SizingInputs, h_stand_m: f64, h_reset_m: f64, criterion: &BalanceFeetCriterion) -> Result<HarnessSizing, TrainerError> {
     size_harness_on(inputs, h_stand_m, h_stand_m, h_reset_m, criterion)
 }
 
@@ -1654,8 +1479,7 @@ pub fn size_harness_on(
     let sag_len_m = criterion.harness_sag_fraction * hook_stand_m;
     let weight_n = inputs.mass_kg * inputs.gravity;
     let k_up = weight_n / sag_len_m;
-    let k_horiz = HARNESS_HORIZ_STIFFNESS_FACTOR * HARNESS_HORIZ_FORCE_FRACTION * weight_n
-        / HARNESS_HORIZ_MAX_OFFSET_M;
+    let k_horiz = HARNESS_HORIZ_STIFFNESS_FACTOR * HARNESS_HORIZ_FORCE_FRACTION * weight_n / HARNESS_HORIZ_MAX_OFFSET_M;
     Ok(HarnessSizing {
         h_stand_m,
         hook_stand_m,
@@ -1739,20 +1563,10 @@ impl StanceSides {
 
     /// Split the contact bodies at the reset reading. The error is the reason the stance width is
     /// unavailable (a side is empty, or the controller did not report a position or heading).
-    pub fn from_reset(
-        contact_bodies: &[String],
-        torso: &str,
-        reading: &Measurement,
-    ) -> Result<Self, &'static str> {
-        let torso_body = reading
-            .bodies
-            .get(torso)
-            .ok_or("the measure reply has no torso body")?;
-        let axis0 = Self::lateral_axis(torso_body).ok_or(
-            "the torso has no defined heading (older controller pack, or forward along up)",
-        )?;
-        let torso_lateral = Self::lateral_of(torso_body, axis0)
-            .ok_or("the controller reports no body position (pos) for the torso")?;
+    pub fn from_reset(contact_bodies: &[String], torso: &str, reading: &Measurement) -> Result<Self, &'static str> {
+        let torso_body = reading.bodies.get(torso).ok_or("the measure reply has no torso body")?;
+        let axis0 = Self::lateral_axis(torso_body).ok_or("the torso has no defined heading (older controller pack, or forward along up)")?;
+        let torso_lateral = Self::lateral_of(torso_body, axis0).ok_or("the controller reports no body position (pos) for the torso")?;
         let (mut side_a, mut side_b) = (Vec::new(), Vec::new());
         for name in contact_bodies {
             let name = name.trim();
@@ -1800,15 +1614,8 @@ impl StanceSides {
     /// Mean lateral of side A minus that of side B, m, along the torso's current lateral axis
     /// (the reset axis when the torso reports no heading now).
     fn width_m(&self, torso: &str, reading: &Measurement) -> Option<f64> {
-        let axis = reading
-            .bodies
-            .get(torso)
-            .and_then(Self::lateral_axis)
-            .unwrap_or(self.axis0);
-        Some(
-            Self::mean_lateral(&self.side_a, reading, axis)?
-                - Self::mean_lateral(&self.side_b, reading, axis)?,
-        )
+        let axis = reading.bodies.get(torso).and_then(Self::lateral_axis).unwrap_or(self.axis0);
+        Some(Self::mean_lateral(&self.side_a, reading, axis)? - Self::mean_lateral(&self.side_b, reading, axis)?)
     }
 
     /// The width over the reset width: 1 at the reset stance, 0 with the feet in line, below 0
@@ -2043,15 +1850,7 @@ impl HarnessRun {
         tilt_deg: f64,
         foot_force_n: f64,
     ) -> HarnessSample {
-        self.step_with_stance(
-            sizing,
-            criterion,
-            dt_s,
-            torso_height_m,
-            tilt_deg,
-            foot_force_n,
-            None,
-        )
+        self.step_with_stance(sizing, criterion, dt_s, torso_height_m, tilt_deg, foot_force_n, None)
     }
 
     /// [`step`](Self::step) with the stance width over the reset stance width (`n_width`), when
@@ -2119,9 +1918,7 @@ impl HarnessRun {
                 self.seek = HarnessSeek::Wait;
             }
         }
-        if self.seek == HarnessSeek::Wait
-            && self.t_s >= criterion.harness_lift_s + criterion.harness_settle_s - 1.0e-9
-        {
+        if self.seek == HarnessSeek::Wait && self.t_s >= criterion.harness_lift_s + criterion.harness_settle_s - 1.0e-9 {
             self.seek = HarnessSeek::Down;
         }
         let threshold = self.state.load_target - criterion.harness_load_tol - 1.0e-9;
@@ -2129,8 +1926,7 @@ impl HarnessRun {
         // Freeze: the MEAN foot load over the last `harness_freeze_s` reaches the target minus the
         // tolerance (a bounce in the load does not stop the average). The anchor only lowers.
         if self.seek == HarnessSeek::Down {
-            self.freeze_window
-                .push(dt_s, load, false, criterion.harness_freeze_s);
+            self.freeze_window.push(dt_s, load, false, criterion.harness_freeze_s);
             if self
                 .freeze_window
                 .mean_if_full(criterion.harness_freeze_s)
@@ -2147,20 +1943,15 @@ impl HarnessRun {
         // throughout (a bad sample restarts the window).
         let mut step_earned = false;
         if self.seek == HarnessSeek::Frozen {
-            self.hold_window.push(
-                dt_s,
-                load,
-                sagging || tilt_bad || crossed,
-                criterion.harness_hold_s,
-            );
+            self.hold_window
+                .push(dt_s, load, sagging || tilt_bad || crossed, criterion.harness_hold_s);
             if self
                 .hold_window
                 .mean_if_full(criterion.harness_hold_s)
                 .is_some_and(|mean| mean >= threshold)
                 && self.state.load_target < 1.0 - 1.0e-9
             {
-                self.state.load_target =
-                    (self.state.load_target + criterion.harness_step_load).min(1.0);
+                self.state.load_target = (self.state.load_target + criterion.harness_step_load).min(1.0);
                 self.hold_window.clear();
                 self.freeze_window.clear();
                 step_earned = true;
@@ -2173,8 +1964,7 @@ impl HarnessRun {
         let mut relief = 0.0;
         let mut relief_kind = None;
         if relief_pending && !sagging {
-            self.relief_window
-                .push(dt_s, torso_height_m, crossed, criterion.harness_freeze_s);
+            self.relief_window.push(dt_s, torso_height_m, crossed, criterion.harness_freeze_s);
             let anchor_still = (self.state.anchor_up_m - anchor_before).abs() <= 1.0e-12;
             if !anchor_still {
                 self.relief_window.clear();
@@ -2196,15 +1986,14 @@ impl HarnessRun {
         // the same burst goes first; this one waits a burst.
         if relief_on && self.cross_open && !crossed && relief_kind.is_none() {
             if let (Some(n), Some(min)) = (n_width, stance_min) {
-                self.uncross_window
-                    .push(dt_s, n, false, criterion.harness_freeze_s);
+                self.uncross_window.push(dt_s, n, false, criterion.harness_freeze_s);
                 if self
                     .uncross_window
                     .mean_if_full(criterion.harness_freeze_s)
                     .is_some_and(|mean| mean >= min)
                 {
-                    relief = (criterion.harness_relief_pleasure * self.cross_max.min(1.0))
-                        .min(HARNESS_UNCROSS_RELIEF_OF_FIRST_PAIN * self.cross_first);
+                    relief =
+                        (criterion.harness_relief_pleasure * self.cross_max.min(1.0)).min(HARNESS_UNCROSS_RELIEF_OF_FIRST_PAIN * self.cross_first);
                     relief_kind = Some(ReliefKind::Uncross);
                     self.cross_open = false;
                     self.uncross_window.clear();
@@ -2459,11 +2248,7 @@ impl AdaptiveAssist {
             a_slow: clamp(state.a_slow, criterion.support_start),
             hold_left_s: 0.0,
             loss_tilts_deg: if same_posture {
-                state
-                    .loss_tilts_deg
-                    .into_iter()
-                    .filter(|tilt| tilt.is_finite() && *tilt >= 0.0)
-                    .collect()
+                state.loss_tilts_deg.into_iter().filter(|tilt| tilt.is_finite() && *tilt >= 0.0).collect()
             } else {
                 Vec::new()
             },
@@ -2471,9 +2256,7 @@ impl AdaptiveAssist {
             cone_min_clamped: false,
         };
         assist.trim_losses(criterion);
-        assist.cone_min_clamped = assist
-            .effective_max_raw(criterion)
-            .is_some_and(|raw| raw < criterion.cone_min_deg);
+        assist.cone_min_clamped = assist.effective_max_raw(criterion).is_some_and(|raw| raw < criterion.cone_min_deg);
         assist
     }
 
@@ -2552,9 +2335,7 @@ impl AdaptiveAssist {
     /// `cone_min_deg`.
     pub fn effective_max_deg(&self, criterion: &BalanceFeetCriterion) -> f64 {
         let max = criterion.max_tilt_deg;
-        let limit = self
-            .effective_max_raw(criterion)
-            .map_or(max, |raw| raw.min(max));
+        let limit = self.effective_max_raw(criterion).map_or(max, |raw| raw.min(max));
         limit.max(criterion.cone_min_deg)
     }
 
@@ -2571,9 +2352,7 @@ impl AdaptiveAssist {
     pub fn success_window(&mut self, criterion: &BalanceFeetCriterion) {
         let share = 1.0 - (-criterion.hold_s / criterion.fade_tau_s).exp();
         self.a_slow += (self.a - self.a_slow) * share;
-        self.a_slow = self
-            .a_slow
-            .clamp(criterion.support_min, criterion.support_start);
+        self.a_slow = self.a_slow.clamp(criterion.support_min, criterion.support_start);
     }
 
     /// A lean past the cone outlasted `lean_grace_s` without a loss: `a_slow` moves toward 1
@@ -2581,10 +2360,7 @@ impl AdaptiveAssist {
     pub fn lean_retighten(&mut self, criterion: &BalanceFeetCriterion) {
         let tightened = self.a_slow + (1.0 - self.a_slow) * criterion.fail_tighten;
         self.a_slow = tightened.clamp(criterion.support_min, criterion.support_start);
-        self.a = self
-            .a
-            .max(self.a_slow)
-            .clamp(criterion.support_min, criterion.support_start);
+        self.a = self.a.max(self.a_slow).clamp(criterion.support_min, criterion.support_start);
         self.hold_left_s = 0.0;
     }
 
@@ -2592,44 +2368,25 @@ impl AdaptiveAssist {
     /// stance went (`loss_tilt_deg`, when known) and tightens the assist: `a_slow` moves toward
     /// 1 by `fail_tighten`, `a` rises to it, and the next attempt starts there. Other outcomes
     /// change nothing.
-    pub fn record_attempt_end(
-        &mut self,
-        criterion: &BalanceFeetCriterion,
-        outcome: BalanceAttemptOutcome,
-        loss_tilt_deg: Option<f64>,
-    ) {
-        if !matches!(
-            outcome,
-            BalanceAttemptOutcome::Fell | BalanceAttemptOutcome::LostStance
-        ) {
+    pub fn record_attempt_end(&mut self, criterion: &BalanceFeetCriterion, outcome: BalanceAttemptOutcome, loss_tilt_deg: Option<f64>) {
+        if !matches!(outcome, BalanceAttemptOutcome::Fell | BalanceAttemptOutcome::LostStance) {
             return;
         }
         if let Some(tilt) = loss_tilt_deg.filter(|t| t.is_finite() && *t >= 0.0) {
             self.loss_tilts_deg.push(tilt);
             self.trim_losses(criterion);
         }
-        if self
-            .effective_max_raw(criterion)
-            .is_some_and(|raw| raw < criterion.cone_min_deg)
-        {
+        if self.effective_max_raw(criterion).is_some_and(|raw| raw < criterion.cone_min_deg) {
             self.cone_min_clamped = true;
         }
         let tightened = self.a_slow + (1.0 - self.a_slow) * criterion.fail_tighten;
         self.a_slow = tightened.clamp(criterion.support_min, criterion.support_start);
-        self.a = self
-            .a
-            .max(self.a_slow)
-            .clamp(criterion.support_min, criterion.support_start);
+        self.a = self.a.max(self.a_slow).clamp(criterion.support_min, criterion.support_start);
         self.hold_left_s = 0.0;
     }
 
     /// One update from the predicted tilt (degrees) of `bursts` elapsed bursts (normally 1).
-    pub fn step(
-        &mut self,
-        criterion: &BalanceFeetCriterion,
-        predicted_deg: f64,
-        bursts: u32,
-    ) -> AdaptiveStep {
+    pub fn step(&mut self, criterion: &BalanceFeetCriterion, predicted_deg: f64, bursts: u32) -> AdaptiveStep {
         let dt = criterion.burst_period_s * f64::from(bursts.max(1));
         let cone = self.cone_deg(criterion);
         let span = self.effective_max_deg(criterion) - cone;
@@ -2675,53 +2432,29 @@ impl AdaptiveAssist {
 /// swinging back toward upright therefore predicts less than its current tilt and one tipping
 /// further predicts more. Without the tilt vector (older controllers) it falls back to
 /// `tilt + lookahead * |omega_xy|`, which counts the swing in any direction as tipping.
-pub fn predicted_tilt_deg(
-    tilt_rad: f64,
-    tilt_vec: Option<[f64; 2]>,
-    ang_vel: [f64; 3],
-    lookahead_s: f64,
-) -> f64 {
+pub fn predicted_tilt_deg(tilt_rad: f64, tilt_vec: Option<[f64; 2]>, ang_vel: [f64; 3], lookahead_s: f64) -> f64 {
     match tilt_vec.filter(|r| r.iter().all(|v| v.is_finite())) {
-        Some([rx, ry]) => (rx - lookahead_s * ang_vel[0])
-            .hypot(ry - lookahead_s * ang_vel[1])
-            .to_degrees(),
+        Some([rx, ry]) => (rx - lookahead_s * ang_vel[0]).hypot(ry - lookahead_s * ang_vel[1]).to_degrees(),
         None => (tilt_rad + lookahead_s * ang_vel[0].hypot(ang_vel[1])).to_degrees(),
     }
 }
 
 /// The head-over-feet reading of one `measure` reply: the support centre is the mean CoM of the
 /// contact bodies touching now (all of them when none touch), the top is the posture top body.
-pub fn measure_posture(
-    reading: &Measurement,
-    criterion: &BalanceFeetCriterion,
-) -> Result<PostureReading, TrainerError> {
+pub fn measure_posture(reading: &Measurement, criterion: &BalanceFeetCriterion) -> Result<PostureReading, TrainerError> {
     let com_of = |name: &str| -> Result<[f64; 3], TrainerError> {
-        reading
-            .bodies
-            .get(name.trim())
-            .and_then(|body| body.com)
-            .ok_or_else(|| {
-                TrainerError::Runtime(format!(
-                    "the posture tilt needs the position of {}: the measure reply has no com for it",
-                    name.trim()
-                ))
-            })
+        reading.bodies.get(name.trim()).and_then(|body| body.com).ok_or_else(|| {
+            TrainerError::Runtime(format!(
+                "the posture tilt needs the position of {}: the measure reply has no com for it",
+                name.trim()
+            ))
+        })
     };
-    let feet = criterion
-        .contact_bodies
-        .iter()
-        .map(|name| com_of(name))
-        .collect::<Result<Vec<_>, _>>()?;
-    let touching: Vec<bool> = reading
-        .contacts
-        .iter()
-        .take(feet.len())
-        .map(|set| set.touching)
-        .collect();
+    let feet = criterion.contact_bodies.iter().map(|name| com_of(name)).collect::<Result<Vec<_>, _>>()?;
+    let touching: Vec<bool> = reading.contacts.iter().take(feet.len()).map(|set| set.touching).collect();
     let top = com_of(&criterion.posture_top_body)?;
-    let centre = support_centre(&feet, &touching).ok_or_else(|| {
-        TrainerError::Runtime("the posture tilt needs at least one contact body".to_string())
-    })?;
+    let centre =
+        support_centre(&feet, &touching).ok_or_else(|| TrainerError::Runtime("the posture tilt needs at least one contact body".to_string()))?;
     posture_reading(centre, top).ok_or_else(|| {
         TrainerError::Runtime(format!(
             "posture top body {} sits at the support centre: no line to measure",
@@ -3060,32 +2793,20 @@ impl ObserveTrack {
                 forward: p.forward_deg,
                 left: p.left_deg,
             },
-            None => sample
-                .stability
-                .as_ref()
-                .map(StabilitySample::tilt_components_deg)
-                .unwrap_or_default(),
+            None => sample.stability.as_ref().map(StabilitySample::tilt_components_deg).unwrap_or_default(),
         };
     }
 
     /// The measures of the finished attempt `record`, against `allowed_angle_deg` (must be > 0).
-    pub fn measures(
-        &self,
-        record: &BalanceAttemptRecord,
-        allowed_angle_deg: f64,
-    ) -> ObserveBodyMeasures {
+    pub fn measures(&self, record: &BalanceAttemptRecord, allowed_angle_deg: f64) -> ObserveBodyMeasures {
         let finite = |v: f64| v.is_finite().then_some(v);
         let lean = self.fall_lean(allowed_angle_deg);
         ObserveBodyMeasures {
             allowed_angle_deg,
             time_to_limit_s: self.time_to_limit_s,
             peak_tilt_fraction: self.peak_tilt_deg / allowed_angle_deg,
-            tilt_sway_fraction: record
-                .tilt_sway_deg
-                .and_then(|deg| finite(deg / allowed_angle_deg)),
-            wobble_fraction_per_s: record
-                .wobble_rad_s
-                .and_then(|rad_s| finite(rad_s / allowed_angle_deg.to_radians())),
+            tilt_sway_fraction: record.tilt_sway_deg.and_then(|deg| finite(deg / allowed_angle_deg)),
+            wobble_fraction_per_s: record.wobble_rad_s.and_then(|rad_s| finite(rad_s / allowed_angle_deg.to_radians())),
             fall_forward_fraction: lean.forward_fraction,
             fall_left_fraction: lean.left_fraction,
             fall_direction_deg: lean.direction_deg,
@@ -3097,11 +2818,8 @@ impl ObserveTrack {
     pub fn fall_lean(&self, allowed_angle_deg: f64) -> FallLean {
         let fall = self.last_tilt_deg > allowed_angle_deg;
         let lean = |deg: Option<f64>| {
-            deg.filter(|_| fall).and_then(|deg| {
-                (deg / allowed_angle_deg)
-                    .is_finite()
-                    .then(|| deg / allowed_angle_deg)
-            })
+            deg.filter(|_| fall)
+                .and_then(|deg| (deg / allowed_angle_deg).is_finite().then(|| deg / allowed_angle_deg))
         };
         let forward = lean(self.last_lean.forward);
         let left = lean(self.last_lean.left);
@@ -3241,12 +2959,8 @@ impl SupportUseCounts {
         };
         Self {
             samples: self.samples.saturating_add(bursts),
-            carried: self
-                .carried
-                .saturating_add(if carried { bursts } else { 0 }),
-            over_assist: self
-                .over_assist
-                .saturating_add(if over { bursts } else { 0 }),
+            carried: self.carried.saturating_add(if carried { bursts } else { 0 }),
+            over_assist: self.over_assist.saturating_add(if over { bursts } else { 0 }),
         }
     }
 
@@ -3272,20 +2986,13 @@ impl SupportUseCounts {
 /// Whether the support carried the body and whether it over-assisted at one sample, as
 /// `(carried, over_assist)`. `None` when the sample is not scored: settling, or no support.
 /// `level` is the effective support level.
-pub fn support_use_flags(
-    sample: &BalanceSample,
-    criterion: &BalanceFeetCriterion,
-    reset_height_m: Option<f64>,
-    level: f64,
-) -> Option<(bool, bool)> {
+pub fn support_use_flags(sample: &BalanceSample, criterion: &BalanceFeetCriterion, reset_height_m: Option<f64>, level: f64) -> Option<(bool, bool)> {
     if sample.settling || level.is_nan() || level <= 0.0 {
         return None;
     }
     let reset = reset_height_m.filter(|reset| *reset > 0.0);
     let torso_low = match (sample.torso_height_m, reset) {
-        (Some(now), Some(reset)) => {
-            criterion.min_height_fraction > 0.0 && now < criterion.min_height_fraction * reset
-        }
+        (Some(now), Some(reset)) => criterion.min_height_fraction > 0.0 && now < criterion.min_height_fraction * reset,
         _ => false,
     };
     let feet_off_body_up = !criterion.contacts_satisfied(&sample.contacts) && !torso_low;
@@ -3526,10 +3233,7 @@ impl ModelInfo {
             .iter()
             .filter_map(|entry| match entry {
                 serde_json::Value::String(name) => Some(name.clone()),
-                serde_json::Value::Object(map) => map
-                    .get("name")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_string),
+                serde_json::Value::Object(map) => map.get("name").and_then(serde_json::Value::as_str).map(str::to_string),
                 _ => None,
             })
             .filter(|name| !name.is_empty())
@@ -3614,36 +3318,22 @@ pub fn gains_for(inputs: &SizingInputs, criterion: &BalanceFeetCriterion) -> Spr
         gains.k_rot = 0.0;
         gains.d_rot = 0.0;
     }
-    gains.gravity_comp = if criterion.is_harness() {
-        0.0
-    } else {
-        criterion.bws_max_fraction
-    };
+    gains.gravity_comp = if criterion.is_harness() { 0.0 } else { criterion.bws_max_fraction };
     gains
 }
 
 /// Sizing inputs from the model and the measured CoM height `h0_m`. Every quantity must be
 /// positive; the error names the one that is not. Only the inputs the sizing formulas use are
 /// checked; `i_min` and `i_own_min` are recorded as measured (a massless torso is allowed).
-pub fn sizing_inputs(
-    info: &ModelInfo,
-    torso_body: &str,
-    h0_m: f64,
-) -> Result<SizingInputs, TrainerError> {
-    let torso = info.body(torso_body).ok_or_else(|| {
-        TrainerError::Config(format!(
-            "torso body {torso_body} is not in the loaded model"
-        ))
-    })?;
+pub fn sizing_inputs(info: &ModelInfo, torso_body: &str, h0_m: f64) -> Result<SizingInputs, TrainerError> {
+    let torso = info
+        .body(torso_body)
+        .ok_or_else(|| TrainerError::Config(format!("torso body {torso_body} is not in the loaded model")))?;
     let root = if torso.root_name.is_empty() {
         torso
     } else {
-        info.body(&torso.root_name).ok_or_else(|| {
-            TrainerError::Runtime(format!(
-                "root body {} of {torso_body} is missing from get_model_info",
-                torso.root_name
-            ))
-        })?
+        info.body(&torso.root_name)
+            .ok_or_else(|| TrainerError::Runtime(format!("root body {} of {torso_body} is missing from get_model_info", torso.root_name)))?
     };
     let gravity = info.gravity.iter().map(|g| g * g).sum::<f64>().sqrt();
     let min3 = |v: [f64; 3]| v.iter().copied().fold(f64::INFINITY, f64::min);
@@ -3664,9 +3354,7 @@ pub fn sizing_inputs(
         ("physics timestep", inputs.dt_s),
     ] {
         if !value.is_finite() || value <= 0.0 {
-            return Err(TrainerError::Runtime(format!(
-                "cannot size the support spring: {name} is {value}"
-            )));
+            return Err(TrainerError::Runtime(format!("cannot size the support spring: {name} is {value}")));
         }
     }
     Ok(inputs)
@@ -3835,10 +3523,7 @@ where
         serde_json::Value::Null => {}
         serde_json::Value::Object(map) => {
             for (name, entry) in map {
-                out.insert(
-                    name,
-                    serde_json::from_value(entry).map_err(D::Error::custom)?,
-                );
+                out.insert(name, serde_json::from_value(entry).map_err(D::Error::custom)?);
             }
         }
         serde_json::Value::Array(entries) => {
@@ -3849,10 +3534,7 @@ where
                     .and_then(serde_json::Value::as_str)
                     .ok_or_else(|| D::Error::custom("entry has no name"))?
                     .to_string();
-                out.insert(
-                    name,
-                    serde_json::from_value(entry).map_err(D::Error::custom)?,
-                );
+                out.insert(name, serde_json::from_value(entry).map_err(D::Error::custom)?);
             }
         }
         _ => return Err(D::Error::custom("expected an object or an array")),
@@ -3863,11 +3545,7 @@ where
 impl Measurement {
     /// Mean height of every contact point of every set, if any point exists.
     pub fn mean_contact_height(&self) -> Option<f64> {
-        let heights: Vec<f64> = self
-            .contacts
-            .iter()
-            .flat_map(|set| set.points.iter().map(|point| point[2]))
-            .collect();
+        let heights: Vec<f64> = self.contacts.iter().flat_map(|set| set.points.iter().map(|point| point[2])).collect();
         if heights.is_empty() {
             None
         } else {
@@ -4028,25 +3706,14 @@ pub struct WalkVerdict {
 }
 
 /// Heading error in degrees for a displacement, or `None` while it is too short to trust.
-pub fn walk_heading_error_deg(
-    forward_m: f64,
-    lateral_m: f64,
-    reset_height_m: Option<f64>,
-) -> Option<f64> {
+pub fn walk_heading_error_deg(forward_m: f64, lateral_m: f64, reset_height_m: Option<f64>) -> Option<f64> {
     let height = reset_height_m.filter(|h| h.is_finite() && *h > 0.0)?;
     let displacement = forward_m.hypot(lateral_m);
-    (displacement >= WALK_MIN_HEADING_DISPLACEMENT_HEIGHTS * height - 1.0e-12)
-        .then(|| lateral_m.abs().atan2(forward_m).to_degrees())
+    (displacement >= WALK_MIN_HEADING_DISPLACEMENT_HEIGHTS * height - 1.0e-12).then(|| lateral_m.abs().atan2(forward_m).to_degrees())
 }
 
 /// Fold one counted, scored burst into the walk accumulator. `bursts` are the scored bursts so far.
-fn walk_add(
-    acc: &WalkAccum,
-    reading: &WalkReading,
-    contacts: &[bool],
-    bursts: u32,
-    hold_bursts: u32,
-) -> WalkAccum {
+fn walk_add(acc: &WalkAccum, reading: &WalkReading, contacts: &[bool], bursts: u32, hold_bursts: u32) -> WalkAccum {
     let mut next = acc.clone();
     next.history.push_back((bursts, reading.forward_m));
     while next.history.len() >= 2 && next.history[1].0.saturating_add(hold_bursts) <= bursts {
@@ -4089,22 +3756,14 @@ fn walk_verdict(
     let (rule_met, window_speed) = match goal.distance_m {
         Some(distance) => {
             let elapsed = f64::from(bursts) * period;
-            (
-                forward >= distance,
-                (elapsed > 0.0).then(|| forward / elapsed),
-            )
+            (forward >= distance, (elapsed > 0.0).then(|| forward / elapsed))
         }
         None => {
             // The last `hold_s` seconds, which an upright run of that length covers in full.
             let hold_bursts = criterion.hold_bursts();
-            let anchor = bursts.checked_sub(hold_bursts).and_then(|target| {
-                acc.history
-                    .iter()
-                    .rev()
-                    .find(|(at, _)| *at <= target)
-                    .copied()
-                    .or(Some((0, 0.0)))
-            });
+            let anchor = bursts
+                .checked_sub(hold_bursts)
+                .and_then(|target| acc.history.iter().rev().find(|(at, _)| *at <= target).copied().or(Some((0, 0.0))));
             let speed = anchor.and_then(|(at, then)| {
                 let window_s = f64::from(bursts - at) * period;
                 (window_s > 0.0).then(|| (forward - then) / window_s)
@@ -4114,9 +3773,7 @@ fn walk_verdict(
     };
     let heading = walk_heading_error_deg(forward, acc.last_lateral_m, reset_height_m);
     let success = rule_met
-        && window_speed.is_some_and(|v| {
-            v >= goal.min_speed_m_s() - 1.0e-12 && v <= goal.max_speed_m_s() + 1.0e-12
-        })
+        && window_speed.is_some_and(|v| v >= goal.min_speed_m_s() - 1.0e-12 && v <= goal.max_speed_m_s() + 1.0e-12)
         && heading.is_some_and(|h| h <= goal.heading_tolerance_deg + 1.0e-12);
     WalkVerdict {
         rule_met,
@@ -4137,11 +3794,7 @@ fn walk_stats(
 ) -> WalkAttemptStats {
     let verdict = walk_verdict(goal, criterion, acc, bursts, holding_bursts, reset_height_m);
     let elapsed = f64::from(bursts) * criterion.burst_period_s;
-    let mean_speed = if elapsed > 0.0 {
-        acc.last_forward_m / elapsed
-    } else {
-        0.0
-    };
+    let mean_speed = if elapsed > 0.0 { acc.last_forward_m / elapsed } else { 0.0 };
     let pairs = acc.touchdown_pairs;
     WalkAttemptStats {
         forward_m: acc.last_forward_m,
@@ -4151,13 +3804,8 @@ fn walk_stats(
         speed_error_fraction: (mean_speed - goal.speed_m_s) / goal.speed_m_s,
         heading_error_deg: verdict.heading_error_deg,
         steps: acc.steps,
-        step_rate_hz: if elapsed > 0.0 {
-            f64::from(acc.steps) / elapsed
-        } else {
-            0.0
-        },
-        alternation_fraction: (criterion.contact_bodies.len() >= 2 && pairs > 0)
-            .then(|| f64::from(acc.alternations) / f64::from(pairs)),
+        step_rate_hz: if elapsed > 0.0 { f64::from(acc.steps) / elapsed } else { 0.0 },
+        alternation_fraction: (criterion.contact_bodies.len() >= 2 && pairs > 0).then(|| f64::from(acc.alternations) / f64::from(pairs)),
     }
 }
 
@@ -4209,10 +3857,7 @@ fn tilt_components_of(vec: [f64; 2], yaw_rad: Option<f64>) -> TiltComponentsDeg 
     let (forward, left) = match yaw_rad {
         Some(yaw) => {
             let (sin, cos) = yaw.sin_cos();
-            (
-                Some((-(-rx * sin + ry * cos)).to_degrees()),
-                Some((rx * cos + ry * sin).to_degrees()),
-            )
+            (Some((-(-rx * sin + ry * cos)).to_degrees()), Some((rx * cos + ry * sin).to_degrees()))
         }
         None => (None, None),
     };
@@ -4271,10 +3916,7 @@ pub struct LiveBalanceReading {
     pub physics_steps: u64,
 }
 
-fn posture_sample_of(
-    reply: &Measurement,
-    criterion: &BalanceFeetCriterion,
-) -> Option<PostureSample> {
+fn posture_sample_of(reply: &Measurement, criterion: &BalanceFeetCriterion) -> Option<PostureSample> {
     let posture = measure_posture(reply, criterion).ok()?;
     let yaw = reply
         .bodies
@@ -4286,20 +3928,13 @@ fn posture_sample_of(
 
 /// The reset pose of a `measure` reply taken in the same operation as a reset: the posture line
 /// and heading the runner latches on an attempt's first sample. `None` for a partial setup.
-pub fn latch_reference(
-    reply: &Measurement,
-    criterion: &BalanceFeetCriterion,
-) -> Option<LeanReference> {
+pub fn latch_reference(reply: &Measurement, criterion: &BalanceFeetCriterion) -> Option<LeanReference> {
     posture_sample_of(reply, criterion)?.reference
 }
 
 /// The live readout of one `measure` reply against the current reset pose (`None`: not latched,
 /// so the scored tilt is the absolute one, as in the runner before a pose is latched).
-pub fn live_balance_reading(
-    reply: &Measurement,
-    criterion: &BalanceFeetCriterion,
-    reference: Option<&LeanReference>,
-) -> LiveBalanceReading {
+pub fn live_balance_reading(reply: &Measurement, criterion: &BalanceFeetCriterion, reference: Option<&LeanReference>) -> LiveBalanceReading {
     let sample = posture_sample_of(reply, criterion).map(|mut sample| {
         if reference.is_some() {
             sample.score_from(reference);
@@ -4318,12 +3953,8 @@ pub fn live_balance_reading(
     LiveBalanceReading {
         scored_tilt_deg: sample.map(|s| s.relative_tilt_deg.unwrap_or(s.tilt_deg)),
         absolute_tilt_deg: sample.map(|s| s.tilt_deg),
-        torso_tilt_deg: reply
-            .bodies
-            .get(criterion.torso_body.trim())
-            .map(|body| body.tilt_rad.to_degrees()),
-        all_contacts_touch: !contacts.is_empty()
-            && contacts.iter().all(|row| row.touching == Some(true)),
+        torso_tilt_deg: reply.bodies.get(criterion.torso_body.trim()).map(|body| body.tilt_rad.to_degrees()),
+        all_contacts_touch: !contacts.is_empty() && contacts.iter().all(|row| row.touching == Some(true)),
         contacts,
         reference_latched: reference.is_some() && sample.is_some(),
         episode_id: reply.episode_id,
@@ -4424,20 +4055,13 @@ impl LeanReference {
             let k = angle_rad / sin_a;
             [cross[0] * k, cross[1] * k, cross[2] * k]
         };
-        RelativeLean {
-            angle_rad,
-            rotation_rad,
-        }
+        RelativeLean { angle_rad, rotation_rad }
     }
 }
 
 /// Predicted tilt, degrees, of a relative lean carried forward by the torso's swing: the
 /// rotation vector moves by `-ang_vel` (horizontal) over `lookahead_s`.
-pub fn predicted_relative_tilt_deg(
-    lean: &RelativeLean,
-    ang_vel: [f64; 3],
-    lookahead_s: f64,
-) -> f64 {
+pub fn predicted_relative_tilt_deg(lean: &RelativeLean, ang_vel: [f64; 3], lookahead_s: f64) -> f64 {
     let [rx, ry, rz] = lean.rotation_rad;
     (rx - lookahead_s * ang_vel[0])
         .hypot(ry - lookahead_s * ang_vel[1])
@@ -4473,12 +4097,7 @@ pub fn support_centre(positions: &[[f64; 3]], touching: &[bool]) -> Option<[f64;
     let mean = |keep: &dyn Fn(usize) -> bool| {
         let mut sum = [0.0; 3];
         let mut n = 0.0;
-        for p in positions
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| keep(*i))
-            .map(|(_, p)| p)
-        {
+        for p in positions.iter().enumerate().filter(|(i, _)| keep(*i)).map(|(_, p)| p) {
             for k in 0..3 {
                 sum[k] += p[k];
             }
@@ -4597,22 +4216,10 @@ impl StabilityAccum {
             next.wobble_sq_sum += w * v * v;
         }
         if let Some(t) = r.tilt_vec_rad.filter(|t| t.iter().all(|v| v.is_finite())) {
-            welford2(
-                &mut next.tilt_weight,
-                &mut next.tilt_mean,
-                &mut next.tilt_m2,
-                t,
-                w,
-            );
+            welford2(&mut next.tilt_weight, &mut next.tilt_mean, &mut next.tilt_m2, t, w);
         }
         if let Some(c) = r.com_xy_m.filter(|c| c.iter().all(|v| v.is_finite())) {
-            welford2(
-                &mut next.com_weight,
-                &mut next.com_mean,
-                &mut next.com_m2,
-                c,
-                w,
-            );
+            welford2(&mut next.com_weight, &mut next.com_mean, &mut next.com_m2, c, w);
         }
         next
     }
@@ -4624,19 +4231,14 @@ impl StabilityAccum {
 
     /// RMS deviation of the tilt vector from its mean, degrees.
     pub fn tilt_sway_deg(&self) -> Option<f64> {
-        (self.tilt_weight > 0.0).then(|| {
-            ((self.tilt_m2[0] + self.tilt_m2[1]).max(0.0) / self.tilt_weight)
-                .sqrt()
-                .to_degrees()
-        })
+        (self.tilt_weight > 0.0).then(|| ((self.tilt_m2[0] + self.tilt_m2[1]).max(0.0) / self.tilt_weight).sqrt().to_degrees())
     }
 
     /// RMS horizontal CoM deviation from its mean over `reset_height_m`. Absent without a
     /// positive reset height.
     pub fn com_sway_fraction(&self, reset_height_m: Option<f64>) -> Option<f64> {
         let reset = reset_height_m.filter(|h| h.is_finite() && *h > 0.0)?;
-        (self.com_weight > 0.0)
-            .then(|| ((self.com_m2[0] + self.com_m2[1]).max(0.0) / self.com_weight).sqrt() / reset)
+        (self.com_weight > 0.0).then(|| ((self.com_m2[0] + self.com_m2[1]).max(0.0) / self.com_weight).sqrt() / reset)
     }
 }
 
@@ -4645,8 +4247,7 @@ impl BalanceSample {
     /// the posture tilt from the reset pose, the absolute posture tilt before a reset line is
     /// latched, or the torso tilt for a sample that carries no posture.
     pub fn scored_tilt_deg(&self) -> f64 {
-        self.posture
-            .map_or(self.tilt_deg, |p| p.relative_tilt_deg.unwrap_or(p.tilt_deg))
+        self.posture.map_or(self.tilt_deg, |p| p.relative_tilt_deg.unwrap_or(p.tilt_deg))
     }
 
     /// Posture tilt from world vertical (not from the reset pose), degrees.
@@ -4675,13 +4276,7 @@ impl BalanceSample {
 /// Predicted tilt fraction `min(1, predicted_tilt / max_tilt)`, with the prediction of
 /// [`predicted_tilt_deg`] (along the lean when `tilt_vec` is given, else the old
 /// `tilt + lookahead * |omega_xy|`), so need and the cone test agree.
-pub fn support_need(
-    tilt_rad: f64,
-    tilt_vec: Option<[f64; 2]>,
-    ang_vel: [f64; 3],
-    max_tilt_deg: f64,
-    lookahead_s: f64,
-) -> f64 {
+pub fn support_need(tilt_rad: f64, tilt_vec: Option<[f64; 2]>, ang_vel: [f64; 3], max_tilt_deg: f64, lookahead_s: f64) -> f64 {
     (predicted_tilt_deg(tilt_rad, tilt_vec, ang_vel, lookahead_s) / max_tilt_deg).clamp(0.0, 1.0)
 }
 
@@ -4835,15 +4430,9 @@ pub fn upright_goal_features() -> [f64; 3] {
 /// Upright (standing) needs all of: tilt inside `max_tilt_deg`; every contact body down; when
 /// `only_contacts_touch`, no other body touching the world; when `min_height_fraction > 0`, torso
 /// height (CoM z above world z) at least `min_height_fraction * reset_height_m`.
-pub fn non_upright_reasons(
-    sample: &BalanceSample,
-    criterion: &BalanceFeetCriterion,
-    reset_height_m: Option<f64>,
-) -> NonUprightReasons {
+pub fn non_upright_reasons(sample: &BalanceSample, criterion: &BalanceFeetCriterion, reset_height_m: Option<f64>) -> NonUprightReasons {
     let too_low = match (sample.torso_height_m, reset_height_m) {
-        (Some(now), Some(reset)) if criterion.min_height_fraction > 0.0 && reset > 0.0 => {
-            now < criterion.min_height_fraction * reset
-        }
+        (Some(now), Some(reset)) if criterion.min_height_fraction > 0.0 && reset > 0.0 => now < criterion.min_height_fraction * reset,
         _ => false,
     };
     NonUprightReasons {
@@ -4860,11 +4449,7 @@ pub fn non_upright_reasons(
 /// is off the floor, another body is touching, or the torso is below `min_height_fraction` of
 /// the reset height; see [`non_upright_reasons`]). Otherwise `tilt_deg / max_tilt_deg`, clamped
 /// to `[0, 1]`.
-pub fn goal_deviation(
-    sample: &BalanceSample,
-    criterion: &BalanceFeetCriterion,
-    reset_height_m: Option<f64>,
-) -> f64 {
+pub fn goal_deviation(sample: &BalanceSample, criterion: &BalanceFeetCriterion, reset_height_m: Option<f64>) -> f64 {
     let reasons = non_upright_reasons(sample, criterion, reset_height_m);
     if reasons.contact || reasons.other_body_contact || reasons.height {
         return 1.0;
@@ -4926,19 +4511,12 @@ pub fn observe_balance_sample(
             )));
         }
     }
-    let reset_height_m = open
-        .reset_height_m
-        .or(sample.reset_height_m)
-        .or(sample.torso_height_m);
-    let reset_posture = open
-        .reset_posture
-        .or(sample.posture.and_then(|p| p.reference));
+    let reset_height_m = open.reset_height_m.or(sample.reset_height_m).or(sample.torso_height_m);
+    let reset_posture = open.reset_posture.or(sample.posture.and_then(|p| p.reference));
     let reset_torso = open.reset_torso.or(sample.torso_reference());
     let reasons = non_upright_reasons(sample, criterion, reset_height_m);
     let upright = !reasons.any();
-    let perturbations = open
-        .perturbations
-        .saturating_add(u32::from(sample.perturbing && !open.last_perturbing));
+    let perturbations = open.perturbations.saturating_add(u32::from(sample.perturbing && !open.last_perturbing));
     let last_perturbing = sample.perturbing;
     // The environment's end finishes the attempt at once, whatever the burst decimation or the
     // settle window say: an ended episode is held, so its clock no longer moves.
@@ -4950,21 +4528,14 @@ pub fn observe_balance_sample(
             Some(BalanceTerminal::Interrupted) => BalanceAttemptOutcome::Interrupted,
             None => BalanceAttemptOutcome::EnvEnded,
         };
-        let bursts = if sample.settling {
-            open.bursts
-        } else {
-            open.bursts.saturating_add(1)
-        };
+        let bursts = if sample.settling { open.bursts } else { open.bursts.saturating_add(1) };
         let upright_bursts = open.upright_bursts + u32::from(!sample.settling && upright);
         // A Death burst is a balance failure even if the last tilt reading was inside the limit.
         let balanced = upright && terminal != Some(BalanceTerminal::Death);
         let (run, first_violation) = if sample.settling {
             (open.holding_bursts, open.first_violation_burst)
         } else if balanced {
-            (
-                open.holding_bursts.saturating_add(1),
-                open.first_violation_burst,
-            )
+            (open.holding_bursts.saturating_add(1), open.first_violation_burst)
         } else {
             (0, open.first_violation_burst.or(Some(open.bursts)))
         };
@@ -4975,10 +4546,7 @@ pub fn observe_balance_sample(
             open.non_upright.add(reasons, 1)
         };
         let level = sample.support_level.unwrap_or(open.params_support_level);
-        let support_use = open.support_use.add(
-            support_use_flags(sample, criterion, reset_height_m, level),
-            1,
-        );
+        let support_use = open.support_use.add(support_use_flags(sample, criterion, reset_height_m, level), 1);
         let stability = if !sample.settling && upright {
             open.stability.add(sample.stability.as_ref(), 1)
         } else {
@@ -4987,22 +4555,12 @@ pub fn observe_balance_sample(
         let collapsed_at_bursts = if sample.settling {
             open.collapsed_at_bursts
         } else {
-            let off_run = if upright {
-                0
-            } else {
-                open.off_stance_bursts.saturating_add(1)
-            };
+            let off_run = if upright { 0 } else { open.off_stance_bursts.saturating_add(1) };
             collapse_confirmed_at(open.collapsed_at_bursts, off_run, bursts, criterion)
         };
         let terminal_walk = criterion.walk.as_ref().map(|goal| {
             let acc = match (&sample.walk, sample.settling) {
-                (Some(reading), false) => walk_add(
-                    &open.walk,
-                    reading,
-                    &sample.contacts,
-                    bursts,
-                    criterion.hold_bursts(),
-                ),
+                (Some(reading), false) => walk_add(&open.walk, reading, &sample.contacts, bursts, criterion.hold_bursts()),
                 _ => open.walk.clone(),
             };
             walk_stats(goal, criterion, &acc, bursts, run, reset_height_m)
@@ -5043,14 +4601,7 @@ pub fn observe_balance_sample(
         None => (1, seq_now),
         Some(last) => {
             let k = ((seq_now - last) / steps + 1.0e-9).floor().max(0.0);
-            (
-                if k >= f64::from(u32::MAX) {
-                    u32::MAX
-                } else {
-                    k as u32
-                },
-                last + k * steps,
-            )
+            (if k >= f64::from(u32::MAX) { u32::MAX } else { k as u32 }, last + k * steps)
         }
     };
     if new_bursts == 0 {
@@ -5079,61 +4630,36 @@ pub fn observe_balance_sample(
         return Ok(BalanceAttemptStep::Continue(next));
     }
     let bursts = open.bursts.saturating_add(new_bursts);
-    let upright_bursts = open
-        .upright_bursts
-        .saturating_add(if upright { new_bursts } else { 0 });
+    let upright_bursts = open.upright_bursts.saturating_add(if upright { new_bursts } else { 0 });
     // Same unit as `bursts` and `upright_bursts`: elapsed bursts, so slow polls do not
     // stretch the hold.
-    let holding_bursts = if upright {
-        open.holding_bursts.saturating_add(new_bursts)
-    } else {
-        0
-    };
+    let holding_bursts = if upright { open.holding_bursts.saturating_add(new_bursts) } else { 0 };
     let longest_balanced_bursts = open.longest_balanced_bursts.max(holding_bursts);
-    let off_stance_bursts = if upright {
-        0
-    } else {
-        open.off_stance_bursts.saturating_add(new_bursts)
-    };
+    let off_stance_bursts = if upright { 0 } else { open.off_stance_bursts.saturating_add(new_bursts) };
     let stance_lost_tilt_deg = if upright {
         None
     } else {
         open.stance_lost_tilt_deg.or(Some(sample.scored_tilt_deg()))
     };
-    let fall_bursts =
-        if criterion.fall_tilt_deg > 0.0 && sample.scored_tilt_deg() >= criterion.fall_tilt_deg {
-            open.fall_bursts.saturating_add(new_bursts)
-        } else {
-            0
-        };
-    let collapsed_at_bursts = collapse_confirmed_at(
-        open.collapsed_at_bursts,
-        off_stance_bursts,
-        bursts,
-        criterion,
-    );
-    let first_violation_burst =
-        open.first_violation_burst
-            .or(if upright { None } else { Some(open.bursts) });
+    let fall_bursts = if criterion.fall_tilt_deg > 0.0 && sample.scored_tilt_deg() >= criterion.fall_tilt_deg {
+        open.fall_bursts.saturating_add(new_bursts)
+    } else {
+        0
+    };
+    let collapsed_at_bursts = collapse_confirmed_at(open.collapsed_at_bursts, off_stance_bursts, bursts, criterion);
+    let first_violation_burst = open.first_violation_burst.or(if upright { None } else { Some(open.bursts) });
     let non_upright = open.non_upright.add(reasons, new_bursts);
     let level = sample.support_level.unwrap_or(open.params_support_level);
-    let support_use = open.support_use.add(
-        support_use_flags(sample, criterion, reset_height_m, level),
-        new_bursts,
-    );
+    let support_use = open
+        .support_use
+        .add(support_use_flags(sample, criterion, reset_height_m, level), new_bursts);
     let stability = if upright {
         open.stability.add(sample.stability.as_ref(), new_bursts)
     } else {
         open.stability
     };
     let walk_acc = match (&criterion.walk, &sample.walk) {
-        (Some(_), Some(reading)) => walk_add(
-            &open.walk,
-            reading,
-            &sample.contacts,
-            bursts,
-            criterion.hold_bursts(),
-        ),
+        (Some(_), Some(reading)) => walk_add(&open.walk, reading, &sample.contacts, bursts, criterion.hold_bursts()),
         (Some(_), None) => {
             return Err(TrainerError::Runtime(
                 "a walking goal needs the torso position (body com) in every sample".to_string(),
@@ -5141,16 +4667,10 @@ pub fn observe_balance_sample(
         }
         (None, _) => open.walk.clone(),
     };
-    let walk_record = criterion.walk.as_ref().map(|goal| {
-        walk_stats(
-            goal,
-            criterion,
-            &walk_acc,
-            bursts,
-            holding_bursts,
-            reset_height_m,
-        )
-    });
+    let walk_record = criterion
+        .walk
+        .as_ref()
+        .map(|goal| walk_stats(goal, criterion, &walk_acc, bursts, holding_bursts, reset_height_m));
     let finish = |outcome| {
         BalanceAttemptStep::Finished(BalanceAttemptRecord {
             seed,
@@ -5175,11 +4695,7 @@ pub fn observe_balance_sample(
             observe: None,
             fall: None,
             env: open.env,
-            ..balance_time_fields(
-                longest_balanced_bursts,
-                first_violation_burst,
-                criterion.burst_period_s,
-            )
+            ..balance_time_fields(longest_balanced_bursts, first_violation_burst, criterion.burst_period_s)
         })
     };
     // An episode source owns the ending: the rules below only label steps, and only the burst
@@ -5189,25 +4705,14 @@ pub fn observe_balance_sample(
     // stance, or at the cap (a success when the robot stood for most of it).
     let adaptive = criterion.is_adaptive() && !env_owned;
     if let Some(goal) = criterion.walk.as_ref().filter(|_| !env_owned) {
-        let verdict = walk_verdict(
-            goal,
-            criterion,
-            &walk_acc,
-            bursts,
-            holding_bursts,
-            reset_height_m,
-        );
+        let verdict = walk_verdict(goal, criterion, &walk_acc, bursts, holding_bursts, reset_height_m);
         if verdict.success {
             return Ok(finish(BalanceAttemptOutcome::Success));
         }
         // A run: the distance was covered, or (time rule, once a full hold_s window exists) the
         // window was walked, faster than the ceiling. The attempt ends here, because standing
         // still afterwards would let the mean speed fall into the band.
-        if (verdict.rule_met || goal.distance_m.is_none())
-            && verdict
-                .window_speed_m_s
-                .is_some_and(|v| v > goal.max_speed_m_s() + 1.0e-12)
-        {
+        if (verdict.rule_met || goal.distance_m.is_none()) && verdict.window_speed_m_s.is_some_and(|v| v > goal.max_speed_m_s() + 1.0e-12) {
             return Ok(finish(BalanceAttemptOutcome::Truncated));
         }
     } else if !env_owned
@@ -5222,17 +4727,12 @@ pub fn observe_balance_sample(
     if !env_owned && fall_bursts > 0 && fall_bursts >= criterion.fall_confirm_bursts() {
         return Ok(finish(BalanceAttemptOutcome::Fell));
     }
-    if !env_owned
-        && adaptive
-        && f64::from(off_stance_bursts) * criterion.burst_period_s
-            > criterion.stance_grace_s + 1.0e-9
-    {
+    if !env_owned && adaptive && f64::from(off_stance_bursts) * criterion.burst_period_s > criterion.stance_grace_s + 1.0e-9 {
         return Ok(finish(BalanceAttemptOutcome::LostStance));
     }
     if bursts >= criterion.attempt_burst_cap() {
         // The adaptive cap is a success only for an attempt that mostly stood.
-        let stood = f64::from(upright_bursts) / f64::from(bursts.max(1))
-            >= criterion.standing_fraction_for_success - 1.0e-9;
+        let stood = f64::from(upright_bursts) / f64::from(bursts.max(1)) >= criterion.standing_fraction_for_success - 1.0e-9;
         // A walking attempt succeeds only through the walk rule above, never by standing.
         return Ok(finish(if adaptive && stood && criterion.walk.is_none() {
             BalanceAttemptOutcome::Success
@@ -5273,22 +4773,12 @@ pub fn observe_balance_sample(
 /// Latch the first burst at which the body has been continuously not upright for at least
 /// `fall_confirm_s` (`off_run` bursts, at least one). Uses the upright rule only, so it does
 /// not depend on `fall_tilt_deg`.
-fn collapse_confirmed_at(
-    latched: Option<u32>,
-    off_run: u32,
-    bursts: u32,
-    criterion: &BalanceFeetCriterion,
-) -> Option<u32> {
-    latched
-        .or_else(|| (off_run > 0 && off_run >= criterion.fall_confirm_bursts()).then_some(bursts))
+fn collapse_confirmed_at(latched: Option<u32>, off_run: u32, bursts: u32, criterion: &BalanceFeetCriterion) -> Option<u32> {
+    latched.or_else(|| (off_run > 0 && off_run >= criterion.fall_confirm_bursts()).then_some(bursts))
 }
 
 /// Record carrying only the balance-time fields; callers fill the rest with struct update.
-fn balance_time_fields(
-    longest: u32,
-    first_violation: Option<u32>,
-    burst_period_s: f64,
-) -> BalanceAttemptRecord {
+fn balance_time_fields(longest: u32, first_violation: Option<u32>, burst_period_s: f64) -> BalanceAttemptRecord {
     BalanceAttemptRecord {
         seed: 0,
         outcome: BalanceAttemptOutcome::Truncated,
@@ -5324,10 +4814,7 @@ fn balance_time_fields(
 
 /// Mean of the `Some` values; `None` when there are none.
 fn mean_of_some(values: impl Iterator<Item = Option<f64>>) -> Option<f64> {
-    let (sum, n) = values
-        .flatten()
-        .filter(|v| v.is_finite())
-        .fold((0.0, 0u32), |(s, n), v| (s + v, n + 1));
+    let (sum, n) = values.flatten().filter(|v| v.is_finite()).fold((0.0, 0u32), |(s, n), v| (s + v, n + 1));
     (n > 0).then(|| sum / f64::from(n))
 }
 
@@ -5383,18 +4870,12 @@ impl BalanceAffectReward {
         let tilt = burst_sample.scored_tilt_deg();
         let previous = self.previous_tilt_deg;
         self.previous_tilt_deg = tilt;
-        let death = matches!(
-            outcome,
-            Some(BalanceAttemptOutcome::Death | BalanceAttemptOutcome::Fell)
-        );
+        let death = matches!(outcome, Some(BalanceAttemptOutcome::Death | BalanceAttemptOutcome::Fell));
         let pain = |magnitude| RewardSignal {
             channel: AffectChannel::Pain,
             magnitude,
         };
-        let support = burst_sample
-            .support_level
-            .unwrap_or(self.attempt_support_level)
-            .clamp(0.0, 1.0);
+        let support = burst_sample.support_level.unwrap_or(self.attempt_support_level).clamp(0.0, 1.0);
         let scale = 1.0 - support;
         let pleasure = |magnitude: f64| RewardSignal {
             channel: AffectChannel::Pleasure,
@@ -5417,20 +4898,14 @@ impl BalanceAffectReward {
             self.exceeded_half = false;
             signals.push(pleasure(0.5));
         }
-        if death
-            && !signals
-                .iter()
-                .any(|s| s.channel == AffectChannel::Pain && s.magnitude >= 1.0)
-        {
+        if death && !signals.iter().any(|s| s.channel == AffectChannel::Pain && s.magnitude >= 1.0) {
             signals.push(pain(1.0));
         }
         if outcome == Some(&BalanceAttemptOutcome::Success) {
             signals.push(pleasure(1.0));
         } else if !death
             && outcome.is_none()
-            && burst_sample
-                .support_level
-                .is_some_and(|level| level <= 1.0e-9)
+            && burst_sample.support_level.is_some_and(|level| level <= 1.0e-9)
             && sample_is_upright(burst_sample, criterion)
         {
             signals.push(pleasure(0.1));
@@ -5540,14 +5015,9 @@ impl BalanceAssistReward {
             .clamp(0.0, 1.0);
         let previous = self.previous_need.unwrap_or(need);
         self.previous_need = Some(need);
-        let previous_tilt = self
-            .previous_tilt_deg
-            .unwrap_or(burst_sample.scored_tilt_deg());
+        let previous_tilt = self.previous_tilt_deg.unwrap_or(burst_sample.scored_tilt_deg());
         self.previous_tilt_deg = Some(burst_sample.scored_tilt_deg());
-        let death = matches!(
-            outcome,
-            Some(BalanceAttemptOutcome::Death | BalanceAttemptOutcome::Fell)
-        );
+        let death = matches!(outcome, Some(BalanceAttemptOutcome::Death | BalanceAttemptOutcome::Fell));
         let pain = |magnitude| RewardSignal {
             channel: AffectChannel::Pain,
             magnitude,
@@ -5638,10 +5108,7 @@ impl BalanceContributionReward {
             return Vec::new();
         }
         let signal = |channel, magnitude: f64| RewardSignal { channel, magnitude };
-        if matches!(
-            outcome,
-            Some(BalanceAttemptOutcome::Death | BalanceAttemptOutcome::Fell)
-        ) {
+        if matches!(outcome, Some(BalanceAttemptOutcome::Death | BalanceAttemptOutcome::Fell)) {
             self.credit = 0.0;
             return vec![signal(AffectChannel::Pain, 1.0)];
         }
@@ -5726,11 +5193,7 @@ impl BalanceHarnessReward {
     }
 
     /// Signals for one burst. `outcome` is the attempt outcome when this burst ended it.
-    pub fn on_sample(
-        &mut self,
-        burst_sample: &BalanceSample,
-        outcome: Option<&BalanceAttemptOutcome>,
-    ) -> Vec<RewardSignal> {
+    pub fn on_sample(&mut self, burst_sample: &BalanceSample, outcome: Option<&BalanceAttemptOutcome>) -> Vec<RewardSignal> {
         if burst_sample.settling {
             return Vec::new();
         }
@@ -5796,11 +5259,7 @@ impl BalanceFeetCriterion {
     /// What the own-share statistic is measured against: the posture definition (top body and
     /// contact bodies) and the height fraction that decides which bursts count.
     pub fn own_share_definition(&self) -> String {
-        format!(
-            "own-share|{}|min_height={:.4}",
-            self.posture_definition(),
-            self.min_height_fraction
-        )
+        format!("own-share|{}|min_height={:.4}", self.posture_definition(), self.min_height_fraction)
     }
 }
 
@@ -5819,11 +5278,7 @@ impl RewardHistoryState {
         let mut state = Self::start(criterion);
         if let Some(saved) = saved {
             if saved.definition.as_deref() == state.definition.as_deref() {
-                state.own_share_s = saved
-                    .own_share_s
-                    .into_iter()
-                    .filter(|t| t.is_finite() && *t >= 0.0)
-                    .collect();
+                state.own_share_s = saved.own_share_s.into_iter().filter(|t| t.is_finite() && *t >= 0.0).collect();
                 state.trim(criterion);
             }
         }
@@ -5850,9 +5305,7 @@ impl RewardHistoryState {
     /// when `baseline_statistic` is `percentile`. `None` until `own_average_warmup` attempts are
     /// stored.
     pub fn baseline_s(&self, criterion: &BalanceFeetCriterion) -> Option<f64> {
-        if self.own_share_s.is_empty()
-            || self.own_share_s.len() < criterion.own_average_warmup as usize
-        {
+        if self.own_share_s.is_empty() || self.own_share_s.len() < criterion.own_average_warmup as usize {
             return None;
         }
         if criterion.baseline_statistic == BaselineStatistic::Mean {
@@ -5904,19 +5357,12 @@ impl BalanceOwnAverageReward {
     }
 
     /// Signals for one counted burst that advanced the attempt by `dt_s` seconds.
-    pub fn on_sample(
-        &mut self,
-        burst_sample: &BalanceSample,
-        dt_s: f64,
-        criterion: &BalanceFeetCriterion,
-    ) -> Vec<RewardSignal> {
+    pub fn on_sample(&mut self, burst_sample: &BalanceSample, dt_s: f64, criterion: &BalanceFeetCriterion) -> Vec<RewardSignal> {
         if burst_sample.settling {
             return Vec::new();
         }
         let tall = match (burst_sample.torso_height_m, burst_sample.reset_height_m) {
-            (Some(now), Some(reset)) if criterion.min_height_fraction > 0.0 && reset > 0.0 => {
-                now >= criterion.min_height_fraction * reset
-            }
+            (Some(now), Some(reset)) if criterion.min_height_fraction > 0.0 && reset > 0.0 => now >= criterion.min_height_fraction * reset,
             _ => true,
         };
         if tall {
@@ -5971,8 +5417,7 @@ impl EnvTerminalReward {
             return Vec::new();
         };
         let mut signals = Vec::new();
-        let hold_reached = !sample.settling
-            && f64::from(bursts) * criterion.burst_period_s >= criterion.hold_s - 1.0e-9;
+        let hold_reached = !sample.settling && f64::from(bursts) * criterion.burst_period_s >= criterion.hold_s - 1.0e-9;
         if !self.success_paid && (hold_reached || env.success_latched) {
             self.success_paid = true;
             let magnitude = 1.0 - sample.support_level.unwrap_or(0.0).clamp(0.0, 1.0);
@@ -5983,11 +5428,7 @@ impl EnvTerminalReward {
                 });
             }
         }
-        if !self.success_paid
-            && outcome == Some(&BalanceAttemptOutcome::EnvEnded)
-            && env.terminated
-            && !env.truncated
-        {
+        if !self.success_paid && outcome == Some(&BalanceAttemptOutcome::EnvEnded) && env.terminated && !env.truncated {
             signals.push(RewardSignal {
                 channel: AffectChannel::Pain,
                 magnitude: 1.0,
@@ -6025,27 +5466,16 @@ struct AttemptReward {
 }
 
 impl AttemptReward {
-    fn new(
-        policy: BalanceRewardPolicy,
-        support_level: f64,
-        own_share: Option<&RewardHistoryState>,
-        criterion: &BalanceFeetCriterion,
-    ) -> Self {
+    fn new(policy: BalanceRewardPolicy, support_level: f64, own_share: Option<&RewardHistoryState>, criterion: &BalanceFeetCriterion) -> Self {
         let withhold_terminal_pleasure = policy == BalanceRewardPolicy::LoweringHarness;
         let policy = match policy {
-            BalanceRewardPolicy::Affect => {
-                PolicyReward::Affect(BalanceAffectReward::for_attempt(support_level))
-            }
+            BalanceRewardPolicy::Affect => PolicyReward::Affect(BalanceAffectReward::for_attempt(support_level)),
             BalanceRewardPolicy::Assist => PolicyReward::Assist(BalanceAssistReward::new()),
-            BalanceRewardPolicy::Contribution => {
-                PolicyReward::Contribution(BalanceContributionReward::new())
+            BalanceRewardPolicy::Contribution => PolicyReward::Contribution(BalanceContributionReward::new()),
+            BalanceRewardPolicy::LoweringHarness => PolicyReward::LoweringHarness(BalanceHarnessReward::new()),
+            BalanceRewardPolicy::BeatAverage => {
+                PolicyReward::BeatAverage(BalanceOwnAverageReward::new(own_share.and_then(|h| h.baseline_s(criterion))))
             }
-            BalanceRewardPolicy::LoweringHarness => {
-                PolicyReward::LoweringHarness(BalanceHarnessReward::new())
-            }
-            BalanceRewardPolicy::BeatAverage => PolicyReward::BeatAverage(
-                BalanceOwnAverageReward::new(own_share.and_then(|h| h.baseline_s(criterion))),
-            ),
         };
         Self {
             policy,
@@ -6077,16 +5507,9 @@ impl AttemptReward {
             PolicyReward::Assist(r) => r.on_sample(sample, outcome, criterion),
             PolicyReward::Contribution(r) => r.on_sample(sample, outcome, criterion),
             PolicyReward::LoweringHarness(r) => r.on_sample(sample, outcome),
-            PolicyReward::BeatAverage(r) => r.on_sample(
-                sample,
-                f64::from(new_bursts) * criterion.burst_period_s,
-                criterion,
-            ),
+            PolicyReward::BeatAverage(r) => r.on_sample(sample, f64::from(new_bursts) * criterion.burst_period_s, criterion),
         };
-        signals.extend(
-            self.terminal
-                .on_sample(sample, outcome, env, bursts, criterion),
-        );
+        signals.extend(self.terminal.on_sample(sample, outcome, env, bursts, criterion));
         signals
     }
 }
@@ -6354,12 +5777,7 @@ impl BalancePhaseReport {
     pub fn env_capped_attempts(&self) -> usize {
         self.attempts
             .iter()
-            .filter(|attempt| {
-                attempt.outcome == BalanceAttemptOutcome::Truncated
-                    && attempt
-                        .env
-                        .is_some_and(|env| !env.terminated && !env.truncated)
-            })
+            .filter(|attempt| attempt.outcome == BalanceAttemptOutcome::Truncated && attempt.env.is_some_and(|env| !env.terminated && !env.truncated))
             .count()
     }
 
@@ -6378,18 +5796,12 @@ impl BalancePhaseReport {
     }
 
     /// Summarize finished attempts. An empty phase is an error.
-    pub fn from_attempts_with(
-        attempts: Vec<BalanceAttemptRecord>,
-        support: &SupportConfig,
-    ) -> Result<Self, TrainerError> {
+    pub fn from_attempts_with(attempts: Vec<BalanceAttemptRecord>, support: &SupportConfig) -> Result<Self, TrainerError> {
         // Probes are recorded but never counted: every aggregate below covers scored attempts.
         let all = attempts;
-        let attempts: Vec<BalanceAttemptRecord> =
-            all.iter().filter(|a| !a.probe).cloned().collect();
+        let attempts: Vec<BalanceAttemptRecord> = all.iter().filter(|a| !a.probe).cloned().collect();
         if attempts.is_empty() {
-            return Err(TrainerError::Evaluation(
-                "balance phase has no attempts".to_string(),
-            ));
+            return Err(TrainerError::Evaluation("balance phase has no attempts".to_string()));
         }
         let probe_attempts = (all.len() - attempts.len()) as u32;
         let probes: Vec<ProbeResult> = all
@@ -6419,43 +5831,27 @@ impl BalancePhaseReport {
             .map(|attempt| attempt.bursts)
             .collect();
         let success_rate = successes.len() as f64 / count;
-        let median_bursts_to_success = if successes.is_empty() {
-            None
-        } else {
-            Some(median_u32(&successes))
-        };
-        let mean_final_tilt_deg = attempts
-            .iter()
-            .map(|attempt| attempt.final_tilt_deg)
-            .sum::<f64>()
-            / count;
+        let median_bursts_to_success = if successes.is_empty() { None } else { Some(median_u32(&successes)) };
+        let mean_final_tilt_deg = attempts.iter().map(|attempt| attempt.final_tilt_deg).sum::<f64>() / count;
         let lowest_support_with_success = attempts
             .iter()
             .filter(|a| is_success(a))
             .map(|a| a.support_level)
-            .fold(None, |low: Option<f64>, level| {
-                Some(low.map_or(level, |l| l.min(level)))
-            });
-        let at_min: Vec<&BalanceAttemptRecord> = attempts
-            .iter()
-            .filter(|a| a.support_level <= support.min + 1.0e-9)
-            .collect();
+            .fold(None, |low: Option<f64>, level| Some(low.map_or(level, |l| l.min(level))));
+        let at_min: Vec<&BalanceAttemptRecord> = attempts.iter().filter(|a| a.support_level <= support.min + 1.0e-9).collect();
         let success_rate_at_min_support = if at_min.is_empty() {
             None
         } else {
             Some(at_min.iter().filter(|a| is_success(a)).count() as f64 / at_min.len() as f64)
         };
-        let mean_upright_fraction =
-            attempts.iter().map(|a| a.upright_fraction).sum::<f64>() / count;
+        let mean_upright_fraction = attempts.iter().map(|a| a.upright_fraction).sum::<f64>() / count;
         let mean_wobble_rad_s = mean_of_some(attempts.iter().map(|a| a.wobble_rad_s));
         let mean_tilt_sway_deg = mean_of_some(attempts.iter().map(|a| a.tilt_sway_deg));
         let mean_com_sway_fraction = mean_of_some(attempts.iter().map(|a| a.com_sway_fraction));
         let adaptive = phase_is_adaptive(&attempts);
         let mut tally: BTreeMap<String, (u32, u32)> = BTreeMap::new();
         for (i, attempt) in attempts.iter().enumerate() {
-            let entry = tally
-                .entry(group_key(adaptive, i, attempt.support_level))
-                .or_default();
+            let entry = tally.entry(group_key(adaptive, i, attempt.support_level)).or_default();
             entry.0 += 1;
             entry.1 += u32::from(is_success(attempt));
         }
@@ -6463,15 +5859,11 @@ impl BalancePhaseReport {
             .into_iter()
             .map(|(key, (total, ok))| (key, f64::from(ok) / f64::from(total)))
             .collect();
-        let graduated =
-            success_rate_at_min_support.is_some_and(|rate| rate >= support.graduate_success_rate);
+        let graduated = success_rate_at_min_support.is_some_and(|rate| rate >= support.graduate_success_rate);
         let balanced = BalancedTimeStats::from_attempts(&attempts);
         let mut by_level: BTreeMap<String, Vec<&BalanceAttemptRecord>> = BTreeMap::new();
         for (i, attempt) in attempts.iter().enumerate() {
-            by_level
-                .entry(group_key(adaptive, i, attempt.support_level))
-                .or_default()
-                .push(attempt);
+            by_level.entry(group_key(adaptive, i, attempt.support_level)).or_default().push(attempt);
         }
         let balanced_by_support = by_level
             .into_iter()
@@ -6544,10 +5936,7 @@ impl BalancePhaseReport {
                 causes.push(OverSupportCause::OverAssist);
             }
             let level = group[0].support_level;
-            let successes = group
-                .iter()
-                .filter(|a| a.outcome == BalanceAttemptOutcome::Success)
-                .count() as f64;
+            let successes = group.iter().filter(|a| a.outcome == BalanceAttemptOutcome::Success).count() as f64;
             let probe_median = if level > 1.0e-9 {
                 let last = last_index.get(&key).copied().unwrap_or(0);
                 let during: Vec<f64> = self
@@ -6575,9 +5964,7 @@ impl BalancePhaseReport {
             } else {
                 None
             };
-            if successes / n >= criterion.graduate_success_rate
-                && probe_median.is_some_and(|m| m < criterion.hold_s)
-            {
+            if successes / n >= criterion.graduate_success_rate && probe_median.is_some_and(|m| m < criterion.hold_s) {
                 causes.push(OverSupportCause::ProbeDependence);
             }
             let over_support = !causes.is_empty();
@@ -6630,10 +6017,7 @@ pub fn balance_phase_metrics(phase: &BalancePhaseReport) -> BTreeMap<String, f64
     if let Some(rate) = phase.success_rate_at_min_support {
         metrics.insert("success_rate_at_min_support".to_string(), rate);
     }
-    metrics.insert(
-        "mean_upright_fraction".to_string(),
-        phase.mean_upright_fraction,
-    );
+    metrics.insert("mean_upright_fraction".to_string(), phase.mean_upright_fraction);
     for (name, value) in [
         ("mean_wobble_rad_s", phase.mean_wobble_rad_s),
         ("mean_tilt_sway_deg", phase.mean_tilt_sway_deg),
@@ -6643,10 +6027,7 @@ pub fn balance_phase_metrics(phase: &BalancePhaseReport) -> BTreeMap<String, f64
             metrics.insert(name.to_string(), value);
         }
     }
-    metrics.insert(
-        "graduated".to_string(),
-        if phase.graduated { 1.0 } else { 0.0 },
-    );
+    metrics.insert("graduated".to_string(), if phase.graduated { 1.0 } else { 0.0 });
     for (level, rate) in &phase.success_rate_by_support {
         metrics.insert(format!("success_rate_at_support_{level}"), *rate);
     }
@@ -6656,21 +6037,11 @@ pub fn balance_phase_metrics(phase: &BalancePhaseReport) -> BTreeMap<String, f64
         metrics.insert("test_settle_support".to_string(), test.settle_support);
         metrics.insert("test_settle_s_applied".to_string(), test.settle_s_applied);
         metrics.insert("test_reward_delivered".to_string(), 0.0);
-        metrics.insert(
-            "test_perturbation".to_string(),
-            if test.perturbation { 1.0 } else { 0.0 },
-        );
-        metrics.insert(
-            "test_plasticity_frozen".to_string(),
-            if test.plasticity_frozen { 1.0 } else { 0.0 },
-        );
+        metrics.insert("test_perturbation".to_string(), if test.perturbation { 1.0 } else { 0.0 });
+        metrics.insert("test_plasticity_frozen".to_string(), if test.plasticity_frozen { 1.0 } else { 0.0 });
         metrics.insert(
             "test_memory_formation_paused".to_string(),
-            if test.memory_formation_paused {
-                1.0
-            } else {
-                0.0
-            },
+            if test.memory_formation_paused { 1.0 } else { 0.0 },
         );
     }
     insert_walk_metrics(&mut metrics, phase);
@@ -6685,36 +6056,16 @@ pub fn balance_phase_metrics(phase: &BalancePhaseReport) -> BTreeMap<String, f64
 /// `mean_speed_m_s`, `mean_heading_error_deg` (attempts where it is defined), `mean_step_rate_hz`,
 /// `mean_alternation_fraction`. Omitted for a standing phase.
 fn insert_walk_metrics(metrics: &mut BTreeMap<String, f64>, phase: &BalancePhaseReport) {
-    let walks: Vec<WalkAttemptStats> = phase
-        .attempts
-        .iter()
-        .filter(|a| !a.probe)
-        .filter_map(|a| a.walk)
-        .collect();
+    let walks: Vec<WalkAttemptStats> = phase.attempts.iter().filter(|a| !a.probe).filter_map(|a| a.walk).collect();
     if walks.is_empty() {
         return;
     }
     for (name, value) in [
-        (
-            "mean_forward_m",
-            mean_of_some(walks.iter().map(|w| Some(w.forward_m))),
-        ),
-        (
-            "mean_speed_m_s",
-            mean_of_some(walks.iter().map(|w| Some(w.mean_speed_m_s))),
-        ),
-        (
-            "mean_heading_error_deg",
-            mean_of_some(walks.iter().map(|w| w.heading_error_deg)),
-        ),
-        (
-            "mean_step_rate_hz",
-            mean_of_some(walks.iter().map(|w| Some(w.step_rate_hz))),
-        ),
-        (
-            "mean_alternation_fraction",
-            mean_of_some(walks.iter().map(|w| w.alternation_fraction)),
-        ),
+        ("mean_forward_m", mean_of_some(walks.iter().map(|w| Some(w.forward_m)))),
+        ("mean_speed_m_s", mean_of_some(walks.iter().map(|w| Some(w.mean_speed_m_s)))),
+        ("mean_heading_error_deg", mean_of_some(walks.iter().map(|w| w.heading_error_deg))),
+        ("mean_step_rate_hz", mean_of_some(walks.iter().map(|w| Some(w.step_rate_hz)))),
+        ("mean_alternation_fraction", mean_of_some(walks.iter().map(|w| w.alternation_fraction))),
     ] {
         if let Some(value) = value {
             metrics.insert(name.to_string(), value);
@@ -6722,11 +6073,7 @@ fn insert_walk_metrics(metrics: &mut BTreeMap<String, f64>, phase: &BalancePhase
     }
 }
 
-fn insert_balanced_metrics(
-    metrics: &mut BTreeMap<String, f64>,
-    suffix: &str,
-    stats: &BalancedTimeStats,
-) {
+fn insert_balanced_metrics(metrics: &mut BTreeMap<String, f64>, suffix: &str, stats: &BalancedTimeStats) {
     let rows = [
         ("balanced_bursts_mean", stats.mean_bursts),
         ("balanced_bursts_median", stats.median_bursts),
@@ -6769,11 +6116,7 @@ pub fn balance_phase_verdict(
         }
     };
     let attempts = phase.attempts.len() as u32;
-    let successes = phase
-        .attempts
-        .iter()
-        .filter(|a| a.outcome == BalanceAttemptOutcome::Success)
-        .count() as u32;
+    let successes = phase.attempts.iter().filter(|a| a.outcome == BalanceAttemptOutcome::Success).count() as u32;
     crate::contracts::Verdict::evaluate(
         request,
         phase.brain_only.is_some(),
@@ -6834,28 +6177,13 @@ pub fn balance_phase_scorecard(
 fn balance_phase_metadata(phase: &BalancePhaseReport) -> BTreeMap<String, MetadataValue> {
     let mut metadata = BTreeMap::new();
     if let Some(test) = &phase.brain_only {
-        metadata.insert(
-            "test_mode".to_string(),
-            MetadataValue::Text("brain_only".to_string()),
-        );
-        metadata.insert(
-            "test_reward".to_string(),
-            MetadataValue::Text(test.reward.clone()),
-        );
-        metadata.insert(
-            "test_plasticity_frozen".to_string(),
-            MetadataValue::Bool(test.plasticity_frozen),
-        );
+        metadata.insert("test_mode".to_string(), MetadataValue::Text("brain_only".to_string()));
+        metadata.insert("test_reward".to_string(), MetadataValue::Text(test.reward.clone()));
+        metadata.insert("test_plasticity_frozen".to_string(), MetadataValue::Bool(test.plasticity_frozen));
         if let Some(reason) = &test.plasticity_reason {
-            metadata.insert(
-                "test_plasticity_reason".to_string(),
-                MetadataValue::Text(reason.clone()),
-            );
+            metadata.insert("test_plasticity_reason".to_string(), MetadataValue::Text(reason.clone()));
         }
-        metadata.insert(
-            "test_graduated".to_string(),
-            MetadataValue::Bool(phase.graduated),
-        );
+        metadata.insert("test_graduated".to_string(), MetadataValue::Bool(phase.graduated));
     }
     metadata
 }
@@ -6877,12 +6205,7 @@ pub trait BalanceController {
     /// command: the controller arms the spring from the reset pose before the first environment
     /// step (only a controller that declares `support_forces` accepts it). A controller without
     /// an episode source does not support it.
-    fn reset_environment_episode(
-        &mut self,
-        _seed: u64,
-        _hold_timeout_s: f64,
-        _support: Option<&EnvSupportArm>,
-    ) -> Result<ResetReply, TrainerError> {
+    fn reset_environment_episode(&mut self, _seed: u64, _hold_timeout_s: f64, _support: Option<&EnvSupportArm>) -> Result<ResetReply, TrainerError> {
         Err(TrainerError::Runtime(
             "this controller does not run an environment episode source".to_string(),
         ))
@@ -6896,13 +6219,7 @@ pub trait BalanceController {
     }
 
     /// `set_body_spring`: capture the body's current pose as the reference and apply the spring.
-    fn set_body_spring(
-        &mut self,
-        body: &str,
-        gains: &SpringGains,
-        level: f64,
-        deadband_rad: f64,
-    ) -> Result<(), TrainerError>;
+    fn set_body_spring(&mut self, body: &str, gains: &SpringGains, level: f64, deadband_rad: f64) -> Result<(), TrainerError>;
 
     /// `update_body_spring`: change the level of a running spring and, when `deadband_rad` is
     /// `Some`, its tilt deadband, when `gravity_comp` is `Some`, its weight-support fraction and,
@@ -6931,22 +6248,15 @@ pub trait BalanceController {
         _deadband_rad: f64,
     ) -> Result<(), TrainerError> {
         Err(TrainerError::Runtime(
-            "this controller does not support the lowering harness (no vertical body spring)"
-                .to_string(),
+            "this controller does not support the lowering harness (no vertical body spring)".to_string(),
         ))
     }
 
     /// `update_body_spring` carrying harness fields (the anchor, and optionally `k_up`, `d_up`,
     /// `k_rot`, `d_rot`) with the level.
-    fn update_body_harness(
-        &mut self,
-        _body: &str,
-        _level: f64,
-        _update: &HarnessUpdate,
-    ) -> Result<(), TrainerError> {
+    fn update_body_harness(&mut self, _body: &str, _level: f64, _update: &HarnessUpdate) -> Result<(), TrainerError> {
         Err(TrainerError::Runtime(
-            "this controller does not support the lowering harness (no vertical body spring)"
-                .to_string(),
+            "this controller does not support the lowering harness (no vertical body spring)".to_string(),
         ))
     }
 
@@ -6954,23 +6264,12 @@ pub trait BalanceController {
     fn clear_body_spring(&mut self, body: &str) -> Result<(), TrainerError>;
 
     /// `apply_body_pulse`: a timed external wrench on `body`.
-    fn apply_body_pulse(
-        &mut self,
-        body: &str,
-        torque: [f64; 3],
-        force: [f64; 3],
-        duration_s: f64,
-    ) -> Result<(), TrainerError>;
+    fn apply_body_pulse(&mut self, body: &str, torque: [f64; 3], force: [f64; 3], duration_s: f64) -> Result<(), TrainerError>;
 
     /// `apply_body_oscillation`: a sinusoidal wrench on `body`, computed by the controller per
     /// physics step. Returns the simulation time of the first applied step.
-    fn apply_body_oscillation(
-        &mut self,
-        _request: &OscillationRequest,
-    ) -> Result<f64, TrainerError> {
-        Err(TrainerError::Runtime(
-            "this controller does not support body oscillation".to_string(),
-        ))
+    fn apply_body_oscillation(&mut self, _request: &OscillationRequest) -> Result<f64, TrainerError> {
+        Err(TrainerError::Runtime("this controller does not support body oscillation".to_string()))
     }
 
     /// `measure`: one reading of bodies, contact sets and springs.
@@ -7118,15 +6417,7 @@ pub fn run_balance_phase(
     events: &mut dyn RunEventSink,
     cancel: &CancelToken,
 ) -> Result<BalancePhaseReport, TrainerError> {
-    run_balance_phase_from(
-        run,
-        &ResumeFrom::default(),
-        controller,
-        present_goal,
-        events,
-        cancel,
-    )
-    .map(|(report, _)| report)
+    run_balance_phase_from(run, &ResumeFrom::default(), controller, present_goal, events, cancel).map(|(report, _)| report)
 }
 
 /// [`run_balance_phase`] continuing from `resume` ("pause and save, resume later").
@@ -7146,19 +6437,13 @@ pub fn run_balance_phase_from(
     cancel: &CancelToken,
 ) -> Result<(BalancePhaseReport, ResumeExport), TrainerError> {
     if !BALANCE_PHASES.contains(&run.phase) {
-        return Err(TrainerError::Config(
-            "balance phase must be train, test or observe".to_string(),
-        ));
+        return Err(TrainerError::Config("balance phase must be train, test or observe".to_string()));
     }
     run.criterion.validate()?;
     run.recovery.validate()?;
-    run.recovery
-        .validate_for_burst_period(run.criterion.burst_period_s)?;
+    run.recovery.validate_for_burst_period(run.criterion.burst_period_s)?;
     if run.seeds.is_empty() {
-        return Err(TrainerError::Config(format!(
-            "{} seeds must contain at least one seed",
-            run.phase
-        )));
+        return Err(TrainerError::Config(format!("{} seeds must contain at least one seed", run.phase)));
     }
     let brain_only = run.phase == "test" || run.phase == "observe";
     if brain_only && !run.criterion.scheduled_events.is_empty() {
@@ -7171,31 +6456,18 @@ pub fn run_balance_phase_from(
     let needs_applier = run.criterion.scheduled_events.iter().any(|event| {
         !matches!(
             event.action,
-            crate::run_actions::ScheduledAction::BodyPush { .. }
-                | crate::run_actions::ScheduledAction::BodyVibration { .. }
+            crate::run_actions::ScheduledAction::BodyPush { .. } | crate::run_actions::ScheduledAction::BodyVibration { .. }
         )
     });
     // The Trainer reads one sample per burst: a drive faster than a tenth of that rate aliases.
     for event in &run.criterion.scheduled_events {
-        if let crate::run_actions::ScheduledAction::BodyVibration {
-            frequency_hz,
-            cycles,
-            ..
-        } = &event.action
-        {
-            check_segment(
-                &event.label,
-                *frequency_hz,
-                *cycles,
-                run.criterion.burst_period_s,
-            )
-            .map_err(TrainerError::Config)?;
+        if let crate::run_actions::ScheduledAction::BodyVibration { frequency_hz, cycles, .. } = &event.action {
+            check_segment(&event.label, *frequency_hz, *cycles, run.criterion.burst_period_s).map_err(TrainerError::Config)?;
         }
     }
     if needs_applier && run.apply_event.is_none() {
         return Err(TrainerError::Config(
-            "the criterion has scheduled events but no way to apply them (no apply_event callback)"
-                .to_string(),
+            "the criterion has scheduled events but no way to apply them (no apply_event callback)".to_string(),
         ));
     }
     if brain_only {
@@ -7213,30 +6485,24 @@ pub fn run_balance_phase_from(
         }
     }
     let support = run.criterion.support_config();
-    let mode = run.support_mode.clone().unwrap_or(if brain_only {
-        SupportMode::Fixed(0.0)
-    } else {
-        SupportMode::Schedule
-    });
+    let mode = run
+        .support_mode
+        .clone()
+        .unwrap_or(if brain_only { SupportMode::Fixed(0.0) } else { SupportMode::Schedule });
     if let SupportMode::Fixed(level) = mode {
         if !level.is_finite() || !(0.0..=1.0).contains(&level) {
-            return Err(TrainerError::Config(
-                "fixed support level must be in [0, 1]".to_string(),
-            ));
+            return Err(TrainerError::Config("fixed support level must be in [0, 1]".to_string()));
         }
     }
     // The adaptive assist runs only in a train phase that follows the schedule. Anywhere else
     // (test phase, fixed level) the attempt keeps the ladder's rules and ends at `hold_s`.
-    let adaptive_on =
-        run.criterion.is_adaptive() && !brain_only && !matches!(mode, SupportMode::Fixed(_));
+    let adaptive_on = run.criterion.is_adaptive() && !brain_only && !matches!(mode, SupportMode::Fixed(_));
     // The lowering harness, like the adaptive assist, runs only in a train phase that follows
     // the schedule; the test and rules phases run at support 0 with the harness off, whatever
     // the saved state.
-    let harness_on =
-        run.criterion.is_harness() && !brain_only && !matches!(mode, SupportMode::Fixed(_));
+    let harness_on = run.criterion.is_harness() && !brain_only && !matches!(mode, SupportMode::Fixed(_));
     let mut test_criterion;
-    let criterion: &BalanceFeetCriterion = if (brain_only
-        && run.criterion.perturb_interval_s != 0.0)
+    let criterion: &BalanceFeetCriterion = if (brain_only && run.criterion.perturb_interval_s != 0.0)
         || (run.criterion.is_adaptive() && !adaptive_on)
         || (run.criterion.is_harness() && !harness_on)
     {
@@ -7278,8 +6544,7 @@ pub fn run_balance_phase_from(
                 }
             }
             None => {
-                conditions.plasticity_reason =
-                    Some("no plasticity control was supplied".to_string());
+                conditions.plasticity_reason = Some("no plasticity control was supplied".to_string());
             }
         }
         // Observe never teaches: an unfrozen brain would learn from the run it only watches.
@@ -7321,22 +6586,16 @@ pub fn run_balance_phase_from(
         let _ = controller.release_episode_hold();
     }
     let restored = if freeze_attempted {
-        run.plasticity
-            .as_deref_mut()
-            .map(|control| control.restore())
+        run.plasticity.as_deref_mut().map(|control| control.restore())
     } else {
         None
     };
     match (result, restored) {
         (Ok(done), None | Some(Ok(()))) => Ok(done),
-        (Ok(_), Some(Err(restore))) => Err(TrainerError::Runtime(format!(
-            "test finished but learning stayed frozen: {restore}"
-        ))),
+        (Ok(_), Some(Err(restore))) => Err(TrainerError::Runtime(format!("test finished but learning stayed frozen: {restore}"))),
         (Err(error), None | Some(Ok(()))) => Err(error),
         (Err(error), Some(Err(restore))) => Err(match error {
-            TrainerError::Cancelled(message) => {
-                TrainerError::Cancelled(format!("{message}; learning stayed frozen: {restore}"))
-            }
+            TrainerError::Cancelled(message) => TrainerError::Cancelled(format!("{message}; learning stayed frozen: {restore}")),
             other => TrainerError::Runtime(format!("{other}; learning stayed frozen: {restore}")),
         }),
     }
@@ -7362,10 +6621,7 @@ fn run_phase_attempts(
     let info = controller.model_info()?;
     let episode = info.episode_source.is_some();
     if episode {
-        let support_forces = info
-            .episode_source
-            .as_ref()
-            .is_some_and(|source| source.support_forces);
+        let support_forces = info.episode_source.as_ref().is_some_and(|source| source.support_forces);
         check_episode_source_run(
             criterion,
             support,
@@ -7377,16 +6633,8 @@ fn run_phase_attempts(
     }
     check_model(&info, criterion)?;
     *episode_held = episode;
-    let own_share =
-        (run.reward_policy == BalanceRewardPolicy::BeatAverage && !brain_only).then(|| {
-            RewardHistoryState::resume(
-                criterion,
-                saved
-                    .reward_history
-                    .clone()
-                    .or_else(|| run.reward_history.clone()),
-            )
-        });
+    let own_share = (run.reward_policy == BalanceRewardPolicy::BeatAverage && !brain_only)
+        .then(|| RewardHistoryState::resume(criterion, saved.reward_history.clone().or_else(|| run.reward_history.clone())));
     let mut session = BalanceSession {
         info,
         sizing: None,
@@ -7412,9 +6660,7 @@ fn run_phase_attempts(
             return run;
         }
         AdaptiveRun::new(match &mode {
-            SupportMode::Resume(level) => {
-                AdaptiveAssist::resume(criterion, AdaptiveAssistState::new(*level, *level))
-            }
+            SupportMode::Resume(level) => AdaptiveAssist::resume(criterion, AdaptiveAssistState::new(*level, *level)),
             SupportMode::ResumeAdaptive(state) => AdaptiveAssist::resume(criterion, state.clone()),
             _ => AdaptiveAssist::start(criterion),
         })
@@ -7430,16 +6676,8 @@ fn run_phase_attempts(
             saved.harness_timeline.clone().unwrap_or_default(),
         )
     });
-    session.harness_h_stand = harness_run
-        .as_ref()
-        .map(|run| run.state.h_stand_m)
-        .filter(|h| *h > 0.0);
-    let support_possible = support_can_exceed_zero(
-        &mode,
-        support,
-        brain_only,
-        adaptive_on || harness_run.is_some(),
-    );
+    session.harness_h_stand = harness_run.as_ref().map(|run| run.state.h_stand_m).filter(|h| *h > 0.0);
+    let support_possible = support_can_exceed_zero(&mode, support, brain_only, adaptive_on || harness_run.is_some());
     let mut dev_assist = (!brain_only).then(|| saved.deviation.clone().unwrap_or_default());
     let offset = saved.attempts_done as usize;
     let probe_every = if brain_only { 0 } else { criterion.probe_every };
@@ -7467,12 +6705,11 @@ fn run_phase_attempts(
     if let Some(sink) = run.data.as_deref_mut() {
         sink.declare_table(&attempts_table_spec(criterion.walk.is_some(), episode));
         sink.declare_table(&pushes_table_spec());
-        if criterion.scheduled_events.iter().any(|event| {
-            matches!(
-                event.action,
-                crate::run_actions::ScheduledAction::BodyVibration { .. }
-            )
-        }) {
+        if criterion
+            .scheduled_events
+            .iter()
+            .any(|event| matches!(event.action, crate::run_actions::ScheduledAction::BodyVibration { .. }))
+        {
             sink.declare_table(&vibration_table_spec());
             sink.declare_table(&vibration_summary_table_spec());
         }
@@ -7500,9 +6737,7 @@ fn run_phase_attempts(
         }
         let level = match (&adaptive_run, &mode) {
             (Some(adaptive), _) => adaptive.assist.level(),
-            (None, _) if harness_run.is_some() => {
-                harness_run.as_ref().map_or(0.0, HarnessRun::level)
-            }
+            (None, _) if harness_run.is_some() => harness_run.as_ref().map_or(0.0, HarnessRun::level),
             (None, SupportMode::Fixed(level)) => *level,
             (None, _) => schedule.current_level(),
         };
@@ -7513,12 +6748,7 @@ fn run_phase_attempts(
             // phase and a cancel is honored between attempts. Mid-attempt only cancel is
             // checked.
             recovery.boundary(run.burst, cancel)?;
-            let saved = (
-                adaptive_run.clone(),
-                dev_assist.clone(),
-                session.own_share.clone(),
-                harness_run.clone(),
-            );
+            let saved = (adaptive_run.clone(), dev_assist.clone(), session.own_share.clone(), harness_run.clone());
             let mut watch = recovery.watch(run.burst);
             let result = run_balance_attempt(
                 *seed,
@@ -7577,20 +6807,13 @@ fn run_phase_attempts(
                 record.outcome,
                 record
                     .stance_lost_tilt_deg
-                    .or((record.outcome == BalanceAttemptOutcome::Fell)
-                        .then_some(record.final_tilt_deg)),
+                    .or((record.outcome == BalanceAttemptOutcome::Fell).then_some(record.final_tilt_deg)),
             );
         }
         if let Some(sink) = run.data.as_deref_mut() {
             sink.row(
                 ATTEMPTS_TABLE,
-                &attempt_row(
-                    run.phase,
-                    offset + attempts.len(),
-                    &record,
-                    criterion.walk.is_some(),
-                    episode,
-                ),
+                &attempt_row(run.phase, offset + attempts.len(), &record, criterion.walk.is_some(), episode),
             );
             if let Some(row) = observe_row(run.phase, offset + attempts.len(), &record) {
                 sink.row(OBSERVE_TABLE, &row);
@@ -7661,9 +6884,7 @@ fn run_phase_attempts(
                 if let Some(control) = run.plasticity.as_deref_mut() {
                     let restored = control.restore();
                     if let Err(error) = restored {
-                        return Err(TrainerError::Runtime(format!(
-                            "probe finished but learning stayed frozen: {error}"
-                        )));
+                        return Err(TrainerError::Runtime(format!("probe finished but learning stayed frozen: {error}")));
                     }
                 }
             }
@@ -7694,13 +6915,7 @@ fn run_phase_attempts(
         if let Some(sink) = run.data.as_deref_mut() {
             sink.row(
                 ATTEMPTS_TABLE,
-                &attempt_row(
-                    run.phase,
-                    offset + attempts.len(),
-                    &record,
-                    criterion.walk.is_some(),
-                    episode,
-                ),
+                &attempt_row(run.phase, offset + attempts.len(), &record, criterion.walk.is_some(), episode),
             );
         }
         attempts.push(record);
@@ -7765,11 +6980,7 @@ fn run_phase_attempts(
     }
     report.deviation_assist = dev_assist.and_then(DeviationAssistRun::finish);
     report.brain_only = conditions.map(|mut test| {
-        let holds: Vec<f64> = report
-            .attempts
-            .iter()
-            .filter_map(|a| a.spring_applied.map(|s| s.held_s))
-            .collect();
+        let holds: Vec<f64> = report.attempts.iter().filter_map(|a| a.spring_applied.map(|s| s.held_s)).collect();
         if !holds.is_empty() {
             test.quiet_hold_s = holds.iter().sum::<f64>() / holds.len() as f64;
         }
@@ -7790,9 +7001,7 @@ fn run_phase_attempts(
         units_done: seeds_done,
         engine_state: serde_json::to_value(BalanceResumeState {
             attempts_done: attempts_total,
-            schedule: matches!(mode, SupportMode::Fixed(_))
-                .not()
-                .then(|| schedule.state()),
+            schedule: matches!(mode, SupportMode::Fixed(_)).not().then(|| schedule.state()),
             adaptive: adaptive_export,
             deviation: dev_export,
             harness: harness_export,
@@ -7806,13 +7015,7 @@ fn run_phase_attempts(
     Ok((report, export))
 }
 
-fn progress_event(
-    run: &BalancePhaseRun<'_>,
-    samples_done: u64,
-    samples_total: u64,
-    preview_name: String,
-    stand: AttemptStand,
-) -> RunEvent {
+fn progress_event(run: &BalancePhaseRun<'_>, samples_done: u64, samples_total: u64, preview_name: String, stand: AttemptStand) -> RunEvent {
     RunEvent::new(
         run.run_id.clone(),
         RunEventKind::Progress {
@@ -7848,8 +7051,7 @@ fn outcome_name(outcome: BalanceAttemptOutcome) -> &'static str {
 
 /// Message of the refusal of a run that asks for support or pushes on a body whose environment
 /// controls the physics.
-pub const EPISODE_SOURCE_SUPPORT_REFUSAL: &str =
-    "Support is off for this robot: its environment controls the physics. Turn on \"Allow \
+pub const EPISODE_SOURCE_SUPPORT_REFUSAL: &str = "Support is off for this robot: its environment controls the physics. Turn on \"Allow \
      training support\" in the embodiment settings to use support in training runs, or set \
      support to 0. Pushes are always off: remove them.";
 
@@ -7885,15 +7087,12 @@ fn check_episode_source_run(
         || criterion.scheduled_events.iter().any(|event| {
             matches!(
                 event.action,
-                crate::run_actions::ScheduledAction::BodyPush { .. }
-                    | crate::run_actions::ScheduledAction::BodyVibration { .. }
+                crate::run_actions::ScheduledAction::BodyPush { .. } | crate::run_actions::ScheduledAction::BodyVibration { .. }
             )
         });
     let support_allowed = support_forces && !brain_only;
     if ((start_level > 0.0 || adaptive_on) && !support_allowed) || pushes {
-        return Err(TrainerError::Config(
-            EPISODE_SOURCE_SUPPORT_REFUSAL.to_string(),
-        ));
+        return Err(TrainerError::Config(EPISODE_SOURCE_SUPPORT_REFUSAL.to_string()));
     }
     Ok(())
 }
@@ -7903,15 +7102,10 @@ fn check_model(info: &ModelInfo, criterion: &BalanceFeetCriterion) -> Result<(),
     let names = std::iter::once(&criterion.torso_body)
         .chain(criterion.contact_bodies.iter())
         .chain(std::iter::once(&criterion.posture_top_body))
-        .chain(
-            Some(&criterion.harness_body)
-                .filter(|body| criterion.is_harness() && !body.trim().is_empty()),
-        );
+        .chain(Some(&criterion.harness_body).filter(|body| criterion.is_harness() && !body.trim().is_empty()));
     for name in names {
         if info.body(name.trim()).is_none() {
-            return Err(TrainerError::Config(format!(
-                "body {name} is not in the loaded model"
-            )));
+            return Err(TrainerError::Config(format!("body {name} is not in the loaded model")));
         }
     }
     let keyframe = criterion.reset_keyframe.trim();
@@ -7922,9 +7116,7 @@ fn check_model(info: &ModelInfo, criterion: &BalanceFeetCriterion) -> Result<(),
         )));
     }
     if !(info.timestep_s.is_finite() && info.timestep_s > 0.0) {
-        return Err(TrainerError::Runtime(
-            "get_model_info reported no physics timestep".to_string(),
-        ));
+        return Err(TrainerError::Runtime("get_model_info reported no physics timestep".to_string()));
     }
     Ok(())
 }
@@ -7936,10 +7128,7 @@ fn measured_bodies(criterion: &BalanceFeetCriterion) -> Vec<String> {
     for name in std::iter::once(&criterion.torso_body)
         .chain(criterion.contact_bodies.iter())
         .chain(std::iter::once(&criterion.posture_top_body))
-        .chain(
-            Some(&criterion.harness_body)
-                .filter(|body| criterion.is_harness() && !body.trim().is_empty()),
-        )
+        .chain(Some(&criterion.harness_body).filter(|body| criterion.is_harness() && !body.trim().is_empty()))
     {
         let name = name.trim().to_string();
         if !name.is_empty() && !bodies.contains(&name) {
@@ -7963,25 +7152,13 @@ pub fn measure_request(criterion: &BalanceFeetCriterion, info: &ModelInfo) -> Me
         .to_string();
     MeasureRequest {
         bodies: measured_bodies(criterion),
-        contacts: criterion
-            .contact_bodies
-            .iter()
-            .map(|name| vec![name.trim().to_string()])
-            .collect(),
+        contacts: criterion.contact_bodies.iter().map(|name| vec![name.trim().to_string()]).collect(),
         contacts_except: if criterion.only_contacts_touch {
-            vec![criterion
-                .contact_bodies
-                .iter()
-                .map(|name| name.trim().to_string())
-                .collect()]
+            vec![criterion.contact_bodies.iter().map(|name| name.trim().to_string()).collect()]
         } else {
             Vec::new()
         },
-        contacts_within: if criterion.only_contacts_touch {
-            vec![root]
-        } else {
-            Vec::new()
-        },
+        contacts_within: if criterion.only_contacts_touch { vec![root] } else { Vec::new() },
         actuators: criterion.record_actuators,
         actuator_force: criterion.record_actuators,
     }
@@ -8083,18 +7260,11 @@ impl PerturbPlan {
 
     /// Pulse to start at `post_settle_s` (non-decreasing calls), or `None`.
     pub fn pulse_at(&mut self, post_settle_s: f64) -> Option<[f64; 3]> {
-        if self.interval_s <= 0.0
-            || post_settle_s < self.next_start_s
-            || post_settle_s < self.pulse_end_s
-        {
+        if self.interval_s <= 0.0 || post_settle_s < self.next_start_s || post_settle_s < self.pulse_end_s {
             return None;
         }
         let axis = (self.rng.next_u64() & 1) as usize;
-        let sign = if self.rng.next_u64() & 1 == 0 {
-            -1.0
-        } else {
-            1.0
-        };
+        let sign = if self.rng.next_u64() & 1 == 0 { -1.0 } else { 1.0 };
         let mut torque = [0.0; 3];
         torque[axis] = sign * self.torque_nm;
         self.pulse_end_s = post_settle_s + self.duration_s;
@@ -8151,10 +7321,7 @@ fn actuator_ranges(info: &ModelInfo) -> BTreeMap<String, f64> {
     info.actuators
         .iter()
         .filter_map(|actuator| {
-            let own = actuator
-                .ctrl_limited
-                .then(|| width(actuator.ctrlrange))
-                .flatten();
+            let own = actuator.ctrl_limited.then(|| width(actuator.ctrlrange)).flatten();
             let joint = || {
                 info.joints
                     .iter()
@@ -8208,12 +7375,7 @@ impl ResetHold {
             return false;
         }
         checked.iter().all(|(name, range)| {
-            let values: Vec<f64> = self
-                .recent
-                .iter()
-                .filter_map(|m| m.get(*name))
-                .copied()
-                .collect();
+            let values: Vec<f64> = self.recent.iter().filter_map(|m| m.get(*name)).copied().collect();
             let low = values.iter().copied().fold(f64::INFINITY, f64::min);
             let high = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
             high - low <= HOLD_QUIET_TOLERANCE * range
@@ -8266,9 +7428,7 @@ impl AdaptiveRun {
     /// Advance the phase clock by `seconds` of scored time and keep a point once per second.
     fn advance(&mut self, seconds: f64, criterion: &BalanceFeetCriterion) {
         self.phase_t_s += seconds;
-        if self.timeline.len() < ASSIST_TIMELINE_MAX_POINTS
-            && self.phase_t_s + 1.0e-9 >= self.next_point_s
-        {
+        if self.timeline.len() < ASSIST_TIMELINE_MAX_POINTS && self.phase_t_s + 1.0e-9 >= self.next_point_s {
             self.timeline.push(AssistPoint {
                 t_s: self.phase_t_s,
                 a: self.assist.level(),
@@ -8336,11 +7496,7 @@ impl AdaptiveAttemptTally {
         if seconds <= 0.0 || self.success_windows == 0 {
             return 0.0;
         }
-        let trailing = if self.partial_continues {
-            self.window_s
-        } else {
-            0.0
-        };
+        let trailing = if self.partial_continues { self.window_s } else { 0.0 };
         ((self.window_covered_s + trailing) / seconds).min(1.0)
     }
 
@@ -8354,11 +7510,7 @@ impl AdaptiveAttemptTally {
     ) -> AdaptiveAttemptStats {
         let seconds = self.bursts * burst_period_s;
         AdaptiveAttemptStats {
-            mean_a: if self.bursts > 0.0 {
-                self.sum_a / self.bursts
-            } else {
-                0.0
-            },
+            mean_a: if self.bursts > 0.0 { self.sum_a / self.bursts } else { 0.0 },
             min_a: self.min_a.unwrap_or(0.0),
             end_cone_deg,
             catches: self.catches,
@@ -8368,11 +7520,7 @@ impl AdaptiveAttemptTally {
                 0.0
             },
             standing_fraction,
-            feet_down_fraction: if self.bursts > 0.0 {
-                self.feet_down_bursts / self.bursts
-            } else {
-                0.0
-            },
+            feet_down_fraction: if self.bursts > 0.0 { self.feet_down_bursts / self.bursts } else { 0.0 },
             success_windows: self.success_windows,
             window_cover_fraction: self.window_cover_fraction(burst_period_s),
             demotion_reason: self.demotion_reason,
@@ -8430,11 +7578,7 @@ fn actuator_force_column(name: &str) -> String {
     format!("actuator_force_{name}")
 }
 
-fn steps_table_spec(
-    criterion: &BalanceFeetCriterion,
-    actuators: &[String],
-    actuator_force: &[String],
-) -> TableSpec {
+fn steps_table_spec(criterion: &BalanceFeetCriterion, actuators: &[String], actuator_force: &[String]) -> TableSpec {
     let mut columns = vec![
         ColumnSpec::unitless("phase", "Phase the burst belongs to."),
         ColumnSpec::unitless("attempt", "Attempt index within the phase."),
@@ -8494,14 +7638,14 @@ fn steps_table_spec(
             "Signed posture lean in the torso frame, positive leaning toward the torso's left. Empty when the controller did not report the heading.",
         ),
     ];
-    columns.extend(criterion.contact_bodies.iter().map(|body| {
-        ColumnSpec::unitless(&contact_column(body), "The contact body touches the world.")
-    }));
+    columns.extend(
+        criterion
+            .contact_bodies
+            .iter()
+            .map(|body| ColumnSpec::unitless(&contact_column(body), "The contact body touches the world.")),
+    );
     columns.extend([
-        ColumnSpec::unitless(
-            "other_contact_touching",
-            "A body that is not a contact body touches the world.",
-        ),
+        ColumnSpec::unitless("other_contact_touching", "A body that is not a contact body touches the world."),
         ColumnSpec::unitless(
             "upright",
             "Tilt inside the limit and every contact body down (at least one when walking), the torso high enough and no other body on the world.",
@@ -8515,10 +7659,7 @@ fn steps_table_spec(
         ColumnSpec::with_unit("support_torque", "N*m", "Spring torque norm."),
         ColumnSpec::with_unit("support_force", "N", "Spring force norm."),
         ColumnSpec::unitless("assist_slow", "Slow average of the adaptive assist level."),
-        ColumnSpec::unitless(
-            "assist_rise",
-            "Adaptive assist rise over the previous burst.",
-        ),
+        ColumnSpec::unitless("assist_rise", "Adaptive assist rise over the previous burst."),
     ]);
     if criterion.is_harness() {
         columns.extend([
@@ -8591,12 +7732,11 @@ fn steps_table_spec(
             .iter()
             .map(|name| ColumnSpec::unitless(&actuator_column(name), "Actuator command (ctrl).")),
     );
-    columns.extend(actuator_force.iter().map(|name| {
-        ColumnSpec::unitless(
-            &actuator_force_column(name),
-            "Applied actuator force, as reported by the simulator.",
-        )
-    }));
+    columns.extend(
+        actuator_force
+            .iter()
+            .map(|name| ColumnSpec::unitless(&actuator_force_column(name), "Applied actuator force, as reported by the simulator.")),
+    );
     TableSpec {
         name: STEPS_TABLE.to_string(),
         description: "One row per counted burst.".to_string(),
@@ -8831,11 +7971,7 @@ pub fn observe_table_spec() -> TableSpec {
     }
 }
 
-fn observe_row(
-    phase: &str,
-    index: usize,
-    record: &BalanceAttemptRecord,
-) -> Option<Vec<RunDataValue>> {
+fn observe_row(phase: &str, index: usize, record: &BalanceAttemptRecord) -> Option<Vec<RunDataValue>> {
     let body = record.observe.as_ref()?;
     Some(vec![
         RunDataValue::text(phase),
@@ -8853,13 +7989,7 @@ fn observe_row(
     ])
 }
 
-fn attempt_row(
-    phase: &str,
-    index: usize,
-    record: &BalanceAttemptRecord,
-    walking: bool,
-    episode: bool,
-) -> Vec<RunDataValue> {
+fn attempt_row(phase: &str, index: usize, record: &BalanceAttemptRecord, walking: bool, episode: bool) -> Vec<RunDataValue> {
     let mut row = vec![
         RunDataValue::text(phase),
         RunDataValue::count(index as u64),
@@ -8884,9 +8014,9 @@ fn attempt_row(
         RunDataValue::opt_float(record.spring_applied.map(|s| s.level)),
         RunDataValue::opt_float(record.spring_applied.map(|s| s.deadband_rad)),
         RunDataValue::opt_float(record.spring_applied.map(|s| s.held_s)),
-        record.spring_applied.map_or(RunDataValue::Null, |s| {
-            RunDataValue::Bool(s.hold_limit_reached)
-        }),
+        record
+            .spring_applied
+            .map_or(RunDataValue::Null, |s| RunDataValue::Bool(s.hold_limit_reached)),
     ];
     let adaptive = record.adaptive.as_ref();
     row.extend([
@@ -8895,12 +8025,8 @@ fn attempt_row(
         RunDataValue::opt_float(record.stance_lost_tilt_deg),
         RunDataValue::opt_float(adaptive.map(|a| a.a_start)),
         RunDataValue::opt_float(adaptive.map(|a| a.a_slow_start)),
-        adaptive.map_or(RunDataValue::Null, |a| {
-            RunDataValue::count(u64::from(a.success_windows))
-        }),
-        adaptive.map_or(RunDataValue::Null, |a| {
-            RunDataValue::count(u64::from(a.lean_retightens))
-        }),
+        adaptive.map_or(RunDataValue::Null, |a| RunDataValue::count(u64::from(a.success_windows))),
+        adaptive.map_or(RunDataValue::Null, |a| RunDataValue::count(u64::from(a.lean_retightens))),
         RunDataValue::opt_float(record.reset_tilt_deg),
         RunDataValue::opt_float(adaptive.map(|a| a.window_cover_fraction)),
         RunDataValue::opt_float(record.fall.and_then(|f| f.forward_fraction)),
@@ -8908,9 +8034,7 @@ fn attempt_row(
         RunDataValue::opt_float(record.fall.and_then(|f| f.direction_deg)),
         adaptive
             .and_then(|a| a.demotion_reason)
-            .map_or(RunDataValue::Null, |reason| {
-                RunDataValue::text(window_demotion_name(reason))
-            }),
+            .map_or(RunDataValue::Null, |reason| RunDataValue::text(window_demotion_name(reason))),
     ]);
     if walking {
         let walk = record.walk.as_ref();
@@ -8921,9 +8045,7 @@ fn attempt_row(
             RunDataValue::opt_float(walk.and_then(|w| w.window_speed_m_s)),
             RunDataValue::opt_float(walk.map(|w| w.speed_error_fraction)),
             RunDataValue::opt_float(walk.and_then(|w| w.heading_error_deg)),
-            walk.map_or(RunDataValue::Null, |w| {
-                RunDataValue::count(u64::from(w.steps))
-            }),
+            walk.map_or(RunDataValue::Null, |w| RunDataValue::count(u64::from(w.steps))),
             RunDataValue::opt_float(walk.map(|w| w.step_rate_hz)),
             RunDataValue::opt_float(walk.and_then(|w| w.alternation_fraction)),
         ]);
@@ -8933,9 +8055,7 @@ fn attempt_row(
         row.extend([
             env.map_or(RunDataValue::Null, |e| RunDataValue::count(e.steps)),
             env.map_or(RunDataValue::Null, |e| RunDataValue::Bool(e.terminated)),
-            env.map_or(RunDataValue::Null, |e| {
-                RunDataValue::Bool(e.success_latched)
-            }),
+            env.map_or(RunDataValue::Null, |e| RunDataValue::Bool(e.success_latched)),
             env.map_or(RunDataValue::Null, |e| RunDataValue::Bool(!e.supported)),
         ]);
     }
@@ -8980,31 +8100,19 @@ impl AttemptHooks<'_, '_> {
                 sink.row(VIBRATION_TABLE, &record.row(self.phase, self.attempt_index));
             }
             for row in summarize(records) {
-                sink.row(
-                    VIBRATION_SUMMARY_TABLE,
-                    &row.row(self.phase, self.attempt_index),
-                );
+                sink.row(VIBRATION_SUMMARY_TABLE, &row.row(self.phase, self.attempt_index));
             }
         }
     }
 
-    fn sample(
-        &mut self,
-        sample: &BalanceSample,
-        sim_time_s: f64,
-        criterion: &BalanceFeetCriterion,
-    ) {
+    fn sample(&mut self, sample: &BalanceSample, sim_time_s: f64, criterion: &BalanceFeetCriterion) {
         let Some(sink) = self.data.as_deref_mut() else {
             return;
         };
         if self.steps.actuators.is_none() {
             let names: Vec<String> = sample.actuators.keys().cloned().collect();
             self.steps.actuator_force = sample.actuator_force.keys().cloned().collect();
-            sink.declare_table(&steps_table_spec(
-                criterion,
-                &names,
-                &self.steps.actuator_force,
-            ));
+            sink.declare_table(&steps_table_spec(criterion, &names, &self.steps.actuator_force));
             self.steps.actuators = Some(names);
         }
         let actuators = self.steps.actuators.as_ref().expect("declared above");
@@ -9020,18 +8128,9 @@ impl AttemptHooks<'_, '_> {
             RunDataValue::Float(sample.scored_tilt_deg()),
             RunDataValue::opt_float(sample.torso_height_m),
             RunDataValue::opt_float(sample_height_fraction(sample)),
-            RunDataValue::opt_float(
-                sample
-                    .stability
-                    .as_ref()
-                    .and_then(|st| st.horizontal_ang_vel_rad_s),
-            ),
+            RunDataValue::opt_float(sample.stability.as_ref().and_then(|st| st.horizontal_ang_vel_rad_s)),
         ];
-        let lean = sample
-            .stability
-            .as_ref()
-            .map(StabilitySample::tilt_components_deg)
-            .unwrap_or_default();
+        let lean = sample.stability.as_ref().map(StabilitySample::tilt_components_deg).unwrap_or_default();
         row.extend([
             RunDataValue::opt_float(lean.x),
             RunDataValue::opt_float(lean.y),
@@ -9040,21 +8139,13 @@ impl AttemptHooks<'_, '_> {
             RunDataValue::opt_float(sample.posture.and_then(|p| p.forward_deg)),
             RunDataValue::opt_float(sample.posture.and_then(|p| p.left_deg)),
         ]);
-        row.extend((0..criterion.contact_bodies.len()).map(|i| {
-            sample
-                .contacts
-                .get(i)
-                .map_or(RunDataValue::Null, |c| RunDataValue::Bool(*c))
-        }));
+        row.extend((0..criterion.contact_bodies.len()).map(|i| sample.contacts.get(i).map_or(RunDataValue::Null, |c| RunDataValue::Bool(*c))));
         row.extend([
             RunDataValue::Bool(sample.other_contact_touching),
             RunDataValue::Bool(sample_is_upright(sample, criterion)),
             RunDataValue::Bool(sample.settling),
             RunDataValue::Bool(sample.perturbing),
-            sample
-                .terminal
-                .as_ref()
-                .map_or(RunDataValue::Null, |t| RunDataValue::Text(name_of(t))),
+            sample.terminal.as_ref().map_or(RunDataValue::Null, |t| RunDataValue::Text(name_of(t))),
             RunDataValue::opt_float(sample.support_level),
             RunDataValue::opt_float(sample.support_need),
             RunDataValue::opt_float(sample.support_effort),
@@ -9074,12 +8165,10 @@ impl AttemptHooks<'_, '_> {
                 RunDataValue::opt_float(h.and_then(|h| h.n_width)),
                 RunDataValue::opt_float(h.map(|h| h.cross_frac)),
                 RunDataValue::opt_float(h.map(|h| h.relief)),
-                h.and_then(|h| h.relief_kind)
-                    .map_or(RunDataValue::Null, |k| RunDataValue::text(k.name())),
+                h.and_then(|h| h.relief_kind).map_or(RunDataValue::Null, |k| RunDataValue::text(k.name())),
                 RunDataValue::opt_float(h.and_then(|h| h.horiz_offset_m)),
                 RunDataValue::opt_float(h.and_then(|h| h.horiz_force_n)),
-                self.feagi_burst
-                    .map_or(RunDataValue::Null, RunDataValue::count),
+                self.feagi_burst.map_or(RunDataValue::Null, RunDataValue::count),
             ]);
         }
         if criterion.walk.is_some() {
@@ -9090,18 +8179,17 @@ impl AttemptHooks<'_, '_> {
                 RunDataValue::opt_float(walk.map(|w| w.progress_m)),
             ]);
         }
-        row.extend(actuators.iter().map(|name| {
-            sample
-                .actuators
-                .get(name)
-                .map_or(RunDataValue::Null, |v| RunDataValue::Float(*v))
-        }));
-        row.extend(self.steps.actuator_force.iter().map(|name| {
-            sample
+        row.extend(
+            actuators
+                .iter()
+                .map(|name| sample.actuators.get(name).map_or(RunDataValue::Null, |v| RunDataValue::Float(*v))),
+        );
+        row.extend(
+            self.steps
                 .actuator_force
-                .get(name)
-                .map_or(RunDataValue::Null, |v| RunDataValue::Float(*v))
-        }));
+                .iter()
+                .map(|name| sample.actuator_force.get(name).map_or(RunDataValue::Null, |v| RunDataValue::Float(*v))),
+        );
         sink.row(STEPS_TABLE, &row);
     }
 }
@@ -9157,12 +8245,7 @@ impl WalkRun {
 /// that exists only to carry support (an environment attempt's spring and its sizing). False for
 /// a brain-only phase, a fixed level of 0 and a schedule whose ceiling (`support.start`) is 0;
 /// the adaptive assist counts as possible because it can raise its own level.
-fn support_can_exceed_zero(
-    mode: &SupportMode,
-    support: &SupportConfig,
-    brain_only: bool,
-    adaptive_on: bool,
-) -> bool {
+fn support_can_exceed_zero(mode: &SupportMode, support: &SupportConfig, brain_only: bool, adaptive_on: bool) -> bool {
     if brain_only {
         return false;
     }
@@ -9226,9 +8309,10 @@ fn ensure_sizing(
     Ok(match session.sizing {
         Some(sized) => sized,
         None => {
-            let torso_now = first.bodies.get(torso).ok_or_else(|| {
-                TrainerError::Runtime(format!("measure reply has no body {torso}"))
-            })?;
+            let torso_now = first
+                .bodies
+                .get(torso)
+                .ok_or_else(|| TrainerError::Runtime(format!("measure reply has no body {torso}")))?;
             let h0 = match criterion.support_com_height_m {
                 Some(h0) => h0,
                 None => {
@@ -9258,37 +8342,25 @@ fn ensure_sizing(
                 // state keeps the one it measured.
                 let h_stand_m = match session.harness_h_stand {
                     Some(h) => h,
-                    None => torso_now.com.map(|com| com[2]).ok_or_else(|| {
-                        TrainerError::Runtime(format!(
-                            "cannot size the lowering harness: measure reply has no com for {torso}"
-                        ))
-                    })?,
+                    None => torso_now
+                        .com
+                        .map(|com| com[2])
+                        .ok_or_else(|| TrainerError::Runtime(format!("cannot size the lowering harness: measure reply has no com for {torso}")))?,
                 };
                 // The anchor hangs on the harness body: its own standing and reset heights.
                 let hook_name = criterion.harness_body_name();
                 let hook_stand_m = if hook_name == torso {
                     h_stand_m
                 } else {
-                    first
-                        .bodies
-                        .get(hook_name)
-                        .and_then(|body| body.com)
-                        .map(|com| com[2])
-                        .ok_or_else(|| {
-                            TrainerError::Runtime(format!(
-                                "cannot size the lowering harness: measure reply has no com for \
+                    first.bodies.get(hook_name).and_then(|body| body.com).map(|com| com[2]).ok_or_else(|| {
+                        TrainerError::Runtime(format!(
+                            "cannot size the lowering harness: measure reply has no com for \
                                  the harness body {hook_name}"
-                            ))
-                        })?
+                        ))
+                    })?
                 };
                 let h_reset_m = session.harness_h_reset.unwrap_or(hook_stand_m);
-                session.harness = Some(size_harness_on(
-                    &sizing,
-                    h_stand_m,
-                    hook_stand_m,
-                    h_reset_m,
-                    criterion,
-                )?);
+                session.harness = Some(size_harness_on(&sizing, h_stand_m, hook_stand_m, h_reset_m, criterion)?);
             }
             session.sizing = Some(sized);
             sized
@@ -9325,26 +8397,16 @@ fn quiet_hold_before_attempt(
     let request = measure_request(criterion, &session.info);
     let first = measure_checked(controller, &request, watch)?;
     let (_, gains) = ensure_sizing(session, criterion, torso, &first)?;
-    controller.set_body_spring(
-        torso,
-        &gains,
-        1.0,
-        criterion.support_deadband_deg.to_radians(),
-    )?;
+    controller.set_body_spring(torso, &gains, 1.0, criterion.support_deadband_deg.to_radians())?;
     // The hold reads the applied targets; no recorded sample ever carries them unasked.
-    let hold_request = MeasureRequest {
-        actuators: true,
-        ..request
-    };
+    let hold_request = MeasureRequest { actuators: true, ..request };
     let features = upright_goal_features();
     let mut hold = ResetHold::new(actuator_ranges(&session.info), criterion.burst_period_s);
     let t0 = first.sim_time_s;
     let end_s = loop {
         if cancel.is_cancelled() {
             let _ = controller.clear_body_spring(torso);
-            return Err(TrainerError::Cancelled(
-                "balance-on-feet run cancelled".to_string(),
-            ));
+            return Err(TrainerError::Cancelled("balance-on-feet run cancelled".to_string()));
         }
         present_goal(features)?;
         let reading = measure_checked(controller, &hold_request, watch)?;
@@ -9352,11 +8414,7 @@ fn quiet_hold_before_attempt(
             break reading.sim_time_s;
         }
     };
-    hooks.marker(
-        end_s,
-        "quiet_hold_end",
-        &format!("held_s={:.3}", hold.held_s),
-    );
+    hooks.marker(end_s, "quiet_hold_end", &format!("held_s={:.3}", hold.held_s));
     if hold.limit_reached {
         hooks.marker(end_s, "hold_limit_reached", "motor output was not quiet");
     }
@@ -9401,31 +8459,14 @@ fn run_balance_attempt(
     // on a brain-only attempt (test phase, probes), and only when the phase can apply support
     // above 0 (`support_possible`): a phase at 0 throughout sizes and attaches nothing. The
     // spring rides in the reset command.
-    let env_support = env_mode
-        && !brain_only
-        && support_possible
-        && session
-            .info
-            .episode_source
-            .as_ref()
-            .is_some_and(|source| source.support_forces);
+    let env_support = env_mode && !brain_only && support_possible && session.info.episode_source.as_ref().is_some_and(|source| source.support_forces);
     let quiet_hold = if env_mode {
         QuietHold {
             held_s: 0.0,
             limit_reached: false,
         }
     } else {
-        quiet_hold_before_attempt(
-            criterion,
-            &torso,
-            keyframe,
-            controller,
-            session,
-            present_goal,
-            &mut hooks,
-            watch,
-            cancel,
-        )?
+        quiet_hold_before_attempt(criterion, &torso, keyframe, controller, session, present_goal, &mut hooks, watch, cancel)?
     };
     // The link at the reset is the attempt's baseline; any later response that differs, or is
     // not `linked`, ends the attempt with a transient error and the phase discards it.
@@ -9436,11 +8477,7 @@ fn run_balance_attempt(
                 // The spring is sized from a reading at the reset pose, and the reset command
                 // must already carry it: one throwaway reset (no spring, not an attempt) sizes
                 // the session once.
-                let sizing_reset = controller.reset_environment_episode(
-                    seed,
-                    criterion.episode_hold_timeout_s,
-                    None,
-                )?;
+                let sizing_reset = controller.reset_environment_episode(seed, criterion.episode_hold_timeout_s, None)?;
                 watch.observe(sizing_reset.link)?;
                 let request = measure_request(criterion, &session.info);
                 let first_reading = measure_checked(controller, &request, watch)?;
@@ -9465,10 +8502,7 @@ fn run_balance_attempt(
                     hooks.marker(
                         reading.sim_time_s,
                         "sizing_touchdown_wait",
-                        &format!(
-                            "waited_sim_s={waited_s:.3} touched_down={}",
-                            has_contact_points(&reading)
-                        ),
+                        &format!("waited_sim_s={waited_s:.3} touched_down={}", has_contact_points(&reading)),
                     );
                 }
                 ensure_sizing(session, criterion, &torso, &reading)?.1
@@ -9479,20 +8513,13 @@ fn run_balance_attempt(
             gains,
             level: support_level,
             deadband_rad: criterion.support_deadband_deg.to_radians(),
-            harness: harness
-                .as_deref()
-                .zip(session.harness)
-                .map(|(run, sizing)| run.spring(&sizing)),
+            harness: harness.as_deref().zip(session.harness).map(|(run, sizing)| run.spring(&sizing)),
         })
     } else {
         None
     };
     let reset = if env_mode {
-        controller.reset_environment_episode(
-            seed,
-            criterion.episode_hold_timeout_s,
-            env_arm.as_ref(),
-        )?
+        controller.reset_environment_episode(seed, criterion.episode_hold_timeout_s, env_arm.as_ref())?
     } else {
         controller.reset_episode(keyframe)?
     };
@@ -9502,11 +8529,7 @@ fn run_balance_attempt(
     hooks.feagi_burst = watch.last_burst();
     hooks.marker(first.sim_time_s, "attempt_start", &format!("seed {seed}"));
     if env_mode {
-        hooks.marker(
-            first.sim_time_s,
-            "quiet_hold_skipped",
-            "episode source: one reset per attempt",
-        );
+        hooks.marker(first.sim_time_s, "quiet_hold_skipped", "episode source: one reset per attempt");
     }
     let sized = if env_mode && !env_support {
         None
@@ -9537,27 +8560,21 @@ fn run_balance_attempt(
             run.begin_attempt(&sized, criterion);
             Some(sized)
         }
-        (Some(_), None) => {
-            return Err(TrainerError::Runtime(
-                "the lowering harness is on but was not sized".to_string(),
-            ))
-        }
+        (Some(_), None) => return Err(TrainerError::Runtime("the lowering harness is on but was not sized".to_string())),
         (None, _) => None,
     };
     // Stance width: the contact bodies split into two sides at the reset pose (when the check is
     // on); an unavailable width is said once per phase and pays no Pain.
     let stance = match harness.as_deref_mut() {
-        Some(run) if criterion.harness_stance_min_fraction.is_some() => {
-            match StanceSides::from_reset(&criterion.contact_bodies, &torso, &first) {
-                Ok(sides) => Some(sides),
-                Err(reason) => {
-                    if run.take_stance_warning() {
-                        hooks.marker(first.sim_time_s, "harness_stance_unavailable", reason);
-                    }
-                    None
+        Some(run) if criterion.harness_stance_min_fraction.is_some() => match StanceSides::from_reset(&criterion.contact_bodies, &torso, &first) {
+            Ok(sides) => Some(sides),
+            Err(reason) => {
+                if run.take_stance_warning() {
+                    hooks.marker(first.sim_time_s, "harness_stance_unavailable", reason);
                 }
+                None
             }
-        }
+        },
         _ => None,
     };
     let (gains, deadband_rad) = if no_support {
@@ -9579,54 +8596,35 @@ fn run_balance_attempt(
             let _ = controller.clear_body_spring(&torso);
         }
         match harness.as_deref().zip(harness_sizing) {
-            Some((run, sized)) => controller.set_body_harness(
-                &spring_body,
-                &gains,
-                &run.spring(&sized),
-                settle_level,
-                deadband_rad,
-            )?,
+            Some((run, sized)) => controller.set_body_harness(&spring_body, &gains, &run.spring(&sized), settle_level, deadband_rad)?,
             None => controller.set_body_spring(&torso, &gains, settle_level, deadband_rad)?,
         }
     }
     let t0 = first.sim_time_s;
-    let mut walk_run = match &criterion.walk {
-        Some(goal) => {
-            let reset_height_m = first
-                .bodies
-                .get(&torso)
-                .and_then(|body| body.com)
-                .map(|com| com[2])
-                .ok_or_else(|| {
-                    TrainerError::Runtime(format!(
-                        "a walking goal needs the torso position: measure reply has no com for {torso}"
-                    ))
-                })?;
-            goal.check_feasible(criterion.hold_s, reset_height_m)?;
-            let heading_deg = goal.resolve_heading_deg(
-                &torso,
-                first.bodies.get(&torso).ok_or_else(|| {
-                    TrainerError::Runtime(format!("measure reply has no body {torso}"))
-                })?,
-            )?;
-            hooks.marker(
-                first.sim_time_s,
-                "walk_heading",
-                &format!("{heading_deg:.3} deg"),
-            );
-            Some(WalkRun::new(heading_deg))
-        }
-        None => None,
-    };
+    let mut walk_run =
+        match &criterion.walk {
+            Some(goal) => {
+                let reset_height_m =
+                    first.bodies.get(&torso).and_then(|body| body.com).map(|com| com[2]).ok_or_else(|| {
+                        TrainerError::Runtime(format!("a walking goal needs the torso position: measure reply has no com for {torso}"))
+                    })?;
+                goal.check_feasible(criterion.hold_s, reset_height_m)?;
+                let heading_deg = goal.resolve_heading_deg(
+                    &torso,
+                    first
+                        .bodies
+                        .get(&torso)
+                        .ok_or_else(|| TrainerError::Runtime(format!("measure reply has no body {torso}")))?,
+                )?;
+                hooks.marker(first.sim_time_s, "walk_heading", &format!("{heading_deg:.3} deg"));
+                Some(WalkRun::new(heading_deg))
+            }
+            None => None,
+        };
     let steps_per_burst = criterion.burst_period_s / session.info.timestep_s;
     let features = upright_goal_features();
     let mut open = OpenBalanceAttempt::for_attempt(steps_per_burst, support_level);
-    let mut affect = AttemptReward::new(
-        reward_policy,
-        support_level,
-        session.own_share.as_ref(),
-        criterion,
-    );
+    let mut affect = AttemptReward::new(reward_policy, support_level, session.own_share.as_ref(), criterion);
     let mut perturb = PerturbPlan::new(
         seed,
         criterion.perturb_interval_s,
@@ -9642,9 +8640,7 @@ fn run_balance_attempt(
     let mut spring_level = settle_level;
     let mut spring_cone_deg = criterion.support_deadband_deg;
     let mut tally = AdaptiveAttemptTally::default();
-    let adaptive_start = adaptive
-        .as_deref()
-        .map(|run| AdaptiveStart::of(&run.assist, criterion));
+    let adaptive_start = adaptive.as_deref().map(|run| AdaptiveStart::of(&run.assist, criterion));
     // Adaptive only: the spring starts with the criterion's weight support. Its dead band is the
     // same cone the lean and success-window tests score against.
     let mut spring_gravity_on = true;
@@ -9684,9 +8680,7 @@ fn run_balance_attempt(
                     let _ = controller.clear_body_spring(&torso);
                 }
             }
-            return Err(TrainerError::Cancelled(
-                "balance-on-feet run cancelled".to_string(),
-            ));
+            return Err(TrainerError::Cancelled("balance-on-feet run cancelled".to_string()));
         }
         present_goal(features)?;
         let mut reading = measure_checked(controller, &request, watch)?;
@@ -9756,14 +8750,7 @@ fn run_balance_attempt(
             )));
         }
         let other = reading.contacts.get(contact_count);
-        let feet_down = criterion.contacts_satisfied(
-            &reading
-                .contacts
-                .iter()
-                .take(contact_count)
-                .map(|set| set.touching)
-                .collect::<Vec<bool>>(),
-        );
+        let feet_down = criterion.contacts_satisfied(&reading.contacts.iter().take(contact_count).map(|set| set.touching).collect::<Vec<bool>>());
         let posture = measure_posture(&reading, criterion)?;
         let mut perturbing = false;
         if reading.terminal.is_none() {
@@ -9779,19 +8766,12 @@ fn run_balance_attempt(
                 // body down; any one when walking).
                 let gravity_want = settling || feet_down;
                 let gravity_changed = gravity_want != spring_gravity_on;
-                if (spring_level - level_now).abs() > 0.005
-                    || (spring_cone_deg - cone_now).abs() > 0.1
-                    || gravity_changed
-                {
+                if (spring_level - level_now).abs() > 0.005 || (spring_cone_deg - cone_now).abs() > 0.1 || gravity_changed {
                     controller.update_body_spring(
                         &torso,
                         level_now,
                         Some(cone_now.to_radians()),
-                        gravity_changed.then_some(if gravity_want {
-                            criterion.bws_max_fraction
-                        } else {
-                            0.0
-                        }),
+                        gravity_changed.then_some(if gravity_want { criterion.bws_max_fraction } else { 0.0 }),
                         None,
                     )?;
                     spring_level = level_now;
@@ -9805,12 +8785,7 @@ fn run_balance_attempt(
             if !settling {
                 let post_settle_s = elapsed_s - settle_s;
                 if let Some(torque) = perturb.pulse_at(post_settle_s) {
-                    controller.apply_body_pulse(
-                        &torso,
-                        torque,
-                        [0.0; 3],
-                        criterion.perturb_duration_s,
-                    )?;
+                    controller.apply_body_pulse(&torso, torque, [0.0; 3], criterion.perturb_duration_s)?;
                     let magnitude = torque[0].hypot(torque[1]);
                     let axis = if torque[0] != 0.0 {
                         format!("{}x", if torque[0] > 0.0 { '+' } else { '-' })
@@ -9829,11 +8804,7 @@ fn run_balance_attempt(
                             dir: PushDir::from_world_torque([torque[0], torque[1]]),
                         },
                     );
-                    hooks.marker(
-                        reading.sim_time_s,
-                        "perturb_start",
-                        &format!("{magnitude:.4} N*m"),
-                    );
+                    hooks.marker(reading.sim_time_s, "perturb_start", &format!("{magnitude:.4} N*m"));
                 }
                 perturbing = perturb.active_at(post_settle_s);
                 while let Some(event) = due_events.get(next_event) {
@@ -9893,18 +8864,10 @@ fn run_balance_attempt(
                                 magnitude,
                                 duration_s: *duration_s,
                                 dir: match axis {
-                                    crate::run_actions::BodyPushAxis::Forward => {
-                                        PushDir::torso(1.0, 0.0)
-                                    }
-                                    crate::run_actions::BodyPushAxis::Back => {
-                                        PushDir::torso(-1.0, 0.0)
-                                    }
-                                    crate::run_actions::BodyPushAxis::Left => {
-                                        PushDir::torso(0.0, 1.0)
-                                    }
-                                    crate::run_actions::BodyPushAxis::Right => {
-                                        PushDir::torso(0.0, -1.0)
-                                    }
+                                    crate::run_actions::BodyPushAxis::Forward => PushDir::torso(1.0, 0.0),
+                                    crate::run_actions::BodyPushAxis::Back => PushDir::torso(-1.0, 0.0),
+                                    crate::run_actions::BodyPushAxis::Left => PushDir::torso(0.0, 1.0),
+                                    crate::run_actions::BodyPushAxis::Right => PushDir::torso(0.0, -1.0),
                                 },
                             },
                         );
@@ -9912,10 +8875,7 @@ fn run_balance_attempt(
                         hooks.marker(
                             reading.sim_time_s,
                             "body_push",
-                            &format!(
-                                "{}: {kind:?} {axis:?} {magnitude:.4} {unit} for {duration_s} s",
-                                event.label
-                            ),
+                            &format!("{}: {kind:?} {axis:?} {magnitude:.4} {unit} for {duration_s} s", event.label),
                         );
                     } else if let crate::run_actions::ScheduledAction::BodyVibration {
                         kind,
@@ -9960,11 +8920,7 @@ fn run_balance_attempt(
                             crate::run_actions::BodyPushKind::Force => force,
                             crate::run_actions::BodyPushKind::Torque => torque,
                         };
-                        let axis_world = [
-                            wrench[0] / magnitude,
-                            wrench[1] / magnitude,
-                            wrench[2] / magnitude,
-                        ];
+                        let axis_world = [wrench[0] / magnitude, wrench[1] / magnitude, wrench[2] / magnitude];
                         let kind_name = format!("{kind:?}").to_lowercase();
                         let start_s = controller.apply_body_oscillation(&OscillationRequest {
                             body: torso.clone(),
@@ -9983,14 +8939,10 @@ fn run_balance_attempt(
                             frequency_hz: *frequency_hz,
                             cycles: *cycles,
                             dir: match axis {
-                                crate::run_actions::BodyPushAxis::Forward => {
-                                    PushDir::torso(1.0, 0.0)
-                                }
+                                crate::run_actions::BodyPushAxis::Forward => PushDir::torso(1.0, 0.0),
                                 crate::run_actions::BodyPushAxis::Back => PushDir::torso(-1.0, 0.0),
                                 crate::run_actions::BodyPushAxis::Left => PushDir::torso(0.0, 1.0),
-                                crate::run_actions::BodyPushAxis::Right => {
-                                    PushDir::torso(0.0, -1.0)
-                                }
+                                crate::run_actions::BodyPushAxis::Right => PushDir::torso(0.0, -1.0),
                             },
                             start_s,
                         });
@@ -10008,11 +8960,10 @@ fn run_balance_attempt(
                             ),
                         );
                     } else {
-                        let apply = hooks.apply_event.as_deref_mut().ok_or_else(|| {
-                            TrainerError::Config(
-                                "scheduled events need an apply_event callback".to_string(),
-                            )
-                        })?;
+                        let apply = hooks
+                            .apply_event
+                            .as_deref_mut()
+                            .ok_or_else(|| TrainerError::Config("scheduled events need an apply_event callback".to_string()))?;
                         apply(&event.action)?;
                         hooks.marker(reading.sim_time_s, "scheduled_event", &event.label);
                     }
@@ -10027,34 +8978,24 @@ fn run_balance_attempt(
         let wrench = reading.springs.get(&spring_body).copied();
         let walk_reading = match walk_run.as_mut() {
             Some(run) => {
-                let com = body.com.ok_or_else(|| {
-                    TrainerError::Runtime(format!(
-                        "a walking goal needs the torso position: measure reply has no com for {torso}"
-                    ))
-                })?;
+                let com = body
+                    .com
+                    .ok_or_else(|| TrainerError::Runtime(format!("a walking goal needs the torso position: measure reply has no com for {torso}")))?;
                 Some(run.read(com, settling))
             }
             None => None,
         };
         // Lean is measured from the attempt's reset pose; the first sample is that pose.
-        let torso_now = body.tilt_vec.and_then(|vec| {
-            LeanReference::from_tilt_vec(vec, body.heading.as_ref().and_then(|h| h.yaw_rad))
-        });
-        let torso_lean =
-            torso_now.map(|now| now.lean_from(open.reset_torso.as_ref().unwrap_or(&now)));
+        let torso_now = body
+            .tilt_vec
+            .and_then(|vec| LeanReference::from_tilt_vec(vec, body.heading.as_ref().and_then(|h| h.yaw_rad)));
+        let torso_lean = torso_now.map(|now| now.lean_from(open.reset_torso.as_ref().unwrap_or(&now)));
         let mut sample = BalanceSample {
             seq: reading.physics_steps,
             seed,
             tilt_deg: body.tilt_rad.to_degrees(),
-            posture: Some(
-                posture.sample(body.heading.as_ref().and_then(|heading| heading.yaw_rad)),
-            ),
-            contacts: reading
-                .contacts
-                .iter()
-                .take(contact_count)
-                .map(|set| set.touching)
-                .collect(),
+            posture: Some(posture.sample(body.heading.as_ref().and_then(|heading| heading.yaw_rad))),
+            contacts: reading.contacts.iter().take(contact_count).map(|set| set.touching).collect(),
             terminal: reading.terminal,
             support_level: Some(level_now),
             settling,
@@ -10076,9 +9017,7 @@ fn run_balance_attempt(
                     criterion.need_lookahead_s,
                 ),
             }),
-            support_effort: wrench
-                .zip(sizing.as_ref())
-                .map(|(w, sized)| support_effort(w, sized)),
+            support_effort: wrench.zip(sizing.as_ref()).map(|(w, sized)| support_effort(w, sized)),
             support_torque_nm: wrench.map(|w| w.wrench_norm_torque),
             support_force_n: wrench.map(|w| w.wrench_norm_force),
             other_contact_touching: other.is_some_and(|set| set.touching),
@@ -10094,10 +9033,7 @@ fn run_balance_attempt(
             walk: walk_reading,
         };
         if open.reset_posture.is_none() {
-            if let (Some(reference), Some(sink)) = (
-                sample.posture.and_then(|p| p.reference),
-                hooks.reset_latch.as_deref_mut(),
-            ) {
+            if let (Some(reference), Some(sink)) = (sample.posture.and_then(|p| p.reference), hooks.reset_latch.as_deref_mut()) {
                 sink(&ResetLatch {
                     reference,
                     episode_id: reading.episode_id,
@@ -10105,11 +9041,7 @@ fn run_balance_attempt(
                 });
             }
         }
-        let lean = sample
-            .stability
-            .as_ref()
-            .map(StabilitySample::tilt_components_deg)
-            .unwrap_or_default();
+        let lean = sample.stability.as_ref().map(StabilitySample::tilt_components_deg).unwrap_or_default();
         pushes.observe(
             reading.sim_time_s,
             Lean {
@@ -10146,10 +9078,7 @@ fn run_balance_attempt(
                 }
                 .saturating_sub(open.bursts)
                 .max(1);
-                let reset_height_m = open
-                    .reset_height_m
-                    .or(sample.reset_height_m)
-                    .or(sample.torso_height_m);
+                let reset_height_m = open.reset_height_m.or(sample.reset_height_m).or(sample.torso_height_m);
                 run.add(
                     goal_deviation(&sample, criterion, reset_height_m),
                     level_now,
@@ -10182,11 +9111,7 @@ fn run_balance_attempt(
                     // foot lifting does not read as a jump).
                     let predicted = match &posture_lean {
                         // From the reset pose, like the scored tilt.
-                        Some(lean) => predicted_relative_tilt_deg(
-                            lean,
-                            body.ang_vel.unwrap_or([0.0; 3]),
-                            criterion.need_lookahead_s,
-                        ),
+                        Some(lean) => predicted_relative_tilt_deg(lean, body.ang_vel.unwrap_or([0.0; 3]), criterion.need_lookahead_s),
                         None => predicted_tilt_deg(
                             posture.tilt_rad,
                             Some(posture.tilt_vec_rad),
@@ -10262,9 +9187,7 @@ fn run_balance_attempt(
                         "the lowering harness needs the torso position: measure reply has no com for {torso}"
                     ))
                 })?;
-                let n_width = stance
-                    .as_ref()
-                    .and_then(|sides| sides.n_width(&torso, &reading));
+                let n_width = stance.as_ref().and_then(|sides| sides.n_width(&torso, &reading));
                 let mut harness_sample = run.step_with_stance(
                     &sized,
                     criterion,
@@ -10304,11 +9227,8 @@ fn run_balance_attempt(
                     )?;
                     spring_level = run.level();
                 }
-                run.timeline.fold(
-                    f64::from(new_bursts) * criterion.burst_period_s,
-                    &harness_sample,
-                    run.level(),
-                );
+                run.timeline
+                    .fold(f64::from(new_bursts) * criterion.burst_period_s, &harness_sample, run.level());
                 sample.support_level = Some(run.level());
                 sample.harness = Some(harness_sample);
             }
@@ -10320,9 +9240,7 @@ fn run_balance_attempt(
             if let BalanceAttemptStep::Finished(record) = &mut step {
                 let reason = if tally.success_windows == 0 {
                     Some(WindowDemotion::NoSuccessWindow)
-                } else if tally.window_cover_fraction(criterion.burst_period_s)
-                    < criterion.standing_fraction_for_success - 1.0e-9
-                {
+                } else if tally.window_cover_fraction(criterion.burst_period_s) < criterion.standing_fraction_for_success - 1.0e-9 {
                     Some(WindowDemotion::CoverBelowThreshold)
                 } else {
                     None
@@ -10362,11 +9280,7 @@ fn run_balance_attempt(
                     // A relief says what it was for.
                     if let Some(h) = sample.harness.as_ref().filter(|h| h.relief > 0.0) {
                         if let Some(kind) = h.relief_kind {
-                            hooks.marker(
-                                reading.sim_time_s,
-                                "harness_relief",
-                                &format!("{} {:.3}", kind.name(), h.relief),
-                            );
+                            hooks.marker(reading.sim_time_s, "harness_relief", &format!("{} {:.3}", kind.name(), h.relief));
                         }
                     }
                     // Every delivered reward is one event row: kind = channel, detail = amount.
@@ -10391,16 +9305,10 @@ fn run_balance_attempt(
     }
     // Every applied pulse counts, scheduled or random, at the moment it was applied.
     result.perturbations = pushes.applied().saturating_add(vibrations.applied());
-    for record in pushes.finish(
-        last_sim_time_s,
-        result.outcome == BalanceAttemptOutcome::Fell,
-    ) {
+    for record in pushes.finish(last_sim_time_s, result.outcome == BalanceAttemptOutcome::Fell) {
         hooks.push_row(&record);
     }
-    let vibration_records = vibrations.finish(
-        last_sim_time_s,
-        result.outcome == BalanceAttemptOutcome::Fell,
-    );
+    let vibration_records = vibrations.finish(last_sim_time_s, result.outcome == BalanceAttemptOutcome::Fell);
     hooks.vibration_rows(&vibration_records);
     if let Some(run) = adaptive.as_deref() {
         result.adaptive = Some(tally.stats(
@@ -10468,11 +9376,7 @@ pub fn reset_episode_request(keyframe: Option<&str>) -> serde_json::Value {
 /// JSON body of `reset_episode` for a body whose environment drives the physics. With
 /// `hold_timeout_s` the ended episode is held (`hold_on_end` true); without it the hold is
 /// released.
-pub fn reset_environment_episode_request(
-    seed: Option<u64>,
-    hold_timeout_s: Option<f64>,
-    support: Option<&EnvSupportArm>,
-) -> serde_json::Value {
+pub fn reset_environment_episode_request(seed: Option<u64>, hold_timeout_s: Option<f64>, support: Option<&EnvSupportArm>) -> serde_json::Value {
     let mut body = serde_json::json!({"action": "reset_episode"});
     if let Some(seed) = seed {
         body["seed"] = serde_json::json!(seed);
@@ -10480,13 +9384,7 @@ pub fn reset_environment_episode_request(
     if let Some(arm) = support {
         // The `set_body_spring` fields, applied by the controller after the reset.
         let mut spring = match &arm.harness {
-            Some(harness) => set_body_spring_harness_request(
-                &arm.body,
-                &arm.gains,
-                arm.level,
-                arm.deadband_rad,
-                harness,
-            ),
+            Some(harness) => set_body_spring_harness_request(&arm.body, &arm.gains, arm.level, arm.deadband_rad, harness),
             None => set_body_spring_request(&arm.body, &arm.gains, arm.level, arm.deadband_rad),
         };
         if let Some(fields) = spring.as_object_mut() {
@@ -10508,12 +9406,7 @@ pub fn reset_environment_episode_request(
 /// JSON body of `set_body_spring`. Only the anti-tilt torque gains and the weight-support
 /// fraction (`gravity_comp`) are sent; `k_lin` and `d_lin` are omitted, so the controller
 /// applies no position spring.
-pub fn set_body_spring_request(
-    body: &str,
-    gains: &SpringGains,
-    level: f64,
-    deadband_rad: f64,
-) -> serde_json::Value {
+pub fn set_body_spring_request(body: &str, gains: &SpringGains, level: f64, deadband_rad: f64) -> serde_json::Value {
     serde_json::json!({
         "action": "set_body_spring",
         "body": body,
@@ -10529,13 +9422,7 @@ pub fn set_body_spring_request(
 /// JSON body of `set_body_spring` with the harness's vertical spring: the anti-tilt fields of
 /// [`set_body_spring_request`] plus `k_up`, `d_up`, `anchor_up_m` and `up_tension_only` (true:
 /// the harness only pulls up).
-pub fn set_body_spring_harness_request(
-    body: &str,
-    gains: &SpringGains,
-    level: f64,
-    deadband_rad: f64,
-    harness: &HarnessSpring,
-) -> serde_json::Value {
+pub fn set_body_spring_harness_request(body: &str, gains: &SpringGains, level: f64, deadband_rad: f64, harness: &HarnessSpring) -> serde_json::Value {
     let mut request = set_body_spring_request(body, gains, level, deadband_rad);
     request["k_up"] = serde_json::json!(harness.k_up);
     request["d_up"] = serde_json::json!(harness.d_up);
@@ -10550,11 +9437,7 @@ pub fn set_body_spring_harness_request(
 
 /// JSON body of `update_body_spring` carrying the harness fields. Each field is sent only when
 /// `Some`; the level is always sent.
-pub fn update_body_spring_harness_request(
-    body: &str,
-    level: f64,
-    update: &HarnessUpdate,
-) -> serde_json::Value {
+pub fn update_body_spring_harness_request(body: &str, level: f64, update: &HarnessUpdate) -> serde_json::Value {
     let mut request = update_body_spring_request(body, level, None, None, None);
     let floats = [
         ("anchor_up_m", update.anchor_up_m),
@@ -10583,8 +9466,7 @@ pub fn update_body_spring_request(
     gravity_comp: Option<f64>,
     ref_up_world: Option<[f64; 3]>,
 ) -> serde_json::Value {
-    let mut request =
-        serde_json::json!({"action": "update_body_spring", "body": body, "level": level});
+    let mut request = serde_json::json!({"action": "update_body_spring", "body": body, "level": level});
     if let Some(deadband) = deadband_rad {
         request["deadband_rad"] = serde_json::json!(deadband);
     }
@@ -10630,12 +9512,7 @@ pub fn apply_body_oscillation_request(request: &OscillationRequest) -> serde_jso
 }
 
 /// JSON body of `apply_body_pulse`.
-pub fn apply_body_pulse_request(
-    body: &str,
-    torque: [f64; 3],
-    force: [f64; 3],
-    duration_s: f64,
-) -> serde_json::Value {
+pub fn apply_body_pulse_request(body: &str, torque: [f64; 3], force: [f64; 3], duration_s: f64) -> serde_json::Value {
     serde_json::json!({
         "action": "apply_body_pulse",
         "body": body,
@@ -10688,9 +9565,7 @@ impl HttpBalanceController {
     /// `base_url` is `http://host:port` with no path.
     pub fn new(base_url: &str, timeout: Duration) -> Result<Self, TrainerError> {
         if timeout.is_zero() {
-            return Err(TrainerError::Config(
-                "balance control timeout must be > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("balance control timeout must be > 0".to_string()));
         }
         let (host, port) = split_http_base(base_url)?;
         Ok(Self {
@@ -10713,12 +9588,9 @@ impl HttpBalanceController {
             .to_socket_addrs()
             .map_err(|error| TrainerError::Runtime(format!("balance control address: {error}")))?
             .next()
-            .ok_or_else(|| {
-                TrainerError::Runtime(format!("balance control address {address} did not resolve"))
-            })?;
-        let stream = TcpStream::connect_timeout(&socket, self.timeout).map_err(|error| {
-            io_failure(&error, format!("balance control connect failed: {error}"))
-        })?;
+            .ok_or_else(|| TrainerError::Runtime(format!("balance control address {address} did not resolve")))?;
+        let stream = TcpStream::connect_timeout(&socket, self.timeout)
+            .map_err(|error| io_failure(&error, format!("balance control connect failed: {error}")))?;
         stream
             .set_read_timeout(Some(self.timeout))
             .and_then(|()| stream.set_write_timeout(Some(self.timeout)))
@@ -10730,51 +9602,24 @@ impl HttpBalanceController {
 
     /// One request/response on `reader`. The flag is true when the failure happened before any
     /// response byte arrived (a stale kept-alive connection), so the call may be retried.
-    fn exchange(
-        reader: &mut BufReader<TcpStream>,
-        request: &[u8],
-    ) -> Result<HttpReply, (TrainerError, bool)> {
-        let early = |error: std::io::Error, what: &str| {
-            (
-                io_failure(&error, format!("balance control {what} failed: {error}")),
-                true,
-            )
-        };
-        reader
-            .get_mut()
-            .write_all(request)
-            .map_err(|error| early(error, "write"))?;
+    fn exchange(reader: &mut BufReader<TcpStream>, request: &[u8]) -> Result<HttpReply, (TrainerError, bool)> {
+        let early = |error: std::io::Error, what: &str| (io_failure(&error, format!("balance control {what} failed: {error}")), true);
+        reader.get_mut().write_all(request).map_err(|error| early(error, "write"))?;
         let mut status_line = String::new();
-        let read = reader
-            .read_line(&mut status_line)
-            .map_err(|error| early(error, "read"))?;
+        let read = reader.read_line(&mut status_line).map_err(|error| early(error, "read"))?;
         if read == 0 {
             return Err((
-                TrainerError::Transient(
-                    "balance control closed the connection before any response".to_string(),
-                ),
+                TrainerError::Transient("balance control closed the connection before any response".to_string()),
                 true,
             ));
         }
-        let late = |error: std::io::Error| {
+        let late = |error: std::io::Error| (TrainerError::Runtime(format!("balance control read failed: {error}")), false);
+        let status: u16 = status_line.split_whitespace().nth(1).and_then(|code| code.parse().ok()).ok_or_else(|| {
             (
-                TrainerError::Runtime(format!("balance control read failed: {error}")),
+                TrainerError::Runtime(format!("balance control HTTP failed: {}", status_line.trim())),
                 false,
             )
-        };
-        let status: u16 = status_line
-            .split_whitespace()
-            .nth(1)
-            .and_then(|code| code.parse().ok())
-            .ok_or_else(|| {
-                (
-                    TrainerError::Runtime(format!(
-                        "balance control HTTP failed: {}",
-                        status_line.trim()
-                    )),
-                    false,
-                )
-            })?;
+        })?;
         let http_10 = status_line.starts_with("HTTP/1.0");
         let mut content_length: Option<usize> = None;
         let mut keep_alive = !http_10;
@@ -10820,9 +9665,7 @@ impl HttpBalanceController {
     }
 
     fn command(&mut self, body: &serde_json::Value) -> Result<serde_json::Value, TrainerError> {
-        let payload = serde_json::to_vec(body).map_err(|error| {
-            TrainerError::Runtime(format!("balance command encode failed: {error}"))
-        })?;
+        let payload = serde_json::to_vec(body).map_err(|error| TrainerError::Runtime(format!("balance command encode failed: {error}")))?;
         let mut request = format!(
             "POST /command HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
             self.host,
@@ -10849,15 +9692,9 @@ impl HttpBalanceController {
         decode_envelope(reply.status, &reply.body)
     }
 
-    fn command_as<T: serde::de::DeserializeOwned>(
-        &mut self,
-        body: &serde_json::Value,
-        what: &str,
-    ) -> Result<T, TrainerError> {
+    fn command_as<T: serde::de::DeserializeOwned>(&mut self, body: &serde_json::Value, what: &str) -> Result<T, TrainerError> {
         let result = self.command(body)?;
-        serde_json::from_value(result).map_err(|error| {
-            TrainerError::Runtime(format!("balance {what} decode failed: {error}"))
-        })
+        serde_json::from_value(result).map_err(|error| TrainerError::Runtime(format!("balance {what} decode failed: {error}")))
     }
 }
 
@@ -10871,32 +9708,19 @@ impl BalanceController for HttpBalanceController {
         let episode_id = result
             .get("episode_id")
             .and_then(serde_json::Value::as_u64)
-            .ok_or_else(|| {
-                TrainerError::Runtime("reset_episode reply has no episode_id".to_string())
-            })?;
+            .ok_or_else(|| TrainerError::Runtime("reset_episode reply has no episode_id".to_string()))?;
         Ok(ResetReply {
             episode_id,
             link: link_of(&result, "reset_episode")?,
         })
     }
 
-    fn reset_environment_episode(
-        &mut self,
-        seed: u64,
-        hold_timeout_s: f64,
-        support: Option<&EnvSupportArm>,
-    ) -> Result<ResetReply, TrainerError> {
-        let result = self.command(&reset_environment_episode_request(
-            Some(seed),
-            Some(hold_timeout_s),
-            support,
-        ))?;
+    fn reset_environment_episode(&mut self, seed: u64, hold_timeout_s: f64, support: Option<&EnvSupportArm>) -> Result<ResetReply, TrainerError> {
+        let result = self.command(&reset_environment_episode_request(Some(seed), Some(hold_timeout_s), support))?;
         let episode_id = result
             .get("episode_id")
             .and_then(serde_json::Value::as_u64)
-            .ok_or_else(|| {
-                TrainerError::Runtime("reset_episode reply has no episode_id".to_string())
-            })?;
+            .ok_or_else(|| TrainerError::Runtime("reset_episode reply has no episode_id".to_string()))?;
         Ok(ResetReply {
             episode_id,
             link: link_of(&result, "reset_episode")?,
@@ -10904,8 +9728,7 @@ impl BalanceController for HttpBalanceController {
     }
 
     fn release_episode_hold(&mut self) -> Result<(), TrainerError> {
-        self.command(&reset_environment_episode_request(None, None, None))
-            .map(|_| ())
+        self.command(&reset_environment_episode_request(None, None, None)).map(|_| ())
     }
 
     fn link_status(&mut self) -> Result<LinkReading, TrainerError> {
@@ -10913,15 +9736,8 @@ impl BalanceController for HttpBalanceController {
         link_of(&result, "status")
     }
 
-    fn set_body_spring(
-        &mut self,
-        body: &str,
-        gains: &SpringGains,
-        level: f64,
-        deadband_rad: f64,
-    ) -> Result<(), TrainerError> {
-        self.command(&set_body_spring_request(body, gains, level, deadband_rad))
-            .map(|_| ())
+    fn set_body_spring(&mut self, body: &str, gains: &SpringGains, level: f64, deadband_rad: f64) -> Result<(), TrainerError> {
+        self.command(&set_body_spring_request(body, gains, level, deadband_rad)).map(|_| ())
     }
 
     fn update_body_spring(
@@ -10932,14 +9748,8 @@ impl BalanceController for HttpBalanceController {
         gravity_comp: Option<f64>,
         ref_up_world: Option<[f64; 3]>,
     ) -> Result<(), TrainerError> {
-        self.command(&update_body_spring_request(
-            body,
-            level,
-            deadband_rad,
-            gravity_comp,
-            ref_up_world,
-        ))
-        .map(|_| ())
+        self.command(&update_body_spring_request(body, level, deadband_rad, gravity_comp, ref_up_world))
+            .map(|_| ())
     }
 
     fn set_body_harness(
@@ -10950,87 +9760,56 @@ impl BalanceController for HttpBalanceController {
         level: f64,
         deadband_rad: f64,
     ) -> Result<(), TrainerError> {
-        self.command(&set_body_spring_harness_request(
-            body,
-            gains,
-            level,
-            deadband_rad,
-            harness,
-        ))
-        .map(|_| ())
+        self.command(&set_body_spring_harness_request(body, gains, level, deadband_rad, harness))
+            .map(|_| ())
     }
 
-    fn update_body_harness(
-        &mut self,
-        body: &str,
-        level: f64,
-        update: &HarnessUpdate,
-    ) -> Result<(), TrainerError> {
-        self.command(&update_body_spring_harness_request(body, level, update))
-            .map(|_| ())
+    fn update_body_harness(&mut self, body: &str, level: f64, update: &HarnessUpdate) -> Result<(), TrainerError> {
+        self.command(&update_body_spring_harness_request(body, level, update)).map(|_| ())
     }
 
     fn clear_body_spring(&mut self, body: &str) -> Result<(), TrainerError> {
         self.command(&clear_body_spring_request(body)).map(|_| ())
     }
 
-    fn apply_body_pulse(
-        &mut self,
-        body: &str,
-        torque: [f64; 3],
-        force: [f64; 3],
-        duration_s: f64,
-    ) -> Result<(), TrainerError> {
-        self.command(&apply_body_pulse_request(body, torque, force, duration_s))
-            .map(|_| ())
+    fn apply_body_pulse(&mut self, body: &str, torque: [f64; 3], force: [f64; 3], duration_s: f64) -> Result<(), TrainerError> {
+        self.command(&apply_body_pulse_request(body, torque, force, duration_s)).map(|_| ())
     }
 
-    fn apply_body_oscillation(
-        &mut self,
-        request: &OscillationRequest,
-    ) -> Result<f64, TrainerError> {
+    fn apply_body_oscillation(&mut self, request: &OscillationRequest) -> Result<f64, TrainerError> {
         let reply = self.command(&apply_body_oscillation_request(request))?;
         reply
             .get("start_time_s")
             .and_then(serde_json::Value::as_f64)
-            .ok_or_else(|| {
-                TrainerError::Runtime(
-                    "apply_body_oscillation reply has no start_time_s (an older controller pack?)"
-                        .to_string(),
-                )
-            })
+            .ok_or_else(|| TrainerError::Runtime("apply_body_oscillation reply has no start_time_s (an older controller pack?)".to_string()))
     }
 
     fn measure(&mut self, request: &MeasureRequest) -> Result<Measurement, TrainerError> {
         let result = self.command(&measure_request_body(request))?;
         // Name a missing `link` before the generic decode can fail on it.
         link_of(&result, "measure")?;
-        serde_json::from_value(result).map_err(|error| {
-            TrainerError::Runtime(format!("balance measure decode failed: {error}"))
-        })
+        serde_json::from_value(result).map_err(|error| TrainerError::Runtime(format!("balance measure decode failed: {error}")))
     }
 }
 
 fn split_http_base(base_url: &str) -> Result<(String, u16), TrainerError> {
-    let rest = base_url.strip_prefix("http://").ok_or_else(|| {
-        TrainerError::Config("balance control URL must start with http://".to_string())
-    })?;
+    let rest = base_url
+        .strip_prefix("http://")
+        .ok_or_else(|| TrainerError::Config("balance control URL must start with http://".to_string()))?;
     if rest.contains('/') {
         return Err(TrainerError::Config(
             "balance control URL must be http://host:port with no path".to_string(),
         ));
     }
-    let (host, port_text) = rest.split_once(':').ok_or_else(|| {
-        TrainerError::Config("balance control URL must include a port".to_string())
-    })?;
+    let (host, port_text) = rest
+        .split_once(':')
+        .ok_or_else(|| TrainerError::Config("balance control URL must include a port".to_string()))?;
     if host.is_empty() {
-        return Err(TrainerError::Config(
-            "balance control URL host is empty".to_string(),
-        ));
+        return Err(TrainerError::Config("balance control URL host is empty".to_string()));
     }
-    let port: u16 = port_text.parse().map_err(|_| {
-        TrainerError::Config(format!("balance control port {port_text} is not a u16"))
-    })?;
+    let port: u16 = port_text
+        .parse()
+        .map_err(|_| TrainerError::Config(format!("balance control port {port_text} is not a u16")))?;
     Ok((host.to_string(), port))
 }
 
@@ -11038,10 +9817,7 @@ fn split_http_base(base_url: &str) -> Result<(String, u16), TrainerError> {
 /// refused or reset, or ended before any byte (a controller that is restarting).
 fn peer_gone(kind: std::io::ErrorKind) -> bool {
     use std::io::ErrorKind;
-    matches!(
-        kind,
-        ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset | ErrorKind::UnexpectedEof
-    )
+    matches!(kind, ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset | ErrorKind::UnexpectedEof)
 }
 
 /// An I/O failure as a trainer error: [`TrainerError::Transient`] when the peer was gone,
@@ -11062,18 +9838,15 @@ fn link_of(result: &serde_json::Value, what: &str) -> Result<LinkReading, Traine
             "{what} reply has no `link` ({{state, epoch}} is required in every physics reply; \
              update the controller)"
         ))),
-        Some(link) => serde_json::from_value(link.clone()).map_err(|error| {
-            TrainerError::Runtime(format!("{what} reply `link` decode failed: {error}"))
-        }),
+        Some(link) => {
+            serde_json::from_value(link.clone()).map_err(|error| TrainerError::Runtime(format!("{what} reply `link` decode failed: {error}")))
+        }
     }
 }
 
 /// Whether an error envelope says the same command may succeed when sent again.
 fn envelope_is_retryable(envelope: Option<&serde_json::Value>) -> bool {
-    envelope
-        .and_then(|value| value.get("retryable"))
-        .and_then(serde_json::Value::as_bool)
-        == Some(true)
+    envelope.and_then(|value| value.get("retryable")).and_then(serde_json::Value::as_bool) == Some(true)
 }
 
 fn decode_envelope(status: u16, body: &str) -> Result<serde_json::Value, TrainerError> {
@@ -11093,14 +9866,11 @@ fn decode_envelope(status: u16, body: &str) -> Result<serde_json::Value, Trainer
             TrainerError::Runtime(message)
         });
     }
-    let envelope = envelope
-        .ok_or_else(|| TrainerError::Runtime("balance control response is not JSON".to_string()))?;
+    let envelope = envelope.ok_or_else(|| TrainerError::Runtime("balance control response is not JSON".to_string()))?;
     let ok = envelope
         .get("ok")
         .and_then(|value| value.as_bool())
-        .ok_or_else(|| {
-            TrainerError::Runtime("balance control response has no ok flag".to_string())
-        })?;
+        .ok_or_else(|| TrainerError::Runtime("balance control response has no ok flag".to_string()))?;
     if !ok {
         let message = envelope
             .get("error")
@@ -11177,14 +9947,7 @@ mod tests {
     /// One burst is 0.05 s; hold 0.1 s = 2 bursts, cap 0.2 s = 4 bursts. One physics step per
     /// burst so legacy tests stay readable.
     fn criterion() -> BalanceFeetCriterion {
-        let mut c = BalanceFeetCriterion::new(
-            "torso",
-            vec!["contact_a".to_string(), "contact_b".to_string()],
-            "head",
-            15.0,
-            0.1,
-            0.2,
-        );
+        let mut c = BalanceFeetCriterion::new("torso", vec!["contact_a".to_string(), "contact_b".to_string()], "head", 15.0, 0.1, 0.2);
         c.burst_period_s = 0.05;
         c
     }
@@ -11237,11 +10000,7 @@ mod tests {
         let h = names.iter().position(|n| *n == "height").unwrap();
         assert_eq!(names[h + 1], "height_fraction");
         assert_eq!(names[h + 2], "ang_vel_xy");
-        let col = spec
-            .columns
-            .iter()
-            .find(|c| c.name == "ang_vel_xy")
-            .unwrap();
+        let col = spec.columns.iter().find(|c| c.name == "ang_vel_xy").unwrap();
         assert_eq!(col.unit.as_deref(), Some("rad/s"));
     }
 
@@ -11404,12 +10163,7 @@ mod tests {
         }
     }
 
-    fn with_stability(
-        mut s: BalanceSample,
-        w: f64,
-        tilt: [f64; 2],
-        com: [f64; 2],
-    ) -> BalanceSample {
+    fn with_stability(mut s: BalanceSample, w: f64, tilt: [f64; 2], com: [f64; 2]) -> BalanceSample {
         s.stability = Some(StabilitySample {
             horizontal_ang_vel_rad_s: Some(w),
             tilt_vec_rad: Some(tilt),
@@ -11471,8 +10225,7 @@ mod tests {
     fn missing_ang_vel_leaves_wobble_absent_but_tilt_sway_present() {
         let samples = (1..=4)
             .map(|i| {
-                let mut s =
-                    with_stability(sample(i, 1, 2.0), 1.0, [0.01 * i as f64, 0.0], [0.0, 0.0]);
+                let mut s = with_stability(sample(i, 1, 2.0), 1.0, [0.01 * i as f64, 0.0], [0.0, 0.0]);
                 if let Some(st) = s.stability.as_mut() {
                     st.horizontal_ang_vel_rad_s = None;
                 }
@@ -11506,12 +10259,7 @@ mod tests {
         settling.settling = true;
         open = fed(&open, &settling, &c);
         assert_eq!(open.stability.wobble_rad_s(), None);
-        let tilted = with_stability(
-            sample(2, 1, c.max_tilt_deg + 10.0),
-            99.0,
-            [0.5, 0.5],
-            [9.0, 9.0],
-        );
+        let tilted = with_stability(sample(2, 1, c.max_tilt_deg + 10.0), 99.0, [0.5, 0.5], [9.0, 9.0]);
         open = fed(&open, &tilted, &c);
         assert_eq!(open.stability.wobble_rad_s(), None);
         let good = with_stability(sample(3, 1, 2.0), 2.0, [0.0, 0.0], [0.0, 0.0]);
@@ -11542,11 +10290,7 @@ mod tests {
         assert_eq!(report.mean_com_sway_fraction, None);
     }
 
-    fn fed(
-        open: &OpenBalanceAttempt,
-        s: &BalanceSample,
-        c: &BalanceFeetCriterion,
-    ) -> OpenBalanceAttempt {
+    fn fed(open: &OpenBalanceAttempt, s: &BalanceSample, c: &BalanceFeetCriterion) -> OpenBalanceAttempt {
         match observe_balance_sample(open, s, c, s.seed).expect("observe") {
             BalanceAttemptStep::Continue(next) => next,
             BalanceAttemptStep::Finished(r) => panic!("finished early: {r:?}"),
@@ -11621,10 +10365,7 @@ mod tests {
         s = SupportSchedule::new(cfg());
         feed(&mut s, &[Success, Success, Success]);
         feed(&mut s, &[Death, Death, Success]);
-        assert!(
-            (s.current_level() - 0.9).abs() < 1e-9,
-            "one failed block holds"
-        );
+        assert!((s.current_level() - 0.9).abs() < 1e-9, "one failed block holds");
         feed(&mut s, &[Success, Success, Success]);
         assert!((s.current_level() - 0.8).abs() < 1e-9);
     }
@@ -11638,10 +10379,7 @@ mod tests {
         assert!((s.current_level() - 1.0).abs() < 1e-9);
         feed(&mut s, &[Death; 6]);
         assert!((s.current_level() - 1.0).abs() < 1e-9, "never above start");
-        let mut low = SupportSchedule::new(SupportConfig {
-            start: 0.2,
-            ..cfg()
-        });
+        let mut low = SupportSchedule::new(SupportConfig { start: 0.2, ..cfg() });
         for _ in 0..5 {
             feed(&mut low, &[Success; 3]);
         }
@@ -11655,17 +10393,11 @@ mod tests {
         let mut raised = resumed;
         feed(&mut raised, &[Death; 3]);
         feed(&mut raised, &[Death; 3]);
-        assert!(
-            (raised.current_level() - 0.3).abs() < 1e-9,
-            "two failed blocks raise one step"
-        );
+        assert!((raised.current_level() - 0.3).abs() < 1e-9, "two failed blocks raise one step");
         for _ in 0..20 {
             feed(&mut raised, &[Death; 3]);
         }
-        assert!(
-            (raised.current_level() - 1.0).abs() < 1e-9,
-            "the original start stays the ceiling"
-        );
+        assert!((raised.current_level() - 1.0).abs() < 1e-9, "the original start stays the ceiling");
         assert!((SupportSchedule::resume(cfg(), 5.0).current_level() - 1.0).abs() < 1e-9);
         assert_eq!(SupportSchedule::resume(cfg(), -1.0).current_level(), 0.0);
     }
@@ -11700,10 +10432,7 @@ mod tests {
         open = fed(&open, &balanced(60, 5), &c);
         assert_eq!(open.bursts, 3, "1 first burst + 2 elapsed (59 / 25)");
         assert_eq!(open.last_burst_seq, Some(51.0));
-        assert_eq!(
-            open.holding_bursts, 3,
-            "hold advances by elapsed upright bursts"
-        );
+        assert_eq!(open.holding_bursts, 3, "hold advances by elapsed upright bursts");
         assert!(open.counted_burst);
     }
 
@@ -11731,9 +10460,7 @@ mod tests {
         assert_eq!(open.bursts, 0);
         assert_eq!(open.holding_bursts, 0);
         assert_eq!(open.settling_bursts, 10);
-        match observe_balance_sample(&fed(&open, &balanced(11, 5), &c), &balanced(12, 5), &c, 5)
-            .expect("obs")
-        {
+        match observe_balance_sample(&fed(&open, &balanced(11, 5), &c), &balanced(12, 5), &c, 5).expect("obs") {
             BalanceAttemptStep::Finished(r) => {
                 assert_eq!(r.outcome, Success);
                 assert_eq!(r.bursts, 2);
@@ -11781,20 +10508,14 @@ mod tests {
         let g = AffectChannel::Pleasure;
         assert!(reward_for(&mut r, 3.0, 1.0, false, None).is_empty());
         assert_eq!(reward_for(&mut r, 9.0, 1.0, false, None), vec![(p, 0.5)]);
-        assert!(
-            reward_for(&mut r, 10.0, 1.0, false, None).is_empty(),
-            "once per crossing"
-        );
+        assert!(reward_for(&mut r, 10.0, 1.0, false, None).is_empty(), "once per crossing");
         assert_eq!(reward_for(&mut r, 16.0, 1.0, false, None), vec![(p, 1.0)]);
         assert!(reward_for(&mut r, 20.0, 1.0, false, None).is_empty());
         // recovery Pleasure is scaled by (1 - support): none at 1.0, 0.25 at 0.5
         assert!(reward_for(&mut r, 5.0, 1.0, false, None).is_empty());
         assert_eq!(reward_for(&mut r, 20.0, 0.5, false, None), vec![(p, 1.0)]);
         assert_eq!(reward_for(&mut r, 5.0, 0.5, false, None), vec![(g, 0.25)]);
-        assert!(
-            reward_for(&mut r, 4.0, 1.0, false, None).is_empty(),
-            "no repeat recovery"
-        );
+        assert!(reward_for(&mut r, 4.0, 1.0, false, None).is_empty(), "no repeat recovery");
         // a second excursion fires again
         assert_eq!(reward_for(&mut r, 9.0, 1.0, false, None), vec![(p, 0.5)]);
     }
@@ -11804,28 +10525,16 @@ mod tests {
         let p = AffectChannel::Pain;
         let g = AffectChannel::Pleasure;
         let mut r = BalanceAffectReward::new();
-        assert_eq!(
-            reward_for(&mut r, 8.0, 0.0, false, Some(Death)),
-            vec![(p, 0.5), (p, 1.0)]
-        );
+        assert_eq!(reward_for(&mut r, 8.0, 0.0, false, Some(Death)), vec![(p, 0.5), (p, 1.0)]);
         let mut r = BalanceAffectReward::new();
-        assert_eq!(
-            reward_for(&mut r, 3.0, 0.0, false, Some(Success)),
-            vec![(g, 1.0)]
-        );
+        assert_eq!(reward_for(&mut r, 3.0, 0.0, false, Some(Success)), vec![(g, 1.0)]);
         let mut r = BalanceAffectReward::new();
         assert_eq!(reward_for(&mut r, 3.0, 0.0, false, None), vec![(g, 0.1)]);
-        assert!(
-            reward_for(&mut r, 3.0, 0.5, false, None).is_empty(),
-            "supported: no standing reward"
-        );
+        assert!(reward_for(&mut r, 3.0, 0.5, false, None).is_empty(), "supported: no standing reward");
         let mut r = BalanceAffectReward::new();
         let mut s = sample(1, 1, 3.0);
         s.contacts[1] = false;
-        assert!(
-            r.on_sample(&s, None, &criterion()).is_empty(),
-            "foot up: not upright"
-        );
+        assert!(r.on_sample(&s, None, &criterion()).is_empty(), "foot up: not upright");
     }
 
     #[test]
@@ -11868,9 +10577,7 @@ mod tests {
         easy.graduate_success_rate = 0.7;
         let grad = BalancePhaseReport::from_attempts_with(report.attempts.clone(), &easy).unwrap();
         assert!(!grad.graduated);
-        let none_at_min =
-            BalancePhaseReport::from_attempts_with(vec![record(Success, 0.5, 1.0)], &cfg())
-                .unwrap();
+        let none_at_min = BalancePhaseReport::from_attempts_with(vec![record(Success, 0.5, 1.0)], &cfg()).unwrap();
         assert!(!none_at_min.graduated);
         assert_eq!(none_at_min.success_rate_at_min_support, None);
     }
@@ -11879,26 +10586,13 @@ mod tests {
     fn success_pleasure_scales_with_support() {
         for (level, expected) in [(1.0, None), (0.5, Some(0.5)), (0.0, Some(1.0))] {
             let mut r = BalanceAffectReward::new();
-            let out = reward_for(
-                &mut r,
-                2.0,
-                level,
-                false,
-                Some(BalanceAttemptOutcome::Success),
-            );
-            let pleasure: Vec<f64> = out
-                .iter()
-                .filter(|(c, _)| *c == AffectChannel::Pleasure)
-                .map(|(_, m)| *m)
-                .collect();
+            let out = reward_for(&mut r, 2.0, level, false, Some(BalanceAttemptOutcome::Success));
+            let pleasure: Vec<f64> = out.iter().filter(|(c, _)| *c == AffectChannel::Pleasure).map(|(_, m)| *m).collect();
             match expected {
                 None => assert!(pleasure.is_empty(), "level {level}: {pleasure:?}"),
                 Some(e) => {
                     assert_eq!(pleasure.len(), 1);
-                    assert!(
-                        (pleasure[0] - e).abs() < 1e-9,
-                        "level {level}: {pleasure:?}"
-                    );
+                    assert!((pleasure[0] - e).abs() < 1e-9, "level {level}: {pleasure:?}");
                 }
             }
         }
@@ -12015,8 +10709,7 @@ mod tests {
             r.balanced_s = f64::from(bursts) * 0.05;
             r
         };
-        let report = BalancePhaseReport::from_attempts(vec![mk(0.5, 4), mk(0.5, 10), mk(0.0, 6)])
-            .expect("report");
+        let report = BalancePhaseReport::from_attempts(vec![mk(0.5, 4), mk(0.5, 10), mk(0.0, 6)]).expect("report");
         assert_eq!(report.balanced.attempts, 3);
         assert!((report.balanced.mean_bursts - 20.0 / 3.0).abs() < 1e-9);
         assert_eq!(report.balanced.median_bursts, 6.0);
@@ -12047,19 +10740,11 @@ mod tests {
         }
     }
 
-    fn assist_tilt(
-        r: &mut BalanceAssistReward,
-        tilt: f64,
-        outcome: Option<BalanceAttemptOutcome>,
-    ) -> Vec<(AffectChannel, f64)> {
-        r.on_sample(
-            &need_sample(None, tilt, false),
-            outcome.as_ref(),
-            &criterion(),
-        )
-        .into_iter()
-        .map(|s| (s.channel, s.magnitude))
-        .collect()
+    fn assist_tilt(r: &mut BalanceAssistReward, tilt: f64, outcome: Option<BalanceAttemptOutcome>) -> Vec<(AffectChannel, f64)> {
+        r.on_sample(&need_sample(None, tilt, false), outcome.as_ref(), &criterion())
+            .into_iter()
+            .map(|s| (s.channel, s.magnitude))
+            .collect()
     }
 
     #[test]
@@ -12081,14 +10766,8 @@ mod tests {
         assert_eq!(recovered[0].0, g);
         assert!((recovered[0].1 - 0.8).abs() < 1e-9);
         assert_eq!(assist_tilt(&mut r, 12.0, None), vec![(g, 0.2)]);
-        assert_eq!(
-            assist_tilt(&mut r, 3.0, Some(BalanceAttemptOutcome::Success)),
-            vec![(g, 1.0)]
-        );
-        assert_eq!(
-            assist_tilt(&mut r, 3.0, Some(BalanceAttemptOutcome::Death)),
-            vec![(p, 1.0)]
-        );
+        assert_eq!(assist_tilt(&mut r, 3.0, Some(BalanceAttemptOutcome::Success)), vec![(g, 1.0)]);
+        assert_eq!(assist_tilt(&mut r, 3.0, Some(BalanceAttemptOutcome::Death)), vec![(p, 1.0)]);
     }
 
     #[test]
@@ -12096,15 +10775,9 @@ mod tests {
         let c = criterion();
         let mut r = BalanceAssistReward::new();
         // Settling is silent, including a death. The need still seeds the next burst.
+        assert!(r.on_sample(&need_sample(Some(0.9), 0.0, true), None, &c).is_empty());
         assert!(r
-            .on_sample(&need_sample(Some(0.9), 0.0, true), None, &c)
-            .is_empty());
-        assert!(r
-            .on_sample(
-                &need_sample(Some(0.9), 0.0, true),
-                Some(&BalanceAttemptOutcome::Death),
-                &c,
-            )
+            .on_sample(&need_sample(Some(0.9), 0.0, true), Some(&BalanceAttemptOutcome::Death), &c,)
             .is_empty());
         // Settle seeds need 0.9. The next burst stays at that need and inside the limit.
         let next = r.on_sample(&need_sample(Some(0.9), 3.0, false), None, &c);
@@ -12122,10 +10795,7 @@ mod tests {
         up.contacts[0] = false;
         assert!(r.on_sample(&up, None, &c).is_empty());
         assert_eq!(BalanceAssistReward::policy_id(), "reward.balance-assist.v2");
-        assert_eq!(
-            BalanceRewardPolicy::from_mode("assist"),
-            Some(BalanceRewardPolicy::Assist)
-        );
+        assert_eq!(BalanceRewardPolicy::from_mode("assist"), Some(BalanceRewardPolicy::Assist));
         assert_eq!(BalanceRewardPolicy::from_mode("none"), None);
     }
 
@@ -12443,14 +11113,10 @@ mod tests {
             let n = *self.call_counts.get(kind).unwrap_or(&0);
             self.call_counts.insert(kind, n + 1);
             let failure = self.failures.as_mut().and_then(|f| f(kind, n));
-            let link = self
-                .link_feed
-                .as_mut()
-                .and_then(|f| f(kind, n))
-                .unwrap_or(LinkReading {
-                    state: crate::balance_recovery::LinkState::Linked,
-                    epoch: 1,
-                });
+            let link = self.link_feed.as_mut().and_then(|f| f(kind, n)).unwrap_or(LinkReading {
+                state: crate::balance_recovery::LinkState::Linked,
+                epoch: 1,
+            });
             (failure, link)
         }
 
@@ -12492,12 +11158,7 @@ mod tests {
             })
         }
 
-        fn reset_environment_episode(
-            &mut self,
-            seed: u64,
-            hold_timeout_s: f64,
-            support: Option<&EnvSupportArm>,
-        ) -> Result<ResetReply, TrainerError> {
+        fn reset_environment_episode(&mut self, seed: u64, hold_timeout_s: f64, support: Option<&EnvSupportArm>) -> Result<ResetReply, TrainerError> {
             self.env_resets.push((seed, hold_timeout_s));
             self.env_support_arms.push(support.cloned());
             self.reset_episode(None)
@@ -12518,13 +11179,7 @@ mod tests {
             }
         }
 
-        fn set_body_spring(
-            &mut self,
-            _body: &str,
-            gains: &SpringGains,
-            level: f64,
-            deadband_rad: f64,
-        ) -> Result<(), TrainerError> {
+        fn set_body_spring(&mut self, _body: &str, gains: &SpringGains, level: f64, deadband_rad: f64) -> Result<(), TrainerError> {
             self.calls.push("set_body_spring".to_string());
             self.spring_sets.push((*gains, level, deadband_rad));
             self.spring_level = Some(level);
@@ -12561,27 +11216,16 @@ mod tests {
             deadband_rad: f64,
         ) -> Result<(), TrainerError> {
             self.calls.push("set_body_harness".to_string());
-            self.harness_sets.push(set_body_spring_harness_request(
-                body,
-                gains,
-                level,
-                deadband_rad,
-                harness,
-            ));
+            self.harness_sets
+                .push(set_body_spring_harness_request(body, gains, level, deadband_rad, harness));
             self.spring_sets.push((*gains, level, deadband_rad));
             self.spring_level = Some(level);
             Ok(())
         }
 
-        fn update_body_harness(
-            &mut self,
-            body: &str,
-            level: f64,
-            update: &HarnessUpdate,
-        ) -> Result<(), TrainerError> {
+        fn update_body_harness(&mut self, body: &str, level: f64, update: &HarnessUpdate) -> Result<(), TrainerError> {
             self.calls.push("update_body_harness".to_string());
-            self.harness_updates
-                .push(update_body_spring_harness_request(body, level, update));
+            self.harness_updates.push(update_body_spring_harness_request(body, level, update));
             self.spring_level = Some(level);
             Ok(())
         }
@@ -12592,23 +11236,13 @@ mod tests {
             Ok(())
         }
 
-        fn apply_body_pulse(
-            &mut self,
-            _body: &str,
-            torque: [f64; 3],
-            force: [f64; 3],
-            duration_s: f64,
-        ) -> Result<(), TrainerError> {
+        fn apply_body_pulse(&mut self, _body: &str, torque: [f64; 3], force: [f64; 3], duration_s: f64) -> Result<(), TrainerError> {
             self.calls.push("apply_body_pulse".to_string());
-            self.pulses
-                .push((torque, force, duration_s, self.seconds()));
+            self.pulses.push((torque, force, duration_s, self.seconds()));
             Ok(())
         }
 
-        fn apply_body_oscillation(
-            &mut self,
-            request: &OscillationRequest,
-        ) -> Result<f64, TrainerError> {
+        fn apply_body_oscillation(&mut self, request: &OscillationRequest) -> Result<f64, TrainerError> {
             self.calls.push("apply_body_oscillation".to_string());
             self.oscillations.push(request.clone());
             Ok(self.seconds())
@@ -12622,24 +11256,18 @@ mod tests {
                 return Err(error);
             }
             if self.rejects_a_except && !request.contacts_except.is_empty() {
-                return Err(TrainerError::Runtime(
-                    "unknown contact key a_except".to_string(),
-                ));
+                return Err(TrainerError::Runtime("unknown contact key a_except".to_string()));
             }
             if self.fresh {
                 self.fresh = false;
             } else {
                 self.k += 1;
-                self.steps =
-                    self.step_base + (self.seconds() / self.info.timestep_s).round() as u64;
+                self.steps = self.step_base + (self.seconds() / self.info.timestep_s).round() as u64;
             }
             let (k, seconds) = (self.k, self.seconds());
             let scripted = (self.script)(k, seconds);
             let touching_z = self.floor_z.filter(|_| scripted.down);
-            let foot_each = self
-                .foot_force_script
-                .as_mut()
-                .map(|f| f(k, seconds) / self.contact_count.max(1) as f64);
+            let foot_each = self.foot_force_script.as_mut().map(|f| f(k, seconds) / self.contact_count.max(1) as f64);
             let mut contacts: Vec<ContactMeasure> = (0..self.contact_count)
                 .map(|_| ContactMeasure {
                     touching: scripted.down,
@@ -12684,10 +11312,7 @@ mod tests {
             // Contact bodies stand at the origin on the floor and the last requested body (the
             // posture top) stands over them, leaning along +Y like the torso's tilt vector: the
             // posture tilt is the scripted tilt times `posture_tilt_factor`.
-            let others: Vec<&String> = request.bodies[1..]
-                .iter()
-                .filter(|name| self.hook_body.as_ref() != Some(*name))
-                .collect();
+            let others: Vec<&String> = request.bodies[1..].iter().filter(|name| self.hook_body.as_ref() != Some(*name)).collect();
             if let Some(hook) = &self.hook_body {
                 if request.bodies.contains(hook) {
                     bodies.insert(
@@ -12751,8 +11376,7 @@ mod tests {
                         steps: u64::from(k),
                         terminated: ended && !self.env_truncates,
                         truncated: ended && self.env_truncates,
-                        success_latched: (ended && self.env_success)
-                            || self.env_latch_at.is_some_and(|at| k >= at),
+                        success_latched: (ended && self.env_success) || self.env_latch_at.is_some_and(|at| k >= at),
                         held: ended,
                     }
                 }),
@@ -12786,18 +11410,12 @@ mod tests {
     }
 
     fn criterion_for(contacts: usize, period_s: f64) -> BalanceFeetCriterion {
-        let mut c =
-            BalanceFeetCriterion::new("torso", contact_names(contacts), "top", 15.0, 1.0, 3.0);
+        let mut c = BalanceFeetCriterion::new("torso", contact_names(contacts), "top", 15.0, 1.0, 3.0);
         c.burst_period_s = period_s;
         c
     }
 
-    fn run_phase(
-        c: &BalanceFeetCriterion,
-        controller: &mut MockController,
-        phase: &str,
-        seeds: &[u64],
-    ) -> Result<BalancePhaseReport, TrainerError> {
+    fn run_phase(c: &BalanceFeetCriterion, controller: &mut MockController, phase: &str, seeds: &[u64]) -> Result<BalancePhaseReport, TrainerError> {
         let mut events = CollectingEventSink::default();
         let run_id = RunId("balance-test".to_string());
         let mut run = BalancePhaseRun {
@@ -12817,13 +11435,7 @@ mod tests {
             memory_counters: None,
             reset_latch: None,
         };
-        run_balance_phase(
-            &mut run,
-            controller,
-            &mut |_| Ok(()),
-            &mut events,
-            &CancelToken::new(),
-        )
+        run_balance_phase(&mut run, controller, &mut |_| Ok(()), &mut events, &CancelToken::new())
     }
 
     fn walking_criterion(distance_m: f64) -> BalanceFeetCriterion {
@@ -12849,10 +11461,7 @@ mod tests {
         let attempt = &report.attempts[0];
         assert_eq!(attempt.outcome, BalanceAttemptOutcome::Success);
         let walk = attempt.walk.expect("walk stats");
-        assert!(
-            walk.forward_m >= 1.0 && walk.mean_speed_m_s > 0.4,
-            "{walk:?}"
-        );
+        assert!(walk.forward_m >= 1.0 && walk.mean_speed_m_s > 0.4, "{walk:?}");
         assert_eq!(report.success_rate, 1.0);
     }
 
@@ -12867,31 +11476,18 @@ mod tests {
             pos: None,
             heading,
         };
-        let at = |yaw_rad: Option<f64>| {
-            measure(Some(BodyHeading {
-                yaw_rad,
-                forward: None,
-            }))
-        };
+        let at = |yaw_rad: Option<f64>| measure(Some(BodyHeading { yaw_rad, forward: None }));
         let mut goal = WalkGoal::new(0.5);
-        let measured = goal
-            .resolve_heading_deg("torso", &at(Some(std::f64::consts::FRAC_PI_2)))
-            .unwrap();
+        let measured = goal.resolve_heading_deg("torso", &at(Some(std::f64::consts::FRAC_PI_2))).unwrap();
         assert!((measured - 90.0).abs() < 1e-9);
         // An explicit heading wins over the measured one.
         goal.forward_heading_deg = Some(30.0);
-        assert_eq!(
-            goal.resolve_heading_deg("torso", &at(Some(1.0))).unwrap(),
-            30.0
-        );
+        assert_eq!(goal.resolve_heading_deg("torso", &at(Some(1.0))).unwrap(), 30.0);
         // No heading in the reply, or an undefined yaw, is named, never read as 0.
         goal.forward_heading_deg = None;
         for reading in [measure(None), at(None)] {
             let error = goal.resolve_heading_deg("torso", &reading).unwrap_err();
-            assert!(
-                error.to_string().contains("walkForwardHeadingDeg"),
-                "{error}"
-            );
+            assert!(error.to_string().contains("walkForwardHeadingDeg"), "{error}");
         }
     }
 
@@ -12949,10 +11545,7 @@ mod tests {
         let spec = steps_table_spec(&criterion(), &[], &[]);
         let names: Vec<&str> = spec.columns.iter().map(|c| c.name.as_str()).collect();
         let at = names.iter().position(|n| *n == "ang_vel_xy").unwrap();
-        assert_eq!(
-            &names[at + 1..at + 5],
-            ["tilt_x", "tilt_y", "tilt_forward", "tilt_left"]
-        );
+        assert_eq!(&names[at + 1..at + 5], ["tilt_x", "tilt_y", "tilt_forward", "tilt_left"]);
     }
 
     #[test]
@@ -12966,11 +11559,7 @@ mod tests {
             let mut controller = walking_mock(speed);
             let report = run_phase(&c, &mut controller, "train", &[1]).expect("phase");
             let success = report.attempts[0].outcome == BalanceAttemptOutcome::Success;
-            assert_eq!(
-                success, passes,
-                "torso speed {speed}: {:?}",
-                report.attempts[0]
-            );
+            assert_eq!(success, passes, "torso speed {speed}: {:?}", report.attempts[0]);
         }
     }
 
@@ -12979,9 +11568,7 @@ mod tests {
         // The mock torso sits 0.1 m high: half a height is 0.05 m, above this 0.01 m distance.
         let c = walking_criterion(0.01);
         let mut controller = walking_mock(0.8);
-        let err = run_phase(&c, &mut controller, "train", &[1])
-            .unwrap_err()
-            .to_string();
+        let err = run_phase(&c, &mut controller, "train", &[1]).unwrap_err().to_string();
         assert!(err.contains("walk distance_m"), "{err}");
     }
 
@@ -13052,11 +11639,7 @@ mod tests {
         let inputs = sizing_inputs(&info, "torso", 0.140).expect("inputs");
         let g = size_spring_gains(&inputs);
         let expected = 0.8 * (g.k_rot * 5e-3_f64).sqrt();
-        assert!(
-            (g.d_rot - expected).abs() < 1e-12,
-            "{} vs {expected}",
-            g.d_rot
-        );
+        assert!((g.d_rot - expected).abs() < 1e-12, "{} vs {expected}", g.d_rot);
     }
 
     #[test]
@@ -13087,10 +11670,7 @@ mod tests {
         c.bws_max_fraction = 0.4;
         let g = gains_for(&inputs, &c);
         assert_eq!(g.k_rot, 50.0);
-        assert!(
-            (g.d_rot - 0.8 * (50.0_f64 * 5e-3).sqrt()).abs() < 1e-9,
-            "k feeds d"
-        );
+        assert!((g.d_rot - 0.8 * (50.0_f64 * 5e-3).sqrt()).abs() < 1e-9, "k feeds d");
         assert_eq!(g.gravity_comp, 0.4);
         c.support_rot_damping_nm_s_per_rad = Some(0.11);
         assert_eq!(gains_for(&inputs, &c).d_rot, 0.11);
@@ -13151,10 +11731,7 @@ mod tests {
         let c = criterion_for(2, 0.05);
         let (sizing, _) = ensure_sizing(&mut session, &c, "torso", &reading).expect("sized");
         let expected = sizing_inputs(&session.info, "torso", 0.15).expect("inputs");
-        assert_eq!(
-            sizing, expected,
-            "h0 is the touchdown reading's COM over its floor"
-        );
+        assert_eq!(sizing, expected, "h0 is the touchdown reading's COM over its floor");
     }
 
     #[test]
@@ -13178,13 +11755,8 @@ mod tests {
         };
         let mut c = criterion_for(2, 0.05);
         c.settle_s = 0.5;
-        let error = ensure_sizing(&mut session, &c, "torso", &reading)
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("did not touch down within settle_s"),
-            "{error}"
-        );
+        let error = ensure_sizing(&mut session, &c, "torso", &reading).unwrap_err().to_string();
+        assert!(error.contains("did not touch down within settle_s"), "{error}");
         assert!(error.contains("support_com_height_m"), "{error}");
     }
 
@@ -13201,13 +11773,9 @@ mod tests {
     fn sizing_names_what_is_missing() {
         let mut info = generic_body_info();
         info.bodies[0].subtree_mass = 0.0;
-        let error = sizing_inputs(&info, "torso", 0.140)
-            .unwrap_err()
-            .to_string();
+        let error = sizing_inputs(&info, "torso", 0.140).unwrap_err().to_string();
         assert!(error.contains("root subtree mass"), "{error}");
-        let error = sizing_inputs(&generic_body_info(), "nope", 0.140)
-            .unwrap_err()
-            .to_string();
+        let error = sizing_inputs(&generic_body_info(), "nope", 0.140).unwrap_err().to_string();
         assert!(error.contains("nope"), "{error}");
     }
 
@@ -13223,26 +11791,12 @@ mod tests {
         let report = run_phase(&c, &mut mock, "test", &[7]).expect("phase");
         let attempt = &report.attempts[0];
         assert_eq!(attempt.outcome, BalanceAttemptOutcome::Success);
-        assert_eq!(
-            attempt.bursts, 10,
-            "0.5 s hold at 20 Hz, scored from the first sample"
-        );
+        assert_eq!(attempt.bursts, 10, "0.5 s hold at 20 Hz, scored from the first sample");
         assert!((attempt.balanced_s - 0.5).abs() < 1e-9);
         // the quiet hold's reset, then the attempt's
         assert_eq!(mock.resets, vec![Some("stand".to_string()); 2]);
-        assert_eq!(
-            &mock.calls[..4],
-            [
-                "get_model_info",
-                "reset_episode",
-                "measure",
-                "set_body_spring"
-            ]
-        );
-        assert_eq!(
-            mock.calls.last().map(String::as_str),
-            Some("clear_body_spring")
-        );
+        assert_eq!(&mock.calls[..4], ["get_model_info", "reset_episode", "measure", "set_body_spring"]);
+        assert_eq!(mock.calls.last().map(String::as_str), Some("clear_body_spring"));
         // the quiet hold's spring (level 1), then brain-only: the attempt's spring is set once
         // with zero gains at level 0, settle included
         assert_eq!(mock.spring_sets.len(), 2);
@@ -13295,14 +11849,7 @@ mod tests {
             memory_counters: None,
             reset_latch: None,
         };
-        let report = run_balance_phase(
-            &mut run,
-            &mut mock,
-            &mut |_| Ok(()),
-            &mut events,
-            &CancelToken::new(),
-        )
-        .expect("phase");
+        let report = run_balance_phase(&mut run, &mut mock, &mut |_| Ok(()), &mut events, &CancelToken::new()).expect("phase");
         let stand = events
             .events
             .iter()
@@ -13362,20 +11909,9 @@ mod tests {
             .unwrap(),
             boundary_stop: false,
         };
-        let (report, _) = run_balance_phase_from(
-            &mut run,
-            &from,
-            &mut mock,
-            &mut |_| Ok(()),
-            &mut events,
-            &CancelToken::new(),
-        )
-        .expect("resumed phase");
-        assert_eq!(
-            report.attempts.len(),
-            1,
-            "one attempt runs after the resume"
-        );
+        let (report, _) =
+            run_balance_phase_from(&mut run, &from, &mut mock, &mut |_| Ok(()), &mut events, &CancelToken::new()).expect("resumed phase");
+        assert_eq!(report.attempts.len(), 1, "one attempt runs after the resume");
         let done: Vec<u64> = events
             .events
             .iter()
@@ -13479,10 +12015,7 @@ mod tests {
             }),
         );
         let report = run_phase(&c, &mut mock, "train", &[1]).expect("phase");
-        assert_eq!(
-            report.attempts[0].outcome,
-            BalanceAttemptOutcome::Interrupted
-        );
+        assert_eq!(report.attempts[0].outcome, BalanceAttemptOutcome::Interrupted);
         // truncated: leaning past the limit (from the reset pose) for the whole cap (3.0 s = 60
         // bursts); the first sample is the reset pose
         let mut mock = MockController::new(
@@ -13524,11 +12057,7 @@ mod tests {
         let report = run_phase(&c, &mut mock, "test", &[1]).expect("phase");
         let attempt = &report.attempts[0];
         assert_eq!(attempt.outcome, BalanceAttemptOutcome::Death);
-        assert!(
-            attempt.balanced_s > 0.5,
-            "the stand was scored after settle, got {}",
-            attempt.balanced_s
-        );
+        assert!(attempt.balanced_s > 0.5, "the stand was scored after settle, got {}", attempt.balanced_s);
         assert!(
             attempt.support_level.abs() < 1.0e-9,
             "rewound death clock must not relabel the grip as the settle, got {}",
@@ -13553,20 +12082,13 @@ mod tests {
         let during_c = c.clone();
         let during = run_phase(&during_c, &mut early, "test", &[1]).expect("phase");
         assert_eq!(during.attempts[0].outcome, BalanceAttemptOutcome::Death);
-        assert!(
-            during.attempts[0].balanced_s < 0.2,
-            "a test attempt scores from its first sample"
-        );
+        assert!(during.attempts[0].balanced_s < 0.2, "a test attempt scores from its first sample");
         assert!(
             during.attempts[0].support_level.abs() < 1.0e-9,
             "a test death inside the settle records support 0, got {}",
             during.attempts[0].support_level
         );
-        assert_eq!(
-            early.attempt_springs()[0].1,
-            0.0,
-            "the test settle spring carries no support"
-        );
+        assert_eq!(early.attempt_springs()[0].1, 0.0, "the test settle spring carries no support");
     }
 
     #[test]
@@ -13617,11 +12139,7 @@ mod tests {
     fn hold_counts_follow_the_refresh_rate_with_minimums() {
         assert_eq!(hold_window_cycles(0.05), 3, "0.1 s is 2 cycles, minimum 3");
         assert_eq!(hold_window_cycles(0.01), 10);
-        assert_eq!(
-            hold_window_cycles(0.5),
-            3,
-            "a slow rate cannot pass trivially"
-        );
+        assert_eq!(hold_window_cycles(0.5), 3, "a slow rate cannot pass trivially");
         assert_eq!(hold_limit_cycles(0.05), 20);
         assert_eq!(hold_limit_cycles(0.01), 100);
         assert_eq!(hold_limit_cycles(0.5), 6, "at least two windows");
@@ -13680,21 +12198,14 @@ mod tests {
         mock.info.actuators = vec![limited_actuator("joint_a", 2.0)];
         mock.actuator_script = Some(Box::new(script));
         let mut tape = RecordingRunDataSink::default();
-        let report = run_with_hooks(&c, &mut mock, phase, seeds, &rid(), Some(&mut tape), None)
-            .expect("phase");
+        let report = run_with_hooks(&c, &mut mock, phase, seeds, &rid(), Some(&mut tape), None).expect("phase");
         (report, mock, tape)
     }
 
     #[test]
     fn the_quiet_hold_ends_when_the_output_is_quiet_before_the_attempt_starts() {
         // The target moves until reading 6; quiet is 3 steady readings: reading 8, 0.4 s.
-        let (report, mock, tape) = run_with_script(
-            |k| if k < 6 { f64::from(k) } else { 6.0 },
-            0.0,
-            &[1],
-            "test",
-            false,
-        );
+        let (report, mock, tape) = run_with_script(|k| if k < 6 { f64::from(k) } else { 6.0 }, 0.0, &[1], "test", false);
         let spring = report.attempts[0].spring_applied.unwrap();
         assert!((spring.held_s - 0.4).abs() < 1e-9, "{}", spring.held_s);
         assert!(!spring.hold_limit_reached);
@@ -13703,14 +12214,8 @@ mod tests {
         assert!(at("quiet_hold_end") < at("attempt_start"), "{kinds:?}");
         assert!(!kinds.contains(&"hold_limit_reached"));
         // Pre-attempt calls: reset, sizing read, spring, 8 hold reads; then the attempt's reset.
-        assert_eq!(
-            &mock.calls[1..4],
-            ["reset_episode", "measure", "set_body_spring"]
-        );
-        assert_eq!(
-            mock.calls[4..12].iter().filter(|c| *c == "measure").count(),
-            8
-        );
+        assert_eq!(&mock.calls[1..4], ["reset_episode", "measure", "set_body_spring"]);
+        assert_eq!(mock.calls[4..12].iter().filter(|c| *c == "measure").count(), 8);
         assert_eq!(mock.calls[12], "reset_episode");
         // Its reads are no attempt samples: the steps table holds the scored rows only.
         let steps = tape.rows_of("steps").len();
@@ -13729,50 +12234,26 @@ mod tests {
 
     #[test]
     fn a_target_that_never_settles_is_released_at_the_limit_and_marked() {
-        let (report, _, tape) = run_with_script(
-            |k| if k % 2 == 0 { 0.0 } else { 1.0 },
-            0.0,
-            &[1],
-            "test",
-            false,
-        );
+        let (report, _, tape) = run_with_script(|k| if k % 2 == 0 { 0.0 } else { 1.0 }, 0.0, &[1], "test", false);
         let spring = report.attempts[0].spring_applied.unwrap();
-        assert!(
-            (spring.held_s - 1.0).abs() < 1e-9,
-            "limit 1.0 s: {}",
-            spring.held_s
-        );
+        assert!((spring.held_s - 1.0).abs() < 1e-9, "limit 1.0 s: {}", spring.held_s);
         assert!(spring.hold_limit_reached);
         assert_eq!(report.attempts[0].outcome, BalanceAttemptOutcome::Success);
         let kinds = tape.event_kinds();
         assert!(kinds.contains(&"hold_limit_reached"), "{kinds:?}");
         let row = &tape.rows_of("attempts")[0];
         let hold = tape.column_index("attempts", "hold_s").expect("hold_s");
-        let limit = tape
-            .column_index("attempts", "hold_limit_reached")
-            .expect("limit");
+        let limit = tape.column_index("attempts", "hold_limit_reached").expect("limit");
         assert_eq!(row[hold], RunDataValue::Float(1.0));
         assert_eq!(row[limit], RunDataValue::Bool(true));
     }
 
     #[test]
     fn quiet_means_within_one_percent_of_the_channel_range() {
-        let (quiet, _, _) = run_with_script(
-            |k| if k % 2 == 0 { 1.0 } else { 1.019 },
-            0.0,
-            &[1],
-            "test",
-            false,
-        );
+        let (quiet, _, _) = run_with_script(|k| if k % 2 == 0 { 1.0 } else { 1.019 }, 0.0, &[1], "test", false);
         let spring = quiet.attempts[0].spring_applied.unwrap();
         assert!(!spring.hold_limit_reached && spring.held_s < 0.5);
-        let (loud, _, _) = run_with_script(
-            |k| if k % 2 == 0 { 1.0 } else { 1.021 },
-            0.0,
-            &[1],
-            "test",
-            false,
-        );
+        let (loud, _, _) = run_with_script(|k| if k % 2 == 0 { 1.0 } else { 1.021 }, 0.0, &[1], "test", false);
         assert!(loud.attempts[0].spring_applied.unwrap().hold_limit_reached);
     }
 
@@ -13792,17 +12273,9 @@ mod tests {
             .all(|spec| !spec.name.starts_with("actuator_")));
         // Asked: the attempt's own rows carry them, the hold's reads add none.
         let (report, _, tape) = run_with_script(|_| 0.5, 0.0, &[1], "train", true);
-        let col = tape
-            .column_index("steps", "actuator_joint_a")
-            .expect("column");
-        assert_eq!(
-            tape.rows_of("steps").len() as u32,
-            report.attempts[0].bursts
-        );
-        assert!(tape
-            .rows_of("steps")
-            .iter()
-            .all(|r| matches!(r[col], RunDataValue::Float(_))));
+        let col = tape.column_index("steps", "actuator_joint_a").expect("column");
+        assert_eq!(tape.rows_of("steps").len() as u32, report.attempts[0].bursts);
+        assert!(tape.rows_of("steps").iter().all(|r| matches!(r[col], RunDataValue::Float(_))));
     }
 
     #[test]
@@ -13823,11 +12296,7 @@ mod tests {
                 2,
                 Box::new(move |k, _| Scripted {
                     // The first reset of an attempt is the hold: its pose drifts.
-                    tilt_deg: if seen.get() % 2 == 1 {
-                        2.0 + drift * f64::from(k)
-                    } else {
-                        2.0
-                    },
+                    tilt_deg: if seen.get() % 2 == 1 { 2.0 + drift * f64::from(k) } else { 2.0 },
                     ..upright_step()
                 }),
             );
@@ -13841,8 +12310,7 @@ mod tests {
             mock.info.actuators = vec![limited_actuator("joint_a", 2.0)];
             mock.actuator_script = Some(Box::new(|k| if k < 4 { f64::from(k) } else { 4.0 }));
             let mut tape = RecordingRunDataSink::default();
-            run_with_hooks(&c, &mut mock, "test", &[1], &rid(), Some(&mut tape), None)
-                .expect("phase");
+            run_with_hooks(&c, &mut mock, "test", &[1], &rid(), Some(&mut tape), None).expect("phase");
             let tilt = tape.column_index("steps", "tilt").expect("tilt");
             tape.rows_of("steps")
                 .iter()
@@ -13874,10 +12342,7 @@ mod tests {
             .filter(|(_, c)| *c == "reset_episode")
             .map(|(i, _)| i)
             .collect();
-        let attempt_reads = mock.calls[resets[1]..]
-            .iter()
-            .filter(|c| *c == "measure")
-            .count();
+        let attempt_reads = mock.calls[resets[1]..].iter().filter(|c| *c == "measure").count();
         assert_eq!(attempt_reads, 1 + 9 + 10);
     }
 
@@ -13887,8 +12352,7 @@ mod tests {
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         // The first read of the quiet hold fails once.
         mock.failures = Some(Box::new(|kind, n| {
-            (kind == "measure" && n == 0)
-                .then(|| TrainerError::Transient("connection refused".to_string()))
+            (kind == "measure" && n == 0).then(|| TrainerError::Transient("connection refused".to_string()))
         }));
         let mut tape = RecordingRunDataSink::default();
         let report = recover_run(&c, &mut mock, &[1], &recovery(5.0, 3), &mut tape).expect("phase");
@@ -13934,16 +12398,9 @@ mod tests {
         let report = run_phase(&c, &mut mock, "train", &[1, 2, 3]).expect("phase");
         assert_eq!(report.attempts.len(), 3);
         assert_eq!(mock.count("get_model_info"), 1);
-        assert_eq!(
-            mock.count("reset_episode"),
-            6,
-            "a quiet-hold reset and an attempt reset"
-        );
+        assert_eq!(mock.count("reset_episode"), 6, "a quiet-hold reset and an attempt reset");
         assert_eq!(mock.spring_sets.len(), 6);
-        assert!(mock
-            .spring_sets
-            .iter()
-            .all(|set| set.0 == mock.spring_sets[0].0));
+        assert!(mock.spring_sets.iter().all(|set| set.0 == mock.spring_sets[0].0));
         assert_eq!(report.spring_gains, Some(mock.spring_sets[0].0));
         // h0 = subtree com z 0.150 - contact z 0.01 = 0.140
         let k_expected = 3.0 * 1.0 * 9.81 * 0.140 / 0.087;
@@ -14002,12 +12459,7 @@ mod tests {
         }
         assert_eq!(mock.env_resets, vec![(11, 30.0), (12, 30.0)]);
         assert_eq!(mock.count("reset_episode"), 2, "one reset per attempt");
-        for call in [
-            "set_body_spring",
-            "update_body_spring",
-            "clear_body_spring",
-            "apply_body_pulse",
-        ] {
+        for call in ["set_body_spring", "update_body_spring", "clear_body_spring", "apply_body_pulse"] {
             assert_eq!(mock.count(call), 0, "{call}");
         }
         assert_eq!(mock.env_releases, 1, "the hold is released at the run end");
@@ -14053,16 +12505,12 @@ mod tests {
         // Support start above 0 (the default).
         let (mut c, mut mock) = episode_source_setup(Some(3));
         c.support_start = 1.0;
-        let error = run_phase(&c, &mut mock, "train", &[1])
-            .unwrap_err()
-            .to_string();
+        let error = run_phase(&c, &mut mock, "train", &[1]).unwrap_err().to_string();
         assert!(error.contains(message), "{error}");
         // Random pulses.
         let (mut c, mut mock) = episode_source_setup(Some(3));
         c.perturb_interval_s = 1.0;
-        let error = run_phase(&c, &mut mock, "train", &[1])
-            .unwrap_err()
-            .to_string();
+        let error = run_phase(&c, &mut mock, "train", &[1]).unwrap_err().to_string();
         assert!(error.contains(message), "{error}");
         // A push event.
         let (mut c, mut mock) = episode_source_setup(Some(3));
@@ -14076,9 +12524,7 @@ mod tests {
                 duration_s: 0.1,
             },
         });
-        let error = run_phase(&c, &mut mock, "train", &[1])
-            .unwrap_err()
-            .to_string();
+        let error = run_phase(&c, &mut mock, "train", &[1]).unwrap_err().to_string();
         assert!(error.contains(message), "{error}");
         assert_eq!(mock.count("reset_episode"), 0, "refused before any reset");
         assert_eq!(mock.env_releases, 0, "nothing was held");
@@ -14111,13 +12557,7 @@ mod tests {
             memory_counters: None,
             reset_latch: None,
         };
-        run_balance_phase(
-            &mut run,
-            controller,
-            &mut |_| Ok(()),
-            &mut events,
-            &CancelToken::new(),
-        )
+        run_balance_phase(&mut run, controller, &mut |_| Ok(()), &mut events, &CancelToken::new())
     }
 
     #[test]
@@ -14125,9 +12565,7 @@ mod tests {
         let (mut c, mut mock) = episode_source_setup(Some(5));
         mock.info.episode_source.as_mut().unwrap().support_forces = true;
         c.support_start = 0.6;
-        let report =
-            run_phase_with_mode(&c, &mut mock, "train", &[11, 12], SupportMode::Fixed(0.6))
-                .expect("a supported training phase is accepted");
+        let report = run_phase_with_mode(&c, &mut mock, "train", &[11, 12], SupportMode::Fixed(0.6)).expect("a supported training phase is accepted");
         // One throwaway reset sizes the spring (no spring in it), then one reset per attempt
         // that carries it.
         assert_eq!(mock.env_resets, vec![(11, 30.0), (11, 30.0), (12, 30.0)]);
@@ -14147,11 +12585,7 @@ mod tests {
         }
         assert_eq!(report.env_supported_attempts(), 2);
         // The request carries the spring fields without an action or a reference.
-        let body = reset_environment_episode_request(
-            Some(1),
-            Some(30.0),
-            mock.env_support_arms[1].as_ref(),
-        );
+        let body = reset_environment_episode_request(Some(1), Some(30.0), mock.env_support_arms[1].as_ref());
         assert_eq!(body["support"]["body"], "torso");
         assert_eq!(body["support"]["level"], 0.6);
         assert!(body["support"].get("action").is_none() && body["support"].get("ref").is_none());
@@ -14165,8 +12599,7 @@ mod tests {
             mock.info.episode_source.as_mut().unwrap().support_forces = true;
             mock.floor_z = None;
             c.support_start = 0.0;
-            let report = run_phase_with_mode(&c, &mut mock, "train", &[3, 4], mode)
-                .expect("a phase at support 0 needs no sizing");
+            let report = run_phase_with_mode(&c, &mut mock, "train", &[3, 4], mode).expect("a phase at support 0 needs no sizing");
             assert_eq!(report.attempts.len(), 2);
             assert_eq!(mock.env_resets, vec![(3, 30.0), (4, 30.0)]);
             assert!(mock.env_support_arms.iter().all(Option::is_none));
@@ -14180,8 +12613,7 @@ mod tests {
         let (mut c, mut mock) = episode_source_setup(Some(5));
         mock.info.episode_source.as_mut().unwrap().support_forces = true;
         c.support_start = 0.6;
-        run_phase_with_mode(&c, &mut mock, "train", &[3, 4], SupportMode::Fixed(0.6))
-            .expect("phase");
+        run_phase_with_mode(&c, &mut mock, "train", &[3, 4], SupportMode::Fixed(0.6)).expect("phase");
         // One throwaway sizing reset, then one reset per attempt carrying the spring.
         assert_eq!(mock.env_resets.len(), 3);
         assert_eq!(mock.env_support_arms.iter().flatten().count(), 2);
@@ -14201,11 +12633,7 @@ mod tests {
         c.support_start = 0.0;
         let report = run_phase(&c, &mut mock, "train", &[3]).expect("phase");
         assert!(!report.attempts[0].env.expect("episode stats").supported);
-        assert!(mock
-            .env_support_arms
-            .iter()
-            .flatten()
-            .all(|arm| arm.level == 0.0));
+        assert!(mock.env_support_arms.iter().flatten().all(|arm| arm.level == 0.0));
     }
 
     #[test]
@@ -14236,9 +12664,7 @@ mod tests {
         let (mut c, mut mock) = episode_source_setup(Some(5));
         mock.info.episode_source.as_mut().unwrap().support_forces = true;
         c.perturb_interval_s = 1.0;
-        let error = run_phase(&c, &mut mock, "train", &[1])
-            .unwrap_err()
-            .to_string();
+        let error = run_phase(&c, &mut mock, "train", &[1]).unwrap_err().to_string();
         assert!(error.contains("Pushes are always off"), "{error}");
     }
 
@@ -14246,9 +12672,7 @@ mod tests {
     fn an_episode_source_refuses_a_reset_keyframe() {
         let (mut c, mut mock) = episode_source_setup(Some(3));
         c.reset_keyframe = "stand".to_string();
-        let error = run_phase(&c, &mut mock, "train", &[1])
-            .unwrap_err()
-            .to_string();
+        let error = run_phase(&c, &mut mock, "train", &[1]).unwrap_err().to_string();
         assert!(error.contains("keyframes are not available"), "{error}");
         assert_eq!(mock.count("reset_episode"), 0);
     }
@@ -14258,14 +12682,8 @@ mod tests {
         let plain = attempts_table_spec(false, false);
         let env = attempts_table_spec(false, true);
         assert_eq!(env.columns.len(), plain.columns.len() + 4);
-        let names: Vec<&str> = env.columns[plain.columns.len()..]
-            .iter()
-            .map(|col| col.name.as_str())
-            .collect();
-        assert_eq!(
-            names,
-            ["env_steps", "env_terminated", "env_success", "env_rules"]
-        );
+        let names: Vec<&str> = env.columns[plain.columns.len()..].iter().map(|col| col.name.as_str()).collect();
+        assert_eq!(names, ["env_steps", "env_terminated", "env_success", "env_rules"]);
         let mut record = record(BalanceAttemptOutcome::EnvEnded, 0.0, 1.0);
         record.env = Some(EpisodeAttemptStats {
             steps: 9,
@@ -14276,19 +12694,9 @@ mod tests {
             supported: true,
         });
         let row = attempt_row("train", 0, &record, false, true);
-        assert_eq!(
-            row.last(),
-            Some(&RunDataValue::Bool(false)),
-            "a supported attempt is not under the rules"
-        );
-        assert_eq!(
-            attempt_row("train", 0, &record, false, true).len(),
-            env.columns.len()
-        );
-        assert_eq!(
-            attempt_row("train", 0, &record, false, false).len(),
-            plain.columns.len()
-        );
+        assert_eq!(row.last(), Some(&RunDataValue::Bool(false)), "a supported attempt is not under the rules");
+        assert_eq!(attempt_row("train", 0, &record, false, true).len(), env.columns.len());
+        assert_eq!(attempt_row("train", 0, &record, false, false).len(), plain.columns.len());
     }
 
     #[test]
@@ -14308,27 +12716,18 @@ mod tests {
         let c = criterion_for(2, 0.05);
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         mock.floor_z = None;
-        let error = run_phase(&c, &mut mock, "train", &[1])
-            .unwrap_err()
-            .to_string();
+        let error = run_phase(&c, &mut mock, "train", &[1]).unwrap_err().to_string();
         assert!(error.contains("no contact points"), "{error}");
         let mut c = criterion_for(2, 0.05);
         c.reset_keyframe = "crouch".to_string();
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
-        let error = run_phase(&c, &mut mock, "train", &[1])
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("crouch") && error.contains("home"),
-            "{error}"
-        );
+        let error = run_phase(&c, &mut mock, "train", &[1]).unwrap_err().to_string();
+        assert!(error.contains("crouch") && error.contains("home"), "{error}");
         assert_eq!(mock.count("reset_episode"), 0, "checked before any reset");
         let mut c = criterion_for(2, 0.05);
         c.contact_bodies[1] = "ghost".to_string();
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
-        let error = run_phase(&c, &mut mock, "train", &[1])
-            .unwrap_err()
-            .to_string();
+        let error = run_phase(&c, &mut mock, "train", &[1]).unwrap_err().to_string();
         assert!(error.contains("ghost"), "{error}");
     }
 
@@ -14379,22 +12778,14 @@ mod tests {
             let settle_end_s = mock.level_updates[0].1;
             println!(
                 "{hz} Hz: bursts {} balanced_s {} settle_end {settle_end_s} success_at {end_s} pulses {}",
-                attempt.bursts, attempt.balanced_s, mock.pulses.len()
+                attempt.bursts,
+                attempt.balanced_s,
+                mock.pulses.len()
             );
-            assert!(
-                (attempt.balanced_s - 1.0).abs() <= period + 1e-9,
-                "{}",
-                attempt.balanced_s
-            );
-            assert!(
-                (settle_end_s - 0.5).abs() <= period + 1e-9,
-                "{settle_end_s}"
-            );
+            assert!((attempt.balanced_s - 1.0).abs() <= period + 1e-9, "{}", attempt.balanced_s);
+            assert!((settle_end_s - 0.5).abs() <= period + 1e-9, "{settle_end_s}");
             assert!((end_s - 1.5).abs() <= 2.0 * period + 1e-9, "{end_s}");
-            assert!(
-                mock.pulses.iter().all(|p| p.2 == 0.1),
-                "pulse length is seconds"
-            );
+            assert!(mock.pulses.iter().all(|p| p.2 == 0.1), "pulse length is seconds");
             seen.push((attempt.balanced_s, settle_end_s, end_s, mock.pulses.len()));
         }
         assert!((seen[0].0 - seen[1].0).abs() <= 0.1 + 1e-9);
@@ -14433,14 +12824,7 @@ mod tests {
             memory_counters: None,
             reset_latch: None,
         };
-        run_balance_phase(
-            &mut run,
-            &mut mock,
-            &mut |_| Ok(()),
-            &mut events,
-            &CancelToken::new(),
-        )
-        .expect("phase");
+        run_balance_phase(&mut run, &mut mock, &mut |_| Ok(()), &mut events, &CancelToken::new()).expect("phase");
         // burst 1: support 0 and upright -> 0.1; burst 2: success -> 1.0
         assert_eq!(delivered.len(), 2);
         assert_eq!(delivered[0].magnitude, 0.1);
@@ -14451,10 +12835,7 @@ mod tests {
     #[test]
     fn reward_event_row_names_the_channel_and_amount() {
         let signal = |channel, magnitude| RewardSignal { channel, magnitude };
-        assert_eq!(
-            reward_event_row(&signal(AffectChannel::Pain, 1.0)),
-            ("pain", "1.0000".to_string())
-        );
+        assert_eq!(reward_event_row(&signal(AffectChannel::Pain, 1.0)), ("pain", "1.0000".to_string()));
         assert_eq!(
             reward_event_row(&signal(AffectChannel::Pleasure, 0.1)),
             ("pleasure", "0.1000".to_string())
@@ -14494,14 +12875,7 @@ mod tests {
             memory_counters: None,
             reset_latch: None,
         };
-        run_balance_phase(
-            &mut run,
-            &mut mock,
-            &mut |_| Ok(()),
-            &mut events,
-            &CancelToken::new(),
-        )
-        .expect("phase");
+        run_balance_phase(&mut run, &mut mock, &mut |_| Ok(()), &mut events, &CancelToken::new()).expect("phase");
         let rows: Vec<&str> = tape
             .events
             .iter()
@@ -14533,9 +12907,7 @@ mod tests {
     }
 
     impl PlasticityControl for MockPlasticity {
-        fn freeze(
-            &mut self,
-        ) -> Result<crate::plasticity_freeze::PlasticityFreezeOutcome, TrainerError> {
+        fn freeze(&mut self) -> Result<crate::plasticity_freeze::PlasticityFreezeOutcome, TrainerError> {
             self.freezes += 1;
             if self.fail_freeze {
                 return Err(TrainerError::Runtime("freeze refused".to_string()));
@@ -14613,10 +12985,7 @@ mod tests {
                 cancel,
             )
         };
-        assert!(
-            seen_frozen.iter().all(|f| *f),
-            "learning was live during a test burst"
-        );
+        assert!(seen_frozen.iter().all(|f| *f), "learning was live during a test burst");
         result
     }
 
@@ -14625,14 +12994,9 @@ mod tests {
         let c = brain_only_criterion();
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         let mut plasticity = MockPlasticity::default();
-        let report = run_test_phase(&c, &mut mock, &mut plasticity, &CancelToken::new(), &[1, 2])
-            .expect("phase");
+        let report = run_test_phase(&c, &mut mock, &mut plasticity, &CancelToken::new(), &[1, 2]).expect("phase");
         assert_eq!(report.attempts.len(), 2);
-        assert_eq!(
-            mock.attempt_springs().len(),
-            2,
-            "one zero spring per attempt"
-        );
+        assert_eq!(mock.attempt_springs().len(), 2, "one zero spring per attempt");
         for (gains, level, deadband) in mock.attempt_springs() {
             assert_eq!((*level, *deadband), (0.0, 0.0));
             assert_eq!(*gains, zero_gains(), "no gravity comp, no xy spring");
@@ -14678,29 +13042,13 @@ mod tests {
             memory_counters: None,
             reset_latch: None,
         };
-        let error = run_balance_phase(
-            &mut run,
-            &mut mock,
-            &mut |_| Ok(()),
-            &mut events,
-            &CancelToken::new(),
-        )
-        .unwrap_err()
-        .to_string();
+        let error = run_balance_phase(&mut run, &mut mock, &mut |_| Ok(()), &mut events, &CancelToken::new())
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("support 0"), "{error}");
-        assert!(
-            mock.calls.is_empty(),
-            "refused before touching the controller"
-        );
+        assert!(mock.calls.is_empty(), "refused before touching the controller");
         run.support_mode = Some(SupportMode::Fixed(0.0));
-        run_balance_phase(
-            &mut run,
-            &mut mock,
-            &mut |_| Ok(()),
-            &mut events,
-            &CancelToken::new(),
-        )
-        .expect("explicit zero is accepted");
+        run_balance_phase(&mut run, &mut mock, &mut |_| Ok(()), &mut events, &CancelToken::new()).expect("explicit zero is accepted");
     }
 
     #[test]
@@ -14731,15 +13079,9 @@ mod tests {
                 memory_counters: None,
                 reset_latch: None,
             };
-            run_balance_phase(
-                &mut run,
-                &mut mock,
-                &mut |_| Ok(()),
-                &mut events,
-                &CancelToken::new(),
-            )
-            .unwrap_err()
-            .to_string()
+            run_balance_phase(&mut run, &mut mock, &mut |_| Ok(()), &mut events, &CancelToken::new())
+                .unwrap_err()
+                .to_string()
         };
         assert!(error.contains("no reward sink"), "{error}");
         assert!(mock.calls.is_empty());
@@ -14753,14 +13095,9 @@ mod tests {
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         mock.floor_z = None;
         let mut plasticity = MockPlasticity::default();
-        let error =
-            run_test_phase(&c, &mut mock, &mut plasticity, &CancelToken::new(), &[1]).unwrap_err();
+        let error = run_test_phase(&c, &mut mock, &mut plasticity, &CancelToken::new(), &[1]).unwrap_err();
         assert!(matches!(error, TrainerError::Runtime(_)), "{error}");
-        assert_eq!(
-            (plasticity.freezes, plasticity.restores),
-            (1, 1),
-            "error path"
-        );
+        assert_eq!((plasticity.freezes, plasticity.restores), (1, 1), "error path");
         // cancel
         let cancel = CancelToken::new();
         cancel.cancel();
@@ -14768,11 +13105,7 @@ mod tests {
         let mut plasticity = MockPlasticity::default();
         let error = run_test_phase(&c, &mut mock, &mut plasticity, &cancel, &[1]).unwrap_err();
         assert!(matches!(error, TrainerError::Cancelled(_)), "{error}");
-        assert_eq!(
-            (plasticity.freezes, plasticity.restores),
-            (1, 1),
-            "cancel path"
-        );
+        assert_eq!((plasticity.freezes, plasticity.restores), (1, 1), "cancel path");
         // a restore failure surfaces, and keeps the Cancelled kind
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         let mut plasticity = MockPlasticity {
@@ -14780,10 +13113,7 @@ mod tests {
             ..Default::default()
         };
         let error = run_test_phase(&c, &mut mock, &mut plasticity, &cancel, &[1]).unwrap_err();
-        assert!(
-            matches!(&error, TrainerError::Cancelled(m) if m.contains("stayed frozen")),
-            "{error}"
-        );
+        assert!(matches!(&error, TrainerError::Cancelled(m) if m.contains("stayed frozen")), "{error}");
     }
 
     #[test]
@@ -14816,21 +13146,11 @@ mod tests {
                 memory_counters: None,
                 reset_latch: None,
             };
-            run_balance_phase(
-                &mut run,
-                &mut mock,
-                &mut |_| Ok(()),
-                &mut events,
-                &CancelToken::new(),
-            )
-            .expect("phase")
+            run_balance_phase(&mut run, &mut mock, &mut |_| Ok(()), &mut events, &CancelToken::new()).expect("phase")
         };
         let test = report.brain_only.expect("record");
         assert!(!test.plasticity_frozen);
-        assert!(test
-            .plasticity_reason
-            .as_deref()
-            .is_some_and(|r| r.contains("freeze refused")));
+        assert!(test.plasticity_reason.as_deref().is_some_and(|r| r.contains("freeze refused")));
         assert_eq!(plasticity.restores, 1, "restore is still attempted");
     }
 
@@ -14839,17 +13159,12 @@ mod tests {
     struct ScriptedMemory(Vec<Vec<crate::memory_counters::MemoryAreaCounters>>);
 
     impl MemoryCounterSource for ScriptedMemory {
-        fn sample(
-            &mut self,
-        ) -> Result<Vec<crate::memory_counters::MemoryAreaCounters>, TrainerError> {
+        fn sample(&mut self) -> Result<Vec<crate::memory_counters::MemoryAreaCounters>, TrainerError> {
             Ok(self.0.remove(0))
         }
     }
 
-    fn memory_at(
-        created: u64,
-        reactivated: u64,
-    ) -> Vec<crate::memory_counters::MemoryAreaCounters> {
+    fn memory_at(created: u64, reactivated: u64) -> Vec<crate::memory_counters::MemoryAreaCounters> {
         vec![crate::memory_counters::MemoryAreaCounters {
             area: "mem".to_string(),
             created_total: Some(created),
@@ -14901,10 +13216,7 @@ mod tests {
                 &CancelToken::new(),
             )
         };
-        assert!(
-            seen_frozen.iter().all(|f| *f),
-            "learning was live during an observe burst"
-        );
+        assert!(seen_frozen.iter().all(|f| *f), "learning was live during an observe burst");
         result
     }
 
@@ -14915,15 +13227,7 @@ mod tests {
         let mut plasticity = MockPlasticity::default();
         let mut memory = ScriptedMemory(vec![memory_at(4, 10), memory_at(4, 12), memory_at(5, 15)]);
         let mut data = RecordingRunDataSink::default();
-        let report = run_observe_phase(
-            &c,
-            &mut mock,
-            &mut plasticity,
-            Some(&mut memory),
-            &mut data,
-            &[1, 2],
-        )
-        .expect("phase");
+        let report = run_observe_phase(&c, &mut mock, &mut plasticity, Some(&mut memory), &mut data, &[1, 2]).expect("phase");
         assert_eq!(report.attempts.len(), 2, "N attempts, one per seed");
         // Test's brain-only path: zero spring at level 0, no pulses, no support, frozen.
         assert_eq!(mock.attempt_springs().len(), 2);
@@ -14957,26 +13261,11 @@ mod tests {
         assert_eq!(observe[col("fall_direction")], RunDataValue::Null);
         let memory_rows = data.rows_of(crate::memory_counters::MEMORY_AREAS_TABLE);
         assert_eq!(memory_rows.len(), 2, "one row per area per attempt");
-        let mcol = |name: &str| {
-            data.column_index(crate::memory_counters::MEMORY_AREAS_TABLE, name)
-                .expect(name)
-        };
-        assert_eq!(
-            memory_rows[0][mcol("reactivated_delta")],
-            RunDataValue::count(2)
-        );
-        assert_eq!(
-            memory_rows[0][mcol("created_delta")],
-            RunDataValue::count(0)
-        );
-        assert_eq!(
-            memory_rows[0][mcol("rematch_rate")],
-            RunDataValue::Float(1.0)
-        );
-        assert_eq!(
-            memory_rows[1][mcol("created_delta")],
-            RunDataValue::count(1)
-        );
+        let mcol = |name: &str| data.column_index(crate::memory_counters::MEMORY_AREAS_TABLE, name).expect(name);
+        assert_eq!(memory_rows[0][mcol("reactivated_delta")], RunDataValue::count(2));
+        assert_eq!(memory_rows[0][mcol("created_delta")], RunDataValue::count(0));
+        assert_eq!(memory_rows[0][mcol("rematch_rate")], RunDataValue::Float(1.0));
+        assert_eq!(memory_rows[1][mcol("created_delta")], RunDataValue::count(1));
         match memory_rows[1][mcol("rematch_rate")] {
             RunDataValue::Float(v) => assert!((v - 0.75).abs() < 1e-9, "{v}"),
             ref other => panic!("{other:?}"),
@@ -14999,8 +13288,7 @@ mod tests {
         );
         let mut plasticity = MockPlasticity::default();
         let mut data = RecordingRunDataSink::default();
-        let report = run_observe_phase(&c, &mut mock, &mut plasticity, None, &mut data, &[1])
-            .expect("phase");
+        let report = run_observe_phase(&c, &mut mock, &mut plasticity, None, &mut data, &[1]).expect("phase");
         let body = report.attempts[0].observe.expect("observe measures");
         assert_eq!(body.allowed_angle_deg, 15.0);
         let limit = body.time_to_limit_s.expect("passed the limit");
@@ -15012,13 +13300,10 @@ mod tests {
             body.peak_tilt_fraction
         );
         assert!(
-            data.rows_of(crate::memory_counters::MEMORY_AREAS_TABLE)
-                .is_empty(),
+            data.rows_of(crate::memory_counters::MEMORY_AREAS_TABLE).is_empty(),
             "no source, no memory table"
         );
-        assert!(data
-            .table(crate::memory_counters::MEMORY_AREAS_TABLE)
-            .is_none());
+        assert!(data.table(crate::memory_counters::MEMORY_AREAS_TABLE).is_none());
     }
 
     #[test]
@@ -15041,10 +13326,7 @@ mod tests {
         let measures = track.measures(&record, allowed);
         assert!((measures.fall_forward_fraction.unwrap() - 2.0).abs() < 1e-9);
         assert!(measures.fall_left_fraction.unwrap().abs() < 1e-9);
-        assert!(
-            measures.fall_direction_deg.unwrap().abs() < 1e-9,
-            "forward is 0 degrees"
-        );
+        assert!(measures.fall_direction_deg.unwrap().abs() < 1e-9, "forward is 0 degrees");
         track.add(&leaning(0.0, 30.0, 30.0), allowed, 1.0);
         let left = track.measures(&record, allowed);
         assert!((left.fall_direction_deg.unwrap() - 90.0).abs() < 1e-9);
@@ -15087,10 +13369,7 @@ mod tests {
         let error = run_observe_phase(&c, &mut mock, &mut plasticity, None, &mut data, &[1])
             .unwrap_err()
             .to_string();
-        assert!(
-            error.contains("observe phase measures the brain only"),
-            "{error}"
-        );
+        assert!(error.contains("observe phase measures the brain only"), "{error}");
         let c = brain_only_criterion();
         let mut events = CollectingEventSink::default();
         let run_id = RunId("balance-observe".to_string());
@@ -15112,15 +13391,9 @@ mod tests {
             memory_counters: None,
             reset_latch: None,
         };
-        let error = run_balance_phase(
-            &mut run,
-            &mut mock,
-            &mut |_| Ok(()),
-            &mut events,
-            &CancelToken::new(),
-        )
-        .unwrap_err()
-        .to_string();
+        let error = run_balance_phase(&mut run, &mut mock, &mut |_| Ok(()), &mut events, &CancelToken::new())
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("no reward sink"), "{error}");
     }
 
@@ -15188,10 +13461,7 @@ mod tests {
         assert_eq!(c.attempts_per_level, 3);
         assert_eq!(c.support_deadband_deg, 0.0);
         assert_eq!(c.perturb_interval_s, 0.0);
-        assert_eq!(
-            c.support_rot_stiffness_nm_per_rad, None,
-            "no fixed stiffness default"
-        );
+        assert_eq!(c.support_rot_stiffness_nm_per_rad, None, "no fixed stiffness default");
     }
 
     // ---- wire format and keep-alive ----
@@ -15210,14 +13480,8 @@ mod tests {
         assert_eq!(body["gravity_comp"], 0.5);
         assert_eq!(body["ref"], "current");
         assert_eq!(body["deadband_rad"], 0.1);
-        assert_eq!(
-            update_body_spring_request("torso", 0.4, None, None, None)["level"],
-            0.4
-        );
-        assert_eq!(
-            clear_body_spring_request("torso")["action"],
-            "clear_body_spring"
-        );
+        assert_eq!(update_body_spring_request("torso", 0.4, None, None, None)["level"], 0.4);
+        assert_eq!(clear_body_spring_request("torso")["action"], "clear_body_spring");
         let pulse = apply_body_pulse_request("torso", [0.3, 0.0, 0.0], [0.0; 3], 0.1);
         assert_eq!(pulse["duration_s"], 0.1);
         assert_eq!(pulse["torque"], serde_json::json!([0.3, 0.0, 0.0]));
@@ -15234,10 +13498,7 @@ mod tests {
         assert!(m.get("actuators").is_none(), "{m}");
         assert!(m.get("actuator_force").is_none(), "{m}");
         assert_eq!(m["bodies"], serde_json::json!(["torso"]));
-        assert_eq!(
-            m["contacts"][1],
-            serde_json::json!({"a": ["b"], "b": "world"})
-        );
+        assert_eq!(m["contacts"][1], serde_json::json!({"a": ["b"], "b": "world"}));
         assert_eq!(
             m["contacts"][2],
             serde_json::json!({"a_except": ["a", "b"], "a_within": ["root"], "b": "world"})
@@ -15329,9 +13590,7 @@ mod tests {
                             payload.len()
                         );
                         let socket = reader.get_mut();
-                        if socket.write_all(head.as_bytes()).is_err()
-                            || socket.write_all(payload).is_err()
-                        {
+                        if socket.write_all(head.as_bytes()).is_err() || socket.write_all(payload).is_err() {
                             return;
                         }
                         if close_each {
@@ -15347,9 +13606,7 @@ mod tests {
     #[test]
     fn one_keep_alive_connection_serves_every_call() {
         let (port, accepted) = serve(false);
-        let mut http =
-            HttpBalanceController::new(&format!("http://127.0.0.1:{port}"), Duration::from_secs(5))
-                .expect("client");
+        let mut http = HttpBalanceController::new(&format!("http://127.0.0.1:{port}"), Duration::from_secs(5)).expect("client");
         for _ in 0..25 {
             assert_eq!(http.reset_episode(None).expect("reset").episode_id, 5);
         }
@@ -15357,14 +13614,9 @@ mod tests {
         assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 1);
         // a server that closes after each reply still works: the client reconnects
         let (port, accepted) = serve(true);
-        let mut http =
-            HttpBalanceController::new(&format!("http://127.0.0.1:{port}"), Duration::from_secs(5))
-                .expect("client");
+        let mut http = HttpBalanceController::new(&format!("http://127.0.0.1:{port}"), Duration::from_secs(5)).expect("client");
         for _ in 0..3 {
-            assert_eq!(
-                http.reset_episode(Some("stand")).expect("reset").episode_id,
-                5
-            );
+            assert_eq!(http.reset_episode(Some("stand")).expect("reset").episode_id, 5);
         }
         assert_eq!(http.connections_opened(), 3);
         assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 3);
@@ -15372,15 +13624,11 @@ mod tests {
 
     #[test]
     fn error_envelope_and_http_status_surface() {
-        assert!(
-            decode_envelope(200, r#"{"ok":false,"error":"keyframe x missing"}"#)
-                .unwrap_err()
-                .to_string()
-                .contains("keyframe x missing")
-        );
-        let error = decode_envelope(500, r#"{"error":"boom"}"#)
+        assert!(decode_envelope(200, r#"{"ok":false,"error":"keyframe x missing"}"#)
             .unwrap_err()
-            .to_string();
+            .to_string()
+            .contains("keyframe x missing"));
+        let error = decode_envelope(500, r#"{"error":"boom"}"#).unwrap_err().to_string();
         assert!(error.contains("500") && error.contains("boom"), "{error}");
         assert!(decode_envelope(200, r#"{"ok":true,"result":{"a":1}}"#).is_ok());
     }
@@ -15437,9 +13685,7 @@ mod tests {
                     }
                     Canned::CloseSilently => {}
                     Canned::CutShort => {
-                        let _ = socket.write_all(
-                            b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{\"ok\"",
-                        );
+                        let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{\"ok\"");
                     }
                 }
             }
@@ -15448,28 +13694,18 @@ mod tests {
     }
 
     fn http_to(port: u16) -> HttpBalanceController {
-        HttpBalanceController::new(&format!("http://127.0.0.1:{port}"), Duration::from_secs(5))
-            .expect("client")
+        HttpBalanceController::new(&format!("http://127.0.0.1:{port}"), Duration::from_secs(5)).expect("client")
     }
 
     #[test]
     fn a_retryable_503_is_transient_and_every_other_failure_stays_runtime() {
         let port = serve_canned(vec![
-            Canned::Reply(
-                503,
-                r#"{"ok":false,"retryable":true,"error":"physics loop busy"}"#,
-            ),
+            Canned::Reply(503, r#"{"ok":false,"retryable":true,"error":"physics loop busy"}"#),
             Canned::Reply(400, r#"{"ok":false,"error":"unknown action"}"#),
             Canned::Reply(503, r#"{"ok":false,"error":"down for maintenance"}"#),
-            Canned::Reply(
-                502,
-                r#"{"ok":false,"retryable":false,"error":"unexpected"}"#,
-            ),
+            Canned::Reply(502, r#"{"ok":false,"retryable":false,"error":"unexpected"}"#),
             Canned::Reply(400, r#"{"error":"invalid JSON body"}"#),
-            Canned::Reply(
-                200,
-                r#"{"ok":false,"retryable":true,"error":"busy in an envelope"}"#,
-            ),
+            Canned::Reply(200, r#"{"ok":false,"retryable":true,"error":"busy in an envelope"}"#),
             Canned::Reply(200, r#"{"ok":false,"error":"keyframe missing"}"#),
         ]);
         let mut http = http_to(port);
@@ -15478,17 +13714,9 @@ mod tests {
             matches!(&busy, TrainerError::Transient(m) if m.contains("503") && m.contains("physics loop busy")),
             "{busy}"
         );
-        for expected in [
-            "unknown action",
-            "down for maintenance",
-            "unexpected",
-            "invalid JSON body",
-        ] {
+        for expected in ["unknown action", "down for maintenance", "unexpected", "invalid JSON body"] {
             let error = http.reset_episode(None).unwrap_err();
-            assert!(
-                matches!(&error, TrainerError::Runtime(m) if m.contains(expected)),
-                "{expected}: {error}"
-            );
+            assert!(matches!(&error, TrainerError::Runtime(m) if m.contains(expected)), "{expected}: {error}");
         }
         let envelope = http.reset_episode(None).unwrap_err();
         assert!(matches!(envelope, TrainerError::Transient(_)), "{envelope}");
@@ -15506,14 +13734,8 @@ mod tests {
             .port();
         let mut http = http_to(port);
         let error = http.reset_episode(None).unwrap_err();
-        assert!(
-            matches!(&error, TrainerError::Transient(m) if m.contains("connect failed")),
-            "{error}"
-        );
-        assert!(matches!(
-            http.link_status(),
-            Err(TrainerError::Transient(_))
-        ));
+        assert!(matches!(&error, TrainerError::Transient(m) if m.contains("connect failed")), "{error}");
+        assert!(matches!(http.link_status(), Err(TrainerError::Transient(_))));
     }
 
     #[test]
@@ -15534,18 +13756,9 @@ mod tests {
     #[test]
     fn link_blocks_parse_from_reset_status_and_measure_replies() {
         let port = serve_canned(vec![
-            Canned::Reply(
-                200,
-                r#"{"ok":true,"result":{"episode_id":4,"link":{"state":"linked","epoch":6}}}"#,
-            ),
-            Canned::Reply(
-                200,
-                r#"{"ok":true,"result":{"link":{"state":"reconnecting","epoch":7}}}"#,
-            ),
-            Canned::Reply(
-                200,
-                r#"{"ok":true,"result":{"link":{"state":"gone","epoch":1}}}"#,
-            ),
+            Canned::Reply(200, r#"{"ok":true,"result":{"episode_id":4,"link":{"state":"linked","epoch":6}}}"#),
+            Canned::Reply(200, r#"{"ok":true,"result":{"link":{"state":"reconnecting","epoch":7}}}"#),
+            Canned::Reply(200, r#"{"ok":true,"result":{"link":{"state":"gone","epoch":1}}}"#),
             Canned::Reply(
                 200,
                 r#"{"ok":true,"result":{"sim_time_s":1.0,"physics_steps":5,"bodies":{"torso":{"tilt_rad":0.0}},"contacts":[],"link":{"state":"given_up","epoch":9}}}"#,
@@ -15562,15 +13775,9 @@ mod tests {
             }
         );
         let status = http.link_status().expect("status");
-        assert_eq!(
-            (status.state, status.epoch),
-            (crate::balance_recovery::LinkState::Reconnecting, 7)
-        );
+        assert_eq!((status.state, status.epoch), (crate::balance_recovery::LinkState::Reconnecting, 7));
         let bad = http.link_status().unwrap_err();
-        assert!(
-            matches!(&bad, TrainerError::Runtime(m) if m.contains("`link` decode failed")),
-            "{bad}"
-        );
+        assert!(matches!(&bad, TrainerError::Runtime(m) if m.contains("`link` decode failed")), "{bad}");
         let measured = http.measure(&any_measure_request()).expect("measure");
         assert_eq!(
             (measured.link.state, measured.link.epoch),
@@ -15638,8 +13845,7 @@ mod tests {
     /// Limits with a stall window that clears the burst period of `recovery_criterion` (0.05 s)
     /// by the validator's multiple.
     fn recovery(max_outage_s: f64, max_discarded_attempts: u32) -> RecoveryConfig {
-        RecoveryConfig::new(max_outage_s, max_discarded_attempts, 0.005, 0.005, 0.5)
-            .expect("recovery")
+        RecoveryConfig::new(max_outage_s, max_discarded_attempts, 0.005, 0.005, 0.5).expect("recovery")
     }
 
     fn link(state: crate::balance_recovery::LinkState, epoch: u64) -> Option<LinkReading> {
@@ -15709,10 +13915,7 @@ mod tests {
     }
 
     /// A mock whose link follows a shared value that the feed may change at chosen calls.
-    fn mock_with_link(
-        start: Option<LinkReading>,
-        mut change: impl FnMut(&str, u32) -> Option<Option<LinkReading>> + 'static,
-    ) -> MockController {
+    fn mock_with_link(start: Option<LinkReading>, mut change: impl FnMut(&str, u32) -> Option<Option<LinkReading>> + 'static) -> MockController {
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         let current = std::cell::Cell::new(start);
         mock.link_feed = Some(Box::new(move |kind, n| {
@@ -15729,12 +13932,9 @@ mod tests {
         let c = recovery_criterion();
         // The epoch moves on the 5th measure (inside the first attempt); the link is linked
         // before and after, so only the epoch gives it away.
-        let mut mock = mock_with_link(linked_at(1), |kind, n| {
-            (kind == "measure" && n == 4).then(|| linked_at(2))
-        });
+        let mut mock = mock_with_link(linked_at(1), |kind, n| (kind == "measure" && n == 4).then(|| linked_at(2)));
         let mut tape = RecordingRunDataSink::default();
-        let report =
-            recover_run(&c, &mut mock, &[10, 20], &recovery(2.0, 3), &mut tape).expect("phase");
+        let report = recover_run(&c, &mut mock, &[10, 20], &recovery(2.0, 3), &mut tape).expect("phase");
 
         // Scored: exactly the two seeds, once each, in order; the discard is not among them.
         let seeds: Vec<u64> = report.attempts.iter().map(|a| a.seed).collect();
@@ -15748,18 +13948,9 @@ mod tests {
         // Recorded with seed, reason and the epochs before and after.
         assert_eq!(report.discarded_attempts.len(), 1);
         let discard = &report.discarded_attempts[0];
-        assert_eq!(
-            (discard.seed, discard.attempt_index, discard.probe),
-            (10, 0, false)
-        );
-        assert_eq!(
-            discard.reason,
-            crate::balance_recovery::DiscardReason::LinkEpochChanged
-        );
-        assert_eq!(
-            (discard.link_epoch_before, discard.link_epoch_after),
-            (Some(1), Some(2))
-        );
+        assert_eq!((discard.seed, discard.attempt_index, discard.probe), (10, 0, false));
+        assert_eq!(discard.reason, crate::balance_recovery::DiscardReason::LinkEpochChanged);
+        assert_eq!((discard.link_epoch_before, discard.link_epoch_after), (Some(1), Some(2)));
         assert_eq!(
             tape.event_kinds()
                 .iter()
@@ -15778,47 +13969,31 @@ mod tests {
             _ => None,
         });
         let mut tape = RecordingRunDataSink::default();
-        let report =
-            recover_run(&c, &mut mock, &[1, 2], &recovery(5.0, 3), &mut tape).expect("phase");
+        let report = recover_run(&c, &mut mock, &[1, 2], &recovery(5.0, 3), &mut tape).expect("phase");
         // Three status reads saw it reconnecting, the fourth saw it linked.
         assert_eq!(mock.count("status"), 4);
         assert_eq!(report.attempts.len(), 2);
         assert_eq!(report.discarded_attempts.len(), 1);
         let discard = &report.discarded_attempts[0];
-        assert_eq!(
-            discard.reason,
-            crate::balance_recovery::DiscardReason::LinkNotLinked
-        );
-        assert_eq!(
-            discard.link_state_after,
-            Some(crate::balance_recovery::LinkState::Reconnecting)
-        );
-        assert_eq!(
-            (discard.link_epoch_before, discard.link_epoch_after),
-            (Some(1), Some(2))
-        );
+        assert_eq!(discard.reason, crate::balance_recovery::DiscardReason::LinkNotLinked);
+        assert_eq!(discard.link_state_after, Some(crate::balance_recovery::LinkState::Reconnecting));
+        assert_eq!((discard.link_epoch_before, discard.link_epoch_after), (Some(1), Some(2)));
     }
 
     #[test]
     fn an_outage_longer_than_max_outage_fails_the_phase_naming_the_limit() {
         let c = recovery_criterion();
         let mut mock = mock_with_link(linked_at(1), |kind, n| {
-            (kind == "measure" && n == 4)
-                .then(|| link(crate::balance_recovery::LinkState::Reconnecting, 2))
+            (kind == "measure" && n == 4).then(|| link(crate::balance_recovery::LinkState::Reconnecting, 2))
         });
         let mut tape = RecordingRunDataSink::default();
         let error = recover_run(&c, &mut mock, &[1, 2], &recovery(0.05, 3), &mut tape).unwrap_err();
         let TrainerError::Runtime(message) = &error else {
             panic!("expected Runtime, got {error}");
         };
-        assert!(
-            message.contains("max_outage_s (0.05)") && message.contains("reconnecting"),
-            "{message}"
-        );
+        assert!(message.contains("max_outage_s (0.05)") && message.contains("reconnecting"), "{message}");
         // The discard is in the run record even though the phase failed.
-        assert!(tape
-            .event_kinds()
-            .contains(&crate::balance_recovery::ATTEMPT_DISCARDED_EVENT));
+        assert!(tape.event_kinds().contains(&crate::balance_recovery::ATTEMPT_DISCARDED_EVENT));
     }
 
     #[test]
@@ -15827,16 +14002,13 @@ mod tests {
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         // Every attempt hits a busy controller on its 4th measure.
         mock.failures = Some(Box::new(|kind, n| {
-            (kind == "measure" && n % 4 == 3)
-                .then(|| TrainerError::Transient("HTTP 503 busy".to_string()))
+            (kind == "measure" && n % 4 == 3).then(|| TrainerError::Transient("HTTP 503 busy".to_string()))
         }));
         let mut tape = RecordingRunDataSink::default();
         let error = recover_run(&c, &mut mock, &[1, 2], &recovery(5.0, 2), &mut tape).unwrap_err();
         let message = error.to_string();
         assert!(
-            matches!(error, TrainerError::Runtime(_))
-                && message.contains("max_discarded_attempts (2)")
-                && message.contains("3 discarded"),
+            matches!(error, TrainerError::Runtime(_)) && message.contains("max_discarded_attempts (2)") && message.contains("3 discarded"),
             "{message}"
         );
         // The third discard failed the phase before another attempt started.
@@ -15847,24 +14019,14 @@ mod tests {
     fn a_given_up_link_fails_the_phase_at_once_without_waiting() {
         let c = recovery_criterion();
         let mut mock = mock_with_link(linked_at(1), |kind, n| {
-            (kind == "measure" && n == 3)
-                .then(|| link(crate::balance_recovery::LinkState::GivenUp, 2))
+            (kind == "measure" && n == 3).then(|| link(crate::balance_recovery::LinkState::GivenUp, 2))
         });
         let mut tape = RecordingRunDataSink::default();
         let error = recover_run(&c, &mut mock, &[1, 2], &recovery(5.0, 3), &mut tape).unwrap_err();
-        assert!(
-            matches!(&error, TrainerError::Runtime(m) if m.contains("given_up")),
-            "{error}"
-        );
-        assert_eq!(
-            mock.count("status"),
-            0,
-            "no wait for a link that will not return"
-        );
+        assert!(matches!(&error, TrainerError::Runtime(m) if m.contains("given_up")), "{error}");
+        assert_eq!(mock.count("status"), 0, "no wait for a link that will not return");
         assert_eq!(mock.resets.len(), 2);
-        assert!(tape
-            .event_kinds()
-            .contains(&crate::balance_recovery::ATTEMPT_DISCARDED_EVENT));
+        assert!(tape.event_kinds().contains(&crate::balance_recovery::ATTEMPT_DISCARDED_EVENT));
     }
 
     #[test]
@@ -15872,18 +14034,13 @@ mod tests {
         let c = recovery_criterion();
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         mock.failures = Some(Box::new(|kind, n| {
-            (kind == "measure" && n == 4)
-                .then(|| TrainerError::Transient("HTTP 503 busy".to_string()))
+            (kind == "measure" && n == 4).then(|| TrainerError::Transient("HTTP 503 busy".to_string()))
         }));
         let mut tape = RecordingRunDataSink::default();
-        let report =
-            recover_run(&c, &mut mock, &[1, 2], &recovery(5.0, 3), &mut tape).expect("phase");
+        let report = recover_run(&c, &mut mock, &[1, 2], &recovery(5.0, 3), &mut tape).expect("phase");
         assert_eq!(report.attempts.len(), 2);
         let discard = &report.discarded_attempts[0];
-        assert_eq!(
-            discard.reason,
-            crate::balance_recovery::DiscardReason::TransientError
-        );
+        assert_eq!(discard.reason, crate::balance_recovery::DiscardReason::TransientError);
         assert!(discard.detail.contains("503"), "{}", discard.detail);
         assert_eq!(
             (discard.link_epoch_before, discard.link_epoch_after),
@@ -15894,17 +14051,9 @@ mod tests {
         // A rejected command is not transient: the phase fails, nothing is retried.
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         mock.failures = Some(Box::new(|kind, n| {
-            (kind == "measure" && n == 2)
-                .then(|| TrainerError::Runtime("command rejected".to_string()))
+            (kind == "measure" && n == 2).then(|| TrainerError::Runtime("command rejected".to_string()))
         }));
-        let error = recover_run(
-            &c,
-            &mut mock,
-            &[1, 2],
-            &recovery(5.0, 3),
-            &mut RecordingRunDataSink::default(),
-        )
-        .unwrap_err();
+        let error = recover_run(&c, &mut mock, &[1, 2], &recovery(5.0, 3), &mut RecordingRunDataSink::default()).unwrap_err();
         assert!(matches!(&error, TrainerError::Runtime(m) if m == "command rejected"));
         assert_eq!((mock.resets.len(), mock.count("status")), (2, 0));
     }
@@ -15916,22 +14065,14 @@ mod tests {
         // The controller restarts while the second seed begins.
         mock.failures = Some(Box::new(|kind, n| {
             // reset 0 and 1 are the first seed's quiet hold and attempt; 2 opens the second seed
-            (kind == "reset" && n == 2)
-                .then(|| TrainerError::Transient("connection refused".to_string()))
+            (kind == "reset" && n == 2).then(|| TrainerError::Transient("connection refused".to_string()))
         }));
         let mut tape = RecordingRunDataSink::default();
-        let report =
-            recover_run(&c, &mut mock, &[1, 2], &recovery(5.0, 3), &mut tape).expect("phase");
+        let report = recover_run(&c, &mut mock, &[1, 2], &recovery(5.0, 3), &mut tape).expect("phase");
         let seeds: Vec<u64> = report.attempts.iter().map(|a| a.seed).collect();
         assert_eq!(seeds, [1, 2]);
         assert_eq!(report.discarded_attempts.len(), 1);
-        assert_eq!(
-            (
-                report.discarded_attempts[0].seed,
-                report.discarded_attempts[0].attempt_index
-            ),
-            (2, 1)
-        );
+        assert_eq!((report.discarded_attempts[0].seed, report.discarded_attempts[0].attempt_index), (2, 1));
         assert_eq!(
             mock.resets.len(),
             4,
@@ -15947,8 +14088,7 @@ mod tests {
         // Resets 0..=5 are the three train attempts (a quiet hold and an attempt reset each);
         // reset 6 is the first probe's quiet hold.
         mock.failures = Some(Box::new(|kind, n| {
-            (kind == "reset" && n == 6)
-                .then(|| TrainerError::Transient("connection reset".to_string()))
+            (kind == "reset" && n == 6).then(|| TrainerError::Transient("connection reset".to_string()))
         }));
         let mut plasticity = MockPlasticity::default();
         let frozen = plasticity.frozen.clone();
@@ -15984,29 +14124,14 @@ mod tests {
         let seeds = [1u64, 2];
         let config = recovery(5.0, 3);
         let mut reference_mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
-        let reference = recover_run(
-            &c,
-            &mut reference_mock,
-            &seeds,
-            &config,
-            &mut RecordingRunDataSink::default(),
-        )
-        .expect("reference");
+        let reference = recover_run(&c, &mut reference_mock, &seeds, &config, &mut RecordingRunDataSink::default()).expect("reference");
 
         // The same phase, with the first attempt cut off 30 bursts in (assist already faded).
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         mock.failures = Some(Box::new(|kind, n| {
-            (kind == "measure" && n == 30)
-                .then(|| TrainerError::Transient("HTTP 503 busy".to_string()))
+            (kind == "measure" && n == 30).then(|| TrainerError::Transient("HTTP 503 busy".to_string()))
         }));
-        let report = recover_run(
-            &c,
-            &mut mock,
-            &seeds,
-            &config,
-            &mut RecordingRunDataSink::default(),
-        )
-        .expect("with a discard");
+        let report = recover_run(&c, &mut mock, &seeds, &config, &mut RecordingRunDataSink::default()).expect("with a discard");
         assert_eq!(report.discarded_attempts.len(), 1);
         assert_eq!(report.attempts, reference.attempts);
         assert_eq!(report.adaptive_state_next, reference.adaptive_state_next);
@@ -16086,11 +14211,7 @@ mod tests {
         .expect("phase");
         let (at_boundary, while_paused) = watcher.join().expect("watcher");
         // Mid-attempt the pause parked nothing: the first attempt ran to its end (10 bursts).
-        assert_eq!(
-            at_boundary,
-            Some(2),
-            "the first attempt finished before any park"
-        );
+        assert_eq!(at_boundary, Some(2), "the first attempt finished before any park");
         assert_eq!(report.attempts[0].bursts, 10);
         // At the boundary it parked: no second reset while paused; after resume it finished.
         assert_eq!(while_paused, 2);
@@ -16128,10 +14249,7 @@ mod tests {
         )
         .expect("phase");
         assert_eq!(report.attempts.len(), 1, "no attempt starts after the skip");
-        assert_eq!(
-            report.attempts[0].bursts, 10,
-            "the attempt in progress ran to its end"
-        );
+        assert_eq!(report.attempts[0].bursts, 10, "the attempt in progress ran to its end");
         assert!(report.skipped);
         assert!(!cancel.is_cancelled());
     }
@@ -16214,10 +14332,7 @@ mod tests {
         assert_eq!(report.success_rate, 1.0);
         assert_eq!(report.discarded_attempts.len(), 1);
         let discard = &report.discarded_attempts[0];
-        assert_eq!(
-            discard.reason,
-            crate::balance_recovery::DiscardReason::BurstStall
-        );
+        assert_eq!(discard.reason, crate::balance_recovery::DiscardReason::BurstStall);
         assert_eq!((discard.seed, discard.attempt_index), (1, 0));
         assert!(discard.detail.contains("stuck at 3"), "{}", discard.detail);
         // Seed 1 ran twice, seed 2 once; the link was healthy throughout.
@@ -16289,18 +14404,8 @@ mod tests {
         let c = recovery_criterion(); // 0.05 s bursts: the window must be at least 0.15 s
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         let config = RecoveryConfig::new(5.0, 3, 0.005, 0.005, 0.1).expect("valid on its own");
-        let error = recover_run(
-            &c,
-            &mut mock,
-            &[1],
-            &config,
-            &mut RecordingRunDataSink::default(),
-        )
-        .unwrap_err();
-        assert!(
-            matches!(&error, TrainerError::Config(m) if m.contains("burst_period_s")),
-            "{error}"
-        );
+        let error = recover_run(&c, &mut mock, &[1], &config, &mut RecordingRunDataSink::default()).unwrap_err();
+        assert!(matches!(&error, TrainerError::Config(m) if m.contains("burst_period_s")), "{error}");
         assert!(mock.calls.is_empty());
     }
 
@@ -16315,23 +14420,12 @@ mod tests {
             boundary_poll_s: 0.1,
             burst_stall_s: 1.0,
         };
-        let error = recover_run(
-            &c,
-            &mut mock,
-            &[1],
-            &bad,
-            &mut RecordingRunDataSink::default(),
-        )
-        .unwrap_err();
+        let error = recover_run(&c, &mut mock, &[1], &bad, &mut RecordingRunDataSink::default()).unwrap_err();
         assert!(matches!(&error, TrainerError::Config(m) if m.contains("max_outage_s")));
         assert!(mock.calls.is_empty());
     }
 
-    fn probe_train_run(
-        probe_every: u32,
-        seeds: &[u64],
-        plasticity: &mut MockPlasticity,
-    ) -> (BalancePhaseReport, MockController, Vec<bool>) {
+    fn probe_train_run(probe_every: u32, seeds: &[u64], plasticity: &mut MockPlasticity) -> (BalancePhaseReport, MockController, Vec<bool>) {
         let mut c = criterion_for(2, 0.05);
         c.settle_s = 0.0;
         c.hold_s = 0.5;
@@ -16380,19 +14474,10 @@ mod tests {
     #[test]
     fn probes_are_scheduled_every_n_and_run_unassisted_and_frozen() {
         let mut plasticity = MockPlasticity::default();
-        let (report, mock, frozen_bursts) =
-            probe_train_run(3, &[1, 2, 3, 4, 5, 6, 7], &mut plasticity);
+        let (report, mock, frozen_bursts) = probe_train_run(3, &[1, 2, 3, 4, 5, 6, 7], &mut plasticity);
         let flags: Vec<bool> = report.attempts.iter().map(|a| a.probe).collect();
-        assert_eq!(
-            flags,
-            [false, false, false, true, false, false, false, true, false]
-        );
-        let before: Vec<Option<u32>> = report
-            .attempts
-            .iter()
-            .filter(|a| a.probe)
-            .map(|a| a.train_attempts_before)
-            .collect();
+        assert_eq!(flags, [false, false, false, true, false, false, false, true, false]);
+        let before: Vec<Option<u32>> = report.attempts.iter().filter(|a| a.probe).map(|a| a.train_attempts_before).collect();
         assert_eq!(before, [Some(3), Some(6)]);
         assert!(report
             .attempts
@@ -16412,11 +14497,7 @@ mod tests {
             .count();
         assert_eq!(zero_sets, 2);
         assert_eq!(mock.attempt_springs().len(), 9);
-        assert_eq!(
-            mock.spring_sets.len(),
-            18,
-            "each attempt is preceded by a quiet hold"
-        );
+        assert_eq!(mock.spring_sets.len(), 18, "each attempt is preceded by a quiet hold");
         // aggregates cover the 7 training attempts only
         assert_eq!(report.balanced.attempts, 7);
     }
@@ -16427,19 +14508,10 @@ mod tests {
         let (with, _, _) = probe_train_run(2, &seeds, &mut MockPlasticity::default());
         let (without, _, _) = probe_train_run(0, &seeds, &mut MockPlasticity::default());
         assert_eq!(with.support_level_next, without.support_level_next);
-        let train_levels = |r: &BalancePhaseReport| -> Vec<f64> {
-            r.attempts
-                .iter()
-                .filter(|a| !a.probe)
-                .map(|a| a.support_level)
-                .collect()
-        };
+        let train_levels = |r: &BalancePhaseReport| -> Vec<f64> { r.attempts.iter().filter(|a| !a.probe).map(|a| a.support_level).collect() };
         assert_eq!(train_levels(&with), train_levels(&without));
         assert_eq!(with.success_rate, without.success_rate);
-        assert_eq!(
-            with.success_rate_by_support,
-            without.success_rate_by_support
-        );
+        assert_eq!(with.success_rate_by_support, without.success_rate_by_support);
         assert_eq!(with.graduated, without.graduated);
     }
 
@@ -16497,10 +14569,7 @@ mod tests {
         let mut c = criterion();
         c.min_height_fraction = 0.8;
         // reset 0.10 m: the limit is 0.08 m
-        assert!(sample_is_upright(
-            &standing_sample(1, 0.081, Some(0.10)),
-            &c
-        ));
+        assert!(sample_is_upright(&standing_sample(1, 0.081, Some(0.10)), &c));
         let low = standing_sample(1, 0.079, Some(0.10));
         assert!(!sample_is_upright(&low, &c));
         assert!(non_upright_reasons(&low, &c, Some(0.10)).height);
@@ -16566,10 +14635,7 @@ mod tests {
         assert_eq!(first.tilt_deg, 2.0);
         let open = fed(&OpenBalanceAttempt::fresh(), &first, &c);
         assert_eq!(open.reset_height_m, Some(0.10));
-        assert_eq!(
-            open.non_upright.tilt, 1,
-            "scored on the posture, not the torso"
-        );
+        assert_eq!(open.non_upright.tilt, 1, "scored on the posture, not the torso");
         assert_eq!(open.non_upright.height, 0);
         // Sizing reads the torso geometry from the model and the first reading; the posture
         // criterion fields take no part in it.
@@ -16589,8 +14655,7 @@ mod tests {
         assert!(toward_x.tilt_vec_rad[0].abs() < 1e-12);
         assert!((toward_x.tilt_vec_rad[1] + std::f64::consts::FRAC_PI_4).abs() < 1e-12);
         // Over +Y, from a raised centre: 30 degrees, rotation (theta, 0).
-        let toward_y =
-            posture_reading([1.0, 2.0, 0.5], [1.0, 3.0, 0.5 + 3.0_f64.sqrt()]).expect("line");
+        let toward_y = posture_reading([1.0, 2.0, 0.5], [1.0, 3.0, 0.5 + 3.0_f64.sqrt()]).expect("line");
         assert!((toward_y.tilt_rad.to_degrees() - 30.0).abs() < 1e-9);
         assert!((toward_y.tilt_vec_rad[0] - std::f64::consts::FRAC_PI_6).abs() < 1e-12);
         assert!(toward_y.tilt_vec_rad[1].abs() < 1e-12);
@@ -16610,14 +14675,8 @@ mod tests {
     #[test]
     fn support_centre_is_the_touching_contacts_or_all_when_none_touch() {
         let feet = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [8.0, 0.0, 0.0]];
-        assert_eq!(
-            support_centre(&feet, &[true, true, false]),
-            Some([1.0, 0.0, 0.0])
-        );
-        assert_eq!(
-            support_centre(&feet, &[false, false, true]),
-            Some([8.0, 0.0, 0.0])
-        );
+        assert_eq!(support_centre(&feet, &[true, true, false]), Some([1.0, 0.0, 0.0]));
+        assert_eq!(support_centre(&feet, &[false, false, true]), Some([8.0, 0.0, 0.0]));
         let all = support_centre(&feet, &[false, false, false]).expect("fallback");
         assert!((all[0] - 10.0 / 3.0).abs() < 1e-12);
         assert_eq!(support_centre(&[], &[]), None);
@@ -16625,18 +14684,13 @@ mod tests {
         // line leans by the scripted angle from that foot.
         let c = criterion_for(2, 0.05);
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
-        let mut reading = mock
-            .measure(&measure_request(&c, &generic_body_info()))
-            .expect("measure");
+        let mut reading = mock.measure(&measure_request(&c, &generic_body_info())).expect("measure");
         reading.bodies.get_mut("contact_a").unwrap().com = Some([0.0, 0.0, 0.0]);
         reading.bodies.get_mut("contact_b").unwrap().com = Some([4.0, 0.0, 0.0]);
         reading.bodies.get_mut("top").unwrap().com = Some([4.0, 0.0, 1.0]);
         reading.contacts[0].touching = false;
         let touching_only = measure_posture(&reading, &c).expect("posture");
-        assert!(
-            touching_only.tilt_rad.abs() < 1e-12,
-            "over the foot that touches"
-        );
+        assert!(touching_only.tilt_rad.abs() < 1e-12, "over the foot that touches");
         reading.contacts[0].touching = true;
         reading.contacts[1].touching = true;
         let both = measure_posture(&reading, &c).expect("posture");
@@ -16644,16 +14698,10 @@ mod tests {
         reading.contacts[0].touching = false;
         reading.contacts[1].touching = false;
         let none = measure_posture(&reading, &c).expect("posture");
-        assert!(
-            (none.tilt_rad - both.tilt_rad).abs() < 1e-12,
-            "all contacts when none touch"
-        );
+        assert!((none.tilt_rad - both.tilt_rad).abs() < 1e-12, "all contacts when none touch");
         reading.bodies.get_mut("top").unwrap().com = None;
         let missing = measure_posture(&reading, &c).unwrap_err().to_string();
-        assert!(
-            missing.contains("top") && missing.contains("com"),
-            "{missing}"
-        );
+        assert!(missing.contains("top") && missing.contains("com"), "{missing}");
     }
 
     #[test]
@@ -16675,16 +14723,10 @@ mod tests {
         let resumed = AdaptiveAssist::resume(&other_top, state.clone()).state();
         assert!(resumed.loss_tilts_deg.is_empty());
         assert_eq!((resumed.a, resumed.a_slow), (0.4, 0.6));
-        assert_eq!(
-            resumed.posture_definition,
-            Some(other_top.posture_definition())
-        );
+        assert_eq!(resumed.posture_definition, Some(other_top.posture_definition()));
         let mut fewer = c.clone();
         fewer.contact_bodies.pop();
-        assert!(AdaptiveAssist::resume(&fewer, state.clone())
-            .state()
-            .loss_tilts_deg
-            .is_empty());
+        assert!(AdaptiveAssist::resume(&fewer, state.clone()).state().loss_tilts_deg.is_empty());
         assert_ne!(c.posture_definition(), other_top.posture_definition());
         // Contact order does not change the definition.
         let mut swapped = c.clone();
@@ -16714,8 +14756,7 @@ mod tests {
         let mut mock = MockController::new(0.05, 2, lean_after_reset());
         mock.posture_tilt_factor = 10.0;
         let mut tape = RecordingRunDataSink::default();
-        let report = run_with_hooks(&c, &mut mock, "train", &[1], &rid(), Some(&mut tape), None)
-            .expect("phase");
+        let report = run_with_hooks(&c, &mut mock, "train", &[1], &rid(), Some(&mut tape), None).expect("phase");
         assert_ne!(report.attempts[0].outcome, BalanceAttemptOutcome::Success);
         assert!((report.attempts[0].final_tilt_deg - 20.0).abs() < 1e-6);
         let col = |name: &str| tape.column_index("steps", name).expect(name);
@@ -16736,11 +14777,7 @@ mod tests {
             assert!((float(row, posture) - 40.0).abs() < 1e-6);
             assert!((float(row, scored) - 20.0).abs() < 1e-6);
             // support_need follows the trunk from its reset orientation: 2 deg over 15.
-            assert!(
-                (float(row, need) - 2.0 / 15.0).abs() < 1e-6,
-                "{}",
-                float(row, need)
-            );
+            assert!((float(row, need) - 2.0 / 15.0).abs() < 1e-6, "{}", float(row, need));
         }
         // The posture is scored only: the Trainer never re-targets the spring, in train or test.
         assert!(mock.ref_up_updates.is_empty());
@@ -16763,11 +14800,7 @@ mod tests {
 
     /// Fold a sample the way the phase runner does: the scored tilt is set from the attempt's
     /// latched reset line before the attempt sees it.
-    fn fed_from_reset(
-        open: &OpenBalanceAttempt,
-        s: &BalanceSample,
-        c: &BalanceFeetCriterion,
-    ) -> BalanceAttemptStep {
+    fn fed_from_reset(open: &OpenBalanceAttempt, s: &BalanceSample, c: &BalanceFeetCriterion) -> BalanceAttemptStep {
         let mut s = s.clone();
         s.score_posture_from(open.reset_posture.as_ref());
         observe_balance_sample(open, &s, c, s.seed).expect("observe")
@@ -16805,22 +14838,14 @@ mod tests {
 
     #[test]
     fn the_reset_lean_turns_with_the_heading() {
-        let reset = leaning_sample(1, 18.0, 0.0, 0.0)
-            .posture
-            .expect("posture")
-            .reference;
+        let reset = leaning_sample(1, 18.0, 0.0, 0.0).posture.expect("posture").reference;
         let reset = reset.expect("reference");
         // The same pose after a 90 deg turn about up: the line leans 90 deg further round.
-        let turned = leaning_sample(
-            2,
-            18.0,
-            std::f64::consts::FRAC_PI_2,
-            std::f64::consts::FRAC_PI_2,
-        )
-        .posture
-        .expect("posture")
-        .reference
-        .expect("reference");
+        let turned = leaning_sample(2, 18.0, std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2)
+            .posture
+            .expect("posture")
+            .reference
+            .expect("reference");
         let lean = turned.lean_from(&reset);
         assert!(lean.angle_rad.to_degrees() < 0.01, "{lean:?}");
         // Without the heading change the same line is 25 deg away (2 * 18 * sin... a chord), so
@@ -16831,11 +14856,7 @@ mod tests {
         };
         assert!(unturned.lean_from(&reset).angle_rad.to_degrees() > 20.0);
         // A 16 deg lean added toward the same side is 16 deg from the reset line.
-        let more = leaning_sample(3, 34.0, 0.0, 0.0)
-            .posture
-            .expect("posture")
-            .reference
-            .expect("reference");
+        let more = leaning_sample(3, 34.0, 0.0, 0.0).posture.expect("posture").reference.expect("reference");
         assert!((more.lean_from(&reset).angle_rad.to_degrees() - 16.0).abs() < 1e-9);
     }
 
@@ -16859,15 +14880,10 @@ mod tests {
                 other => panic!("{other:?}"),
             };
         }
-        assert_eq!(
-            open.fall_bursts, 0,
-            "16 deg from reset is below the fall tilt"
-        );
+        assert_eq!(open.fall_bursts, 0, "16 deg from reset is below the fall tilt");
         let mut fell = None;
         for seq in 6..=11 {
-            if let BalanceAttemptStep::Finished(r) =
-                fed_from_reset(&open, &leaning_sample(seq, 49.0, 0.0, 0.0), &c)
-            {
+            if let BalanceAttemptStep::Finished(r) = fed_from_reset(&open, &leaning_sample(seq, 49.0, 0.0, 0.0), &c) {
                 fell = Some(r);
                 break;
             }
@@ -16913,10 +14929,7 @@ mod tests {
             ..AdaptiveAttemptTally::default()
         };
         let cover = |t: &AdaptiveAttemptTally| t.window_cover_fraction(0.05);
-        assert!(
-            (cover(&tally) - 3.0 / 8.0).abs() < 1e-9,
-            "a fresh partial is not counted"
-        );
+        assert!((cover(&tally) - 3.0 / 8.0).abs() < 1e-9, "a fresh partial is not counted");
         tally.partial_continues = true;
         assert!((cover(&tally) - 5.0 / 8.0).abs() < 1e-9);
         tally.success_windows = 0;
@@ -16931,22 +14944,12 @@ mod tests {
         c.attempt_cap_s = 8.0;
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         let mut delivered = Vec::new();
-        let report = adaptive_train(
-            &c,
-            &mut mock,
-            &[1],
-            None,
-            BalanceRewardPolicy::Affect,
-            &mut delivered,
-        );
+        let report = adaptive_train(&c, &mut mock, &[1], None, BalanceRewardPolicy::Affect, &mut delivered);
         let attempt = &report.attempts[0];
         let stats = attempt.adaptive.expect("stats");
         assert_eq!(attempt.outcome, BalanceAttemptOutcome::Success, "{stats:?}");
         assert_eq!(stats.success_windows, 2);
-        assert!(
-            (stats.window_cover_fraction - 1.0).abs() < 1e-9,
-            "{stats:?}"
-        );
+        assert!((stats.window_cover_fraction - 1.0).abs() < 1e-9, "{stats:?}");
         assert_eq!(stats.demotion_reason, None);
     }
 
@@ -16957,14 +14960,7 @@ mod tests {
         c.idle_fraction = 0.0;
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         let mut delivered = Vec::new();
-        let report = adaptive_train(
-            &c,
-            &mut mock,
-            &[1],
-            None,
-            BalanceRewardPolicy::Affect,
-            &mut delivered,
-        );
+        let report = adaptive_train(&c, &mut mock, &[1], None, BalanceRewardPolicy::Affect, &mut delivered);
         let attempt = &report.attempts[0];
         let stats = attempt.adaptive.expect("stats");
         assert_eq!(attempt.outcome, BalanceAttemptOutcome::Truncated);
@@ -16979,14 +14975,7 @@ mod tests {
         c.idle_fraction = 0.0;
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         let mut delivered = Vec::new();
-        let report = adaptive_train(
-            &c,
-            &mut mock,
-            &[1],
-            None,
-            BalanceRewardPolicy::Affect,
-            &mut delivered,
-        );
+        let report = adaptive_train(&c, &mut mock, &[1], None, BalanceRewardPolicy::Affect, &mut delivered);
         let mut record = report.attempts[0].clone();
         record.reset_tilt_deg = Some(7.5);
         let spec = attempts_table_spec(false, false);
@@ -17002,10 +14991,7 @@ mod tests {
         };
         assert_eq!(at("reset_tilt"), RunDataValue::Float(7.5));
         assert_eq!(at("window_cover_fraction"), RunDataValue::Float(0.0));
-        assert_eq!(
-            at("demotion_reason"),
-            RunDataValue::text("no_success_window")
-        );
+        assert_eq!(at("demotion_reason"), RunDataValue::text("no_success_window"));
     }
 
     #[test]
@@ -17023,25 +15009,11 @@ mod tests {
         );
         mock.posture_tilt_factor = 2.0;
         let mut delivered = Vec::new();
-        let report = adaptive_train(
-            &c,
-            &mut mock,
-            &[1],
-            None,
-            BalanceRewardPolicy::Affect,
-            &mut delivered,
-        );
-        assert_eq!(
-            report.attempts[0].outcome,
-            BalanceAttemptOutcome::LostStance
-        );
+        let report = adaptive_train(&c, &mut mock, &[1], None, BalanceRewardPolicy::Affect, &mut delivered);
+        assert_eq!(report.attempts[0].outcome, BalanceAttemptOutcome::LostStance);
         assert!((report.attempts[0].stance_lost_tilt_deg.unwrap() - 4.0).abs() < 1e-6);
         let next = report.adaptive_state_next.expect("state");
-        assert!(
-            (next.loss_tilts_deg[0] - 4.0).abs() < 1e-6,
-            "{:?}",
-            next.loss_tilts_deg
-        );
+        assert!((next.loss_tilts_deg[0] - 4.0).abs() < 1e-6, "{:?}", next.loss_tilts_deg);
         assert_eq!(next.posture_definition, Some(c.posture_definition()));
     }
 
@@ -17052,33 +15024,20 @@ mod tests {
         let mut missing = c.clone();
         missing.posture_top_body = String::new();
         let message = missing.validate().unwrap_err().to_string();
-        assert!(
-            message.contains("posture_top_body is required"),
-            "{message}"
-        );
+        assert!(message.contains("posture_top_body is required"), "{message}");
         let old: BalanceFeetCriterion = serde_json::from_value(serde_json::json!({
             "torso_body": "torso", "contact_bodies": ["contact_a"],
             "max_tilt_deg": 15.0, "hold_s": 1.0, "attempt_cap_s": 3.0
         }))
         .expect("an old setup still parses");
-        assert!(old
-            .validate()
-            .unwrap_err()
-            .to_string()
-            .contains("posture_top_body is required"));
+        assert!(old.validate().unwrap_err().to_string().contains("posture_top_body is required"));
         let mut same = c.clone();
         same.posture_top_body = "contact_b".to_string();
-        assert!(same
-            .validate()
-            .unwrap_err()
-            .to_string()
-            .contains("must not be one of"));
+        assert!(same.validate().unwrap_err().to_string().contains("must not be one of"));
         let mut ghost = c.clone();
         ghost.posture_top_body = "ghost".to_string();
         assert!(ghost.validate().is_ok());
-        let message = check_model(&generic_body_info(), &ghost)
-            .unwrap_err()
-            .to_string();
+        let message = check_model(&generic_body_info(), &ghost).unwrap_err().to_string();
         assert!(message.contains("ghost"), "{message}");
         assert!(check_model(&generic_body_info(), &c).is_ok());
         // The measure request lists each body once: torso, contacts, top.
@@ -17086,31 +15045,18 @@ mod tests {
         torso_top.posture_top_body = "torso".to_string();
         assert_eq!(
             measure_request(&torso_top, &generic_body_info()).bodies,
-            vec![
-                "torso".to_string(),
-                "contact_a".to_string(),
-                "contact_b".to_string()
-            ]
+            vec!["torso".to_string(), "contact_a".to_string(), "contact_b".to_string()]
         );
         assert_eq!(
             measure_request(&c, &generic_body_info()).bodies,
-            vec![
-                "torso".to_string(),
-                "contact_a".to_string(),
-                "contact_b".to_string(),
-                "top".to_string()
-            ]
+            vec!["torso".to_string(), "contact_a".to_string(), "contact_b".to_string(), "top".to_string()]
         );
     }
 
     #[test]
     fn non_upright_ends_the_stretch_not_the_attempt_and_is_counted() {
         let c = fall_criterion();
-        let mut open = fed(
-            &OpenBalanceAttempt::fresh(),
-            &standing_sample(1, 0.10, None),
-            &c,
-        );
+        let mut open = fed(&OpenBalanceAttempt::fresh(), &standing_sample(1, 0.10, None), &c);
         for seq in 2..=4 {
             let mut s = standing_sample(seq, 0.10, None);
             s.other_contact_touching = true;
@@ -17160,14 +15106,9 @@ mod tests {
     fn measure_asks_for_the_every_other_body_set_only_when_on() {
         let mut c = criterion_for(2, 0.05);
         let request = measure_request(&c, &generic_body_info());
-        assert_eq!(
-            request.contacts_except,
-            vec![vec!["contact_a".to_string(), "contact_b".to_string()]]
-        );
+        assert_eq!(request.contacts_except, vec![vec!["contact_a".to_string(), "contact_b".to_string()]]);
         c.only_contacts_touch = false;
-        assert!(measure_request(&c, &generic_body_info())
-            .contacts_except
-            .is_empty());
+        assert!(measure_request(&c, &generic_body_info()).contacts_except.is_empty());
     }
 
     #[test]
@@ -17215,15 +15156,10 @@ mod tests {
         );
         let mut off = criterion_for(2, 0.05);
         off.only_contacts_touch = false;
-        assert!(measure_request(&off, &generic_body_info())
-            .contacts_within
-            .is_empty());
+        assert!(measure_request(&off, &generic_body_info()).contacts_within.is_empty());
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         run_phase(&c, &mut mock, "train", &[1]).expect("phase");
-        assert_eq!(
-            mock.measure_requests[0].contacts_within,
-            vec!["base".to_string()]
-        );
+        assert_eq!(mock.measure_requests[0].contacts_within, vec!["base".to_string()]);
     }
 
     #[test]
@@ -17231,9 +15167,7 @@ mod tests {
         let c = criterion_for(2, 0.05);
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         mock.ignores_a_within = true;
-        let error = run_phase(&c, &mut mock, "train", &[1])
-            .unwrap_err()
-            .to_string();
+        let error = run_phase(&c, &mut mock, "train", &[1]).unwrap_err().to_string();
         assert!(error.contains("controller pack is too old"), "{error}");
         assert!(error.contains("a_within"), "{error}");
     }
@@ -17243,13 +15177,8 @@ mod tests {
         let c = criterion_for(2, 0.05);
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         mock.rejects_a_except = true;
-        let error = run_phase(&c, &mut mock, "train", &[1])
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("restart or update the controller"),
-            "{error}"
-        );
+        let error = run_phase(&c, &mut mock, "train", &[1]).unwrap_err().to_string();
+        assert!(error.contains("restart or update the controller"), "{error}");
         assert!(error.contains("a_except"), "{error}");
     }
 
@@ -17342,12 +15271,7 @@ mod tests {
         }
     }
 
-    fn use_record(
-        level: f64,
-        outcome: BalanceAttemptOutcome,
-        carried: f64,
-        over: f64,
-    ) -> BalanceAttemptRecord {
+    fn use_record(level: f64, outcome: BalanceAttemptOutcome, carried: f64, over: f64) -> BalanceAttemptRecord {
         BalanceAttemptRecord {
             carried_fraction: carried,
             over_assist_fraction: over,
@@ -17378,19 +15302,10 @@ mod tests {
         let mut report = BalancePhaseReport::from_attempts(attempts).expect("report");
         report.assess_over_support(&c);
         let at = |k: &str| &report.support_use_by_support[k];
-        assert!(
-            !at("0.80").over_support,
-            "equal to the fraction is not above"
-        );
+        assert!(!at("0.80").over_support, "equal to the fraction is not above");
         assert!(at("0.80").over_support_causes.is_empty());
-        assert_eq!(
-            at("0.60").over_support_causes,
-            vec![OverSupportCause::OverAssist]
-        );
-        assert_eq!(
-            at("0.40").over_support_causes,
-            vec![OverSupportCause::Carried]
-        );
+        assert_eq!(at("0.60").over_support_causes, vec![OverSupportCause::OverAssist]);
+        assert_eq!(at("0.40").over_support_causes, vec![OverSupportCause::Carried]);
         assert!((at("0.40").mean_carried_fraction - 0.34).abs() < 1e-9);
         assert_eq!(report.over_support_levels, vec!["0.40", "0.60"]);
     }
@@ -17414,10 +15329,7 @@ mod tests {
         assert_eq!(report.probes[1].support_level, 0.4);
         report.assess_over_support(&c);
         let level = &report.support_use_by_support["0.50"];
-        assert_eq!(
-            level.over_support_causes,
-            vec![OverSupportCause::ProbeDependence]
-        );
+        assert_eq!(level.over_support_causes, vec![OverSupportCause::ProbeDependence]);
         assert_eq!(level.probe_median_balanced_s, Some(1.0));
         // the level that did not graduate is not flagged even though its probe was short
         assert!(!report.support_use_by_support["0.40"].over_support);
@@ -17497,11 +15409,7 @@ mod tests {
         let cone = 2.0 + 13.0 * (1.0 - step_slow_before(0.5, 0.5, &c));
         let e = (14.0 - cone) / (15.0 - cone);
         let expected = 0.5 + (e - 0.5) * (1.0 - (-0.05_f64 / 0.2).exp());
-        assert!(
-            (step.level - expected).abs() < 1e-12,
-            "{} vs {expected}",
-            step.level
-        );
+        assert!((step.level - expected).abs() < 1e-12, "{} vs {expected}", step.level);
         assert!(step.rise > c.catch_threshold && step.catch, "{step:?}");
         // Fade: no overshoot, hold over. a decays by exp(-dt / fade_tau_s) per burst.
         let mut fading = at(&c, 0.8, 0.8);
@@ -17509,11 +15417,7 @@ mod tests {
             fading.step(&c, 0.0, 1);
         }
         let expected = 0.8 * (-(40.0 * 0.05) / 20.0_f64).exp();
-        assert!(
-            (fading.level() - expected).abs() < 1e-12,
-            "{}",
-            fading.level()
-        );
+        assert!((fading.level() - expected).abs() < 1e-12, "{}", fading.level());
     }
 
     fn step_slow_before(a: f64, a_slow: f64, c: &BalanceFeetCriterion) -> f64 {
@@ -17548,10 +15452,7 @@ mod tests {
     fn adaptive_cone_widens_per_success_window_and_stays_in_range() {
         let c = adaptive_criterion(0.05);
         let mut assist = AdaptiveAssist::start(&c);
-        assert!(
-            (assist.cone_deg(&c) - c.cone_min_deg).abs() < 1e-12,
-            "full assist, narrowest cone"
-        );
+        assert!((assist.cone_deg(&c) - c.cone_min_deg).abs() < 1e-12, "full assist, narrowest cone");
         let mut last = assist.cone_deg(&c);
         for i in 0..4000 {
             let mut step = assist.step(&c, 0.0, 1);
@@ -17560,10 +15461,7 @@ mod tests {
                 assist.success_window(&c);
                 step.cone_deg = assist.cone_deg(&c);
             }
-            assert!(
-                step.cone_deg >= last - 1e-12,
-                "cone never narrows while windows complete"
-            );
+            assert!(step.cone_deg >= last - 1e-12, "cone never narrows while windows complete");
             assert!(
                 step.cone_deg >= c.cone_min_deg - 1e-12 && step.cone_deg <= c.max_tilt_deg + 1e-12,
                 "{}",
@@ -17571,10 +15469,7 @@ mod tests {
             );
             last = step.cone_deg;
         }
-        assert!(
-            last > 9.0,
-            "after 20 success windows the cone is wide: {last}"
-        );
+        assert!(last > 9.0, "after 20 success windows the cone is wide: {last}");
         // Fully faded: cone == max_tilt, and the overshoot stays finite.
         let mut gone = at(&c, 0.0, 0.0);
         assert_eq!(gone.cone_deg(&c), c.max_tilt_deg);
@@ -17594,12 +15489,7 @@ mod tests {
         for _ in 0..400 {
             b.step(&fast, 0.0, 1);
         }
-        assert!(
-            (a.level() - b.level()).abs() < 1e-9,
-            "{} vs {}",
-            a.level(),
-            b.level()
-        );
+        assert!((a.level() - b.level()).abs() < 1e-9, "{} vs {}", a.level(), b.level());
         // Rise for 0.5 s at full overshoot (predicted tilt at the limit gives e = 1).
         let (mut a, mut b) = (at(&slow, 0.2, 0.2), at(&fast, 0.2, 0.2));
         for _ in 0..10 {
@@ -17706,14 +15596,7 @@ mod tests {
             memory_counters: None,
             reset_latch: None,
         };
-        run_balance_phase(
-            &mut run,
-            mock,
-            &mut |_| Ok(()),
-            &mut events,
-            &CancelToken::new(),
-        )
-        .expect("phase")
+        run_balance_phase(&mut run, mock, &mut |_| Ok(()), &mut events, &CancelToken::new()).expect("phase")
     }
 
     fn quick_adaptive() -> BalanceFeetCriterion {
@@ -17733,27 +15616,13 @@ mod tests {
         let c = quick_adaptive();
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         let mut delivered = Vec::new();
-        let report = adaptive_train(
-            &c,
-            &mut mock,
-            &[1, 2],
-            None,
-            BalanceRewardPolicy::Affect,
-            &mut delivered,
-        );
+        let report = adaptive_train(&c, &mut mock, &[1, 2], None, BalanceRewardPolicy::Affect, &mut delivered);
         let (first, second) = (&report.attempts[0], &report.attempts[1]);
-        assert_eq!(
-            first.outcome,
-            BalanceAttemptOutcome::Success,
-            "ends at the 3 s cap"
-        );
+        assert_eq!(first.outcome, BalanceAttemptOutcome::Success, "ends at the 3 s cap");
         assert_eq!(first.bursts, 60, "not at hold_s (0.5 s = 10 bursts)");
         assert_eq!(first.support_level, 1.0);
         let stats = first.adaptive.expect("adaptive numbers");
-        assert!(
-            second.support_level < 1.0,
-            "a reset does not restore full support"
-        );
+        assert!(second.support_level < 1.0, "a reset does not restore full support");
         assert!(
             (second.support_level - stats.min_a).abs() < 1e-12,
             "{} vs {}",
@@ -17782,46 +15651,25 @@ mod tests {
         assert!(second_stats.a_slow_start < 1.0 - 1e-6, "{second_stats:?}");
         // Group by attempt, not by level.
         assert_eq!(
-            report
-                .success_rate_by_support
-                .keys()
-                .cloned()
-                .collect::<Vec<_>>(),
+            report.success_rate_by_support.keys().cloned().collect::<Vec<_>>(),
             vec!["attempt_0001".to_string(), "attempt_0002".to_string()]
         );
         assert!(report.balanced_by_support.contains_key("attempt_0002"));
         assert!(report.support_use_by_support.contains_key("attempt_0001"));
         // Timeline: ~1 Hz over 6 scored seconds, and the state to resume from.
-        assert!(
-            report.assist_timeline.len() >= 6,
-            "{}",
-            report.assist_timeline.len()
-        );
-        assert!(report
-            .assist_timeline
-            .windows(2)
-            .all(|w| w[1].t_s > w[0].t_s));
-        assert!(report
-            .assist_timeline
-            .windows(2)
-            .all(|w| w[1].cone_deg >= w[0].cone_deg - 1e-12));
+        assert!(report.assist_timeline.len() >= 6, "{}", report.assist_timeline.len());
+        assert!(report.assist_timeline.windows(2).all(|w| w[1].t_s > w[0].t_s));
+        assert!(report.assist_timeline.windows(2).all(|w| w[1].cone_deg >= w[0].cone_deg - 1e-12));
         let next = report.adaptive_state_next.expect("state to resume");
         assert_eq!(report.support_level_next, Some(next.a));
         assert!(next.a < second.support_level && next.a_slow > next.a);
         assert!(next.loss_tilts_deg.is_empty(), "successes record no loss");
         // The first non-settling update changed level and cone together; deadband in radians.
         assert!(!mock.level_updates.is_empty());
-        assert!(mock
-            .deadband_updates
-            .iter()
-            .all(|d| d.is_some_and(|rad| rad > 0.0)));
+        assert!(mock.deadband_updates.iter().all(|d| d.is_some_and(|rad| rad > 0.0)));
         // Settle stays at full support; the first update comes after it.
         assert_eq!(mock.spring_sets[0].1, 1.0);
-        assert!(
-            mock.level_updates[0].1 >= 0.2 - 1e-9,
-            "{:?}",
-            mock.level_updates[0]
-        );
+        assert!(mock.level_updates[0].1 >= 0.2 - 1e-9, "{:?}", mock.level_updates[0]);
     }
 
     #[test]
@@ -17861,18 +15709,13 @@ mod tests {
             &busy,
             &mut mock,
             &[1],
-            Some(SupportMode::ResumeAdaptive(AdaptiveAssistState::new(
-                0.4, 0.6,
-            ))),
+            Some(SupportMode::ResumeAdaptive(AdaptiveAssistState::new(0.4, 0.6))),
             BalanceRewardPolicy::Affect,
             &mut delivered,
         );
         let saved = report.adaptive_state_next.expect("state");
         assert_eq!(saved.a_slow, 0.6, "{saved:?}");
-        assert_eq!(
-            report.attempts[0].adaptive.expect("stats").success_windows,
-            0
-        );
+        assert_eq!(report.attempts[0].adaptive.expect("stats").success_windows, 0);
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         let report = adaptive_train(
             &c,
@@ -17900,18 +15743,10 @@ mod tests {
         );
         let stats = report.attempts[0].adaptive.expect("stats");
         assert!((stats.learned_loss_tilt_deg.expect("learned") - 10.5).abs() < 1e-9);
-        assert!(
-            (stats.effective_max_deg - 8.4).abs() < 1e-9,
-            "{}",
-            stats.effective_max_deg
-        );
-        assert_eq!(
-            report.adaptive_state_next.expect("state").loss_tilts_deg,
-            vec![10.0, 12.0]
-        );
+        assert!((stats.effective_max_deg - 8.4).abs() < 1e-9, "{}", stats.effective_max_deg);
+        assert_eq!(report.adaptive_state_next.expect("state").loss_tilts_deg, vec![10.0, 12.0]);
         // An older saved state (no loss list) still loads.
-        let older: AdaptiveAssistState =
-            serde_json::from_value(serde_json::json!({"a": 0.4, "a_slow": 0.6})).expect("older");
+        let older: AdaptiveAssistState = serde_json::from_value(serde_json::json!({"a": 0.4, "a_slow": 0.6})).expect("older");
         assert!(older.loss_tilts_deg.is_empty());
     }
 
@@ -17919,10 +15754,7 @@ mod tests {
     fn adaptive_cone_never_exceeds_the_learned_loss_tilt_inside_the_margin() {
         let c = adaptive_criterion(0.05);
         assert_eq!(c.max_tilt_deg, 15.0);
-        assert_eq!(
-            (c.loss_margin_fraction, c.fail_tighten, c.loss_window),
-            (0.2, 0.5, 5)
-        );
+        assert_eq!((c.loss_margin_fraction, c.fail_tighten, c.loss_window), (0.2, 0.5, 5));
         // No loss: the limit is max_tilt_deg and the widest cone reaches it.
         let mut state = AdaptiveAssistState::new(0.0, 0.0);
         assert_eq!(AdaptiveAssist::resume(&c, state.clone()).cone_deg(&c), 15.0);
@@ -17933,10 +15765,7 @@ mod tests {
             state.a_slow = a_slow;
             let assist = AdaptiveAssist::resume(&c, state.clone());
             let cone = assist.cone_deg(&c);
-            assert!(
-                cone <= 10.0 * (1.0 - c.loss_margin_fraction) + 1e-12,
-                "{cone}"
-            );
+            assert!(cone <= 10.0 * (1.0 - c.loss_margin_fraction) + 1e-12, "{cone}");
             assert!(cone >= c.cone_min_deg - 1e-12);
             assert_eq!(assist.effective_max_deg(&c), 8.0);
         }
@@ -17984,9 +15813,7 @@ mod tests {
             &c,
             &mut mock,
             &[1, 2],
-            Some(SupportMode::ResumeAdaptive(AdaptiveAssistState::new(
-                0.2, 0.2,
-            ))),
+            Some(SupportMode::ResumeAdaptive(AdaptiveAssistState::new(0.2, 0.2))),
             BalanceRewardPolicy::Affect,
             &mut delivered,
         );
@@ -17998,11 +15825,7 @@ mod tests {
         assert_eq!(first.stance_lost_tilt_deg, Some(0.0));
         let second_stats = second.adaptive.expect("stats");
         // The slow average fades during the attempt, then a loss moves it at least halfway to 1.
-        assert!(
-            second_stats.a_slow_start >= 0.5 - 1e-9,
-            "{}",
-            second_stats.a_slow_start
-        );
+        assert!(second_stats.a_slow_start >= 0.5 - 1e-9, "{}", second_stats.a_slow_start);
         assert!(second_stats.a_slow_start > first_stats.a_slow_start);
         assert!(second_stats.a_start >= second_stats.a_slow_start - 1e-9);
         assert!((second.support_level - second_stats.a_start).abs() < 1e-12);
@@ -18095,26 +15918,14 @@ mod tests {
             }),
         );
         let mut delivered = Vec::new();
-        let report = adaptive_train(
-            &c,
-            &mut mock,
-            &[1],
-            None,
-            BalanceRewardPolicy::Contribution,
-            &mut delivered,
-        );
+        let report = adaptive_train(&c, &mut mock, &[1], None, BalanceRewardPolicy::Contribution, &mut delivered);
         let attempt = &report.attempts[0];
         assert_eq!(attempt.outcome, BalanceAttemptOutcome::Fell);
         let stats = attempt.adaptive.expect("adaptive numbers");
         assert!(stats.catches >= 1, "{stats:?}");
         assert!(stats.catches_per_min > 0.0);
-        assert!(delivered
-            .iter()
-            .any(|s| s.channel == AffectChannel::Pain && s.magnitude < 1.0));
-        assert_eq!(
-            delivered.last().map(|s| (s.channel, s.magnitude)),
-            Some((AffectChannel::Pain, 1.0))
-        );
+        assert!(delivered.iter().any(|s| s.channel == AffectChannel::Pain && s.magnitude < 1.0));
+        assert_eq!(delivered.last().map(|s| (s.channel, s.magnitude)), Some((AffectChannel::Pain, 1.0)));
     }
 
     #[test]
@@ -18124,10 +15935,7 @@ mod tests {
         c.attempt_cap_s = 2.0;
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         let report = run_phase(&c, &mut mock, "test", &[1]).expect("test phase");
-        assert_eq!(
-            report.attempts[0].bursts, 10,
-            "the test phase ends at hold_s"
-        );
+        assert_eq!(report.attempts[0].bursts, 10, "the test phase ends at hold_s");
         assert!(report.attempts[0].adaptive.is_none());
         assert!(report.assist_timeline.is_empty());
         // A probe in an adaptive train phase ends at hold_s with support 0.
@@ -18135,14 +15943,7 @@ mod tests {
         c.probe_every = 1;
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         let mut delivered = Vec::new();
-        let report = adaptive_train(
-            &c,
-            &mut mock,
-            &[1],
-            None,
-            BalanceRewardPolicy::Affect,
-            &mut delivered,
-        );
+        let report = adaptive_train(&c, &mut mock, &[1], None, BalanceRewardPolicy::Affect, &mut delivered);
         let probe = report.attempts.iter().find(|a| a.probe).expect("probe");
         assert_eq!(probe.bursts, 10);
         assert!(probe.adaptive.is_none() && probe.support_level == 0.0);
@@ -18177,12 +15978,7 @@ mod tests {
     #[test]
     fn adaptive_weight_support_is_zeroed_while_a_foot_is_up_and_restored_when_both_are_down() {
         let c = stance_adaptive();
-        let (report, mock, _) = one_adaptive_attempt(
-            &c,
-            None,
-            BalanceRewardPolicy::Affect,
-            feet_up_between(1.0, 1.5),
-        );
+        let (report, mock, _) = one_adaptive_attempt(&c, None, BalanceRewardPolicy::Affect, feet_up_between(1.0, 1.5));
         assert_eq!(report.attempts[0].outcome, BalanceAttemptOutcome::Success);
         assert_eq!(mock.gravity_updates.len(), 2, "{:?}", mock.gravity_updates);
         let (off, off_at) = mock.gravity_updates[0];
@@ -18194,12 +15990,7 @@ mod tests {
         // The opening spring carries the criterion's fraction.
         assert_eq!(mock.spring_sets[0].0.gravity_comp, c.bws_max_fraction);
         // Feet always down: weight support is never touched.
-        let (_, mock, _) = one_adaptive_attempt(
-            &c,
-            None,
-            BalanceRewardPolicy::Affect,
-            Box::new(|_, _| upright_step()),
-        );
+        let (_, mock, _) = one_adaptive_attempt(&c, None, BalanceRewardPolicy::Affect, Box::new(|_, _| upright_step()));
         assert!(mock.gravity_updates.is_empty());
     }
 
@@ -18225,21 +16016,11 @@ mod tests {
         // The spring dead band is the one scored cone: first update is the opening cone, and
         // every update lies inside [cone_min, effective max]. After the lean the cone is
         // narrower than at the start (no separate recentering state).
-        let deg: Vec<f64> = mock
-            .deadband_updates
-            .iter()
-            .flatten()
-            .map(|rad| rad.to_degrees())
-            .collect();
+        let deg: Vec<f64> = mock.deadband_updates.iter().flatten().map(|rad| rad.to_degrees()).collect();
         assert!(!deg.is_empty());
-        assert!(deg
-            .iter()
-            .all(|d| *d >= c.cone_min_deg - 1e-9 && *d <= c.max_tilt_deg + 1e-9));
+        assert!(deg.iter().all(|d| *d >= c.cone_min_deg - 1e-9 && *d <= c.max_tilt_deg + 1e-9));
         assert!((deg[0] - 11.1).abs() < 0.11, "{deg:?}");
-        assert!(
-            deg.iter().cloned().fold(f64::MAX, f64::min) < deg[0] - 1.0,
-            "{deg:?}"
-        );
+        assert!(deg.iter().cloned().fold(f64::MAX, f64::min) < deg[0] - 1.0, "{deg:?}");
         // The last update matches the cone the attempt ended in (updates send only moves > 0.1).
         assert!(
             (deg[deg.len() - 1] - stats.end_cone_deg).abs() < 0.11,
@@ -18257,10 +16038,7 @@ mod tests {
                 ..upright_step()
             }),
         );
-        assert_eq!(
-            report.attempts[0].adaptive.expect("stats").lean_retightens,
-            0
-        );
+        assert_eq!(report.attempts[0].adaptive.expect("stats").lean_retightens, 0);
     }
 
     #[test]
@@ -18274,9 +16052,7 @@ mod tests {
         c_busy.idle_fraction = 0.0;
         let (report, _, _) = one_adaptive_attempt(
             &c_busy,
-            Some(SupportMode::ResumeAdaptive(AdaptiveAssistState::new(
-                1.0, 1.0,
-            ))),
+            Some(SupportMode::ResumeAdaptive(AdaptiveAssistState::new(1.0, 1.0))),
             BalanceRewardPolicy::Affect,
             Box::new(|_, _| Scripted {
                 tilt_deg: 4.0,
@@ -18288,10 +16064,7 @@ mod tests {
         let next = report.adaptive_state_next.as_ref().expect("state");
         assert_eq!(stats.success_windows, 0, "{stats:?}");
         assert_eq!(next.a_slow, 1.0, "the slow level did not move: {next:?}");
-        assert!(
-            (stats.end_cone_deg - c.cone_min_deg).abs() < 1e-9,
-            "{stats:?}"
-        );
+        assert!((stats.end_cone_deg - c.cone_min_deg).abs() < 1e-9, "{stats:?}");
         // The attempt held a passive lean at the cap: not a success.
         assert_eq!(attempt.outcome, BalanceAttemptOutcome::Truncated);
     }
@@ -18306,11 +16079,7 @@ mod tests {
         assist.success_window(&c);
         let share = 1.0 - (-c.hold_s / c.fade_tau_s).exp();
         let expected = 0.8 + (0.2 - 0.8) * share;
-        assert!(
-            (assist.slow() - expected).abs() < 1e-12,
-            "{}",
-            assist.slow()
-        );
+        assert!((assist.slow() - expected).abs() < 1e-12, "{}", assist.slow());
         assert!(assist.cone_deg(&c) > before);
         // Time alone never moves the slow level.
         for _ in 0..200 {
@@ -18320,12 +16089,7 @@ mod tests {
         // Through a phase: idle holds inside the cone widen it window by window.
         let mut idle = quick_adaptive();
         idle.attempt_cap_s = 3.0;
-        let (report, _, _) = one_adaptive_attempt(
-            &idle,
-            None,
-            BalanceRewardPolicy::Affect,
-            Box::new(|_, _| upright_step()),
-        );
+        let (report, _, _) = one_adaptive_attempt(&idle, None, BalanceRewardPolicy::Affect, Box::new(|_, _| upright_step()));
         let stats = report.attempts[0].adaptive.expect("stats");
         assert!(stats.success_windows >= 5, "{stats:?}");
         assert!(stats.end_cone_deg > idle.cone_min_deg + 0.5, "{stats:?}");
@@ -18339,14 +16103,7 @@ mod tests {
         c.idle_fraction = 0.0;
         let mut delivered = Vec::new();
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
-        let report = adaptive_train(
-            &c,
-            &mut mock,
-            &[1],
-            None,
-            BalanceRewardPolicy::Affect,
-            &mut delivered,
-        );
+        let report = adaptive_train(&c, &mut mock, &[1], None, BalanceRewardPolicy::Affect, &mut delivered);
         let attempt = &report.attempts[0];
         assert_eq!(attempt.outcome, BalanceAttemptOutcome::Truncated);
         assert_eq!(attempt.adaptive.expect("stats").success_windows, 0);
@@ -18361,14 +16118,7 @@ mod tests {
         open.idle_fraction = 1.0;
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         let mut delivered = Vec::new();
-        let report = adaptive_train(
-            &open,
-            &mut mock,
-            &[1],
-            None,
-            BalanceRewardPolicy::Affect,
-            &mut delivered,
-        );
+        let report = adaptive_train(&open, &mut mock, &[1], None, BalanceRewardPolicy::Affect, &mut delivered);
         assert_eq!(report.attempts[0].outcome, BalanceAttemptOutcome::Success);
         assert!(report.attempts[0].adaptive.expect("stats").success_windows >= 5);
     }
@@ -18389,51 +16139,23 @@ mod tests {
         assert_eq!(attempt.outcome, BalanceAttemptOutcome::LostStance);
         assert_eq!(outcome_name(attempt.outcome), "lost_stance");
         // Settle 0.2 s, feet up at 1.0 s, ended just past 1.0 s later: 2.05 s of 0.05 s bursts.
-        assert!(
-            (35..=39).contains(&attempt.bursts),
-            "ended after {} bursts",
-            attempt.bursts
-        );
+        assert!((35..=39).contains(&attempt.bursts), "ended after {} bursts", attempt.bursts);
         let stats = attempt.adaptive.expect("stats");
         assert!(stats.lost_stance && stats.standing_fraction < 1.0);
         // The tilt at the first burst off the stance is kept (measured from the reset pose, the
         // scripted 2 deg lean is 0), and the loss feeds the learned limit the next attempt starts
         // from.
         assert_eq!(attempt.stance_lost_tilt_deg, Some(0.0));
-        assert_eq!(
-            stats.learned_loss_tilt_deg, None,
-            "learned only after the loss"
-        );
-        assert_eq!(
-            report
-                .adaptive_state_next
-                .as_ref()
-                .expect("state")
-                .loss_tilts_deg,
-            vec![0.0]
-        );
-        assert!(
-            report.cone_min_above_loss_tilt,
-            "2 * 0.8 is below cone_min 2"
-        );
+        assert_eq!(stats.learned_loss_tilt_deg, None, "learned only after the loss");
+        assert_eq!(report.adaptive_state_next.as_ref().expect("state").loss_tilts_deg, vec![0.0]);
+        assert!(report.cone_min_above_loss_tilt, "2 * 0.8 is below cone_min 2");
         assert!(stats.feet_down_fraction < 1.0 && stats.feet_down_fraction > 0.0);
-        assert_eq!(
-            delivered.last().map(|s| (s.channel, s.magnitude)),
-            Some((AffectChannel::Pain, 0.5))
-        );
+        assert_eq!(delivered.last().map(|s| (s.channel, s.magnitude)), Some((AffectChannel::Pain, 0.5)));
         // Off its feet for less than the grace: the attempt carries on to the cap.
-        let (report, _, _) = one_adaptive_attempt(
-            &c,
-            None,
-            BalanceRewardPolicy::Contribution,
-            feet_up_between(1.0, 1.9),
-        );
+        let (report, _, _) = one_adaptive_attempt(&c, None, BalanceRewardPolicy::Contribution, feet_up_between(1.0, 1.9));
         assert_eq!(report.attempts[0].outcome, BalanceAttemptOutcome::Success);
         assert!(!report.attempts[0].adaptive.expect("stats").lost_stance);
-        assert_eq!(
-            report.attempts[0].stance_lost_tilt_deg, None,
-            "standing again at the end clears it"
-        );
+        assert_eq!(report.attempts[0].stance_lost_tilt_deg, None, "standing again at the end clears it");
         // The next attempt starts again from the reset keyframe.
         let mut c2 = c.clone();
         c2.reset_keyframe = "stand".to_string();
@@ -18446,24 +16168,11 @@ mod tests {
             }),
         );
         let mut delivered = Vec::new();
-        let report = adaptive_train(
-            &c2,
-            &mut mock,
-            &[1, 2],
-            None,
-            BalanceRewardPolicy::Affect,
-            &mut delivered,
-        );
-        assert!(report
-            .attempts
-            .iter()
-            .all(|a| a.outcome == BalanceAttemptOutcome::LostStance));
+        let report = adaptive_train(&c2, &mut mock, &[1, 2], None, BalanceRewardPolicy::Affect, &mut delivered);
+        assert!(report.attempts.iter().all(|a| a.outcome == BalanceAttemptOutcome::LostStance));
         assert_eq!(mock.resets.len(), 4);
         assert!(mock.resets.iter().all(|r| r.as_deref() == Some("stand")));
-        assert!(
-            report.attempts[1].adaptive.is_some(),
-            "assist state carries on"
-        );
+        assert!(report.attempts[1].adaptive.is_some(), "assist state carries on");
     }
 
     #[test]
@@ -18476,10 +16185,7 @@ mod tests {
         });
         let (report, _, _) = one_adaptive_attempt(&c, None, BalanceRewardPolicy::Affect, two_lifts);
         let stats = report.attempts[0].adaptive.expect("stats");
-        assert!(
-            stats.standing_fraction > 0.8 && stats.standing_fraction < 0.9,
-            "{stats:?}"
-        );
+        assert!(stats.standing_fraction > 0.8 && stats.standing_fraction < 0.9, "{stats:?}");
         assert_eq!(report.attempts[0].outcome, BalanceAttemptOutcome::Success);
         // The same attempt with the bar raised past what it stood is capped, not a success.
         let mut strict = c.clone();
@@ -18488,8 +16194,7 @@ mod tests {
             down: !((1.0..1.9).contains(&t) || (5.0..5.9).contains(&t)),
             ..upright_step()
         });
-        let (report, _, _) =
-            one_adaptive_attempt(&strict, None, BalanceRewardPolicy::Affect, two_lifts);
+        let (report, _, _) = one_adaptive_attempt(&strict, None, BalanceRewardPolicy::Affect, two_lifts);
         assert_eq!(report.attempts[0].outcome, BalanceAttemptOutcome::Truncated);
         assert!(!report.attempts[0].adaptive.expect("stats").lost_stance);
     }
@@ -18512,10 +16217,7 @@ mod tests {
         // 0.16 of recovery in total, paid in small steps; the credit resets after each payment.
         assert!(paid.len() >= 3, "{paid:?}");
         let total: f64 = paid.iter().sum();
-        assert!(
-            (total - ASSIST_FALL_GAIN * 0.16).abs() < ASSIST_FALL_GAIN * 0.004 * 4.0,
-            "{total}"
-        );
+        assert!((total - ASSIST_FALL_GAIN * 0.16).abs() < ASSIST_FALL_GAIN * 0.004 * 4.0, "{total}");
         assert!(paid.iter().all(|p| *p >= ASSIST_MIN_PLEASURE));
     }
 
@@ -18544,8 +16246,7 @@ mod tests {
             let mut sum = 0.0;
             for _ in 0..50 {
                 need -= 0.004;
-                sum += pleasure_of(&r.on_sample(&contribution_sample(need, level), None, &c))
-                    .unwrap_or(0.0);
+                sum += pleasure_of(&r.on_sample(&contribution_sample(need, level), None, &c)).unwrap_or(0.0);
             }
             sum
         };
@@ -18561,10 +16262,7 @@ mod tests {
             assert!(pleasure_of(&r.on_sample(&contribution_sample(need, 0.9), None, &c)).is_none());
         }
         let late = r.on_sample(&contribution_sample(need, 0.0), None, &c);
-        assert!(
-            pleasure_of(&late).is_none(),
-            "a held recovery is not paid at a = 0"
-        );
+        assert!(pleasure_of(&late).is_none(), "a held recovery is not paid at a = 0");
     }
 
     #[test]
@@ -18655,14 +16353,7 @@ mod tests {
             memory_counters: None,
             reset_latch: None,
         };
-        run_balance_phase(
-            &mut run,
-            &mut mock,
-            &mut |_| Ok(()),
-            &mut events,
-            &CancelToken::new(),
-        )
-        .expect("phase");
+        run_balance_phase(&mut run, &mut mock, &mut |_| Ok(()), &mut events, &CancelToken::new()).expect("phase");
         let stands: Vec<AttemptStand> = events
             .events
             .iter()
@@ -18686,45 +16377,27 @@ mod tests {
     }
 
     fn pleasure_of(signals: &[RewardSignal]) -> Option<f64> {
-        signals
-            .iter()
-            .find(|s| s.channel == AffectChannel::Pleasure)
-            .map(|s| s.magnitude)
+        signals.iter().find(|s| s.channel == AffectChannel::Pleasure).map(|s| s.magnitude)
     }
 
     fn pain_of(signals: &[RewardSignal]) -> Option<f64> {
-        signals
-            .iter()
-            .find(|s| s.channel == AffectChannel::Pain)
-            .map(|s| s.magnitude)
+        signals.iter().find(|s| s.channel == AffectChannel::Pain).map(|s| s.magnitude)
     }
 
     #[test]
     fn contribution_reward_pays_for_what_the_robot_does_itself() {
         let c = adaptive_criterion(0.05);
         let mut r = BalanceContributionReward::new();
-        assert_eq!(
-            BalanceContributionReward::policy_id(),
-            "reward.balance-contribution.v4"
-        );
+        assert_eq!(BalanceContributionReward::policy_id(), "reward.balance-contribution.v4");
         // Upright and held pays nothing, even at a steady need.
-        assert!(r
-            .on_sample(&contribution_sample(0.3, 0.9), None, &c)
-            .is_empty());
-        assert!(r
-            .on_sample(&contribution_sample(0.3, 0.9), None, &c)
-            .is_empty());
+        assert!(r.on_sample(&contribution_sample(0.3, 0.9), None, &c).is_empty());
+        assert!(r.on_sample(&contribution_sample(0.3, 0.9), None, &c).is_empty());
         // Recovery: need drops 0.1 -> min(1, 4 * 0.1) * (1 - 0.5).
         let signals = r.on_sample(&contribution_sample(0.2, 0.5), None, &c);
-        assert!(
-            (pleasure_of(&signals).expect("pleasure") - 0.4 * 0.5).abs() < 1e-12,
-            "{signals:?}"
-        );
+        assert!((pleasure_of(&signals).expect("pleasure") - 0.4 * 0.5).abs() < 1e-12, "{signals:?}");
         assert!(pain_of(&signals).is_none());
         // Recovery while held at a = 1 pays nothing.
-        assert!(r
-            .on_sample(&contribution_sample(0.0, 1.0), None, &c)
-            .is_empty());
+        assert!(r.on_sample(&contribution_sample(0.0, 1.0), None, &c).is_empty());
         // A big drop saturates at 1 * (1 - a).
         let mut r = BalanceContributionReward::new();
         r.on_sample(&contribution_sample(1.0, 0.25), None, &c);
@@ -18747,26 +16420,19 @@ mod tests {
         // A rise of exactly the threshold or more pays the full 0.5; a smaller one a share.
         assert!((pain_of(&r.on_sample(&rising(0.1), None, &c)).expect("pain") - 0.5).abs() < 1e-12);
         assert!((pain_of(&r.on_sample(&rising(0.4), None, &c)).expect("pain") - 0.5).abs() < 1e-12);
-        assert!(
-            (pain_of(&r.on_sample(&rising(0.05), None, &c)).expect("pain") - 0.25).abs() < 1e-12
-        );
+        assert!((pain_of(&r.on_sample(&rising(0.05), None, &c)).expect("pain") - 0.25).abs() < 1e-12);
         assert!(r.on_sample(&rising(0.0), None, &c).is_empty());
         for outcome in [BalanceAttemptOutcome::Death, BalanceAttemptOutcome::Fell] {
             let signals = r.on_sample(&rising(0.4), Some(&outcome), &c);
             assert_eq!(signals.len(), 1);
-            assert_eq!(
-                (signals[0].channel, signals[0].magnitude),
-                (AffectChannel::Pain, 1.0)
-            );
+            assert_eq!((signals[0].channel, signals[0].magnitude), (AffectChannel::Pain, 1.0));
         }
         // Settling bursts emit nothing, even a death.
         let settling = BalanceSample {
             settling: true,
             ..rising(0.4)
         };
-        assert!(r
-            .on_sample(&settling, Some(&BalanceAttemptOutcome::Death), &c)
-            .is_empty());
+        assert!(r.on_sample(&settling, Some(&BalanceAttemptOutcome::Death), &c).is_empty());
     }
 
     #[test]
@@ -18778,10 +16444,7 @@ mod tests {
             ..contribution_sample(0.2, 0.1)
         };
         let signals = r.on_sample(&done, Some(&BalanceAttemptOutcome::Success), &c);
-        assert!(
-            (pleasure_of(&signals).expect("pleasure") - 0.7).abs() < 1e-12,
-            "{signals:?}"
-        );
+        assert!((pleasure_of(&signals).expect("pleasure") - 0.7).abs() < 1e-12, "{signals:?}");
         // Ladder: no assist_slow, the constant level stands in for a and a_slow.
         let mut ladder = BalanceContributionReward::new();
         let held = contribution_sample(0.2, 0.25);
@@ -18790,11 +16453,7 @@ mod tests {
         // Fully held at the cap: nothing to pay.
         let mut full = BalanceContributionReward::new();
         assert!(full
-            .on_sample(
-                &contribution_sample(0.2, 1.0),
-                Some(&BalanceAttemptOutcome::Success),
-                &c
-            )
+            .on_sample(&contribution_sample(0.2, 1.0), Some(&BalanceAttemptOutcome::Success), &c)
             .is_empty());
     }
 
@@ -18809,26 +16468,13 @@ mod tests {
         assert_eq!(c.support_mode, AssistMode::Ladder);
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         let mut delivered = Vec::new();
-        let report = adaptive_train(
-            &c,
-            &mut mock,
-            &[1],
-            None,
-            BalanceRewardPolicy::Contribution,
-            &mut delivered,
-        );
+        let report = adaptive_train(&c, &mut mock, &[1], None, BalanceRewardPolicy::Contribution, &mut delivered);
         assert!(report.attempts[0].adaptive.is_none());
         assert_eq!(delivered.len(), 1, "{delivered:?}");
         assert_eq!(delivered[0].channel, AffectChannel::Pleasure);
         assert!((delivered[0].magnitude - 0.5).abs() < 1e-12);
-        assert_eq!(
-            BalanceRewardPolicy::from_mode("contribution"),
-            Some(BalanceRewardPolicy::Contribution)
-        );
-        assert_eq!(
-            BalanceRewardPolicy::Contribution.policy_id(),
-            BalanceContributionReward::policy_id()
-        );
+        assert_eq!(BalanceRewardPolicy::from_mode("contribution"), Some(BalanceRewardPolicy::Contribution));
+        assert_eq!(BalanceRewardPolicy::Contribution.policy_id(), BalanceContributionReward::policy_id());
     }
 
     #[test]
@@ -18836,13 +16482,7 @@ mod tests {
         let c = adaptive_criterion(0.05);
         assert!(c.validate().is_ok());
         assert_eq!(
-            (
-                c.fade_tau_s,
-                c.catch_tau_s,
-                c.hold_after_catch_s,
-                c.cone_min_deg,
-                c.catch_threshold
-            ),
+            (c.fade_tau_s, c.catch_tau_s, c.hold_after_catch_s, c.cone_min_deg, c.catch_threshold),
             (20.0, 0.2, 1.0, 2.0, 0.05)
         );
         let bad = |edit: &dyn Fn(&mut BalanceFeetCriterion)| {
@@ -18886,16 +16526,9 @@ mod tests {
         }))
         .expect("older criterion");
         assert_eq!(parsed.support_mode, AssistMode::Ladder);
+        assert_eq!((parsed.fade_tau_s, parsed.catch_tau_s, parsed.cone_min_deg), (20.0, 0.2, 2.0));
         assert_eq!(
-            (parsed.fade_tau_s, parsed.catch_tau_s, parsed.cone_min_deg),
-            (20.0, 0.2, 2.0)
-        );
-        assert_eq!(
-            (
-                parsed.lean_grace_s,
-                parsed.stance_grace_s,
-                parsed.standing_fraction_for_success
-            ),
+            (parsed.lean_grace_s, parsed.stance_grace_s, parsed.standing_fraction_for_success),
             (2.0, 1.0, 0.8),
             "older documents get the new defaults"
         );
@@ -18907,8 +16540,7 @@ mod tests {
         .expect("adaptive criterion");
         assert!(adaptive.is_adaptive());
         // An older attempt record (no adaptive numbers) loads and stays out of the JSON.
-        let old =
-            serde_json::to_value(record(BalanceAttemptOutcome::Success, 0.5, 1.0)).expect("json");
+        let old = serde_json::to_value(record(BalanceAttemptOutcome::Success, 0.5, 1.0)).expect("json");
         assert!(old.get("adaptive").is_none(), "{old}");
         let back: BalanceAttemptRecord = serde_json::from_value(old).expect("old record");
         assert!(back.adaptive.is_none());
@@ -18918,24 +16550,14 @@ mod tests {
             "catches": 1, "catches_per_min": 2.0
         }))
         .expect("older adaptive stats");
-        assert_eq!(
-            (
-                stats.lean_retightens,
-                stats.lost_stance,
-                stats.standing_fraction
-            ),
-            (0, false, 0.0)
-        );
-        let outcome: BalanceAttemptOutcome =
-            serde_json::from_value(serde_json::json!("lost_stance")).expect("outcome");
+        assert_eq!((stats.lean_retightens, stats.lost_stance, stats.standing_fraction), (0, false, 0.0));
+        let outcome: BalanceAttemptOutcome = serde_json::from_value(serde_json::json!("lost_stance")).expect("outcome");
         assert_eq!(outcome, BalanceAttemptOutcome::LostStance);
     }
 
     #[test]
     fn update_body_spring_request_carries_the_deadband_only_when_given() {
-        assert!(update_body_spring_request("torso", 0.4, None, None, None)
-            .get("deadband_rad")
-            .is_none());
+        assert!(update_body_spring_request("torso", 0.4, None, None, None).get("deadband_rad").is_none());
         let with = update_body_spring_request("torso", 0.4, Some(0.1), None, None);
         assert_eq!(with["deadband_rad"], 0.1);
         assert_eq!(with["level"], 0.4);
@@ -19043,22 +16665,15 @@ mod tests {
 
     #[test]
     fn deviation_assist_r_is_null_without_variance_or_enough_points() {
-        let flat: Vec<_> = (0..5)
-            .map(|i| dev_point(i as f64, 0.3, 0.1 * i as f64))
-            .collect();
+        let flat: Vec<_> = (0..5).map(|i| dev_point(i as f64, 0.3, 0.1 * i as f64)).collect();
         let out = DeviationAssist::from_timeline(flat).expect("block");
         assert!(out.r.is_none() && out.slope.is_none() && out.intercept.is_none());
-        let flat_y: Vec<_> = (0..5)
-            .map(|i| dev_point(i as f64, 0.1 * i as f64, 0.4))
-            .collect();
+        let flat_y: Vec<_> = (0..5).map(|i| dev_point(i as f64, 0.1 * i as f64, 0.4)).collect();
         let out = DeviationAssist::from_timeline(flat_y).expect("block");
         assert!(out.r.is_none());
         assert_eq!(out.slope, Some(0.0));
         let two = vec![dev_point(1.0, 0.1, 0.2), dev_point(2.0, 0.3, 0.6)];
-        assert!(DeviationAssist::from_timeline(two)
-            .expect("block")
-            .r
-            .is_none());
+        assert!(DeviationAssist::from_timeline(two).expect("block").r.is_none());
         assert!(DeviationAssist::from_timeline(Vec::new()).is_none());
     }
 
@@ -19070,12 +16685,7 @@ mod tests {
         assert!(ladder.attempts.iter().any(|a| a.probe));
         let block = ladder.deviation_assist.expect("ladder block");
         assert!(block.n >= 1);
-        let scored_s: f64 = ladder
-            .attempts
-            .iter()
-            .filter(|a| !a.probe)
-            .map(|a| f64::from(a.bursts) * 0.05)
-            .sum();
+        let scored_s: f64 = ladder.attempts.iter().filter(|a| !a.probe).map(|a| f64::from(a.bursts) * 0.05).sum();
         assert!(block.timeline.last().expect("last").t_s <= scored_s + 1e-6);
         // a constant 2 deg lean held from the reset pose is no deviation from it
         assert!(block.timeline[0].deviation_mean.abs() < 1e-9);
@@ -19083,14 +16693,7 @@ mod tests {
         let c = quick_adaptive();
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         let mut delivered = Vec::new();
-        let report = adaptive_train(
-            &c,
-            &mut mock,
-            &[1, 2],
-            None,
-            BalanceRewardPolicy::Affect,
-            &mut delivered,
-        );
+        let report = adaptive_train(&c, &mut mock, &[1, 2], None, BalanceRewardPolicy::Affect, &mut delivered);
         let block = report.deviation_assist.expect("adaptive block");
         assert!(block.n >= 5);
         assert!(block.early.assist > block.late.assist);
@@ -19147,13 +16750,7 @@ mod tests {
             memory_counters: None,
             reset_latch: None,
         };
-        run_balance_phase(
-            &mut run,
-            mock,
-            &mut |_| Ok(()),
-            &mut events,
-            &CancelToken::new(),
-        )
+        run_balance_phase(&mut run, mock, &mut |_| Ok(()), &mut events, &CancelToken::new())
     }
 
     /// Events of one attempt as `(sim_time_s, kind, label)`, in arrival order.
@@ -19161,13 +16758,7 @@ mod tests {
         tape.events
             .iter()
             .filter(|e| e.at.episode == Some(index) && e.at.sim_time_s.is_some())
-            .map(|e| {
-                (
-                    e.at.sim_time_s.unwrap_or(0.0),
-                    e.kind.clone(),
-                    e.label.clone(),
-                )
-            })
+            .map(|e| (e.at.sim_time_s.unwrap_or(0.0), e.kind.clone(), e.label.clone()))
             .collect()
     }
 
@@ -19181,16 +16772,7 @@ mod tests {
         c.record_actuators = true;
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         let mut tape = RecordingRunDataSink::default();
-        let report = run_with_hooks(
-            &c,
-            &mut mock,
-            "train",
-            &[1, 2],
-            &rid(),
-            Some(&mut tape),
-            None,
-        )
-        .expect("phase");
+        let report = run_with_hooks(&c, &mut mock, "train", &[1, 2], &rid(), Some(&mut tape), None).expect("phase");
         assert_eq!(report.attempts.len(), 2);
         assert!(tape.errors.is_empty(), "{:?}", tape.errors);
         let col = |name: &str| tape.column_index("steps", name).expect(name);
@@ -19202,45 +16784,26 @@ mod tests {
         // The mock reports force when asked, so the force column is declared from the model's
         // actuator names; it is absent when the controller reports none (see the no-sink test).
         let force = col("actuator_force_joint_a");
-        assert!(tape
-            .rows_of("steps")
-            .iter()
-            .all(|r| matches!(r[force], RunDataValue::Float(_))));
+        assert!(tape.rows_of("steps").iter().all(|r| matches!(r[force], RunDataValue::Float(_))));
         let (attempt, settling, time) = (col("attempt"), col("settling"), col("sim_time"));
         let rows = tape.rows_of("steps");
         for index in 0..2u64 {
-            let kinds: Vec<String> = attempt_events(&tape, index)
-                .into_iter()
-                .map(|e| e.1)
-                .collect();
+            let kinds: Vec<String> = attempt_events(&tape, index).into_iter().map(|e| e.1).collect();
             // The quiet hold ahead of the attempt ends first; the attempt starts right after.
             assert_eq!(
                 kinds.iter().take(2).map(String::as_str).collect::<Vec<_>>(),
                 ["quiet_hold_end", "attempt_start"],
                 "{kinds:?}"
             );
-            assert_eq!(
-                kinds.last().map(String::as_str),
-                Some("attempt_end"),
-                "{kinds:?}"
-            );
+            assert_eq!(kinds.last().map(String::as_str), Some("attempt_end"), "{kinds:?}");
             for kind in ["settle_end", "perturb_start", "perturb_end"] {
                 assert!(kinds.iter().any(|k| k == kind), "{kind} in {kinds:?}");
             }
-            let end = attempt_events(&tape, index)
-                .into_iter()
-                .find(|e| e.1 == "attempt_end")
-                .expect("end");
+            let end = attempt_events(&tape, index).into_iter().find(|e| e.1 == "attempt_end").expect("end");
             assert_eq!(end.2, "success");
-            let mine: Vec<&Vec<RunDataValue>> = rows
-                .iter()
-                .filter(|r| r[attempt] == RunDataValue::Int(index as i64))
-                .collect();
+            let mine: Vec<&Vec<RunDataValue>> = rows.iter().filter(|r| r[attempt] == RunDataValue::Int(index as i64)).collect();
             // Settling bursts are recorded (flagged); scored bursts match the record.
-            let scored = mine
-                .iter()
-                .filter(|r| r[settling] == RunDataValue::Bool(false))
-                .count();
+            let scored = mine.iter().filter(|r| r[settling] == RunDataValue::Bool(false)).count();
             assert_eq!(scored as u32, report.attempts[index as usize].bursts);
             assert!(mine.iter().any(|r| r[settling] == RunDataValue::Bool(true)));
             let times: Vec<f64> = mine
@@ -19252,9 +16815,7 @@ mod tests {
                 .collect();
             assert!(times.windows(2).all(|w| w[1] > w[0]), "{times:?}");
         }
-        assert!(rows
-            .iter()
-            .all(|r| matches!(r[actuator], RunDataValue::Float(_))));
+        assert!(rows.iter().all(|r| matches!(r[actuator], RunDataValue::Float(_))));
         // The attempts table has one row per attempt.
         assert_eq!(tape.rows_of("attempts").len(), 2);
         let kinds = tape.event_kinds();
@@ -19268,8 +16829,7 @@ mod tests {
         let mut with = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         let mut without = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         let mut tape = RecordingRunDataSink::default();
-        let a =
-            run_with_hooks(&c, &mut with, "train", &[3], &rid(), Some(&mut tape), None).expect("a");
+        let a = run_with_hooks(&c, &mut with, "train", &[3], &rid(), Some(&mut tape), None).expect("a");
         let b = run_with_hooks(&c, &mut without, "train", &[3], &rid(), None, None).expect("b");
         assert_eq!(a.attempts[0].bursts, b.attempts[0].bursts);
         assert_eq!(with.calls, without.calls);
@@ -19302,40 +16862,17 @@ mod tests {
             }
             Ok(())
         };
-        run_with_hooks(
-            &c,
-            &mut mock,
-            "train",
-            &[1, 2],
-            &rid(),
-            Some(&mut tape),
-            Some(&mut apply),
-        )
-        .expect("phase");
+        run_with_hooks(&c, &mut mock, "train", &[1, 2], &rid(), Some(&mut tape), Some(&mut apply)).expect("phase");
         assert_eq!(applied.len(), 4);
         for index in 0..2u64 {
             let events = attempt_events(&tape, index);
-            let fired: Vec<(f64, String)> = events
-                .iter()
-                .filter(|m| m.1 == "scheduled_event")
-                .map(|m| (m.0, m.2.clone()))
-                .collect();
+            let fired: Vec<(f64, String)> = events.iter().filter(|m| m.1 == "scheduled_event").map(|m| (m.0, m.2.clone())).collect();
             assert_eq!(fired.len(), 2, "{fired:?}");
             assert_eq!(fired[0].1, "early");
             assert_eq!(fired[1].1, "late");
-            let settle_end = events
-                .iter()
-                .find(|m| m.1 == "settle_end")
-                .expect("settle_end")
-                .0;
-            assert!(
-                fired[0].0 >= settle_end + 0.1 - 1e-6,
-                "{fired:?} {settle_end}"
-            );
-            assert!(
-                fired[1].0 >= settle_end + 0.3 - 1e-6,
-                "{fired:?} {settle_end}"
-            );
+            let settle_end = events.iter().find(|m| m.1 == "settle_end").expect("settle_end").0;
+            assert!(fired[0].0 >= settle_end + 0.1 - 1e-6, "{fired:?} {settle_end}");
+            assert!(fired[1].0 >= settle_end + 0.3 - 1e-6, "{fired:?} {settle_end}");
         }
     }
 
@@ -19401,10 +16938,7 @@ mod tests {
         assert_eq!(request.duration_s, 4.0);
         assert_eq!(request.frequency_hz, 1.0);
         let norm = request.axis_world.iter().map(|v| v * v).sum::<f64>().sqrt();
-        assert!(
-            (norm - 1.0).abs() < 1e-9 && request.axis_world[2] == 0.0,
-            "{request:?}"
-        );
+        assert!((norm - 1.0).abs() < 1e-9 && request.axis_world[2] == 0.0, "{request:?}");
         assert!(request.amplitude > 0.0);
         assert_eq!(tape.rows_of(VIBRATION_TABLE).len(), 1);
         assert_eq!(tape.rows_of(VIBRATION_SUMMARY_TABLE).len(), 1);
@@ -19439,8 +16973,7 @@ mod tests {
         let error = run_with_hooks(&c, &mut mock, "train", &[1], &rid(), None, None).unwrap_err();
         assert!(error.to_string().contains("apply_event"), "{error}");
         let mut apply = |_: &ScheduledAction| -> Result<(), TrainerError> { Ok(()) };
-        let error = run_with_hooks(&c, &mut mock, "test", &[1], &rid(), None, Some(&mut apply))
-            .unwrap_err();
+        let error = run_with_hooks(&c, &mut mock, "test", &[1], &rid(), None, Some(&mut apply)).unwrap_err();
         assert!(error.to_string().contains("scheduled events"), "{error}");
         assert_eq!(mock.count("reset_episode"), 0);
     }
@@ -19451,11 +16984,8 @@ mod tests {
         c.settle_s = 0.0;
         c.scheduled_events = vec![event(0.0, "evt")];
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
-        let mut apply = |_: &ScheduledAction| -> Result<(), TrainerError> {
-            Err(TrainerError::Runtime("mapping not found".to_string()))
-        };
-        let error = run_with_hooks(&c, &mut mock, "train", &[1], &rid(), None, Some(&mut apply))
-            .unwrap_err();
+        let mut apply = |_: &ScheduledAction| -> Result<(), TrainerError> { Err(TrainerError::Runtime("mapping not found".to_string())) };
+        let error = run_with_hooks(&c, &mut mock, "train", &[1], &rid(), None, Some(&mut apply)).unwrap_err();
         assert!(error.to_string().contains("mapping not found"), "{error}");
     }
 
@@ -19464,10 +16994,7 @@ mod tests {
         let mut c = criterion_for(2, 0.05);
         for bad in [-0.1, f64::NAN, f64::INFINITY] {
             c.scheduled_events = vec![event(bad, "evt")];
-            assert!(
-                c.validate().unwrap_err().to_string().contains("at_s"),
-                "{bad}"
-            );
+            assert!(c.validate().unwrap_err().to_string().contains("at_s"), "{bad}");
         }
         c.scheduled_events = vec![event(1.0, "  ")];
         assert!(c.validate().unwrap_err().to_string().contains("label"));
@@ -19523,16 +17050,12 @@ mod tests {
     #[test]
     fn measure_request_sends_actuators_only_when_asked() {
         let mut c = criterion_for(2, 0.05);
-        assert!(
-            measure_request_body(&measure_request(&c, &generic_body_info()))
-                .get("actuators")
-                .is_none()
-        );
-        assert!(
-            measure_request_body(&measure_request(&c, &generic_body_info()))
-                .get("actuator_force")
-                .is_none()
-        );
+        assert!(measure_request_body(&measure_request(&c, &generic_body_info()))
+            .get("actuators")
+            .is_none());
+        assert!(measure_request_body(&measure_request(&c, &generic_body_info()))
+            .get("actuator_force")
+            .is_none());
         c.record_actuators = true;
         let body = measure_request_body(&measure_request(&c, &generic_body_info()));
         assert_eq!(body["actuators"], serde_json::json!(true));
@@ -19556,12 +17079,7 @@ mod tests {
         seeds: &[u64],
         from: &crate::resume::ResumeFrom,
         pause_at_attempt_start: Option<usize>,
-    ) -> (
-        BalancePhaseReport,
-        crate::resume::ResumeExport,
-        Vec<String>,
-        Vec<String>,
-    ) {
+    ) -> (BalancePhaseReport, crate::resume::ResumeExport, Vec<String>, Vec<String>) {
         balance_segment_with_fault(c, seeds, from, pause_at_attempt_start, None)
     }
 
@@ -19573,17 +17091,11 @@ mod tests {
         from: &crate::resume::ResumeFrom,
         pause_at_attempt_start: Option<usize>,
         fail_measure_at: Option<usize>,
-    ) -> (
-        BalancePhaseReport,
-        crate::resume::ResumeExport,
-        Vec<String>,
-        Vec<String>,
-    ) {
+    ) -> (BalancePhaseReport, crate::resume::ResumeExport, Vec<String>, Vec<String>) {
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         if let Some(at) = fail_measure_at {
             mock.failures = Some(Box::new(move |kind, n| {
-                (kind == "measure" && n == at as u32)
-                    .then(|| TrainerError::Transient("HTTP 503 busy".to_string()))
+                (kind == "measure" && n == at as u32).then(|| TrainerError::Transient("HTTP 503 busy".to_string()))
             }));
         }
         let mut tape = RecordingRunDataSink::default();
@@ -19627,88 +17139,49 @@ mod tests {
             memory_counters: None,
             reset_latch: None,
         };
-        let (report, export) = run_balance_phase_from(
-            &mut run,
-            from,
-            &mut mock,
-            &mut |_| Ok(()),
-            &mut events,
-            &cancel,
-        )
-        .expect("segment");
+        let (report, export) = run_balance_phase_from(&mut run, from, &mut mock, &mut |_| Ok(()), &mut events, &cancel).expect("segment");
         drop(run);
-        let indices = tape
-            .rows_of("attempts")
-            .iter()
-            .map(|row| format!("{:?}", row[1]))
-            .collect();
+        let indices = tape.rows_of("attempts").iter().map(|row| format!("{:?}", row[1])).collect();
         (report, export, applied, indices)
     }
 
     /// Splits a run at `pause_at` (the attempt in which the pause is asked) and checks it
     /// against the unsplit run.
-    fn assert_balance_split_equals_unsplit(
-        c: &BalanceFeetCriterion,
-        pause_at: usize,
-        expected_units: u64,
-    ) {
+    fn assert_balance_split_equals_unsplit(c: &BalanceFeetCriterion, pause_at: usize, expected_units: u64) {
         assert_balance_split_with_fault(c, pause_at, Some(expected_units), None);
     }
 
     /// `assert_balance_split_equals_unsplit` with a link fault in the first segment (and in the
     /// unsplit run): the last segment's report must hold the discards, the assist timeline and
     /// the deviation timeline of the whole run.
-    fn assert_balance_split_with_fault(
-        c: &BalanceFeetCriterion,
-        pause_at: usize,
-        expected_units: Option<u64>,
-        fault: Option<usize>,
-    ) {
+    fn assert_balance_split_with_fault(c: &BalanceFeetCriterion, pause_at: usize, expected_units: Option<u64>, fault: Option<usize>) {
         use crate::resume::ResumeFrom;
         let seeds: Vec<u64> = (1..=6).collect();
-        let (unsplit, unsplit_export, unsplit_applied, unsplit_indices) =
-            balance_segment_with_fault(c, &seeds, &ResumeFrom::default(), None, fault);
+        let (unsplit, unsplit_export, unsplit_applied, unsplit_indices) = balance_segment_with_fault(c, &seeds, &ResumeFrom::default(), None, fault);
         assert!(!unsplit_export.partial);
         assert_eq!(unsplit_export.units_done, 6);
 
-        let (first, first_export, first_applied, first_indices) = balance_segment_with_fault(
-            c,
-            &seeds,
-            &ResumeFrom::default().at_boundary(),
-            Some(pause_at),
-            fault,
-        );
-        assert!(
-            first.skipped && first_export.partial,
-            "paused segment is partial"
-        );
+        let (first, first_export, first_applied, first_indices) =
+            balance_segment_with_fault(c, &seeds, &ResumeFrom::default().at_boundary(), Some(pause_at), fault);
+        assert!(first.skipped && first_export.partial, "paused segment is partial");
         if let Some(units) = expected_units {
             assert_eq!(first_export.units_done, units);
         }
         // The state survives a JSON round trip, as it does through the saved cursor.
         let saved = serde_json::to_string(&first_export).unwrap();
         let export: crate::resume::ResumeExport = serde_json::from_str(&saved).unwrap();
-        let (second, second_export, second_applied, second_indices) =
-            balance_segment(c, &seeds, &ResumeFrom::from_export(&export), None);
+        let (second, second_export, second_applied, second_indices) = balance_segment(c, &seeds, &ResumeFrom::from_export(&export), None);
         assert!(!second_export.partial);
         assert_eq!(second_export.units_done, 6);
 
         // Same attempts in the same order, probes included, with the same support levels.
-        let merged: Vec<_> = first
-            .attempts
-            .iter()
-            .chain(&second.attempts)
-            .cloned()
-            .collect();
+        let merged: Vec<_> = first.attempts.iter().chain(&second.attempts).cloned().collect();
         assert_eq!(merged, unsplit.attempts);
         // Attempt indices continue across the segments.
         let merged_indices: Vec<_> = first_indices.into_iter().chain(second_indices).collect();
         assert_eq!(merged_indices, unsplit_indices);
         // The schedule continues too: events fire once per attempt in every segment.
-        assert_eq!(
-            first_applied.len() + second_applied.len(),
-            unsplit_applied.len()
-        );
+        assert_eq!(first_applied.len() + second_applied.len(), unsplit_applied.len());
         assert_eq!(second.support_level_next, unsplit.support_level_next);
         assert_eq!(second.adaptive_state_next, unsplit.adaptive_state_next);
         assert_eq!(second_export.engine_state, unsplit_export.engine_state);
@@ -19722,18 +17195,8 @@ mod tests {
     fn balance_split_at_every_attempt_keeps_discards_and_timelines() {
         let mut c = pause_criterion();
         c.support_mode = AssistMode::Adaptive;
-        let (unsplit, _, _, _) = balance_segment_with_fault(
-            &c,
-            &(1..=6).collect::<Vec<u64>>(),
-            &crate::resume::ResumeFrom::default(),
-            None,
-            Some(8),
-        );
-        assert_eq!(
-            unsplit.discarded_attempts.len(),
-            1,
-            "the fault discards one"
-        );
+        let (unsplit, _, _, _) = balance_segment_with_fault(&c, &(1..=6).collect::<Vec<u64>>(), &crate::resume::ResumeFrom::default(), None, Some(8));
+        assert_eq!(unsplit.discarded_attempts.len(), 1, "the fault discards one");
         assert!(!unsplit.assist_timeline.is_empty());
         assert!(unsplit.deviation_assist.is_some());
         for pause_at in 1..=5 {
@@ -19780,14 +17243,7 @@ mod tests {
             c
         };
         let mut delivered = Vec::new();
-        adaptive_train(
-            &c,
-            mock,
-            seeds,
-            None,
-            BalanceRewardPolicy::Affect,
-            &mut delivered,
-        );
+        adaptive_train(&c, mock, seeds, None, BalanceRewardPolicy::Affect, &mut delivered);
         delivered
     }
 
@@ -19804,11 +17260,7 @@ mod tests {
         let (_, mut mock) = episode_source_setup(Some(5));
         let delivered = env_rewards(&mut mock, &[1]);
         assert_eq!(full(&delivered, AffectChannel::Pain), 1, "{delivered:?}");
-        assert_eq!(
-            full(&delivered, AffectChannel::Pleasure),
-            0,
-            "{delivered:?}"
-        );
+        assert_eq!(full(&delivered, AffectChannel::Pleasure), 0, "{delivered:?}");
     }
 
     #[test]
@@ -19817,11 +17269,7 @@ mod tests {
         mock.env_truncates = true;
         let delivered = env_rewards(&mut mock, &[1]);
         assert_eq!(full(&delivered, AffectChannel::Pain), 0, "{delivered:?}");
-        assert_eq!(
-            full(&delivered, AffectChannel::Pleasure),
-            0,
-            "{delivered:?}"
-        );
+        assert_eq!(full(&delivered, AffectChannel::Pleasure), 0, "{delivered:?}");
     }
 
     #[test]
@@ -19829,11 +17277,7 @@ mod tests {
         // The environment ends at 30 bursts, past the 20 that make hold_s.
         let (_, mut mock) = episode_source_setup(Some(30));
         let delivered = env_rewards(&mut mock, &[1]);
-        assert_eq!(
-            full(&delivered, AffectChannel::Pleasure),
-            1,
-            "{delivered:?}"
-        );
+        assert_eq!(full(&delivered, AffectChannel::Pleasure), 1, "{delivered:?}");
         assert_eq!(full(&delivered, AffectChannel::Pain), 0, "{delivered:?}");
     }
 
@@ -19842,11 +17286,7 @@ mod tests {
         let (_, mut mock) = episode_source_setup(Some(8));
         mock.env_latch_at = Some(3);
         let delivered = env_rewards(&mut mock, &[1]);
-        assert_eq!(
-            full(&delivered, AffectChannel::Pleasure),
-            1,
-            "{delivered:?}"
-        );
+        assert_eq!(full(&delivered, AffectChannel::Pleasure), 1, "{delivered:?}");
         assert_eq!(full(&delivered, AffectChannel::Pain), 0, "{delivered:?}");
     }
 
@@ -19863,18 +17303,10 @@ mod tests {
         s.support_level = Some(0.8);
         let mut held = EnvTerminalReward::new(true);
         let hold_bursts = (c.hold_s / c.burst_period_s).ceil() as u32 + 1;
-        assert!(held
-            .on_sample(&s, None, Some(&env), hold_bursts, &c)
-            .is_empty());
+        assert!(held.on_sample(&s, None, Some(&env), hold_bursts, &c).is_empty());
         // The attempt then runs to the environment's end: no Pain either.
         assert!(held
-            .on_sample(
-                &s,
-                Some(&BalanceAttemptOutcome::EnvEnded),
-                Some(&env),
-                hold_bursts + 5,
-                &c
-            )
+            .on_sample(&s, Some(&BalanceAttemptOutcome::EnvEnded), Some(&env), hold_bursts + 5, &c)
             .is_empty());
         // The other policies still pay 1 - support.
         let mut other = EnvTerminalReward::new(false);
@@ -19887,13 +17319,7 @@ mod tests {
         let mut terminal = EnvTerminalReward::default();
         let c = criterion_for(2, 0.05);
         assert!(terminal
-            .on_sample(
-                &sample(1, 1, 0.0),
-                Some(&BalanceAttemptOutcome::EnvEnded),
-                None,
-                40,
-                &c
-            )
+            .on_sample(&sample(1, 1, 0.0), Some(&BalanceAttemptOutcome::EnvEnded), None, 40, &c)
             .is_empty());
     }
 
@@ -19913,12 +17339,7 @@ mod tests {
     }
 
     /// Feed `bursts` upright bursts of 0.05 s at `support`; the burst numbers that paid.
-    fn pay_bursts(
-        reward: &mut BalanceOwnAverageReward,
-        c: &BalanceFeetCriterion,
-        bursts: u32,
-        support: f64,
-    ) -> Vec<(u32, f64)> {
+    fn pay_bursts(reward: &mut BalanceOwnAverageReward, c: &BalanceFeetCriterion, bursts: u32, support: f64) -> Vec<(u32, f64)> {
         let mut paid = Vec::new();
         for burst in 1..=bursts {
             let mut s = sample(u64::from(burst), 1, 0.0);
@@ -20009,27 +17430,16 @@ mod tests {
         let mut small = c.clone();
         small.own_average_window = 2;
         small.own_average_warmup = 1;
-        assert_eq!(
-            RewardHistoryState::resume(&small, Some(back.clone())).own_share_s,
-            vec![4.0, 5.0]
-        );
+        assert_eq!(RewardHistoryState::resume(&small, Some(back.clone())).own_share_s, vec![4.0, 5.0]);
         // Another definition (a different height fraction or contact set) clears it.
         let mut other = c.clone();
         other.min_height_fraction = 0.5;
-        assert!(RewardHistoryState::resume(&other, Some(back.clone()))
-            .own_share_s
-            .is_empty());
+        assert!(RewardHistoryState::resume(&other, Some(back.clone())).own_share_s.is_empty());
         let mut fewer = c.clone();
         fewer.contact_bodies.pop();
-        assert!(RewardHistoryState::resume(&fewer, Some(back))
-            .own_share_s
-            .is_empty());
+        assert!(RewardHistoryState::resume(&fewer, Some(back)).own_share_s.is_empty());
         // A state with no definition is dropped, and none starts empty.
-        assert!(
-            RewardHistoryState::resume(&c, Some(RewardHistoryState::default()))
-                .own_share_s
-                .is_empty()
-        );
+        assert!(RewardHistoryState::resume(&c, Some(RewardHistoryState::default())).own_share_s.is_empty());
         assert!(RewardHistoryState::resume(&c, None).own_share_s.is_empty());
     }
 
@@ -20041,14 +17451,7 @@ mod tests {
         c.support_start = 0.0;
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         let mut delivered = Vec::new();
-        let report = adaptive_train(
-            &c,
-            &mut mock,
-            &[1, 2, 3],
-            None,
-            BalanceRewardPolicy::BeatAverage,
-            &mut delivered,
-        );
+        let report = adaptive_train(&c, &mut mock, &[1, 2, 3], None, BalanceRewardPolicy::BeatAverage, &mut delivered);
         let kept = report.reward_history_next.expect("history");
         assert_eq!(kept.own_share_s.len(), 2, "window caps it: {kept:?}");
         assert!(kept.own_share_s.iter().all(|t| *t > 0.0));
@@ -20060,14 +17463,8 @@ mod tests {
 
     #[test]
     fn beat_average_has_a_mode_name_an_id_and_validates_its_fields() {
-        assert_eq!(
-            BalanceRewardPolicy::from_mode("beat_average"),
-            Some(BalanceRewardPolicy::BeatAverage)
-        );
-        assert_eq!(
-            BalanceRewardPolicy::BeatAverage.policy_id(),
-            BalanceOwnAverageReward::policy_id()
-        );
+        assert_eq!(BalanceRewardPolicy::from_mode("beat_average"), Some(BalanceRewardPolicy::BeatAverage));
+        assert_eq!(BalanceRewardPolicy::BeatAverage.policy_id(), BalanceOwnAverageReward::policy_id());
         let c = criterion_for(2, 0.05);
         assert_eq!(
             (
@@ -20139,14 +17536,7 @@ mod tests {
                 memory_counters: None,
                 reset_latch: None,
             };
-            run_balance_phase(
-                &mut run,
-                mock,
-                &mut |_| Ok(()),
-                &mut events,
-                &CancelToken::new(),
-            )
-            .expect("phase")
+            run_balance_phase(&mut run, mock, &mut |_| Ok(()), &mut events, &CancelToken::new()).expect("phase")
         };
         (report, delivered)
     }
@@ -20180,21 +17570,11 @@ mod tests {
         assert_eq!(sized.load_from_foot_force(0.0), 0.0);
         assert!((sized.load_from_foot_force(TEST_WEIGHT_N * 0.25) - 0.25).abs() < 1e-12);
         assert_eq!(sized.load_from_foot_force(-5.0), 0.0, "clamped");
-        assert_eq!(
-            sized.load_from_foot_force(3.0 * TEST_WEIGHT_N),
-            1.0,
-            "clamped"
-        );
+        assert_eq!(sized.load_from_foot_force(3.0 * TEST_WEIGHT_N), 1.0, "clamped");
         let mut bad = c.clone();
         bad.harness_sag_fraction = 0.0;
         assert!(bad.validate().is_err());
-        assert!(size_harness(
-            &sizing_inputs(&generic_body_info(), "torso", 0.14).unwrap(),
-            0.0,
-            0.1,
-            &c
-        )
-        .is_err());
+        assert!(size_harness(&sizing_inputs(&generic_body_info(), "torso", 0.14).unwrap(), 0.0, 0.1, &c).is_err());
     }
 
     #[test]
@@ -20247,10 +17627,7 @@ mod tests {
             BalanceRewardPolicy::from_mode("lowering_harness"),
             Some(BalanceRewardPolicy::LoweringHarness)
         );
-        assert_eq!(
-            BalanceRewardPolicy::LoweringHarness.policy_id(),
-            "reward.balance-lowering-harness.v1"
-        );
+        assert_eq!(BalanceRewardPolicy::LoweringHarness.policy_id(), "reward.balance-lowering-harness.v1");
     }
 
     const HARNESS_DT: f64 = 0.05;
@@ -20299,10 +17676,7 @@ mod tests {
             prev = s.anchor_up_m;
             last = s.anchor_up_m;
         }
-        assert!(
-            first_inc.unwrap() < lift_m * 0.01,
-            "smooth start: {first_inc:?}"
-        );
+        assert!(first_inc.unwrap() < lift_m * 0.01, "smooth start: {first_inc:?}");
         assert!((last - (hook + lift_m)).abs() < 1e-12, "{last}");
         // Wait: harness_settle_s with no move.
         for _ in 0..9 {
@@ -20388,10 +17762,7 @@ mod tests {
                 earned_at = Some(i);
             }
         }
-        assert!(
-            matches!(earned_at, Some(i) if (3..=5).contains(&i)),
-            "{earned_at:?}"
-        );
+        assert!(matches!(earned_at, Some(i) if (3..=5).contains(&i)), "{earned_at:?}");
         assert!((run.state.load_target - 0.25).abs() < 1e-12);
         assert!((run.level() - 0.75).abs() < 1e-12);
         // Lowering resumes toward the next target, lower-only.
@@ -20402,11 +17773,7 @@ mod tests {
         harness_to_down(&mut again, &sized, &c);
         let mut earned = 0;
         for _ in 0..16 {
-            earned += usize::from(
-                again
-                    .step(&sized, &c, HARNESS_DT, 0.1, 0.0, TEST_WEIGHT_N * 0.2)
-                    .step_earned,
-            );
+            earned += usize::from(again.step(&sized, &c, HARNESS_DT, 0.1, 0.0, TEST_WEIGHT_N * 0.2).step_earned);
         }
         assert_eq!(earned, 1, "load exactly at the target holds");
     }
@@ -20463,10 +17830,7 @@ mod tests {
         }
         assert_eq!(run.state.anchor_up_m, before);
         let s = run.step(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0);
-        assert!(
-            s.anchor_moved && s.anchor_up_m < before,
-            "lowers again once the torso is up"
-        );
+        assert!(s.anchor_moved && s.anchor_up_m < before, "lowers again once the torso is up");
     }
 
     #[test]
@@ -20476,12 +17840,7 @@ mod tests {
         let before = sized.d_up;
         assert_eq!(sized.effective_mass_kg, None);
         let resized = sized.with_effective_mass(sized.mass_kg / 4.0);
-        assert!(
-            (resized.d_up - before / 2.0).abs() < 1e-9,
-            "{} vs {}",
-            resized.d_up,
-            before
-        );
+        assert!((resized.d_up - before / 2.0).abs() < 1e-9, "{} vs {}", resized.d_up, before);
         assert_eq!(resized.k_up, sized.k_up);
         // Bounded by the whole-body mass, and a bad reading changes nothing.
         let capped = sized.with_effective_mass(sized.mass_kg * 10.0);
@@ -20500,10 +17859,7 @@ mod tests {
         // 0.1 = 10% > 5%), repeatedly.
         for _ in 0..5 {
             for _ in 0..9 {
-                assert!(
-                    !run.step(&sized, &c, HARNESS_DT, 0.1, 1.0, TEST_WEIGHT_N * 0.7)
-                        .step_earned
-                );
+                assert!(!run.step(&sized, &c, HARNESS_DT, 0.1, 1.0, TEST_WEIGHT_N * 0.7).step_earned);
             }
             let sag = run.step(&sized, &c, HARNESS_DT, 0.09, 1.0, TEST_WEIGHT_N * 0.7);
             assert!(!sag.step_earned);
@@ -20523,13 +17879,9 @@ mod tests {
         assert_eq!((g.k_rot, g.d_rot, g.gravity_comp), (0.0, 0.0, 0.0));
         let mut ladder = c.clone();
         ladder.support_mode = AssistMode::Ladder;
-        assert!(
-            gains_for(&inputs, &ladder).k_rot > 0.0,
-            "other modes keep the torque"
-        );
+        assert!(gains_for(&inputs, &ladder).k_rot > 0.0, "other modes keep the torque");
         let sized = harness_sizing_of(&c, 0.1);
-        let k = HARNESS_HORIZ_STIFFNESS_FACTOR * HARNESS_HORIZ_FORCE_FRACTION * TEST_WEIGHT_N
-            / HARNESS_HORIZ_MAX_OFFSET_M;
+        let k = HARNESS_HORIZ_STIFFNESS_FACTOR * HARNESS_HORIZ_FORCE_FRACTION * TEST_WEIGHT_N / HARNESS_HORIZ_MAX_OFFSET_M;
         assert!((sized.k_horiz - k).abs() < 1e-9);
         // A lateral force of 0.1 x weight moves the point at most 1 cm.
         assert!(HARNESS_HORIZ_FORCE_FRACTION * TEST_WEIGHT_N / sized.k_horiz <= 0.01 + 1e-12);
@@ -20540,10 +17892,7 @@ mod tests {
         let open = &mock.harness_sets[0];
         assert_eq!(open["k_rot"].as_f64(), Some(0.0), "{open}");
         assert_eq!(open["d_rot"].as_f64(), Some(0.0), "{open}");
-        assert!(
-            (open["k_horiz"].as_f64().unwrap() - k).abs() < 1e-9,
-            "{open}"
-        );
+        assert!((open["k_horiz"].as_f64().unwrap() - k).abs() < 1e-9, "{open}");
         assert!((open["d_horiz"].as_f64().unwrap() - sized.d_horiz).abs() < 1e-9);
         assert!(mock
             .harness_updates
@@ -20649,10 +17998,7 @@ mod tests {
             let s = run.step(&sized, &c, HARNESS_DT, height, tilt, TEST_WEIGHT_N * 0.3);
             steps += usize::from(s.step_earned);
         }
-        assert_eq!(
-            steps, 0,
-            "no clean 0.5 s window in 12-burst cycles with 2 bad bursts"
-        );
+        assert_eq!(steps, 0, "no clean 0.5 s window in 12-burst cycles with 2 bad bursts");
     }
 
     /// Anchors the mock was sent: rising to the lift's top, then only lowering.
@@ -20665,10 +18011,7 @@ mod tests {
             .map(|(i, _)| i)
             .unwrap();
         assert!((anchors[peak] - top).abs() < 1e-9, "{anchors:?}");
-        assert!(
-            anchors[..=peak].windows(2).all(|w| w[1] >= w[0] - 1e-12),
-            "{anchors:?}"
-        );
+        assert!(anchors[..=peak].windows(2).all(|w| w[1] >= w[0] - 1e-12), "{anchors:?}");
         assert!(
             anchors[peak..]
                 .windows(2)
@@ -20683,41 +18026,24 @@ mod tests {
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         // The feet carry nothing for the first 2 s (hanging, then the lowering), then the legs
         // carry 25% of the weight: the first target (the floor, 0.2) is reached and held.
-        mock.foot_force_script = Some(Box::new(|_, seconds| {
-            if seconds < 2.0 {
-                0.0
-            } else {
-                TEST_WEIGHT_N * 0.25
-            }
-        }));
+        mock.foot_force_script = Some(Box::new(|_, seconds| if seconds < 2.0 { 0.0 } else { TEST_WEIGHT_N * 0.25 }));
         let (report, delivered) = train_with_harness(&c, &mut mock, None, &[1]);
         let next = report.harness_state_next.expect("harness state");
         assert!(next.load_target >= 0.25 - 1e-12, "{next:?}");
         assert!((next.h_stand_m - 0.1).abs() < 1e-12, "{next:?}");
         assert!(
-            delivered
-                .iter()
-                .any(|s| s.channel == AffectChannel::Pleasure && s.magnitude == 1.0),
+            delivered.iter().any(|s| s.channel == AffectChannel::Pleasure && s.magnitude == 1.0),
             "{delivered:?}"
         );
         assert!(!delivered.iter().any(|s| s.channel == AffectChannel::Pain));
         // The reset carries the hook (h_reset + m g / k_up = 0.11); the updates lift to 0.115
         // once, then only lower.
         let open = &mock.harness_sets[0];
-        assert!(
-            (open["anchor_up_m"].as_f64().unwrap() - 0.11).abs() < 1e-9,
-            "{open}"
-        );
-        let anchors: Vec<f64> = mock
-            .harness_updates
-            .iter()
-            .map(|u| u["anchor_up_m"].as_f64().unwrap())
-            .collect();
+        assert!((open["anchor_up_m"].as_f64().unwrap() - 0.11).abs() < 1e-9, "{open}");
+        let anchors: Vec<f64> = mock.harness_updates.iter().map(|u| u["anchor_up_m"].as_f64().unwrap()).collect();
         assert_lift_then_lower_only(&anchors, 0.115, c.harness_seek_rate * 0.1 * 0.05);
         assert!(
-            mock.harness_updates
-                .iter()
-                .any(|u| (u["level"].as_f64().unwrap() - 0.75).abs() < 1e-9),
+            mock.harness_updates.iter().any(|u| (u["level"].as_f64().unwrap() - 0.75).abs() < 1e-9),
             "an update carries the new level"
         );
         assert_eq!(report.support_level_next, Some(1.0 - next.load_target));
@@ -20732,16 +18058,9 @@ mod tests {
         );
         // A hold never ends the attempt: it keeps practising to the cap.
         assert!(
-            report
-                .attempts
-                .iter()
-                .all(|a| a.outcome != BalanceAttemptOutcome::Success),
+            report.attempts.iter().all(|a| a.outcome != BalanceAttemptOutcome::Success),
             "{:?}",
-            report
-                .attempts
-                .iter()
-                .map(|a| a.outcome)
-                .collect::<Vec<_>>()
+            report.attempts.iter().map(|a| a.outcome).collect::<Vec<_>>()
         );
     }
 
@@ -20756,18 +18075,10 @@ mod tests {
             anchor_up_m: 0.0,
             body_key: 0,
         };
-        let (report, delivered) =
-            train_with_harness(&c, &mut mock, Some(SupportMode::ResumeHarness(state)), &[1]);
+        let (report, delivered) = train_with_harness(&c, &mut mock, Some(SupportMode::ResumeHarness(state)), &[1]);
         assert_eq!(report.harness_state_next.expect("state").load_target, 0.5);
-        assert!(
-            delivered.is_empty(),
-            "being held pays nothing: {delivered:?}"
-        );
-        let anchors: Vec<f64> = mock
-            .harness_updates
-            .iter()
-            .map(|u| u["anchor_up_m"].as_f64().unwrap())
-            .collect();
+        assert!(delivered.is_empty(), "being held pays nothing: {delivered:?}");
+        let anchors: Vec<f64> = mock.harness_updates.iter().map(|u| u["anchor_up_m"].as_f64().unwrap()).collect();
         assert_lift_then_lower_only(&anchors, 0.115, c.harness_seek_rate * 0.1 * 0.05);
     }
 
@@ -20796,14 +18107,8 @@ mod tests {
             memory_counters: None,
             reset_latch: None,
         };
-        let error = run_balance_phase(
-            &mut run,
-            &mut mock,
-            &mut |_| Ok(()),
-            &mut events,
-            &CancelToken::new(),
-        )
-        .expect_err("the harness needs the foot forces");
+        let error =
+            run_balance_phase(&mut run, &mut mock, &mut |_| Ok(()), &mut events, &CancelToken::new()).expect_err("the harness needs the foot forces");
         assert!(error.to_string().contains("normal_force_n"), "{error}");
     }
 
@@ -20817,9 +18122,7 @@ mod tests {
                 .map(|s| s.magnitude)
                 .collect()
         };
-        assert!(policy
-            .on_sample(&harness_sample_with(0.0, false), None)
-            .is_empty());
+        assert!(policy.on_sample(&harness_sample_with(0.0, false), None).is_empty());
         let onset = pains(policy.on_sample(&harness_sample_with(0.3, false), None));
         assert_eq!(onset, vec![0.3]);
         assert!(pains(policy.on_sample(&harness_sample_with(0.35, false), None)).is_empty());
@@ -20830,13 +18133,8 @@ mod tests {
         let deep = pains(policy.on_sample(&harness_sample_with(1.7, false), None));
         assert_eq!(deep, vec![1.0]);
         // Recovery, then a new sag pays at its onset again.
-        assert!(policy
-            .on_sample(&harness_sample_with(0.0, false), None)
-            .is_empty());
-        assert_eq!(
-            pains(policy.on_sample(&harness_sample_with(0.3, false), None)),
-            vec![0.3]
-        );
+        assert!(policy.on_sample(&harness_sample_with(0.0, false), None).is_empty());
+        assert_eq!(pains(policy.on_sample(&harness_sample_with(0.3, false), None)), vec![0.3]);
     }
 
     /// A `measure` reply with the torso (heading forward = +X, so lateral = +Y) and contact
@@ -20851,10 +18149,7 @@ mod tests {
             }),
         );
         for (name, pos) in feet {
-            bodies.insert(
-                (*name).to_string(),
-                serde_json::json!({"tilt_rad": 0.0, "pos": pos}),
-            );
+            bodies.insert((*name).to_string(), serde_json::json!({"tilt_rad": 0.0, "pos": pos}));
         }
         serde_json::from_value(serde_json::json!({
             "sim_time_s": 0.0, "physics_steps": 0, "bodies": bodies,
@@ -20864,10 +18159,7 @@ mod tests {
     }
 
     fn stance_names() -> Vec<String> {
-        ["foot_a", "foot_b", "foot_c", "foot_d"]
-            .iter()
-            .map(|n| n.to_string())
-            .collect()
+        ["foot_a", "foot_b", "foot_c", "foot_d"].iter().map(|n| n.to_string()).collect()
     }
 
     /// Two feet each side of the torso, 0.2 m apart (0.2 m reset width).
@@ -20885,8 +18177,7 @@ mod tests {
 
     #[test]
     fn stance_sides_split_by_the_sign_of_the_lateral_offset_at_the_reset_pose() {
-        let sides =
-            StanceSides::from_reset(&stance_names(), "torso", &reset_stance()).expect("sides");
+        let sides = StanceSides::from_reset(&stance_names(), "torso", &reset_stance()).expect("sides");
         assert_eq!(sides.side_a, vec!["foot_a", "foot_b"]);
         assert_eq!(sides.side_b, vec!["foot_c", "foot_d"]);
         let n = sides.n_width("torso", &reset_stance()).expect("n_width");
@@ -20933,10 +18224,7 @@ mod tests {
 
     #[test]
     fn stance_is_unavailable_when_a_side_is_empty_or_a_position_is_missing() {
-        let one_side = stance_reading(
-            [0.0, 0.0, 1.0],
-            &[("foot_a", [0.3, 0.1, 0.0]), ("foot_b", [-0.3, 0.2, 0.0])],
-        );
+        let one_side = stance_reading([0.0, 0.0, 1.0], &[("foot_a", [0.3, 0.1, 0.0]), ("foot_b", [-0.3, 0.2, 0.0])]);
         let names = &stance_names()[..2];
         assert!(StanceSides::from_reset(names, "torso", &one_side).is_err());
         let mut no_pos = serde_json::json!({
@@ -20965,11 +18253,7 @@ mod tests {
         let s = run.step_with_stance(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0, Some(0.5));
         assert_eq!(s.cross_frac, 0.0, "at the limit is not crossed");
         let s = run.step_with_stance(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0, Some(-0.25));
-        assert!(
-            (s.cross_frac - 0.75).abs() < 1e-12,
-            "(0.5+0.25)/1.0: {}",
-            s.cross_frac
-        );
+        assert!((s.cross_frac - 0.75).abs() < 1e-12, "(0.5+0.25)/1.0: {}", s.cross_frac);
         let s = run.step_with_stance(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0, Some(-3.0));
         assert_eq!(s.cross_frac, 1.0, "clamped");
         // Off by default: the same crossed width pays and pauses nothing.
@@ -20988,10 +18272,7 @@ mod tests {
         let before = run.state.anchor_up_m;
         for _ in 0..10 {
             let s = run.step_with_stance(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0, Some(-0.2));
-            assert!(
-                !s.anchor_moved && s.anchor_up_m == before,
-                "paused, never raised"
-            );
+            assert!(!s.anchor_moved && s.anchor_up_m == before, "paused, never raised");
         }
         // Uncrossed, lowering resumes.
         let s = run.step_with_stance(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0, Some(1.0));
@@ -21004,14 +18285,8 @@ mod tests {
             let force = TEST_WEIGHT_N * 0.4;
             let mut earned = false;
             for i in 0..40 {
-                let n = if Some(i) == cross_at {
-                    Some(-0.5)
-                } else {
-                    Some(1.0)
-                };
-                earned |= run
-                    .step_with_stance(&sized, &c, HARNESS_DT, 0.1, 0.0, force, n)
-                    .step_earned;
+                let n = if Some(i) == cross_at { Some(-0.5) } else { Some(1.0) };
+                earned |= run.step_with_stance(&sized, &c, HARNESS_DT, 0.1, 0.0, force, n).step_earned;
                 if earned {
                     return i;
                 }
@@ -21021,10 +18296,7 @@ mod tests {
         let clean = run_hold(None);
         assert!(clean < 40, "a clean hold earns a step: {clean}");
         let restarted = run_hold(Some(clean - 1));
-        assert!(
-            restarted > clean,
-            "a crossed sample restarts the window: {restarted} vs {clean}"
-        );
+        assert!(restarted > clean, "a crossed sample restarts the window: {restarted} vs {clean}");
     }
 
     #[test]
@@ -21047,22 +18319,12 @@ mod tests {
         assert!(pains(policy.on_sample(&cross(0.35), None)).is_empty());
         assert_eq!(pains(policy.on_sample(&cross(0.45), None)), vec![0.45]);
         assert!(policy.on_sample(&cross(0.0), None).is_empty());
-        assert_eq!(
-            pains(policy.on_sample(&cross(0.2), None)),
-            vec![0.2],
-            "a new crossing pays at onset"
-        );
+        assert_eq!(pains(policy.on_sample(&cross(0.2), None)), vec![0.2], "a new crossing pays at onset");
     }
 
     /// Drive a sag of `depth` (torso height m) for `bursts`, then stand again for `after` bursts;
     /// returns the samples.
-    fn sag_then_recover(
-        c: &BalanceFeetCriterion,
-        depth_m: f64,
-        bursts: usize,
-        after: usize,
-        cross_after: bool,
-    ) -> Vec<HarnessSample> {
+    fn sag_then_recover(c: &BalanceFeetCriterion, depth_m: f64, bursts: usize, after: usize, cross_after: bool) -> Vec<HarnessSample> {
         let sized = harness_sizing_of(c, 0.1);
         let mut run = harness_run_at(c, &sized, 0.0);
         harness_to_down(&mut run, &sized, c);
@@ -21082,29 +18344,16 @@ mod tests {
         let c = stance_criterion();
         // Drop 0.08/0.02 = 4 -> drop_frac 4 (capped at 1 for the relief).
         let samples = sag_then_recover(&c, 0.02, 6, 30, false);
-        let reliefs: Vec<f64> = samples
-            .iter()
-            .map(|s| s.relief)
-            .filter(|r| *r > 0.0)
-            .collect();
+        let reliefs: Vec<f64> = samples.iter().map(|s| s.relief).filter(|r| *r > 0.0).collect();
         assert_eq!(reliefs, vec![0.5], "once, 0.5 * min(1, max drop)");
         // The anchor stayed still from the sag to the relief.
         let first_sag = samples.iter().position(|s| s.drop_frac > 0.0).unwrap();
         let paid = samples.iter().position(|s| s.relief > 0.0).unwrap();
-        assert!(
-            paid >= first_sag + 6 + 4,
-            "freeze_s of standing first: {paid}"
-        );
-        assert!(samples[first_sag..=paid]
-            .windows(2)
-            .all(|w| w[1].anchor_up_m == w[0].anchor_up_m));
+        assert!(paid >= first_sag + 6 + 4, "freeze_s of standing first: {paid}");
+        assert!(samples[first_sag..=paid].windows(2).all(|w| w[1].anchor_up_m == w[0].anchor_up_m));
         // A shallow sag (drop_frac 0.5) pays 0.25.
         let shallow = sag_then_recover(&c, 0.09, 4, 30, false);
-        let paid: Vec<f64> = shallow
-            .iter()
-            .map(|s| s.relief)
-            .filter(|r| *r > 0.0)
-            .collect();
+        let paid: Vec<f64> = shallow.iter().map(|s| s.relief).filter(|r| *r > 0.0).collect();
         assert_eq!(paid.len(), 1);
         assert!((paid[0] - 0.25).abs() < 1e-9, "{paid:?}");
         // Crossed after the sag: no relief while crossed.
@@ -21115,10 +18364,7 @@ mod tests {
         let none = sag_then_recover(&off, 0.02, 6, 30, false);
         assert!(none.iter().all(|s| s.relief == 0.0));
         let moved_after = none.iter().skip(6).filter(|s| s.anchor_moved).count();
-        assert!(
-            moved_after > 20,
-            "lowering resumes at once without relief: {moved_after}"
-        );
+        assert!(moved_after > 20, "lowering resumes at once without relief: {moved_after}");
     }
 
     #[test]
@@ -21139,19 +18385,12 @@ mod tests {
                 }
             }
             assert!(pleasure > 0.0, "depth {depth_m}: relief paid");
-            assert!(
-                pleasure < pain,
-                "depth {depth_m}: relief {pleasure} vs pain {pain}"
-            );
+            assert!(pleasure < pain, "depth {depth_m}: relief {pleasure} vs pain {pain}");
         }
     }
 
     /// Cross for `bursts` at width `n_cross`, then stand uncrossed for `after` bursts.
-    fn cross_then_uncross(
-        c: &BalanceFeetCriterion,
-        widths: &[f64],
-        after: usize,
-    ) -> Vec<HarnessSample> {
+    fn cross_then_uncross(c: &BalanceFeetCriterion, widths: &[f64], after: usize) -> Vec<HarnessSample> {
         let sized = harness_sizing_of(c, 0.1);
         let mut run = harness_run_at(c, &sized, 0.0);
         harness_to_down(&mut run, &sized, c);
@@ -21172,11 +18411,7 @@ mod tests {
         let sized = harness_sizing_of(&c, 0.1);
         let mut run = harness_run_at(&c, &sized, 0.0);
         let s = run.step_with_stance(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0, Some(0.05));
-        assert_eq!(
-            (s.n_width, s.cross_frac),
-            (Some(0.05), 0.0),
-            "close but not swapped"
-        );
+        assert_eq!((s.n_width, s.cross_frac), (Some(0.05), 0.0), "close but not swapped");
         let s = run.step_with_stance(&sized, &c, HARNESS_DT, 0.1, 0.0, 0.0, Some(-0.25));
         assert!((s.cross_frac - 0.5).abs() < 1e-12, "{}", s.cross_frac);
     }
@@ -21191,29 +18426,16 @@ mod tests {
         assert_eq!(paid[0].relief_kind, Some(ReliefKind::Uncross));
         let first_ok = samples.iter().position(|s| s.cross_frac == 0.0).unwrap();
         let at = samples.iter().position(|s| s.relief > 0.0).unwrap();
-        assert!(
-            at >= first_ok + 4,
-            "freeze_s of uncrossed width first: {at} vs {first_ok}"
-        );
+        assert!(at >= first_ok + 4, "freeze_s of uncrossed width first: {at} vs {first_ok}");
         // Never paid while crossed; a sag relief is tagged as such.
         assert!(samples[..first_ok].iter().all(|s| s.relief == 0.0));
         let sag = sag_then_recover(&c, 0.02, 6, 30, false);
-        assert!(sag
-            .iter()
-            .filter(|s| s.relief > 0.0)
-            .all(|s| s.relief_kind == Some(ReliefKind::Sag)));
+        assert!(sag.iter().filter(|s| s.relief > 0.0).all(|s| s.relief_kind == Some(ReliefKind::Sag)));
         // Off with relief 0.
         let off = cross_then_uncross(&harness_criterion(), &[-0.25; 6], 30);
-        assert!(off
-            .iter()
-            .all(|s| s.relief == 0.0 && s.relief_kind.is_none()));
+        assert!(off.iter().all(|s| s.relief == 0.0 && s.relief_kind.is_none()));
         // Net-negative against the episode's first cross Pain, whatever the depth.
-        for widths in [
-            vec![0.45, 0.4, 0.3, -0.5],
-            vec![0.49],
-            vec![-3.0; 3],
-            vec![0.2, 0.0, -0.25, 0.1],
-        ] {
+        for widths in [vec![0.45, 0.4, 0.3, -0.5], vec![0.49], vec![-3.0; 3], vec![0.2, 0.0, -0.25, 0.1]] {
             let mut policy = BalanceHarnessReward::new();
             let (mut first_pain, mut relief) = (None, 0.0);
             for s in cross_then_uncross(&c, &widths, 30) {
@@ -21230,10 +18452,7 @@ mod tests {
                 }
             }
             let first = first_pain.expect("a crossing pays Pain");
-            assert!(
-                relief > 0.0 && relief < first,
-                "{widths:?}: relief {relief} vs first Pain {first}"
-            );
+            assert!(relief > 0.0 && relief < first, "{widths:?}: relief {relief} vs first Pain {first}");
         }
     }
 
@@ -21244,32 +18463,18 @@ mod tests {
         s.harness.as_mut().unwrap().relief = 0.3;
         let signals = policy.on_sample(&s, None);
         assert_eq!(signals.len(), 1);
-        assert_eq!(
-            (signals[0].channel, signals[0].magnitude),
-            (AffectChannel::Pleasure, 0.3)
-        );
+        assert_eq!((signals[0].channel, signals[0].magnitude), (AffectChannel::Pleasure, 0.3));
     }
 
     #[test]
     fn stance_defaults_are_off_and_the_settings_are_validated() {
         let c = BalanceFeetCriterion::new("torso", contact_names(2), "top", 15.0, 1.0, 3.0);
-        assert_eq!(
-            (c.harness_stance_min_fraction, c.harness_relief_pleasure),
-            (None, 0.0)
-        );
+        assert_eq!((c.harness_stance_min_fraction, c.harness_relief_pleasure), (None, 0.0));
         assert!(c.validate_harness().is_ok());
         let mut zero = c.clone();
         zero.harness_stance_min_fraction = Some(0.0);
-        assert!(
-            zero.validate_harness().is_ok(),
-            "0.0 is a threshold, not off"
-        );
-        for (min, relief) in [
-            (Some(1.0), 0.0),
-            (Some(-0.1), 0.0),
-            (None, 1.0),
-            (None, -0.5),
-        ] {
+        assert!(zero.validate_harness().is_ok(), "0.0 is a threshold, not off");
+        for (min, relief) in [(Some(1.0), 0.0), (Some(-0.1), 0.0), (None, 1.0), (None, -0.5)] {
             let mut bad = c.clone();
             bad.harness_stance_min_fraction = min;
             bad.harness_relief_pleasure = relief;
@@ -21319,24 +18524,10 @@ mod tests {
             memory_counters: None,
             reset_latch: None,
         };
-        run_balance_phase(
-            &mut run,
-            &mut mock,
-            &mut |_| Ok(()),
-            &mut events,
-            &CancelToken::new(),
-        )
-        .expect("phase");
+        run_balance_phase(&mut run, &mut mock, &mut |_| Ok(()), &mut events, &CancelToken::new()).expect("phase");
         drop(run);
-        assert!(
-            !delivered.iter().any(|s| s.channel == AffectChannel::Pain),
-            "{delivered:?}"
-        );
-        let unavailable = tape
-            .events
-            .iter()
-            .filter(|e| e.kind == "harness_stance_unavailable")
-            .count();
+        assert!(!delivered.iter().any(|s| s.channel == AffectChannel::Pain), "{delivered:?}");
+        let unavailable = tape.events.iter().filter(|e| e.kind == "harness_stance_unavailable").count();
         assert_eq!(unavailable, 1, "once per phase, not per attempt");
         for column in [
             "harness_n_width",
@@ -21353,10 +18544,7 @@ mod tests {
         assert!(!bursts.is_empty() && bursts.iter().all(|v| matches!(v, RunDataValue::Int(_))));
         for kind in ["attempt_start", "attempt_end", "harness_stance_unavailable"] {
             assert!(
-                tape.events
-                    .iter()
-                    .filter(|e| e.kind == kind)
-                    .all(|e| e.at.feagi_burst.is_some()),
+                tape.events.iter().filter(|e| e.kind == kind).all(|e| e.at.feagi_burst.is_some()),
                 "{kind} carries the burst counter read before it"
             );
         }
@@ -21385,8 +18573,7 @@ mod tests {
         let c = harness_criterion();
         let mut mock = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         mock.foot_force_script = Some(Box::new(|_, _| TEST_WEIGHT_N * 0.7));
-        let report = run_phase_with_mode(&c, &mut mock, "test", &[1, 2], SupportMode::Fixed(0.0))
-            .expect("test phase");
+        let report = run_phase_with_mode(&c, &mut mock, "test", &[1, 2], SupportMode::Fixed(0.0)).expect("test phase");
         assert!(mock.harness_sets.is_empty() && mock.harness_updates.is_empty());
         assert_eq!(mock.count("set_body_harness"), 0);
         // Every attempt's own spring (the quiet holds between them are held at the reset pose).
@@ -21425,10 +18612,7 @@ mod tests {
         assert_eq!(reloaded, saved);
         // The resumed run opens hooked, built from the saved standing height (not the one it
         // measures now), and keeps the saved target.
-        assert!(
-            reloaded.anchor_up_m > 0.0,
-            "the seeked anchor is saved: {reloaded:?}"
-        );
+        assert!(reloaded.anchor_up_m > 0.0, "the seeked anchor is saved: {reloaded:?}");
         let kept = HarnessState {
             h_stand_m: 0.2,
             anchor_up_m: 0.0,
@@ -21436,14 +18620,10 @@ mod tests {
         };
         let mut again = MockController::new(0.05, 2, Box::new(|_, _| upright_step()));
         again.foot_force_script = Some(Box::new(|_, _| TEST_WEIGHT_N * 0.7));
-        let (resumed, _) =
-            train_with_harness(&c, &mut again, Some(SupportMode::ResumeHarness(kept)), &[2]);
+        let (resumed, _) = train_with_harness(&c, &mut again, Some(SupportMode::ResumeHarness(kept)), &[2]);
         let sized = harness_sizing_of(&c, 0.2);
         let open = &again.harness_sets[0];
-        assert!(
-            (open["anchor_up_m"].as_f64().unwrap() - sized.hook_anchor_up_m()).abs() < 1e-9,
-            "{open}"
-        );
+        assert!((open["anchor_up_m"].as_f64().unwrap() - sized.hook_anchor_up_m()).abs() < 1e-9, "{open}");
         assert!(resumed.harness_state_next.expect("state").load_target >= kept.load_target);
         assert_eq!(resumed.harness_state_next.unwrap().h_stand_m, 0.2);
         // The within-run resume export carries it too.
@@ -21451,8 +18631,7 @@ mod tests {
             harness: Some(saved),
             ..BalanceResumeState::default()
         };
-        let round: BalanceResumeState =
-            serde_json::from_value(serde_json::to_value(&carried).unwrap()).unwrap();
+        let round: BalanceResumeState = serde_json::from_value(serde_json::to_value(&carried).unwrap()).unwrap();
         assert_eq!(round.harness, Some(saved));
     }
 
@@ -21506,8 +18685,7 @@ mod tests {
             harness_timeline: Some(t.clone()),
             ..BalanceResumeState::default()
         };
-        let round: BalanceResumeState =
-            serde_json::from_value(serde_json::to_value(&carried).unwrap()).unwrap();
+        let round: BalanceResumeState = serde_json::from_value(serde_json::to_value(&carried).unwrap()).unwrap();
         assert_eq!(round.harness_timeline.unwrap().points(), points);
     }
 
@@ -21519,12 +18697,7 @@ mod tests {
         assert_eq!(gains.gravity_comp, 0.0, "the harness sends gravity_comp 0");
         let sized = harness_sizing_of(&c, 0.1);
         let set = set_body_spring_harness_request("torso", &gains, 1.0, 0.0, &sized.spring());
-        let keys: std::collections::BTreeSet<&str> = set
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect();
+        let keys: std::collections::BTreeSet<&str> = set.as_object().unwrap().keys().map(String::as_str).collect();
         for key in [
             "action",
             "body",
@@ -21556,12 +18729,7 @@ mod tests {
                 d_rot: Some(0.2),
             },
         );
-        let keys: std::collections::BTreeSet<&str> = update
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect();
+        let keys: std::collections::BTreeSet<&str> = update.as_object().unwrap().keys().map(String::as_str).collect();
         let want: std::collections::BTreeSet<&str> = [
             "action",
             "body",
@@ -21601,9 +18769,7 @@ mod tests {
         for key in ["k_up", "d_up", "anchor_up_m", "up_tension_only"] {
             assert!(support.get(key).is_some(), "missing {key}: {reset}");
         }
-        assert!(
-            (support["anchor_up_m"].as_f64().unwrap() - sized.hook_anchor_up_m()).abs() < 1e-12
-        );
+        assert!((support["anchor_up_m"].as_f64().unwrap() - sized.hook_anchor_up_m()).abs() < 1e-12);
     }
 }
 
@@ -21615,14 +18781,7 @@ mod walk_tests {
     const RESET_HEIGHT: f64 = 0.4;
 
     fn walking(goal: WalkGoal, cap_s: f64) -> BalanceFeetCriterion {
-        let mut c = BalanceFeetCriterion::new(
-            "torso",
-            vec!["foot_a".to_string(), "foot_b".to_string()],
-            "head",
-            30.0,
-            1.0,
-            cap_s,
-        );
+        let mut c = BalanceFeetCriterion::new("torso", vec!["foot_a".to_string(), "foot_b".to_string()], "head", 30.0, 1.0, cap_s);
         c.burst_period_s = PERIOD;
         c.walk = Some(goal);
         c
@@ -21717,10 +18876,7 @@ mod walk_tests {
         run.read([0.10, 0.0, 0.4], false);
         run.read([0.0, 0.0, 0.4], false);
         run.read([0.10, 0.0, 0.4], false);
-        assert!(
-            (run.take_progress() - 0.10).abs() < 1e-12,
-            "only the first 0.10 m is new"
-        );
+        assert!((run.take_progress() - 0.10).abs() < 1e-12, "only the first 0.10 m is new");
         run.read([0.12, 0.0, 0.4], false);
         assert!((run.take_progress() - 0.02).abs() < 1e-12);
         assert_eq!(run.take_progress(), 0.0);
@@ -21748,16 +18904,8 @@ mod walk_tests {
         assert!(sample_is_upright(&one_up, &walk));
         assert!(!sample_is_upright(&none_down, &walk));
         assert!(!sample_is_upright(&one_up, &stand));
-        assert!(
-            !support_use_flags(&one_up, &walk, Some(RESET_HEIGHT), 0.5)
-                .unwrap()
-                .0
-        );
-        assert!(
-            support_use_flags(&none_down, &walk, Some(RESET_HEIGHT), 0.5)
-                .unwrap()
-                .0
-        );
+        assert!(!support_use_flags(&one_up, &walk, Some(RESET_HEIGHT), 0.5).unwrap().0);
+        assert!(support_use_flags(&none_down, &walk, Some(RESET_HEIGHT), 0.5).unwrap().0);
     }
 
     #[test]
@@ -21780,10 +18928,7 @@ mod walk_tests {
         let c = walking(goal(Some(1.0)), 20.0);
         let record = run(&c, (1..=20).map(|i| (BOTH, f64::from(i) * 0.05, 0.0))).expect("finished");
         assert_eq!(record.outcome, BalanceAttemptOutcome::Truncated);
-        assert_eq!(
-            record.bursts, 20,
-            "the attempt ends when the distance is covered"
-        );
+        assert_eq!(record.bursts, 20, "the attempt ends when the distance is covered");
         assert!(record.walk.expect("walk stats").mean_speed_m_s > 0.625);
     }
 
@@ -21801,13 +18946,7 @@ mod walk_tests {
     fn heading_outside_tolerance_blocks_success() {
         // Forward 1 m but 1 m sideways: 45 degrees against a 30 degree tolerance.
         let c = walking(goal(Some(1.0)), 3.0);
-        let bursts = (1..=70).map(|i| {
-            (
-                BOTH,
-                (f64::from(i) * 0.05).min(1.0),
-                (f64::from(i) * 0.05).min(1.0),
-            )
-        });
+        let bursts = (1..=70).map(|i| (BOTH, (f64::from(i) * 0.05).min(1.0), (f64::from(i) * 0.05).min(1.0)));
         let record = run(&c, bursts).expect("cap");
         assert_eq!(record.outcome, BalanceAttemptOutcome::Truncated);
         let heading = record.walk.unwrap().heading_error_deg.expect("defined");
@@ -21827,10 +18966,7 @@ mod walk_tests {
         // before the window is fully walking.
         let window = walk.window_speed_m_s.unwrap();
         assert!((0.375 - 1e-9..0.8).contains(&window), "{walk:?}");
-        assert!(
-            walk.mean_speed_m_s < window,
-            "the whole attempt averages the standing start"
-        );
+        assert!(walk.mean_speed_m_s < window, "the whole attempt averages the standing start");
     }
 
     #[test]
@@ -21878,11 +19014,7 @@ mod walk_tests {
         let mut stand = c.clone();
         stand.walk = None;
         let record = run_stand(&stand);
-        assert_eq!(
-            record.outcome,
-            BalanceAttemptOutcome::Success,
-            "standing still is a stand success"
-        );
+        assert_eq!(record.outcome, BalanceAttemptOutcome::Success, "standing still is a stand success");
     }
 
     fn run_stand(c: &BalanceFeetCriterion) -> BalanceAttemptRecord {
@@ -21912,14 +19044,7 @@ mod walk_tests {
             [false, true],
             [true, true],
         ];
-        let open = run(
-            &c,
-            pattern
-                .iter()
-                .enumerate()
-                .map(|(i, p)| (*p, i as f64 * 0.01, 0.0)),
-        )
-        .expect_err("still open");
+        let open = run(&c, pattern.iter().enumerate().map(|(i, p)| (*p, i as f64 * 0.01, 0.0))).expect_err("still open");
         assert_eq!(open.walk.steps, 3);
         assert_eq!(open.walk.touchdown_pairs, 2);
         assert_eq!(open.walk.alternations, 2);
@@ -21928,21 +19053,8 @@ mod walk_tests {
     #[test]
     fn hopping_on_one_foot_does_not_alternate() {
         let c = walking(goal(Some(50.0)), 20.0);
-        let pattern = [
-            [true, true],
-            [false, true],
-            [true, true],
-            [false, true],
-            [true, true],
-        ];
-        let open = run(
-            &c,
-            pattern
-                .iter()
-                .enumerate()
-                .map(|(i, p)| (*p, i as f64 * 0.01, 0.0)),
-        )
-        .expect_err("still open");
+        let pattern = [[true, true], [false, true], [true, true], [false, true], [true, true]];
+        let open = run(&c, pattern.iter().enumerate().map(|(i, p)| (*p, i as f64 * 0.01, 0.0))).expect_err("still open");
         assert_eq!(open.walk.touchdown_pairs, 1);
         assert_eq!(open.walk.alternations, 0);
     }
@@ -21957,14 +19069,7 @@ mod walk_tests {
             alternations: 3,
             ..WalkAccum::default()
         };
-        let stats = walk_stats(
-            c.walk.as_ref().unwrap(),
-            &c,
-            &acc,
-            20,
-            0,
-            Some(RESET_HEIGHT),
-        );
+        let stats = walk_stats(c.walk.as_ref().unwrap(), &c, &acc, 20, 0, Some(RESET_HEIGHT));
         assert_eq!(stats.alternation_fraction, None);
         assert_eq!(stats.steps, 4);
     }
@@ -21977,10 +19082,7 @@ mod walk_tests {
         let err = goal(None).check_feasible(0.1, 0.4).unwrap_err().to_string();
         assert!(err.contains("0.0375") && err.contains("0.2000"), "{err}");
         // Distance rule below half a torso height.
-        let err = goal(Some(0.1))
-            .check_feasible(1.0, 0.4)
-            .unwrap_err()
-            .to_string();
+        let err = goal(Some(0.1)).check_feasible(1.0, 0.4).unwrap_err().to_string();
         assert!(err.contains("walk distance_m"), "{err}");
         assert!(goal(Some(0.2)).check_feasible(1.0, 0.4).is_ok());
     }
@@ -22099,15 +19201,8 @@ mod walk_tests {
             (pay(0.5, 0.0, &mut reward) - WALK_PROGRESS_PLEASURE).abs() < 1e-9,
             "capped at the target pace"
         );
-        assert!(
-            (pay(0.025, 0.6, &mut reward) - 0.2).abs() < 1e-9,
-            "held robot is discounted by 1 - a"
-        );
-        assert_eq!(
-            pay(0.0, 0.0, &mut reward),
-            0.0,
-            "no ground gained pays nothing"
-        );
+        assert!((pay(0.025, 0.6, &mut reward) - 0.2).abs() < 1e-9, "held robot is discounted by 1 - a");
+        assert_eq!(pay(0.0, 0.0, &mut reward), 0.0, "no ground gained pays nothing");
     }
 
     #[test]
@@ -22129,8 +19224,7 @@ mod walk_tests {
     #[test]
     fn walk_phase_metrics_appear_only_with_walk_stats() {
         let c = walking(goal(Some(1.0)), 20.0);
-        let record =
-            run(&c, (1..=40).map(|i| (BOTH, f64::from(i) * 0.025, 0.0))).expect("finished");
+        let record = run(&c, (1..=40).map(|i| (BOTH, f64::from(i) * 0.025, 0.0))).expect("finished");
         let phase = BalancePhaseReport::from_attempts(vec![record]).expect("phase");
         let metrics = balance_phase_metrics(&phase);
         assert!((metrics["mean_forward_m"] - 1.0).abs() < 1e-9);
@@ -22146,10 +19240,7 @@ mod walk_tests {
 
     #[test]
     fn contribution_policy_id_is_versioned_for_walk() {
-        assert_eq!(
-            BalanceRewardPolicy::Contribution.policy_id_for(true),
-            "reward.balance-contribution.v5"
-        );
+        assert_eq!(BalanceRewardPolicy::Contribution.policy_id_for(true), "reward.balance-contribution.v5");
         assert_eq!(
             BalanceRewardPolicy::Contribution.policy_id_for(false),
             BalanceContributionReward::policy_id()
@@ -22171,14 +19262,7 @@ mod live_reading_tests {
     use super::*;
 
     fn setup() -> BalanceFeetCriterion {
-        BalanceFeetCriterion::new(
-            "torso",
-            vec!["foot_a".to_string(), "foot_b".to_string()],
-            "head",
-            15.0,
-            1.0,
-            10.0,
-        )
+        BalanceFeetCriterion::new("torso", vec!["foot_a".to_string(), "foot_b".to_string()], "head", 15.0, 1.0, 10.0)
     }
 
     /// A reply whose head stands `lean_deg` off vertical toward `heading` above the feet
@@ -22206,10 +19290,7 @@ mod live_reading_tests {
     fn runner_scored(reply: &Measurement, reset: Option<&LeanReference>) -> f64 {
         let c = setup();
         let posture = measure_posture(reply, &c).expect("posture");
-        let yaw = reply.bodies["torso"]
-            .heading
-            .as_ref()
-            .and_then(|h| h.yaw_rad);
+        let yaw = reply.bodies["torso"].heading.as_ref().and_then(|h| h.yaw_rad);
         let mut s = BalanceSample {
             seq: 1,
             seed: 1,

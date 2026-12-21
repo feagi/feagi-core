@@ -73,10 +73,7 @@ impl EncodingScheme {
 
     /// Whether this scheme is backed by a FEAGI coder today.
     pub fn is_available(&self) -> bool {
-        matches!(
-            self,
-            EncodingScheme::PopulationSingleSpike { .. } | EncodingScheme::Value
-        )
+        matches!(self, EncodingScheme::PopulationSingleSpike { .. } | EncodingScheme::Value)
     }
 
     /// Resolves the scheme to a concrete configuration, or fails explicitly.
@@ -87,9 +84,7 @@ impl EncodingScheme {
         match self {
             EncodingScheme::PopulationSingleSpike { bins, spacing } => {
                 if *bins == 0 {
-                    return Err(TrainerError::Config(
-                        "population_single_spike requires bins > 0".to_string(),
-                    ));
+                    return Err(TrainerError::Config("population_single_spike requires bins > 0".to_string()));
                 }
                 Ok(ResolvedEncodingScheme {
                     bins: *bins,

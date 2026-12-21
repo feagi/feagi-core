@@ -15,9 +15,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::contracts::{
-    BackendFingerprint, BackendKind, ConnectomeHash, ContentHash, DatasetAssetId,
-    EvaluationProtocolVersion, MetricScope, PluginId, PluginRef, RunEvent, RunEventKind, RunId,
-    Scorecard, ScorecardId, ScorecardStatus, ScorecardVisibility, SplitId,
+    BackendFingerprint, BackendKind, ConnectomeHash, ContentHash, DatasetAssetId, EvaluationProtocolVersion, MetricScope, PluginId, PluginRef,
+    RunEvent, RunEventKind, RunId, Scorecard, ScorecardId, ScorecardStatus, ScorecardVisibility, SplitId,
 };
 use crate::control::{CancelToken, RunEventSink};
 use crate::error::TrainerError;
@@ -41,19 +40,13 @@ impl PoleBalanceCriterion {
     /// Rejects a criterion that cannot produce a success.
     pub fn validate(&self) -> Result<(), TrainerError> {
         if self.pole_body.trim().is_empty() {
-            return Err(TrainerError::Config(
-                "pole body must be non-empty".to_string(),
-            ));
+            return Err(TrainerError::Config("pole body must be non-empty".to_string()));
         }
         if !self.max_tilt_deg.is_finite() || self.max_tilt_deg <= 0.0 || self.max_tilt_deg > 90.0 {
-            return Err(TrainerError::Config(
-                "max_tilt_deg must be a finite value in (0, 90]".to_string(),
-            ));
+            return Err(TrainerError::Config("max_tilt_deg must be a finite value in (0, 90]".to_string()));
         }
         if self.attempt_burst_cap == 0 {
-            return Err(TrainerError::Config(
-                "attempt_burst_cap must be > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("attempt_burst_cap must be > 0".to_string()));
         }
         Ok(())
     }
@@ -238,35 +231,18 @@ pub struct PolePhaseReport {
 
 impl PolePhaseReport {
     /// Summarize finished attempts. An empty phase is an error.
-    pub fn from_attempts(
-        attempts: Vec<PoleAttemptRecord>,
-        attempt_burst_cap: u32,
-    ) -> Result<Self, TrainerError> {
+    pub fn from_attempts(attempts: Vec<PoleAttemptRecord>, attempt_burst_cap: u32) -> Result<Self, TrainerError> {
         if attempts.is_empty() {
-            return Err(TrainerError::Evaluation(
-                "pole phase has no attempts".to_string(),
-            ));
+            return Err(TrainerError::Evaluation("pole phase has no attempts".to_string()));
         }
         if attempt_burst_cap == 0 {
-            return Err(TrainerError::Config(
-                "attempt_burst_cap must be > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("attempt_burst_cap must be > 0".to_string()));
         }
         let count = attempts.len() as f64;
-        let balanced: u64 = attempts
-            .iter()
-            .map(|attempt| u64::from(attempt.balanced_bursts))
-            .sum();
+        let balanced: u64 = attempts.iter().map(|attempt| u64::from(attempt.balanced_bursts)).sum();
         let success_rate = balanced as f64 / (count * f64::from(attempt_burst_cap));
-        let durations: Vec<u32> = attempts
-            .iter()
-            .map(|attempt| attempt.balanced_bursts)
-            .collect();
-        let mean_final_tilt_deg = attempts
-            .iter()
-            .map(|attempt| attempt.final_tilt_deg)
-            .sum::<f64>()
-            / count;
+        let durations: Vec<u32> = attempts.iter().map(|attempt| attempt.balanced_bursts).collect();
+        let mean_final_tilt_deg = attempts.iter().map(|attempt| attempt.final_tilt_deg).sum::<f64>() / count;
         Ok(Self {
             attempts,
             success_rate,
@@ -294,10 +270,7 @@ fn median_u32(values: &[u32]) -> f64 {
 pub fn pole_phase_metrics(phase: &PolePhaseReport) -> BTreeMap<String, f64> {
     let mut metrics = BTreeMap::new();
     metrics.insert("success_rate".to_string(), phase.success_rate);
-    metrics.insert(
-        "median_balanced_bursts".to_string(),
-        phase.median_balanced_bursts,
-    );
+    metrics.insert("median_balanced_bursts".to_string(), phase.median_balanced_bursts);
     metrics.insert("mean_final_tilt_deg".to_string(), phase.mean_final_tilt_deg);
     metrics
 }
@@ -311,11 +284,7 @@ pub fn pole_phase_verdict(
 ) -> Option<crate::contracts::Verdict> {
     let request = request?;
     let attempts = phase.attempts.len() as u32;
-    let successes = phase
-        .attempts
-        .iter()
-        .filter(|a| a.outcome == PoleAttemptOutcome::Success)
-        .count() as u32;
+    let successes = phase.attempts.iter().filter(|a| a.outcome == PoleAttemptOutcome::Success).count() as u32;
     crate::contracts::Verdict::evaluate(
         request,
         is_test_phase,
@@ -375,11 +344,7 @@ pub fn pole_phase_scorecard(
 /// Controller side of one pole-balance session.
 pub trait PoleProbe {
     /// Home the model for `seed`.
-    fn begin_attempt(
-        &mut self,
-        seed: u64,
-        criterion: &PoleBalanceCriterion,
-    ) -> Result<PoleBegin, TrainerError>;
+    fn begin_attempt(&mut self, seed: u64, criterion: &PoleBalanceCriterion) -> Result<PoleBegin, TrainerError>;
 
     /// Wait for a sample newer than `after_seq`.
     fn poll(&mut self, after_seq: u64, timeout: Duration) -> Result<PoleSample, TrainerError>;
@@ -408,16 +373,7 @@ pub fn run_pole_phase(
     cancel: &CancelToken,
     data: Option<&mut (dyn RunDataSink + '_)>,
 ) -> Result<PolePhaseReport, TrainerError> {
-    run_pole_phase_from(
-        run,
-        &ResumeFrom::default(),
-        probe,
-        present_goal,
-        events,
-        cancel,
-        data,
-    )
-    .map(|(report, _)| report)
+    run_pole_phase_from(run, &ResumeFrom::default(), probe, present_goal, events, cancel, data).map(|(report, _)| report)
 }
 
 /// Run one phase from `resume.first_index` (the seeds before it ran in earlier segments).
@@ -437,16 +393,11 @@ pub fn run_pole_phase_from(
     mut data: Option<&mut (dyn RunDataSink + '_)>,
 ) -> Result<(PolePhaseReport, ResumeExport), TrainerError> {
     if run.phase != "train" && run.phase != "test" {
-        return Err(TrainerError::Config(
-            "pole phase must be train or test".to_string(),
-        ));
+        return Err(TrainerError::Config("pole phase must be train or test".to_string()));
     }
     run.criterion.validate()?;
     if run.seeds.is_empty() {
-        return Err(TrainerError::Config(format!(
-            "{} seeds must contain at least one seed",
-            run.phase
-        )));
+        return Err(TrainerError::Config(format!("{} seeds must contain at least one seed", run.phase)));
     }
     if run.poll_timeout.is_zero() {
         return Err(TrainerError::Config("poll_timeout must be > 0".to_string()));
@@ -618,9 +569,7 @@ fn run_pole_attempt(
     let mut open = OpenPoleAttempt::fresh();
     loop {
         if cancel.is_cancelled() {
-            return Err(TrainerError::Cancelled(
-                "pole-balance run cancelled".to_string(),
-            ));
+            return Err(TrainerError::Cancelled("pole-balance run cancelled".to_string()));
         }
         present_goal(features)?;
         let sample = probe.poll(open.last_seq, poll_timeout)?;
@@ -633,10 +582,7 @@ fn run_pole_attempt(
                     RunDataValue::count(sample.seed),
                     RunDataValue::count(sample.seq),
                     RunDataValue::Float(sample.tilt_deg),
-                    sample
-                        .terminal
-                        .as_ref()
-                        .map_or(RunDataValue::Null, |t| RunDataValue::Text(name_of(t))),
+                    sample.terminal.as_ref().map_or(RunDataValue::Null, |t| RunDataValue::Text(name_of(t))),
                 ],
             );
         }
@@ -669,22 +615,14 @@ impl HttpPoleProbe {
     /// `base_url` is `http://host:port` with no path.
     pub fn new(base_url: &str, timeout: Duration) -> Result<Self, TrainerError> {
         if timeout.is_zero() {
-            return Err(TrainerError::Config(
-                "pole control timeout must be > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("pole control timeout must be > 0".to_string()));
         }
         let (host, port) = split_http_base(base_url)?;
-        Ok(Self {
-            host,
-            port,
-            timeout,
-        })
+        Ok(Self { host, port, timeout })
     }
 
     fn command(&self, body: &serde_json::Value) -> Result<serde_json::Value, TrainerError> {
-        let payload = serde_json::to_vec(body).map_err(|error| {
-            TrainerError::Runtime(format!("pole command encode failed: {error}"))
-        })?;
+        let payload = serde_json::to_vec(body).map_err(|error| TrainerError::Runtime(format!("pole command encode failed: {error}")))?;
         let request = format!(
             "POST /command HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             self.host,
@@ -696,24 +634,21 @@ impl HttpPoleProbe {
             .to_socket_addrs()
             .map_err(|error| TrainerError::Runtime(format!("pole control address: {error}")))?
             .next()
-            .ok_or_else(|| {
-                TrainerError::Runtime(format!("pole control address {address} did not resolve"))
-            })?;
-        let mut stream = TcpStream::connect_timeout(&socket, self.timeout).map_err(|error| {
-            TrainerError::Runtime(format!("pole control connect failed: {error}"))
-        })?;
+            .ok_or_else(|| TrainerError::Runtime(format!("pole control address {address} did not resolve")))?;
+        let mut stream = TcpStream::connect_timeout(&socket, self.timeout)
+            .map_err(|error| TrainerError::Runtime(format!("pole control connect failed: {error}")))?;
         stream
             .set_read_timeout(Some(self.timeout))
             .map_err(|error| TrainerError::Runtime(format!("pole control timeout: {error}")))?;
         stream
             .set_write_timeout(Some(self.timeout))
             .map_err(|error| TrainerError::Runtime(format!("pole control timeout: {error}")))?;
-        stream.write_all(request.as_bytes()).map_err(|error| {
-            TrainerError::Runtime(format!("pole control write failed: {error}"))
-        })?;
-        stream.write_all(&payload).map_err(|error| {
-            TrainerError::Runtime(format!("pole control write failed: {error}"))
-        })?;
+        stream
+            .write_all(request.as_bytes())
+            .map_err(|error| TrainerError::Runtime(format!("pole control write failed: {error}")))?;
+        stream
+            .write_all(&payload)
+            .map_err(|error| TrainerError::Runtime(format!("pole control write failed: {error}")))?;
         let mut raw = Vec::new();
         stream
             .read_to_end(&mut raw)
@@ -723,54 +658,42 @@ impl HttpPoleProbe {
 }
 
 impl PoleProbe for HttpPoleProbe {
-    fn begin_attempt(
-        &mut self,
-        seed: u64,
-        criterion: &PoleBalanceCriterion,
-    ) -> Result<PoleBegin, TrainerError> {
+    fn begin_attempt(&mut self, seed: u64, criterion: &PoleBalanceCriterion) -> Result<PoleBegin, TrainerError> {
         let result = self.command(&serde_json::json!({
             "action": "begin_pole_balance_attempt",
             "seed": seed,
             "pole_body": criterion.pole_body,
             "max_tilt_deg": criterion.max_tilt_deg,
         }))?;
-        serde_json::from_value(result)
-            .map_err(|error| TrainerError::Runtime(format!("pole begin decode failed: {error}")))
+        serde_json::from_value(result).map_err(|error| TrainerError::Runtime(format!("pole begin decode failed: {error}")))
     }
 
     fn poll(&mut self, after_seq: u64, timeout: Duration) -> Result<PoleSample, TrainerError> {
         let timeout_s = timeout.as_secs_f64();
         if timeout_s <= 0.0 {
-            return Err(TrainerError::Config(
-                "pole poll timeout must be > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("pole poll timeout must be > 0".to_string()));
         }
         let result = self.command(&serde_json::json!({
             "action": "poll_pole_balance_outcome",
             "after_seq": after_seq,
             "timeout_s": timeout_s,
         }))?;
-        serde_json::from_value(result)
-            .map_err(|error| TrainerError::Runtime(format!("pole poll decode failed: {error}")))
+        serde_json::from_value(result).map_err(|error| TrainerError::Runtime(format!("pole poll decode failed: {error}")))
     }
 }
 
 fn split_http_base(base_url: &str) -> Result<(String, u16), TrainerError> {
-    let rest = base_url.strip_prefix("http://").ok_or_else(|| {
-        TrainerError::Config("pole control URL must start with http://".to_string())
-    })?;
+    let rest = base_url
+        .strip_prefix("http://")
+        .ok_or_else(|| TrainerError::Config("pole control URL must start with http://".to_string()))?;
     if rest.contains('/') {
-        return Err(TrainerError::Config(
-            "pole control URL must be http://host:port with no path".to_string(),
-        ));
+        return Err(TrainerError::Config("pole control URL must be http://host:port with no path".to_string()));
     }
     let (host, port_text) = rest
         .split_once(':')
         .ok_or_else(|| TrainerError::Config("pole control URL must include a port".to_string()))?;
     if host.is_empty() {
-        return Err(TrainerError::Config(
-            "pole control URL host is empty".to_string(),
-        ));
+        return Err(TrainerError::Config("pole control URL host is empty".to_string()));
     }
     let port: u16 = port_text
         .parse()
@@ -780,17 +703,15 @@ fn split_http_base(base_url: &str) -> Result<(String, u16), TrainerError> {
 
 fn parse_http_json(raw: &[u8]) -> Result<serde_json::Value, TrainerError> {
     let text = String::from_utf8_lossy(raw);
-    let (head, body) = text.split_once("\r\n\r\n").ok_or_else(|| {
-        TrainerError::Runtime("pole control response has no HTTP body".to_string())
-    })?;
+    let (head, body) = text
+        .split_once("\r\n\r\n")
+        .ok_or_else(|| TrainerError::Runtime("pole control response has no HTTP body".to_string()))?;
     let status_line = head.lines().next().unwrap_or("");
     if !status_line.contains(" 200 ") {
-        return Err(TrainerError::Runtime(format!(
-            "pole control HTTP failed: {status_line}"
-        )));
+        return Err(TrainerError::Runtime(format!("pole control HTTP failed: {status_line}")));
     }
-    let envelope: serde_json::Value = serde_json::from_str(body.trim())
-        .map_err(|error| TrainerError::Runtime(format!("pole control JSON failed: {error}")))?;
+    let envelope: serde_json::Value =
+        serde_json::from_str(body.trim()).map_err(|error| TrainerError::Runtime(format!("pole control JSON failed: {error}")))?;
     let ok = envelope
         .get("ok")
         .and_then(|value| value.as_bool())
@@ -830,11 +751,7 @@ mod tests {
     }
 
     impl PoleProbe for ScriptedProbe {
-        fn begin_attempt(
-            &mut self,
-            seed: u64,
-            _criterion: &PoleBalanceCriterion,
-        ) -> Result<PoleBegin, TrainerError> {
+        fn begin_attempt(&mut self, seed: u64, _criterion: &PoleBalanceCriterion) -> Result<PoleBegin, TrainerError> {
             let mut begun = self
                 .begins
                 .pop_front()
@@ -843,11 +760,7 @@ mod tests {
             Ok(begun)
         }
 
-        fn poll(
-            &mut self,
-            _after_seq: u64,
-            _timeout: Duration,
-        ) -> Result<PoleSample, TrainerError> {
+        fn poll(&mut self, _after_seq: u64, _timeout: Duration) -> Result<PoleSample, TrainerError> {
             self.samples
                 .pop_front()
                 .ok_or_else(|| TrainerError::Runtime("no scripted sample".to_string()))
@@ -978,19 +891,8 @@ mod tests {
         assert!(data.errors.is_empty(), "{:?}", data.errors);
         assert_eq!(data.rows_of("steps").len(), 2);
         assert_eq!(data.rows_of("attempts").len(), 1);
-        assert_eq!(
-            data.event_kinds(),
-            vec!["phase_start", "attempt_start", "attempt_end", "phase_end"]
-        );
-        let card = pole_phase_scorecard(
-            "sc-1",
-            "sha256:abc",
-            1,
-            "train",
-            "pole:pole",
-            "hash",
-            &report,
-        );
+        assert_eq!(data.event_kinds(), vec!["phase_start", "attempt_start", "attempt_end", "phase_end"]);
+        let card = pole_phase_scorecard("sc-1", "sha256:abc", 1, "train", "pole:pole", "hash", &report);
         assert_eq!(card.metrics.get("success_rate"), Some(&1.0));
     }
 
@@ -1003,31 +905,18 @@ mod tests {
             begins: Arc<AtomicU32>,
         }
         impl PoleProbe for CountingProbe {
-            fn begin_attempt(
-                &mut self,
-                seed: u64,
-                criterion: &PoleBalanceCriterion,
-            ) -> Result<PoleBegin, TrainerError> {
+            fn begin_attempt(&mut self, seed: u64, criterion: &PoleBalanceCriterion) -> Result<PoleBegin, TrainerError> {
                 self.begins.fetch_add(1, Ordering::SeqCst);
                 self.inner.begin_attempt(seed, criterion)
             }
-            fn poll(
-                &mut self,
-                after_seq: u64,
-                timeout: Duration,
-            ) -> Result<PoleSample, TrainerError> {
+            fn poll(&mut self, after_seq: u64, timeout: Duration) -> Result<PoleSample, TrainerError> {
                 self.inner.poll(after_seq, timeout)
             }
         }
         let mut probe = CountingProbe {
             inner: ScriptedProbe {
                 begins: VecDeque::from([begin(), begin()]),
-                samples: VecDeque::from([
-                    upright(1, 1),
-                    upright(2, 1),
-                    upright(1, 2),
-                    upright(2, 2),
-                ]),
+                samples: VecDeque::from([upright(1, 1), upright(2, 1), upright(1, 2), upright(2, 2)]),
             },
             begins: begins_seen.clone(),
         };
@@ -1072,10 +961,7 @@ mod tests {
         let while_paused = watcher.join().expect("watcher");
         assert_eq!(while_paused, 1, "no second reset while paused");
         assert_eq!(report.attempts.len(), 2, "resume finished the phase");
-        assert_eq!(
-            report.attempts[0].bursts, 2,
-            "the first attempt was not cut"
-        );
+        assert_eq!(report.attempts[0].bursts, 2, "the first attempt was not cut");
         assert_eq!(begins_seen.load(Ordering::SeqCst), 2);
         assert!(!cancel.is_paused());
     }
@@ -1120,11 +1006,7 @@ mod tests {
                 Some(&mut data),
             )
             .expect("phase");
-            let indices: Vec<_> = data
-                .rows_of("attempts")
-                .iter()
-                .map(|row| format!("{:?}", row[1]))
-                .collect();
+            let indices: Vec<_> = data.rows_of("attempts").iter().map(|row| format!("{:?}", row[1])).collect();
             (report, export, indices)
         };
         let (unsplit, unsplit_export, unsplit_indices) = segment(&ResumeFrom::default(), false);
@@ -1134,22 +1016,12 @@ mod tests {
         let (first, first_export, _) = segment(&ResumeFrom::default(), true);
         assert!(first.skipped && first_export.partial);
         assert_eq!(first_export.units_done, 1);
-        let (second, second_export, second_indices) =
-            segment(&ResumeFrom::from_export(&first_export), false);
+        let (second, second_export, second_indices) = segment(&ResumeFrom::from_export(&first_export), false);
         assert!(!second_export.partial);
         assert_eq!(second_export.units_done, 3);
-        assert_eq!(
-            second_indices,
-            unsplit_indices[1..],
-            "attempt indices continue"
-        );
+        assert_eq!(second_indices, unsplit_indices[1..], "attempt indices continue");
 
-        let merged: Vec<_> = first
-            .attempts
-            .iter()
-            .chain(&second.attempts)
-            .cloned()
-            .collect();
+        let merged: Vec<_> = first.attempts.iter().chain(&second.attempts).cloned().collect();
         assert_eq!(merged, unsplit.attempts, "same seeds, same attempts");
         let whole = PolePhaseReport::from_attempts(merged, criterion.attempt_burst_cap).unwrap();
         assert_eq!(whole, unsplit);
@@ -1193,11 +1065,7 @@ mod tests {
         assert!(v.passed);
         assert_eq!((v.attempts, v.successes), (3, 2));
         // High upright share, but no attempt reached the cap upright.
-        let near = PolePhaseReport::from_attempts(
-            vec![pole_record(PoleAttemptOutcome::Truncated, 95); 3],
-            100,
-        )
-        .unwrap();
+        let near = PolePhaseReport::from_attempts(vec![pole_record(PoleAttemptOutcome::Truncated, 95); 3], 100).unwrap();
         assert!(near.success_rate > 0.9);
         let v = pole_phase_verdict(&near, true, Some(&pole_count_request())).unwrap();
         assert!(!v.passed);

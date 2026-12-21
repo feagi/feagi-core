@@ -30,14 +30,8 @@ pub struct VowdataFile {
 /// Parses vowdata text. A missing vowel list, a missing duration column, or a missing unit
 /// is an error. A bad data row is a `row_issue`.
 pub fn parse_vowdata(text: &str) -> Result<VowdataFile, String> {
-    let lines: Vec<&str> = text
-        .lines()
-        .map(|line| line.trim_end_matches('\r'))
-        .collect();
-    let header_end = lines
-        .iter()
-        .position(|line| is_data_row(line))
-        .unwrap_or(lines.len());
+    let lines: Vec<&str> = text.lines().map(|line| line.trim_end_matches('\r')).collect();
+    let header_end = lines.iter().position(|line| is_data_row(line)).unwrap_or(lines.len());
     let header = lines[..header_end].join("\n");
     let vowel_codes = vowel_codes_in(&header)?;
     let unit = duration_unit(&header)?;
@@ -54,23 +48,17 @@ pub fn parse_vowdata(text: &str) -> Result<VowdataFile, String> {
             continue;
         };
         let Some(duration_cell) = cells.next() else {
-            row_issues.push(format!(
-                "vowdata line {display} has a token and no duration"
-            ));
+            row_issues.push(format!("vowdata line {display} has a token and no duration"));
             continue;
         };
         if !is_token(token) {
-            row_issues.push(format!(
-                "vowdata line {display} token '{token}' is not a Hillenbrand stem"
-            ));
+            row_issues.push(format!("vowdata line {display} token '{token}' is not a Hillenbrand stem"));
             continue;
         }
         let duration: f64 = match duration_cell.parse::<f64>() {
             Ok(value) if value.is_finite() && value >= 0.0 => value,
             _ => {
-                row_issues.push(format!(
-                    "vowdata line {display} duration '{duration_cell}' is not a finite value >= 0"
-                ));
+                row_issues.push(format!("vowdata line {display} duration '{duration_cell}' is not a finite value >= 0"));
                 continue;
             }
         };
@@ -96,19 +84,12 @@ pub fn parse_vowdata(text: &str) -> Result<VowdataFile, String> {
 /// `|End - Start|` against `duration`, both converted to milliseconds.
 ///
 /// Returns the absolute difference in milliseconds. Samples cannot be checked at 1 ms.
-pub fn duration_delta_ms(
-    end_minus_start: f64,
-    duration: f64,
-    unit: TimedataUnit,
-) -> Result<f64, String> {
+pub fn duration_delta_ms(end_minus_start: f64, duration: f64, unit: TimedataUnit) -> Result<f64, String> {
     let to_ms = |value: f64| -> Result<f64, String> {
         match unit {
             TimedataUnit::Milliseconds => Ok(value),
             TimedataUnit::Seconds => Ok(value * 1000.0),
-            TimedataUnit::Samples => Err(
-                "vowdata duration unit is samples; the 1 ms check needs milliseconds or seconds"
-                    .to_string(),
-            ),
+            TimedataUnit::Samples => Err("vowdata duration unit is samples; the 1 ms check needs milliseconds or seconds".to_string()),
         }
     };
     Ok((to_ms(end_minus_start)? - to_ms(duration)?).abs())
@@ -117,11 +98,7 @@ pub fn duration_delta_ms(
 /// True when every overlapping token agrees within 1 ms.
 ///
 /// `mismatches` is empty on success. A token present on only one side is not a mismatch.
-pub fn duration_mismatches(
-    timedata: &[(String, f64, f64)],
-    vowdata: &[VowdataDuration],
-    unit: TimedataUnit,
-) -> Result<Vec<String>, String> {
+pub fn duration_mismatches(timedata: &[(String, f64, f64)], vowdata: &[VowdataDuration], unit: TimedataUnit) -> Result<Vec<String>, String> {
     let mut mismatches = Vec::new();
     for (token, start, end) in timedata {
         let Some(row) = vowdata.iter().find(|row| row.token == *token) else {
@@ -151,12 +128,8 @@ fn duration_unit(header: &str) -> Result<TimedataUnit, String> {
             let lower = line.to_ascii_lowercase();
             lower.starts_with("col2") && lower.contains("duration")
         })
-        .ok_or_else(|| {
-            "vowdata header has no 'col2' duration line (expected 'col2: duration in <unit>')"
-                .to_string()
-        })?;
-    unit_from_text(line)?
-        .ok_or_else(|| format!("vowdata duration column does not state a unit: {line}"))
+        .ok_or_else(|| "vowdata header has no 'col2' duration line (expected 'col2: duration in <unit>')".to_string())?;
+    unit_from_text(line)?.ok_or_else(|| format!("vowdata duration column does not state a unit: {line}"))
 }
 
 fn vowel_codes_in(header: &str) -> Result<Vec<String>, String> {
@@ -179,10 +152,7 @@ fn vowel_codes_in(header: &str) -> Result<Vec<String>, String> {
         index += 1;
     }
     if codes.is_empty() {
-        return Err(
-            "vowdata header does not list vowel codes (expected entries such as ei=\"haid\")"
-                .to_string(),
-        );
+        return Err("vowdata header does not list vowel codes (expected entries such as ei=\"haid\")".to_string());
     }
     Ok(codes)
 }
@@ -223,24 +193,14 @@ m01ae 323 174\n";
     #[test]
     fn end_minus_start_within_one_millisecond_agrees() {
         let vowdata = parse_vowdata(HEADER).expect("parse");
-        let mismatches = duration_mismatches(
-            &[("m01ae".to_string(), 177.3, 500.4)],
-            &vowdata.rows,
-            TimedataUnit::Milliseconds,
-        )
-        .expect("check");
+        let mismatches = duration_mismatches(&[("m01ae".to_string(), 177.3, 500.4)], &vowdata.rows, TimedataUnit::Milliseconds).expect("check");
         assert!(mismatches.is_empty(), "{mismatches:?}");
     }
 
     #[test]
     fn a_duration_that_disagrees_is_named() {
         let vowdata = parse_vowdata(HEADER).expect("parse");
-        let mismatches = duration_mismatches(
-            &[("m01ae".to_string(), 0.0, 100.0)],
-            &vowdata.rows,
-            TimedataUnit::Milliseconds,
-        )
-        .expect("check");
+        let mismatches = duration_mismatches(&[("m01ae".to_string(), 0.0, 100.0)], &vowdata.rows, TimedataUnit::Milliseconds).expect("check");
         assert_eq!(mismatches.len(), 1);
         assert!(mismatches[0].contains("m01ae"), "{}", mismatches[0]);
     }

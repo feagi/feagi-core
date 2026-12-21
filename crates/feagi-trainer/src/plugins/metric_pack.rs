@@ -74,9 +74,5 @@ pub trait MetricPackPlugin {
     ///
     /// Returns an explicit error on length mismatch, empty input, or a prediction/target
     /// whose variant does not match the pack's task family.
-    fn evaluate(
-        &self,
-        predictions: &[TypedPrediction],
-        targets: &[TypedTarget],
-    ) -> Result<MetricResult, TrainerError>;
+    fn evaluate(&self, predictions: &[TypedPrediction], targets: &[TypedTarget]) -> Result<MetricResult, TrainerError>;
 }

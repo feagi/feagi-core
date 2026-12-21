@@ -24,14 +24,8 @@ impl MiscStreamEncoder {
         Self
     }
 
-    fn write_area(
-        height: u32,
-        depth: u32,
-        cells: impl IntoIterator<Item = (u32, u32, f32)>,
-    ) -> Result<Vec<Voxel>, TrainerError> {
-        let cells = cells
-            .into_iter()
-            .map(|(slot, class, value)| ([0, slot, class], value));
+    fn write_area(height: u32, depth: u32, cells: impl IntoIterator<Item = (u32, u32, f32)>) -> Result<Vec<Voxel>, TrainerError> {
+        let cells = cells.into_iter().map(|(slot, class, value)| ([0, slot, class], value));
         grid_voxels([1, height, depth], cells, "misc stream voxel")
     }
 }
@@ -59,14 +53,13 @@ impl TickEncoder for MiscStreamEncoder {
                 profile.scheme.name()
             )));
         }
-        let stream = profile.stream.as_ref().ok_or_else(|| {
-            TrainerError::Config("misc stream encoder requires encoder_profile.stream".to_string())
-        })?;
+        let stream = profile
+            .stream
+            .as_ref()
+            .ok_or_else(|| TrainerError::Config("misc stream encoder requires encoder_profile.stream".to_string()))?;
         stream.validate()?;
         if class_count == 0 {
-            return Err(TrainerError::Config(
-                "misc stream encoder requires class_count > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("misc stream encoder requires class_count > 0".to_string()));
         }
         if amplitudes.len() != class_ids.len() {
             return Err(TrainerError::Config(format!(
@@ -89,9 +82,7 @@ impl TickEncoder for MiscStreamEncoder {
         }
         for (index, value) in amplitudes.iter().enumerate() {
             if !value.is_finite() {
-                return Err(TrainerError::Config(format!(
-                    "amplitude slot {index} = {value} is not finite"
-                )));
+                return Err(TrainerError::Config(format!("amplitude slot {index} = {value} is not finite")));
             }
         }
 
@@ -124,22 +115,14 @@ impl TickEncoder for MiscStreamEncoder {
             .filter_map(|(slot, class)| class.map(|class_id| (slot as u32, class_id, 1.0_f32)));
         for class in class_ids.iter().flatten() {
             if *class >= class_count {
-                return Err(TrainerError::Config(format!(
-                    "class id {class} is outside class_count {class_count}"
-                )));
+                return Err(TrainerError::Config(format!("class id {class} is outside class_count {class_count}")));
             }
         }
         let teacher_voxels = Self::write_area(width, class_count, teacher_cells)?;
 
         let mut frame = VoxelFrame::new();
-        frame.insert(
-            PopulationEncoder::misc_area(stream.amplitude_unit),
-            amplitude_voxels,
-        );
-        frame.insert(
-            PopulationEncoder::misc_area(stream.teacher_unit),
-            teacher_voxels,
-        );
+        frame.insert(PopulationEncoder::misc_area(stream.amplitude_unit), amplitude_voxels);
+        frame.insert(PopulationEncoder::misc_area(stream.teacher_unit), teacher_voxels);
         Ok(frame)
     }
 }
@@ -175,15 +158,9 @@ mod tests {
     #[test]
     fn tick_writes_amplitude_on_x_and_class_on_z() {
         let mut encoder = MiscStreamEncoder::new();
-        let frame = encoder
-            .encode_tick(&[0.25, 0.75], &[Some(2), Some(0)], &profile(2), 5)
-            .expect("tick");
-        let amp = frame
-            .voxels_of(&PopulationEncoder::misc_area(0))
-            .expect("amp");
-        let teacher = frame
-            .voxels_of(&PopulationEncoder::misc_area(1))
-            .expect("teacher");
+        let frame = encoder.encode_tick(&[0.25, 0.75], &[Some(2), Some(0)], &profile(2), 5).expect("tick");
+        let amp = frame.voxels_of(&PopulationEncoder::misc_area(0)).expect("amp");
+        let teacher = frame.voxels_of(&PopulationEncoder::misc_area(1)).expect("teacher");
         let amp_voxels: Vec<_> = amp
             .iter()
             .map(|voxel| {
@@ -206,12 +183,8 @@ mod tests {
             bins: 8,
             spacing: crate::binding::encoding_scheme::BinSpacing::Linear,
         };
-        let frame = encoder
-            .encode_tick(&[1.0, 0.0], &[Some(0), Some(1)], &binding, 5)
-            .expect("tick");
-        let amp = frame
-            .voxels_of(&PopulationEncoder::misc_area(0))
-            .expect("amp");
+        let frame = encoder.encode_tick(&[1.0, 0.0], &[Some(0), Some(1)], &binding, 5).expect("tick");
+        let amp = frame.voxels_of(&PopulationEncoder::misc_area(0)).expect("amp");
         let voxels: Vec<_> = amp
             .iter()
             .map(|voxel| {
@@ -226,24 +199,16 @@ mod tests {
     #[test]
     fn silent_teacher_writes_no_class_voxels() {
         let mut encoder = MiscStreamEncoder::new();
-        let frame = encoder
-            .encode_tick(&[0.5], &[None], &profile(1), 5)
-            .expect("tick");
-        let teacher = frame
-            .voxels_of(&PopulationEncoder::misc_area(1))
-            .expect("teacher");
+        let frame = encoder.encode_tick(&[0.5], &[None], &profile(1), 5).expect("tick");
+        let teacher = frame.voxels_of(&PopulationEncoder::misc_area(1)).expect("teacher");
         assert_eq!(teacher.len(), 0);
     }
 
     #[test]
     fn tick_writes_physical_amplitude() {
         let mut encoder = MiscStreamEncoder::new();
-        let frame = encoder
-            .encode_tick(&[-1.5, 2.25], &[Some(1), None], &profile(2), 5)
-            .expect("tick");
-        let amp = frame
-            .voxels_of(&PopulationEncoder::misc_area(0))
-            .expect("amp");
+        let frame = encoder.encode_tick(&[-1.5, 2.25], &[Some(1), None], &profile(2), 5).expect("tick");
+        let amp = frame.voxels_of(&PopulationEncoder::misc_area(0)).expect("amp");
         let amp_voxels: Vec<_> = amp
             .iter()
             .map(|voxel| {

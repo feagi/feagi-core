@@ -13,14 +13,12 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::attempt_loop::{
-    run_attempt, run_phase_loop, AttemptFlow, AttemptRules, AttemptTerminal, CoachWrite,
-    HttpControl, PhaseSpec, ATTEMPTS_TABLE, STEPS_TABLE,
+    run_attempt, run_phase_loop, AttemptFlow, AttemptRules, AttemptTerminal, CoachWrite, HttpControl, PhaseSpec, ATTEMPTS_TABLE, STEPS_TABLE,
 };
 use crate::binding::reward::{AffectChannel, RewardSignal};
 use crate::contracts::{
-    BackendFingerprint, BackendKind, ConnectomeHash, ContentHash, DatasetAssetId,
-    EvaluationProtocolVersion, MetricScope, PluginId, PluginRef, RunEvent, RunEventKind, RunId,
-    Scorecard, ScorecardId, ScorecardStatus, ScorecardVisibility, SplitId,
+    BackendFingerprint, BackendKind, ConnectomeHash, ContentHash, DatasetAssetId, EvaluationProtocolVersion, MetricScope, PluginId, PluginRef,
+    RunEvent, RunEventKind, RunId, Scorecard, ScorecardId, ScorecardStatus, ScorecardVisibility, SplitId,
 };
 use crate::control::{CancelToken, RunEventSink};
 use crate::error::TrainerError;
@@ -47,32 +45,22 @@ impl ReachHoldCriterion {
     /// Rejects a criterion that cannot produce a success.
     pub fn validate(&self) -> Result<(), TrainerError> {
         if self.target_object_id.trim().is_empty() {
-            return Err(TrainerError::Config(
-                "target_object_id must be non-empty".to_string(),
-            ));
+            return Err(TrainerError::Config("target_object_id must be non-empty".to_string()));
         }
         if self.reach_body.trim().is_empty() {
-            return Err(TrainerError::Config(
-                "reach_body must be non-empty".to_string(),
-            ));
+            return Err(TrainerError::Config("reach_body must be non-empty".to_string()));
         }
         if !self.max_distance_mm.is_finite() || self.max_distance_mm <= 0.0 {
-            return Err(TrainerError::Config(
-                "max_distance_mm must be a finite value > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("max_distance_mm must be a finite value > 0".to_string()));
         }
         if self.hold_bursts == 0 {
             return Err(TrainerError::Config("hold_bursts must be > 0".to_string()));
         }
         if self.attempt_burst_cap == 0 {
-            return Err(TrainerError::Config(
-                "attempt_burst_cap must be > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("attempt_burst_cap must be > 0".to_string()));
         }
         if self.hold_bursts > self.attempt_burst_cap {
-            return Err(TrainerError::Config(
-                "hold_bursts must be <= attempt_burst_cap".to_string(),
-            ));
+            return Err(TrainerError::Config("hold_bursts must be <= attempt_burst_cap".to_string()));
         }
         Ok(())
     }
@@ -193,12 +181,7 @@ pub enum AttemptStep {
 }
 
 /// Fold one controller sample into the attempt.
-pub fn observe_sample(
-    open: &OpenAttempt,
-    sample: &ReachSample,
-    criterion: &ReachHoldCriterion,
-    seed: u64,
-) -> Result<AttemptStep, TrainerError> {
+pub fn observe_sample(open: &OpenAttempt, sample: &ReachSample, criterion: &ReachHoldCriterion, seed: u64) -> Result<AttemptStep, TrainerError> {
     if sample.seed != seed {
         return Err(TrainerError::Runtime(format!(
             "reach sample seed {} does not match attempt seed {seed}",
@@ -283,9 +266,7 @@ impl ReachPhaseReport {
     /// Summarize finished attempts. An empty phase is an error.
     pub fn from_attempts(attempts: Vec<ReachAttemptRecord>) -> Result<Self, TrainerError> {
         if attempts.is_empty() {
-            return Err(TrainerError::Evaluation(
-                "reach phase has no attempts".to_string(),
-            ));
+            return Err(TrainerError::Evaluation("reach phase has no attempts".to_string()));
         }
         let count = attempts.len() as f64;
         let successes: Vec<u32> = attempts
@@ -294,16 +275,8 @@ impl ReachPhaseReport {
             .map(|attempt| attempt.bursts)
             .collect();
         let success_rate = successes.len() as f64 / count;
-        let median_bursts_to_success = if successes.is_empty() {
-            None
-        } else {
-            Some(median_u32(&successes))
-        };
-        let mean_final_distance_mm = attempts
-            .iter()
-            .map(|attempt| attempt.final_distance_mm)
-            .sum::<f64>()
-            / count;
+        let median_bursts_to_success = if successes.is_empty() { None } else { Some(median_u32(&successes)) };
+        let mean_final_distance_mm = attempts.iter().map(|attempt| attempt.final_distance_mm).sum::<f64>() / count;
         Ok(Self {
             attempts,
             success_rate,
@@ -343,10 +316,7 @@ pub type ReachCoachWrite = CoachWrite;
 /// Closer is pleasure. Farther is pain. The magnitude is the change divided by the
 /// farther of the two distances, so it lies in `(0, 1]`. The first sample of an
 /// attempt has no previous distance and must not call this.
-pub fn reach_distance_affect(
-    previous_mm: f64,
-    current_mm: f64,
-) -> Result<Option<RewardSignal>, TrainerError> {
+pub fn reach_distance_affect(previous_mm: f64, current_mm: f64) -> Result<Option<RewardSignal>, TrainerError> {
     for (label, value) in [("previous", previous_mm), ("current", current_mm)] {
         if !value.is_finite() || value < 0.0 {
             return Err(TrainerError::Runtime(format!(
@@ -370,12 +340,7 @@ pub fn reach_distance_affect(
 /// Controller side of one reach session. The MuJoCo HTTP server is one implementation.
 pub trait ReachProbe {
     /// Home the arm and place the target for `seed`.
-    fn begin_attempt(
-        &mut self,
-        seed: u64,
-        target_object_id: &str,
-        reach_body: &str,
-    ) -> Result<ReachPlacement, TrainerError>;
+    fn begin_attempt(&mut self, seed: u64, target_object_id: &str, reach_body: &str) -> Result<ReachPlacement, TrainerError>;
 
     /// Wait for a sample newer than `after_seq`.
     fn poll(&mut self, after_seq: u64, timeout: Duration) -> Result<ReachSample, TrainerError>;
@@ -399,14 +364,10 @@ impl ReachHoldConfig {
     pub fn validate(&self) -> Result<(), TrainerError> {
         self.criterion.validate()?;
         if self.train_seeds.is_empty() {
-            return Err(TrainerError::Config(
-                "train_seeds must contain at least one seed".to_string(),
-            ));
+            return Err(TrainerError::Config("train_seeds must contain at least one seed".to_string()));
         }
         if self.test_seeds.is_empty() {
-            return Err(TrainerError::Config(
-                "test_seeds must contain at least one seed".to_string(),
-            ));
+            return Err(TrainerError::Config("test_seeds must contain at least one seed".to_string()));
         }
         if self.poll_timeout.is_zero() {
             return Err(TrainerError::Config("poll_timeout must be > 0".to_string()));
@@ -424,10 +385,7 @@ pub fn trainer_package_version() -> &'static str {
 pub fn phase_metrics(phase: &ReachPhaseReport) -> BTreeMap<String, f64> {
     let mut metrics = BTreeMap::new();
     metrics.insert("success_rate".to_string(), phase.success_rate);
-    metrics.insert(
-        "mean_final_distance_mm".to_string(),
-        phase.mean_final_distance_mm,
-    );
+    metrics.insert("mean_final_distance_mm".to_string(), phase.mean_final_distance_mm);
     if let Some(median) = phase.median_bursts_to_success {
         metrics.insert("median_bursts_to_success".to_string(), median);
     }
@@ -443,18 +401,8 @@ pub fn reach_phase_verdict(
 ) -> Option<crate::contracts::Verdict> {
     let request = request?;
     let attempts = phase.attempts.len() as u32;
-    let successes = phase
-        .attempts
-        .iter()
-        .filter(|a| a.outcome == ReachAttemptOutcome::Success)
-        .count() as u32;
-    crate::contracts::Verdict::evaluate(
-        request,
-        is_test_phase,
-        attempts,
-        successes,
-        "reach held within the task's success rule",
-    )
+    let successes = phase.attempts.iter().filter(|a| a.outcome == ReachAttemptOutcome::Success).count() as u32;
+    crate::contracts::Verdict::evaluate(request, is_test_phase, attempts, successes, "reach held within the task's success rule")
 }
 
 /// Scorecard for one reach phase. Train and test share dataset identity so a
@@ -575,16 +523,7 @@ pub fn run_reach_phase(
     cancel: &CancelToken,
     data: Option<&mut (dyn RunDataSink + '_)>,
 ) -> Result<ReachPhaseReport, TrainerError> {
-    run_reach_phase_from(
-        run,
-        &ResumeFrom::default(),
-        probe,
-        coach,
-        events,
-        cancel,
-        data,
-    )
-    .map(|(report, _)| report)
+    run_reach_phase_from(run, &ResumeFrom::default(), probe, coach, events, cancel, data).map(|(report, _)| report)
 }
 /// Run one phase from `resume.first_index` (the seeds before it ran in earlier segments).
 ///
@@ -603,16 +542,11 @@ pub fn run_reach_phase_from(
     data: Option<&mut (dyn RunDataSink + '_)>,
 ) -> Result<(ReachPhaseReport, ResumeExport), TrainerError> {
     if run.phase != "train" && run.phase != "test" {
-        return Err(TrainerError::Config(
-            "reach phase must be train or test".to_string(),
-        ));
+        return Err(TrainerError::Config("reach phase must be train or test".to_string()));
     }
     run.criterion.validate()?;
     if run.seeds.is_empty() {
-        return Err(TrainerError::Config(format!(
-            "{} seeds must contain at least one seed",
-            run.phase
-        )));
+        return Err(TrainerError::Config(format!("{} seeds must contain at least one seed", run.phase)));
     }
     if run.poll_timeout.is_zero() {
         return Err(TrainerError::Config("poll_timeout must be > 0".to_string()));
@@ -634,17 +568,7 @@ pub fn run_reach_phase_from(
         events,
         cancel,
         data,
-        &mut |seed, attempt_data| {
-            run_attempt(
-                &mut rules,
-                seed,
-                train_affect,
-                run.poll_timeout,
-                coach,
-                cancel,
-                attempt_data,
-            )
-        },
+        &mut |seed, attempt_data| run_attempt(&mut rules, seed, train_affect, run.poll_timeout, coach, cancel, attempt_data),
         &|phase, attempt_index, record| {
             vec![
                 RunDataValue::text(phase),
@@ -687,14 +611,8 @@ fn reach_steps_spec() -> TableSpec {
             ));
         }
     }
-    columns.push(ColumnSpec::unitless(
-        "fence_violated",
-        "The fingertip is outside the safety box.",
-    ));
-    columns.push(ColumnSpec::unitless(
-        "terminal",
-        "Latched end cause, when one was latched.",
-    ));
+    columns.push(ColumnSpec::unitless("fence_violated", "The fingertip is outside the safety box."));
+    columns.push(ColumnSpec::unitless("terminal", "Latched end cause, when one was latched."));
     TableSpec {
         name: STEPS_TABLE.to_string(),
         description: "One row per controller sample.".to_string(),
@@ -732,11 +650,9 @@ impl AttemptRules for ReachRules<'_, '_> {
     }
 
     fn begin(&mut self, seed: u64) -> Result<(), TrainerError> {
-        let placement = self.probe.begin_attempt(
-            seed,
-            &self.criterion.target_object_id,
-            &self.criterion.reach_body,
-        )?;
+        let placement = self
+            .probe
+            .begin_attempt(seed, &self.criterion.target_object_id, &self.criterion.reach_body)?;
         if placement.seed != seed {
             return Err(TrainerError::Runtime(format!(
                 "controller placed seed {} for requested seed {seed}",
@@ -773,12 +689,7 @@ impl AttemptRules for ReachRules<'_, '_> {
         row.extend(sample.ee_mm.iter().map(|v| RunDataValue::Float(*v)));
         row.extend(sample.target_mm.iter().map(|v| RunDataValue::Float(*v)));
         row.push(RunDataValue::Bool(sample.fence_violated));
-        row.push(
-            sample
-                .terminal
-                .as_ref()
-                .map_or(RunDataValue::Null, |t| RunDataValue::Text(name_of(t))),
-        );
+        row.push(sample.terminal.as_ref().map_or(RunDataValue::Null, |t| RunDataValue::Text(name_of(t))));
         row
     }
 
@@ -788,17 +699,10 @@ impl AttemptRules for ReachRules<'_, '_> {
         sample: &ReachSample,
         seed: u64,
         train_affect: bool,
-    ) -> Result<
-        (
-            AttemptFlow<OpenAttempt, ReachAttemptRecord>,
-            Vec<RewardSignal>,
-        ),
-        TrainerError,
-    > {
+    ) -> Result<(AttemptFlow<OpenAttempt, ReachAttemptRecord>, Vec<RewardSignal>), TrainerError> {
         let mut signals = Vec::new();
         if train_affect && open.bursts > 0 {
-            if let Some(signal) = reach_distance_affect(open.last_distance_mm, sample.distance_mm)?
-            {
+            if let Some(signal) = reach_distance_affect(open.last_distance_mm, sample.distance_mm)? {
                 signals.push(signal);
             }
         }
@@ -833,36 +737,27 @@ impl HttpReachProbe {
 }
 
 impl ReachProbe for HttpReachProbe {
-    fn begin_attempt(
-        &mut self,
-        seed: u64,
-        target_object_id: &str,
-        reach_body: &str,
-    ) -> Result<ReachPlacement, TrainerError> {
+    fn begin_attempt(&mut self, seed: u64, target_object_id: &str, reach_body: &str) -> Result<ReachPlacement, TrainerError> {
         let result = self.control.command(&serde_json::json!({
             "action": "begin_reach_attempt",
             "seed": seed,
             "target_object_id": target_object_id,
             "reach_body": reach_body,
         }))?;
-        serde_json::from_value(result)
-            .map_err(|error| TrainerError::Runtime(format!("reach begin decode failed: {error}")))
+        serde_json::from_value(result).map_err(|error| TrainerError::Runtime(format!("reach begin decode failed: {error}")))
     }
 
     fn poll(&mut self, after_seq: u64, timeout: Duration) -> Result<ReachSample, TrainerError> {
         let timeout_s = timeout.as_secs_f64();
         if timeout_s <= 0.0 {
-            return Err(TrainerError::Config(
-                "reach poll timeout must be > 0".to_string(),
-            ));
+            return Err(TrainerError::Config("reach poll timeout must be > 0".to_string()));
         }
         let result = self.control.command(&serde_json::json!({
             "action": "poll_reach_outcome",
             "after_seq": after_seq,
             "timeout_s": timeout_s,
         }))?;
-        serde_json::from_value(result)
-            .map_err(|error| TrainerError::Runtime(format!("reach poll decode failed: {error}")))
+        serde_json::from_value(result).map_err(|error| TrainerError::Runtime(format!("reach poll decode failed: {error}")))
     }
 }
 
@@ -886,12 +781,7 @@ mod tests {
     }
 
     impl ReachProbe for ScriptedProbe {
-        fn begin_attempt(
-            &mut self,
-            seed: u64,
-            _target_object_id: &str,
-            _reach_body: &str,
-        ) -> Result<ReachPlacement, TrainerError> {
+        fn begin_attempt(&mut self, seed: u64, _target_object_id: &str, _reach_body: &str) -> Result<ReachPlacement, TrainerError> {
             let mut placement = self
                 .placements
                 .pop_front()
@@ -900,11 +790,7 @@ mod tests {
             Ok(placement)
         }
 
-        fn poll(
-            &mut self,
-            _after_seq: u64,
-            _timeout: Duration,
-        ) -> Result<ReachSample, TrainerError> {
+        fn poll(&mut self, _after_seq: u64, _timeout: Duration) -> Result<ReachSample, TrainerError> {
             self.samples
                 .pop_front()
                 .ok_or_else(|| TrainerError::Runtime("no scripted sample".to_string()))
@@ -976,13 +862,7 @@ mod tests {
 
     #[test]
     fn death_ends_the_attempt_without_a_success() {
-        let done = observe_sample(
-            &OpenAttempt::fresh(),
-            &sample(1, 1, 4.0, Some(ReachTerminal::Death)),
-            &criterion(),
-            1,
-        )
-        .expect("death");
+        let done = observe_sample(&OpenAttempt::fresh(), &sample(1, 1, 4.0, Some(ReachTerminal::Death)), &criterion(), 1).expect("death");
         match done {
             AttemptStep::Finished(record) => {
                 assert_eq!(record.outcome, ReachAttemptOutcome::Death);
@@ -1103,10 +983,7 @@ mod tests {
             ]
         );
         assert_eq!(report.train.attempts[0].outcome, ReachAttemptOutcome::Death);
-        assert_eq!(
-            report.test.attempts[0].outcome,
-            ReachAttemptOutcome::Success
-        );
+        assert_eq!(report.test.attempts[0].outcome, ReachAttemptOutcome::Success);
         assert_eq!(report.test.success_rate, 1.0);
         assert_eq!(steps, 3);
         let progress = events
@@ -1143,20 +1020,11 @@ mod tests {
             begins: Arc<AtomicU32>,
         }
         impl ReachProbe for CountingProbe {
-            fn begin_attempt(
-                &mut self,
-                seed: u64,
-                target_object_id: &str,
-                reach_body: &str,
-            ) -> Result<ReachPlacement, TrainerError> {
+            fn begin_attempt(&mut self, seed: u64, target_object_id: &str, reach_body: &str) -> Result<ReachPlacement, TrainerError> {
                 self.begins.fetch_add(1, Ordering::SeqCst);
                 self.inner.begin_attempt(seed, target_object_id, reach_body)
             }
-            fn poll(
-                &mut self,
-                after_seq: u64,
-                timeout: Duration,
-            ) -> Result<ReachSample, TrainerError> {
+            fn poll(&mut self, after_seq: u64, timeout: Duration) -> Result<ReachSample, TrainerError> {
                 self.inner.poll(after_seq, timeout)
             }
         }
@@ -1214,10 +1082,7 @@ mod tests {
         let while_paused = watcher.join().expect("watcher");
         assert_eq!(while_paused, 1, "no second reset while paused");
         assert_eq!(report.attempts.len(), 2, "resume finished the phase");
-        assert_eq!(
-            report.attempts[0].bursts, 2,
-            "the first attempt was not cut"
-        );
+        assert_eq!(report.attempts[0].bursts, 2, "the first attempt was not cut");
         assert_eq!(begins_seen.load(Ordering::SeqCst), 2);
         assert!(!cancel.is_paused());
     }
@@ -1262,11 +1127,7 @@ mod tests {
                 Some(&mut data),
             )
             .expect("phase");
-            let indices: Vec<_> = data
-                .rows_of("attempts")
-                .iter()
-                .map(|row| format!("{:?}", row[1]))
-                .collect();
+            let indices: Vec<_> = data.rows_of("attempts").iter().map(|row| format!("{:?}", row[1])).collect();
             (report, export, indices)
         };
         let (unsplit, unsplit_export, unsplit_indices) = segment(&ResumeFrom::default(), false);
@@ -1276,22 +1137,12 @@ mod tests {
         let (first, first_export, _) = segment(&ResumeFrom::default(), true);
         assert!(first.skipped && first_export.partial);
         assert_eq!(first_export.units_done, 1);
-        let (second, second_export, second_indices) =
-            segment(&ResumeFrom::from_export(&first_export), false);
+        let (second, second_export, second_indices) = segment(&ResumeFrom::from_export(&first_export), false);
         assert!(!second_export.partial);
         assert_eq!(second_export.units_done, 3);
-        assert_eq!(
-            second_indices,
-            unsplit_indices[1..],
-            "attempt indices continue"
-        );
+        assert_eq!(second_indices, unsplit_indices[1..], "attempt indices continue");
 
-        let merged: Vec<_> = first
-            .attempts
-            .iter()
-            .chain(&second.attempts)
-            .cloned()
-            .collect();
+        let merged: Vec<_> = first.attempts.iter().chain(&second.attempts).cloned().collect();
         assert_eq!(merged, unsplit.attempts, "same seeds, same attempts");
         assert_eq!(ReachPhaseReport::from_attempts(merged).unwrap(), unsplit);
     }

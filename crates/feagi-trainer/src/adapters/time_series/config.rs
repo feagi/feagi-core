@@ -163,10 +163,7 @@ impl TimeSeriesPackageConfig {
             return Err("amplitude_offset must be a finite number".to_string());
         }
         if self.normalize == TimeSeriesNormalize::MinMaxDataset && self.amplitude_offset != 0.0 {
-            return Err(
-                "min_max_dataset does not take an amplitude_offset; Z bins use the recording range"
-                    .to_string(),
-            );
+            return Err("min_max_dataset does not take an amplitude_offset; Z bins use the recording range".to_string());
         }
         let raw_window = self
             .window
@@ -177,48 +174,35 @@ impl TimeSeriesPackageConfig {
             TimeSeriesPresentation::Snapshot => {}
             TimeSeriesPresentation::StreamTrain | TimeSeriesPresentation::StreamInfer => {
                 if self.window.stream_ids.len() != 1 {
-                    return Err(
-                        "stream presentation requires exactly one window stream_id".to_string()
-                    );
+                    return Err("stream presentation requires exactly one window stream_id".to_string());
                 }
             }
         }
         if self.presentation == TimeSeriesPresentation::StreamTrain {
-            let raw_window = raw_window
-                .ok_or_else(|| "stream_train window length overflowed u64".to_string())?;
+            let raw_window = raw_window.ok_or_else(|| "stream_train window length overflowed u64".to_string())?;
             if u64::from(self.window.feature_count) != raw_window {
-                return Err(format!(
-                    "stream_train feature_count must equal the raw window length {raw_window}"
-                ));
+                return Err(format!("stream_train feature_count must equal the raw window length {raw_window}"));
             }
         }
-        if self.presentation == TimeSeriesPresentation::StreamInfer
-            && !self.class_keep_percents.is_empty()
-        {
-            return Err(
-                "class_keep_percents apply to event-window training, not stream infer".to_string(),
-            );
+        if self.presentation == TimeSeriesPresentation::StreamInfer && !self.class_keep_percents.is_empty() {
+            return Err("class_keep_percents apply to event-window training, not stream infer".to_string());
         }
         validate_class_keep_percents(&self.class_keep_percents, &self.class_labels)?;
-        if self.presentation == TimeSeriesPresentation::StreamInfer
-            && self.normalize == TimeSeriesNormalize::MinMaxPerWindow
-        {
+        if self.presentation == TimeSeriesPresentation::StreamInfer && self.normalize == TimeSeriesNormalize::MinMaxPerWindow {
             return Err(
-                "stream_infer cannot use min_max_per_window (no per-event window); use none, min_max_per_episode, or min_max_dataset"
-                    .to_string(),
+                "stream_infer cannot use min_max_per_window (no per-event window); use none, min_max_per_episode, or min_max_dataset".to_string(),
             );
         }
         match self.source_kind {
             TimeSeriesSourceKind::Wfdb => {
                 let suffix = self.annotation_suffix.as_deref().unwrap_or("").trim();
                 if suffix.is_empty() {
-                    return Err(
-                        "annotation_suffix is required when source_kind is wfdb".to_string()
-                    );
+                    return Err("annotation_suffix is required when source_kind is wfdb".to_string());
                 }
-                let map = self.channel_map.as_ref().ok_or_else(|| {
-                    "channel_map is required when source_kind is wfdb".to_string()
-                })?;
+                let map = self
+                    .channel_map
+                    .as_ref()
+                    .ok_or_else(|| "channel_map is required when source_kind is wfdb".to_string())?;
                 if map.is_empty() {
                     return Err("channel_map must list every WFDB signal".to_string());
                 }
@@ -316,10 +300,7 @@ mod tests {
 
     #[test]
     fn amplitude_offset_adds_to_each_sample() {
-        assert_eq!(
-            apply_amplitude_offset(&[-0.5, 0.0, 1.5], 0.5).expect("shift"),
-            vec![0.0, 0.5, 2.0]
-        );
+        assert_eq!(apply_amplitude_offset(&[-0.5, 0.0, 1.5], 0.5).expect("shift"), vec![0.0, 0.5, 2.0]);
         assert!(apply_amplitude_offset(&[1.0], f64::INFINITY).is_err());
     }
 }

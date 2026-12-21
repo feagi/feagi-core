@@ -6,10 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::common::{
-    ContentHash, DatasetAssetId, DatasetVersionId, MetadataMap, Modality, OutputType, Split,
-    SplitId,
-};
+use super::common::{ContentHash, DatasetAssetId, DatasetVersionId, MetadataMap, Modality, OutputType, Split, SplitId};
 
 /// Wire/format version of the `DatasetManifest` contract.
 pub const SCHEMA_VERSION: u32 = 1;

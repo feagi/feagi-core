@@ -8,8 +8,8 @@
 use std::collections::BTreeMap;
 
 use feagi_dataset_contracts::{
-    BackendKind, ConnectomeHash, DatasetAssetId, MetadataMap, MetadataValue, Modality, OutputType,
-    PluginId, PluginRef, QuantizationFingerprint, Split,
+    BackendKind, ConnectomeHash, DatasetAssetId, MetadataMap, MetadataValue, Modality, OutputType, PluginId, PluginRef, QuantizationFingerprint,
+    Split,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -44,22 +44,10 @@ fn plugin_ref_round_trips() {
 
 #[test]
 fn enums_use_snake_case() {
-    assert_eq!(
-        serde_json::to_string(&BackendKind::Cpu).expect("serialize"),
-        "\"cpu\""
-    );
-    assert_eq!(
-        serde_json::to_string(&Modality::TimeSeries).expect("serialize"),
-        "\"time_series\""
-    );
-    assert_eq!(
-        serde_json::to_string(&Modality::Multimodal).expect("serialize"),
-        "\"multimodal\""
-    );
-    assert_eq!(
-        serde_json::to_string(&OutputType::Pose6Dof).expect("serialize"),
-        "\"pose6_dof\""
-    );
+    assert_eq!(serde_json::to_string(&BackendKind::Cpu).expect("serialize"), "\"cpu\"");
+    assert_eq!(serde_json::to_string(&Modality::TimeSeries).expect("serialize"), "\"time_series\"");
+    assert_eq!(serde_json::to_string(&Modality::Multimodal).expect("serialize"), "\"multimodal\"");
+    assert_eq!(serde_json::to_string(&OutputType::Pose6Dof).expect("serialize"), "\"pose6_dof\"");
 }
 
 #[test]
@@ -70,14 +58,8 @@ fn split_custom_variant_round_trips() {
 
 #[test]
 fn metadata_value_is_untagged() {
-    assert_eq!(
-        serde_json::to_string(&MetadataValue::Int(5)).expect("serialize"),
-        "5"
-    );
-    assert_eq!(
-        serde_json::to_string(&MetadataValue::Text("x".to_string())).expect("serialize"),
-        "\"x\""
-    );
+    assert_eq!(serde_json::to_string(&MetadataValue::Int(5)).expect("serialize"), "5");
+    assert_eq!(serde_json::to_string(&MetadataValue::Text("x".to_string())).expect("serialize"), "\"x\"");
     let list = MetadataValue::List(vec![MetadataValue::Bool(true), MetadataValue::Float(1.5)]);
     assert_json_round_trip(&list);
 }

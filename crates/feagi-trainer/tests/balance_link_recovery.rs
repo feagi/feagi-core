@@ -10,10 +10,7 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use feagi_trainer::balance_feet::{
-    run_balance_phase, BalanceFeetCriterion, BalancePhaseRun, BalanceRewardPolicy,
-    HttpBalanceController,
-};
+use feagi_trainer::balance_feet::{run_balance_phase, BalanceFeetCriterion, BalancePhaseRun, BalanceRewardPolicy, HttpBalanceController};
 use feagi_trainer::balance_recovery::{BurstClock, DiscardReason, LinkState, RecoveryConfig};
 use feagi_trainer::contracts::RunId;
 use feagi_trainer::control::{CancelToken, CollectingEventSink};
@@ -68,9 +65,7 @@ struct State {
 impl State {
     /// The link as the controller reports it now; an outage that has run its course ends here.
     fn link(&mut self) -> Value {
-        if self.link_state == "reconnecting"
-            && self.outage_until.is_some_and(|t| Instant::now() >= t)
-        {
+        if self.link_state == "reconnecting" && self.outage_until.is_some_and(|t| Instant::now() >= t) {
             self.link_state = "linked";
             self.link_epoch += 1;
             self.outage_until = None;
@@ -117,10 +112,7 @@ fn answer(state: &mut State, request: &Value) -> (u16, Value) {
             state.measures += 1;
             if state.scenario.busy_at_measure == Some(index) && !state.busy_fired {
                 state.busy_fired = true;
-                return (
-                    503,
-                    json!({"ok": false, "retryable": true, "error": "physics loop busy"}),
-                );
+                return (503, json!({"ok": false, "retryable": true, "error": "physics loop busy"}));
             }
             if state.scenario.outage_at_measure == Some(index) {
                 state.link_state = "reconnecting";
@@ -206,9 +198,7 @@ fn serve(scenario: Scenario) -> (u16, Arc<Mutex<State>>) {
                         payload.len()
                     );
                     let socket = reader.get_mut();
-                    if socket.write_all(head.as_bytes()).is_err()
-                        || socket.write_all(payload.as_bytes()).is_err()
-                    {
+                    if socket.write_all(head.as_bytes()).is_err() || socket.write_all(payload.as_bytes()).is_err() {
                         return;
                     }
                 }
@@ -220,14 +210,7 @@ fn serve(scenario: Scenario) -> (u16, Arc<Mutex<State>>) {
 
 /// An attempt succeeds after 10 upright bursts (hold 0.5 s).
 fn criterion() -> BalanceFeetCriterion {
-    let mut c = BalanceFeetCriterion::new(
-        "torso",
-        vec!["contact_a".to_string(), "contact_b".to_string()],
-        "head",
-        15.0,
-        0.5,
-        2.0,
-    );
+    let mut c = BalanceFeetCriterion::new("torso", vec!["contact_a".to_string(), "contact_b".to_string()], "head", 15.0, 0.5, 2.0);
     c.burst_period_s = BURST_S;
     c.settle_s = 0.0;
     c.probe_every = 0;
@@ -235,13 +218,8 @@ fn criterion() -> BalanceFeetCriterion {
     c
 }
 
-fn run_phase(
-    port: u16,
-    seeds: &[u64],
-    recovery: &RecoveryConfig,
-) -> Result<feagi_trainer::balance_feet::BalancePhaseReport, TrainerError> {
-    let mut controller =
-        HttpBalanceController::new(&format!("http://127.0.0.1:{port}"), Duration::from_secs(5))?;
+fn run_phase(port: u16, seeds: &[u64], recovery: &RecoveryConfig) -> Result<feagi_trainer::balance_feet::BalancePhaseReport, TrainerError> {
+    let mut controller = HttpBalanceController::new(&format!("http://127.0.0.1:{port}"), Duration::from_secs(5))?;
     let c = criterion();
     let run_id = RunId("recovery-integration".to_string());
     let mut run = BalancePhaseRun {
@@ -293,19 +271,12 @@ fn a_link_outage_mid_attempt_discards_it_and_the_phase_finishes() {
     assert_eq!((discard.seed, discard.attempt_index), (2, 1));
     assert_eq!(discard.reason, DiscardReason::LinkNotLinked);
     assert_eq!(discard.link_state_after, Some(LinkState::Reconnecting));
-    assert_eq!(
-        (discard.link_epoch_before, discard.link_epoch_after),
-        (Some(1), Some(2))
-    );
+    assert_eq!((discard.link_epoch_before, discard.link_epoch_after), (Some(1), Some(2)));
     // Four attempt starts (3 seeds + the discarded seed re-run). Each start resets twice:
     // the quiet hold, then the attempt (`quiet_hold_before_attempt`).
     let state = state.lock().expect("state");
     assert_eq!(state.resets, 8);
-    assert!(
-        state.statuses >= 2,
-        "the wait polled status: {}",
-        state.statuses
-    );
+    assert!(state.statuses >= 2, "the wait polled status: {}", state.statuses);
     assert_eq!(state.link_epoch, 3);
 }
 
@@ -340,11 +311,7 @@ fn a_busy_physics_loop_is_ridden_out_as_one_discard() {
     assert_eq!(report.discarded_attempts.len(), 1);
     let discard = &report.discarded_attempts[0];
     assert_eq!(discard.reason, DiscardReason::TransientError);
-    assert!(
-        discard.detail.contains("physics loop busy"),
-        "{}",
-        discard.detail
-    );
+    assert!(discard.detail.contains("physics loop busy"), "{}", discard.detail);
     // Two seeds plus one discarded re-run, and each start is a quiet-hold reset plus the
     // attempt reset.
     assert_eq!(state.lock().expect("state").resets, 6);
@@ -362,9 +329,7 @@ fn a_reply_without_link_fails_the_phase_before_any_score() {
     let error = run_phase(port, &[1, 2], &recovery).unwrap_err();
     let message = error.to_string();
     assert!(
-        matches!(error, TrainerError::Runtime(_))
-            && message.contains("reset_episode")
-            && message.contains("`link`"),
+        matches!(error, TrainerError::Runtime(_)) && message.contains("reset_episode") && message.contains("`link`"),
         "{message}"
     );
     // The very first reset failed: no measure was served, so nothing could have been scored.

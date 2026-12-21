@@ -12,10 +12,7 @@
 
 use std::error::Error;
 
-use feagi_trainer::contracts::{
-    dataset_manifest, evaluation_spec, ir_sample, prediction_record, run_spec, run_summary,
-    scorecard,
-};
+use feagi_trainer::contracts::{dataset_manifest, evaluation_spec, ir_sample, prediction_record, run_spec, run_summary, scorecard};
 use feagi_trainer::plugins::DatasetSource;
 use feagi_trainer::run_config::{DatasetAdapterConfig, RunConfig};
 
@@ -59,11 +56,7 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
         },
     };
     let (manifest, samples) = config.plan(&source)?;
-    eprintln!(
-        "planned {} sample(s) for split '{}'",
-        samples.len(),
-        config.run_spec.split_id.0
-    );
+    eprintln!("planned {} sample(s) for split '{}'", samples.len(), config.run_spec.split_id.0);
 
     execute(&config, &manifest, &samples, out_path.as_deref())
 }
@@ -76,19 +69,11 @@ fn parse_run_args(args: &[String]) -> Result<(String, Option<String>), Box<dyn E
     while i < args.len() {
         match args[i].as_str() {
             "--config" => {
-                config_path = Some(
-                    args.get(i + 1)
-                        .ok_or("--config requires a path argument")?
-                        .clone(),
-                );
+                config_path = Some(args.get(i + 1).ok_or("--config requires a path argument")?.clone());
                 i += 2;
             }
             "--out" => {
-                out_path = Some(
-                    args.get(i + 1)
-                        .ok_or("--out requires a path argument")?
-                        .clone(),
-                );
+                out_path = Some(args.get(i + 1).ok_or("--out requires a path argument")?.clone());
                 i += 2;
             }
             other => return Err(format!("unexpected argument '{other}'").into()),
@@ -114,10 +99,8 @@ fn execute(
     const ENDPOINT_ENV: &str = "FEAGI_TRAINER_REGISTRATION_ENDPOINT";
     const BURST_HZ_ENV: &str = "FEAGI_TRAINER_BURST_HZ";
 
-    let registration_endpoint = std::env::var(ENDPOINT_ENV)
-        .map_err(|_| format!("{ENDPOINT_ENV} must be set (e.g. ws://127.0.0.1:30001)"))?;
-    let burst_raw = std::env::var(BURST_HZ_ENV)
-        .map_err(|_| format!("{BURST_HZ_ENV} must be set (FEAGI burst frequency in Hz)"))?;
+    let registration_endpoint = std::env::var(ENDPOINT_ENV).map_err(|_| format!("{ENDPOINT_ENV} must be set (e.g. ws://127.0.0.1:30001)"))?;
+    let burst_raw = std::env::var(BURST_HZ_ENV).map_err(|_| format!("{BURST_HZ_ENV} must be set (FEAGI burst frequency in Hz)"))?;
     let burst_frequency_hz: f64 = burst_raw
         .trim()
         .parse()
@@ -153,11 +136,9 @@ fn execute(
     _samples: &feagi_trainer::planned_samples::PlannedSamples,
     _out_path: Option<&str>,
 ) -> Result<(), Box<dyn Error>> {
-    Err(
-        "closed-loop execution and scorecard emission require building with \
+    Err("closed-loop execution and scorecard emission require building with \
          `--features remote-runtime` and a live FEAGI instance"
-            .into(),
-    )
+        .into())
 }
 
 fn print_usage() {
