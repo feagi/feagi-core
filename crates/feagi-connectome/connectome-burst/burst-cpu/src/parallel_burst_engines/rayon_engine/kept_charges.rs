@@ -28,13 +28,8 @@ pub(super) struct KeptCharges {
 
 impl KeptCharges {
     /// Adds all neurons of an area, and gives the index of the first one in here
-    pub(super) fn add_area<FIQ: FeagiIndexQuantization>(
-        &mut self,
-        area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-        number_neurons: usize,
-    ) -> usize {
+    pub(super) fn add_area(&mut self, area: EngineCorticalIndex<u32>, number_neurons: usize) -> usize {
         let start = self.neurons.len();
-        let area = EngineCorticalIndex::quant_from_usize_unchecked(area.quant_to_usize());
         self.neurons.extend((0..number_neurons as u32).map(|local_index| KeptNeuron {
             area,
             local_index,
@@ -114,7 +109,7 @@ impl<FIQ: FeagiIndexQuantization> AreasWithCharges<FIQ> {
         self.areas.clear();
         self.charges.clear();
         for (area, number_neurons) in areas {
-            let start = self.charges.add_area::<FIQ>(area, number_neurons);
+            let start = self.charges.add_area(EngineCorticalIndex::quant_from_usize_unchecked(area.quant_to_usize()), number_neurons);
             self.areas.push(AreaWithCharges { area, number_neurons, start });
         }
     }

@@ -14,6 +14,7 @@ use burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationT
 use crate::modulator_dynamics::MappingModulation;
 use connectome_basis::modulation::{ModulatorKind, ModulatorTiming};
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use connectome_basis::neuron_models::model_basis::wrapped_indexing::NeuronModelNeuronQuantIndex;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;

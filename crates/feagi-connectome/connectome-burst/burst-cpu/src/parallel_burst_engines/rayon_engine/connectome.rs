@@ -171,13 +171,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         self.firing.spike_train_bursts(area)
     }
 
-    /// What has to happen before the neurons run. Memory areas come first, as they can clear the charge of their neurons, and graded
-    /// modulators keep the charge their drivers really enter the neuron step with
-    pub(super) fn burst_phase_1_cortical_dynamics(&mut self) {
-        self.run_memory_areas();
-        self.modulation.copy_graded_charges(&self.table_cortical, &self.neuron_potentials);
-    }
-
     /// Keeps the charge the neurons of the areas chosen from outside fire with. Must run after the memory areas, which can still change it, and
     /// before the neurons
     pub(super) fn burst_phase_1b_kept_charges(&mut self) {
@@ -185,7 +178,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     }
 
     /// The memory areas look at what their sources fired in the burst before, and play back what their own neurons saw
-    fn run_memory_areas(&mut self) {
+    pub(super) fn burst_phase_1_cortical_dynamics(&mut self) {
         let RayonConnectome {
             phase_2_neuron_dynamics,
             table_cortical,
@@ -223,6 +216,12 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                 }
             },
         );
+    }
+
+    /// Graded modulators follow the charge their drivers fire with. Must run after the memory areas, which can still change it, and before the
+    /// neurons
+    pub(super) fn burst_phase_1c_graded_drivers(&mut self) {
+        self.modulation.keep_graded_charges(&self.table_cortical, &self.neuron_potentials);
     }
 
     /// `burst_random` is what everything left to chance in this burst starts from
