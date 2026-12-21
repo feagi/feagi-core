@@ -88,7 +88,8 @@ impl<FIQ: FeagiIndexQuantization> AreaLink<FIQ> {
 
 /// A registration that waits for the genome manager
 struct WaitingRegistration {
-    number: u32,
+    /// Of the registration, if it comes to one. The genome manager notes its areas under this number too
+    session: NonZeroU32,
     since: Instant,
     query: ZenohIncomingQuery,
     request: AgentRegistrationRequest,
@@ -112,7 +113,8 @@ pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
 
     agents: AgentRegistry<AreaLink<FIQ>>,
     waiting_registrations: Vec<WaitingRegistration>,
-    next_question: u32,
+    /// The sessions of registrations that ended, or never began, whose areas the genome manager still has to release
+    ended_sessions: Vec<NonZeroU32>,
 
     /// The newest of every area since input was last passed on
     waiting_areas: Vec<WaitingArea<FIQ>>,
@@ -154,7 +156,7 @@ pub async fn start_peripheral_worker<FIQ: FeagiIndexQuantization>(
         unit_areas,
         agents: AgentRegistry::default(),
         waiting_registrations: Vec::new(),
-        next_question: 0,
+        ended_sessions: Vec::new(),
         waiting_areas: Vec::new(),
         waiting_frames: Vec::new(),
         outputs_changed: false,
@@ -182,6 +184,7 @@ async fn run_peripheral_worker<FIQ: FeagiIndexQuantization>(
         busy |= handler.finish_registrations();
         busy |= handler.receive_sensor_frames();
         busy |= handler.pass_input_on();
+        busy |= handler.release_areas();
         busy |= handler.send_brain_frames();
         if !busy {
             let has_agents = !handler.agents.agents().is_empty();
@@ -215,9 +218,50 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             let Some(ZenohNodeChange { node_id, is_there: false }) = change.into_inner() else {
                 continue;
             };
-            if self.agents.remove_node(node_id).is_some() {
-                self.outputs_changed = true;
+            // It may have asked to register right before it left. Registered after this, it would stay for good
+            self.receive_registrations();
+            let left_early = self
+                .waiting_registrations
+                .extract_if(.., |waiting| waiting.request.agent_node_id == node_id);
+            self.ended_sessions.extend(left_early.map(|waiting| waiting.session));
+            if let Some(agent) = self.agents.remove_node(node_id) {
+                self.forget(&[agent]);
             }
+        }
+        busy
+    }
+
+    /// Ends what the brain still does for agents that were removed
+    fn forget(&mut self, removed: &[RegisteredAgent<AreaLink<FIQ>>]) {
+        self.ended_sessions.extend(removed.iter().map(|agent| agent.session()));
+        self.outputs_changed = true;
+        // The area may be gone when this would be passed on
+        let agents = self.agents.agents();
+        self.waiting_areas.retain(|waiting| {
+            let mut used = agents.iter().flat_map(|agent| agent.areas());
+            used.any(|area| area.link.engine_index == waiting.area)
+        });
+    }
+
+    /// Tells the genome manager which areas may be deleted and resized again
+    fn release_areas(&mut self) -> bool {
+        // Not before the burst loop was told to stop watching them
+        if self.outputs_changed {
+            return false;
+        }
+        let mut busy = false;
+        while let Some(session) = self.ended_sessions.last() {
+            let question = UnitAreasQuestion {
+                number: session.get(),
+                kind: UnitAreasQuestionKind::Release,
+                units: Vec::new(),
+            };
+            if self.unit_areas.questions.try_send(question).is_err() {
+                // Full. The rest stays for the next time
+                break;
+            }
+            self.ended_sessions.pop();
+            busy = true;
         }
         busy
     }
@@ -236,9 +280,9 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                     continue;
                 }
             };
-            self.next_question = self.next_question.wrapping_add(1);
+            let session = new_session();
             let question = UnitAreasQuestion {
-                number: self.next_question,
+                number: session.get(),
                 kind: UnitAreasQuestionKind::Find,
                 units: request.units.to_vec(),
             };
@@ -247,7 +291,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 continue;
             }
             self.waiting_registrations.push(WaitingRegistration {
-                number: self.next_question,
+                session,
                 since: Instant::now(),
                 query,
                 request,
@@ -260,14 +304,18 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         let mut busy = false;
         while let Ok(answer) = self.unit_areas.answers.try_recv() {
             busy = true;
-            // None if it took too long
-            let Some(index) = self.waiting_registrations.iter().position(|waiting| waiting.number == answer.number) else {
+            // None if it took too long, or the agent left. Its areas are released already
+            let Some(index) = self
+                .waiting_registrations
+                .iter()
+                .position(|waiting| waiting.session.get() == answer.number)
+            else {
                 continue;
             };
-            let WaitingRegistration { query, request, .. } = self.waiting_registrations.remove(index);
+            let WaitingRegistration { session, query, request, .. } = self.waiting_registrations.remove(index);
             let outcome = match answer.refused {
                 Some(error) => Err(refusal_of(error)),
-                None => self.register(request, answer.areas),
+                None => self.register(session, request, answer.areas),
             };
             reply(
                 &query,
@@ -277,17 +325,23 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 },
             );
         }
-        self.waiting_registrations.retain(|waiting| {
-            let is_in_time = waiting.since.elapsed() < MAX_WAIT_FOR_AREAS;
-            if !is_in_time {
-                reply(&waiting.query, &AgentRegistrationReply::Refused(RegistrationRefusal::BrainNotReady));
-            }
-            is_in_time
-        });
+        let too_late = self
+            .waiting_registrations
+            .extract_if(.., |waiting| waiting.since.elapsed() >= MAX_WAIT_FOR_AREAS);
+        for waiting in too_late {
+            reply(&waiting.query, &AgentRegistrationReply::Refused(RegistrationRefusal::BrainNotReady));
+            // The areas may be found later, or were found and the answer got lost. Released after either
+            self.ended_sessions.push(waiting.session);
+        }
         busy
     }
 
-    fn register(&mut self, request: AgentRegistrationRequest, found: Vec<FoundUnitArea<FIQ>>) -> Result<AcceptedRegistration, RegistrationRefusal> {
+    fn register(
+        &mut self,
+        session: NonZeroU32,
+        request: AgentRegistrationRequest,
+        found: Vec<FoundUnitArea<FIQ>>,
+    ) -> Result<AcceptedRegistration, RegistrationRefusal> {
         let areas = found
             .iter()
             .map(|area| RegisteredArea {
@@ -311,15 +365,14 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 },
             })
             .collect();
-        let session = new_session();
-        let replaced = self
-            .agents
-            .register(request.agent_id, request.agent_node_id, session, links)
-            .map_err(|_| RegistrationRefusal::TooManyAgents)?;
+        let Ok(replaced) = self.agents.register(request.agent_id, request.agent_node_id, session, links) else {
+            self.ended_sessions.push(session);
+            return Err(RegistrationRefusal::TooManyAgents);
+        };
         for agent in &replaced {
             self.send_last_frame(agent, BrainState::Replaced);
         }
-        self.outputs_changed = true;
+        self.forget(&replaced);
         Ok(AcceptedRegistration { session, areas })
     }
 

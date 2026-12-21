@@ -1,8 +1,12 @@
 //! One sensor value goes into a running brain, and one motor value comes back out: the real brain server, the real
 //! agent library, and Zenoh between them
 
+#[path = "live_data/area_locks.rs"]
+mod area_locks;
 #[path = "live_data/genome.rs"]
 mod genome;
+#[path = "live_data/slow_genome_manager.rs"]
+mod slow_genome_manager;
 
 use core::time::Duration;
 use feagi_basis::parallelism::block_on_thread;
@@ -46,10 +50,14 @@ fn free_address() -> SocketAddr {
 }
 
 fn start_brain(zenoh_address: SocketAddr) -> DesignerBrainServerWorker {
+    start_brain_with_rest(zenoh_address, free_address())
+}
+
+fn start_brain_with_rest(zenoh_address: SocketAddr, rest_address: SocketAddr) -> DesignerBrainServerWorker {
     let mut zenoh_configuration = ZenohConfigurationBuilder::new();
     zenoh_configuration.set_ws_server_bind(zenoh_address);
     let builder = DesignerBrainServerWorkerBuilder {
-        rest_server_socket: free_address(),
+        rest_server_socket: rest_address,
         rest_web_page_access: WebPageAccess::default(),
         zenoh_configuration: zenoh_configuration.build().unwrap(),
         initial_genome: sensor_to_motor_genome(BURSTS_PER_SECOND),

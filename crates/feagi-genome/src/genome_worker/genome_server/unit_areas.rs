@@ -32,9 +32,6 @@ pub enum UnitAreasQuestionKind {
     Release,
 }
 
-// TODO the peripheral worker has to send a `Release` with the number of the question when a registration ends, and when an answer
-//  came too late to be used. Until it does, every area that was found stays noted as used and can't be deleted or resized
-
 /// Asks for the areas of these units, or says they are not used any more
 #[derive(Debug, Default)]
 pub struct UnitAreasQuestion {
@@ -153,7 +150,7 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
             areas,
             refused,
         };
-        // If it doesn't fit, whoever asked gave up on several answers already
+        // If it doesn't fit, whoever asked gave up on several answers already, and releases the areas when it gives up on this one
         let _ = self.answers.try_send(answer);
         true
     }
