@@ -344,14 +344,17 @@ fn the_rules_of_a_mapping_are_replaced_over_http_and_what_the_genome_cannot_hold
     assert!(updated["synapse_count"].as_u64().unwrap() > 0 && updated["src_region"].is_null() && updated["dst_region"].is_null());
     assert_eq!(rules_of(address), vec![("All to All".to_string(), -1.5), ("All to All".to_string(), 1.0)]);
     let (status, again) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&body));
-    assert_eq!((status, &again), (200, &updated));
+    assert_eq!(status, 200);
+    // The same again is applied in place, and is the same otherwise
+    assert_eq!((again["apply_mode"].clone(), updated["apply_mode"].clone()), (json!("in_place"), json!("rebuilt")));
+    assert_eq!((again["message"].clone(), again["synapse_count"].clone()), (updated["message"].clone(), updated["synapse_count"].clone()));
     assert_bursting(address);
 
     // What the genome can't hold is refused by name, and the rules stay as they were
     for (changes, name) in [
         (json!({"synaptic_delay_bursts": 256}), "UnsupportedSynapticDelay"),
         (json!({"morphology_scalar": [2, 1, 1]}), "UnsupportedMorphologyScalar"),
-        (json!({"plasticity_flag": true}), "UnsupportedPlasticity"),
+        (json!({"plasticity_flag": true, "plasticity_mode": "fancy"}), "UnsupportedPlasticity"),
         (json!({"plasticity_mode": "rstdp"}), "UnsupportedRewardGatedPlasticity"),
         (json!({"reward_source_area": POWER}), "UnsupportedRewardSource"),
         (json!({"morphology_id": "no such rule"}), "InvalidMapping"),
@@ -422,6 +425,120 @@ fn a_rule_with_only_the_keys_bv_sends_is_accepted_over_http() {
     assert_eq!(rules.len(), 1, "{rules:?}");
     assert_eq!(rules[0]["morphology_id"], "All to All");
     assert_eq!(rules[0]["postSynapticCurrent_multiplier"], 2.5);
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
+/// Starts the real designer brain server with the essentials genome, and waits for its bursts
+fn start_server() -> (DesignerBrainServerWorker, SocketAddr) {
+    let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(frequency).export_as_storage_genome_lite();
+    let address = free_address();
+    let mut zenoh = ZenohConfigurationBuilder::new();
+    zenoh.set_ws_server_bind(free_address());
+    let builder = DesignerBrainServerWorkerBuilder {
+        rest_server_socket: address,
+        rest_web_page_access: WebPageAccess::default(),
+        zenoh_configuration: zenoh.build().unwrap(),
+        initial_genome: GenomeStorageLiteOrFull::Lite(genome),
+        run_seed: 0,
+    };
+    let brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+    let start = Instant::now();
+    loop {
+        let (status, body) = call(address, "GET", "/v1/burst_engine/status", None);
+        if status == 200 && body["active"] == json!(true) && burst_count(address) > 3 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "the engine never answered: {body}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    (brain, address)
+}
+
+/// Rules that learn over HTTP, with the body Brain Visualizer sends: a learning PUT, a PUT that changes only the window and keeps the synapses,
+/// the way the Studio Trainer changes one setting (rules from the area properties, sent whole, `apply_mode` read, the area properties read
+/// again), and a refusal with status 400
+#[test]
+fn rules_that_learn_are_replaced_over_http_and_only_plasticity_settings_keep_the_synapses() {
+    const POWER: &str = "X19fcG93ZXI=";
+    let (mut brain, address) = start_server();
+    let (_, list) = call(address, "GET", "/v1/cortical_mapping/mapping_list", None);
+    let pairs: Vec<(String, String)> = list["mappings"].as_array().unwrap().iter().map(|pair| (pair[0].as_str().unwrap().to_string(), pair[1].as_str().unwrap().to_string())).collect();
+    let (from, to) = pairs.iter().find(|(source, _)| source != POWER).expect("a mapping between other areas").clone();
+    let put = |rules: Value| call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": rules})));
+    // The text of the body, as Brain Visualizer writes it: decimals for the whole numbers
+    let bv: Value = serde_json::from_str(r#"[{"ltd_multiplier":1.0,"ltp_multiplier":2.0,"morphology_id":"All to All","morphology_scalar":[1,1,1],"plasticity_constant":5.0,"plasticity_flag":true,"plasticity_window":3,"postSynapticCurrent_multiplier":1.0,"synaptic_delay_bursts":1}]"#).unwrap();
+
+    let (status, learned) = put(bv.clone());
+    println!("PUT mapping_properties (learning) {status} {learned}");
+    assert_eq!(status, 200, "{learned}");
+    assert_eq!(learned["apply_mode"], "rebuilt");
+    let synapses = learned["synapse_count"].as_u64().unwrap();
+    assert!(synapses > 0);
+
+    // The window alone
+    let mut window = bv.clone();
+    window[0]["plasticity_window"] = json!(9);
+    let (status, changed) = put(window);
+    println!("PUT mapping_properties (window) {status} {changed}");
+    assert_eq!(status, 200, "{changed}");
+    assert_eq!((changed["apply_mode"].clone(), changed["synapse_count"].clone()), (json!("in_place"), json!(synapses)));
+    let (_, again) = put(bv.clone());
+    assert_eq!(again["apply_mode"], "in_place");
+
+    // What the Trainer does: the rules of the source area, one setting changed, every rule sent whole, then the rules read again. The Trainer
+    // reads them from `cortical_mapping_dst` in the area properties. The new core's area properties have none (checked below), so the rules
+    // are read with `POST mapping_properties`, which gives the same rules
+    let (status, area) = call(address, "POST", "/v1/cortical_area/cortical_area_properties", Some(&json!({"cortical_id": from})));
+    assert_eq!(status, 200, "{area}");
+    let has_mapping_bag = area.get("cortical_mapping_dst").or_else(|| area["properties"].get("cortical_mapping_dst")).is_some();
+    println!("the area properties hold cortical_mapping_dst: {has_mapping_bag}");
+    let read = || -> Value {
+        let (status, rules) = call(address, "POST", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to})));
+        assert_eq!(status, 200, "{rules}");
+        rules["rules"].clone()
+    };
+    for (key, value) in [("plasticity_window", json!(5)), ("plasticity_constant", json!(7)), ("ltp_multiplier", json!(3)), ("ltd_multiplier", json!(2)), ("plasticity_eta", json!(0.1)), ("max_weight", json!(0.1)), ("plasticity_mode", json!("off")), ("plasticity_mode", json!("stdp"))] {
+        let mut rules = read();
+        rules[0][key] = value.clone();
+        let (status, reply) = put(rules);
+        println!("trainer: {key} = {value}: {status} {reply}");
+        assert_eq!(status, 200, "{key}: {reply}");
+        assert_eq!(reply["apply_mode"], "in_place", "{key}");
+        assert_eq!(reply["synapse_count"], json!(synapses), "{key}");
+        let stored = read()[0].clone();
+        println!("trainer: {key} reads back {}", stored[key]);
+        if key == "plasticity_mode" && value == json!("stdp") {
+            // After mode off the rule reads back with plasticity_flag false, and the flag decides. So a mode of stdp alone does not switch
+            // learning on again: a client has to send both
+            assert_eq!((stored["plasticity_flag"].clone(), stored[key].clone()), (json!(false), json!("off")));
+            // With the flag as well, learning is on again
+            let mut rules = read();
+            rules[0]["plasticity_flag"] = json!(true);
+            rules[0]["plasticity_mode"] = json!("stdp");
+            let (status, reply) = put(rules);
+            assert_eq!((status, reply["apply_mode"].clone()), (200, json!("in_place")));
+            assert_eq!((read()[0]["plasticity_flag"].clone(), read()[0]["plasticity_mode"].clone()), (json!(true), json!("stdp")));
+        } else {
+            assert_eq!(stored[key], value, "{key} reads back as written (flag {})", stored["plasticity_flag"]);
+        }
+    }
+
+    // A refusal is a 400 with the name of the field, and changes nothing
+    let mut refused = bv.clone();
+    refused[0]["plasticity_window"] = json!(0);
+    let (status, error) = put(refused);
+    assert_eq!((status, &error), (400, &json!("InvalidPlasticityWindow")));
+    let (status, error) = put(json!([{"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1.0, "plasticity_flag": true, "synaptic_delay_bursts": 1}]));
+    println!("PUT mapping_properties (left out) {status} {error}");
+    assert_eq!(status, 200, "numbers left out keep the stored ones: {error}");
+    // With nothing stored there is nothing to keep it from
+    let (status, emptied) = put(json!([]));
+    assert_eq!((status, emptied["apply_mode"].clone()), (200, json!("rebuilt")));
+    let (status, error) = put(json!([{"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 4.0, "plasticity_flag": true, "synaptic_delay_bursts": 1}]));
+    assert_eq!((status, &error), (400, &json!("MissingPlasticityConstant")));
+    assert_bursting(address);
     block_on_thread(brain.stop()).expect("the brain server stops");
     brain.join().expect("the brain server did not panic");
 }

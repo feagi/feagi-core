@@ -20,8 +20,12 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connecti
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{plastic_generator_parameters, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticQuantEnum};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use feagi_connectome::connectome_burst::burst_basis::burst_engine::BurstEngine;
+use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstEngineNeuronIo;
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
@@ -52,6 +56,30 @@ pub const WAIT_LIMIT: Duration = Duration::from_secs(60);
 pub struct CountingEngineParameters {
     /// How many neurons and synapses it holds, sent after a burst when they changed
     pub counts: Sender<(usize, usize)>,
+    /// One for every step that changes the connectome that reaches the engine
+    pub steps: Sender<()>,
+    /// For every burst, if any synapse learns: how many there are, and a checksum of every weight and trace before the burst and after it
+    pub weights: Sender<WeightsOfBurst>,
+}
+
+/// The learned weights and traces around one burst, as how many synapses learn and checksums of their bits
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WeightsOfBurst {
+    pub synapses: usize,
+    pub before: u64,
+    pub after: u64,
+}
+
+/// FNV-1a over the bits of every weight and trace of the synapses that learn
+fn learned_checksum(data: &<InnerEngine as BurstEngine<FIQ, ()>>::ConnectomeData) -> (usize, u64) {
+    let store = data.synapse_model_data.voxel_plastic_float_32.store();
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for element in store.iter() {
+        for bits in [element.internal.weight.to_bits(), element.internal.trace.to_bits()] {
+            hash = (hash ^ u64::from(bits)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    (store.len(), hash)
 }
 
 /// The real engine, which reports what it holds
@@ -78,9 +106,21 @@ impl BurstEngine<FIQ, ()> for CountingEngine {
         self.inner.get_connectome_allocator_and_connectome_data()
     }
 
+    async fn run_connectome_edit(&mut self, edit: ConnectomeEditEnum<FIQ>) -> Result<ConnectomeEditResultantEnum<FIQ>, ConnectomeEditError<FIQ>> {
+        if matches!(edit, ConnectomeEditEnum::EditConnectomeStep(_)) {
+            let _ = self.parameters.steps.send(());
+        }
+        self.inner.run_connectome_edit(edit).await
+    }
+
     async fn run_burst(&mut self, send_visualization: bool) {
+        let (synapses, before) = learned_checksum(self.inner.get_connectome_allocator_and_connectome_data().1);
         self.inner.run_burst(send_visualization).await;
         let (_, data) = self.inner.get_connectome_allocator_and_connectome_data();
+        if synapses > 0 {
+            let (after_synapses, after) = learned_checksum(data);
+            let _ = self.parameters.weights.send(WeightsOfBurst { synapses: after_synapses, before, after });
+        }
         let counts = (data.phase_2_neuron_dynamics.neuron_indexes_dynamics.len(), data.phase_5_synapse_dynamics.synapses.len());
         if counts != self.last_counts {
             self.last_counts = counts;
@@ -108,7 +148,17 @@ pub struct Layout {
 
 /// A power area, `number_areas` areas of varying small sizes in an inner region, and `number_mappings` all to all mappings between them
 /// that the generator `next` picks, onto themselves too
-pub fn genome(number_areas: usize, number_mappings: usize, mut next: impl FnMut(usize) -> usize) -> (GenomeStorageLiteOrFull<FIQ>, Layout) {
+pub fn genome(number_areas: usize, number_mappings: usize, next: impl FnMut(usize) -> usize) -> (GenomeStorageLiteOrFull<FIQ>, Layout) {
+    genome_with_learning(number_areas, number_mappings, next, None)
+}
+
+/// [`genome`], with a mapping that learns as well between the areas with these numbers, if given
+pub fn genome_with_learning(
+    number_areas: usize,
+    number_mappings: usize,
+    mut next: impl FnMut(usize) -> usize,
+    learning: Option<(usize, usize, SMV2VPlasticDataAxonBundleProperties)>,
+) -> (GenomeStorageLiteOrFull<FIQ>, Layout) {
     let mut builder = GenomeBuilder::<FIQ>::init_void(
         GenomeObjectMetadata::new("Test genome".to_string(), String::new()),
         TargetFrequency::new_from_frequency(1000.0).unwrap(),
@@ -164,6 +214,14 @@ pub fn genome(number_areas: usize, number_mappings: usize, mut next: impl FnMut(
             .add_cortical_mapping_entry_voxel_to_voxel(areas[from].0, areas[to].0, ConnectivityRuleIdentifier::AllToAll, SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(), None, SynapticDelay::SHORTEST)
             .unwrap();
     }
+    if let Some((from, to, properties)) = learning {
+        let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout(areas[from].1), layout(areas[to].1), ()).unwrap().into_enum();
+        let parameters = plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties).unwrap();
+        let generator = VoxelToVoxelSynaptogenesisGenerator::<FIQ, SMV2VPlasticFloat32Definition>::new(mapper, parameters);
+        builder
+            .add_cortical_mapping_entry_voxel_to_voxel(areas[from].0, areas[to].0, ConnectivityRuleIdentifier::AllToAll, SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into(), None, SynapticDelay::SHORTEST)
+            .unwrap();
+    }
     (GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite()), Layout { root, region, power, areas })
 }
 
@@ -173,16 +231,20 @@ pub struct RealBrain {
     pub requesters: GenomeManagerRequesters<FeagiRequestResponseChannelsAllocBackend>,
     counts: Receiver<(usize, usize)>,
     last_counts: (usize, usize),
+    steps: Receiver<()>,
+    weights: Receiver<WeightsOfBurst>,
 }
 
 impl RealBrain {
     pub fn start(genome: GenomeStorageLiteOrFull<FIQ>) -> Self {
         let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
         let (counts_sender, counts) = channel();
+        let (steps_sender, steps) = channel();
+        let (weights_sender, weights) = channel();
         let builder = NeuronProcessorSingleEngineWorkerBuilder::<FIQ, (), CountingEngine> {
             initial_target_frequency: frequency,
             initial_visualization_frequency: frequency,
-            engine_init_parameters: CountingEngineParameters { counts: counts_sender },
+            engine_init_parameters: CountingEngineParameters { counts: counts_sender, steps: steps_sender, weights: weights_sender },
             neuron_io: None,
         };
         let (_visualization, (connectome_requester, connectome_responder)) = builder.spawn_related_channel_pairs();
@@ -190,7 +252,7 @@ impl RealBrain {
         let genome_builder = GenomeManagerWorkerBuilder::with_genome(genome);
         let (requesters, responders) = genome_builder.spawn_related_channel_pairs();
         let (genome_manager, ()) = genome_builder.build_worker(&FeagiStdThreadSpawner, (responders, connectome_requester)).unwrap();
-        Self { processor, genome_manager, requesters, counts, last_counts: (0, 0) }
+        Self { processor, genome_manager, requesters, counts, last_counts: (0, 0), steps, weights }
     }
 
     pub fn stop(mut self) {
@@ -232,6 +294,36 @@ impl RealBrain {
             self.last_counts = counts;
         }
         self.last_counts
+    }
+
+    /// How many steps that change the connectome reached the engine since this was last asked
+    pub fn steps_sent(&mut self) -> usize {
+        let mut steps = 0;
+        while self.steps.try_recv().is_ok() {
+            steps += 1;
+        }
+        steps
+    }
+
+    /// The weights of every burst since this was last asked
+    pub fn weights_since_last_asked(&mut self) -> Vec<WeightsOfBurst> {
+        let mut bursts = Vec::new();
+        while let Ok(burst) = self.weights.try_recv() {
+            bursts.push(burst);
+        }
+        bursts
+    }
+
+    /// Waits until at least `count` bursts with learning synapses went by, and gives the weights of them all
+    pub fn weights_of_next_bursts(&mut self, count: usize) -> Vec<WeightsOfBurst> {
+        let start = Instant::now();
+        let mut bursts = Vec::new();
+        while bursts.len() < count {
+            assert!(start.elapsed() < WAIT_LIMIT, "no learning bursts: {} of {count}", bursts.len());
+            bursts.extend(self.weights_since_last_asked());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        bursts
     }
 
     /// The area geometry as JSON, by base 64 ID
@@ -373,6 +465,19 @@ impl RealBrain {
             src_cortical_area: from.parse::<CorticalIdentifierBase64>().unwrap(),
             dst_cortical_area: to.parse::<CorticalIdentifierBase64>().unwrap(),
             mapping_string: serde_json::from_value(rules).unwrap(),
+        });
+        let CorticalMappingResponses::EditMappingProperties(result) = block_on_thread(self.requesters.cortical_mapping.make_request(request)).unwrap() else { panic!("wrong response") };
+        as_json(result)
+    }
+}
+
+impl RealBrain {
+    /// [`Self::edit_mapping_properties`] with the rules as JSON text, as they arrive from Brain Visualizer
+    pub fn edit_mapping_properties_text(&mut self, from: &str, to: &str, rules_text: &str) -> Result<serde_json::Value, serde_json::Value> {
+        let request = CorticalMappingRequests::EditMappingProperties(EditMappingPropertiesFeagiRequestMessage {
+            src_cortical_area: from.parse::<CorticalIdentifierBase64>().unwrap(),
+            dst_cortical_area: to.parse::<CorticalIdentifierBase64>().unwrap(),
+            mapping_string: serde_json::from_str(rules_text).unwrap(),
         });
         let CorticalMappingResponses::EditMappingProperties(result) = block_on_thread(self.requesters.cortical_mapping.make_request(request)).unwrap() else { panic!("wrong response") };
         as_json(result)

@@ -12,7 +12,12 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::S
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperInitError;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierQuantEnum, V2VMultiplier};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+    plastic_generator_parameters, PlasticityMode, SMV2VPlasticDataAxonBundleInternal, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError,
+    SMV2VPlasticQuantEnum,
+};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters};
@@ -23,7 +28,10 @@ use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditResultantEnum};
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeStepAxonBundleRemove, ConnectomeReshapeStepResultantEnum};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisPropertiesTag;
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
+    ConnectomeReshapeStepAxonBundlePlasticityReplace, ConnectomeReshapeStepAxonBundleRemove, ConnectomeReshapeStepResultantEnum,
+};
 
 /// Why a mapping could not be deleted. Each, except `Connectome`, is found before anything is changed
 #[derive(Debug, thiserror::Error)]
@@ -153,17 +161,57 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 /// The entries of a new mapping that the connectome holds: the connectivity rule, the axon bundle, and what the genome keeps
 type AddedEntries<FIQ> = Vec<(NewMappingRule, EngineAxonBundleIndex<<FIQ as FeagiIndexQuantization>::AxonBundleIndexCountQuant>, SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>)>;
 
-/// One rule of the mapping that replaces another: which connectivity rule, the multiplier of what passes, and after how many bursts it
-/// arrives. Nothing else of a rule is held by the genome yet
-#[derive(Clone, Copy, Debug)]
+/// What a requested rule does to the signal: it multiplies it by a fixed number, or it learns the weights
+#[derive(Clone, Debug)]
+pub(crate) enum NewMappingKind {
+    /// The synapses pass on the signal multiplied by this number, which may be below 0
+    Fixed { multiplier: f32 },
+    /// The synapses have weights of their own that change by these settings. Mode `Off` learns nothing, and keeps the weights
+    Learning(SMV2VPlasticDataAxonBundleProperties),
+}
+
+/// One rule of the mapping that replaces another: which connectivity rule, what it does to the signal, and after how many bursts it arrives
+#[derive(Clone, Debug)]
 pub(crate) struct NewMappingRule {
     pub rule: ConnectivityRuleIdentifier,
-    pub multiplier: f32,
+    pub kind: NewMappingKind,
     pub delay: SynapticDelay,
 }
 
+impl NewMappingRule {
+    /// A rule that multiplies by a fixed number
+    pub(crate) fn fixed(rule: ConnectivityRuleIdentifier, multiplier: f32, delay: SynapticDelay) -> Self {
+        Self { rule, kind: NewMappingKind::Fixed { multiplier }, delay }
+    }
+
+    /// The number the signal is multiplied by, with its sign. For a rule that learns, the size of the weights it starts with
+    fn signed_multiplier(&self) -> f32 {
+        match &self.kind {
+            NewMappingKind::Fixed { multiplier } => *multiplier,
+            NewMappingKind::Learning(properties) => signed_start_weight(properties),
+        }
+    }
+}
+
+fn signed_start_weight(properties: &SMV2VPlasticDataAxonBundleProperties) -> f32 {
+    if properties.is_inhibitory {
+        -properties.start_weight
+    } else {
+        properties.start_weight
+    }
+}
+
+/// How a replaced mapping was applied
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MappingApplied {
+    /// Nothing changed, or only plasticity settings were set where the synapses stand. Learned weights stay
+    InPlace,
+    /// Axon bundles were added or removed
+    Rebuilt,
+}
+
 /// Why a mapping could not be replaced. Each, except `AddRefused`, `Connectome` and `EngineDamaged`, is found before anything is changed.
-/// After `AddRefused` the old mapping is untouched too
+/// After `AddRefused` the old mapping is untouched too, and after a refused plasticity step the steps before it are undone
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ReplaceMappingError<FIQ: FeagiIndexQuantization> {
     #[error("Cortical area of ID {0} does not exist")]
@@ -181,9 +229,9 @@ pub(crate) enum ReplaceMappingError<FIQ: FeagiIndexQuantization> {
     TooManySynapses(ConnectivityRuleIdentifier),
     #[error("A multiplier is not a finite number")]
     MultiplierNotFinite,
-    /// Rebuilding the synapses of a connection that learns would lose what it learned
-    #[error("The connection from {from} to {to} learns, and replacing it would lose its learned weights")]
-    StoredConnectionLearns { from: CorticalIdentifier, to: CorticalIdentifier },
+    /// The settings of a rule that learns are ones the model can't learn with
+    #[error("A connection can't learn with these settings: {0}")]
+    PlasticSettings(SMV2VPlasticPropertiesError),
     #[error("The connectome refuses to remove an axon bundle of the mapping from {from} to {to}")]
     EngineRefusedRemoval { from: CorticalIdentifier, to: CorticalIdentifier },
     #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
@@ -191,7 +239,8 @@ pub(crate) enum ReplaceMappingError<FIQ: FeagiIndexQuantization> {
     /// The connectome refused to add a new axon bundle (memory limit, too many synapses, indexes). The old mapping is as it was
     #[error("The connectome refused to add an axon bundle: {0}. While the new synapses are made, the old ones are still held")]
     AddRefused(GenomeConnectomeEditError<FIQ>),
-    /// The connectome failed after the new axon bundles were added, and before the old ones were removed
+    /// The connectome failed after the new axon bundles were added and before the old ones were removed, or refused a plasticity step
+    /// (the steps before it were undone)
     #[error(transparent)]
     Connectome(GenomeConnectomeEditError<FIQ>),
 }
@@ -217,20 +266,154 @@ impl<FIQ: FeagiIndexQuantization> From<DeleteMappingError<FIQ>> for ReplaceMappi
     }
 }
 
-/// A rule of a stored entry as the request gives it, or None if the entry learns
-fn stored_rule<FIQ: FeagiIndexQuantization>(entry: &CorticalMappingEntryContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>) -> Option<NewMappingRule> {
-    match entry.synapse_model_parameters() {
-        SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) => {
-            use feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
-            Some(NewMappingRule {
-                rule: entry.connectivity_rule_id(),
-                multiplier: generator.axon_bundle_properties().multiplier.quant_to_f32(),
-                delay: entry.delay(),
-            })
+//region Pairing
+
+/// What a stored entry does, as far as a request can say it
+enum StoredKind<FIQ: FeagiIndexQuantization> {
+    Fixed { multiplier: f32 },
+    Plastic {
+        properties: SMV2VPlasticDataAxonBundleProperties,
+        /// Belongs to the brain: stays when the settings change
+        internal: SMV2VPlasticDataAxonBundleInternal,
+        mapper: ConnectivityRuleMapperEnum<FIQ>,
+    },
+}
+
+/// A stored entry of the mapping, with the axon bundle that holds it
+struct StoredRule<FIQ: FeagiIndexQuantization> {
+    entry: MappingEntryID,
+    bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>,
+    rule: ConnectivityRuleIdentifier,
+    delay: SynapticDelay,
+    kind: StoredKind<FIQ>,
+}
+
+impl<FIQ: FeagiIndexQuantization> StoredRule<FIQ> {
+    fn signed_multiplier(&self) -> f32 {
+        match &self.kind {
+            StoredKind::Fixed { multiplier } => *multiplier,
+            StoredKind::Plastic { properties, .. } => signed_start_weight(properties),
         }
-        SMV2VData::Plastic(_) => None,
     }
 }
+
+/// A stored entry as a request would give it. None if its axon bundle is not noted
+fn stored_rule<FIQ: FeagiIndexQuantization>(
+    entry: MappingEntryID,
+    container: &CorticalMappingEntryContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
+    context: &CorticalMappingDesignerContext<FIQ>,
+) -> Option<StoredRule<FIQ>> {
+    use feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
+    let kind = match container.synapse_model_parameters() {
+        SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) => StoredKind::Fixed { multiplier: generator.axon_bundle_properties().multiplier.quant_to_f32() },
+        SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)) => StoredKind::Plastic {
+            properties: generator.copy_properties(),
+            internal: *generator.axon_bundle_internal(),
+            mapper: generator.connectivity_rule().clone(),
+        },
+    };
+    Some(StoredRule { entry, bundle: *context.axon_bundle_indexes.get(&entry)?, rule: container.connectivity_rule_id(), delay: container.delay(), kind })
+}
+
+/// The rounds in which a stored rule is given to a requested one. Earlier rounds come first, so that a rule finds its exact twin before it
+/// takes one that has to change
+#[derive(Clone, Copy)]
+enum PairingRound {
+    /// The same kind and the same settings
+    Equal,
+    /// A rule that doesn't learn, and a stored one that is switched off
+    StoredOff,
+    /// A rule that learns, and a stored one that learns or is switched off: new settings in place
+    NewSettings,
+    /// A rule that doesn't learn, and a stored one that learns: mode Off in place, the other settings stay
+    SwitchOff,
+}
+
+/// Whether the stored rule serves the requested one in this round. The inner option is the settings to set, None if nothing changes. Both
+/// need the same connectivity rule, delay and signed multiplier
+fn serves<FIQ: FeagiIndexQuantization>(
+    round: PairingRound,
+    new: &NewMappingRule,
+    old: &StoredRule<FIQ>,
+) -> Option<Option<SMV2VPlasticDataAxonBundleProperties>> {
+    if new.rule != old.rule || new.delay != old.delay || new.signed_multiplier() != old.signed_multiplier() {
+        return None;
+    }
+    match round {
+        PairingRound::Equal => match (&new.kind, &old.kind) {
+            (NewMappingKind::Fixed { .. }, StoredKind::Fixed { .. }) => Some(None),
+            (NewMappingKind::Learning(asked), StoredKind::Plastic { properties, .. }) => (asked == properties).then_some(None),
+            (NewMappingKind::Fixed { .. }, StoredKind::Plastic { .. }) => None,
+            (NewMappingKind::Learning(_), StoredKind::Fixed { .. }) => None,
+        },
+        PairingRound::StoredOff => match (&new.kind, &old.kind) {
+            (NewMappingKind::Fixed { .. }, StoredKind::Plastic { properties, .. }) => (properties.mode == PlasticityMode::Off).then_some(None),
+            (NewMappingKind::Fixed { .. }, StoredKind::Fixed { .. }) => None,
+            (NewMappingKind::Learning(_), StoredKind::Plastic { .. }) => None,
+            (NewMappingKind::Learning(_), StoredKind::Fixed { .. }) => None,
+        },
+        PairingRound::NewSettings => match (&new.kind, &old.kind) {
+            (NewMappingKind::Learning(asked), StoredKind::Plastic { .. }) => Some(Some(asked.clone())),
+            (NewMappingKind::Learning(_), StoredKind::Fixed { .. }) => None,
+            (NewMappingKind::Fixed { .. }, StoredKind::Plastic { .. }) => None,
+            (NewMappingKind::Fixed { .. }, StoredKind::Fixed { .. }) => None,
+        },
+        PairingRound::SwitchOff => match (&new.kind, &old.kind) {
+            (NewMappingKind::Fixed { .. }, StoredKind::Plastic { properties, .. }) => {
+                Some(Some(SMV2VPlasticDataAxonBundleProperties { mode: PlasticityMode::Off, ..properties.clone() }))
+            }
+            (NewMappingKind::Fixed { .. }, StoredKind::Fixed { .. }) => None,
+            (NewMappingKind::Learning(_), StoredKind::Plastic { .. }) => None,
+            (NewMappingKind::Learning(_), StoredKind::Fixed { .. }) => None,
+        },
+    }
+}
+
+/// For each requested rule, in order, the stored rule that serves it and the settings to set there (None if nothing changes). None if the
+/// counts differ or a rule finds no stored one: the mapping is rebuilt then. Stored entries have no order, so every round goes through
+/// them by the index of their axon bundle
+fn pair_rules<FIQ: FeagiIndexQuantization>(
+    new: &[NewMappingRule],
+    old: &[StoredRule<FIQ>],
+) -> Option<Vec<(usize, Option<SMV2VPlasticDataAxonBundleProperties>)>> {
+    if new.len() != old.len() {
+        return None;
+    }
+    let mut taken = vec![false; old.len()];
+    let mut paired: Vec<Option<(usize, Option<SMV2VPlasticDataAxonBundleProperties>)>> = vec![None; new.len()];
+    for round in [PairingRound::Equal, PairingRound::StoredOff, PairingRound::NewSettings, PairingRound::SwitchOff] {
+        for (index, requested) in new.iter().enumerate() {
+            if paired[index].is_some() {
+                continue;
+            }
+            for (place, stored) in old.iter().enumerate() {
+                if taken[place] {
+                    continue;
+                }
+                if let Some(change) = serves(round, requested, stored) {
+                    taken[place] = true;
+                    paired[index] = Some((place, change));
+                    break;
+                }
+            }
+        }
+    }
+    paired.into_iter().collect()
+}
+
+/// One plasticity step to send, with what the genome and an undo need
+struct PlasticityChange<FIQ: FeagiIndexQuantization> {
+    entry: MappingEntryID,
+    bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>,
+    rule: ConnectivityRuleIdentifier,
+    delay: SynapticDelay,
+    before: SMV2VPlasticDataAxonBundleProperties,
+    after: SMV2VPlasticDataAxonBundleProperties,
+    /// The entry as the genome keeps it afterwards: the new properties and their scratch, with its internal part and mapper as they were
+    genome_entry: SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
+}
+
+//endregion
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// How many synapses the mapping from one area to another has. 0 if they have none
@@ -254,19 +437,47 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
     }
 
-    /// Replaces the rules of the mapping from one area to another with new ones: one axon bundle per rule, made fresh, so what was learned in
-    /// the pair is lost (the pair has no learning, which is refused). Everything known is checked first, and rules equal to the stored ones
-    /// change nothing and send nothing. Otherwise the new axon bundles are added first, and the old ones removed after, so that a refused
+    /// The settings of the stored rule of the mapping that has this connectivity rule and learns or is switched off. If several do, the one
+    /// with the highest axon bundle index. None if the pair has none. What a left out number of a rule that learns is kept from
+    pub(crate) fn stored_plasticity_of_rule(
+        &self,
+        source: CorticalIdentifier,
+        destination: CorticalIdentifier,
+        rule: ConnectivityRuleIdentifier,
+    ) -> Option<SMV2VPlasticDataAxonBundleProperties> {
+        let (mapping, context) = self.mappings_voxel_to_voxel.get(&CorticalMappingVoxelToVoxelIdentifier { source, destination })?;
+        mapping
+            .get_mappings()
+            .iter()
+            .filter(|(_, entry)| entry.connectivity_rule_id() == rule)
+            .filter_map(|(id, entry)| {
+                let bundle = context.axon_bundle_indexes.get(id)?.quant_to_usize();
+                match entry.synapse_model_parameters() {
+                    SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)) => Some((bundle, generator.copy_properties())),
+                    SMV2VData::Multiplier(_) => None,
+                }
+            })
+            .max_by_key(|(bundle, _)| *bundle)
+            .map(|(_, properties)| properties)
+    }
+
+    /// Replaces the rules of the mapping from one area to another with new ones. Everything known is checked first. If every requested rule
+    /// finds a stored one that differs at most in its plasticity settings (see `serves`), only those settings are set, where the synapses
+    /// stand, and what was learned stays; rules equal to the stored ones send nothing. Otherwise one axon bundle per rule is made fresh,
+    /// so what was learned in the pair is lost: the new axon bundles are added first, and the old ones removed after, so that a refused
     /// add leaves the old mapping as it was. No rules removes the mapping. The connectome is paused for the edit, and resumed at the end
     pub(crate) async fn replace_mapping(
         &mut self,
         source: CorticalIdentifier,
         destination: CorticalIdentifier,
         rules: &[NewMappingRule],
-    ) -> Result<(), ReplaceMappingError<FIQ>> {
+    ) -> Result<MappingApplied, ReplaceMappingError<FIQ>> {
         use ReplaceMappingError as Error;
+        let pair = CorticalMappingVoxelToVoxelIdentifier { source, destination };
         if rules.is_empty() {
-            return Ok(self.delete_mapping(source, destination).await?);
+            let had_mapping = self.mappings_voxel_to_voxel.contains_key(&pair);
+            self.delete_mapping(source, destination).await?;
+            return Ok(if had_mapping { MappingApplied::Rebuilt } else { MappingApplied::InPlace });
         }
         if self.is_engine_damaged {
             return Err(Error::EngineDamaged);
@@ -285,7 +496,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         // Every rule, made for the two layouts
         let mut prepared: Vec<(NewMappingRule, SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>)> = Vec::new();
         for new in rules {
-            if !new.multiplier.is_finite() {
+            if !new.signed_multiplier().is_finite() {
                 return Err(Error::MultiplierNotFinite);
             }
             let (rule, _) = self.connectivity_rules.get(&new.rule).ok_or(Error::UnknownRule(new.rule))?;
@@ -293,44 +504,66 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 ConnectivityRuleMapperInitError::TooManySynapses => Error::TooManySynapses(new.rule),
                 _ => Error::RuleCannotSpawnMapper(new.rule),
             })?;
-            let generator = VoxelToVoxelSynaptogenesisGenerator::<FIQ, SMV2VMultiplierFloat32Definition>::new(
-                mapper,
-                VoxelToVoxelSynaptogenesisGeneratorParameters {
-                    axon_bundle_properties: SMV2VMultiplierDataAxonBundleProperties { multiplier: V2VMultiplier::new(new.multiplier) },
-                    axon_bundle_internal: (),
-                    axon_bundle_scratch: (),
-                    axon_bundle_variance: (),
-                },
-            );
-            prepared.push((*new, SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()).into()));
+            let data: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>> = match &new.kind {
+                NewMappingKind::Fixed { multiplier } => {
+                    let generator = VoxelToVoxelSynaptogenesisGenerator::<FIQ, SMV2VMultiplierFloat32Definition>::new(
+                        mapper,
+                        VoxelToVoxelSynaptogenesisGeneratorParameters {
+                            axon_bundle_properties: SMV2VMultiplierDataAxonBundleProperties { multiplier: V2VMultiplier::new(*multiplier) },
+                            axon_bundle_internal: (),
+                            axon_bundle_scratch: (),
+                            axon_bundle_variance: (),
+                        },
+                    );
+                    SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()).into()
+                }
+                NewMappingKind::Learning(properties) => {
+                    let parameters = plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties.clone()).map_err(Error::PlasticSettings)?;
+                    let generator = VoxelToVoxelSynaptogenesisGenerator::<FIQ, SMV2VPlasticFloat32Definition>::new(mapper, parameters);
+                    SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into()
+                }
+            };
+            prepared.push((new.clone(), data));
         }
 
-        let pair = CorticalMappingVoxelToVoxelIdentifier { source, destination };
         let mut old_bundles: Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>> = Vec::new();
         if let Some((mapping, context)) = self.mappings_voxel_to_voxel.get(&pair) {
             // The same conversion for what is stored and what is asked
-            let mut stored = Vec::new();
-            for entry in mapping.get_mappings().values() {
-                let Some(rule) = stored_rule(entry) else {
-                    return Err(Error::StoredConnectionLearns { from: source, to: destination });
-                };
-                stored.push(rule);
-            }
-            if stored.len() == rules.len() {
-                let mut unmatched = stored;
-                let all_found = rules.iter().all(|new| match unmatched.iter().position(|old| old.rule == new.rule && old.multiplier == new.multiplier && old.delay == new.delay) {
-                    Some(position) => {
-                        unmatched.swap_remove(position);
-                        true
-                    }
-                    None => false,
-                });
-                if all_found {
-                    return Ok(());
+            let stored = {
+                let mut stored = mapping.get_mappings().iter().map(|(id, entry)| stored_rule(*id, entry, context)).collect::<Option<Vec<StoredRule<FIQ>>>>();
+                if let Some(stored) = stored.as_mut() {
+                    stored.sort_by_key(|rule| rule.bundle.quant_to_usize());
                 }
-            }
+                stored
+            };
             old_bundles = context.axon_bundle_indexes.values().copied().collect();
             old_bundles.sort_by_key(|bundle| bundle.quant_to_usize());
+            let paired = stored.as_ref().and_then(|stored| pair_rules(rules, stored).map(|pairs| (pairs, stored)));
+            if let Some((pairs, stored)) = paired {
+                let mut changes: Vec<PlasticityChange<FIQ>> = Vec::new();
+                for (place, change) in pairs {
+                    let Some(after) = change else { continue };
+                    let old = &stored[place];
+                    let (before, internal, mapper) = match &old.kind {
+                        StoredKind::Plastic { properties, internal, mapper } => (properties.clone(), *internal, mapper),
+                        // Only a rule that learns is given settings to set
+                        StoredKind::Fixed { .. } => continue,
+                    };
+                    let mut parameters = plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(after.clone()).map_err(Error::PlasticSettings)?;
+                    parameters.axon_bundle_internal = internal;
+                    let generator = VoxelToVoxelSynaptogenesisGenerator::<FIQ, SMV2VPlasticFloat32Definition>::new(mapper.clone(), parameters);
+                    changes.push(PlasticityChange {
+                        entry: old.entry,
+                        bundle: old.bundle,
+                        rule: old.rule,
+                        delay: old.delay,
+                        before,
+                        after,
+                        genome_entry: SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)),
+                    });
+                }
+                return self.set_plasticity_in_place(pair, changes).await;
+            }
         }
 
         if !self.bundles_can_be_removed(&old_bundles).await? {
@@ -346,7 +579,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let mut refused = None;
         for (rule, data) in prepared {
             let for_genome = data.copy_as_generator();
-            match self.add_mapping_entry_to_connectome(source_index, destination_index, data, rule.delay).await {
+            let delay = rule.delay;
+            match self.add_mapping_entry_to_connectome(source_index, destination_index, data, delay).await {
                 Ok(bundle) => added.push((rule, bundle, for_genome)),
                 Err(error) => {
                     refused = Some(error);
@@ -388,7 +622,69 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
         let resumed = self.resume_after_edit(edit_paused).await;
         removed?;
-        Ok(resumed?)
+        resumed?;
+        Ok(MappingApplied::Rebuilt)
+    }
+
+    /// Sets the plasticity of axon bundles where they stand, in one pause. If a step is refused, the ones before it get their old settings
+    /// back, and the genome stays as it was. After all steps the genome entries get the new properties and scratch, and keep their internal part
+    async fn set_plasticity_in_place(
+        &mut self,
+        pair: CorticalMappingVoxelToVoxelIdentifier,
+        changes: Vec<PlasticityChange<FIQ>>,
+    ) -> Result<MappingApplied, ReplaceMappingError<FIQ>> {
+        if changes.is_empty() {
+            return Ok(MappingApplied::InPlace);
+        }
+        let edit_paused = self.edit_will_pause();
+        let mut done = 0;
+        let mut refused = None;
+        for change in &changes {
+            match self.replace_bundle_plasticity(change.bundle, change.after.clone()).await {
+                Ok(()) => done += 1,
+                Err(error) => {
+                    refused = Some(error);
+                    break;
+                }
+            }
+        }
+        if let Some(error) = refused {
+            let mut undone: Result<(), GenomeConnectomeEditError<FIQ>> = Ok(());
+            for change in changes[..done].iter().rev() {
+                if let Err(failure) = self.replace_bundle_plasticity(change.bundle, change.before.clone()).await {
+                    undone = Err(failure);
+                    break;
+                }
+            }
+            let resumed = self.resume_after_edit(edit_paused).await;
+            if let Err(failure) = undone {
+                return Err(failure.into());
+            }
+            resumed?;
+            return Err(error.into());
+        }
+        for change in changes {
+            if let Some(entry) = self.mappings_voxel_to_voxel.get_mut(&pair).and_then(|(mapping, _)| mapping.get_mappings_mut().get_mut(&change.entry)) {
+                *entry = CorticalMappingEntryContainer::new(change.rule, change.genome_entry, change.delay);
+            }
+        }
+        Ok(self.resume_after_edit(edit_paused).await.map(|()| MappingApplied::InPlace)?)
+    }
+
+    /// Gives one plastic axon bundle of the connectome new plasticity settings, keeping its synapses
+    async fn replace_bundle_plasticity(
+        &mut self,
+        bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>,
+        properties: SMV2VPlasticDataAxonBundleProperties,
+    ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        let step = ConnectomeReshapeStepAxonBundlePlasticityReplace {
+            bundle,
+            properties: SMV2VPlasticQuantEnum::<SMVoxelToVoxelSynaptogenesisPropertiesTag>::Float32(properties),
+        };
+        match self.request_edit(step.into()).await? {
+            ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::AxonBundlePlasticityReplace(_)) => Ok(()),
+            _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+        }
     }
 
     /// Notes in the genome a mapping that the connectome holds: its entries, the uses of their connectivity rules, and the connection on both

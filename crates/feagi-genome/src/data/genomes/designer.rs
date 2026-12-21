@@ -39,7 +39,7 @@ mod resize;
 mod tests;
 
 pub(crate) use delete::DeleteCorticalAreasError;
-pub(crate) use mapping_edit::{DeleteMappingError, NewMappingRule, ReplaceMappingError};
+pub(crate) use mapping_edit::{DeleteMappingError, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
 pub(crate) use resize::{voxel_dimensions, ResizeCorticalAreaError};
 
 pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {

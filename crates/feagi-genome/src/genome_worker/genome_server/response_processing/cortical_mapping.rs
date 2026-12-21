@@ -3,7 +3,10 @@ use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::data::genomes::designer::{DeleteMappingError, GenomeDesigner, NewMappingRule, ReplaceMappingError};
+use crate::data::genomes::designer::{DeleteMappingError, GenomeDesigner, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
+use crate::data::genomes::legacy_plastic_bridge::{plastic_properties_from_legacy_numbers, LegacyPlasticNumbers, LegacyPlasticNumbersError};
+use feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleError};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError};
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingVoxelToVoxelContainer;
@@ -131,8 +134,8 @@ async fn edit_mapping_properties<FIQ: FeagiIndexQuantization>(
     use EditMappingPropertiesFeagiRequestMessageError as Error;
     let source = find_cortical_id(graph, &request.src_cortical_area).ok_or(Error::CorticalAreaNotFound)?;
     let destination = find_cortical_id(graph, &request.dst_cortical_area).ok_or(Error::CorticalAreaNotFound)?;
-    let rules = request.mapping_string.iter().map(|rule| new_mapping_rule(graph, rule)).collect::<Result<Vec<NewMappingRule>, Error>>()?;
-    graph.replace_mapping(source, destination, &rules).await.map_err(|error| match error {
+    let rules = request.mapping_string.iter().map(|rule| new_mapping_rule(graph, source, destination, rule)).collect::<Result<Vec<NewMappingRule>, Error>>()?;
+    let applied = graph.replace_mapping(source, destination, &rules).await.map_err(|error| match error {
         ReplaceMappingError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
         // Memory inputs can't be edited yet, and the rest can't be made from the rules asked
         ReplaceMappingError::MemoryInputNotEditable { .. }
@@ -141,7 +144,12 @@ async fn edit_mapping_properties<FIQ: FeagiIndexQuantization>(
         | ReplaceMappingError::RuleCannotSpawnMapper(_)
         | ReplaceMappingError::TooManySynapses(_)
         | ReplaceMappingError::MultiplierNotFinite => Error::InvalidMapping,
-        ReplaceMappingError::StoredConnectionLearns { .. } => Error::UnsupportedPlasticity,
+        // Found by the model after the numbers passed the converter
+        ReplaceMappingError::PlasticSettings(error) => match error {
+            SMV2VPlasticPropertiesError::InvalidStartWeight(_) => Error::InvalidMapping,
+            SMV2VPlasticPropertiesError::Rule(PlasticityRuleError::InvalidLearningRate(_)) => Error::InvalidPlasticityEta,
+            SMV2VPlasticPropertiesError::Rule(PlasticityRuleError::InvalidMaxWeight(_)) => Error::InvalidMaxWeight,
+        },
         ReplaceMappingError::EngineRefusedRemoval { .. }
         | ReplaceMappingError::EngineDamaged
         | ReplaceMappingError::AddRefused(_)
@@ -154,6 +162,10 @@ async fn edit_mapping_properties<FIQ: FeagiIndexQuantization>(
             request.dst_cortical_area.as_str()
         ),
         synapse_count: graph.mapping_synapse_count(source, destination),
+        apply_mode: match applied {
+            MappingApplied::InPlace => MappingApplyMode::InPlace,
+            MappingApplied::Rebuilt => MappingApplyMode::Rebuilt,
+        },
         src_region: None,
         dst_region: None,
     })
@@ -167,10 +179,45 @@ fn check_synaptic_delay(delay_bursts: u64) -> Result<SynapticDelay, EditMappingP
         .ok_or(EditMappingPropertiesFeagiRequestMessageError::UnsupportedSynapticDelay)
 }
 
-/// A rule of the request as the genome holds it: the connectivity rule named by `morphology_id`, and the multiplier with its sign. Each
-/// field the genome can't hold is refused by name, the more exact reason of learning first
+/// The four numbers of a rule that learns, as asked or kept
+struct AskedPlasticityNumbers {
+    constant: PlasticityNumber,
+    ltp_multiplier: PlasticityNumber,
+    ltd_multiplier: PlasticityNumber,
+    window: PlasticityNumber,
+}
+
+/// The one place that decides what a left out constant, LTP multiplier, LTD multiplier or window of a rule that learns becomes. Each, on its
+/// own, keeps the value of the stored rule of the pair with the same connectivity rule that learns or is switched off (the one with the
+/// highest axon bundle index if several). If the pair has none, as a new pair or one with only fixed rules, the number is refused by name
+fn plasticity_numbers_of<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    source: CorticalIdentifier,
+    destination: CorticalIdentifier,
+    connectivity_rule: ConnectivityRuleIdentifier,
+    rule: &MappingRule,
+) -> Result<AskedPlasticityNumbers, EditMappingPropertiesFeagiRequestMessageError> {
+    use EditMappingPropertiesFeagiRequestMessageError as Error;
+    let stored = graph.stored_plasticity_of_rule(source, destination, connectivity_rule);
+    let kept = |asked: Option<PlasticityNumber>, from_stored: fn(&SMV2VPlasticDataAxonBundleProperties) -> i64, missing: Error| match asked {
+        Some(number) => Ok(number),
+        None => stored.as_ref().map(|properties| PlasticityNumber::Whole(from_stored(properties))).ok_or(missing),
+    };
+    Ok(AskedPlasticityNumbers {
+        constant: kept(rule.plasticity_constant, |properties| properties.rule.constant, Error::MissingPlasticityConstant)?,
+        ltp_multiplier: kept(rule.ltp_multiplier, |properties| i64::from(properties.rule.ltp_multiplier), Error::MissingLtpMultiplier)?,
+        ltd_multiplier: kept(rule.ltd_multiplier, |properties| i64::from(properties.rule.ltd_multiplier), Error::MissingLtdMultiplier)?,
+        window: kept(rule.plasticity_window, |properties| i64::from(properties.rule.window.bursts()), Error::MissingPlasticityWindow)?,
+    })
+}
+
+/// A rule of the request as the genome holds it: the connectivity rule named by `morphology_id`, and what it does to the signal. Each
+/// field the genome can't hold is refused by name, the more exact reason of learning first. `plasticity_flag` decides whether it learns, as
+/// in the old core: with it, no mode or `stdp` learns and `off` is a connection that learns nothing and keeps its weights
 fn new_mapping_rule<FIQ: FeagiIndexQuantization>(
     graph: &GenomeDesigner<FIQ>,
+    source: CorticalIdentifier,
+    destination: CorticalIdentifier,
     rule: &MappingRule,
 ) -> Result<NewMappingRule, EditMappingPropertiesFeagiRequestMessageError> {
     use EditMappingPropertiesFeagiRequestMessageError as Error;
@@ -181,23 +228,64 @@ fn new_mapping_rule<FIQ: FeagiIndexQuantization>(
     if rule.morphology_scalar != [1, 1, 1] {
         return Err(Error::UnsupportedMorphologyScalar);
     }
-    if rule.reward_source_area.is_some() || rule.punishment_source_area.is_some() {
+    if rule.reward_source_area.is_some() || rule.punishment_source_area.is_some() || rule.classifier_instance_reward.is_some() {
         return Err(Error::UnsupportedRewardSource);
     }
     let mode = rule.plasticity_mode.as_deref().map(str::to_ascii_lowercase);
-    if mode.as_deref() == Some("rstdp") {
-        return Err(Error::UnsupportedRewardGatedPlasticity);
-    }
-    if rule.plasticity_flag || mode.as_deref().is_some_and(|mode| mode != "off") {
-        return Err(Error::UnsupportedPlasticity);
-    }
+    let mode = match mode.as_deref() {
+        None => PlasticityMode::CoFiring,
+        Some("stdp") => PlasticityMode::CoFiring,
+        Some("off") => PlasticityMode::Off,
+        Some("rstdp") | Some("r-stdp") => return Err(Error::UnsupportedRewardGatedPlasticity),
+        Some(_) => return Err(Error::UnsupportedPlasticity),
+    };
     if !rule.post_synaptic_current_multiplier.is_finite() {
         return Err(Error::InvalidMapping);
     }
     // The inverse of what the read does: the name of the rule is the morphology_id
     let identifier: ConnectivityRuleIdentifier =
         graph.get_connectivity_rules().iter().find(|(_, (container, _))| container.get_name() == rule.morphology_id).map(|(id, _)| *id).ok_or(Error::InvalidMapping)?;
-    Ok(NewMappingRule { rule: identifier, multiplier: rule.post_synaptic_current_multiplier, delay })
+    if !rule.plasticity_flag {
+        // The numbers beside a false flag have no effect and are ignored
+        return Ok(NewMappingRule::fixed(identifier, rule.post_synaptic_current_multiplier, delay));
+    }
+    let numbers = plasticity_numbers_of(graph, source, destination, identifier, rule)?;
+    let constant = numbers.constant.whole().ok_or(Error::InvalidPlasticityConstant)?;
+    let [ltp_multiplier, ltd_multiplier] = [numbers.ltp_multiplier, numbers.ltd_multiplier]
+        .map(|number| number.whole().and_then(|whole| i8::try_from(whole).ok()));
+    let (Some(ltp_multiplier), Some(ltd_multiplier)) = (ltp_multiplier, ltd_multiplier) else {
+        return Err(Error::InvalidLtpLtdMultiplier);
+    };
+    let window = numbers.window.whole().and_then(|whole| u32::try_from(whole).ok()).ok_or(Error::InvalidPlasticityWindow)?;
+    // The mode of this request is stdp or off, neither of which has an eligibility trace
+    if rule.eligibility_decay_bursts.is_some_and(|decay| decay != 0) {
+        return Err(Error::InvalidEligibilityDecay);
+    }
+    let one_sided_firing = match rule.one_sided_firing.as_deref().map(str::to_ascii_lowercase).as_deref() {
+        None => OneSidedFiring::Weakens,
+        Some("decrement") => OneSidedFiring::Weakens,
+        Some("ignore") => OneSidedFiring::IsIgnored,
+        Some(_) => return Err(Error::InvalidOneSidedFiring),
+    };
+    let properties = plastic_properties_from_legacy_numbers(&LegacyPlasticNumbers {
+        mode,
+        multiplier: rule.post_synaptic_current_multiplier,
+        window,
+        constant,
+        ltp_multiplier,
+        ltd_multiplier,
+        eligibility_decay_bursts: 0,
+        eta: rule.plasticity_eta.map_or(1.0, |eta| eta as f32),
+        max_weight: rule.max_weight.map(|limit| limit as f32),
+        one_sided_firing,
+    })
+    .map_err(|error| match error {
+        LegacyPlasticNumbersError::InvalidMultiplier(_) => Error::InvalidMapping,
+        LegacyPlasticNumbersError::InvalidWindow(_) => Error::InvalidPlasticityWindow,
+        LegacyPlasticNumbersError::InvalidEta(_) => Error::InvalidPlasticityEta,
+        LegacyPlasticNumbersError::InvalidMaxWeight(_) => Error::InvalidMaxWeight,
+    })?;
+    Ok(NewMappingRule { rule: identifier, kind: NewMappingKind::Learning(properties), delay })
 }
 
 /// The ID of the cortical area in the genome with the given base64 text
@@ -245,6 +333,11 @@ pub(super) fn rules_of_mapping<FIQ: FeagiIndexQuantization>(
     Some(rules)
 }
 
+/// The 64 bit number whose shortest decimal is the same as that of the 32 bit number: 0.1 for the 32 bit 0.1
+fn shortest_decimal(number: f32) -> f64 {
+    number.to_string().parse().unwrap_or(f64::from(number))
+}
+
 /// A mapping entry as BV expects it. Scaling does not exist in this genome yet, so it is given as
 /// having no effect
 fn mapping_rule<FIQ: FeagiIndexQuantization>(
@@ -257,30 +350,53 @@ fn mapping_rule<FIQ: FeagiIndexQuantization>(
         morphology_scalar: [1, 1, 1],
         post_synaptic_current_multiplier: multiplier,
         plasticity_flag: false,
-        plasticity_constant: 0,
-        ltp_multiplier: 0,
-        ltd_multiplier: 0,
-        plasticity_window: 0,
+        plasticity_constant: Some(PlasticityNumber::Whole(0)),
+        ltp_multiplier: Some(PlasticityNumber::Whole(0)),
+        ltd_multiplier: Some(PlasticityNumber::Whole(0)),
+        plasticity_window: Some(PlasticityNumber::Whole(0)),
         synaptic_delay_bursts: u64::from(delay.bursts()),
         modulators: None,
         plasticity_mode: None,
         eligibility_decay_bursts: None,
         reward_source_area: None,
         punishment_source_area: None,
+        classifier_instance_reward: None,
         max_weight: None,
         plasticity_eta: None,
+        one_sided_firing: None,
     };
 
     match synaptogenesis {
         SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) => {
             without_plasticity(generator.axon_bundle_properties().multiplier.quant_to_f32())
         }
-        // TODO the other settings of learning. No genome can be given synapses that learn before they can be
-        //  saved, which settles how they are put
         SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)) => {
             let properties = generator.axon_bundle_properties();
+            let rule = &properties.rule;
             MappingRule {
                 plasticity_flag: properties.mode != PlasticityMode::Off,
+                plasticity_mode: Some(
+                    match properties.mode {
+                        PlasticityMode::Off => "off",
+                        PlasticityMode::CoFiring => "stdp",
+                        PlasticityMode::RewardGated => "rstdp",
+                    }
+                    .to_string(),
+                ),
+                plasticity_constant: Some(PlasticityNumber::Whole(rule.constant)),
+                ltp_multiplier: Some(PlasticityNumber::Whole(i64::from(rule.ltp_multiplier))),
+                ltd_multiplier: Some(PlasticityNumber::Whole(i64::from(rule.ltd_multiplier))),
+                plasticity_window: Some(PlasticityNumber::Whole(i64::from(rule.window.bursts()))),
+                eligibility_decay_bursts: Some(u64::from(rule.trace_decay_bursts)),
+                plasticity_eta: Some(shortest_decimal(rule.learning_rate)),
+                max_weight: rule.max_weight.map(shortest_decimal),
+                one_sided_firing: Some(
+                    match rule.one_sided_firing {
+                        OneSidedFiring::Weakens => "decrement",
+                        OneSidedFiring::IsIgnored => "ignore",
+                    }
+                    .to_string(),
+                ),
                 ..without_plasticity(if properties.is_inhibitory { -properties.start_weight } else { properties.start_weight })
             }
         }

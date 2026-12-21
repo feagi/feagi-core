@@ -115,8 +115,10 @@ fn every_field_the_genome_cannot_hold_is_refused_by_name_and_changes_nothing() {
         (json!({"synaptic_delay_bursts": 256}), "UnsupportedSynapticDelay"),
         (json!({"synaptic_delay_bursts": 0}), "UnsupportedSynapticDelay"),
         (json!({"morphology_scalar": [2, 1, 1]}), "UnsupportedMorphologyScalar"),
-        (json!({"plasticity_flag": true}), "UnsupportedPlasticity"),
-        (json!({"plasticity_mode": "stdp"}), "UnsupportedPlasticity"),
+        (json!({"plasticity_mode": "fancy"}), "UnsupportedPlasticity"),
+        (json!({"plasticity_mode": "fancy", "plasticity_flag": true}), "UnsupportedPlasticity"),
+        (json!({"plasticity_mode": "r-stdp"}), "UnsupportedRewardGatedPlasticity"),
+        (json!({"classifier_instance_reward": "x"}), "UnsupportedRewardSource"),
         (json!({"plasticity_mode": "rstdp"}), "UnsupportedRewardGatedPlasticity"),
         // The more exact error wins over the general one
         (json!({"plasticity_mode": "rstdp", "plasticity_flag": true}), "UnsupportedRewardGatedPlasticity"),

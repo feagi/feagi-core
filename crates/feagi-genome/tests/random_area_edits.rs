@@ -200,21 +200,53 @@ fn five_hundred_edits_with_mapping_deletes_mixed_in_keep_the_genome_and_the_engi
                 80..=94 => {
                     // One to three rules, for a pair that has a mapping or has none, then the same rules read back
                     let (from, to) = (all[numbers.next(all.len())].clone(), all[numbers.next(all.len())].clone());
-                    let multipliers: Vec<f32> = (0..1 + numbers.next(3)).map(|_| numbers.next(7) as f32 - 3.0).collect();
-                    let rules: Vec<Value> = multipliers.iter().map(|multiplier| all_to_all(*multiplier)).collect();
+                    // Some of the rules learn, with numbers of their own
+                    let sent: Vec<(f32, Option<[u64; 4]>)> = (0..1 + numbers.next(3))
+                        .map(|_| {
+                            let multiplier = numbers.next(7) as f32 - 3.0;
+                            let learns = numbers.next(3) == 0;
+                            (multiplier, learns.then(|| [1 + numbers.next(9) as u64, 1 + numbers.next(3) as u64, 1 + numbers.next(3) as u64, 1 + numbers.next(8) as u64]))
+                        })
+                        .collect();
+                    let rules: Vec<Value> = sent
+                        .iter()
+                        .map(|(multiplier, learning)| {
+                            let mut rule = all_to_all(*multiplier);
+                            if let Some([constant, ltp, ltd, window]) = learning {
+                                // As Brain Visualizer writes them: decimals
+                                rule["plasticity_flag"] = json!(true);
+                                rule["plasticity_constant"] = json!(*constant as f64);
+                                rule["ltp_multiplier"] = json!(*ltp as f64);
+                                rule["ltd_multiplier"] = json!(*ltd as f64);
+                                rule["plasticity_window"] = json!(*window);
+                            }
+                            rule
+                        })
+                        .collect();
                     replaces += 1;
                     let result = brain.edit_mapping_properties(&from, &to, Value::Array(rules));
                     if let Ok(reply) = &result {
                         assert_eq!(reply["message"], format!("Cortical mapping properties updated successfully from {from} to {to}"));
                         let geometry = brain.geometry();
                         let size = |id: &str| -> u64 { geometry[id]["cortical_dimensions"].as_array().unwrap().iter().map(|side| side.as_u64().unwrap()).product() };
-                        assert_eq!(reply["synapse_count"], multipliers.len() as u64 * size(&from) * size(&to));
+                        assert_eq!(reply["synapse_count"], sent.len() as u64 * size(&from) * size(&to));
                         assert!(reply["src_region"].is_null() && reply["dst_region"].is_null());
-                        let mut read: Vec<f64> = brain.mapping_rules(&from, &to).iter().map(|rule| rule["postSynapticCurrent_multiplier"].as_f64().unwrap()).collect();
-                        let mut sent: Vec<f64> = multipliers.iter().map(|multiplier| f64::from(*multiplier)).collect();
+                        assert!(reply["apply_mode"] == "in_place" || reply["apply_mode"] == "rebuilt");
+                        // A rule that doesn't learn reads back with whatever numbers an earlier rule left, so only its multiplier counts
+                        let mut read: Vec<(f64, Option<[u64; 4]>)> = brain
+                            .mapping_rules(&from, &to)
+                            .iter()
+                            .map(|rule| {
+                                let learning = (rule["plasticity_flag"] == true).then(|| {
+                                    ["plasticity_constant", "ltp_multiplier", "ltd_multiplier", "plasticity_window"].map(|key| rule[key].as_u64().unwrap())
+                                });
+                                (rule["postSynapticCurrent_multiplier"].as_f64().unwrap(), learning)
+                            })
+                            .collect();
+                        let mut wanted: Vec<(f64, Option<[u64; 4]>)> = sent.iter().map(|(multiplier, learning)| (f64::from(*multiplier), *learning)).collect();
                         read.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                        sent.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                        assert_eq!(read, sent, "the rules read back are the rules sent");
+                        wanted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                        assert_eq!(read, wanted, "the rules read back are the rules sent");
                         assert!(brain.mapping_pairs().contains(&[from.clone(), to.clone()]));
                     }
                     (result, true, 6)

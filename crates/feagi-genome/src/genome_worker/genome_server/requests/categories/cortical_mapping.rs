@@ -5,6 +5,29 @@ use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 
+/// A plasticity number of a request. Brain Visualizer writes whole numbers as decimals (5.0), so both forms are read. The reply always
+/// gives whole numbers
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum PlasticityNumber {
+    Whole(i64),
+    Decimal(f64),
+}
+
+impl PlasticityNumber {
+    /// The whole number this is. None for a fraction, a number that is not finite, or one past what 64 bits hold
+    pub fn whole(self) -> Option<i64> {
+        match self {
+            PlasticityNumber::Whole(number) => Some(number),
+            PlasticityNumber::Decimal(number) => {
+                // 2^63 is the first number past `i64::MAX`, and is held exactly
+                let in_range = (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&number);
+                (number.is_finite() && in_range && number.fract() == 0.0).then_some(number as i64)
+            }
+        }
+    }
+}
+
 /// One connection rule of a mapping from a source to a destination cortical area
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct MappingRule {
@@ -17,25 +40,25 @@ pub struct MappingRule {
     pub post_synaptic_current_multiplier: f32,
     /// Whether plasticity is enabled (superseded by `plasticity_mode`)
     pub plasticity_flag: bool,
-    /// Plasticity constant. May be left out (0): it has no effect without learning
+    /// Plasticity constant. May be left out for a connection that doesn't learn, where it has no effect. Replies always give it
     #[serde(default)]
-    pub plasticity_constant: i64,
-    /// Long term potentiation multiplier. May be left out (0): it has no effect without learning
+    pub plasticity_constant: Option<PlasticityNumber>,
+    /// Long term potentiation multiplier. May be left out for a connection that doesn't learn. Replies always give it
     #[serde(default)]
-    pub ltp_multiplier: i8,
-    /// Long term depression multiplier. May be left out (0): it has no effect without learning
+    pub ltp_multiplier: Option<PlasticityNumber>,
+    /// Long term depression multiplier. May be left out for a connection that doesn't learn. Replies always give it
     #[serde(default)]
-    pub ltd_multiplier: i8,
-    /// Plasticity window. May be left out (0): it has no effect without learning
+    pub ltd_multiplier: Option<PlasticityNumber>,
+    /// Plasticity window in bursts. May be left out for a connection that doesn't learn. Replies always give it
     #[serde(default)]
-    pub plasticity_window: i64,
+    pub plasticity_window: Option<PlasticityNumber>,
     /// Names of the modulators of the connection; the genome can't hold any yet, so only absent or empty is accepted
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modulators: Option<Vec<String>>,
     /// Synaptic delay in bursts, at least 1 (defaults to 1)
     #[serde(default = "default_synaptic_delay_bursts")]
     pub synaptic_delay_bursts: u64,
-    /// Plasticity mode (e.g. "rstdp"); when absent, derived from `plasticity_flag`
+    /// Plasticity mode ("off" or "stdp", any case); when absent, derived from `plasticity_flag`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plasticity_mode: Option<String>,
     /// R-STDP eligibility trace decay in bursts
@@ -47,16 +70,33 @@ pub struct MappingRule {
     /// R-STDP punishment source cortical area ID
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub punishment_source_area: Option<String>,
-    /// STDP / R-STDP weight ceiling
+    /// Reward from a classifier instance. Refused as a reward source
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub classifier_instance_reward: Option<String>,
+    /// STDP / R-STDP weight ceiling. The genome holds 32 bits: a request is cut to that, and a reply gives the shortest decimal that is the
+    /// same 32 bit number (the REST writer widens a 32 bit number to 64 bits, which would give 0.1 as 0.10000000149011612)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_weight: Option<f64>,
-    /// Plasticity learning rate
+    /// Plasticity learning rate, held and given as `max_weight` is
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plasticity_eta: Option<f64>,
+    /// What a one-sided firing does to a weight: "decrement" or "ignore", any case
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub one_sided_firing: Option<String>,
 }
 
 fn default_synaptic_delay_bursts() -> u64 {
     1
+}
+
+/// How a replaced mapping was applied: only plasticity settings set where the connections stand, or axon bundles added or removed
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MappingApplyMode {
+    /// Nothing changed, or only plasticity settings were set. Learned weights stay
+    InPlace,
+    /// Axon bundles were added or removed, so what was learned in them is gone
+    Rebuilt,
 }
 
 define_request_message_category! {
@@ -168,6 +208,7 @@ define_request_message_category! {
             response: {
                 message: String,
                 synapse_count: u64, "Number of synapses created",
+                apply_mode: MappingApplyMode, "in_place if nothing changed or only plasticity settings were set, rebuilt if axon bundles were added or removed",
                 src_region: Option<String>, "Always None for now",
                 dst_region: Option<String>, "Always None for now",
             },
@@ -178,9 +219,20 @@ define_request_message_category! {
                 UnsupportedSynapticDelay: "synaptic_delay_bursts must be from 1 to 255",
                 UnsupportedMorphologyScalar: "morphology_scalar must be [1, 1, 1]: the genome can't hold other scalars yet",
                 UnsupportedModulators: "modulators must be absent or empty: the genome can't hold modulators yet",
-                UnsupportedPlasticity: "plasticity_flag must be false and plasticity_mode absent or off: the genome can't hold connections that learn yet, and an existing connection that learns can't be rebuilt without losing its weights",
+                UnsupportedPlasticity: "plasticity_mode must be off or stdp (any case) or absent: the genome holds no other kind of learning",
                 UnsupportedRewardGatedPlasticity: "plasticity_mode must not be rstdp: the genome can't hold reward gated learning yet",
-                UnsupportedRewardSource: "reward_source_area and punishment_source_area must be absent: they are not applied at runtime",
+                UnsupportedRewardSource: "reward_source_area, punishment_source_area and classifier_instance_reward must be absent: they are not applied at runtime",
+                MissingPlasticityConstant: "plasticity_constant was left out of a connection that learns, and no stored connection from the same area to the same area with the same morphology_id learns or is switched off, to keep it from",
+                MissingLtpMultiplier: "ltp_multiplier was left out of a connection that learns, and no stored connection from the same area to the same area with the same morphology_id learns or is switched off, to keep it from",
+                MissingLtdMultiplier: "ltd_multiplier was left out of a connection that learns, and no stored connection from the same area to the same area with the same morphology_id learns or is switched off, to keep it from",
+                MissingPlasticityWindow: "plasticity_window was left out of a connection that learns, and no stored connection from the same area to the same area with the same morphology_id learns or is switched off, to keep it from",
+                InvalidPlasticityConstant: "plasticity_constant must be a whole number that fits 64 bits, as 5 or 5.0",
+                InvalidLtpLtdMultiplier: "ltp_multiplier and ltd_multiplier must be whole numbers from -128 to 127, as 2 or 2.0",
+                InvalidPlasticityWindow: "plasticity_window must be a whole number of bursts from 1 to 32767, as 3 or 3.0",
+                InvalidPlasticityEta: "plasticity_eta must be a number above 0 that a 32 bit float holds",
+                InvalidMaxWeight: "max_weight must be a number above 0 that a 32 bit float and the weights hold",
+                InvalidEligibilityDecay: "eligibility_decay_bursts must be 0 or absent: it needs rstdp, which the genome can't hold yet",
+                InvalidOneSidedFiring: "one_sided_firing must be decrement or ignore, in any case",
             },
         },
         "Mapping": {
@@ -220,6 +272,7 @@ define_request_message_category! {
 // MappingProperties: old response was a bare array; wrapped in `rules`.
 // MappingList: old response was a bare Vec<Vec<String>>; wrapped in `mappings` and typed as pairs.
 // read Mapping: `connections` left untyped; stored rules may be arrays or objects. Returned {} (no field) if no mappings.
+// MappingRule plasticity numbers: Option, so that "left out" differs from 0: for a connection that learns a number left out keeps the stored value, and is refused if there is none. They take a whole number or a decimal (BV writes 5.0).
 // MappingRule.morphology_scalar typed [i32; 3] (guessed; old code passed the JSON value through).
 // edit MappingProperties: old code also accepted rules in positional array form; only object form is modelled.
 // delete Mapping: src/dst were URL query params in the old DELETE; now payload fields.
