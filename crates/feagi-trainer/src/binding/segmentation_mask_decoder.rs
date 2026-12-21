@@ -1,23 +1,18 @@
-//! Segmentation-mask decoder selector over `feagi-sensorimotor` misc-data coders.
+//! Segmentation-mask decoder selector over FEAGI's grid coder.
 //!
-//! Selects FEAGI's object-segmentation motor template (`ObjectSegmentation` + `MiscData`,
-//! `W×H×1`) and decodes each pixel's class from its potential,
+//! Selects FEAGI's object-segmentation motor area (`W×H×1`) and decodes each pixel's class from its potential,
 //! `(class_id + 1) / class_count`. Pixels the brain left silent are reported as
 //! [`UNPREDICTED_PIXEL`] and declared as the prediction's `unpredicted_label`.
 
-use std::time::Instant;
+use std::num::NonZeroU16;
 
-use feagi_sensorimotor::data_types::descriptors::MiscDataDimensions;
-use feagi_sensorimotor::ConnectorCache;
-use feagi_structures::genomic::cortical_area::descriptors::{
-    CorticalChannelCount, CorticalChannelIndex, CorticalUnitIndex,
-};
-use feagi_structures::genomic::cortical_area::io_cortical_area_configuration_flag::FrameChangeHandling;
-use feagi_structures::neuron_voxels::class_potential::decode_class_potential;
-use feagi_structures::neuron_voxels::xyzp::CorticalMappedXYZPNeuronVoxels;
+use feagi_io_units::{GridLayout, MotorUnit, Unit};
 
+use crate::binding::class_potential::decode_class_potential;
+use crate::binding::coder_calls::config_error;
 use crate::binding::decoder::DecoderPlugin;
 use crate::binding::profile::{validate_segmentation_class_count, DecoderBindingProfile};
+use crate::binding::voxel_frame::{AreaPlace, VoxelFrame};
 use crate::contracts::common::{PluginId, PluginRef};
 use crate::contracts::prediction_record::{TypedPrediction, UNPREDICTED_PIXEL};
 use crate::error::TrainerError;
@@ -35,9 +30,15 @@ impl SegmentationMaskDecoder {
         Self
     }
 
-    fn misc_dimensions(
-        profile: &DecoderBindingProfile,
-    ) -> Result<MiscDataDimensions, TrainerError> {
+    /// The area the mask is read from.
+    fn mask_area() -> AreaPlace {
+        AreaPlace::first_of(
+            Unit::Motor(MotorUnit::ObjectSegmentationOutput),
+            SEGMENTATION_MOTOR_UNIT,
+        )
+    }
+
+    fn mask_layout(profile: &DecoderBindingProfile) -> Result<GridLayout, TrainerError> {
         let width = profile.mask_width.ok_or_else(|| {
             TrainerError::Config(
                 "segmentation decoder requires decoder_profile.mask_width".to_string(),
@@ -48,16 +49,12 @@ impl SegmentationMaskDecoder {
                 "segmentation decoder requires decoder_profile.mask_height".to_string(),
             )
         })?;
-        MiscDataDimensions::new(width, height, 1).map_err(map_err)
+        GridLayout::new(NonZeroU16::MIN, width, height, 1).map_err(config_error)
     }
 }
 
-fn map_err<E: std::fmt::Display>(e: E) -> TrainerError {
-    TrainerError::Config(e.to_string())
-}
-
 impl DecoderPlugin for SegmentationMaskDecoder {
-    type Frame = CorticalMappedXYZPNeuronVoxels;
+    type Frame = VoxelFrame;
 
     fn plugin_ref(&self) -> PluginRef {
         PluginRef {
@@ -72,39 +69,26 @@ impl DecoderPlugin for SegmentationMaskDecoder {
         profile: &DecoderBindingProfile,
     ) -> Result<TypedPrediction, TrainerError> {
         validate_segmentation_class_count(profile.class_count)?;
-        let misc_dims = Self::misc_dimensions(profile)?;
-        let width = misc_dims.width as usize;
-        let height = misc_dims.height as usize;
+        let layout = Self::mask_layout(profile)?;
+        let (width, height) = (layout.width() as usize, layout.height() as usize);
 
-        let cache = ConnectorCache::new();
-        let unit = CorticalUnitIndex::from(SEGMENTATION_MOTOR_UNIT);
-        let segmentation = {
-            let mut motor_cache = cache.get_motor_cache();
-            motor_cache
-                .object_segmentation_register(
-                    unit,
-                    CorticalChannelCount::new(1).map_err(map_err)?,
-                    FrameChangeHandling::Absolute,
-                    misc_dims,
-                )
-                .map_err(map_err)?;
-            motor_cache
-                .ingest_neuron_data_and_run_callbacks(motor, Instant::now())
-                .map_err(map_err)?;
-            motor_cache
-                .object_segmentation_read_postprocessed_cache_value(
-                    unit,
-                    CorticalChannelIndex::from(0u32),
-                )
-                .map_err(map_err)?
-        };
+        let mut potentials = vec![0.0_f32; layout.values_total()];
+        layout
+            .decode(
+                motor
+                    .voxels_of(&Self::mask_area())
+                    .unwrap_or_default()
+                    .iter(),
+                &mut potentials,
+                &mut [false],
+            )
+            .map_err(config_error)?;
 
-        let data = segmentation.get_internal_data();
         let mut labels = vec![UNPREDICTED_PIXEL; width * height];
         for xi in 0..width {
             for yi in 0..height {
                 if let Some(class_id) =
-                    decode_class_potential(data[(xi, yi, 0)], profile.class_count)
+                    decode_class_potential(potentials[xi * height + yi], profile.class_count)
                 {
                     labels[yi * width + xi] = class_id as u8;
                 }
@@ -112,8 +96,8 @@ impl DecoderPlugin for SegmentationMaskDecoder {
         }
 
         Ok(TypedPrediction::SegmentationMask {
-            width: misc_dims.width,
-            height: misc_dims.height,
+            width: layout.width(),
+            height: layout.height(),
             labels,
             unpredicted_label: Some(UNPREDICTED_PIXEL),
         })
@@ -122,10 +106,10 @@ impl DecoderPlugin for SegmentationMaskDecoder {
 
 #[cfg(test)]
 mod tests {
+    use feagi_io_units::Voxel;
+
     use super::*;
-    use feagi_structures::genomic::MotorCorticalUnit;
-    use feagi_structures::neuron_voxels::class_potential::encode_class_potential;
-    use feagi_structures::neuron_voxels::xyzp::NeuronVoxelXYZPArrays;
+    use crate::binding::class_potential::encode_class_potential;
 
     fn profile(class_count: u32) -> DecoderBindingProfile {
         DecoderBindingProfile {
@@ -138,18 +122,13 @@ mod tests {
         }
     }
 
-    fn motor_frame(pixels: &[(u32, f32)]) -> CorticalMappedXYZPNeuronVoxels {
-        let cortical_id =
-            MotorCorticalUnit::get_cortical_ids_array_for_object_segmentation_with_parameters(
-                FrameChangeHandling::Absolute,
-                CorticalUnitIndex::from(SEGMENTATION_MOTOR_UNIT),
-            )[0];
-        let mut arrays = NeuronVoxelXYZPArrays::new();
-        for (x, potential) in pixels {
-            arrays.push_raw(*x, 0, 0, *potential);
-        }
-        let mut frame = CorticalMappedXYZPNeuronVoxels::new();
-        frame.insert(cortical_id, arrays);
+    fn motor_frame(pixels: &[(u32, f32)]) -> VoxelFrame {
+        let voxels = pixels
+            .iter()
+            .map(|(x, potential)| Voxel::new(*x, 0, 0, *potential))
+            .collect();
+        let mut frame = VoxelFrame::new();
+        frame.insert(SegmentationMaskDecoder::mask_area(), voxels);
         frame
     }
 

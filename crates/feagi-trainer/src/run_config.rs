@@ -625,9 +625,10 @@ impl RunConfig {
 #[cfg(feature = "remote-runtime")]
 #[derive(Debug, Clone, PartialEq)]
 pub struct RemoteConnection {
-    /// ZMQ registration (command/control) endpoint, e.g. `tcp://127.0.0.1:30001`.
+    /// Where FEAGI's WebSocket server listens: `ws://` and an IP address with a port, e.g.
+    /// `ws://127.0.0.1:30001`. Host names are not looked up.
     pub registration_endpoint: String,
-    /// FEAGI burst frequency in Hz, used to size the wall-clock step wait.
+    /// FEAGI burst frequency in Hz, used to size waits and timeouts.
     pub burst_frequency_hz: f64,
 }
 
@@ -639,18 +640,91 @@ pub struct RemoteConnection {
 #[cfg(feature = "remote-runtime")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentIdentity {
-    /// Agent descriptor manufacturer field.
+    /// Who made the agent. FEAGI doesn't take it.
     pub manufacturer: String,
-    /// Agent descriptor name field.
+    /// Name FEAGI registers this agent under: 1 to 16 characters, without `/`, `*`, `$`, `?` or
+    /// `#`. A second agent with the same name replaces the first.
     pub agent_name: String,
-    /// Agent descriptor version field.
+    /// Version of the agent. FEAGI doesn't take it.
     pub agent_version: u32,
-    /// Authentication token presented at registration.
+    /// FEAGI has no token check, so nothing reads it.
     pub auth_token: [u8; 32],
 }
 
 #[cfg(feature = "remote-runtime")]
+impl RemoteConnection {
+    /// The address in [`registration_endpoint`](Self::registration_endpoint).
+    ///
+    /// # Errors
+    /// Returns [`TrainerError::Config`] when it isn't `ws://` with an IP address and a port.
+    pub fn server(&self) -> Result<std::net::SocketAddr, TrainerError> {
+        let endpoint = self.registration_endpoint.trim();
+        endpoint
+            .strip_prefix("ws://")
+            .and_then(|address| address.trim_end_matches('/').parse().ok())
+            .ok_or_else(|| {
+                TrainerError::Config(format!(
+                    "FEAGI endpoint '{endpoint}' must be ws:// with an IP address and a port, \
+                     e.g. ws://127.0.0.1:30001"
+                ))
+            })
+    }
+}
+
+#[cfg(feature = "remote-runtime")]
 impl RunConfig {
+    /// Every FEAGI unit the encoder and decoder of this run use.
+    ///
+    /// # Errors
+    /// Returns [`TrainerError::Config`] when a profile can't be turned into units, and
+    /// [`TrainerError::Unsupported`] for an adapter without a remote path.
+    pub fn units(&self) -> Result<Vec<feagi_io_units::CorticalUnitSpawnRequest>, TrainerError> {
+        use crate::adapters::{ImageFolderSegmentationAdapter, TimeSeriesPackageAdapter};
+        use crate::binding::run_units::{
+            count_output_units, image_encoder_units, join_units, misc_class_decoder_units,
+            population_encoder_units, segmentation_decoder_units, stream_encoder_units,
+        };
+
+        let encoder = &self.encoder_profile;
+        let decoder = &self.decoder_profile;
+        let reads_misc_output =
+            self.run_spec.binding.decoder.coder_id == SUPPORTED_MISC_CLASS_DECODER_CODER_ID;
+        let parts = match self.run_spec.adapter.id.0.as_str() {
+            TimeSeriesPackageAdapter::PLUGIN_ID => match &encoder.stream {
+                Some(stream) => [
+                    stream_encoder_units(encoder, decoder.class_count)?,
+                    misc_class_decoder_units(decoder, stream.parallel_width)?,
+                ],
+                None if reads_misc_output => [
+                    population_encoder_units(encoder)?,
+                    misc_class_decoder_units(decoder, 1)?,
+                ],
+                None => [
+                    population_encoder_units(encoder)?,
+                    count_output_units(decoder.class_count, decoder.bins)?,
+                ],
+            },
+            TabularCsvAdapter::PLUGIN_ID => [
+                population_encoder_units(encoder)?,
+                count_output_units(decoder.class_count, decoder.bins)?,
+            ],
+            ImageFolderSegmentationAdapter::PLUGIN_ID => [
+                image_encoder_units(encoder)?,
+                segmentation_decoder_units(decoder)?,
+            ],
+            ImageFolderClassificationAdapter::PLUGIN_ID => [
+                image_encoder_units(encoder)?,
+                misc_class_decoder_units(decoder, 1)?,
+            ],
+            other => {
+                return Err(TrainerError::Unsupported(format!(
+                    "unsupported adapter '{other}' for remote execution"
+                )));
+            }
+        };
+        join_units(parts)
+    }
+
     /// Executes the closed-loop rollout against a live FEAGI and assembles the [`Scorecard`].
     ///
     /// Resolves the supported selectors to their concrete implementations (population encoder,
@@ -672,7 +746,7 @@ impl RunConfig {
         // host (ADR-011) cannot diverge.
         let identity = AgentIdentity {
             manufacturer: "feagi-trainer".to_string(),
-            agent_name: "feagi-trainer-cli".to_string(),
+            agent_name: "trainer-cli".to_string(),
             agent_version: 1,
             auth_token: [0u8; 32],
         };
@@ -807,13 +881,10 @@ impl RunConfig {
         // absolute timeout is hardcoded; they scale with the brain's actual burst rate.
         let burst_period = Duration::from_secs_f64(1.0 / connection.burst_frequency_hz);
         let runtime_config = RemoteRuntimeConfig {
-            registration_endpoint: connection.registration_endpoint.clone(),
-            manufacturer: identity.manufacturer.clone(),
+            server: connection.server()?,
             agent_name: identity.agent_name.clone(),
-            agent_version: identity.agent_version,
-            auth_token: identity.auth_token,
+            units: self.units()?,
             burst_period,
-            registration_poll_interval: burst_period,
             registration_timeout: burst_period * 200,
             motor_poll_interval: burst_period / 2,
             motor_collect_timeout: burst_period * 60,
@@ -1514,7 +1585,7 @@ mod tests {
         let (mut config, manifest, samples) = planned();
         config.run_spec.execution_mode = ExecutionMode::Embedded;
         let connection = RemoteConnection {
-            registration_endpoint: "tcp://example.test:30001".to_string(),
+            registration_endpoint: "ws://192.0.2.1:30001".to_string(),
             burst_frequency_hz: 10.0,
         };
         let mut sink = crate::control::NoopEventSink;
@@ -1536,7 +1607,7 @@ mod tests {
     fn execute_remote_with_events_rejects_nonpositive_burst() {
         let (config, manifest, samples) = planned();
         let connection = RemoteConnection {
-            registration_endpoint: "tcp://example.test:30001".to_string(),
+            registration_endpoint: "ws://192.0.2.1:30001".to_string(),
             burst_frequency_hz: 0.0,
         };
         let mut sink = crate::control::NoopEventSink;

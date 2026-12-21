@@ -1,7 +1,7 @@
 //! Spectral-sequence score.
 //!
-//! Each frame is a log-frequency magnitude vector from `feagi_sensorimotor`'s
-//! [`AudioSpectrumAnalyzer`](feagi_sensorimotor::data_types::processing::AudioSpectrumAnalyzer).
+//! Each frame is a log-frequency magnitude vector from the Trainer's
+//! log-spectrum analyser.
 //! The band count is `band_count`. A frame is mean-centered and L2-normalised so a uniform
 //! gain, inside the analyser floor and ceiling, does not change it.
 //!
@@ -11,11 +11,10 @@
 //! length. `score = clamp(1 - d / d_silence, 0, 1)`. A silent attempt, or an attempt flagged
 //! not brain-driven, scores 0 and sets the matching flag.
 
-use feagi_sensorimotor::data_types::processing::AudioSpectrumAnalyzer;
-use feagi_sensorimotor::data_types::{AudioSpectrumFrame, AudioSpectrumProperties};
 use serde::{Deserialize, Serialize};
 
 use crate::error::TrainerError;
+use crate::metrics::log_spectrum::{check_settings, BandMagnitudes, LogSpectrumAnalyser};
 
 /// Why a match was forced to zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -71,9 +70,9 @@ pub fn score_spectral_sequence(
     attempt: &[f32],
     brain_driven: bool,
 ) -> Result<SpectralSequenceScore, TrainerError> {
-    let properties = properties(config)?;
-    let target_frames = analyse(&properties, target, "target")?;
-    let attempt_frames = analyse(&properties, attempt, "attempt")?;
+    check_settings(config)?;
+    let target_frames = analyse(config, target, "target")?;
+    let attempt_frames = analyse(config, attempt, "attempt")?;
     let mut flags = Vec::new();
     if is_silent(&attempt_frames) {
         flags.push(SpectralScoreFlag::SilentAttempt);
@@ -114,28 +113,11 @@ pub fn score_spectral_sequence(
     })
 }
 
-fn properties(
-    config: &SpectralSequenceScoreConfig,
-) -> Result<AudioSpectrumProperties, TrainerError> {
-    AudioSpectrumProperties::new_logarithmic(
-        config.sample_rate_hz,
-        config.window_size,
-        config.hop_size,
-        config.band_count,
-        config.phase_steps,
-        config.min_frequency_hz,
-        config.max_frequency_hz,
-        config.magnitude_floor_db,
-        config.magnitude_ceiling_db,
-    )
-    .map_err(|error| TrainerError::Config(format!("spectral score analyser: {error}")))
-}
-
 fn analyse(
-    properties: &AudioSpectrumProperties,
+    config: &SpectralSequenceScoreConfig,
     pcm: &[f32],
     label: &str,
-) -> Result<Vec<AudioSpectrumFrame>, TrainerError> {
+) -> Result<Vec<BandMagnitudes>, TrainerError> {
     if pcm.is_empty() {
         return Err(TrainerError::Evaluation(format!(
             "{label} recording is empty"
@@ -146,11 +128,7 @@ fn analyse(
             "{label} recording has a non-finite sample"
         )));
     }
-    let mut analyser = AudioSpectrumAnalyzer::new(*properties)
-        .map_err(|error| TrainerError::Config(format!("spectral score analyser: {error}")))?;
-    let frames = analyser
-        .push_samples(pcm)
-        .map_err(|error| TrainerError::Evaluation(format!("{label} spectrum: {error}")))?;
+    let frames = LogSpectrumAnalyser::new(config)?.push_samples(pcm);
     if frames.is_empty() {
         return Err(TrainerError::Evaluation(format!(
             "{label} recording is shorter than one hop"
@@ -159,20 +137,14 @@ fn analyse(
     Ok(frames)
 }
 
-fn is_silent(frames: &[AudioSpectrumFrame]) -> bool {
-    frames.iter().all(|frame| {
-        frame
-            .get_magnitudes()
-            .iter()
-            .all(|magnitude| *magnitude == 0.0)
-    })
-}
-
-fn features(frames: &[AudioSpectrumFrame]) -> Vec<Vec<f64>> {
+fn is_silent(frames: &[BandMagnitudes]) -> bool {
     frames
         .iter()
-        .map(|frame| normalise(frame.get_magnitudes()))
-        .collect()
+        .all(|frame| frame.iter().all(|magnitude| *magnitude == 0.0))
+}
+
+fn features(frames: &[BandMagnitudes]) -> Vec<Vec<f64>> {
+    frames.iter().map(|frame| normalise(frame)).collect()
 }
 
 /// Mean-center, then L2-normalise. A flat frame, including silence, stays the zero vector.

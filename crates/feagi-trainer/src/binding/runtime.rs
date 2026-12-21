@@ -3,7 +3,7 @@
 //! `FeagiRuntime` is intentionally generic over its frame types so the Trainer is decoupled
 //! from any concrete neuron-data representation. This lets the same orchestration drive:
 //!
-//! - a **remote** runtime (an existing FEAGI process over `feagi-agent` ZMQ), and
+//! - a **remote** runtime (an existing FEAGI process, over the network), and
 //! - an **embedded** runtime (in-process `feagi-npu`, preferred for benchmark determinism),
 //!
 //! and survive the in-flight NPU/quantization refactor that changes the concrete voxel types.

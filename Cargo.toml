@@ -171,6 +171,9 @@ members = [
 
     "crates/feagi-pns",
 
+    "crates/feagi-dataset-contracts",
+    "crates/feagi-trainer",
+
 ]
 
 

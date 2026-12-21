@@ -115,7 +115,7 @@ fn execute(
     const BURST_HZ_ENV: &str = "FEAGI_TRAINER_BURST_HZ";
 
     let registration_endpoint = std::env::var(ENDPOINT_ENV)
-        .map_err(|_| format!("{ENDPOINT_ENV} must be set (e.g. tcp://127.0.0.1:30001)"))?;
+        .map_err(|_| format!("{ENDPOINT_ENV} must be set (e.g. ws://127.0.0.1:30001)"))?;
     let burst_raw = std::env::var(BURST_HZ_ENV)
         .map_err(|_| format!("{BURST_HZ_ENV} must be set (FEAGI burst frequency in Hz)"))?;
     let burst_frequency_hz: f64 = burst_raw

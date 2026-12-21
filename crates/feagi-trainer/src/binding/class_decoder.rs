@@ -1,4 +1,4 @@
-//! Single-label class decoder selector over `feagi-sensorimotor` coders.
+//! Single-label class decoder selector over FEAGI's motor coders.
 //!
 //! Selects FEAGI's percentage coder (`CountOutput` template) with one channel per class,
 //! reads each channel's decoded activation, and returns the argmax as the predicted class.
@@ -6,22 +6,15 @@
 //! output into the typed contract.
 //!
 //! Convention for the IRIS slice: the classes map to one `CountOutput` area at unit index 0
-//! with one channel per class. The pinned genome's OPU area must match the `CorticalID`
-//! derived from these parameters.
+//! with one channel per class. The pinned genome's OPU area must have the size these
+//! parameters give.
 
-use std::time::Instant;
+use feagi_io_units::{MotorUnit, Unit};
 
-use feagi_sensorimotor::ConnectorCache;
-use feagi_structures::genomic::cortical_area::descriptors::{
-    CorticalChannelCount, CorticalUnitIndex, NeuronDepth,
-};
-use feagi_structures::genomic::cortical_area::io_cortical_area_configuration_flag::{
-    FrameChangeHandling, PercentageNeuronPositioning,
-};
-use feagi_structures::neuron_voxels::xyzp::CorticalMappedXYZPNeuronVoxels;
-
+use crate::binding::coder_calls::count_output_values;
 use crate::binding::decoder::{class_from_scores, DecoderPlugin};
 use crate::binding::profile::DecoderBindingProfile;
+use crate::binding::voxel_frame::{AreaPlace, VoxelFrame};
 use crate::contracts::common::{PluginId, PluginRef};
 use crate::contracts::prediction_record::TypedPrediction;
 use crate::error::TrainerError;
@@ -40,12 +33,8 @@ impl ClassDecoder {
     }
 }
 
-fn map_err<E: std::fmt::Display>(e: E) -> TrainerError {
-    TrainerError::Config(e.to_string())
-}
-
 impl DecoderPlugin for ClassDecoder {
-    type Frame = CorticalMappedXYZPNeuronVoxels;
+    type Frame = VoxelFrame;
 
     fn plugin_ref(&self) -> PluginRef {
         PluginRef {
@@ -65,34 +54,9 @@ impl DecoderPlugin for ClassDecoder {
             ));
         }
 
-        let cache = ConnectorCache::new();
-        let unit = CorticalUnitIndex::from(IRIS_MOTOR_UNIT);
-        let snapshot = {
-            let mut motor_cache = cache.get_motor_cache();
-            motor_cache
-                .count_output_register(
-                    unit,
-                    CorticalChannelCount::new(profile.class_count).map_err(map_err)?,
-                    FrameChangeHandling::Absolute,
-                    NeuronDepth::new(profile.bins).map_err(map_err)?,
-                    PercentageNeuronPositioning::Linear,
-                )
-                .map_err(map_err)?;
-            motor_cache
-                .ingest_neuron_data_and_run_callbacks(motor, Instant::now())
-                .map_err(map_err)?;
-            motor_cache.read_decoded_motor_snapshot()
-        };
-
-        let mut scores = vec![0.0_f64; profile.class_count as usize];
-        for decoded in snapshot {
-            if decoded.group != IRIS_MOTOR_UNIT as u32 {
-                continue;
-            }
-            if let Some(slot) = scores.get_mut(decoded.channel as usize) {
-                *slot = decoded.value;
-            }
-        }
+        let area = AreaPlace::first_of(Unit::Motor(MotorUnit::CountOutput), IRIS_MOTOR_UNIT);
+        let scores =
+            count_output_values(motor.voxels_of(&area), profile.class_count, profile.bins)?;
 
         Ok(TypedPrediction::Class {
             readout: class_from_scores(&scores),

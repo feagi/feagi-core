@@ -32,7 +32,7 @@ Current scope:
   spectral-sequence metric packs. Audio imitation phases live in `audio_imitation`.
 
 The FEAGI binding selectors (`EncoderPlugin` / `DecoderPlugin`), `RewardPolicy`, and run
-execution land next, behind a Trainer-owned runtime abstraction (remote/ZMQ path first,
+execution land next, behind a Trainer-owned runtime abstraction (a live FEAGI first,
 embedded `feagi-npu` later once the NPU/quantization refactor stabilizes).
 
 ## Segmentation I/O
@@ -48,7 +48,7 @@ whatever the genome wires between them (for example a scanner classifier whose t
   `unpredicted_label`) and scores as a miss for its target class, never as a phantom class.
 - `class_count` must be `1..=255` so class ids stay below `UNPREDICTED_PIXEL`.
 
-Encoding and decoding live in `feagi_structures::neuron_voxels::class_potential`.
+Encoding and decoding live in `feagi_trainer::binding::class_potential`.
 
 ## Contract versioning
 

@@ -1,38 +1,25 @@
-//! Image-frame encoder selector over `feagi-sensorimotor` vision coders.
+//! Image-frame encoder selector over FEAGI's vision coders.
 //!
-//! Selects FEAGI's Cartesian-plane vision coder (`Vision` template) and writes a resized RGB
-//! [`ImageFrame`] into the sensory cache before encoding to neuron voxels. When
+//! Selects FEAGI's picture coder, or its segmentation coder for a sharp center and a coarse
+//! surround, and writes an RGB PNG as neuron voxels. When
 //! `encoder_profile.segmentation_teacher` is set, also writes the sample mask onto the
 //! Object Segmentation Input IPU (`iseg`, W×H×1). Each labeled pixel's potential is
 //! `(class_id + 1) / class_count`. Ignore-label pixels are omitted.
 //! A class teacher (`encoder_profile.teacher`) is clamped on Train only; val/test write an
 //! empty teacher so the class IPU does not receive labels during evaluation.
 
-use std::time::Instant;
+use feagi_io_units::{
+    ColourSpace, Colours, CorticalUnitSpawnRequest, Frames, GazeState, PictureLayout, PictureShape,
+    Segmentation, SensorUnit, Unit, UnitCoder, Voxel,
+};
+use image::{DynamicImage, ImageFormat};
 
-use feagi_sensorimotor::data_pipeline::PipelineStageProperties;
-use feagi_sensorimotor::data_types::descriptors::{
-    ColorChannelLayout, ColorSpace, ImageFrameProperties, ImageXYResolution,
-    SegmentedImageFrameProperties, SegmentedXYImageResolutions,
-};
-use feagi_sensorimotor::data_types::processing::ImageFrameProcessor;
-use feagi_sensorimotor::data_types::{GazeProperties, ImageFrame, Percentage, Percentage2D};
-use feagi_sensorimotor::wrapped_io_data::WrappedIOData;
-use feagi_sensorimotor::ConnectorCache;
-use feagi_structures::genomic::cortical_area::descriptors::{
-    CorticalChannelCount, CorticalChannelIndex, CorticalUnitIndex,
-};
-use feagi_structures::genomic::cortical_area::io_cortical_area_configuration_flag::FrameChangeHandling;
-use feagi_structures::genomic::cortical_area::CorticalID;
-use feagi_structures::genomic::SensoryCorticalUnit;
-use feagi_structures::neuron_voxels::class_potential::encode_class_potential;
-use feagi_structures::neuron_voxels::xyzp::{
-    CorticalMappedXYZPNeuronVoxels, NeuronVoxelXYZPArrays,
-};
-
+use crate::binding::class_potential::encode_class_potential;
+use crate::binding::coder_calls::{config_error, unit_channels};
 use crate::binding::encoder::EncoderPlugin;
 use crate::binding::population_encoder::PopulationEncoder;
 use crate::binding::profile::{EncoderBindingProfile, SegmentedVisionBinding, VisionLayout};
+use crate::binding::voxel_frame::{AreaPlace, VoxelFrame};
 use crate::contracts::common::{PluginId, PluginRef};
 use crate::contracts::ir_sample::{IRSample, Payload, TypedTarget};
 use crate::error::TrainerError;
@@ -41,8 +28,12 @@ use crate::error::TrainerError;
 const VISION_SENSORY_UNIT: u16 = 0;
 /// Sensory unit index for the iseg mask teacher. Distinct type from vision, same group 0.
 const ISEG_SENSORY_UNIT: u16 = 0;
+/// Areas of a segmented vision unit: a sharp center and eight areas around it.
+const SEGMENTED_VISION_PARTS: u8 = 9;
+/// Row of the center area in a segmented vision unit.
+const SEGMENTED_VISION_CENTER: u8 = 4;
 
-/// Stateless selector that encodes PNG/JPEG image bytes via FEAGI vision coding.
+/// Stateless selector that encodes PNG image bytes via FEAGI vision coding.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ImageFrameEncoder;
 
@@ -52,26 +43,71 @@ impl ImageFrameEncoder {
         Self
     }
 
-    /// Cortical ID the mask teacher writes. Must match ensure_io Object Segmentation Input unit 0.
-    pub fn iseg_cortical_id() -> CorticalID {
-        SensoryCorticalUnit::get_cortical_ids_array_for_object_segmentation_input_with_parameters(
-            FrameChangeHandling::Absolute,
-            CorticalUnitIndex::from(ISEG_SENSORY_UNIT),
-        )[0]
+    /// The area the mask teacher writes: Object Segmentation Input unit 0.
+    pub fn iseg_area() -> AreaPlace {
+        AreaPlace::first_of(
+            Unit::Sensor(SensorUnit::ObjectSegmentationInput),
+            ISEG_SENSORY_UNIT,
+        )
     }
 
-    fn image_properties(
-        profile: &EncoderBindingProfile,
-    ) -> Result<ImageFrameProperties, TrainerError> {
+    fn vision_area(unit: SensorUnit, area: u8) -> AreaPlace {
+        AreaPlace {
+            unit: Unit::Sensor(unit),
+            group: VISION_SENSORY_UNIT,
+            area,
+        }
+    }
+
+    /// The size and colours every picture of this profile must have.
+    fn picture_shape(profile: &EncoderBindingProfile) -> Result<PictureShape, TrainerError> {
         let width = profile.image_width.ok_or_else(|| {
             TrainerError::Config("image encoder requires encoder_profile.image_width".to_string())
         })?;
         let height = profile.image_height.ok_or_else(|| {
             TrainerError::Config("image encoder requires encoder_profile.image_height".to_string())
         })?;
-        let resolution = ImageXYResolution::new(width, height).map_err(map_err)?;
-        ImageFrameProperties::new(resolution, ColorSpace::Gamma, ColorChannelLayout::RGB)
-            .map_err(map_err)
+        PictureShape::new(width, height, Colours::Rgb).map_err(config_error)
+    }
+
+    /// The vision unit this encoder writes for `profile`.
+    pub(crate) fn vision_unit(
+        profile: &EncoderBindingProfile,
+    ) -> Result<CorticalUnitSpawnRequest, TrainerError> {
+        let shape = Self::picture_shape(profile)?;
+        let colours = shape.colours().count();
+        let channels = unit_channels(profile.channels)?;
+        let request = |unit| {
+            CorticalUnitSpawnRequest::new(Unit::Sensor(unit))
+                .with_group(VISION_SENSORY_UNIT)
+                .with_channels(channels)
+                .with_frames(Frames::Absolute)
+        };
+        match profile.vision_layout {
+            VisionLayout::Simple => request(SensorUnit::SimpleVision)
+                .with_channel_size(0, [shape.width(), shape.height(), colours])
+                .map_err(config_error),
+            VisionLayout::Segmented => {
+                let segmented = segmented_vision(profile)?;
+                let center = [segmented.center_width, segmented.center_height, colours];
+                let peripheral = [
+                    segmented.peripheral_width,
+                    segmented.peripheral_height,
+                    colours,
+                ];
+                (0..SEGMENTED_VISION_PARTS).try_fold(
+                    request(SensorUnit::SegmentedVision),
+                    |request, part| {
+                        let size = if part == SEGMENTED_VISION_CENTER {
+                            center
+                        } else {
+                            peripheral
+                        };
+                        request.with_channel_size(part, size).map_err(config_error)
+                    },
+                )
+            }
+        }
     }
 
     /// One voxel per kept pixel at `(x, y, 0)` whose potential encodes the class.
@@ -82,7 +118,7 @@ impl ImageFrameEncoder {
         class_count: u32,
         labels: &[u8],
         ignore_label: Option<u8>,
-    ) -> Result<NeuronVoxelXYZPArrays, TrainerError> {
+    ) -> Result<Vec<Voxel>, TrainerError> {
         let expected_len = (width as usize)
             .checked_mul(height as usize)
             .ok_or_else(|| TrainerError::Config("iseg mask dimensions overflow".to_string()))?;
@@ -92,7 +128,7 @@ impl ImageFrameEncoder {
                 labels.len()
             )));
         }
-        let mut arrays = NeuronVoxelXYZPArrays::new();
+        let mut voxels = Vec::new();
         for y in 0..height {
             for x in 0..width {
                 let label = labels[(y as usize) * (width as usize) + (x as usize)];
@@ -105,27 +141,114 @@ impl ImageFrameEncoder {
                         "iseg class {label} is outside class count {class_count}"
                     )));
                 }
-                let potential = encode_class_potential(class_id, class_count).map_err(map_err)?;
-                arrays.push_raw(x, y, 0, potential);
+                let potential = encode_class_potential(class_id, class_count)?;
+                voxels.push(Voxel::new(x, y, 0, potential));
             }
         }
-        Ok(arrays)
+        Ok(voxels)
     }
 }
 
-fn gaze_properties(binding: &SegmentedVisionBinding) -> Result<GazeProperties, TrainerError> {
-    let x = Percentage::new_from_0_1(binding.gaze_eccentricity_x as f32).map_err(map_err)?;
-    let y = Percentage::new_from_0_1(binding.gaze_eccentricity_y as f32).map_err(map_err)?;
-    let modulation = Percentage::new_from_0_1(binding.gaze_modulation as f32).map_err(map_err)?;
-    Ok(GazeProperties::new(Percentage2D::new(x, y), modulation))
+/// The checked segmented-vision settings of a profile.
+fn segmented_vision(
+    profile: &EncoderBindingProfile,
+) -> Result<&SegmentedVisionBinding, TrainerError> {
+    let segmented = profile.segmented_vision.as_ref().ok_or_else(|| {
+        TrainerError::Config(
+            "segmented vision requires encoder_profile.segmented_vision".to_string(),
+        )
+    })?;
+    segmented.validate()?;
+    Ok(segmented)
 }
 
-fn map_err<E: std::fmt::Display>(e: E) -> TrainerError {
-    TrainerError::Config(e.to_string())
+/// Reads a PNG as rows of RGB bytes and refuses one that doesn't have the profile's size.
+fn read_rgb_png(png_bytes: &[u8], shape: PictureShape) -> Result<Vec<u8>, TrainerError> {
+    let picture =
+        image::load_from_memory_with_format(png_bytes, ImageFormat::Png).map_err(config_error)?;
+    let DynamicImage::ImageRgb8(picture) = picture else {
+        return Err(TrainerError::Config(format!(
+            "image encoder requires an RGB PNG with 8 bits per color, got {:?}",
+            picture.color()
+        )));
+    };
+    if picture.width() != shape.width() || picture.height() != shape.height() {
+        return Err(TrainerError::Config(format!(
+            "image is {}x{} but encoder_profile expects {}x{}",
+            picture.width(),
+            picture.height(),
+            shape.width(),
+            shape.height()
+        )));
+    }
+    Ok(picture.into_raw())
+}
+
+/// Writes one picture to the vision areas of `profile`.
+fn write_vision(
+    frame: &mut VoxelFrame,
+    picture: &[u8],
+    shape: PictureShape,
+    profile: &EncoderBindingProfile,
+) -> Result<(), TrainerError> {
+    match profile.vision_layout {
+        VisionLayout::Simple => {
+            let layout = PictureLayout::new(unit_channels(profile.channels)?, shape)
+                .map_err(config_error)?;
+            let mut voxels = Vec::new();
+            layout
+                .encode(0, picture, |voxel| {
+                    voxels.push(voxel);
+                    Ok(())
+                })
+                .map_err(config_error)?;
+            frame.insert(
+                ImageFrameEncoder::vision_area(SensorUnit::SimpleVision, 0),
+                voxels,
+            );
+        }
+        VisionLayout::Segmented => {
+            let segmented = segmented_vision(profile)?;
+            if shape.width() < 3 || shape.height() < 3 {
+                return Err(TrainerError::Config(
+                    "segmented vision source width and height must be at least 3".to_string(),
+                ));
+            }
+            let unit = ImageFrameEncoder::vision_unit(profile)?
+                .check()
+                .map_err(config_error)?;
+            let UnitCoder::Areas(coders) = unit.coder().map_err(config_error)? else {
+                return Err(TrainerError::Config(
+                    "segmented vision needs one coder for each area".to_string(),
+                ));
+            };
+            let gaze = GazeState::from_numbers(
+                segmented.gaze_eccentricity_x as f32,
+                segmented.gaze_eccentricity_y as f32,
+                segmented.gaze_modulation as f32,
+            );
+            let segmentation = Segmentation::new(shape, &coders, gaze, ColourSpace::Gamma)
+                .map_err(config_error)?;
+            for part in 0..SEGMENTED_VISION_PARTS {
+                let mut voxels = Vec::new();
+                segmentation
+                    .encode(0, picture, part, |voxel| {
+                        voxels.push(voxel);
+                        Ok(())
+                    })
+                    .map_err(config_error)?;
+                frame.insert(
+                    ImageFrameEncoder::vision_area(SensorUnit::SegmentedVision, part),
+                    voxels,
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 impl EncoderPlugin for ImageFrameEncoder {
-    type Frame = CorticalMappedXYZPNeuronVoxels;
+    type Frame = VoxelFrame;
 
     fn plugin_ref(&self) -> PluginRef {
         PluginRef {
@@ -148,94 +271,10 @@ impl EncoderPlugin for ImageFrameEncoder {
             }
         };
 
-        let image_props = Self::image_properties(profile)?;
-        let frame =
-            ImageFrame::new_from_png_bytes(png_bytes, &ColorSpace::Gamma).map_err(map_err)?;
-        image_props
-            .verify_image_frame_matches_properties(&frame)
-            .map_err(map_err)?;
-
-        let cache = ConnectorCache::new();
-        let unit = CorticalUnitIndex::from(VISION_SENSORY_UNIT);
-        let mut sensor_cache = cache.get_sensor_cache();
-        let channel_count = CorticalChannelCount::new(profile.channels).map_err(map_err)?;
-        match profile.vision_layout {
-            VisionLayout::Simple => {
-                sensor_cache
-                    .vision_register(
-                        unit,
-                        channel_count,
-                        FrameChangeHandling::Absolute,
-                        image_props,
-                    )
-                    .map_err(map_err)?;
-                sensor_cache
-                    .vision_replace_all_stages(
-                        unit,
-                        CorticalChannelIndex::from(0u32),
-                        vec![PipelineStageProperties::new_image_frame_processor(
-                            ImageFrameProcessor::new(image_props),
-                        )],
-                    )
-                    .map_err(map_err)?;
-                sensor_cache
-                    .vision_write(
-                        unit,
-                        CorticalChannelIndex::from(0u32),
-                        WrappedIOData::ImageFrame(frame),
-                    )
-                    .map_err(map_err)?;
-            }
-            VisionLayout::Segmented => {
-                let segmented = profile.segmented_vision.as_ref().ok_or_else(|| {
-                    TrainerError::Config(
-                        "segmented vision requires encoder_profile.segmented_vision".to_string(),
-                    )
-                })?;
-                segmented.validate()?;
-                let resolution = image_props.get_image_resolution();
-                if resolution.width < 3 || resolution.height < 3 {
-                    return Err(TrainerError::Config(
-                        "segmented vision source width and height must be at least 3".to_string(),
-                    ));
-                }
-                let center =
-                    ImageXYResolution::new(segmented.center_width, segmented.center_height)
-                        .map_err(map_err)?;
-                let peripheral =
-                    ImageXYResolution::new(segmented.peripheral_width, segmented.peripheral_height)
-                        .map_err(map_err)?;
-                let segmented_props = SegmentedImageFrameProperties::new(
-                    SegmentedXYImageResolutions::create_with_same_sized_peripheral(
-                        center, peripheral,
-                    ),
-                    ColorChannelLayout::RGB,
-                    ColorChannelLayout::RGB,
-                    ColorSpace::Gamma,
-                );
-                sensor_cache
-                    .segmented_vision_register(
-                        unit,
-                        channel_count,
-                        FrameChangeHandling::Absolute,
-                        image_props,
-                        segmented_props,
-                        gaze_properties(segmented)?,
-                    )
-                    .map_err(map_err)?;
-                sensor_cache
-                    .segmented_vision_write(
-                        unit,
-                        CorticalChannelIndex::from(0u32),
-                        WrappedIOData::ImageFrame(frame),
-                    )
-                    .map_err(map_err)?;
-            }
-        }
-        sensor_cache
-            .encode_all_sensors_to_neurons(Instant::now())
-            .map_err(map_err)?;
-        let mut neurons = sensor_cache.get_neurons().clone();
+        let shape = Self::picture_shape(profile)?;
+        let picture = read_rgb_png(png_bytes, shape)?;
+        let mut frame = VoxelFrame::new();
+        write_vision(&mut frame, &picture, shape, profile)?;
         if profile.teacher.is_some() && profile.segmentation_teacher.is_some() {
             return Err(TrainerError::Config(
                 "image encoder cannot write a class teacher and an iseg mask teacher together"
@@ -243,12 +282,9 @@ impl EncoderPlugin for ImageFrameEncoder {
             ));
         }
         if let Some(teacher) = &profile.teacher {
-            let teacher_arrays =
+            let teacher_voxels =
                 PopulationEncoder::encode_class_teacher(&sample.split, &sample.target, teacher)?;
-            neurons.insert(
-                PopulationEncoder::misc_cortical_id(teacher.unit),
-                teacher_arrays,
-            );
+            frame.insert(PopulationEncoder::misc_area(teacher.unit), teacher_voxels);
         }
         if let Some(teacher) = &profile.segmentation_teacher {
             teacher.validate()?;
@@ -270,16 +306,16 @@ impl EncoderPlugin for ImageFrameEncoder {
                     width, height, teacher.mask_width, teacher.mask_height
                 )));
             }
-            let arrays = Self::write_iseg_mask(
+            let voxels = Self::write_iseg_mask(
                 teacher.mask_width,
                 teacher.mask_height,
                 teacher.class_count,
                 labels,
                 *ignore_label,
             )?;
-            neurons.insert(Self::iseg_cortical_id(), arrays);
+            frame.insert(Self::iseg_area(), voxels);
         }
-        Ok(neurons)
+        Ok(frame)
     }
 }
 
@@ -290,7 +326,7 @@ mod tests {
     use crate::binding::profile::{ClassTeacherBinding, SegmentationTeacherBinding};
     use crate::contracts::common::{DatasetVersionId, Modality, OutputType, SampleId, Split};
     use crate::contracts::ir_sample::SCHEMA_VERSION;
-    use image::{ImageFormat, Rgb, RgbImage};
+    use image::{Rgb, RgbImage};
     use std::collections::BTreeMap;
     use std::io::Cursor;
 
@@ -358,13 +394,9 @@ mod tests {
         let frame = encoder
             .encode(&sample(rgb_png(8, 8), None), &profile)
             .expect("encode");
-        let center =
-            SensoryCorticalUnit::get_cortical_ids_array_for_segmented_vision_with_parameters(
-                FrameChangeHandling::Absolute,
-                CorticalUnitIndex::from(0u16),
-            )[4];
+        let center = ImageFrameEncoder::vision_area(SensorUnit::SegmentedVision, 4);
         assert!(
-            frame.get_neurons_of(&center).is_some(),
+            frame.voxels_of(&center).is_some(),
             "segmented vision must write the center tile"
         );
     }
@@ -377,9 +409,7 @@ mod tests {
             .encode(&sample(rgb_png(2, 2), None), &profile)
             .expect("encode");
         assert!(
-            frame
-                .get_neurons_of(&ImageFrameEncoder::iseg_cortical_id())
-                .is_none(),
+            frame.voxels_of(&ImageFrameEncoder::iseg_area()).is_none(),
             "vision-only encode must not write iseg"
         );
     }
@@ -406,17 +436,13 @@ mod tests {
             .encode(&sample(rgb_png(2, 2), Some(target)), &profile)
             .expect("encode");
         let teacher = frame
-            .get_neurons_of(&ImageFrameEncoder::iseg_cortical_id())
+            .voxels_of(&ImageFrameEncoder::iseg_area())
             .expect("iseg");
         let mut voxels: Vec<_> = teacher
             .iter()
-            .map(|n| {
-                (
-                    n.neuron_voxel_coordinate.x,
-                    n.neuron_voxel_coordinate.y,
-                    n.neuron_voxel_coordinate.z,
-                    n.potential,
-                )
+            .map(|voxel| {
+                let [x, y, z] = voxel.xyz();
+                (x, y, z, voxel.strength_value())
             })
             .collect();
         voxels.sort_by_key(|v| (v.1, v.0, v.2));
@@ -491,17 +517,13 @@ mod tests {
             .encode(&class_sample(rgb_png(2, 2), Split::Train), &profile)
             .expect("encode");
         let teacher = frame
-            .get_neurons_of(&PopulationEncoder::misc_cortical_id(1))
+            .voxels_of(&PopulationEncoder::misc_area(1))
             .expect("teacher");
         let voxels: Vec<_> = teacher
             .iter()
-            .map(|n| {
-                (
-                    n.neuron_voxel_coordinate.x,
-                    n.neuron_voxel_coordinate.y,
-                    n.neuron_voxel_coordinate.z,
-                    n.potential,
-                )
+            .map(|voxel| {
+                let [x, y, z] = voxel.xyz();
+                (x, y, z, voxel.strength_value())
             })
             .collect();
         assert_eq!(voxels, vec![(0, 0, 3, 1.0)]);
@@ -515,7 +537,7 @@ mod tests {
             .encode(&class_sample(rgb_png(2, 2), Split::Test), &profile)
             .expect("encode");
         let teacher = frame
-            .get_neurons_of(&PopulationEncoder::misc_cortical_id(1))
+            .voxels_of(&PopulationEncoder::misc_area(1))
             .expect("teacher");
         assert_eq!(teacher.len(), 0);
     }

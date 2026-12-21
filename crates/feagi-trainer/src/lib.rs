@@ -8,7 +8,7 @@
 //! This vertical slice exposes the public [`contracts`] (v1) and the pure data-pipeline
 //! plugin axes — [`plugins`] interfaces with concrete [`adapters`], [`samplers`], and
 //! [`metrics`] implementations (the IRIS tabular-classification path). The FEAGI binding
-//! selectors and run execution (behind a runtime abstraction, remote/ZMQ first) land next.
+//! selectors and run execution (behind a runtime abstraction, a live FEAGI first) land next.
 
 pub mod adapters;
 pub mod arrangement_copy;

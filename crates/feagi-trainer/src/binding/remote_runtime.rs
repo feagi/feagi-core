@@ -1,314 +1,482 @@
-//! Concrete remote [`FeagiRuntime`] driving a live FEAGI over ZMQ via the `feagi-agent` client
-//! (plan Phase 1b).
+//! [`FeagiRuntime`] for a live FEAGI, over the network.
 //!
 //! # Why this is best-effort, not benchmark-grade
 //!
-//! FEAGI is a free-running asynchronous spiking substrate: its burst engine advances on its own
-//! clock and cannot be deterministically single-stepped from a client. REST pause/hold halts the burst loop
-//! (no bursts, no counter advance) but does not provide stepping. The runtime
-//! contract's [`FeagiRuntime::step`] therefore uses a **wall-clock** model (Option A): it waits
-//! `ticks × burst_period` to give the brain a consistent integration window, then
-//! [`FeagiRuntime::collect_motor`] reads the *freshest* motor frame. The exact number of bursts
-//! processed during the wait is not guaranteed. True burst-level reproducibility is deferred to a
-//! future embedded runtime (ADR-006).
+//! FEAGI runs on its own clock and can't be single-stepped from outside. FEAGI does send a frame
+//! after every burst, and that frame names the newest sensor frame the burst used. So
+//! [`FeagiRuntime::step`] counts real bursts: it ends once `ticks` bursts have used the submitted
+//! frame. What stays uncertain is a burst that passes between two of these, when the computer or
+//! the network is slower than the brain.
 //!
 //! # Transport
 //!
-//! Pure ZMQ client, no Composer/REST coupling:
-//! - Registers over the command/control requester ([`CommandControlAgent`]) to obtain the session
-//!   [`AgentID`] and the per-capability data endpoints.
-//! - Publishes pre-encoded sensory neurons (and reward stimulation of the run's
-//!   [`RewardTargets`]) on the sensory PUSH endpoint as a [`FeagiByteContainer`] holding one `NeuronCategoricalXYZP` structure.
-//! - Subscribes to the motor PUB endpoint and decodes the latest `NeuronCategoricalXYZP` frame.
+//! A [`Connection`] of `feagi-pns`, the same one an embodiment uses. It registers the units of
+//! [`RemoteRuntimeConfig::units`], sends sensor frames and receives a brain frame every burst.
+//! FEAGI has no way yet to take a reward from an agent, so rewards are refused.
 //!
-//! All hosts/ports/timeouts come from [`RemoteRuntimeConfig`]; nothing is hardcoded.
+//! All addresses and timeouts of a run come from [`RemoteRuntimeConfig`].
 
 use std::fmt::Display;
+use std::net::SocketAddr;
+use std::num::NonZeroU32;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use feagi_agent::clients::{AgentRegistrationStatus, CommandControlAgent};
-use feagi_agent::{AgentCapabilities, AgentDescriptor, AuthToken};
-use feagi_io::protocol_implementations::zmq::FeagiZmqClientRequesterProperties;
-use feagi_io::traits_and_enums::client::{FeagiClientPusher, FeagiClientSubscriber};
-use feagi_io::traits_and_enums::shared::FeagiEndpointState;
-use feagi_io::AgentID;
-use feagi_serialization::FeagiByteContainer;
-use feagi_structures::neuron_voxels::xyzp::{
-    CorticalMappedXYZPNeuronVoxels, NeuronVoxelXYZPArrays,
+use feagi_interop::transport::zenoh::zenoh_configuration::{
+    ZenohConfiguration, ZenohConfigurationBuilder,
+};
+use feagi_io_units::CorticalUnitSpawnRequest;
+use feagi_pns::connection::{Connection, ConnectionError};
+use feagi_pns::frames::{place_of, FrameWriter, SensorHeader, SENSOR_HEADER_BYTES};
+use feagi_pns::registration::{
+    check_units, AcceptedRegistration, FeagiAgentIdentifier, RegisteredArea, RegistrationRefusal,
+    MAX_UNITS_OF_AGENT,
 };
 
+use crate::binding::motor_watch::MotorWatch;
 use crate::binding::reward::RewardSignal;
 use crate::binding::reward_targets::RewardTargets;
+use crate::binding::run_units::unit_name;
 use crate::binding::runtime::FeagiRuntime;
+use crate::binding::voxel_frame::{AreaPlace, VoxelFrame};
 use crate::error::TrainerError;
 
+/// How often a burst period is split when waiting for the next burst, so that a sensor frame is
+/// sent early in the burst it follows.
+const LOOKS_PER_BURST: u32 = 8;
+
+/// A sensor frame that this many bursts didn't use got lost, and is sent again.
+const BURSTS_UNTIL_SENT_AGAIN: u64 = 5;
+
+/// A running brain that sends nothing for this many burst periods is gone.
+const SILENT_BURSTS: u32 = 5;
+
+/// Shortest silence that counts as gone, for brains with short bursts.
+const SHORTEST_SILENCE: Duration = Duration::from_millis(250);
+
+/// How long the first frame after registering may take.
+const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Pause between two tries to register.
+const REGISTRATION_RETRY_PAUSE: Duration = Duration::from_millis(100);
+
 /// Connection and timing parameters for [`RemoteFeagiRuntime`].
-///
-/// Every field is caller-supplied (sourced from the run configuration); the runtime hardcodes no
-/// hosts, ports, or timeouts.
 #[derive(Debug, Clone)]
 pub struct RemoteRuntimeConfig {
-    /// ZMQ endpoint of FEAGI's agent registration (command/control) socket, e.g.
-    /// `tcp://<host>:<port>`.
-    pub registration_endpoint: String,
-    /// Agent descriptor manufacturer field.
-    pub manufacturer: String,
-    /// Agent descriptor name field.
+    /// Where FEAGI's WebSocket server listens.
+    pub server: SocketAddr,
+    /// Name this agent registers with. A second agent with the same name replaces the first.
     pub agent_name: String,
-    /// Agent descriptor version field.
-    pub agent_version: u32,
-    /// Authentication token presented at registration.
-    pub auth_token: [u8; 32],
-    /// Wall-clock duration that one burst tick represents (i.e. `1 / burst_frequency`). Used by
-    /// [`FeagiRuntime::step`] to size the integration wait.
+    /// Every sensor and motor unit the run uses. See [`run_units`](crate::binding::run_units).
+    pub units: Vec<CorticalUnitSpawnRequest>,
+    /// How long one burst takes, `1 / burst_frequency`. Bursts are counted, so this only sizes
+    /// the pauses between looks, the wait for a brain that went silent, and steps while paused.
     pub burst_period: Duration,
-    /// Poll cadence while waiting for the registration response.
-    pub registration_poll_interval: Duration,
-    /// Hard deadline for completing registration.
+    /// How long to keep trying when no brain is found, or it isn't ready yet. The first try
+    /// always runs to its end.
     pub registration_timeout: Duration,
-    /// Poll cadence while waiting for a motor frame in [`FeagiRuntime::collect_motor`].
+    /// Pause between two looks for a motor frame in [`FeagiRuntime::collect_motor`].
     pub motor_poll_interval: Duration,
-    /// Hard deadline for receiving at least one motor frame in [`FeagiRuntime::collect_motor`].
+    /// How long [`FeagiRuntime::collect_motor`] waits for an output before it answers `None`.
     pub motor_collect_timeout: Duration,
 }
 
-/// Remote runtime bound to a live FEAGI instance over ZMQ.
+/// Runtime bound to a live FEAGI. Made by [`RemoteFeagiRuntime::connect_and_register`].
 ///
-/// Construct it with [`RemoteFeagiRuntime::connect_and_register`]. `SensoryFrame` and `MotorFrame`
-/// are [`CorticalMappedXYZPNeuronVoxels`] — the same type produced by the population encoder and
-/// consumed by the class decoder — so the runtime slots directly into the binding pipeline.
+/// Its frames are [`VoxelFrame`]s, the type every encoder and decoder uses.
 pub struct RemoteFeagiRuntime {
-    command_agent: CommandControlAgent,
-    agent_id: AgentID,
-    sensory_pusher: Box<dyn FeagiClientPusher>,
-    motor_subscriber: Box<dyn FeagiClientSubscriber>,
-    send_buffer: FeagiByteContainer,
-    recv_buffer: FeagiByteContainer,
-    motor_buffer: CorticalMappedXYZPNeuronVoxels,
-    /// Last submitted sensory frame; re-published every burst of the next `step`, then dropped.
-    held_sensory: Option<CorticalMappedXYZPNeuronVoxels>,
-    /// Reward stimulation not yet sent. FEAGI's sensory receiver keeps only the newest of the
-    /// frames that queue up between two of its polls, and the next sensory frame follows a reward
-    /// within microseconds, so a reward frame of its own would be replaced before the burst loop
-    /// sees it. It rides in the next outgoing frame instead (see [`merge_reward_into`]).
-    pending_reward: Option<CorticalMappedXYZPNeuronVoxels>,
-    increment: u16,
-    /// Areas each affect channel stimulates. Core affect areas until
-    /// [`RemoteFeagiRuntime::set_reward_targets`] names reward modulators.
-    reward_targets: RewardTargets,
+    /// `None` after [`RemoteFeagiRuntime::shutdown`].
+    connection: Option<Connection>,
+    areas: LiveAreas,
+    session: NonZeroU32,
+    watch: MotorWatch,
+    last_sequence: u32,
+    /// Frame of the sample, presented on every burst of the next `step`, then silenced.
+    held_sensory: Option<HeldFrame>,
+    /// The areas of the last sample, without voxels. Sent when a silence step follows, because
+    /// an area that holds its last frame would repeat it for one more burst.
+    silence: Option<VoxelFrame>,
+    /// When the last brain frame came, or `None` before the first.
+    last_heard: Option<Instant>,
+    registered_at: Instant,
     burst_period: Duration,
     motor_poll_interval: Duration,
     motor_collect_timeout: Duration,
 }
 
-/// Maps any foreign error (agent/network/serialization) onto a [`TrainerError::Runtime`].
+/// A submitted sensor frame and the number it was first sent with.
+struct HeldFrame {
+    frame: VoxelFrame,
+    sequence: u32,
+}
+
+/// Maps any foreign error onto a [`TrainerError::Runtime`].
 fn rt<E: Display>(error: E) -> TrainerError {
     TrainerError::Runtime(error.to_string())
 }
 
-/// Maps a transport failure toward FEAGI (heartbeat or sensory publish) onto a
-/// [`TrainerError::Transient`]: the link may come back, so the caller can discard the work in
-/// flight and try again.
-fn transient<E: Display>(error: E) -> TrainerError {
-    TrainerError::Transient(error.to_string())
+fn rewards_unsupported() -> TrainerError {
+    TrainerError::Unsupported(
+        "this FEAGI can't receive rewards from the Trainer yet; use a run without affect rewards"
+            .to_string(),
+    )
 }
 
-/// Waits `ticks` burst periods, re-publishing `held` at the start of every burst after the
-/// first (the first burst's copy was published by `submit_sensory`). With no held frame the
-/// step only waits.
-fn present_held_frame<F>(
-    held: Option<&F>,
-    ticks: u32,
-    mut publish: impl FnMut(&F) -> Result<(), TrainerError>,
-    mut wait_one_burst: impl FnMut(),
-) -> Result<(), TrainerError> {
-    for tick in 0..ticks {
-        if tick > 0 {
-            if let Some(frame) = held {
-                publish(frame)?;
+/// What a step does, in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StepAction {
+    PublishHeld,
+    WaitOneBurst,
+}
+
+/// The actions of a step of `ticks` bursts. The held frame is sent again before every burst after
+/// the first, whose copy `submit_sensory` has sent. Without a held frame the step only waits.
+fn step_actions(holds_frame: bool, ticks: u32) -> impl Iterator<Item = StepAction> {
+    (0..ticks).flat_map(move |tick| {
+        let publish = (holds_frame && tick > 0).then_some(StepAction::PublishHeld);
+        publish
+            .into_iter()
+            .chain(std::iter::once(StepAction::WaitOneBurst))
+    })
+}
+
+/// The registered areas, and the buffer a sensor frame is written into.
+struct LiveAreas {
+    units: Vec<CorticalUnitSpawnRequest>,
+    registration: AcceptedRegistration,
+    buffer: Vec<u8>,
+}
+
+impl LiveAreas {
+    /// The registered area and its number in frames.
+    fn find(&self, place: &AreaPlace) -> Option<(u16, &RegisteredArea)> {
+        let unit = self
+            .units
+            .iter()
+            .position(|unit| unit.unit() == place.unit && unit.group() == place.group)?;
+        let number = self
+            .registration
+            .areas
+            .iter()
+            .position(|area| usize::from(area.unit) == unit && area.area == place.area)?;
+        Some((
+            u16::try_from(number).ok()?,
+            self.registration.areas.get(number)?,
+        ))
+    }
+
+    /// The place of the area with this number in frames, and its size.
+    fn place(&self, number: u16) -> Option<(AreaPlace, [u32; 3])> {
+        let area = self.registration.areas.get(usize::from(number))?;
+        let unit = self.units.get(usize::from(area.unit))?;
+        let place = AreaPlace {
+            unit: unit.unit(),
+            group: unit.group(),
+            area: area.area,
+        };
+        Some((place, area.size))
+    }
+
+    /// Writes a sensor frame. An error when an area isn't registered or a voxel is outside of it.
+    fn write(&mut self, header: SensorHeader, frame: &VoxelFrame) -> Result<&[u8], TrainerError> {
+        let mut buffer = std::mem::take(&mut self.buffer);
+        let written = self.write_into(&mut buffer, header, frame);
+        self.buffer = buffer;
+        let length = written?;
+        Ok(&self.buffer[..length])
+    }
+
+    fn write_into(
+        &self,
+        buffer: &mut [u8],
+        header: SensorHeader,
+        frame: &VoxelFrame,
+    ) -> Result<usize, TrainerError> {
+        let mut writer = FrameWriter::new_sensor(buffer, header).map_err(rt)?;
+        for (place, voxels) in frame.areas() {
+            let (number, area) = self.find(place).ok_or_else(|| {
+                TrainerError::Config(format!(
+                    "{} is not among the units this run registered",
+                    describe(place)
+                ))
+            })?;
+            writer.start_area(number).map_err(rt)?;
+            for voxel in voxels {
+                let [x, y, z] = voxel.xyz();
+                let voxel_place = place_of([x, y, z], area.size).ok_or_else(|| {
+                    let [width, height, depth] = area.size;
+                    TrainerError::Config(format!(
+                        "voxel ({x},{y},{z}) of {} is outside {width}x{height}x{depth}",
+                        describe(place)
+                    ))
+                })?;
+                writer
+                    .write_voxel(voxel_place, voxel.strength_value())
+                    .map_err(rt)?;
             }
         }
-        wait_one_burst();
+        Ok(writer.finish().len())
     }
-    Ok(())
 }
 
-/// Returns `frame` with every voxel of `reward` added to its area. The held sensory frame is
-/// re-published every burst, so the reward is merged into a copy that is sent once.
-fn merge_reward_into(
-    frame: &CorticalMappedXYZPNeuronVoxels,
-    reward: &CorticalMappedXYZPNeuronVoxels,
-) -> CorticalMappedXYZPNeuronVoxels {
-    let mut merged = frame.clone();
-    add_voxels(&mut merged, reward);
-    merged
+fn describe(place: &AreaPlace) -> String {
+    let AreaPlace { unit, group, area } = place;
+    format!("{} group {group} area {area}", unit_name(*unit))
 }
 
-/// Appends every voxel of `extra` to the same area of `target`, creating missing areas.
-fn add_voxels(target: &mut CorticalMappedXYZPNeuronVoxels, extra: &CorticalMappedXYZPNeuronVoxels) {
-    for cortical_id in extra.keys() {
-        let Some(voxels) = extra.get_neurons_of(cortical_id) else {
-            continue;
-        };
-        if !target.contains_cortical_id(cortical_id) {
-            target.insert(*cortical_id, NeuronVoxelXYZPArrays::new());
-        }
-        let area = target
-            .get_neurons_of_mut(cortical_id)
-            .expect("area was just inserted");
-        for voxel in voxels.iter() {
-            area.push(&voxel);
-        }
-    }
+/// The units with the numbers FEAGI's refusals use, e.g. `unit 0 (CountInput group 0)`.
+fn unit_list(units: &[CorticalUnitSpawnRequest]) -> String {
+    units
+        .iter()
+        .enumerate()
+        .map(|(number, unit)| {
+            format!(
+                "unit {number} ({} group {})",
+                unit_name(unit.unit()),
+                unit.group()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Whether trying again can help: the brain may still be starting.
+fn is_worth_another_try(error: &ConnectionError) -> bool {
+    matches!(
+        error,
+        ConnectionError::NoBrainFound
+            | ConnectionError::NoReply
+            | ConnectionError::Refused(RegistrationRefusal::BrainNotReady)
+    )
+}
+
+fn network(server: SocketAddr) -> Result<ZenohConfiguration, TrainerError> {
+    let mut configuration = ZenohConfigurationBuilder::new();
+    configuration.set_ws_client_target(server);
+    configuration.build().map_err(rt)
 }
 
 impl RemoteFeagiRuntime {
-    /// Registers with FEAGI and connects the sensory (PUSH) and motor (SUB) data sockets.
+    /// Connects, registers the run's units and waits until FEAGI has accepted them.
     ///
-    /// Requests the `SendSensorData` and `ReceiveMotorData` capabilities, blocks (polling at
-    /// `registration_poll_interval`) until the server returns the session id and endpoints or
-    /// `registration_timeout` elapses, then opens both data sockets.
+    /// Each unit's areas must be in the loaded genome with the size the unit asks for.
     pub fn connect_and_register(config: RemoteRuntimeConfig) -> Result<Self, TrainerError> {
-        let requester_properties =
-            FeagiZmqClientRequesterProperties::new(&config.registration_endpoint).map_err(rt)?;
-        let mut command_agent = CommandControlAgent::new(Box::new(requester_properties));
-        command_agent.request_connect().map_err(rt)?;
+        let agent = FeagiAgentIdentifier::try_new(&config.agent_name).map_err(|error| {
+            TrainerError::Config(format!("agent name '{}': {error}", config.agent_name))
+        })?;
+        let area_bytes =
+            check_units(&config.units).map_err(|error| TrainerError::Config(error.to_string()))?;
+        let area_bytes = usize::try_from(area_bytes).map_err(rt)?;
+        let units: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT> =
+            config.units.iter().copied().collect();
 
-        let descriptor = AgentDescriptor::new(
-            &config.manufacturer,
-            &config.agent_name,
-            config.agent_version,
-        )
-        .map_err(rt)?;
-        command_agent
-            .request_registration(
-                descriptor,
-                AuthToken::new(config.auth_token),
-                vec![
-                    AgentCapabilities::SendSensorData,
-                    AgentCapabilities::ReceiveMotorData,
-                ],
-            )
-            .map_err(rt)?;
-
-        let registration_deadline = Instant::now() + config.registration_timeout;
-        let (agent_id, sensory_endpoint, motor_endpoint) = loop {
-            command_agent.poll_for_messages().map_err(rt)?;
-            if let AgentRegistrationStatus::Registered(session_id, endpoints) =
-                command_agent.registration_status()
-            {
-                let sensory = endpoints
-                    .get(&AgentCapabilities::SendSensorData)
-                    .ok_or_else(|| {
-                        TrainerError::Runtime(
-                            "FEAGI registration returned no SendSensorData endpoint".to_string(),
-                        )
-                    })?
-                    .clone();
-                let motor = endpoints
-                    .get(&AgentCapabilities::ReceiveMotorData)
-                    .ok_or_else(|| {
-                        TrainerError::Runtime(
-                            "FEAGI registration returned no ReceiveMotorData endpoint".to_string(),
-                        )
-                    })?
-                    .clone();
-                break (*session_id, sensory, motor);
+        let deadline = Instant::now() + config.registration_timeout;
+        let connection = loop {
+            match Connection::open(network(config.server)?, &agent, &units) {
+                Ok(connection) => break connection,
+                Err(error) if is_worth_another_try(&error) && Instant::now() < deadline => {
+                    sleep(REGISTRATION_RETRY_PAUSE);
+                }
+                Err(error) => {
+                    return Err(TrainerError::Runtime(format!(
+                        "could not register {} with FEAGI at {}: {error}",
+                        unit_list(&config.units),
+                        config.server
+                    )))
+                }
             }
-            if Instant::now() >= registration_deadline {
-                return Err(TrainerError::Runtime(
-                    "timed out waiting for FEAGI registration response".to_string(),
-                ));
-            }
-            sleep(config.registration_poll_interval);
         };
-
-        let mut sensory_pusher = sensory_endpoint
-            .try_create_boxed_client_pusher_properties()
-            .map_err(rt)?
-            .as_boxed_client_pusher();
-        sensory_pusher.request_connect().map_err(rt)?;
-
-        let mut motor_subscriber = motor_endpoint
-            .try_create_boxed_client_subscriber_properties()
-            .map_err(rt)?
-            .as_boxed_client_subscriber();
-        motor_subscriber.request_connect().map_err(rt)?;
-
+        let registration = connection.registration().clone();
         Ok(Self {
-            command_agent,
-            agent_id,
-            sensory_pusher,
-            motor_subscriber,
-            send_buffer: FeagiByteContainer::new_empty(),
-            recv_buffer: FeagiByteContainer::new_empty(),
-            motor_buffer: CorticalMappedXYZPNeuronVoxels::new(),
+            session: registration.session,
+            areas: LiveAreas {
+                units: config.units,
+                registration,
+                buffer: vec![0; SENSOR_HEADER_BYTES + area_bytes],
+            },
+            connection: Some(connection),
+            watch: MotorWatch::default(),
+            last_sequence: 0,
             held_sensory: None,
-            pending_reward: None,
-            increment: 0,
-            reward_targets: RewardTargets::core_affect(),
+            silence: None,
+            last_heard: None,
+            registered_at: Instant::now(),
             burst_period: config.burst_period,
             motor_poll_interval: config.motor_poll_interval,
             motor_collect_timeout: config.motor_collect_timeout,
         })
     }
 
-    /// Routes reward signals to the drivers of the run's reward modulators. The default,
-    /// [`RewardTargets::core_affect`], stimulates the core Pain/Pleasure/Fear/Hope areas.
-    pub fn set_reward_targets(&mut self, targets: RewardTargets) {
-        self.reward_targets = targets;
+    /// Always an error: FEAGI has no way yet to take a reward from an agent. Call it before a run
+    /// that rewards, so that the run doesn't start.
+    pub fn set_reward_targets(&mut self, _targets: RewardTargets) -> Result<(), TrainerError> {
+        Err(rewards_unsupported())
     }
 
-    /// The session id assigned by FEAGI at registration.
-    pub fn agent_id(&self) -> AgentID {
-        self.agent_id
+    /// The session number FEAGI gave at registration.
+    pub fn session(&self) -> NonZeroU32 {
+        self.session
     }
 
-    /// Serializes a neuron-voxel frame into the reusable send buffer (tagged with the session id)
-    /// and publishes it on the sensory PUSH socket.
-    fn publish_neurons(
-        &mut self,
-        neurons: &CorticalMappedXYZPNeuronVoxels,
-    ) -> Result<(), TrainerError> {
-        self.send_buffer
-            .overwrite_byte_data_with_single_struct_data(neurons, self.increment)
-            .map_err(rt)?;
-        self.send_buffer
-            .set_agent_identifier(self.agent_id)
-            .map_err(rt)?;
-        self.increment = self.increment.wrapping_add(1);
+    /// Leaves FEAGI and closes the connection. Does nothing the second time.
+    pub fn shutdown(&mut self) -> Result<(), TrainerError> {
+        if let Some(connection) = self.connection.take() {
+            connection.close();
+        }
+        Ok(())
+    }
 
-        match self.sensory_pusher.poll() {
-            FeagiEndpointState::ActiveWaiting | FeagiEndpointState::ActiveHasData => {}
-            other => {
-                return Err(TrainerError::Transient(format!(
-                    "sensory pusher is not ready to send (state: {other:?})"
-                )));
+    fn connection(&self) -> Result<&Connection, TrainerError> {
+        self.connection
+            .as_ref()
+            .ok_or_else(|| TrainerError::Runtime("the connection to FEAGI is closed".to_string()))
+    }
+
+    /// Sends a sensor frame and returns its number.
+    fn publish(&mut self, frame: &VoxelFrame) -> Result<u32, TrainerError> {
+        let sequence = self.last_sequence.wrapping_add(1).max(1);
+        let header = SensorHeader {
+            session: self.session.get(),
+            sequence,
+        };
+        let connection = self.connection.as_ref().ok_or_else(|| {
+            TrainerError::Runtime("the connection to FEAGI is closed".to_string())
+        })?;
+        connection.send_sensor_frame(self.areas.write(header, frame)?);
+        self.last_sequence = sequence;
+        Ok(sequence)
+    }
+
+    /// Takes in every brain frame that has arrived.
+    fn read_arrived(&mut self) -> Result<(), TrainerError> {
+        loop {
+            let areas = &self.areas;
+            let next = self.connection()?.read_next(|header, frame_areas| {
+                let mut motor = VoxelFrame::new();
+                for area in frame_areas {
+                    if let Some((place, size)) = areas.place(area.number) {
+                        motor.insert(place, area.voxels_in(size).collect());
+                    }
+                }
+                (header, motor)
+            });
+            match next {
+                Ok(Some((header, motor))) => {
+                    self.last_heard = Some(Instant::now());
+                    self.watch.note(&header, motor)?;
+                }
+                Ok(None) => return Ok(()),
+                Err(_closed) => {
+                    return Err(TrainerError::Runtime(
+                        "the connection to FEAGI ended".to_string(),
+                    ))
+                }
             }
         }
-        self.sensory_pusher
-            .publish_data(self.send_buffer.get_byte_ref())
-            .map_err(transient)
     }
 
-    /// Deregisters and tears down the command/control socket. Best-effort; errors are returned so
-    /// callers may log them.
-    pub fn shutdown(&mut self) -> Result<(), TrainerError> {
-        self.command_agent.request_deregistration(None).map_err(rt)
+    /// An error when a brain that should be running has sent nothing for too long. The link may
+    /// come back, so the caller can discard the work in flight and try again.
+    fn check_not_silent(&self) -> Result<(), TrainerError> {
+        if self.watch.is_paused() {
+            return Ok(());
+        }
+        let (since, limit) = match self.last_heard {
+            Some(heard) => (
+                heard,
+                (self.burst_period * SILENT_BURSTS).max(SHORTEST_SILENCE),
+            ),
+            None => (self.registered_at, FIRST_FRAME_TIMEOUT),
+        };
+        let silent_for = since.elapsed();
+        if silent_for > limit {
+            return Err(TrainerError::Transient(format!(
+                "FEAGI has sent nothing for {} ms",
+                silent_for.as_millis()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Waits until a burst has used sensor frame `sequence`, sending `frame` again if it got lost.
+    /// While FEAGI is paused, one burst period passes instead.
+    fn wait_until_used(&mut self, frame: &VoxelFrame, sequence: u32) -> Result<(), TrainerError> {
+        let mut sequence = sequence;
+        let mut sent_at = self.watch.bursts_seen();
+        let started = Instant::now();
+        loop {
+            self.read_arrived()?;
+            if self.watch.has_used(sequence) {
+                return Ok(());
+            }
+            if self.watch.is_paused() && started.elapsed() >= self.burst_period {
+                return Ok(());
+            }
+            self.check_not_silent()?;
+            if self.watch.bursts_seen() - sent_at >= BURSTS_UNTIL_SENT_AGAIN {
+                sequence = self.publish(frame)?;
+                sent_at = self.watch.bursts_seen();
+            }
+            sleep(self.burst_period / LOOKS_PER_BURST);
+        }
+    }
+
+    /// Waits for the next burst. While FEAGI is paused, one burst period passes instead.
+    fn wait_one_burst(&mut self) -> Result<(), TrainerError> {
+        self.read_arrived()?;
+        let seen = self.watch.bursts_seen();
+        let started = Instant::now();
+        loop {
+            sleep(self.burst_period / LOOKS_PER_BURST);
+            self.read_arrived()?;
+            if self.watch.bursts_seen() > seen {
+                return Ok(());
+            }
+            if self.watch.is_paused() && started.elapsed() >= self.burst_period {
+                return Ok(());
+            }
+            self.check_not_silent()?;
+        }
+    }
+
+    /// Presents the submitted frame for `ticks` bursts.
+    fn step_with(&mut self, held: &HeldFrame, ticks: u32) -> Result<(), TrainerError> {
+        let mut sequence = held.sequence;
+        for action in step_actions(true, ticks) {
+            match action {
+                StepAction::PublishHeld => sequence = self.publish(&held.frame)?,
+                StepAction::WaitOneBurst => self.wait_until_used(&held.frame, sequence)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Lets `ticks` bursts pass without input. The first one tells the areas that they are silent.
+    fn step_in_silence(&mut self, ticks: u32) -> Result<(), TrainerError> {
+        let mut silence = if ticks > 0 { self.silence.take() } else { None };
+        for _burst in step_actions(false, ticks) {
+            match silence.take() {
+                Some(frame) => {
+                    let sequence = self.publish(&frame)?;
+                    self.wait_until_used(&frame, sequence)?;
+                }
+                None => self.wait_one_burst()?,
+            }
+        }
+        Ok(())
     }
 }
 
 impl FeagiRuntime for RemoteFeagiRuntime {
-    type SensoryFrame = CorticalMappedXYZPNeuronVoxels;
-    type MotorFrame = CorticalMappedXYZPNeuronVoxels;
+    type SensoryFrame = VoxelFrame;
+    type MotorFrame = VoxelFrame;
 
     fn submit_sensory(&mut self, frame: Self::SensoryFrame) -> Result<(), TrainerError> {
-        match self.pending_reward.take() {
-            Some(reward) => self.publish_neurons(&merge_reward_into(&frame, &reward))?,
-            None => self.publish_neurons(&frame)?,
-        }
-        self.held_sensory = Some(frame);
+        self.read_arrived()?;
+        let sequence = self.publish(&frame)?;
+        self.watch.begin_sample(sequence);
+        self.silence = Some(frame.silenced());
+        self.held_sensory = Some(HeldFrame { frame, sequence });
         Ok(())
     }
 
@@ -316,224 +484,142 @@ impl FeagiRuntime for RemoteFeagiRuntime {
         if signals.is_empty() {
             return Ok(());
         }
-        // Each signal is a single-spike stimulation of every area its channel targets (core affect
-        // areas, or the drivers of the listed reward modulators); repeated signals for one area
-        // accumulate as separate voxels.
-        let mut affect = CorticalMappedXYZPNeuronVoxels::new();
-        for signal in signals {
-            for cortical_id in self.reward_targets.cortical_ids_for(signal.channel) {
-                if !affect.contains_cortical_id(&cortical_id) {
-                    affect.insert(cortical_id, NeuronVoxelXYZPArrays::new());
-                }
-                affect
-                    .get_neurons_of_mut(&cortical_id)
-                    .expect("array was just inserted")
-                    .push_raw(0, 0, 0, signal.magnitude as f32);
-            }
-        }
-        if affect.is_empty() {
-            return Ok(());
-        }
-        // Sent with the next sensory frame, or at the start of the next step if none comes first.
-        match self.pending_reward.as_mut() {
-            Some(pending) => add_voxels(pending, &affect),
-            None => self.pending_reward = Some(affect),
-        }
-        Ok(())
+        Err(rewards_unsupported())
     }
 
     fn step(&mut self, ticks: u32) -> Result<(), TrainerError> {
-        // Keep the session alive, then give the free-running brain a wall-clock integration
-        // window proportional to the requested ticks (Option A). FEAGI consumes a sensory frame
-        // in one burst, so the submitted frame is re-published every burst of this step; a
-        // following step (silence gap) publishes nothing.
-        self.command_agent.send_heartbeat().map_err(transient)?;
-        if let Some(reward) = self.pending_reward.take() {
-            // No sensory frame followed the reward: send it alone; a burst period passes before
-            // the next frame.
-            self.publish_neurons(&reward)?;
+        match self.held_sensory.take() {
+            Some(held) => self.step_with(&held, ticks),
+            None => self.step_in_silence(ticks),
         }
-        let held = self.held_sensory.take();
-        let burst_period = self.burst_period;
-        present_held_frame(
-            held.as_ref(),
-            ticks,
-            |frame| self.publish_neurons(frame),
-            || sleep(burst_period),
-        )
     }
 
     fn collect_motor(&mut self) -> Result<Option<Self::MotorFrame>, TrainerError> {
         let deadline = Instant::now() + self.motor_collect_timeout;
-        let mut received = false;
-
         loop {
-            let state = self.motor_subscriber.poll().clone();
-            match state {
-                FeagiEndpointState::ActiveHasData => {
-                    let bytes = self.motor_subscriber.consume_retrieved_data().map_err(rt)?;
-                    self.recv_buffer
-                        .try_write_data_by_copy_and_verify(bytes)
-                        .map_err(rt)?;
-                    // Decode in place; draining continues so we return the freshest frame.
-                    if self
-                        .recv_buffer
-                        .try_update_struct_from_first_found_struct_of_type(&mut self.motor_buffer)
-                        .map_err(rt)?
-                    {
-                        received = true;
-                    }
-                }
-                FeagiEndpointState::ActiveWaiting => {
-                    if received {
-                        break;
-                    }
-                    if Instant::now() >= deadline {
-                        break;
-                    }
-                    sleep(self.motor_poll_interval);
-                }
-                FeagiEndpointState::Errored(error) => {
-                    return Err(TrainerError::Runtime(format!(
-                        "motor subscriber errored: {error:?}"
-                    )));
-                }
-                FeagiEndpointState::Inactive | FeagiEndpointState::Pending => {
-                    if Instant::now() >= deadline {
-                        break;
-                    }
-                    sleep(self.motor_poll_interval);
-                }
+            self.read_arrived()?;
+            if let Some(output) = self.watch.take_output() {
+                return Ok(Some(output));
             }
+            if Instant::now() >= deadline {
+                return Ok(None);
+            }
+            self.check_not_silent()?;
+            sleep(self.motor_poll_interval);
         }
-
-        if !received {
-            return Ok(None);
-        }
-        Ok(Some(self.motor_buffer.clone()))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use feagi_structures::genomic::cortical_area::{CoreCorticalType, CorticalID};
+    use std::num::NonZeroU16;
 
-    /// Runs one step and returns the ordered event log: `P` = publish, `W` = wait one burst.
-    fn events(held: Option<&u8>, ticks: u32) -> String {
-        let log = std::cell::RefCell::new(String::new());
-        present_held_frame(
-            held,
-            ticks,
-            |_| {
-                log.borrow_mut().push('P');
-                Ok(())
-            },
-            || log.borrow_mut().push('W'),
-        )
-        .unwrap();
-        log.into_inner()
+    use feagi_io_units::{SensorUnit, Unit, Voxel};
+
+    use super::*;
+
+    /// The actions of one step as text: `P` = publish, `W` = wait one burst.
+    fn events(holds_frame: bool, ticks: u32) -> String {
+        step_actions(holds_frame, ticks)
+            .map(|action| match action {
+                StepAction::PublishHeld => 'P',
+                StepAction::WaitOneBurst => 'W',
+            })
+            .collect()
     }
 
     #[test]
     fn held_frame_is_present_on_every_burst_of_the_step() {
-        // submit_sensory covers burst 1; the step re-publishes before bursts 2..=ticks.
-        assert_eq!(events(Some(&1), 4), "WPWPWPW");
+        // submit_sensory covers burst 1; the step sends it again before bursts 2..=ticks.
+        assert_eq!(events(true, 4), "WPWPWPW");
     }
 
     #[test]
     fn single_tick_step_publishes_nothing_extra() {
-        assert_eq!(events(Some(&1), 1), "W");
+        assert_eq!(events(true, 1), "W");
     }
 
     #[test]
     fn silence_step_without_held_frame_only_waits() {
-        assert_eq!(events(None, 3), "WWW");
-    }
-
-    fn id(core: CoreCorticalType) -> CorticalID {
-        core.to_cortical_id()
-    }
-
-    fn frame_with(
-        core: CoreCorticalType,
-        voxels: &[(u32, u32, u32, f32)],
-    ) -> CorticalMappedXYZPNeuronVoxels {
-        let mut frame = CorticalMappedXYZPNeuronVoxels::new();
-        let mut area = NeuronVoxelXYZPArrays::new();
-        for (x, y, z, p) in voxels {
-            area.push_raw(*x, *y, *z, *p);
-        }
-        frame.insert(id(core), area);
-        frame
-    }
-
-    /// Models FEAGI's sensory receiver: of the frames queued between two polls, only the last
-    /// one reaches the burst loop.
-    fn newest_of_queued(
-        queued: &[CorticalMappedXYZPNeuronVoxels],
-    ) -> CorticalMappedXYZPNeuronVoxels {
-        queued.last().expect("a frame was queued").clone()
-    }
-
-    #[test]
-    fn reward_merged_into_the_next_sensory_frame_survives_newest_wins_receipt() {
-        let sensory = frame_with(CoreCorticalType::Power, &[(0, 0, 0, 1.0)]);
-        let reward = frame_with(CoreCorticalType::Pain, &[(0, 0, 0, 0.3)]);
-        // Old behavior: reward sent as its own frame right before the next sensory frame.
-        let received_old = newest_of_queued(&[reward.clone(), sensory.clone()]);
-        assert!(!received_old.contains_cortical_id(&id(CoreCorticalType::Pain)));
-        // New behavior: the reward rides in the sensory frame.
-        let merged = merge_reward_into(&sensory, &reward);
-        let received_new = newest_of_queued(std::slice::from_ref(&merged));
-        let pain = received_new
-            .get_neurons_of(&id(CoreCorticalType::Pain))
-            .expect("pain area present");
-        assert_eq!(pain.len(), 1);
-        assert_eq!(pain.get_p(0).unwrap(), 0.3);
-        assert!(received_new.contains_cortical_id(&id(CoreCorticalType::Power)));
-        // The held frame stays reward-free, so later bursts do not repeat the reward.
-        assert!(!sensory.contains_cortical_id(&id(CoreCorticalType::Pain)));
-    }
-
-    #[test]
-    fn merge_appends_to_an_area_the_frame_already_has() {
-        let sensory = frame_with(CoreCorticalType::Pain, &[(0, 0, 0, 0.2)]);
-        let reward = frame_with(CoreCorticalType::Pain, &[(0, 0, 0, 0.3)]);
-        let merged = merge_reward_into(&sensory, &reward);
-        assert_eq!(
-            merged
-                .get_neurons_of(&id(CoreCorticalType::Pain))
-                .unwrap()
-                .len(),
-            2
-        );
+        assert_eq!(events(false, 3), "WWW");
     }
 
     #[test]
     fn zero_ticks_does_nothing() {
-        assert_eq!(events(Some(&1), 0), "");
+        assert_eq!(events(true, 0), "");
+    }
+
+    /// One Count Input unit in group 2 with one area of 3 channels and depth 4.
+    fn areas() -> LiveAreas {
+        let unit = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::CountInput))
+            .with_group(2)
+            .with_channels(NonZeroU16::new(3).unwrap())
+            .with_channel_size(0, [1, 1, 4])
+            .unwrap();
+        let mut registered = heapless::Vec::new();
+        registered
+            .push(RegisteredArea {
+                unit: 0,
+                area: 0,
+                size: [3, 1, 4],
+            })
+            .unwrap();
+        LiveAreas {
+            buffer: vec![0; SENSOR_HEADER_BYTES + check_units(&[unit]).unwrap() as usize],
+            units: vec![unit],
+            registration: AcceptedRegistration {
+                session: NonZeroU32::MIN,
+                areas: registered,
+            },
+        }
+    }
+
+    const HEADER: SensorHeader = SensorHeader {
+        session: 1,
+        sequence: 1,
+    };
+
+    fn count_input(group: u16) -> AreaPlace {
+        AreaPlace::first_of(Unit::Sensor(SensorUnit::CountInput), group)
     }
 
     #[test]
-    fn transport_failures_toward_feagi_are_transient_and_other_errors_are_not() {
-        assert!(matches!(
-            transient("socket closed"),
-            TrainerError::Transient(message) if message == "socket closed"
-        ));
-        assert!(matches!(rt("bad frame"), TrainerError::Runtime(_)));
+    fn a_frame_carries_the_voxels_under_the_number_of_their_area() {
+        let mut frame = VoxelFrame::new();
+        frame.insert(count_input(2), vec![Voxel::new(2, 0, 3, 0.5)]);
+        let mut areas = areas();
+        let bytes = areas.write(HEADER, &frame).unwrap();
+        let (_, mut read) = feagi_pns::frames::read_sensor_frame(bytes).unwrap();
+        let area = read.next().unwrap();
+        assert_eq!(area.number, 0);
+        let voxels: Vec<_> = area.voxels_in([3, 1, 4]).collect();
+        assert_eq!(voxels, vec![Voxel::new(2, 0, 3, 0.5)]);
+        assert!(read.next().is_none());
     }
 
     #[test]
-    fn publish_error_stops_the_step() {
-        let mut waits = 0;
-        let result = present_held_frame(
-            Some(&1u8),
-            5,
-            |_| Err(TrainerError::Runtime("socket closed".to_string())),
-            || waits += 1,
-        );
-        assert!(result.is_err());
-        assert_eq!(waits, 1);
+    fn an_area_that_is_not_registered_is_an_error() {
+        let mut frame = VoxelFrame::new();
+        frame.insert(count_input(0), Vec::new());
+        let error = areas().write(HEADER, &frame).unwrap_err().to_string();
+        assert!(error.contains("CountInput group 0"), "{error}");
+    }
+
+    #[test]
+    fn a_voxel_outside_its_area_is_an_error() {
+        let mut frame = VoxelFrame::new();
+        frame.insert(count_input(2), vec![Voxel::new(3, 0, 0, 1.0)]);
+        let error = areas().write(HEADER, &frame).unwrap_err().to_string();
+        assert!(error.contains("outside 3x1x4"), "{error}");
+    }
+
+    #[test]
+    fn a_brain_that_is_still_starting_is_worth_another_try() {
+        assert!(is_worth_another_try(&ConnectionError::Refused(
+            RegistrationRefusal::BrainNotReady
+        )));
+        assert!(!is_worth_another_try(&ConnectionError::Refused(
+            RegistrationRefusal::NoUnits
+        )));
     }
 }

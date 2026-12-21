@@ -2,10 +2,13 @@
 name = "feagi-dataset-contracts"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation.workspace = true
+publish = false
 description = "Shared, dependency-light data contracts for FEAGI dataset/experience interchange (Apache-2.0)"
 
 [lib]
@@ -13,5 +16,8 @@ name = "feagi_dataset_contracts"
 path = "src/lib.rs"
 
 [dependencies]
-serde = { workspace = true }
-serde_json = { workspace = true }
+serde = { workspace = true, features = ["std", "derive"] }
+serde_json = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

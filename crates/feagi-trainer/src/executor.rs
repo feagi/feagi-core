@@ -17,7 +17,7 @@
 //! and emits [`RunEventKind::Warning`] when FEAGI is silent.
 //!
 //! It is transport-agnostic by construction: the same loop drives the deterministic
-//! [`StubFeagiRuntime`](crate::binding::StubFeagiRuntime) and the remote ZMQ runtime, because
+//! [`StubFeagiRuntime`](crate::binding::StubFeagiRuntime) and the remote runtime, because
 //! it is generic over [`FeagiRuntime`] and binds the encoder/decoder frame types to that
 //! runtime's `SensoryFrame`/`MotorFrame` (so the three cannot be mismatched at compile time).
 //!

@@ -6,20 +6,13 @@
 //! the class on Misc B (unit from `encoder_profile.teacher`, `1 × 1 × C`, class on Z)
 //! during Train only. Val/test write a silent teacher so the class IPU stays empty.
 
-use feagi_sensorimotor::data_types::descriptors::MiscDataDimensions;
-use feagi_sensorimotor::data_types::MiscData;
-use feagi_structures::genomic::cortical_area::descriptors::{
-    CorticalChannelIndex, CorticalUnitIndex,
-};
-use feagi_structures::genomic::cortical_area::io_cortical_area_configuration_flag::FrameChangeHandling;
-use feagi_structures::genomic::SensoryCorticalUnit;
-use feagi_structures::neuron_voxels::xyzp::{
-    CorticalMappedXYZPNeuronVoxels, NeuronVoxelXYZPArrays,
-};
+use feagi_io_units::{SensorUnit, Unit, Voxel};
 
+use crate::binding::coder_calls::grid_voxels;
 use crate::binding::encoder::{EncoderPlugin, ObservationEncoder};
 use crate::binding::encoding_scheme::{BinSpacing, EncodingScheme};
 use crate::binding::profile::{ClassTeacherBinding, EncoderBindingProfile};
+use crate::binding::voxel_frame::{AreaPlace, VoxelFrame};
 use crate::contracts::common::{PluginId, PluginRef, Split};
 use crate::contracts::ir_sample::{IRSample, Payload, TypedTarget};
 use crate::error::TrainerError;
@@ -37,49 +30,28 @@ impl PopulationEncoder {
         Self
     }
 
-    /// Cortical ID for a Misc IPU unit. Must match ensure_io and FEAGI's little-endian unit index.
-    pub fn misc_cortical_id(unit: u16) -> feagi_structures::genomic::cortical_area::CorticalID {
-        SensoryCorticalUnit::get_cortical_ids_array_for_misc_data_with_parameters(
-            FrameChangeHandling::Absolute,
-            CorticalUnitIndex::from(unit),
-        )[0]
+    /// The area of a Misc IPU unit. `unit` is the group number the genome's area carries.
+    pub fn misc_area(unit: u16) -> AreaPlace {
+        AreaPlace::first_of(Unit::Sensor(SensorUnit::MiscInput), unit)
     }
 
-    /// Cortical ID the snapshot magnitude encoder writes. Must match ensure_io Misc unit 0.
-    pub fn target_cortical_id() -> feagi_structures::genomic::cortical_area::CorticalID {
-        Self::misc_cortical_id(SNAPSHOT_MISC_UNIT)
+    /// The area the snapshot magnitude encoder writes: Misc unit 0.
+    pub fn target_area() -> AreaPlace {
+        Self::misc_area(SNAPSHOT_MISC_UNIT)
     }
 
     fn write_misc_volume(
-        width: u32,
-        height: u32,
-        depth: u32,
-        cells: impl Iterator<Item = (u32, u32, u32, f32)>,
-    ) -> Result<NeuronVoxelXYZPArrays, TrainerError> {
-        let dims = MiscDataDimensions::new(width, height, depth).map_err(map_err)?;
-        let mut data = MiscData::new(&dims).map_err(map_err)?;
-        {
-            let grid = data.get_internal_data_mut();
-            for (x, y, z, value) in cells {
-                if x >= width || y >= height || z >= depth {
-                    return Err(TrainerError::Config(format!(
-                        "snapshot voxel ({x},{y},{z}) is outside {width}x{height}x{depth}"
-                    )));
-                }
-                grid[(x as usize, y as usize, z as usize)] = value;
-            }
-        }
-        let mut arrays = NeuronVoxelXYZPArrays::new();
-        data.overwrite_neuron_data(&mut arrays, CorticalChannelIndex::from(0u32))
-            .map_err(map_err)?;
-        Ok(arrays)
+        size: [u32; 3],
+        cells: impl IntoIterator<Item = ([u32; 3], f32)>,
+    ) -> Result<Vec<Voxel>, TrainerError> {
+        grid_voxels(size, cells, "snapshot voxel")
     }
 
     /// One class spike at `(0, 0, z = class_id)` on a `1 × 1 × C` volume.
     pub fn class_teacher_voxels(
         class_id: u32,
         class_count: u32,
-    ) -> Result<NeuronVoxelXYZPArrays, TrainerError> {
+    ) -> Result<Vec<Voxel>, TrainerError> {
         if class_count == 0 {
             return Err(TrainerError::Config(
                 "class teacher requires class_count > 0".to_string(),
@@ -90,24 +62,17 @@ impl PopulationEncoder {
                 "class id {class_id} is outside teacher class_count {class_count}"
             )));
         }
-        Self::write_misc_volume(
-            1,
-            1,
-            class_count,
-            std::iter::once((0u32, 0u32, class_id, 1.0_f32)),
-        )
+        Self::write_misc_volume([1, 1, class_count], [([0, 0, class_id], 1.0)])
     }
 
     /// Empty `1 × 1 × C` teacher so FEAGI Absolute frame handling clears the last class.
-    pub fn silent_class_teacher_voxels(
-        class_count: u32,
-    ) -> Result<NeuronVoxelXYZPArrays, TrainerError> {
+    pub fn silent_class_teacher_voxels(class_count: u32) -> Result<Vec<Voxel>, TrainerError> {
         if class_count == 0 {
             return Err(TrainerError::Config(
                 "class teacher requires class_count > 0".to_string(),
             ));
         }
-        Self::write_misc_volume(1, 1, class_count, std::iter::empty())
+        Self::write_misc_volume([1, 1, class_count], [])
     }
 
     /// Train clamps the labeled class. Val/test write a silent teacher; labels stay on the sample.
@@ -115,7 +80,7 @@ impl PopulationEncoder {
         split: &Split,
         target: &Option<TypedTarget>,
         teacher: &ClassTeacherBinding,
-    ) -> Result<NeuronVoxelXYZPArrays, TrainerError> {
+    ) -> Result<Vec<Voxel>, TrainerError> {
         teacher.validate()?;
         if !matches!(split, Split::Train) {
             return Self::silent_class_teacher_voxels(teacher.class_count);
@@ -153,20 +118,20 @@ impl PopulationEncoder {
         Ok(raw_idx.min(max_idx))
     }
 
-    /// Writes voxels without the MiscData [-1, 1] clamp so graded P stays physical-unit.
+    /// Writes voxels without the grid coder's [-1, 1] clamp so graded P stays physical-unit.
     fn write_raw_cells(
-        cells: impl Iterator<Item = (u32, u32, u32, f32)>,
-    ) -> Result<NeuronVoxelXYZPArrays, TrainerError> {
-        let mut arrays = NeuronVoxelXYZPArrays::new();
-        for (x, y, z, value) in cells {
+        cells: impl IntoIterator<Item = ([u32; 3], f32)>,
+    ) -> Result<Vec<Voxel>, TrainerError> {
+        let mut voxels = Vec::new();
+        for ([x, y, z], value) in cells {
             if !value.is_finite() {
                 return Err(TrainerError::Config(format!(
                     "snapshot feature at ({x},{y},{z}) is not finite"
                 )));
             }
-            arrays.push_raw(x, y, z, value);
+            voxels.push(Voxel::new(x, y, z, value));
         }
-        Ok(arrays)
+        Ok(voxels)
     }
 
     /// Encodes features onto one Miscellaneous IPU unit.
@@ -179,7 +144,7 @@ impl PopulationEncoder {
         features: &[f64],
         profile: &EncoderBindingProfile,
         unit: u16,
-    ) -> Result<CorticalMappedXYZPNeuronVoxels, TrainerError> {
+    ) -> Result<VoxelFrame, TrainerError> {
         if features.len() != profile.channels as usize {
             return Err(TrainerError::Config(format!(
                 "feature count {} does not match profile channels {}",
@@ -193,7 +158,7 @@ impl PopulationEncoder {
             ));
         }
 
-        let arrays = match &profile.scheme {
+        let voxels = match &profile.scheme {
             EncodingScheme::Value => {
                 let mut collected = Vec::with_capacity(features.len());
                 for (channel, &feature) in features.iter().enumerate() {
@@ -202,9 +167,9 @@ impl PopulationEncoder {
                             "feature[{channel}] = {feature} is not finite"
                         )));
                     }
-                    collected.push((channel as u32, 0u32, 0u32, feature as f32));
+                    collected.push(([channel as u32, 0, 0], feature as f32));
                 }
-                Self::write_raw_cells(collected.into_iter())?
+                Self::write_raw_cells(collected)?
             }
             EncodingScheme::PopulationSingleSpike { .. } => {
                 let resolved = profile.scheme.resolve()?;
@@ -217,9 +182,9 @@ impl PopulationEncoder {
                 let mut collected = Vec::with_capacity(features.len());
                 for (channel, &feature) in features.iter().enumerate() {
                     let z = Self::linear_z_index(feature, resolved.bins)?;
-                    collected.push((channel as u32, 0u32, z, 1.0_f32));
+                    collected.push(([channel as u32, 0, z], 1.0));
                 }
-                Self::write_misc_volume(profile.channels, 1, resolved.bins, collected.into_iter())?
+                Self::write_misc_volume([profile.channels, 1, resolved.bins], collected)?
             }
             other => {
                 return Err(TrainerError::Config(format!(
@@ -228,8 +193,8 @@ impl PopulationEncoder {
                 )));
             }
         };
-        let mut frame = CorticalMappedXYZPNeuronVoxels::new();
-        frame.insert(Self::misc_cortical_id(unit), arrays);
+        let mut frame = VoxelFrame::new();
+        frame.insert(Self::misc_area(unit), voxels);
         Ok(frame)
     }
 
@@ -238,17 +203,13 @@ impl PopulationEncoder {
         &self,
         features: &[f64],
         profile: &EncoderBindingProfile,
-    ) -> Result<CorticalMappedXYZPNeuronVoxels, TrainerError> {
+    ) -> Result<VoxelFrame, TrainerError> {
         self.encode_features_on_unit(features, profile, SNAPSHOT_MISC_UNIT)
     }
 }
 
-fn map_err<E: std::fmt::Display>(e: E) -> TrainerError {
-    TrainerError::Config(e.to_string())
-}
-
 impl EncoderPlugin for PopulationEncoder {
-    type Frame = CorticalMappedXYZPNeuronVoxels;
+    type Frame = VoxelFrame;
 
     fn plugin_ref(&self) -> PluginRef {
         PluginRef {
@@ -273,16 +234,16 @@ impl EncoderPlugin for PopulationEncoder {
         };
         let mut frame = self.encode_features(features, profile)?;
         if let Some(teacher) = &profile.teacher {
-            let teacher_arrays =
+            let teacher_voxels =
                 Self::encode_class_teacher(&sample.split, &sample.target, teacher)?;
-            frame.insert(Self::misc_cortical_id(teacher.unit), teacher_arrays);
+            frame.insert(Self::misc_area(teacher.unit), teacher_voxels);
         }
         Ok(frame)
     }
 }
 
 impl ObservationEncoder for PopulationEncoder {
-    type Frame = CorticalMappedXYZPNeuronVoxels;
+    type Frame = VoxelFrame;
 
     fn plugin_ref(&self) -> PluginRef {
         PluginRef {
@@ -333,12 +294,8 @@ mod tests {
         let frame = encoder
             .encode_features_on_unit(&[0.25, 0.0, 0.5], &bound, 2)
             .expect("encode");
-        assert!(frame
-            .get_neurons_of(&PopulationEncoder::misc_cortical_id(2))
-            .is_some());
-        assert!(frame
-            .get_neurons_of(&PopulationEncoder::target_cortical_id())
-            .is_none());
+        assert!(frame.voxels_of(&PopulationEncoder::misc_area(2)).is_some());
+        assert!(frame.voxels_of(&PopulationEncoder::target_area()).is_none());
     }
 
     #[test]
@@ -356,17 +313,13 @@ mod tests {
             .encode_features(&[1.0, 0.0], &profile(2, 4))
             .expect("encode");
         let neurons = frame
-            .get_neurons_of(&PopulationEncoder::target_cortical_id())
+            .voxels_of(&PopulationEncoder::target_area())
             .expect("misc area");
         let voxels: Vec<_> = neurons
             .iter()
-            .map(|n| {
-                (
-                    n.neuron_voxel_coordinate.x,
-                    n.neuron_voxel_coordinate.y,
-                    n.neuron_voxel_coordinate.z,
-                    n.potential,
-                )
+            .map(|voxel| {
+                let [x, y, z] = voxel.xyz();
+                (x, y, z, voxel.strength_value())
             })
             .collect();
         assert!(voxels.contains(&(0, 0, 0, 1.0)));
@@ -434,17 +387,13 @@ mod tests {
         let mut encoder = PopulationEncoder::new();
         let frame = encoder.encode(&sample, &profile).expect("encode");
         let teacher = frame
-            .get_neurons_of(&PopulationEncoder::misc_cortical_id(1))
+            .voxels_of(&PopulationEncoder::misc_area(1))
             .expect("teacher");
         let voxels: Vec<_> = teacher
             .iter()
-            .map(|n| {
-                (
-                    n.neuron_voxel_coordinate.x,
-                    n.neuron_voxel_coordinate.y,
-                    n.neuron_voxel_coordinate.z,
-                    n.potential,
-                )
+            .map(|voxel| {
+                let [x, y, z] = voxel.xyz();
+                (x, y, z, voxel.strength_value())
             })
             .collect();
         assert_eq!(voxels, vec![(0, 0, 2, 1.0)]);
@@ -488,7 +437,7 @@ mod tests {
         let mut encoder = PopulationEncoder::new();
         let frame = encoder.encode(&sample, &profile).expect("encode");
         let teacher = frame
-            .get_neurons_of(&PopulationEncoder::misc_cortical_id(1))
+            .voxels_of(&PopulationEncoder::misc_area(1))
             .expect("teacher");
         assert_eq!(teacher.len(), 0);
     }
@@ -513,17 +462,13 @@ mod tests {
             .encode_features(&[-1.5, 0.0, 2.25], &profile)
             .expect("encode");
         let neurons = frame
-            .get_neurons_of(&PopulationEncoder::target_cortical_id())
+            .voxels_of(&PopulationEncoder::target_area())
             .expect("misc area");
         let voxels: Vec<_> = neurons
             .iter()
-            .map(|n| {
-                (
-                    n.neuron_voxel_coordinate.x,
-                    n.neuron_voxel_coordinate.y,
-                    n.neuron_voxel_coordinate.z,
-                    n.potential,
-                )
+            .map(|voxel| {
+                let [x, y, z] = voxel.xyz();
+                (x, y, z, voxel.strength_value())
             })
             .collect();
         assert_eq!(

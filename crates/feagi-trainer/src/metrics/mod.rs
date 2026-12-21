@@ -2,6 +2,7 @@
 
 pub mod classification;
 pub mod episodic_control;
+pub(crate) mod log_spectrum;
 pub mod segmentation;
 pub mod spectral_sequence;
 pub mod spike_cost;

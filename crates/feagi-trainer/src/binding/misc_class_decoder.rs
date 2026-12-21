@@ -1,15 +1,13 @@
 //! Misc OPU class decoder: argmax over Z. Parallel slots sit on Y.
 //!
-//! Reads FEAGI MiscData voxels. P at (0, y = slot, z = class) is that class activation.
+//! Reads the voxels of a Misc OPU. P at (0, y = slot, z = class) is that class activation.
 //! One image is slot 0, so the class column is `1 × 1 × C`, the same axis as the class teacher.
 
-use feagi_structures::genomic::cortical_area::descriptors::CorticalUnitIndex;
-use feagi_structures::genomic::cortical_area::io_cortical_area_configuration_flag::FrameChangeHandling;
-use feagi_structures::genomic::MotorCorticalUnit;
-use feagi_structures::neuron_voxels::xyzp::CorticalMappedXYZPNeuronVoxels;
+use feagi_io_units::{MotorUnit, Unit};
 
 use crate::binding::decoder::{class_from_scores, DecoderPlugin, SlotDecoder};
 use crate::binding::profile::DecoderBindingProfile;
+use crate::binding::voxel_frame::{AreaPlace, VoxelFrame};
 use crate::contracts::common::{PluginId, PluginRef};
 use crate::contracts::prediction_record::TypedPrediction;
 use crate::error::TrainerError;
@@ -24,15 +22,12 @@ impl MiscClassDecoder {
         Self
     }
 
-    fn opu_id() -> feagi_structures::genomic::cortical_area::CorticalID {
-        MotorCorticalUnit::get_cortical_ids_array_for_misc_data_with_parameters(
-            FrameChangeHandling::Absolute,
-            CorticalUnitIndex::from(0u16),
-        )[0]
+    fn opu_area() -> AreaPlace {
+        AreaPlace::first_of(Unit::Motor(MotorUnit::MiscOutput), 0)
     }
 
     fn scores_by_slot(
-        motor: &CorticalMappedXYZPNeuronVoxels,
+        motor: &VoxelFrame,
         class_count: u32,
         slot_count: u32,
     ) -> Result<Vec<Vec<f64>>, TrainerError> {
@@ -42,16 +37,12 @@ impl MiscClassDecoder {
             ));
         }
         let mut scores = vec![vec![0.0_f64; class_count as usize]; slot_count as usize];
-        let Some(neurons) = motor.get_neurons_of(&Self::opu_id()) else {
-            return Ok(scores);
-        };
-        for neuron in neurons.iter() {
-            let class = neuron.neuron_voxel_coordinate.z;
-            let slot = neuron.neuron_voxel_coordinate.y;
+        for voxel in motor.voxels_of(&Self::opu_area()).unwrap_or_default() {
+            let [_, slot, class] = voxel.xyz();
             if class >= class_count || slot >= slot_count {
                 continue;
             }
-            scores[slot as usize][class as usize] += f64::from(neuron.potential);
+            scores[slot as usize][class as usize] += f64::from(voxel.strength_value());
         }
         Ok(scores)
     }
@@ -70,7 +61,7 @@ impl MiscClassDecoder {
 }
 
 impl DecoderPlugin for MiscClassDecoder {
-    type Frame = CorticalMappedXYZPNeuronVoxels;
+    type Frame = VoxelFrame;
 
     fn plugin_ref(&self) -> PluginRef {
         PluginRef {
@@ -92,7 +83,7 @@ impl DecoderPlugin for MiscClassDecoder {
 }
 
 impl SlotDecoder for MiscClassDecoder {
-    type Frame = CorticalMappedXYZPNeuronVoxels;
+    type Frame = VoxelFrame;
 
     fn plugin_ref(&self) -> PluginRef {
         DecoderPlugin::plugin_ref(self)
@@ -111,9 +102,10 @@ impl SlotDecoder for MiscClassDecoder {
 
 #[cfg(test)]
 mod tests {
+    use feagi_io_units::Voxel;
+
     use super::*;
     use crate::contracts::prediction_record::ClassReadout;
-    use feagi_structures::neuron_voxels::xyzp::NeuronVoxelXYZPArrays;
 
     fn profile(classes: u32) -> DecoderBindingProfile {
         DecoderBindingProfile {
@@ -128,11 +120,9 @@ mod tests {
 
     #[test]
     fn argmax_is_z_with_highest_p() {
-        let mut arrays = NeuronVoxelXYZPArrays::new();
-        arrays.push_raw(0, 0, 1, 0.2);
-        arrays.push_raw(0, 0, 3, 0.9);
-        let mut motor = CorticalMappedXYZPNeuronVoxels::new();
-        motor.insert(MiscClassDecoder::opu_id(), arrays);
+        let voxels = vec![Voxel::new(0, 0, 1, 0.2), Voxel::new(0, 0, 3, 0.9)];
+        let mut motor = VoxelFrame::new();
+        motor.insert(MiscClassDecoder::opu_area(), voxels);
         let mut decoder = MiscClassDecoder::new();
         let pred = decoder.decode(motor, &profile(5)).expect("decode");
         match pred {

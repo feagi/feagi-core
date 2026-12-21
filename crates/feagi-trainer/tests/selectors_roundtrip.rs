@@ -1,31 +1,20 @@
 //! Integration tests for the population encoder + class decoder selectors.
 //!
-//! These exercise the real `feagi-sensorimotor` coders (no mocking of the subject under
+//! These exercise the real coders of `feagi-io-units` (no mocking of the subject under
 //! test). The decoder test transplants encoder-produced neurons into the OPU area so the
 //! decode runs against genuine coder output rather than hand-laid voxels.
 
 use std::collections::BTreeMap;
-use std::time::Instant;
+use std::num::NonZeroU16;
 
+use feagi_io_units::{MotorUnit, PercentageLayout, Placement, Unit, ValueCount, Voxel};
 use feagi_trainer::binding::{
-    BinSpacing, ClassDecoder, DecoderBindingProfile, DecoderPlugin, EncoderBindingProfile,
-    EncoderPlugin, EncodingScheme, PopulationEncoder,
+    AreaPlace, BinSpacing, ClassDecoder, DecoderBindingProfile, DecoderPlugin,
+    EncoderBindingProfile, EncoderPlugin, EncodingScheme, PopulationEncoder, VoxelFrame,
 };
 use feagi_trainer::contracts::common::{DatasetVersionId, Modality, OutputType, SampleId, Split};
 use feagi_trainer::contracts::ir_sample::{IRSample, Payload};
 use feagi_trainer::contracts::prediction_record::{ClassReadout, TypedPrediction};
-
-use feagi_sensorimotor::data_types::Percentage;
-use feagi_sensorimotor::wrapped_io_data::WrappedIOData;
-use feagi_sensorimotor::ConnectorCache;
-use feagi_structures::genomic::cortical_area::descriptors::{
-    CorticalChannelCount, CorticalChannelIndex, CorticalUnitIndex, NeuronDepth,
-};
-use feagi_structures::genomic::cortical_area::io_cortical_area_configuration_flag::{
-    FrameChangeHandling, PercentageNeuronPositioning,
-};
-use feagi_structures::genomic::{MotorCorticalUnit, SensoryCorticalUnit};
-use feagi_structures::neuron_voxels::xyzp::CorticalMappedXYZPNeuronVoxels;
 
 const BINS: u32 = 10;
 
@@ -64,24 +53,14 @@ fn population_profile(channels: u32) -> EncoderBindingProfile {
     }
 }
 
-fn snapshot_misc_id() -> feagi_structures::genomic::cortical_area::CorticalID {
-    PopulationEncoder::target_cortical_id()
-}
-
-fn count_input_id() -> feagi_structures::genomic::cortical_area::CorticalID {
-    SensoryCorticalUnit::get_cortical_ids_array_for_count_input_with_parameters(
-        FrameChangeHandling::Absolute,
-        PercentageNeuronPositioning::Linear,
-        CorticalUnitIndex::from(0u16),
-    )[0]
-}
-
-fn count_output_id() -> feagi_structures::genomic::cortical_area::CorticalID {
-    MotorCorticalUnit::get_cortical_ids_array_for_count_output_with_parameters(
-        FrameChangeHandling::Absolute,
-        PercentageNeuronPositioning::Linear,
-        CorticalUnitIndex::from(0u16),
-    )[0]
+/// A motor frame in which the area the class decoder reads has these voxels.
+fn count_output(voxels: Vec<Voxel>) -> VoxelFrame {
+    let mut motor = VoxelFrame::new();
+    motor.insert(
+        AreaPlace::first_of(Unit::Motor(MotorUnit::CountOutput), 0),
+        voxels,
+    );
+    motor
 }
 
 #[test]
@@ -93,11 +72,13 @@ fn encoder_produces_neurons_for_all_features() {
             &population_profile(4),
         )
         .expect("encode");
-    let neurons = frame
-        .get_neurons_of(&snapshot_misc_id())
+    let voxels = frame
+        .voxels_of(&PopulationEncoder::target_area())
         .expect("misc IPU area present");
-    let (xs, ..) = neurons.borrow_xyzp_vectors();
-    assert!(!xs.is_empty(), "expected spikes for the encoded features");
+    assert!(
+        !voxels.is_empty(),
+        "expected spikes for the encoded features"
+    );
 }
 
 /// Encodes a single normalized scalar and decodes it back through the OPU path, returning
@@ -109,17 +90,10 @@ fn roundtrip_decode_single(value: f64) -> f64 {
         .encode(&tabular_sample(vec![value]), &population_profile(1))
         .expect("encode");
 
-    let mut motor = CorticalMappedXYZPNeuronVoxels::new();
-    {
-        let source = encoded
-            .get_neurons_of(&snapshot_misc_id())
-            .expect("encoded neurons present");
-        let (xs, ys, zs, ps) = source.borrow_xyzp_vectors();
-        let destination = motor.ensure_clear_and_borrow_mut(&count_output_id());
-        for index in 0..xs.len() {
-            destination.push_raw(xs[index], ys[index], zs[index], ps[index]);
-        }
-    }
+    let voxels = encoded
+        .voxels_of(&PopulationEncoder::target_area())
+        .expect("encoded neurons present");
+    let motor = count_output(voxels.to_vec());
 
     let mut decoder = ClassDecoder::new();
     let profile = DecoderBindingProfile {
@@ -163,45 +137,19 @@ fn encoder_rejects_out_of_range_feature() {
 #[test]
 fn decoder_argmaxes_strongest_class_channel() {
     // Produce genuine coder neurons for three per-class activations, highest on class 1.
-    let cache = ConnectorCache::new();
-    {
-        let mut sensor_cache = cache.get_sensor_cache();
-        sensor_cache
-            .count_input_register(
-                CorticalUnitIndex::from(0u16),
-                CorticalChannelCount::new(3).unwrap(),
-                FrameChangeHandling::Absolute,
-                NeuronDepth::new(BINS).unwrap(),
-                PercentageNeuronPositioning::Linear,
-            )
-            .unwrap();
-        for (channel, value) in [0.1_f32, 0.9, 0.2].into_iter().enumerate() {
-            sensor_cache
-                .count_input_write(
-                    CorticalUnitIndex::from(0u16),
-                    CorticalChannelIndex::from(channel as u32),
-                    WrappedIOData::Percentage(Percentage::new_from_0_1(value).unwrap()),
-                )
-                .unwrap();
-        }
-        sensor_cache
-            .encode_all_sensors_to_neurons(Instant::now())
+    let channels = NonZeroU16::new(3).unwrap();
+    let layout =
+        PercentageLayout::new(channels, ValueCount::One, false, Placement::Linear, BINS).unwrap();
+    let mut voxels = Vec::new();
+    for (channel, value) in [0.1_f32, 0.9, 0.2].into_iter().enumerate() {
+        layout
+            .encode(channel as u16, &[value], |voxel| {
+                voxels.push(voxel);
+                Ok(())
+            })
             .unwrap();
     }
-    let encoded = cache.get_sensor_cache().get_neurons().clone();
-
-    // Transplant the encoder's neurons into the OPU cortical area the decoder reads.
-    let mut motor = CorticalMappedXYZPNeuronVoxels::new();
-    {
-        let source = encoded
-            .get_neurons_of(&count_input_id())
-            .expect("encoded neurons present");
-        let (xs, ys, zs, ps) = source.borrow_xyzp_vectors();
-        let destination = motor.ensure_clear_and_borrow_mut(&count_output_id());
-        for index in 0..xs.len() {
-            destination.push_raw(xs[index], ys[index], zs[index], ps[index]);
-        }
-    }
+    let motor = count_output(voxels);
 
     let mut decoder = ClassDecoder::new();
     let profile = DecoderBindingProfile {

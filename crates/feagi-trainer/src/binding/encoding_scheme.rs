@@ -101,7 +101,7 @@ impl EncodingScheme {
                 spacing: BinSpacing::Linear,
             }),
             other => Err(TrainerError::Config(format!(
-                "encoding scheme '{}' is registered but not yet available in feagi-sensorimotor \
+                "encoding scheme '{}' is registered but not yet available in FEAGI's coders \
                  (see design Appendix E); select 'population_single_spike' or 'value'",
                 other.name()
             ))),

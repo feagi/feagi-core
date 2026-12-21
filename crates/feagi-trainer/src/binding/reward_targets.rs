@@ -16,7 +16,9 @@
 
 use serde_json::Value;
 
-use feagi_structures::genomic::cortical_area::{CoreCorticalType, CorticalID};
+use feagi_genome::basis::cortical_area::cortical_identifiers::{
+    CorticalIdentifier, CorticalIdentifierBase64,
+};
 
 use crate::binding::reward::AffectChannel;
 use crate::error::TrainerError;
@@ -32,7 +34,7 @@ pub struct RewardModulatorTarget {
     /// Signed magnitude from the genome; its sign picks the channel group.
     pub magnitude_percent: f64,
     /// Area whose firing triggers the modulator.
-    pub driver_cortical_id: CorticalID,
+    pub driver_cortical_id: CorticalIdentifier,
 }
 
 impl RewardModulatorTarget {
@@ -124,31 +126,40 @@ impl RewardTargets {
 
     /// Areas one signal on `channel` stimulates, without repeats. With listed modulators, a
     /// channel whose sign has no listed modulator stimulates nothing.
-    pub fn cortical_ids_for(&self, channel: AffectChannel) -> Vec<CorticalID> {
+    pub fn cortical_ids_for(
+        &self,
+        channel: AffectChannel,
+    ) -> Result<Vec<CorticalIdentifier>, TrainerError> {
         if self.is_core_affect() {
-            return vec![core_affect_cortical_id(channel)];
+            return Ok(vec![core_affect_cortical_id(channel)?]);
         }
         let wants_reward = matches!(channel, AffectChannel::Pleasure | AffectChannel::Hope);
-        let mut ids: Vec<CorticalID> = Vec::new();
+        let mut ids: Vec<CorticalIdentifier> = Vec::new();
         for modulator in &self.modulators {
             if modulator.is_reward() == wants_reward && !ids.contains(&modulator.driver_cortical_id)
             {
                 ids.push(modulator.driver_cortical_id);
             }
         }
-        ids
+        Ok(ids)
     }
 }
 
 /// Core affect area a channel stimulates when no reward modulators are listed.
-pub fn core_affect_cortical_id(channel: AffectChannel) -> CorticalID {
-    let core = match channel {
-        AffectChannel::Pain => CoreCorticalType::Pain,
-        AffectChannel::Pleasure => CoreCorticalType::Pleasure,
-        AffectChannel::Fear => CoreCorticalType::Fear,
-        AffectChannel::Hope => CoreCorticalType::Hope,
+///
+/// An error when this FEAGI build doesn't have the core affect areas.
+pub fn core_affect_cortical_id(channel: AffectChannel) -> Result<CorticalIdentifier, TrainerError> {
+    let (name, id) = match channel {
+        AffectChannel::Pain => ("Pain", *b"___pain_"),
+        AffectChannel::Pleasure => ("Pleasure", *b"___pleas"),
+        AffectChannel::Fear => ("Fear", *b"___fear_"),
+        AffectChannel::Hope => ("Hope", *b"___hope_"),
     };
-    core.to_cortical_id()
+    CorticalIdentifier::try_from_bytes(id).map_err(|error| {
+        TrainerError::Config(format!(
+            "this FEAGI build has no {name} area to send rewards to: {error}"
+        ))
+    })
 }
 
 fn parse_reward_modulator(id: &str, entry: &Value) -> Result<RewardModulatorTarget, TrainerError> {
@@ -173,11 +184,13 @@ fn parse_reward_modulator(id: &str, entry: &Value) -> Result<RewardModulatorTarg
         .ok_or_else(|| {
             TrainerError::Config(format!("reward modulator '{id}' has no driver_cortical_id"))
         })?;
-    let driver_cortical_id = CorticalID::try_from_base_64(driver).map_err(|e| {
-        TrainerError::Config(format!(
-            "reward modulator '{id}' has an unreadable driver_cortical_id '{driver}': {e}"
-        ))
-    })?;
+    let driver_cortical_id = CorticalIdentifierBase64::try_from_str(driver)
+        .map_err(|e| {
+            TrainerError::Config(format!(
+                "reward modulator '{id}' has an unreadable driver_cortical_id '{driver}': {e}"
+            ))
+        })?
+        .to_cortical_identifier();
     Ok(RewardModulatorTarget {
         modulator_id: id.to_string(),
         magnitude_percent,
@@ -190,24 +203,21 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Distinct valid driver ids, borrowed from core areas so the bytes are well formed.
-    fn driver(n: usize) -> CorticalID {
-        [
-            CoreCorticalType::Death,
-            CoreCorticalType::Power,
-            CoreCorticalType::Fatigue,
-        ][n]
-            .to_cortical_id()
+    /// Distinct valid driver ids of custom areas.
+    fn driver(n: u8) -> CorticalIdentifier {
+        let mut bytes = *b"\x01\x00drive_";
+        bytes[7] = n;
+        CorticalIdentifier::try_from_bytes(bytes).unwrap()
     }
 
-    fn entry(kind: &str, magnitude: f64, driver_id: CorticalID) -> Value {
+    fn entry(kind: &str, magnitude: f64, driver_id: CorticalIdentifier) -> Value {
         json!({
             "type": kind,
             "magnitude_percent": magnitude,
             "effect_duration_bursts": 1,
             "rest_bursts": 0,
             "graded": false,
-            "driver_cortical_id": driver_id.as_base_64(),
+            "driver_cortical_id": driver_id.to_base_64().as_str(),
         })
     }
 
@@ -233,10 +243,13 @@ mod tests {
             AffectChannel::Fear,
             AffectChannel::Hope,
         ] {
-            assert_eq!(
-                targets.cortical_ids_for(channel),
-                vec![core_affect_cortical_id(channel)]
-            );
+            match core_affect_cortical_id(channel) {
+                Ok(id) => assert_eq!(targets.cortical_ids_for(channel).unwrap(), vec![id]),
+                Err(error) => {
+                    let refused = targets.cortical_ids_for(channel).unwrap_err();
+                    assert_eq!(refused.to_string(), error.to_string());
+                }
+            }
         }
     }
 
@@ -244,19 +257,19 @@ mod tests {
     fn sign_picks_the_channel() {
         let targets = RewardTargets::resolve(&ids(&["reward_a", "punish_b"]), &listing()).unwrap();
         assert_eq!(
-            targets.cortical_ids_for(AffectChannel::Pleasure),
+            targets.cortical_ids_for(AffectChannel::Pleasure).unwrap(),
             vec![driver(0)]
         );
         assert_eq!(
-            targets.cortical_ids_for(AffectChannel::Hope),
+            targets.cortical_ids_for(AffectChannel::Hope).unwrap(),
             vec![driver(0)]
         );
         assert_eq!(
-            targets.cortical_ids_for(AffectChannel::Pain),
+            targets.cortical_ids_for(AffectChannel::Pain).unwrap(),
             vec![driver(1)]
         );
         assert_eq!(
-            targets.cortical_ids_for(AffectChannel::Fear),
+            targets.cortical_ids_for(AffectChannel::Fear).unwrap(),
             vec![driver(1)]
         );
     }
@@ -264,9 +277,12 @@ mod tests {
     #[test]
     fn a_sign_without_listed_modulators_stimulates_nothing() {
         let targets = RewardTargets::resolve(&ids(&["reward_a"]), &listing()).unwrap();
-        assert!(targets.cortical_ids_for(AffectChannel::Pain).is_empty());
+        assert!(targets
+            .cortical_ids_for(AffectChannel::Pain)
+            .unwrap()
+            .is_empty());
         assert_eq!(
-            targets.cortical_ids_for(AffectChannel::Pleasure),
+            targets.cortical_ids_for(AffectChannel::Pleasure).unwrap(),
             vec![driver(0)]
         );
     }
@@ -279,7 +295,7 @@ mod tests {
         });
         let targets = RewardTargets::resolve(&ids(&["reward_a", "reward_b"]), &listing).unwrap();
         assert_eq!(
-            targets.cortical_ids_for(AffectChannel::Pleasure),
+            targets.cortical_ids_for(AffectChannel::Pleasure).unwrap(),
             vec![driver(0)]
         );
     }

@@ -2,10 +2,13 @@
 name = "feagi-trainer"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation.workspace = true
+publish = false
 description = "FEAGI Trainer - open-source train/evaluate/benchmark engine for FEAGI spiking neural brains"
 readme = "README.md"
 
@@ -18,15 +21,14 @@ name = "feagi-trainer"
 path = "src/main.rs"
 
 [features]
-# Concrete remote/ZMQ `FeagiRuntime` over the `feagi-agent` client path (Phase 1b). Off by
-# default so the pure data-pipeline build stays lean and free of the native ZMQ dependency;
-# enable it (and run the live-FEAGI integration test) only where a FEAGI endpoint exists.
-remote-runtime = ["dep:feagi-agent", "dep:feagi-io", "dep:feagi-serialization"]
+# Runs against a live FEAGI over the network. Off by default, so that building datasets, encoders
+# and metrics needs no network code.
+remote-runtime = ["dep:feagi-pns", "dep:feagi-interop", "dep:heapless"]
 
 [dependencies]
-serde = { workspace = true }
-serde_json = { workspace = true, features = ["float_roundtrip"] }
-thiserror = { workspace = true }
+serde = { workspace = true, features = ["std", "derive"] }
+serde_json = { workspace = true, features = ["std", "float_roundtrip"] }
+thiserror = { workspace = true, features = ["std"] }
 
 # Statistical distributions (Student's t quantile for confidence intervals on multi-seed
 # repeats). Pure-Rust, dependency-free, with no_std/libm features so it stays portable to the
@@ -35,25 +37,33 @@ distrs = "0.2.3"
 
 # Shared dataset/experience interchange primitives (extracted in Phase 1a so the capture
 # side can reuse them without depending on this engine).
-feagi-dataset-contracts = { workspace = true }
+feagi-dataset-contracts = { path = "../feagi-dataset-contracts" }
 
-# FEAGI substrate: neuron-voxel data types and the coder/ConnectorCache layer.
-# The encoder/decoder plugins are selectors over these (ADR-006, Appendix B.1).
-feagi-structures = { workspace = true }
-feagi-sensorimotor = { workspace = true }
-image = { workspace = true }
-base64 = "0.22"
-flate2 = "1"
+# FEAGI's sensor and motor units with their coders, and the ids of cortical areas. The encoders and
+# decoders choose and set up these coders (ADR-006, Appendix B.1).
+feagi-io-units = { path = "../feagi-io-units" }
+feagi-genome = { path = "../feagi-genome", default-features = false, features = ["std"] }
+image = { workspace = true, features = ["png", "jpeg"] }
+base64 = { workspace = true, features = ["std"] }
+flate2 = "1.1.10"
 
-# Remote/ZMQ runtime path (optional; behind `remote-runtime`). The open crate stays a pure
-# ZMQ/`feagi-agent` client — no Composer/REST coupling (ADR-006).
-feagi-agent = { workspace = true, features = [
-    "platform-std",
-    "agent-client",
-    "agent-transport-zmq",
-], optional = true }
-feagi-io = { workspace = true, optional = true }
-feagi-serialization = { workspace = true, optional = true }
+# The connection to a live FEAGI (only with `remote-runtime`)
+feagi-pns = { path = "../feagi-pns", default-features = false, features = ["std"], optional = true }
+feagi-interop = { path = "../feagi-interop", default-features = false, features = ["std"], optional = true }
+heapless = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = "3.20.0"
+
+# A brain of our own for the live test
+feagi-core = { path = "../.." }
+feagi-basis = { path = "../feagi-basis", default-features = false, features = ["std"] }
+feagi-connectome = { path = "../feagi-connectome", default-features = false }
+
+# A sample into a running brain, and its answer back out
+[[test]]
+name = "remote_runtime_live"
+required-features = ["remote-runtime"]
+
+[lints]
+workspace = true
