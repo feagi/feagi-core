@@ -195,8 +195,9 @@ pub(super) fn learns() -> SMV2VPlasticDataAxonBundleProperties {
         mode: PlasticityMode::CoFiring,
         rule: PlasticityRuleSettings {
             window: PlasticityWindow::SHORTEST,
-            step_up: 3,
-            step_down: 1,
+            constant: 1,
+            ltp_multiplier: 3,
+            ltd_multiplier: 1,
             learning_rate: 1.0,
             trace_decay_bursts: 0,
             max_weight: None,

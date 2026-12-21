@@ -1575,6 +1575,33 @@ fn each_delay_of_one_burst_instead_fires_its_area_earlier() {
 }
 
 #[test]
+fn a_resized_area_keeps_a_frozen_mapping_frozen() {
+    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
+    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    // E to D learns, and is frozen
+    let pair = CorticalMappingVoxelToVoxelIdentifier { source: ids.e, destination: ids.d };
+    let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout([2, 3, 1]), layout([1, 1, 4]), ()).unwrap().into_enum();
+    let mut parameters = SMV2VPlasticFloat32Definition::default_voxel_to_voxel_synaptogenesis::<F>(mapper.clone()).copy_parameters();
+    parameters.axon_bundle_internal.is_frozen = true;
+    let generator = VoxelToVoxelSynaptogenesisGenerator::new(mapper, parameters);
+    let data: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<F>> = SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into();
+    let mapping = CorticalMappingVoxelToVoxelContainer::new(HashMap::from([(MappingEntryID::new_random(), CorticalMappingEntryContainer::new(ConnectivityRuleIdentifier::AllToAll, data, SynapticDelay::SHORTEST))]));
+    block_on_thread(brain.designer.insert_mapping_voxel_to_voxel(pair, mapping)).unwrap();
+    let is_frozen = |brain: &TestBrain| {
+        let entry = brain.designer.mappings_voxel_to_voxel[&pair].0.get_mappings().values().next().unwrap();
+        let SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)) = entry.synapse_model_parameters() else { panic!("not a mapping that learns") };
+        generator.copy_parameters().axon_bundle_internal.is_frozen
+    };
+    assert!(is_frozen(&brain), "the mapping was not frozen to begin with");
+    brain.resize(&ids.d, [1, 1, 3]).unwrap();
+    assert!(is_frozen(&brain), "resizing thawed the mapping");
+    brain.stop();
+}
+
+#[test]
 fn a_resized_area_keeps_its_leak_and_its_mappings_keep_their_delays() {
     let delays = [1, 3, 15];
     // Driven has two neurons once resized, so Power gives twice as much, and each neuron gets 1 as before

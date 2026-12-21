@@ -65,6 +65,17 @@ where
     }
 }
 
+impl<FIQ, SM> VoxelToVoxelSynaptogenesisGenerator<FIQ, SM>
+where
+    FIQ: FeagiIndexQuantization,
+    SM: SynapseV2VModelDefinition,
+{
+    /// Copies out the properties of the axon bundle, which is all a genome says about it
+    pub fn copy_properties(&self) -> SM::AxonBundleDataProperties {
+        self.parameters.axon_bundle_properties.clone()
+    }
+}
+
 impl<FIQ, SM> VoxelToVoxelSynaptogenesis<FIQ, SM> for VoxelToVoxelSynaptogenesisGenerator<FIQ, SM>
 where
     FIQ: FeagiIndexQuantization,

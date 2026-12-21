@@ -6,12 +6,30 @@
 mod recorded;
 
 use connectome_basis::synapse_models::plasticity::{
-    FiredInWindow, OneSidedFiring, PlasticityRule, PlasticityRuleSettings, PlasticityWindow, SynapseLearning,
+    step_size, FiredInWindow, OneSidedFiring, PlasticityRule, PlasticityRuleSettings, PlasticityWindow, SynapseLearning,
 };
 
 pub const NEITHER: FiredInWindow = FiredInWindow::Neither;
 pub const ONE: FiredInWindow = FiredInWindow::OnlyOne;
 pub const BOTH: FiredInWindow = FiredInWindow::Both;
+
+/// The constant and the two multipliers that give both steps of a recorded case: the constant is the greatest
+/// common divisor of the steps, or 1 if both are 0
+fn numbers_of_steps(step_up: u8, step_down: u8) -> (i64, i8, i8) {
+    fn gcd(a: u8, b: u8) -> u8 {
+        if b == 0 {
+            a
+        } else {
+            gcd(b, a % b)
+        }
+    }
+    let constant = gcd(step_up, step_down).max(1);
+    let ltp_multiplier = i8::try_from(step_up / constant).expect("the multiplier fits");
+    let ltd_multiplier = i8::try_from(step_down / constant).expect("the multiplier fits");
+    assert_eq!(step_size(i64::from(constant), ltp_multiplier), step_up);
+    assert_eq!(step_size(i64::from(constant), ltd_multiplier), step_down);
+    (i64::from(constant), ltp_multiplier, ltd_multiplier)
+}
 
 pub struct Case {
     pub name: &'static str,
@@ -30,10 +48,12 @@ pub struct Case {
 
 impl Case {
     fn settings(&self) -> PlasticityRuleSettings {
+        let (constant, ltp_multiplier, ltd_multiplier) = numbers_of_steps(self.step_up, self.step_down);
         PlasticityRuleSettings {
             window: PlasticityWindow::new(self.window).unwrap(),
-            step_up: self.step_up,
-            step_down: self.step_down,
+            constant,
+            ltp_multiplier,
+            ltd_multiplier,
             learning_rate: self.learning_rate,
             trace_decay_bursts: self.trace_decay_bursts,
             max_weight: self.max_weight,
@@ -91,7 +111,7 @@ fn the_recording_finds_small_mistakes() {
     );
     assert!(found(|settings| settings.trace_decay_bursts += 1) > 0, "trace decay");
     assert!(
-        found(|settings| std::mem::swap(&mut settings.step_up, &mut settings.step_down)) > 0,
+        found(|settings| std::mem::swap(&mut settings.ltp_multiplier, &mut settings.ltd_multiplier)) > 0,
         "steps"
     );
     assert!(found(|settings| settings.max_weight = None) > 0, "limit");

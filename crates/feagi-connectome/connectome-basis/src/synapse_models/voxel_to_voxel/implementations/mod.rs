@@ -1,6 +1,9 @@
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
-use crate::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorParametersTag, SMVoxelToVoxelSynaptogenesisGeneratorTag};
+use crate::synapse_models::voxel_to_voxel::payload_tag::{
+    SMVoxelToVoxelSynaptogenesisGeneratorParametersTag, SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisPropertiesTag,
+};
+use voxel_plastic::SMV2VPlasticPropertiesError;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
 #[cfg(feature = "alloc")]
 use crate::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
@@ -93,6 +96,32 @@ impl<FIQ: FeagiIndexQuantization> SMV2VData<SMVoxelToVoxelSynaptogenesisGenerato
         match self {
             Self::Multiplier(v) => SMV2VData::Multiplier(v.copy_parameters()),
             Self::Plastic(v) => SMV2VData::Plastic(v.copy_parameters()),
+        }
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>> {
+    /// Copies out the properties of the generator, which is all a genome says about it. The part that
+    /// belongs to a brain and what is worked out from the properties are left behind
+    pub fn copy_properties(&self) -> SMV2VData<SMVoxelToVoxelSynaptogenesisPropertiesTag> {
+        match self {
+            Self::Multiplier(v) => SMV2VData::Multiplier(v.copy_properties()),
+            Self::Plastic(v) => SMV2VData::Plastic(v.copy_properties()),
+        }
+    }
+}
+
+impl SMV2VData<SMVoxelToVoxelSynaptogenesisPropertiesTag> {
+    /// Builds the generator from these properties and the mapper of its connectivity rule. The part that
+    /// belongs to a brain starts at its default, and what is worked out from the properties is worked out
+    /// again. Refuses properties that cannot be used
+    pub fn into_generator_with_mapper<FIQ: FeagiIndexQuantization>(
+        self,
+        mapper: ConnectivityRuleMapperEnum<FIQ>,
+    ) -> Result<SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>, SMV2VPlasticPropertiesError> {
+        match self {
+            Self::Multiplier(v) => Ok(SMV2VData::Multiplier(v.into_generator_with_mapper(mapper)?)),
+            Self::Plastic(v) => Ok(SMV2VData::Plastic(v.into_generator_with_mapper(mapper)?)),
         }
     }
 }

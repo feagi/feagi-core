@@ -204,8 +204,9 @@ fn what_is_sent_is_fixed_when_the_source_fires() {
         mode: PlasticityMode::CoFiring,
         rule: PlasticityRuleSettings {
             window: PlasticityWindow::SHORTEST,
-            step_up: 1,
-            step_down: 1,
+            constant: 1,
+            ltp_multiplier: 1,
+            ltd_multiplier: 1,
             learning_rate: 1.0,
             trace_decay_bursts: 0,
             max_weight: None,

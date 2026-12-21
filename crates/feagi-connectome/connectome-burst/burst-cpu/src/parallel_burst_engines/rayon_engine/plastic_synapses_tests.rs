@@ -30,7 +30,7 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
 use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
-use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow, SynapseLearning};
+use connectome_basis::synapse_models::plasticity::{step_size, OneSidedFiring, PlasticityRuleSettings, PlasticityWindow, SynapseLearning};
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{
     ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList,
@@ -99,8 +99,23 @@ fn digest(synapses: &[SynapseLearning<f32>]) -> u64 {
         })
 }
 
+/// The constant and the two multipliers that give both steps of a recorded play: the constant is the greatest
+/// common divisor of the steps, or 1 if both are 0
+fn numbers_of_steps(step_up: u8, step_down: u8) -> (i64, i8, i8) {
+    fn gcd(a: u8, b: u8) -> u8 {
+        if b == 0 { a } else { gcd(b, a % b) }
+    }
+    let constant = gcd(step_up, step_down).max(1);
+    let ltp_multiplier = i8::try_from(step_up / constant).expect("the multiplier fits");
+    let ltd_multiplier = i8::try_from(step_down / constant).expect("the multiplier fits");
+    assert_eq!(step_size(i64::from(constant), ltp_multiplier), step_up);
+    assert_eq!(step_size(i64::from(constant), ltd_multiplier), step_down);
+    (i64::from(constant), ltp_multiplier, ltd_multiplier)
+}
+
 impl Play {
     fn properties(&self) -> SMV2VPlasticDataAxonBundleProperties {
+        let (constant, ltp_multiplier, ltd_multiplier) = numbers_of_steps(self.step_up, self.step_down);
         SMV2VPlasticDataAxonBundleProperties {
             start_weight: 1.0,
             is_inhibitory: false,
@@ -111,8 +126,9 @@ impl Play {
             },
             rule: PlasticityRuleSettings {
                 window: PlasticityWindow::new(self.window).unwrap(),
-                step_up: self.step_up,
-                step_down: self.step_down,
+                constant,
+                ltp_multiplier,
+                ltd_multiplier,
                 learning_rate: self.learning_rate,
                 trace_decay_bursts: self.trace_decay_bursts,
                 max_weight: self.max_weight,
@@ -503,8 +519,9 @@ fn a_synapse_sends_with_its_weight_from_before_this_burst_and_never_turns_around
             mode: PlasticityMode::CoFiring,
             rule: PlasticityRuleSettings {
                 window: PlasticityWindow::new(1).unwrap(),
-                step_up: 1,
-                step_down: 1,
+                constant: 1,
+                ltp_multiplier: 1,
+                ltd_multiplier: 1,
                 learning_rate: 1.0,
                 trace_decay_bursts: 0,
                 max_weight: None,

@@ -51,6 +51,12 @@ use feagi_connectome::connectome_basis::leak_regulation::{
     LeakHomeostatSettings, LeakRegulationError, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
+use feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleError, PlasticityRuleSettings, PlasticityWindow};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+    plastic_generator_parameters, PlasticityMode, SMV2VPlasticDataAxonBundleProperties,
+};
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
 
@@ -62,6 +68,7 @@ type Fiq = FeagiIndexQuantizationLegacy;
 //region Made Up Genome
 
 const STORED_FILE: &[u8] = include_bytes!("../../../../tests/data/made_up_genome.bin");
+const STORED_FILE_BEFORE_PLASTICITY: &[u8] = include_bytes!("../../../../tests/data/made_up_genome_before_plasticity.bin");
 const STORED_FILE_BEFORE_UNIT_AREA: &[u8] = include_bytes!("../../../../tests/data/made_up_genome_before_randomizer.bin");
 const STORED_FILE_PATH: &str = "tests/data/made_up_genome.bin";
 const WRITE_STORED_FILE_VARIABLE: &str = "FEAGI_WRITE_STORED_GENOME";
@@ -263,6 +270,84 @@ fn add_entry(
         .unwrap();
 }
 
+/// The properties of the three plastic entries of the made up genome, one for each mode. Every field of each holds a
+/// number that is not the default, and no two entries share a number, so that swapped fields show
+fn made_up_plastic_properties() -> [(u8, SMV2VPlasticDataAxonBundleProperties); 3] {
+    let settings = |window, constant, ltp_multiplier, ltd_multiplier, learning_rate, trace_decay_bursts, max_weight, one_sided_firing| PlasticityRuleSettings {
+        window: PlasticityWindow::new(window).unwrap(),
+        constant,
+        ltp_multiplier,
+        ltd_multiplier,
+        learning_rate,
+        trace_decay_bursts,
+        max_weight,
+        one_sided_firing,
+        is_associative: false,
+    };
+    [
+        (
+            70,
+            SMV2VPlasticDataAxonBundleProperties {
+                start_weight: 0.75,
+                is_inhibitory: false,
+                mode: PlasticityMode::Off,
+                rule: settings(3, 7, 2, 3, 0.125, 9, Some(8.5), OneSidedFiring::Weakens),
+            },
+        ),
+        (
+            71,
+            SMV2VPlasticDataAxonBundleProperties {
+                start_weight: 2.5,
+                is_inhibitory: true,
+                mode: PlasticityMode::CoFiring,
+                rule: settings(11, 5, 2, 1, 0.375, 33, None, OneSidedFiring::IsIgnored),
+            },
+        ),
+        (
+            72,
+            SMV2VPlasticDataAxonBundleProperties {
+                start_weight: 1.25,
+                is_inhibitory: false,
+                mode: PlasticityMode::RewardGated,
+                rule: settings(PlasticityWindow::MAX_BURSTS, 1 << 40, 127, -128, 0.0625, 70_000, Some(100.5), OneSidedFiring::Weakens),
+            },
+        ),
+    ]
+}
+
+/// The data of a mapping entry that learns, with the part that belongs to a brain as it is given
+fn plastic_synaptogenesis(
+    mapper: ConnectivityRuleMapperEnum<Fiq>,
+    properties: SMV2VPlasticDataAxonBundleProperties,
+    is_frozen: bool,
+) -> SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<Fiq>> {
+    let mut parameters = plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties).unwrap();
+    parameters.axon_bundle_internal.is_frozen = is_frozen;
+    SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(VoxelToVoxelSynaptogenesisGenerator::new(mapper, parameters)))
+}
+
+/// Adds a mapping entry that learns, between areas of the given sizes
+fn add_plastic_entry(
+    builder: &mut GenomeBuilder<Fiq>,
+    (source, source_size): (CorticalIdentifier, [usize; 4]),
+    (destination, destination_size): (CorticalIdentifier, [usize; 4]),
+    (rule_id, rule): &(ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<Fiq>),
+    properties: SMV2VPlasticDataAxonBundleProperties,
+    entry_number: u8,
+) {
+    let mapper = rule.spawn_mapper(layout(source_size), layout(destination_size)).unwrap();
+    builder
+        .add_cortical_mapping_entry_voxel_to_voxel(
+            source,
+            destination,
+            *rule_id,
+            plastic_synaptogenesis(mapper, properties, false).into(),
+            Some(MappingEntryID::from_id_bytes([entry_number; 8])),
+            delay_of(entry_number),
+        )
+        .unwrap();
+}
+
 /// Every built in rule other than all to all
 fn built_in_rules() -> Vec<(ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<Fiq>)> {
     use {ConnectivityRuleIdentifier as Id, ConnectivityRuleMappingContainerEnum as Rule};
@@ -427,6 +512,11 @@ fn made_up_genome() -> GenomeStorageLiteOrFull<Fiq> {
         add_entry(&mut builder, (big, BIG), (small, SMALL), rule, 1.5 + number as f32, 50 + number as u8);
     }
 
+    // Entries that learn, one of each mode
+    for (number, properties) in made_up_plastic_properties() {
+        add_plastic_entry(&mut builder, (big, BIG), (small, SMALL), &rules[1], properties, number);
+    }
+
     GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
 }
 
@@ -518,6 +608,14 @@ fn the_stored_file_still_loads_with_the_same_values() {
     });
     support::assert_same_genome(&made_up_genome(), &loaded);
     assert_eq!(STORED_FILE, loaded.to_file_bytes().unwrap(), "The stored file loads, but saving it gives other bytes: make the stored file again");
+}
+
+/// This one is never made again. It is the stored file from before mappings could learn, and it holds multiplier entries only. It
+/// must keep loading, and saving what it loads must give the same bytes
+#[test]
+fn the_stored_file_from_before_plasticity_still_loads_and_saves_the_same_bytes() {
+    let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(STORED_FILE_BEFORE_PLASTICITY).expect("the file from before plasticity no longer loads");
+    assert_eq!(STORED_FILE_BEFORE_PLASTICITY, loaded.to_file_bytes().unwrap());
 }
 
 /// This one is never made again. After it was made, the area record got its last field and the file its list of memory inputs. So it
@@ -886,37 +984,119 @@ fn a_mapping_entry_that_cannot_be_rebuilt_cannot_be_saved() {
     assert!(matches!(result, Err(GenomeFileSaveError::MapperNotReproducible { .. })), "{result:?}");
 }
 
-/// A mapping left out would be lost without anyone noticing, so this must fail, both ways
-#[test]
-fn a_mapping_with_synapses_that_learn_is_an_error_until_files_can_hold_it() {
-    use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingEntryContainer;
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
+//endregion
 
-    let learning = |mapper| SMV2VPlasticFloat32Definition::default_voxel_to_voxel_synaptogenesis::<Fiq>(mapper);
-    let GenomeStorageLiteOrFull::Lite(mut genome) = made_up_genome() else { unreachable!() };
-    let (identifier, container) = genome.mappings_voxel_to_voxel.iter_mut().next().unwrap();
-    let (entry_id, entry) = container.get_mappings_mut().iter_mut().next().unwrap();
-    let SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) = entry.synapse_model_parameters() else {
-        panic!("not a multiplier mapping");
+//region Mappings That Learn
+
+/// The properties of the entry of a number, as a genome holds them
+fn properties_of_entry(genome: &GenomeStorageLiteOrFull<Fiq>, entry_number: u8) -> SMV2VPlasticDataAxonBundleProperties {
+    let GenomeStorageLiteOrFull::Lite(genome) = genome else { unreachable!() };
+    let id = MappingEntryID::from_id_bytes([entry_number; 8]);
+    let entry = genome.mappings_voxel_to_voxel.values().find_map(|container| container.get_mappings().get(&id)).expect("the entry is not there");
+    let SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)) = entry.synapse_model_parameters() else {
+        panic!("not a mapping that learns");
     };
-    let expected = MappingEntryLocation { source: identifier.source, destination: identifier.destination, entry: *entry_id };
-    *entry = CorticalMappingEntryContainer::new(
-        entry.connectivity_rule_id(),
-        SMV2VPlasticQuantEnum::Float32(learning(generator.connectivity_rule().clone())).into(),
-        entry.delay(),
-    );
-    let error = GenomeStorageLiteOrFull::Lite(genome).to_file_bytes().unwrap_err();
-    assert!(matches!(error, GenomeFileSaveError::PlasticMappingNotSupported { entry } if entry == expected), "{error}");
-    assert!(error.to_string().contains(&expected.to_string()), "{error}");
-
-    let error = damaged_by(|saved| {
-        let mapper = ConnectivityRuleMappingContainerEnum::<Fiq>::AllToAll(ConnectivityRuleMappingInnateAllToAll);
-        let mapper = mapper.spawn_mapper(saved.mappings[0].source_layout.clone(), saved.mappings[0].destination_layout.clone()).unwrap();
-        saved.mappings[0].synapse = SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(learning(mapper))).copy_parameters();
-    });
-    assert!(matches!(error, Err(GenomeFileLoadError::MappingPlasticNotSupported { .. })));
+    generator.copy_properties()
 }
+
+/// The made up genome with the entries that learn frozen, or with a change of their properties
+fn made_up_genome_with_plastic_entries_changed(change: impl Fn(&mut SMV2VPlasticDataAxonBundleProperties) -> bool) -> GenomeStorageLiteOrFull<Fiq> {
+    use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingEntryContainer;
+    let GenomeStorageLiteOrFull::Lite(mut genome) = made_up_genome() else { unreachable!() };
+    for container in genome.mappings_voxel_to_voxel.values_mut() {
+        for entry in container.get_mappings_mut().values_mut() {
+            let SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)) = entry.synapse_model_parameters() else { continue };
+            let mut properties = generator.copy_properties();
+            let is_frozen = change(&mut properties);
+            let data = plastic_synaptogenesis(generator.connectivity_rule().clone(), properties, is_frozen);
+            let (rule, delay) = (entry.connectivity_rule_id(), entry.delay());
+            *entry = CorticalMappingEntryContainer::new(rule, data, delay);
+        }
+    }
+    GenomeStorageLiteOrFull::Lite(genome)
+}
+
+#[test]
+fn one_entry_of_each_mode_saves_loads_and_gives_the_same_bytes() {
+    let genome = made_up_genome();
+    let first = genome.to_file_bytes().unwrap();
+    let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(&first).unwrap();
+    assert_eq!(first, loaded.to_file_bytes().unwrap());
+    let modes: Vec<PlasticityMode> = made_up_plastic_properties().iter().map(|(number, _)| properties_of_entry(&loaded, *number).mode).collect();
+    assert_eq!(modes, [PlasticityMode::Off, PlasticityMode::CoFiring, PlasticityMode::RewardGated]);
+}
+
+#[test]
+fn every_field_of_every_plastic_entry_survives() {
+    let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(&made_up_genome().to_file_bytes().unwrap()).unwrap();
+    for (number, properties) in made_up_plastic_properties() {
+        assert_eq!(properties_of_entry(&loaded, number), properties, "entry {number}");
+    }
+}
+
+#[test]
+fn the_constant_and_the_multipliers_come_back_as_they_were_typed() {
+    let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(&made_up_genome().to_file_bytes().unwrap()).unwrap();
+    // 5 times 2 and 5 times 1, which learn as 10 and 5 do with a constant of 1
+    let rule = properties_of_entry(&loaded, 71).rule;
+    assert_eq!((rule.constant, rule.ltp_multiplier, rule.ltd_multiplier), (5, 2, 1));
+}
+
+#[test]
+fn a_frozen_mapping_gives_the_same_bytes_as_one_that_is_not() {
+    let free = made_up_genome().to_file_bytes().unwrap();
+    let frozen = made_up_genome_with_plastic_entries_changed(|_| true);
+    assert_eq!(free, frozen.to_file_bytes().unwrap());
+    // And loading gives a mapping that is not frozen
+    let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(&free).unwrap();
+    let GenomeStorageLiteOrFull::Lite(genome) = &loaded else { unreachable!() };
+    let id = MappingEntryID::from_id_bytes([71; 8]);
+    let entry = genome.mappings_voxel_to_voxel.values().find_map(|container| container.get_mappings().get(&id)).unwrap();
+    let SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)) = entry.synapse_model_parameters() else { panic!("not a mapping that learns") };
+    assert!(!generator.copy_parameters().axon_bundle_internal.is_frozen);
+}
+
+#[test]
+fn a_mapping_that_learns_with_a_start_weight_below_0_or_not_a_number_is_an_error_at_load() {
+    for start_weight in [-0.5, f32::NAN, f32::NEG_INFINITY] {
+        let result = damaged_by(|saved| plastic_entry_of(saved).start_weight = start_weight);
+        assert!(matches!(result, Err(GenomeFileLoadError::MappingPlasticSettings { error: SMV2VPlasticPropertiesError::InvalidStartWeight(_), .. })), "{start_weight}: {:?}", result.err());
+    }
+}
+
+#[test]
+fn a_mapping_that_learns_with_a_learning_rate_of_0_is_an_error_at_load_and_names_its_entry() {
+    let result = damaged_by(|saved| plastic_entry_of(saved).rule.learning_rate = 0.0);
+    let Err(GenomeFileLoadError::MappingPlasticSettings { entry, error }) = result else { panic!("{:?}", result.err()) };
+    assert!(matches!(error, SMV2VPlasticPropertiesError::Rule(PlasticityRuleError::InvalidLearningRate(_))), "{error}");
+    assert_eq!(entry.entry, MappingEntryID::from_id_bytes([70; 8]));
+    assert!(GenomeFileLoadError::MappingPlasticSettings { entry, error }.to_string().contains(&entry.to_string()));
+}
+
+#[test]
+fn an_associative_mapping_is_an_error_at_load_and_at_save() {
+    let result = damaged_by(|saved| plastic_entry_of(saved).rule.is_associative = true);
+    assert!(matches!(result, Err(GenomeFileLoadError::MappingAssociativeNotSupported { .. })), "{:?}", result.err());
+
+    let genome = made_up_genome_with_plastic_entries_changed(|properties| {
+        properties.rule.is_associative = true;
+        false
+    });
+    let error = genome.to_file_bytes().unwrap_err();
+    let GenomeFileSaveError::AssociativeMappingNotSupported { entry } = error else { panic!("{error}") };
+    assert!(error.to_string().contains(&entry.to_string()), "{error}");
+}
+
+/// The properties of the first entry that learns, in the saved form of a made up genome
+fn plastic_entry_of(saved: &mut GenomeStorageSaved<Fiq>) -> &mut SMV2VPlasticDataAxonBundleProperties {
+    let mapping = saved.mappings.iter_mut().find(|mapping| mapping.entry == MappingEntryID::from_id_bytes([70; 8])).unwrap();
+    let SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(properties)) = &mut mapping.synapse else { panic!("not a mapping that learns") };
+    properties
+}
+
+//endregion
+
+//region Damage To The Header
 
 #[test]
 fn damage_to_the_header_alone_never_panics() {

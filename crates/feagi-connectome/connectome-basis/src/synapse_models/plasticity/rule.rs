@@ -2,7 +2,9 @@ use crate::synapse_models::plasticity::window::{FiredInWindow, PlasticityWindow}
 use feagi_basis::prelude::QuantizedDecimalUnwrappedTrait;
 use serde::{Deserialize, Serialize};
 
-/// What happens to the trace of a synapse while only one of its ends fired within the window
+/// What happens to the trace of a synapse while only one of its ends fired within the window.
+///
+/// Genome files store the variants by position, so new ones go last and the order stays as it is
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum OneSidedFiring {
     /// It goes down, so connections whose ends fire apart become weaker
@@ -12,14 +14,20 @@ pub enum OneSidedFiring {
     IsIgnored,
 }
 
-/// How the synapses of an axon bundle learn
+/// How the synapses of an axon bundle learn.
+///
+/// Genome files store the fields by position, so a change of the fields changes the genome file
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlasticityRuleSettings {
     pub window: PlasticityWindow,
-    /// How far reward raises a weight, per trace of 1. At 0 no weight ever goes up
-    pub step_up: u8,
-    /// How far punishment, or firing apart, lowers a weight, per trace of 1. At 0 no weight ever goes down
-    pub step_down: u8,
+    /// The size of both steps before their multipliers, as genomes hold it
+    pub constant: i64,
+    /// What `constant` is multiplied by for the step reward raises a weight by, per trace of 1. The step is
+    /// 0 if the product is 0 or below, and then no weight ever goes up
+    pub ltp_multiplier: i8,
+    /// What `constant` is multiplied by for the step punishment, or firing apart, lowers a weight by, per trace
+    /// of 1. The step is 0 if the product is 0 or below, and then no weight ever goes down
+    pub ltd_multiplier: i8,
     /// Scales every change
     pub learning_rate: f32,
     /// How slowly the trace fades. After this many bursts about a third is left. At 0 the trace only
@@ -70,11 +78,12 @@ impl<D: QuantizedDecimalUnwrappedTrait> PlasticityRule<D> {
             // some, so the same brain would learn slightly differently on each
             bursts => libm::expf(-1.0 / bursts as f32),
         };
-        let step_down = D::from_quantized_unsigned_integer(settings.step_down);
+        let step_up = step_size(settings.constant, settings.ltp_multiplier);
+        let step_down = D::from_quantized_unsigned_integer(step_size(settings.constant, settings.ltd_multiplier));
         Ok(Self {
             window: settings.window,
             learning_rate: settings.learning_rate,
-            step_up: D::from_quantized_unsigned_integer(settings.step_up),
+            step_up: D::from_quantized_unsigned_integer(step_up),
             step_down,
             trace_decay: D::from_quantization(trace_decay),
             max_weight,
@@ -245,8 +254,9 @@ mod tests {
     fn settings() -> PlasticityRuleSettings {
         PlasticityRuleSettings {
             window: PlasticityWindow::new(1).unwrap(),
-            step_up: 2,
-            step_down: 1,
+            constant: 1,
+            ltp_multiplier: 2,
+            ltd_multiplier: 1,
             learning_rate: 1.0,
             trace_decay_bursts: 0,
             max_weight: None,
@@ -284,12 +294,12 @@ mod tests {
 
     #[test]
     fn a_step_of_0_turns_off_its_direction() {
-        let no_up = PlasticityRuleSettings { step_up: 0, ..settings() };
+        let no_up = PlasticityRuleSettings { ltp_multiplier: 0, ..settings() };
         assert_eq!(play(&no_up, &[(REWARD, BOTH)]).0, 20.0);
         assert_eq!(play(&no_up, &[(PUNISHMENT, BOTH)]).0, 19.0);
 
         // Without a step down, firing apart does not lower the trace either
-        let no_down = PlasticityRuleSettings { step_down: 0, ..settings() };
+        let no_down = PlasticityRuleSettings { ltd_multiplier: 0, ..settings() };
         assert_eq!(play(&no_down, &[(PUNISHMENT, BOTH)]).0, 20.0);
         assert_eq!(play(&no_down, &[(REWARD, ONE)]), (20.0, 0.0));
     }
@@ -297,8 +307,8 @@ mod tests {
     #[test]
     fn nothing_happens_without_steps_and_signal() {
         let no_steps = PlasticityRuleSettings {
-            step_up: 0,
-            step_down: 0,
+            ltp_multiplier: 0,
+            ltd_multiplier: 0,
             ..settings()
         };
         let rule = PlasticityRule::<f32>::new(&no_steps).unwrap();

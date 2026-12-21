@@ -84,8 +84,9 @@ fn add_all_to_all(engine: &mut Engine, (source_index, source): (CorticalIndex, [
                 mode: PlasticityMode::CoFiring,
                 rule: PlasticityRuleSettings {
                     window: PlasticityWindow::new(1).unwrap(),
-                    step_up: 1,
-                    step_down: 0,
+                    constant: 1,
+                    ltp_multiplier: 1,
+                    ltd_multiplier: 0,
                     learning_rate: 0.5,
                     trace_decay_bursts: 25,
                     max_weight: Some(1.0),

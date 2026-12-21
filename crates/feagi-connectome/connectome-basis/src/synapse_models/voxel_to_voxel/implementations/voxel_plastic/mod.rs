@@ -10,7 +10,7 @@ use crate::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRule
 use crate::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use crate::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use crate::synapse_models::voxel_to_voxel::payload_tag::{
-    SMV2VDataTag, SMVoxelToVoxelSynaptogenesisGeneratorParametersTag, SMVoxelToVoxelSynaptogenesisGeneratorTag,
+    SMV2VDataTag, SMVoxelToVoxelSynaptogenesisGeneratorParametersTag, SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisPropertiesTag,
 };
 #[cfg(feature = "alloc")]
 use crate::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageTag};
@@ -98,6 +98,32 @@ impl<FIQ: FeagiIndexQuantization> SMV2VPlasticQuantEnum<SMVoxelToVoxelSynaptogen
     }
 }
 
+impl<FIQ: FeagiIndexQuantization> SMV2VPlasticQuantEnum<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>> {
+    /// Copies out the properties of the generator, which is all a genome says about it
+    pub fn copy_properties(&self) -> SMV2VPlasticQuantEnum<SMVoxelToVoxelSynaptogenesisPropertiesTag> {
+        match self {
+            Self::Float32(generator) => SMV2VPlasticQuantEnum::Float32(generator.copy_properties()),
+        }
+    }
+}
+
+impl SMV2VPlasticQuantEnum<SMVoxelToVoxelSynaptogenesisPropertiesTag> {
+    /// Builds the generator from these properties and the mapper of its connectivity rule. The brain's
+    /// part starts at its default (not frozen) and the rest is worked out again. Refuses properties the
+    /// model cannot learn with
+    pub fn into_generator_with_mapper<FIQ: FeagiIndexQuantization>(
+        self,
+        mapper: ConnectivityRuleMapperEnum<FIQ>,
+    ) -> Result<SMV2VPlasticQuantEnum<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>, SMV2VPlasticPropertiesError> {
+        match self {
+            Self::Float32(properties) => Ok(SMV2VPlasticQuantEnum::Float32(VoxelToVoxelSynaptogenesisGenerator::new(
+                mapper,
+                plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties)?,
+            ))),
+        }
+    }
+}
+
 impl SMV2VPlasticQuantEnum<SMVoxelToVoxelSynaptogenesisGeneratorParametersTag> {
     /// Builds the generator from these parameters and the mapper of its connectivity rule
     pub fn into_generator_with_mapper<FIQ: FeagiIndexQuantization>(
@@ -159,7 +185,9 @@ impl<P: SMV2VDataTag> From<SMV2VPlasticQuantEnum<P>> for SMV2VData<P> {
 
 //region Data
 
-/// When the synapses of an axon bundle learn
+/// When the synapses of an axon bundle learn.
+///
+/// Genome files store the variants by position, so new ones go last and the order stays as it is
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
 pub enum PlasticityMode {
     /// Never, but they keep what they learned before
@@ -172,6 +200,9 @@ pub enum PlasticityMode {
     RewardGated,
 }
 
+/// What a genome says about a plastic axon bundle.
+///
+/// Genome files store the fields by position, so a change of the fields changes the genome file
 #[derive(Clone, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
 pub struct SMV2VPlasticDataAxonBundleProperties {
     /// The weight every synapse starts with. Not below 0
