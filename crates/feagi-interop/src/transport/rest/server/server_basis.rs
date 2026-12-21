@@ -278,8 +278,11 @@ pub mod routing {
         R: Read,
         W: ResponseWriter<Error = R::Error>,
     {
-        // Read messages take their payload from the URL query, all others from a json body
-        let category_request = if method == FeagiMessageEnum::Read {
+        // Read messages take their payload from the URL query, and so do Delete messages that sent no
+        // body (the old interface's DELETE calls name their fields in the query). All others take a json body
+        let category_request = if method == FeagiMessageEnum::Read
+            || (method == FeagiMessageEnum::Delete && request.body_connection.content_length() == 0)
+        {
             Category::decode_request(path_match, RestPayload::Query(request.parts.query().unwrap_or_default()))
         } else if request.body_connection.content_length() == 0 {
             Category::decode_request(path_match, RestPayload::Empty)
@@ -318,7 +321,7 @@ pub mod routing {
 
     /// Where a REST request's payload comes from
     enum RestPayload<'a> {
-        /// The URL query, for Read messages
+        /// The URL query, for Read messages and body-less Delete messages
         Query(UrlEncodedString<'a>),
         /// A json body
         Json(&'a [u8]),

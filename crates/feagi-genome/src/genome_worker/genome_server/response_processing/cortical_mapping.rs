@@ -2,7 +2,7 @@ use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::data::genomes::designer::GenomeDesigner;
+use crate::data::genomes::designer::{DeleteMappingError, GenomeDesigner};
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingVoxelToVoxelContainer;
 use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
@@ -87,12 +87,37 @@ pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
                 CorticalMappingRequests::EditMapping(_) => {
                     CorticalMappingRequestCategory::not_implemented_response(&request)
                 }
-                CorticalMappingRequests::DeleteMapping(_) => {
-                    CorticalMappingRequestCategory::not_implemented_response(&request)
+                CorticalMappingRequests::DeleteMapping(m) => {
+                    CorticalMappingResponses::DeleteMapping(delete_mapping(graph, m).await)
                 }
             }
         }
     ).await.is_ok()
+}
+
+/// Deletes the mapping from one area to another. A pair with no mapping is answered as a deleted one, as the old core does: it
+/// replaced the rules of the pair with none, and an equal list changed nothing
+async fn delete_mapping<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    request: &DeleteMappingFeagiRequestMessage,
+) -> Result<DeleteMappingFeagiRequestMessageResponse, DeleteMappingFeagiRequestMessageError> {
+    use DeleteMappingFeagiRequestMessageError as Error;
+    let source = find_cortical_id(graph, &request.src_cortical_area).ok_or(Error::CorticalAreaNotFound)?;
+    let destination = find_cortical_id(graph, &request.dst_cortical_area).ok_or(Error::CorticalAreaNotFound)?;
+    // The only conflict this call declares. A memory input, a connectome that refuses and one that is damaged all stop the deletion
+    graph.delete_mapping(source, destination).await.map_err(|error| match error {
+        DeleteMappingError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
+        DeleteMappingError::MemoryInputNotEditable { .. }
+        | DeleteMappingError::EngineRefusedRemoval { .. }
+        | DeleteMappingError::EngineDamaged
+        | DeleteMappingError::Connectome(_) => Error::MappingConflict,
+    })?;
+    Ok(DeleteMappingFeagiRequestMessageResponse {
+        message: format!("Cortical mapping deleted from {} to {}", request.src_cortical_area.as_str(), request.dst_cortical_area.as_str()),
+        src_cortical_area: request.src_cortical_area,
+        dst_cortical_area: request.dst_cortical_area,
+        synapse_count: 0,
+    })
 }
 
 /// The ID of the cortical area in the genome with the given base64 text

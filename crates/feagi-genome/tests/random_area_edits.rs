@@ -141,3 +141,97 @@ fn a_thousand_edits_in_a_row_keep_the_genome_and_the_engine_the_same() {
     println!("{EDITS} edits, {wrong} wrong on purpose, by kind (other, create, move, resize, resize several, delete, delete several): {kinds:?}");
     brain.stop();
 }
+
+/// Five hundred edits with mappings deleted among them: creating, resizing, deleting areas, deleting the mapping of a pair that has one,
+/// and about a fifth that are wrong on purpose. After every 50 the engine holds as many neurons and synapses as the genome says, and
+/// each deleted pair is gone from the list of mappings and the others are still there
+#[test]
+fn five_hundred_edits_with_mapping_deletes_mixed_in_keep_the_genome_and_the_engine_the_same() {
+    const MAPPING_EDITS: usize = 500;
+    println!("seed {SEED}");
+    let mut numbers = Numbers(SEED ^ 0xAAAA);
+    let mut genome_numbers = Numbers(SEED ^ 0x3333);
+    let (genome, layout) = genome(40, 160, |below| genome_numbers.next(below));
+    let mut brain = RealBrain::start(genome);
+    brain.check_counts();
+    let unknown = common::real_brain::base_64(&id::<CSTProcessingInterconnect>(250, 0)).as_str().to_string();
+    let power = common::real_brain::base_64(&layout.power).as_str().to_string();
+
+    let (mut wrong, mut kinds, mut mapping_deletes) = (0usize, [0usize; 6], 0usize);
+    let mut slowest = Duration::ZERO;
+    for edit in 1..=MAPPING_EDITS {
+        let (genome_made, edit_made) = editable(&mut brain);
+        let all: Vec<&String> = genome_made.iter().chain(&edit_made).collect();
+        let pairs = brain.mapping_pairs();
+        let is_wrong = numbers.next(5) == 0;
+        let start = Instant::now();
+        let (result, should_work, kind): (Result<Value, Value>, bool, usize) = if is_wrong {
+            wrong += 1;
+            match numbers.next(4) {
+                0 => (brain.delete_mapping(&unknown, &all[numbers.next(all.len())].clone()), false, 0),
+                1 => (brain.delete_mapping(&all[numbers.next(all.len())].clone(), &unknown), false, 0),
+                2 => (brain.delete(&unknown), false, 0),
+                _ => (brain.edit(&unknown, json!({"cortical_dimensions": [2, 2, 2]})), false, 0),
+            }
+        } else {
+            let choice = if all.len() < 20 { 0 } else { numbers.next(100) };
+            match choice {
+                0..=19 => (brain.create(&layout.region, dimensions(&mut numbers), None), true, 1),
+                20..=44 => (brain.edit(&all[numbers.next(all.len())].clone(), json!({"cortical_dimensions": dimensions(&mut numbers)})), true, 2),
+                45..=54 => {
+                    if edit_made.is_empty() {
+                        (brain.create(&layout.region, dimensions(&mut numbers), None), true, 1)
+                    } else {
+                        (brain.delete(&edit_made[numbers.next(edit_made.len())]), true, 3)
+                    }
+                }
+                55..=94 if !pairs.is_empty() => {
+                    // A pair that has a mapping, except those of Power, which the delete of a mapping handles as well
+                    let [from, to] = pairs[numbers.next(pairs.len())].clone();
+                    mapping_deletes += 1;
+                    let result = brain.delete_mapping(&from, &to);
+                    if let Ok(reply) = &result {
+                        assert_eq!(reply["message"], format!("Cortical mapping deleted from {from} to {to}"));
+                        assert_eq!(reply["src_cortical_area"], from);
+                        assert_eq!(reply["dst_cortical_area"], to);
+                        assert_eq!(reply["synapse_count"], 0);
+                        assert!(!brain.mapping_pairs().contains(&[from.clone(), to.clone()]), "the pair is still listed");
+                        assert_eq!(brain.mapping_pairs().len() + 1, pairs.len(), "only that pair went");
+                    }
+                    (result, true, 4)
+                }
+                // A pair that has no mapping, and Power as a destination: answered as the old core does
+                _ => {
+                    let (from, to) = (all[numbers.next(all.len())].clone(), if numbers.next(4) == 0 { power.clone() } else { all[numbers.next(all.len())].clone() });
+                    let has = pairs.contains(&[from.clone(), to.clone()]);
+                    let result = brain.delete_mapping(&from, &to);
+                    if has {
+                        mapping_deletes += 1;
+                    } else {
+                        assert_eq!(brain.mapping_pairs().len(), pairs.len(), "a pair without a mapping changed the list");
+                    }
+                    (result, true, 5)
+                }
+            }
+        };
+        let took = start.elapsed();
+        slowest = slowest.max(took);
+        assert!(took < REPLY_LIMIT, "edit {edit} took {took:?}");
+        match (&result, should_work) {
+            (Ok(_), true) | (Err(_), false) => {}
+            _ => panic!("edit {edit} (kind {kind}, wrong: {is_wrong}) gave {result:?}"),
+        }
+        kinds[kind] += 1;
+
+        if edit % 50 == 0 {
+            brain.check_counts();
+            let number_areas = brain.geometry().as_object().unwrap().len();
+            assert_eq!(brain.region_areas(&layout.region).len() + 1, number_areas, "areas in the inner region and Power");
+            assert!(!brain.is_paused());
+            println!("edit {edit}: {number_areas} areas, {:?} neurons and synapses, {} mappings, slowest reply {slowest:?}", brain.engine_counts(), brain.mapping_pairs().len());
+        }
+    }
+    println!("{MAPPING_EDITS} edits, {wrong} wrong on purpose, {mapping_deletes} mapping deletes, by kind (other, create, resize, delete, delete mapping, delete any pair): {kinds:?}");
+    assert!(mapping_deletes > 100, "so few mappings were deleted that the test shows little: {mapping_deletes}");
+    brain.stop();
+}

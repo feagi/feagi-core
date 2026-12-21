@@ -60,6 +60,8 @@ enum Fate {
     Corrupt,
     /// Answers a question about removing an area as if the area drove a modulator
     RefuseRemoval,
+    /// Answers a question about removing an axon bundle as if it had a list of modulators
+    RefuseBundleRemoval,
 }
 
 struct CountingEngineParameters {
@@ -102,10 +104,15 @@ impl BurstEngine<F, ()> for CountingEngine {
         &mut self,
         edit: feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditEnum<F>,
     ) -> Result<Resultant<F>, EditError<F>> {
-        use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditEnum, CorticalAreaRemovalRefusal};
+        use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
+            AxonBundleRemovalRefusal, ConnectomeEditEnum, ConnectomeEditResultantCheckAxonBundleRemoval, CorticalAreaRemovalRefusal,
+        };
         // The burst loop tells the engine its time budget after every resume, and the genome manager asks for metrics, both whenever
         // they like. A fate waits for an edit of the genome manager, or it would be used up by one of those first
-        let is_genome_edit = matches!(edit, ConnectomeEditEnum::CheckRemovals(_) | ConnectomeEditEnum::CorticalAreaProperties(_) | ConnectomeEditEnum::EditConnectomeStep(_));
+        let is_genome_edit = matches!(
+            edit,
+            ConnectomeEditEnum::CheckRemovals(_) | ConnectomeEditEnum::CheckAxonBundleRemoval(_) | ConnectomeEditEnum::CorticalAreaProperties(_) | ConnectomeEditEnum::EditConnectomeStep(_)
+        );
         if self.pending_fate.is_none() {
             self.pending_fate = self.parameters.fates.try_recv().ok();
         }
@@ -117,6 +124,10 @@ impl BurstEngine<F, ()> for CountingEngine {
             (Some(Fate::RefuseRemoval), ConnectomeEditEnum::CheckRemovals(_)) => {
                 self.pending_fate = None;
                 return Ok(Resultant::CheckRemovals(ConnectomeEditResultantCheckRemovals(Some(CorticalAreaRemovalRefusal::AreaDrivesModulator))));
+            }
+            (Some(Fate::RefuseBundleRemoval), ConnectomeEditEnum::CheckAxonBundleRemoval(_)) => {
+                self.pending_fate = None;
+                return Ok(Resultant::CheckAxonBundleRemoval(ConnectomeEditResultantCheckAxonBundleRemoval(Some(AxonBundleRemovalRefusal::HasMappingList))));
             }
             _ => {}
         }
@@ -188,6 +199,12 @@ fn genome() -> (GenomeStorageLite<F>, Ids) {
 
 /// [`genome`], and if `with_x` an area X as well, with mappings from power and B, to A and onto itself, and an input of the memory area
 fn genome_with(with_x: bool) -> (GenomeStorageLite<F>, Ids) {
+    genome_without_mappings(with_x, &[])
+}
+
+/// [`genome_with`] without some of the mappings between the interconnect areas, by their number: 0 A to B, 1 B to C, 2 C to itself, 3 D to A,
+/// 4 C to A, 5 S to C
+fn genome_without_mappings(with_x: bool, skipped: &[usize]) -> (GenomeStorageLite<F>, Ids) {
     let mut builder = GenomeBuilder::<F>::init_void(
         GenomeObjectMetadata::new("Test genome".to_string(), String::new()),
         TargetFrequency::new_from_frequency(1000.0).unwrap(),
@@ -229,12 +246,19 @@ fn genome_with(with_x: bool) -> (GenomeStorageLite<F>, Ids) {
     builder
         .add_cortical_mapping_entry_voxel_to_voxel(power, a, ConnectivityRuleIdentifier::AllToAll, SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(), None)
         .unwrap();
-    map_all_to_all(&mut builder, a, [2, 2, 2], b, [3, 1, 2]);
-    map_all_to_all(&mut builder, b, [3, 1, 2], c, [2, 2, 1]);
-    map_all_to_all(&mut builder, c, [2, 2, 1], c, [2, 2, 1]);
-    map_all_to_all(&mut builder, d, [1, 1, 4], a, [2, 2, 2]);
-    map_all_to_all(&mut builder, c, [2, 2, 1], a, [2, 2, 2]);
-    map_all_to_all(&mut builder, s, [2, 1, 2], c, [2, 2, 1]);
+    let mappings = [
+        (a, [2, 2, 2], b, [3, 1, 2]),
+        (b, [3, 1, 2], c, [2, 2, 1]),
+        (c, [2, 2, 1], c, [2, 2, 1]),
+        (d, [1, 1, 4], a, [2, 2, 2]),
+        (c, [2, 2, 1], a, [2, 2, 2]),
+        (s, [2, 1, 2], c, [2, 2, 1]),
+    ];
+    for (number, (from, from_dimensions, to, to_dimensions)) in mappings.into_iter().enumerate() {
+        if !skipped.contains(&number) {
+            map_all_to_all(&mut builder, from, from_dimensions, to, to_dimensions);
+        }
+    }
     let x = id::<CSTProcessingInterconnect>(9);
     if with_x {
         add(&mut builder, "X", 9, [3, 2, 2]);
@@ -604,6 +628,136 @@ fn an_area_the_engine_refuses_to_remove_refuses_the_whole_list_and_changes_nothi
 
 //endregion
 
+//region Deleting a mapping
+
+impl TestBrain {
+    fn delete_mapping(&mut self, from: CorticalIdentifier, to: CorticalIdentifier) -> Result<(), DeleteMappingError<F>> {
+        block_on_thread(self.designer.delete_mapping(from, to))
+    }
+
+    fn has_mapping(&self, from: CorticalIdentifier, to: CorticalIdentifier) -> bool {
+        self.designer.mappings_voxel_to_voxel.contains_key(&CorticalMappingVoxelToVoxelIdentifier { source: from, destination: to })
+    }
+}
+
+#[test]
+fn deleting_a_mapping_takes_the_pair_its_uses_and_its_connection_notes_and_frees_the_engine_bundle() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    brain.check_counts();
+    let uses_before = brain.designer.connectivity_rules[&ConnectivityRuleIdentifier::AllToAll].1.number_uses;
+    let pair = CorticalMappingVoxelToVoxelIdentifier { source: ids.a, destination: ids.b };
+    let old_bundle = *brain.designer.mappings_voxel_to_voxel[&pair].1.axon_bundle_indexes.values().next().unwrap();
+
+    brain.delete_mapping(ids.a, ids.b).unwrap();
+    assert!(!brain.has_mapping(ids.a, ids.b));
+    assert_eq!(brain.designer.connectivity_rules[&ConnectivityRuleIdentifier::AllToAll].1.number_uses, uses_before - 1);
+    assert!(!brain.designer.cortical_areas[&ids.a].1.outgoing_mappings.contains(&ids.b));
+    assert!(!brain.designer.cortical_areas[&ids.b].1.incoming_mappings.contains(&ids.a));
+    // What else connects them stays, and the other mappings of both areas are still there
+    assert!(brain.designer.cortical_areas[&ids.b].1.outgoing_mappings.contains(&ids.c));
+    assert!(brain.designer.cortical_areas[&ids.a].1.incoming_mappings.contains(&ids.d));
+    assert!(brain.has_mapping(ids.b, ids.c) && brain.has_mapping(ids.d, ids.a));
+    assert!(matches!(brain.designer.state, DesignerGenomeState::Running));
+    brain.check_counts();
+    brain.check_visualization();
+
+    // The engine freed the axon bundle: the next one made takes its slot
+    let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout([2, 2, 2]), layout([3, 1, 2]), ()).unwrap().into_enum();
+    let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
+    let data: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<F>> = SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into();
+    let entry = MappingEntryID::new_random();
+    let mapping = CorticalMappingVoxelToVoxelContainer::new(HashMap::from([(entry, CorticalMappingEntryContainer::new(ConnectivityRuleIdentifier::AllToAll, data))]));
+    block_on_thread(brain.designer.insert_mapping_voxel_to_voxel(pair, mapping)).unwrap();
+    block_on_thread(brain.designer.resume_connectome()).unwrap();
+    assert_eq!(*brain.designer.mappings_voxel_to_voxel[&pair].1.axon_bundle_indexes.values().next().unwrap(), old_bundle);
+    brain.check_counts();
+    brain.stop();
+}
+
+#[test]
+fn deleting_a_mapping_of_an_area_onto_itself_and_one_of_two_that_connect_a_pair() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    brain.delete_mapping(ids.c, ids.c).unwrap();
+    assert!(!brain.designer.cortical_areas[&ids.c].1.incoming_mappings.contains(&ids.c));
+    assert!(!brain.designer.cortical_areas[&ids.c].1.outgoing_mappings.contains(&ids.c));
+    // C still has its inputs from B and S, and its output to A
+    assert!(brain.designer.cortical_areas[&ids.c].1.incoming_mappings.contains(&ids.b));
+    assert!(brain.designer.cortical_areas[&ids.c].1.incoming_mappings.contains(&ids.s));
+    assert!(brain.designer.cortical_areas[&ids.c].1.outgoing_mappings.contains(&ids.a));
+    brain.check_counts();
+    // From the power area, and the oldest
+    brain.delete_mapping(ids.power, ids.a).unwrap();
+    brain.check_counts();
+    brain.check_visualization();
+    brain.stop();
+}
+
+#[test]
+fn a_pair_without_a_mapping_is_left_as_it_is_and_the_refusals_change_nothing() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    let unknown = id::<CSTProcessingInterconnect>(99);
+    let before = dump(&brain.designer);
+    // No mapping, as in the old core, which replaced the rules of the pair by none
+    brain.delete_mapping(ids.d, ids.e).unwrap();
+    brain.delete_mapping(ids.a, ids.a).unwrap();
+    assert_eq!(dump(&brain.designer), before);
+    // Memory inputs and the playback of a twin are no mappings that can be deleted yet
+    let cases: Vec<(CorticalIdentifier, CorticalIdentifier, &str)> = vec![
+        (ids.a, unknown, "CorticalAreaNotFound"),
+        (unknown, ids.a, "CorticalAreaNotFound"),
+        (ids.a, ids.memory, "MemoryInputNotEditable"),
+        (ids.s, ids.memory, "MemoryInputNotEditable"),
+        (ids.memory, ids.twin, "MemoryInputNotEditable"),
+    ];
+    for (from, to, name) in cases {
+        let error = brain.delete_mapping(from, to).unwrap_err();
+        assert!(format!("{error:?}").starts_with(name), "{error:?}, wanted {name}");
+        assert_eq!(dump(&brain.designer), before, "{name} changed the genome");
+        assert!(matches!(brain.designer.state, DesignerGenomeState::Running), "{name} left the engine paused");
+    }
+    assert!(brain.is_bursting());
+    brain.check_counts();
+    brain.stop();
+}
+
+#[test]
+fn a_bundle_the_engine_refuses_to_remove_refuses_the_deletion_and_changes_nothing() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    let before = dump(&brain.designer);
+    brain.fates.send(Fate::RefuseBundleRemoval).unwrap();
+    brain.let_the_loop_send_its_own_edit();
+    let error = brain.delete_mapping(ids.b, ids.c).unwrap_err();
+    assert!(matches!(error, DeleteMappingError::EngineRefusedRemoval { .. }), "{error:?}");
+    assert_eq!(dump(&brain.designer), before);
+    assert!(brain.is_bursting());
+    assert!(matches!(brain.designer.state, DesignerGenomeState::Running));
+    // Asked again, the engine has no objection
+    brain.delete_mapping(ids.b, ids.c).unwrap();
+    assert!(!brain.has_mapping(ids.b, ids.c));
+    brain.check_counts();
+    brain.stop();
+}
+
+#[test]
+fn a_corrupted_connectome_refuses_the_deletion_of_a_mapping_from_then_on() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    brain.fates.send(Fate::Corrupt).unwrap();
+    brain.let_the_loop_send_its_own_edit();
+    assert!(matches!(brain.delete_mapping(ids.b, ids.c), Err(DeleteMappingError::Connectome(_))));
+    assert!(brain.designer.is_engine_damaged());
+    let before = dump(&brain.designer);
+    assert!(matches!(brain.delete_mapping(ids.a, ids.b), Err(DeleteMappingError::EngineDamaged)));
+    assert_eq!(dump(&brain.designer), before);
+    brain.stop();
+}
+
+//endregion
+
 //region Resizing
 
 #[test]
@@ -902,6 +1056,20 @@ fn a_brain_with_an_area_deleted_fires_as_one_loaded_without_it() {
     let edited = brain.fires(BURSTS);
     assert!(fresh.len() > 100);
     assert_eq!(difference(&fresh, &edited), (0, 0));
+}
+
+/// A brain with mappings deleted fires as one that was loaded without them
+#[test]
+fn a_brain_with_mappings_deleted_fires_as_one_loaded_without_them() {
+    let fresh = OwnedEngine::new(genome_without_mappings(false, &[2, 4]).0).fires(BURSTS);
+    assert!(fresh.len() > 100, "so little fires that the test shows nothing: {}", fresh.len());
+    assert!(fresh.iter().map(|(_, name, _)| name).collect::<BTreeSet<_>>().len() >= 3, "too few areas fire");
+    let (genome, ids) = genome();
+    let mut brain = OwnedEngine::new(genome);
+    block_on_thread(brain.designer.delete_mapping(ids.c, ids.c)).unwrap();
+    block_on_thread(brain.designer.delete_mapping(ids.c, ids.a)).unwrap();
+    let edited = brain.fires(BURSTS);
+    assert_eq!(difference(&fresh, &edited), (0, 0), "fires missing from and extra in the brain that was edited");
 }
 
 //endregion

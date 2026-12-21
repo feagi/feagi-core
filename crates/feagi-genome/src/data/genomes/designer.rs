@@ -32,11 +32,13 @@ use crate::data::genomes::storage::{GenomeStorage, GenomeStorageLiteOrFull};
 use crate::data::genomes::storage::sealed::GenesisDensity;
 
 mod delete;
+mod mapping_edit;
 mod resize;
 #[cfg(all(test, feature = "std"))]
 mod tests;
 
 pub(crate) use delete::DeleteCorticalAreasError;
+pub(crate) use mapping_edit::DeleteMappingError;
 pub(crate) use resize::{voxel_dimensions, ResizeCorticalAreaError};
 
 pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {

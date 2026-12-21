@@ -187,3 +187,99 @@ fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
     block_on_thread(brain.stop()).expect("the brain server stops");
     brain.join().expect("the brain server did not panic");
 }
+
+/// The call that deletes a mapping, and Power named in requests, against the real server while its bursts run
+#[test]
+fn a_mapping_is_deleted_over_http_and_power_can_be_named_in_a_request() {
+    let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(frequency).export_as_storage_genome_lite();
+    let address = free_address();
+    let mut zenoh = ZenohConfigurationBuilder::new();
+    zenoh.set_ws_server_bind(free_address());
+    let builder = DesignerBrainServerWorkerBuilder {
+        rest_server_socket: address,
+        rest_web_page_access: WebPageAccess::default(),
+        zenoh_configuration: zenoh.build().unwrap(),
+        initial_genome: GenomeStorageLiteOrFull::Lite(genome),
+        run_seed: 0,
+    };
+    let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+    let start = Instant::now();
+    loop {
+        let (status, body) = call(address, "GET", "/v1/burst_engine/status", None);
+        if status == 200 && body["active"] == json!(true) && burst_count(address) > 3 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "the engine never answered: {body}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    const POWER: &str = "X19fcG93ZXI=";
+    let pairs = |address| -> Vec<(String, String)> {
+        let (status, list) = call(address, "GET", "/v1/cortical_mapping/mapping_list", None);
+        assert_eq!(status, 200, "{list}");
+        list["mappings"].as_array().unwrap().iter().map(|pair| (pair[0].as_str().unwrap().to_string(), pair[1].as_str().unwrap().to_string())).collect()
+    };
+    let before = pairs(address);
+    println!("mappings: {before:?}");
+    let (_, from_power) = before.iter().find(|(source, _)| source == POWER).expect("power has a mapping").clone();
+    let (from, to) = before.iter().find(|(source, _)| source != POWER).expect("a mapping between other areas").clone();
+
+    // Power named in a request is read: it answered 400 before
+    let (status, rules) = call(address, "POST", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": POWER, "dst_cortical_area": from_power})));
+    println!("POST mapping_properties (power) {status} {rules}");
+    assert_eq!(status, 200, "{rules}");
+    assert_eq!(rules["rules"].as_array().unwrap().len(), 1);
+    let (status, afferents) = call(address, "POST", "/v1/cortical_mapping/efferents", Some(&json!({"cortical_area": POWER})));
+    assert_eq!(status, 200, "{afferents}");
+    assert_eq!(afferents["cortical_areas"], json!([from_power]));
+
+    // A mapping is deleted, with the reply of the old interface. The old interface names its fields in the URL query
+    let (status, deleted) = call(address, "DELETE", &format!("/v1/cortical_mapping/mapping?src_cortical_area={from}&dst_cortical_area={to}"), None);
+    println!("DELETE mapping {status} {deleted}");
+    assert_eq!(status, 200, "{deleted}");
+    assert_eq!(
+        deleted,
+        json!({"message": format!("Cortical mapping deleted from {from} to {to}"), "src_cortical_area": from, "dst_cortical_area": to, "synapse_count": 0})
+    );
+    let after = pairs(address);
+    assert_eq!(after.len() + 1, before.len());
+    assert!(!after.contains(&(from.clone(), to.clone())) && after.contains(&(POWER.to_string(), from_power.clone())));
+    let (status, rules) = call(address, "POST", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to})));
+    assert_eq!((status, &rules), (200, &json!({"rules": []})));
+    assert_visualization_follows_areas(address);
+    assert_bursting(address);
+
+    // A pair that has no mapping is answered as a deleted one, as in the old interface, and changes nothing
+    let (status, again) = call(address, "DELETE", "/v1/cortical_mapping/mapping", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to})));
+    println!("DELETE mapping (again) {status} {again}");
+    assert_eq!((status, again["synapse_count"].clone()), (200, json!(0)));
+    assert_eq!(pairs(address), after);
+
+    // An area that does not exist
+    let unknown = "AQDIAAMEBcg=";
+    for body in [json!({"src_cortical_area": unknown, "dst_cortical_area": to}), json!({"src_cortical_area": from, "dst_cortical_area": unknown})] {
+        let (status, error) = call(address, "DELETE", "/v1/cortical_mapping/mapping", Some(&body));
+        println!("DELETE mapping (unknown area) {status} {error}");
+        assert_eq!((status, &error), (400, &json!("CorticalAreaNotFound")));
+        assert_eq!(pairs(address), after);
+    }
+
+    // The query form with an unknown area or a missing field
+    let (status, error) = call(address, "DELETE", &format!("/v1/cortical_mapping/mapping?src_cortical_area={unknown}&dst_cortical_area={to}"), None);
+    assert_eq!((status, &error), (400, &json!("CorticalAreaNotFound")));
+    let (status, error) = call(address, "DELETE", &format!("/v1/cortical_mapping/mapping?src_cortical_area={from}"), None);
+    println!("DELETE mapping (query, missing field) {status} {error}");
+    assert_eq!(status, 400);
+    assert_eq!(pairs(address), after);
+
+    // Power as the source of the mapping that goes
+    let (status, deleted) = call(address, "DELETE", "/v1/cortical_mapping/mapping", Some(&json!({"src_cortical_area": POWER, "dst_cortical_area": from_power})));
+    println!("DELETE mapping (power) {status} {deleted}");
+    assert_eq!(status, 200, "{deleted}");
+    assert_eq!(deleted["message"], format!("Cortical mapping deleted from {POWER} to {from_power}"));
+    assert!(pairs(address).iter().all(|(source, _)| source != POWER));
+    assert_bursting(address);
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}

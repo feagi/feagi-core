@@ -185,7 +185,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Whether a mapping, a memory input or the playback of a twin leads from one area to the other
-    fn is_connected(&self, from: &CorticalIdentifier, to: &CorticalIdentifier) -> bool {
+    pub(super) fn is_connected(&self, from: &CorticalIdentifier, to: &CorticalIdentifier) -> bool {
         self.mappings_voxel_to_voxel.contains_key(&CorticalMappingVoxelToVoxelIdentifier { source: *from, destination: *to })
             || self.memory_inputs.iter().any(|(input_id, input)| (input_id.source == *from && input_id.memory == *to) || (input_id.memory == *from && input.twin == Some(*to)))
     }

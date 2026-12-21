@@ -340,6 +340,18 @@ impl RealBrain {
     }
 }
 
+impl RealBrain {
+    /// Deletes the mapping between two areas, by their base 64 IDs
+    pub fn delete_mapping(&mut self, from: &str, to: &str) -> Result<serde_json::Value, serde_json::Value> {
+        let request = CorticalMappingRequests::DeleteMapping(DeleteMappingFeagiRequestMessage {
+            src_cortical_area: from.parse::<CorticalIdentifierBase64>().unwrap(),
+            dst_cortical_area: to.parse::<CorticalIdentifierBase64>().unwrap(),
+        });
+        let CorticalMappingResponses::DeleteMapping(result) = block_on_thread(self.requesters.cortical_mapping.make_request(request)).unwrap() else { panic!("wrong response") };
+        as_json(result)
+    }
+}
+
 fn as_json<T: serde::Serialize, E: serde::Serialize>(result: Result<T, E>) -> Result<serde_json::Value, serde_json::Value> {
     result.map(|reply| serde_json::to_value(reply).unwrap()).map_err(|error| serde_json::to_value(error).unwrap())
 }
