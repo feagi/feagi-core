@@ -59,7 +59,7 @@ fn servo_of(group: usize, voxels: u32) -> CorticalUnitSpawnRequest {
         .expect("a servo has an area 0")
 }
 
-fn frame_of(connection: &Connection, sequence: u32, areas: &[(usize, Vec<(u32, f32)>)]) -> Vec<u8> {
+pub fn frame_of(connection: &Connection, sequence: u32, areas: &[(usize, Vec<(u32, f32)>)]) -> Vec<u8> {
     let voxels = areas.iter().map(|(_, voxels)| voxels.len()).sum::<usize>();
     let mut buffer = vec![0; SENSOR_HEADER_BYTES + areas.len() * AREA_HEADER_BYTES + voxels * VOXEL_BYTES];
     let header = SensorHeader {
@@ -77,7 +77,7 @@ fn frame_of(connection: &Connection, sequence: u32, areas: &[(usize, Vec<(u32, f
 }
 
 /// What fired in the burst after the one that used the frame: the numbers of the areas, and the places and strengths in them
-fn fired_after(connection: &Connection, sequence: u32) -> Vec<(usize, Vec<(u32, f32)>)> {
+pub fn fired_after(connection: &Connection, sequence: u32) -> Vec<(usize, Vec<(u32, f32)>)> {
     let start = Instant::now();
     let mut used_in = None;
     while start.elapsed() < LIMIT {
@@ -146,10 +146,11 @@ fn a_second_program_is_refused_for_every_kind_of_sensor() {
     stop_brain(brain);
 }
 
-/// They need rules for frames that come together, which are not there yet
+/// They need rules for frames that come together, or for how their values are written, which are not there yet
 #[test]
-fn sensors_that_can_not_be_connected_yet_are_refused() {
+fn units_that_can_not_be_connected_yet_are_refused() {
     let of = |kind| CorticalUnitSpawnRequest::new(Unit::Sensor(kind));
+    let motor = |kind| CorticalUnitSpawnRequest::new(Unit::Motor(kind));
     let units = [
         of(SensorUnit::MiscInput).with_frames(Frames::Incremental),
         of(SensorUnit::SimpleVision).with_frames(Frames::Incremental),
@@ -157,6 +158,13 @@ fn sensors_that_can_not_be_connected_yet_are_refused() {
         of(SensorUnit::TextInput),
         of(SensorUnit::AudioInput),
         of(SensorUnit::MidiInput),
+        motor(MotorUnit::MiscOutput).with_frames(Frames::Incremental),
+        motor(MotorUnit::SimpleVisionOutput).with_frames(Frames::Incremental),
+        motor(MotorUnit::TextOutput),
+        motor(MotorUnit::PoseEstimation),
+        motor(MotorUnit::AudioOutput),
+        motor(MotorUnit::MidiOutput),
+        motor(MotorUnit::DigitalGpioOutput),
     ];
     let address = free_address();
     let brain = start_brain_with_genome(address, free_address(), connected_genome(BURSTS_PER_SECOND, &units, &[]));

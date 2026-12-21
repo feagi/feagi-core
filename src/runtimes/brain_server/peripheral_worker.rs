@@ -24,7 +24,7 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::{
     BurstLoopState, BurstOutput, BurstOutputArea, BurstOutputChoice, NeuronSignal, PeripheralNeuronIo, WatchedArea,
 };
-use feagi_genome::basis::cortical_unit::UnitAreaRole;
+use feagi_genome::basis::cortical_unit::{AreaCoding, UnitArea, UnitAreaRole};
 use feagi_genome::genome_worker::genome_server::unit_areas::{
     FoundStimulatedArea, FoundUnitArea, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind,
     UnitAreasRequester,
@@ -44,7 +44,7 @@ use feagi_pns::registry::{is_newer, AgentArea, AgentRegistry, AreaDirection, Reg
 use std::collections::VecDeque;
 use std::time::Instant;
 
-/// Of every voxel that fired. The areas that can be connected so far only care if one did
+/// Of every voxel that fired in an area that only cares if one did
 const STRENGTH: f32 = 1.0;
 
 /// How many frames of all agents can wait for this worker. Newer ones are dropped when it is full
@@ -72,6 +72,8 @@ struct AreaLink<FIQ: FeagiIndexQuantization> {
     engine_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     layout: NeuronLayoutVoxel<FIQ>,
     is_held_for_a_burst: bool,
+    /// If its agent gets the charge every neuron fired with, and not only that it fired
+    has_strengths: bool,
 }
 
 impl<FIQ: FeagiIndexQuantization> AreaLink<FIQ> {
@@ -406,6 +408,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                     engine_index: area.engine_index,
                     layout: area.layout,
                     is_held_for_a_burst: area.unit_area.hold_last_frame(),
+                    has_strengths: has_strengths(&area.unit_area),
                 },
             })
             .chain(stimulated_links)
@@ -596,21 +599,30 @@ fn stimulated_link<FIQ: FeagiIndexQuantization>(area: FoundStimulatedArea<FIQ>) 
             engine_index: area.engine_index,
             layout: area.layout,
             is_held_for_a_burst: false,
+            has_strengths: false,
+        },
+    }
+}
+
+/// If the values of an area of a motor are in the charge its neurons fire with. Of the others it is only which one fired
+fn has_strengths(unit_area: &UnitArea) -> bool {
+    match unit_area.role() {
+        UnitAreaRole::Sensor { .. } => false,
+        UnitAreaRole::Motor { .. } => match unit_area.coding() {
+            AreaCoding::Boolean | AreaCoding::Percentage { .. } => false,
+            AreaCoding::Picture { .. } | AreaCoding::Grid { .. } | AreaCoding::Pose { .. } => true,
         },
     }
 }
 
 /// Collects the motor areas of all agents, each once
-fn watch_motors<FIQ: FeagiIndexQuantization>(
-    agents: &[RegisteredAgent<AreaLink<FIQ>>],
-    watched: &mut Vec<WatchedArea<FIQ>>,
-) {
+fn watch_motors<FIQ: FeagiIndexQuantization>(agents: &[RegisteredAgent<AreaLink<FIQ>>], watched: &mut Vec<WatchedArea<FIQ>>) {
     let areas = agents.iter().flat_map(|agent| agent.areas());
     for area in areas.filter(|area| area.direction == AreaDirection::Motor) {
         if !watched.iter().any(|watched| watched.area == area.link.engine_index) {
             watched.push(WatchedArea {
                 area: area.link.engine_index,
-                with_charges: false,
+                with_charges: area.link.has_strengths,
             });
         }
     }
@@ -642,14 +654,17 @@ fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
     const FITS: &str = "the buffer fits all that fired for every area";
     let mut writer = FrameWriter::new_brain(buffer, header).expect(FITS);
     let mut fired = output.fired.as_slice();
+    let mut charges = output.charges.as_slice();
     for BurstOutputArea {
         area: engine_index,
         number_fired,
-        ..
+        has_charges,
     } in &output.areas
     {
         let (of_area, rest) = fired.split_at(*number_fired);
         fired = rest;
+        let (charges_of_area, rest) = charges.split_at(if *has_charges { *number_fired } else { 0 });
+        charges = rest;
         if of_area.is_empty() {
             continue;
         }
@@ -659,9 +674,10 @@ fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
             .filter(|(_, area)| area.direction == AreaDirection::Motor && area.link.engine_index == *engine_index);
         for (number, area) in of_agent {
             writer.start_area(number as u16).expect(FITS);
-            for neuron in of_area {
+            let strengths = charges_of_area.iter().copied().chain(core::iter::repeat(STRENGTH));
+            for (neuron, strength) in of_area.iter().zip(strengths) {
                 if let Some(place) = area.link.place_of(area.size, neuron) {
-                    writer.write_voxel(place, STRENGTH).expect(FITS);
+                    writer.write_voxel(place, strength).expect(FITS);
                 }
             }
         }

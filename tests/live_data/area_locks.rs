@@ -12,25 +12,29 @@ use std::io::{Read, Write};
 /// Longer than a registration takes to end, so that an area that is free after it was never locked for good
 const STAYS_LOCKED_FOR: Duration = Duration::from_millis(500);
 
-struct Brain {
-    zenoh: SocketAddr,
+pub struct Brain {
+    pub zenoh: SocketAddr,
     rest: SocketAddr,
     worker: DesignerBrainServerWorker,
 }
 
 impl Brain {
     fn start() -> Self {
+        Self::start_with_genome(sensor_to_motor_genome(BURSTS_PER_SECOND))
+    }
+
+    pub fn start_with_genome(genome: GenomeStorageLiteOrFull<Fiq>) -> Self {
         let (zenoh, rest) = (free_address(), free_address());
-        let worker = start_brain_with_rest(zenoh, rest);
+        let worker = start_brain_with_genome(zenoh, rest, genome);
         Self { zenoh, rest, worker }
     }
 
-    fn stop(self) {
+    pub fn stop(self) {
         stop_brain(self.worker);
     }
 
     /// The status and the body of the reply
-    fn call(&self, method: &str, path: &str, body: &str) -> (u16, String) {
+    pub fn call(&self, method: &str, path: &str, body: &str) -> (u16, String) {
         let mut stream = TcpStream::connect(self.rest).expect("the server accepts connections");
         write!(
             stream,
@@ -58,7 +62,7 @@ impl Brain {
         self.area_of_type("IPU")
     }
 
-    fn motor(&self) -> String {
+    pub fn motor(&self) -> String {
         self.area_of_type("OPU")
     }
 
