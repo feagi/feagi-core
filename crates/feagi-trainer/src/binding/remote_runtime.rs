@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfiguration, ZenohConfigurationBuilder};
-use feagi_io_units::CorticalUnitSpawnRequest;
+use feagi_io_units::{CorticalUnitSpawnRequest, Unit};
 use feagi_pns::connection::{Connection, ConnectionError};
 use feagi_pns::frames::{areas_bytes, place_of, FrameWriter, SensorHeader, SENSOR_HEADER_BYTES};
 use feagi_pns::registration::{
@@ -51,6 +51,9 @@ const LOOKS_PER_BURST: u32 = 8;
 
 /// A sensor frame that this many bursts didn't use got lost, and is sent again.
 const BURSTS_UNTIL_SENT_AGAIN: u64 = 5;
+
+/// How often a sample is presented again because a burst had no input.
+const MOST_INTERRUPTIONS: u32 = 10;
 
 /// A running brain that sends nothing for this many burst periods is gone.
 const SILENT_BURSTS: u32 = 5;
@@ -106,6 +109,7 @@ pub struct RemoteFeagiRuntime {
     /// The areas of the last sample, without voxels. Sent when a silence step follows, because
     /// an area that holds its last frame would repeat it for one more burst.
     silence: Option<VoxelFrame>,
+    samples_interrupted: u32,
     /// When the last brain frame came, or `None` before the first.
     last_heard: Option<Instant>,
     registered_at: Instant,
@@ -202,20 +206,46 @@ fn rt<E: Display>(error: E) -> TrainerError {
     TrainerError::Runtime(error.to_string())
 }
 
-/// What a step does, in order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StepAction {
-    PublishHeld,
-    WaitOneBurst,
+/// Counts the bursts a sample is presented for. After a burst without input it starts again.
+#[derive(Debug)]
+struct Presentation {
+    bursts_wanted: u32,
+    bursts_presented: u32,
+    interruptions: u32,
 }
 
-/// The actions of a step of `ticks` bursts. The held frame is sent again before every burst after
-/// the first, whose copy `submit_sensory` has sent. Without a held frame the step only waits.
-fn step_actions(holds_frame: bool, ticks: u32) -> impl Iterator<Item = StepAction> {
-    (0..ticks).flat_map(move |tick| {
-        let publish = (holds_frame && tick > 0).then_some(StepAction::PublishHeld);
-        publish.into_iter().chain(std::iter::once(StepAction::WaitOneBurst))
-    })
+impl Presentation {
+    fn new(bursts_wanted: u32) -> Self {
+        Self {
+            bursts_wanted,
+            bursts_presented: 0,
+            interruptions: 0,
+        }
+    }
+
+    fn is_done(&self) -> bool {
+        self.bursts_presented >= self.bursts_wanted
+    }
+
+    /// `submit_sensory` has sent the frame for the first burst.
+    fn has_to_send(&self) -> bool {
+        self.bursts_presented > 0
+    }
+
+    /// A burst used the frame. If bursts before it had no input, it is the first one again.
+    fn note_burst(&mut self, was_interrupted: bool) {
+        self.bursts_presented += 1;
+        if was_interrupted {
+            self.interruptions += 1;
+            if !self.is_given_up() {
+                self.bursts_presented = 1;
+            }
+        }
+    }
+
+    fn is_given_up(&self) -> bool {
+        self.interruptions > MOST_INTERRUPTIONS
+    }
 }
 
 /// The registered areas, and the buffer a sensor frame is written into.
@@ -355,7 +385,12 @@ impl RemoteFeagiRuntime {
             .map_err(|error| TrainerError::Config(format!("agent name '{}': {error}", config.agent_name)))?;
         let area_bytes = check_units(&config.units).map_err(|error| TrainerError::Config(error.to_string()))?;
         let area_bytes = usize::try_from(area_bytes).map_err(rt)?;
-        let units: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT> = config.units.iter().copied().collect();
+        // Every sensor holds its last frame for a burst, or a copy that is one burst late leaves a gap
+        let hold = |unit: &CorticalUnitSpawnRequest| match unit.unit() {
+            Unit::Sensor(_) => unit.with_hold_last_frame(true),
+            Unit::Motor(_) => *unit,
+        };
+        let units: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT> = config.units.iter().map(hold).collect();
         let rewards = LiveRewards::new(config.reward_channels, config.reward_targets)?;
 
         let deadline = Instant::now() + config.registration_timeout;
@@ -392,6 +427,7 @@ impl RemoteFeagiRuntime {
             last_sequence: 0,
             held_sensory: None,
             silence: None,
+            samples_interrupted: 0,
             last_heard: None,
             registered_at: Instant::now(),
             burst_period: config.burst_period,
@@ -403,6 +439,12 @@ impl RemoteFeagiRuntime {
     /// How many rewards never reached the brain, as the frame they went with got lost.
     pub fn rewards_lost(&self) -> u32 {
         self.rewards.lost
+    }
+
+    /// How many samples had bursts without input until the end, as their frames kept coming too late.
+    /// The computer or the connection is too slow for the brain's refresh rate then.
+    pub fn samples_interrupted(&self) -> u32 {
+        self.samples_interrupted
     }
 
     /// The session number FEAGI gave at registration.
@@ -527,15 +569,19 @@ impl RemoteFeagiRuntime {
         }
     }
 
-    /// Presents the submitted frame for `ticks` bursts.
+    /// Presents the submitted frame for `ticks` bursts without a gap. If a copy came too late and a
+    /// burst had no input, the bursts are counted from that copy on again.
     fn step_with(&mut self, held: &HeldFrame, ticks: u32) -> Result<(), TrainerError> {
         let mut sequence = held.sequence;
-        for action in step_actions(true, ticks) {
-            match action {
-                StepAction::PublishHeld => sequence = self.publish(&held.frame)?,
-                StepAction::WaitOneBurst => self.wait_until_used(&held.frame, sequence)?,
+        let mut presentation = Presentation::new(ticks);
+        while !presentation.is_done() {
+            if presentation.has_to_send() {
+                sequence = self.publish(&held.frame)?;
             }
+            self.wait_until_used(&held.frame, sequence)?;
+            presentation.note_burst(self.watch.take_interruption());
         }
+        self.samples_interrupted += u32::from(presentation.is_given_up());
         Ok(())
     }
 
@@ -546,7 +592,7 @@ impl RemoteFeagiRuntime {
         if ticks > 0 && self.rewards.is_waiting() {
             silence.get_or_insert_default();
         }
-        for _burst in step_actions(false, ticks) {
+        for _burst in 0..ticks {
             match silence.take() {
                 Some(frame) => {
                     let sequence = self.publish(&frame)?;
@@ -608,34 +654,38 @@ mod tests {
     use super::*;
 
     /// The actions of one step as text: `P` = publish, `W` = wait one burst.
-    fn events(holds_frame: bool, ticks: u32) -> String {
-        step_actions(holds_frame, ticks)
-            .map(|action| match action {
-                StepAction::PublishHeld => 'P',
-                StepAction::WaitOneBurst => 'W',
-            })
-            .collect()
+    /// Whether each burst sends the frame first. `interrupted` says it for the bursts in order.
+    fn sends(ticks: u32, interrupted: &[bool]) -> (Vec<bool>, Presentation) {
+        let mut presentation = Presentation::new(ticks);
+        let mut interrupted = interrupted.iter().copied();
+        let mut sends = Vec::new();
+        while !presentation.is_done() {
+            sends.push(presentation.has_to_send());
+            presentation.note_burst(interrupted.next().unwrap_or(false));
+        }
+        (sends, presentation)
     }
 
     #[test]
-    fn held_frame_is_present_on_every_burst_of_the_step() {
-        // submit_sensory covers burst 1; the step sends it again before bursts 2..=ticks.
-        assert_eq!(events(true, 4), "WPWPWPW");
+    fn a_frame_is_sent_for_every_burst_of_the_step() {
+        assert!(sends(0, &[]).0.is_empty());
+        assert_eq!(sends(1, &[]).0, [false]);
+        assert_eq!(sends(4, &[]).0, [false, true, true, true]);
     }
 
     #[test]
-    fn single_tick_step_publishes_nothing_extra() {
-        assert_eq!(events(true, 1), "W");
+    fn an_interrupted_sample_gets_all_its_bursts_without_a_gap() {
+        // Interrupted before the third burst, which counts as the first of three
+        let (sends, presentation) = sends(3, &[false, false, true]);
+        assert_eq!(sends.len(), 5);
+        assert!(!presentation.is_given_up());
     }
 
     #[test]
-    fn silence_step_without_held_frame_only_waits() {
-        assert_eq!(events(false, 3), "WWW");
-    }
-
-    #[test]
-    fn zero_ticks_does_nothing() {
-        assert_eq!(events(true, 0), "");
+    fn a_sample_that_is_interrupted_again_and_again_ends() {
+        let (sends, presentation) = sends(3, &[true; 100]);
+        assert_eq!(sends.len(), MOST_INTERRUPTIONS as usize + 2);
+        assert!(presentation.is_given_up());
     }
 
     /// One Count Input unit in group 2 with one area of 3 channels and depth 4.

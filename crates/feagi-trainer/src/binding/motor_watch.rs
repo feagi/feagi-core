@@ -5,6 +5,10 @@
 //! an output when a motor area fired in it, or when it is the first silent one after firing. The
 //! newest output wins. Bursts from before the submitted sensor frame was used don't count, so a
 //! sample never gets the answer to an earlier one.
+//!
+//! A sensor frame lasts [`BURSTS_OF_A_FRAME`] bursts. If the next one comes later, the brain got no
+//! input in between. Silence that follows from that says nothing about the sample, so it doesn't
+//! replace an answer, and the sample counts as interrupted.
 
 use feagi_pns::frames::{BrainHeader, BrainState};
 use feagi_pns::registry::is_newer;
@@ -12,12 +16,23 @@ use feagi_pns::registry::is_newer;
 use crate::binding::voxel_frame::VoxelFrame;
 use crate::error::TrainerError;
 
+/// How many bursts use a sensor frame if no newer one comes: its own, and one more, as every sensor
+/// of a run holds its last frame.
+const BURSTS_OF_A_FRAME: u32 = 2;
+
 /// Follows the frames of one brain.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MotorWatch {
     bursts_seen: u64,
     paused: bool,
     newest_used: Option<u32>,
+    /// The first burst that used it.
+    newest_used_since: u32,
+    newest_burst: u32,
+    /// If the sample that is presented now had a burst without input.
+    was_interrupted: bool,
+    /// If its answer was taken already.
+    was_answered: bool,
     /// The first sensor frame of the sample that is presented now.
     counts_from: Option<u32>,
     was_firing: bool,
@@ -42,20 +57,44 @@ impl MotorWatch {
             BrainState::Unknown => return Err(TrainerError::Runtime("FEAGI reports a state this Trainer doesn't know".to_string())),
         }
         self.bursts_seen += 1;
-        self.newest_used = header.newest_sensor_frame;
+        self.note_input(header);
         let fired = !motor.is_empty();
         let counts = self.counts_from.is_none_or(|first| self.has_used(first));
-        if counts && (fired || self.was_firing) {
+        // The burst before this one had no input, so this silence is no answer
+        let had_input = self.newest_used.is_none() || header.burst.wrapping_sub(self.newest_used_since) <= BURSTS_OF_A_FRAME;
+        let has_answer = !self.was_answered && self.output.as_ref().is_some_and(|output| !output.is_empty());
+        if counts && (fired || (self.was_firing && (had_input || !has_answer))) {
             self.output = Some(motor);
         }
         self.was_firing = fired;
         Ok(())
     }
 
+    fn note_input(&mut self, header: &BrainHeader) {
+        if self.newest_used != header.newest_sensor_frame {
+            let is_same_sample = self.counts_from.is_some_and(|first| self.has_used(first));
+            if is_same_sample && header.burst.wrapping_sub(self.newest_used_since) > BURSTS_OF_A_FRAME {
+                self.was_interrupted = true;
+            }
+            self.newest_used = header.newest_sensor_frame;
+            // If brain frames got lost, one of those bursts may have been the first to use it
+            self.newest_used_since = self.newest_burst.wrapping_add(1);
+        }
+        self.newest_burst = header.burst;
+    }
+
     /// From here on, only bursts that used sensor frame `sequence` or a newer one count.
     pub(crate) fn begin_sample(&mut self, sequence: u32) {
         self.counts_from = Some(sequence);
         self.output = None;
+        self.was_interrupted = false;
+        self.was_answered = false;
+    }
+
+    /// Whether the sample had a burst without input since this was last asked. The newest sensor
+    /// frame came after it.
+    pub(crate) fn take_interruption(&mut self) -> bool {
+        core::mem::take(&mut self.was_interrupted)
     }
 
     /// Whether a burst has used sensor frame `sequence` or a newer one.
@@ -74,7 +113,9 @@ impl MotorWatch {
 
     /// The newest output, once.
     pub(crate) fn take_output(&mut self) -> Option<VoxelFrame> {
-        self.output.take()
+        let output = self.output.take();
+        self.was_answered |= output.is_some();
+        output
     }
 }
 
@@ -138,6 +179,60 @@ mod tests {
         watch.note(&header(3, Some(5)), firing(3)).unwrap();
         assert!(watch.has_used(5));
         assert_eq!(watch.take_output(), Some(firing(3)));
+    }
+
+    #[test]
+    fn a_sample_is_interrupted_when_its_next_frame_comes_too_late() {
+        let mut watch = MotorWatch::default();
+        watch.note(&header(1, Some(4)), firing(1)).unwrap();
+        watch.begin_sample(5);
+        // The frame of the sample before was used long ago, which is no interruption
+        for burst in 2..9 {
+            watch.note(&header(burst, Some(4)), firing(1)).unwrap();
+        }
+        watch.note(&header(9, Some(5)), firing(1)).unwrap();
+        watch.note(&header(10, Some(5)), firing(2)).unwrap();
+        watch.note(&header(11, Some(6)), firing(2)).unwrap();
+        assert!(!watch.take_interruption());
+        watch.note(&header(12, Some(6)), firing(2)).unwrap();
+        watch.note(&header(13, Some(6)), firing(2)).unwrap();
+        watch.note(&header(14, Some(7)), VoxelFrame::new()).unwrap();
+        assert!(watch.take_interruption());
+        assert!(!watch.take_interruption());
+    }
+
+    #[test]
+    fn a_burst_nobody_heard_of_does_not_hide_an_interruption() {
+        let mut watch = MotorWatch::default();
+        watch.begin_sample(5);
+        watch.note(&header(1, None), VoxelFrame::new()).unwrap();
+        // Burst 2 may have used it first
+        watch.note(&header(3, Some(5)), firing(1)).unwrap();
+        watch.note(&header(4, Some(5)), firing(1)).unwrap();
+        watch.note(&header(5, Some(6)), firing(1)).unwrap();
+        assert!(watch.take_interruption());
+    }
+
+    #[test]
+    fn silence_after_the_input_ended_does_not_replace_the_answer() {
+        let mut watch = MotorWatch::default();
+        watch.begin_sample(5);
+        watch.note(&header(1, Some(5)), VoxelFrame::new()).unwrap();
+        watch.note(&header(2, Some(5)), firing(1)).unwrap();
+        watch.note(&header(3, Some(5)), firing(1)).unwrap();
+        watch.note(&header(4, Some(5)), VoxelFrame::new()).unwrap();
+        assert_eq!(watch.take_output(), Some(firing(1)));
+
+        // Once the answer was taken, silence ends the firing that goes on after it
+        watch.note(&header(5, Some(5)), firing(1)).unwrap();
+        watch.note(&header(6, Some(5)), VoxelFrame::new()).unwrap();
+        assert_eq!(watch.take_output(), Some(VoxelFrame::new()));
+
+        // But it does while there is input: the brain went silent by itself
+        watch.begin_sample(6);
+        watch.note(&header(7, Some(6)), firing(1)).unwrap();
+        watch.note(&header(8, Some(6)), VoxelFrame::new()).unwrap();
+        assert_eq!(watch.take_output(), Some(VoxelFrame::new()));
     }
 
     #[test]
