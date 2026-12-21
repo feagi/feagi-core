@@ -5,7 +5,7 @@
 
 use crate::connection::{Connection, ConnectionError};
 use crate::frames::{place_of, BrainHeader, BrainState, FrameAreas, FrameError, FrameWriter, SensorHeader, SENSOR_HEADER_BYTES};
-use crate::registration::{check_units, AcceptedRegistration, FeagiAgentIdentifier, UnitsError, MAX_UNITS_OF_AGENT};
+use crate::registration::{check_units, AcceptedRegistration, FeagiAgentIdentifier, StimulatedAreas, UnitsError, MAX_UNITS_OF_AGENT};
 use crate::registry::is_newer;
 use crate::safe_stop::SafeStop;
 use core::time::Duration;
@@ -554,7 +554,7 @@ impl FeagiAgent {
         if !matches!(self.link, Link::Down { next_attempt: Some(at) } if now >= at) {
             return None;
         }
-        match Connection::open(self.zenoh_config.clone(), &self.agent_id, &self.requests) {
+        match Connection::open(self.zenoh_config.clone(), &self.agent_id, &self.requests, &StimulatedAreas::new()) {
             Ok(connection) => {
                 self.take_over(connection.registration().clone());
                 self.link = Link::Up {

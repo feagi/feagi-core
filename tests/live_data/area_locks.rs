@@ -1,9 +1,10 @@
 //! An area can't be deleted while an agent uses it, and can be as soon as none does, however the registration ended
 
 use super::*;
+use feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
 use feagi_pns::keys::registration_key;
-use feagi_pns::registration::AgentRegistrationRequest;
+use feagi_pns::registration::{AgentRegistrationRequest, StimulatedAreas};
 use feagi_pns::registry::MAX_AGENTS;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -183,7 +184,7 @@ fn an_agent_too_many_locks_nothing() {
         let mut node = [7; 8];
         node[0] = number as u8;
         let units = heapless::Vec::from_slice(&[unit]).unwrap();
-        let request = AgentRegistrationRequest::new(id(&number.to_string()), FeagiNodeID::from_id_bytes(node), units);
+        let request = AgentRegistrationRequest::new(id(&number.to_string()), FeagiNodeID::from_id_bytes(node), units, StimulatedAreas::new());
         let mut buffer = [0; 1024];
         let payload = request.write(&mut buffer).unwrap().to_vec();
         let key = registration_key(brain_node).as_str().to_owned();
@@ -205,6 +206,18 @@ fn an_agent_too_many_locks_nothing() {
     brain.assert_gets_free(&sensor);
     block_on_thread(worker.stop()).unwrap();
     worker.join().unwrap();
+    brain.stop();
+}
+
+#[test]
+fn a_stimulated_area_is_locked_until_the_agent_left() {
+    let brain = Brain::start();
+    let sensor = brain.sensor();
+    let id = CorticalIdentifier::from(CorticalIdentifierBase64::try_from(sensor.as_str()).unwrap());
+    let agent = stimulating_connection(brain.zenoh, "stimulates", &[], &[id.to_bytes()]).unwrap();
+    brain.assert_stays_locked(&sensor);
+    agent.close();
+    brain.assert_gets_free(&sensor);
     brain.stop();
 }
 

@@ -9,13 +9,22 @@ use serde::{Deserialize, Serialize};
 pub const MAX_UNITS_OF_AGENT: usize = 32;
 pub const MAX_AREAS_OF_AGENT: usize = 96;
 
+/// How many areas an agent can stimulate besides the ones of its units
+pub const MAX_STIMULATED_AREAS_OF_AGENT: usize = 16;
+
 /// Of all areas of an agent together. Keeps a frame below 17 megabytes
 pub const MAX_VOXELS_OF_AGENT: u64 = 2_000_000;
 
 /// No request or reply is longer. A unit takes at most 170 bytes and an area at most 20
 pub const MAX_REGISTRATION_BYTES: usize = 6 * 1024;
 
-const _: () = assert!(MAX_REGISTRATION_BYTES > MAX_UNITS_OF_AGENT * (MAX_AREAS * 16 + 26) + 64);
+const _: () =
+    assert!(MAX_REGISTRATION_BYTES > MAX_UNITS_OF_AGENT * (MAX_AREAS * 16 + 26) + MAX_STIMULATED_AREAS_OF_AGENT * size_of::<CorticalIdBytes>() + 64);
+
+/// The ID of a cortical area, as the brain writes it
+pub type CorticalIdBytes = [u8; 8];
+
+pub type StimulatedAreas = heapless::Vec<CorticalIdBytes, MAX_STIMULATED_AREAS_OF_AGENT>;
 
 /// A human-readable identifier of an agent instance. Up to 16 characters, none of `/ * $ ? #`
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -68,6 +77,9 @@ pub struct AgentRegistrationRequest {
     pub agent_id: FeagiAgentIdentifier,
     pub agent_node_id: FeagiNodeID,
     pub units: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
+    /// Areas of any kind that the agent wants to give extra charge now and then, like a reward. What several agents give
+    /// the same area adds up
+    pub stimulated_areas: StimulatedAreas,
 }
 
 impl AgentRegistrationRequest {
@@ -75,12 +87,14 @@ impl AgentRegistrationRequest {
         agent_id: FeagiAgentIdentifier,
         agent_node_id: FeagiNodeID,
         units: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
+        stimulated_areas: StimulatedAreas,
     ) -> Self {
         Self {
             version: FRAME_VERSION,
             agent_id,
             agent_node_id,
             units,
+            stimulated_areas,
         }
     }
 
@@ -98,13 +112,14 @@ impl AgentRegistrationRequest {
         if !rest.is_empty() {
             return Err(RegistrationRefusal::Unreadable);
         }
-        check_units(&request.units).map_err(|error| match error {
-            UnitsError::NoUnits => RegistrationRefusal::NoUnits,
-            UnitsError::Unit { unit, .. } => RegistrationRefusal::UnitRefused { unit },
-            UnitsError::TooManyAreas => RegistrationRefusal::TooManyAreas,
-            UnitsError::TooManyVoxels => RegistrationRefusal::TooManyVoxels,
-        })?;
-        Ok(request)
+        match check_units(&request.units) {
+            Ok(_) => Ok(request),
+            Err(UnitsError::NoUnits) if !request.stimulated_areas.is_empty() => Ok(request),
+            Err(UnitsError::NoUnits) => Err(RegistrationRefusal::NoUnits),
+            Err(UnitsError::Unit { unit, .. }) => Err(RegistrationRefusal::UnitRefused { unit }),
+            Err(UnitsError::TooManyAreas) => Err(RegistrationRefusal::TooManyAreas),
+            Err(UnitsError::TooManyVoxels) => Err(RegistrationRefusal::TooManyVoxels),
+        }
     }
 
     pub fn write<'a>(&self, buffer: &'a mut [u8]) -> Result<&'a [u8], postcard::Error> {
@@ -165,6 +180,16 @@ pub struct AcceptedRegistration {
     /// In every frame of this registration
     pub session: NonZeroU32,
     pub areas: heapless::Vec<RegisteredArea, MAX_AREAS_OF_AGENT>,
+    /// The sizes of the stimulated areas, in the order of the request. In the frames their numbers go on after `areas`
+    pub stimulated_areas: heapless::Vec<[u32; 3], MAX_STIMULATED_AREAS_OF_AGENT>,
+}
+
+impl AcceptedRegistration {
+    /// The number in the frames of a stimulated area, by its place in the request
+    pub fn number_of_stimulated_area(&self, place: usize) -> Option<u16> {
+        let is_there = place < self.stimulated_areas.len();
+        is_there.then(|| u16::try_from(self.areas.len() + place).ok()).flatten()
+    }
 }
 
 /// A brain's reply to a registration request
@@ -182,7 +207,7 @@ pub enum RegistrationRefusal {
     UnknownVersion { supported: u8 },
     #[error("The request can't be read")]
     Unreadable,
-    #[error("The request has no units")]
+    #[error("The request has neither units nor areas to stimulate")]
     NoUnits,
     #[error("The brain is not ready yet")]
     BrainNotReady,
@@ -190,7 +215,7 @@ pub enum RegistrationRefusal {
     TooManyAgents,
     #[error("The units have too many areas")]
     TooManyAreas,
-    #[error("The units have too many voxels")]
+    #[error("The areas have too many voxels")]
     TooManyVoxels,
     #[error("Unit {unit} asks for something its kind does not allow")]
     UnitRefused { unit: u8 },
@@ -203,4 +228,9 @@ pub enum RegistrationRefusal {
     /// Only one agent at a time can give values to a sensor. Any number can read a motor
     #[error("Area {area} of unit {unit} is a sensor that already gets its values from the agent \"{}\"", used_by.as_str())]
     SensorInUse { unit: u8, area: u8, used_by: FeagiAgentIdentifier },
+    /// `place` is the place of the area in the request
+    #[error("The brain has no area with the ID of stimulated area {place}")]
+    StimulatedAreaMissing { place: u8 },
+    #[error("Stimulated area {place} is of a kind that can't be stimulated")]
+    StimulatedAreaNotSupported { place: u8 },
 }

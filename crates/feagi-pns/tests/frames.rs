@@ -302,11 +302,13 @@ fn the_largest_registration_fits_and_is_read_back() {
     for area in 0..3 {
         largest = largest.with_channel_size(area, [6, 1, 1024]).unwrap();
     }
-    let request = AgentRegistrationRequest::new(id("sixteen letters!"), node(255), units(&vec![largest; MAX_UNITS_OF_AGENT]));
+    let stimulated = heapless::Vec::from_slice(&[[u8::MAX; 8]; MAX_STIMULATED_AREAS_OF_AGENT]).unwrap();
+    let request = AgentRegistrationRequest::new(id("sixteen letters!"), node(255), units(&vec![largest; MAX_UNITS_OF_AGENT]), stimulated);
     let mut buffer = [0; MAX_REGISTRATION_BYTES];
     let bytes = request.write(&mut buffer).unwrap();
     let read = AgentRegistrationRequest::read(bytes).unwrap();
     assert_eq!(read.units, request.units);
+    assert_eq!(read.stimulated_areas, request.stimulated_areas);
     assert_eq!(read.agent_id, request.agent_id);
     for length in 0..bytes.len() {
         assert_eq!(
@@ -324,10 +326,36 @@ fn the_largest_registration_fits_and_is_read_back() {
     let accepted = AcceptedRegistration {
         session: NonZeroU32::MAX,
         areas: heapless::Vec::from_slice(&[area; MAX_AREAS_OF_AGENT]).unwrap(),
+        stimulated_areas: heapless::Vec::from_slice(&[[u32::MAX; 3]; MAX_STIMULATED_AREAS_OF_AGENT]).unwrap(),
     };
+    let first = MAX_AREAS_OF_AGENT as u16;
+    assert_eq!(accepted.number_of_stimulated_area(0), Some(first));
+    assert_eq!(accepted.number_of_stimulated_area(MAX_STIMULATED_AREAS_OF_AGENT), None);
     let reply = AgentRegistrationReply::Accepted(accepted);
     let bytes = postcard::to_slice(&reply, &mut buffer).unwrap();
     assert_eq!(postcard::from_bytes::<AgentRegistrationReply>(bytes).unwrap(), reply);
+}
+
+#[test]
+fn a_stimulated_area_is_written_like_a_sensor_and_counts_in_the_longest_frame() {
+    let mut registry = AgentRegistry::default();
+    let area = |direction| AgentArea {
+        direction,
+        size: [1, 1, 1],
+        link: (),
+    };
+    let areas = vec![area(AreaDirection::Motor), area(AreaDirection::Stimulated)];
+    registry.register(id("one"), node(1), NonZeroU32::new(SESSION).unwrap(), areas).unwrap();
+    assert_eq!(receive(&mut registry, &sensor_frame(SESSION, 1, &[(1, &[(0, 0.5)])])), Ok(1));
+    assert_eq!(
+        receive(&mut registry, &sensor_frame(SESSION, 2, &[(1, &[(1, 0.5)])])),
+        Err(FrameError::VoxelOutside)
+    );
+    // Longer than all that can be written into the stimulated area
+    assert_eq!(
+        receive(&mut registry, &sensor_frame(SESSION, 3, &[(1, &[(0, 0.5), (0, 0.5)])])),
+        Err(FrameError::TooLong)
+    );
 }
 
 #[test]
@@ -336,12 +364,20 @@ fn requests_no_brain_could_accept_are_refused() {
         let mut buffer = [0; MAX_REGISTRATION_BYTES];
         AgentRegistrationRequest::read(request.write(&mut buffer).unwrap()).err()
     };
-    let request = |list: &[CorticalUnitSpawnRequest]| AgentRegistrationRequest::new(id("one"), node(1), units(list));
+    let request = |list: &[CorticalUnitSpawnRequest]| AgentRegistrationRequest::new(id("one"), node(1), units(list), StimulatedAreas::new());
     let proximity = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity));
     let servo = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo));
 
     assert_eq!(read(request(&[proximity, servo])), None);
     assert_eq!(read(request(&[])), Some(RegistrationRefusal::NoUnits));
+    let stimulated_areas = heapless::Vec::from_slice(&[*b"___pain_"]).unwrap();
+    assert_eq!(
+        read(AgentRegistrationRequest {
+            stimulated_areas,
+            ..request(&[])
+        }),
+        None
+    );
     assert_eq!(
         read(AgentRegistrationRequest {
             version: 9,

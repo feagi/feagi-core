@@ -12,6 +12,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implemen
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
+use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
 use feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, MotorUnit, SensorUnit, Unit};
 use feagi_genome::data::containers::{GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
@@ -43,6 +44,16 @@ pub fn sensor_to_motor_genome(bursts_per_second: f64) -> GenomeStorageLiteOrFull
 /// The areas of these units. Every voxel of an area is connected to the same voxel of another one of the same size, by their
 /// places in the list of all areas of all units
 pub fn connected_genome(bursts_per_second: f64, units: &[CorticalUnitSpawnRequest], connections: &[(usize, usize)]) -> GenomeStorageLiteOrFull<Fiq> {
+    let (builder, _) = connected_builder(bursts_per_second, units, connections);
+    GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
+}
+
+/// The same before it is finished, with the IDs of the areas
+pub fn connected_builder(
+    bursts_per_second: f64,
+    units: &[CorticalUnitSpawnRequest],
+    connections: &[(usize, usize)],
+) -> (GenomeBuilder<Fiq>, Vec<CorticalIdentifier>) {
     let mut builder = GenomeBuilder::<Fiq>::init_void(
         GenomeObjectMetadata::new("Sensor to motor".to_string(), String::new()),
         TargetFrequency::new_from_frequency(bursts_per_second).expect("a valid burst rate"),
@@ -89,5 +100,5 @@ pub fn connected_genome(bursts_per_second: f64, units: &[CorticalUnitSpawnReques
             )
             .expect("the connection is valid");
     }
-    GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
+    (builder, areas.into_iter().map(|(id, _)| id).collect())
 }

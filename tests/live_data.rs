@@ -9,6 +9,8 @@ mod area_locks;
 mod genome;
 #[path = "live_data/slow_genome_manager.rs"]
 mod slow_genome_manager;
+#[path = "live_data/stimulation.rs"]
+mod stimulation;
 
 use core::time::Duration;
 use feagi_basis::parallelism::block_on_thread;
@@ -26,7 +28,7 @@ use feagi_interop::transport::zenoh::zenoh_worker_requests::ZenohQueryReply;
 use feagi_pns::agent::{AgentEvent, BurstReport, FeagiAgent, LostReason};
 use feagi_pns::connection::{Connection, ConnectionError};
 use feagi_pns::frames::{FrameError, FrameWriter, SensorHeader, FRAME_VERSION};
-use feagi_pns::registration::{AgentRegistrationReply, FeagiAgentIdentifier, RegistrationRefusal};
+use feagi_pns::registration::{AgentRegistrationReply, CorticalIdBytes, FeagiAgentIdentifier, RegistrationRefusal};
 use feagi_pns::safe_stop::SafeStop;
 use genome::{proximity, sensor_to_motor_genome, servo, Fiq, DEPTH};
 use std::collections::HashMap;
@@ -98,7 +100,17 @@ fn new_agent(address: SocketAddr, name: &str) -> FeagiAgent {
 }
 
 fn connection(address: SocketAddr, name: &str, units: &[CorticalUnitSpawnRequest]) -> Result<Connection, ConnectionError> {
-    Connection::open(network(address), &id(name), &heapless::Vec::from_slice(units).unwrap())
+    stimulating_connection(address, name, units, &[])
+}
+
+fn stimulating_connection(
+    address: SocketAddr,
+    name: &str,
+    units: &[CorticalUnitSpawnRequest],
+    stimulated: &[CorticalIdBytes],
+) -> Result<Connection, ConnectionError> {
+    let units = heapless::Vec::from_slice(units).unwrap();
+    Connection::open(network(address), &id(name), &units, &heapless::Vec::from_slice(stimulated).unwrap())
 }
 
 //endregion

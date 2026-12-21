@@ -11,23 +11,21 @@ use feagi_genome::genome_worker::genome_server::unit_areas::{
 };
 use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
 use feagi_interop::transport::zenoh::zenoh_worker_builder::ZenohStdWorker;
-use genome::Fiq;
 
 type Receiver<T> = <FeagiChannelAllocBuilder<T> as FeagiChannelBuilder<T>>::Receiver;
 type Transmitter<T> = <FeagiChannelAllocBuilder<T> as FeagiChannelBuilder<T>>::Transmitter;
 
-struct Stand {
-    address: SocketAddr,
+pub(super) struct Stand {
+    pub(super) address: SocketAddr,
     zenoh: ZenohStdWorker,
     peripherals: PeripheralWorker,
     questions: Receiver<UnitAreasQuestion>,
-    answers: Transmitter<UnitAreasAnswer<Fiq>>,
-    /// Only held, so that its channels stay open
-    _burst_loop: BurstLoopNeuronIo<Fiq>,
+    pub(super) answers: Transmitter<UnitAreasAnswer<Fiq>>,
+    pub(super) burst_loop: BurstLoopNeuronIo<Fiq>,
 }
 
 impl Stand {
-    fn start(question_slots: usize) -> Self {
+    pub(super) fn start(question_slots: usize) -> Self {
         let address = free_address();
         let mut configuration = ZenohConfigurationBuilder::new();
         configuration.set_ws_server_bind(address);
@@ -59,7 +57,7 @@ impl Stand {
             peripherals,
             questions: questions_receiver,
             answers,
-            _burst_loop: burst_loop,
+            burst_loop,
         }
     }
 
@@ -74,13 +72,13 @@ impl Stand {
         }
     }
 
-    fn next_of_kind(&self, kind: UnitAreasQuestionKind) -> u32 {
+    pub(super) fn next_of_kind(&self, kind: UnitAreasQuestionKind) -> u32 {
         let question = self.next_question();
         assert_eq!(question.kind, kind);
         question.number
     }
 
-    fn stop(mut self) {
+    pub(super) fn stop(mut self) {
         block_on_thread(self.peripherals.stop()).unwrap();
         self.peripherals.join().unwrap();
         block_on_thread(self.zenoh.stop()).unwrap();
@@ -151,6 +149,7 @@ fn an_agent_registers_again_when_the_areas_changed() {
         number,
         kind,
         areas: Vec::new(),
+        stimulated_areas: Vec::new(),
         refused: None,
     };
     let mut agent = FeagiAgent::new(network(stand.address), id("robot"), &[servo()], SafeStop::LeftToController).unwrap();

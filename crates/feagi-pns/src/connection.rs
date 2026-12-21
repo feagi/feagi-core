@@ -4,8 +4,8 @@
 use crate::frames::{read_brain_frame, BrainHeader, FrameAreas};
 use crate::keys::{motor_key, registration_key, sensor_key, Key};
 use crate::registration::{
-    AcceptedRegistration, AgentRegistrationReply, AgentRegistrationRequest, FeagiAgentIdentifier, RegistrationRefusal, MAX_REGISTRATION_BYTES,
-    MAX_UNITS_OF_AGENT,
+    AcceptedRegistration, AgentRegistrationReply, AgentRegistrationRequest, FeagiAgentIdentifier, RegistrationRefusal, StimulatedAreas,
+    MAX_REGISTRATION_BYTES, MAX_UNITS_OF_AGENT,
 };
 use core::time::Duration;
 use feagi_basis::parallelism::block_on_thread;
@@ -45,6 +45,7 @@ impl Connection {
         zenoh_config: ZenohConfiguration,
         agent_id: &FeagiAgentIdentifier,
         units: &heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
+        stimulated_areas: &StimulatedAreas,
     ) -> Result<Self, ConnectionError> {
         let mut roles = FeagiRoles::new();
         roles.set_role(FeagiRole::FeagiEmbodimentAgent, true);
@@ -54,7 +55,7 @@ impl Connection {
         let builder = ZenohWorkerBuilder::new(zenoh_config, flags);
         let node_id = builder.feagi_node_id();
         let (mut worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, None)?;
-        match block_on_thread(Self::register(&mut worker, node_id, agent_id, units)) {
+        match block_on_thread(Self::register(&mut worker, node_id, agent_id, units, stimulated_areas)) {
             Ok((sender, brain_frames, sensor_key, registration)) => Ok(Self {
                 worker,
                 sender,
@@ -74,6 +75,7 @@ impl Connection {
         node_id: FeagiNodeID,
         agent_id: &FeagiAgentIdentifier,
         units: &heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
+        stimulated_areas: &StimulatedAreas,
     ) -> Result<(ZenohSender, ZenohReceiver<ZenohSample>, Key, AcceptedRegistration), ConnectionError> {
         let brain = find_first_brain(worker, node_id).await?;
         let sender = worker.get_sender().await?;
@@ -82,7 +84,7 @@ impl Connection {
             .declare_subscriber(motor_key(brain, node_id).as_str().to_owned(), BRAIN_FRAME_CAPACITY)
             .await?;
 
-        let request = AgentRegistrationRequest::new(agent_id.clone(), node_id, units.clone());
+        let request = AgentRegistrationRequest::new(agent_id.clone(), node_id, units.clone(), stimulated_areas.clone());
         let mut buffer = [0; MAX_REGISTRATION_BYTES];
         let payload = request.write(&mut buffer)?.to_vec();
         let replies = worker

@@ -1,7 +1,7 @@
 //! The agents a brain knows, and the checks on what they send. Plain data: no threads, no network, no clock
 
 use crate::frames::{claimed_sequence, read_sensor_frame, voxel_at, FrameArea, FrameError, SENSOR_HEADER_BYTES};
-use crate::registration::{FeagiAgentIdentifier, MAX_AREAS_OF_AGENT};
+use crate::registration::{FeagiAgentIdentifier, MAX_AREAS_OF_AGENT, MAX_STIMULATED_AREAS_OF_AGENT};
 use alloc::vec::Vec;
 use core::num::NonZeroU32;
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
@@ -14,6 +14,8 @@ pub enum AreaDirection {
     Sensor,
     /// From the brain to the agent
     Motor,
+    /// From the agent to the brain. Every frame adds to what others give, and nothing is held or replaced
+    Stimulated,
 }
 
 /// An area of an agent. `Link` is whatever the brain needs to find its neurons
@@ -83,12 +85,13 @@ impl<Link> RegisteredAgent<Link> {
             return Err(FrameError::OldSequence);
         }
 
-        const { assert!(MAX_AREAS_OF_AGENT <= u128::BITS as usize) };
+        const { assert!(MAX_AREAS_OF_AGENT + MAX_STIMULATED_AREAS_OF_AGENT <= u128::BITS as usize) };
         let mut seen = 0u128;
         for frame_area in areas.clone() {
             let area = self.areas.get(usize::from(frame_area.number)).ok_or(FrameError::UnknownArea)?;
-            if area.direction != AreaDirection::Sensor {
-                return Err(FrameError::WrongDirection);
+            match area.direction {
+                AreaDirection::Sensor | AreaDirection::Stimulated => {}
+                AreaDirection::Motor => return Err(FrameError::WrongDirection),
             }
             let bit = 1u128 << frame_area.number;
             if seen & bit != 0 {
@@ -168,7 +171,7 @@ impl<Link> AgentRegistry<Link> {
         let replaced = self.agents.extract_if(.., |agent| is_replaced(agent)).collect();
         let voxels = areas
             .iter()
-            .filter(|area| area.direction == AreaDirection::Sensor)
+            .filter(|area| area.direction != AreaDirection::Motor)
             .map(|area| area.size.iter().map(|side| u64::from(*side)).product());
         let max_frame_bytes = SENSOR_HEADER_BYTES as u64 + crate::frames::areas_bytes(voxels);
         self.agents.push(RegisteredAgent {
