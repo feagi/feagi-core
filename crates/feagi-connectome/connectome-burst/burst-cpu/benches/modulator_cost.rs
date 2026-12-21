@@ -1,3 +1,12 @@
+//! What modulators cost the engine, measured in pairs, as other builds make a machine noisy. The engines are built all at once. Then, in
+//! every round, each runs some bursts in turn, so a slow moment of the machine hits all of them. Each engine is reported as the median over
+//! the rounds of its time per burst minus that of its baseline in the same round, and by the difference of the fastest rounds, which other
+//! programs disturb least
+//!
+//! cargo bench --offline -p burst-cpu --bench modulator_cost --features rayon,allow-reshape-edits [-- ROUNDS]
+//!
+//! The circuit is Power into 100 neurons. Engines that are compared hold the same areas, so the difference is the modulators and nothing else
+
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use burst_basis::connectome_reshaping::{
@@ -35,16 +44,16 @@ use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_mul
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, SynapseV2VModelDefinition};
 use core::hint::black_box;
-use criterion::{criterion_group, criterion_main, Criterion};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
+use std::time::Instant;
 
 type FIQ = FeagiIndexQuantizationLegacy;
 type Engine = CPURayonBurstEngine<FIQ, ()>;
 type CorticalIndex = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 
-// What the level step costs, for information: `cargo bench -p burst-cpu --bench modulator_cost --features rayon,allow-reshape-edits`
-// The same small circuit with and without the plan, so that the difference is the cost of the modulators
+const DEFAULT_ROUNDS: usize = 300;
+const BURSTS_PER_ROUND: usize = 20;
 
 fn layout(neurons: usize) -> NeuronLayoutVoxel<FIQ> {
     NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([
@@ -127,9 +136,9 @@ fn connect(
     }
 }
 
-/// Power into 100 neurons, with gates on that mapping, each driven by an area of `driver_neurons` neurons that stays silent.
-/// With `modulators` of 0 there is no plan
-fn circuit(modulators: usize, driver_neurons: usize) -> Engine {
+/// Power into 100 neurons, with a silent area of `driver_neurons` neurons for each of `areas`. The first `modulators` of them each start a
+/// gate on the mapping. With 0 there are no modulators at all
+fn circuit(modulators: usize, areas: usize, driver_neurons: usize) -> Engine {
     let mut engine = pollster::block_on(<Engine as BurstEngine<FIQ, ()>>::init_burst_engine(
         CPURayonBurstEngineInitParameters::default(),
         BurstEngineIndex(0),
@@ -155,22 +164,19 @@ fn circuit(modulators: usize, driver_neurons: usize) -> Engine {
     );
     let target = add_legacy(&mut engine, 100, 1.0);
     let bundle = connect(&mut engine, power, 1, target, 100);
+    // They never fire, as their threshold is out of reach
+    let drivers: Vec<CorticalIndex> = (0..areas).map(|_| add_legacy(&mut engine, driver_neurons, 1.0e9)).collect();
     if modulators == 0 {
         return engine;
     }
     let gate = ModulatorSettings::new(ModulatorKind::Gate, 100.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE).unwrap();
-    let mut placements = Vec::new();
-    for _ in 0..modulators {
-        // Never fires: its threshold is out of reach
-        let driver = add_legacy(&mut engine, driver_neurons, 1.0e9);
-        placements.push(ModulatorPlacement {
-            settings: gate,
-            driver: Some(driver),
-            previous: None,
-        });
-    }
+    let placements = drivers[..modulators].iter().map(|driver| ModulatorPlacement {
+        settings: gate,
+        driver: Some(*driver),
+        previous: None,
+    });
     let plan = ConnectomeReshapeStepModulationReplace {
-        modulators: placements,
+        modulators: placements.collect(),
         lists: vec![(0..modulators).map(|index| ModulatorIndex::new(index as _)).collect()],
         areas: vec![],
         mappings: vec![(bundle, ModulatorListIndex::new(1))],
@@ -180,19 +186,48 @@ fn circuit(modulators: usize, driver_neurons: usize) -> Engine {
     engine
 }
 
-fn bench_cost(c: &mut Criterion) {
-    let mut group = c.benchmark_group("modulator_cost");
-    for (name, modulators, driver_neurons) in [
-        ("no_plan_100_neurons", 0, 1),
-        ("one_modulator_driver_of_100000_silent_neurons", 1, 100_000),
-        ("twenty_modulators", 20, 1),
-    ] {
-        // The area count differs between the cases, but the drivers are silent and a neuron costs next to nothing
-        let mut engine = circuit(modulators, driver_neurons);
-        group.bench_function(name, |b| b.iter(|| pollster::block_on(engine.run_burst(black_box(false)))));
-    }
-    group.finish();
+fn median(values: &mut [f64]) -> f64 {
+    values.sort_by(f64::total_cmp);
+    values[values.len() / 2]
 }
 
-criterion_group!(benches, bench_cost);
-criterion_main!(benches);
+fn main() {
+    // `cargo bench` also passes `--bench`, so the first argument that is a number is the number of rounds
+    let rounds = std::env::args().skip(1).find_map(|argument| argument.parse::<usize>().ok()).unwrap_or(DEFAULT_ROUNDS).max(1);
+    println!("{rounds} rounds of {BURSTS_PER_ROUND} bursts per engine");
+    println!("{:<52} {:>12} {:>16} {:>16}", "engine", "burst (us)", "median (+us)", "fastest (+us)");
+    // The baseline of each is the same without modulators. The first is that twice, which shows how far to trust the numbers
+    for (name, modulators, areas, driver_neurons) in [
+        ("no modulators", 0, 20, 1),
+        ("1 modulator", 1, 20, 1),
+        ("20 modulators", 20, 20, 1),
+        ("1 modulator, a silent driver of 100,000 neurons", 1, 1, 100_000),
+        ("1 modulator, a silent driver of 1,000,000 neurons", 1, 1, 1_000_000),
+    ] {
+        let mut engines = [circuit(0, areas, driver_neurons), circuit(modulators, areas, driver_neurons)];
+        let mut time = |which: usize| {
+            let start = Instant::now();
+            for _ in 0..BURSTS_PER_ROUND {
+                pollster::block_on(engines[which].run_burst(black_box(false)));
+            }
+            start.elapsed().as_secs_f64() * 1.0e6 / BURSTS_PER_ROUND as f64
+        };
+        // The first bursts of an engine pay for first touches
+        time(0);
+        time(1);
+        let (mut plain, mut differences): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
+        let mut fastest = [f64::INFINITY; 2];
+        for round in 0..rounds {
+            // Neither goes first more often
+            let first = round % 2;
+            let mut times = [0.0; 2];
+            times[first] = time(first);
+            times[1 - first] = time(1 - first);
+            fastest = [fastest[0].min(times[0]), fastest[1].min(times[1])];
+            plain.push(times[0]);
+            differences.push(times[1] - times[0]);
+        }
+        let fastest = fastest[1] - fastest[0];
+        println!("{name:<52} {:>12.2} {:>+16.3} {fastest:>+16.3}", median(&mut plain), median(&mut differences));
+    }
+}
