@@ -146,11 +146,21 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     /// Takes the learned mappings at either end of the area, which is not in the allocator any more. The slots they took at a destination that
     /// stays are given back and the mappings behind them move down by one place. Their sources that stay count their links again
     pub(super) fn remove_learned_mappings_of(&mut self, area: Area<FIQ>, data: &mut RayonConnectome<FIQ>) -> Result<(), ConnectomeReshapeError<FIQ>> {
+        self.remove_learned_mappings_where(|mapping| mapping.source == area || mapping.destination == area, Some(area), data)
+    }
+
+    /// Takes every learned mapping that is picked, as [`Self::remove_learned_mappings_of`] does. `gone_area` is not in the allocator any more
+    pub(super) fn remove_learned_mappings_where(
+        &mut self,
+        is_picked: impl Fn(&RayonLearnedMapping<FIQ>) -> bool,
+        gone_area: Option<Area<FIQ>>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<(), ConnectomeReshapeError<FIQ>> {
         let mut gone = Vec::new();
         let mappings = &mut data.learned_mappings;
         let mut place = 0;
         while place < mappings.mappings.len() {
-            if mappings.mappings[place].source == area || mappings.mappings[place].destination == area {
+            if is_picked(&mappings.mappings[place]) {
                 let mapping = mappings.mappings.remove(place);
                 mappings.filled_removed += u32::from(mapping.was_ever_full);
                 gone.push((mapping.source, mapping.destination, mapping.place));
@@ -159,10 +169,10 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             }
         }
         for (source, destination, place) in gone {
-            if source != area {
+            if Some(source) != gone_area {
                 Self::count_again(data, source);
             }
-            if destination != area {
+            if Some(destination) != gone_area {
                 for other in data
                     .learned_mappings
                     .mappings

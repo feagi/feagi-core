@@ -21,8 +21,13 @@ pub(super) fn memory_input_rule() -> MappingRule {
 
 /// The rule as one of the morphologies, beside those the genome holds
 pub(super) fn memory_input_morphology() -> MorphologyDefinition {
+    built_in_morphology(MEMORY_INPUT_RULE)
+}
+
+/// A rule the genome doesn't hold, as a morphology
+pub(super) fn built_in_morphology(name: &str) -> MorphologyDefinition {
     MorphologyDefinition {
-        name: MEMORY_INPUT_RULE.to_string(),
+        name: name.to_string(),
         morphology_type: "functions".to_string(),
         // Programs refuse to rename and delete those of class core
         class: "core".to_string(),
@@ -69,7 +74,7 @@ pub(super) async fn create_memory_input<FIQ: FeagiIndexQuantization>(
 }
 
 /// The numbers beside `plasticity_flag: false` have no effect and are ignored, as for any other rule
-fn asks_for_nothing_else(rule: &MappingRule) -> bool {
+pub(super) fn asks_for_nothing_else(rule: &MappingRule) -> bool {
     rule.morphology_id == MEMORY_INPUT_RULE
         && rule.morphology_scalar == [1, 1, 1]
         && rule.post_synaptic_current_multiplier == NO_EFFECT_MULTIPLIER

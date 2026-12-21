@@ -12,6 +12,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connecti
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::ConnectivityRuleRandomizerParameters;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::{ConnectivityRuleVectorElement, ConnectivityRuleVectorParameters};
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
+use super::learned_rule::{learned_morphology, learned_pairs, LEARNED_RULE};
 use super::memory_rule::{memory_input_morphology, memory_input_pairs, MEMORY_INPUT_RULE};
 use crate::data::genomes::designer::{GenomeDesigner, ReplaceMappingError};
 
@@ -126,6 +127,7 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                     let usage = match find_rule(graph, &m.morphology_name) {
                         Some(rule) => usage_of(graph, rule),
                         None if m.morphology_name == MEMORY_INPUT_RULE => sorted_pairs(memory_input_pairs(graph)),
+                        None if m.morphology_name == LEARNED_RULE => sorted_pairs(learned_pairs(graph)),
                         None => Vec::new(),
                     };
                     MorphologyResponses::CreateMorphologyUsage(Ok(CreateMorphologyUsageFeagiRequestMessageResponse { usage }))
@@ -278,9 +280,9 @@ fn find_rule<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, name: &st
     graph.connectivity_rules.iter().find(|(_, (rule, _))| rule.get_name() == name).map(|(id, _)| *id)
 }
 
-/// Which error a name that is no rule of the genome gets: the rule of memory inputs is known, but built in
+/// Which error a name that is no rule of the genome gets: those of memory inputs and learned mappings are known, but built in
 fn missing<E>(name: &str, built_in: E, not_found: E) -> E {
-    if name == MEMORY_INPUT_RULE { built_in } else { not_found }
+    if [MEMORY_INPUT_RULE, LEARNED_RULE].contains(&name) { built_in } else { not_found }
 }
 
 /// The ID in the identifier of a rule. None if it is built in
@@ -428,8 +430,8 @@ fn find_morphology_definition<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigne
     morphology_definitions(graph).find(|definition| definition.name == morphology_name)
 }
 
-/// Every connectivity rule of the genome as a morphology, and the rule of memory inputs unless the genome has one of that name
+/// Every connectivity rule of the genome as a morphology, and the rules of memory inputs and learned mappings unless the genome has one of that name
 fn morphology_definitions<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>) -> impl Iterator<Item = MorphologyDefinition> + '_ {
-    let memory_input = find_rule(graph, MEMORY_INPUT_RULE).is_none().then(memory_input_morphology);
-    graph.connectivity_rules.values().map(|(rule, _)| morphology_definition(rule)).chain(memory_input)
+    let of_memory = [memory_input_morphology(), learned_morphology()].into_iter().filter(|morphology| find_rule(graph, &morphology.name).is_none());
+    graph.connectivity_rules.values().map(|(rule, _)| morphology_definition(rule)).chain(of_memory)
 }

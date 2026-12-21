@@ -127,6 +127,8 @@ create_step_and_result_enums! {
     AxonBundleRemove: ConnectomeReshapeStepAxonBundleRemove<FIQ> => ConnectomeReshapeResultantAxonBundleRemove,
     AxonBundlePlasticityReplace: ConnectomeReshapeStepAxonBundlePlasticityReplace<FIQ> => ConnectomeReshapeResultantAxonBundlePlasticityReplace,
     LearnedMappingAdd: ConnectomeReshapeStepLearnedMappingAdd<FIQ> => ConnectomeReshapeResultantLearnedMappingAdd,
+    LearnedMappingRemove: ConnectomeReshapeStepLearnedMappingRemove<FIQ> => ConnectomeReshapeResultantLearnedMappingRemove,
+    LearnedMappingSettingsReplace: ConnectomeReshapeStepLearnedMappingSettingsReplace<FIQ> => ConnectomeReshapeResultantLearnedMappingSettingsReplace,
 }
 
 //region Steps
@@ -359,6 +361,40 @@ pub struct ConnectomeReshapeResultantLearnedMappingAdd;
 
 //endregion
 
+//region Remove Learned Mapping
+
+/// Removes the learned mapping between two areas with all its links. Both areas stay, and the destination gets back the input slots it took.
+/// What its links sent with a delay before still arrives. Every check comes before the first change, so an error changes nothing
+pub struct ConnectomeReshapeStepLearnedMappingRemove<FIQ: FeagiIndexQuantization> {
+    pub source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+}
+
+/// Nothing to tell: the mapping is gone
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantLearnedMappingRemove;
+
+//endregion
+
+//region Replace Settings of Learned Mapping
+
+/// Gives a learned mapping other settings, and keeps what it learned: its links with their weights and traces, and whether it is frozen.
+/// Its limit and its list of modulators stay too. What its links sent before still arrives when it would have. Every check comes before the
+/// first change, so an error changes nothing
+pub struct ConnectomeReshapeStepLearnedMappingSettingsReplace<FIQ: FeagiIndexQuantization> {
+    pub source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    /// As in [`ConnectomeReshapeStepLearnedMappingAdd`]
+    pub properties: SMV2VPlasticDataAxonBundleProperties,
+    pub delay: SynapticDelay,
+}
+
+/// Nothing to tell: the mapping has these settings
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantLearnedMappingSettingsReplace;
+
+//endregion
+
 // TODO ADD Cortical Mappings
 
 // TODO DELETE Cortical Mappings
@@ -483,6 +519,10 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     LearnedMappingSettingsRefused(SMV2VPlasticPropertiesError),
     #[error("These two areas have a learned mapping already. Nothing was changed")]
     LearnedMappingExists,
+    #[error("These two areas have no learned mapping. Nothing was changed")]
+    LearnedMappingMissing,
+    #[error("The learned mapping has a list of modulators, which must be removed first. Nothing was changed")]
+    LearnedMappingHasModulatorList,
     #[error("The brain would need {needed_bytes} bytes, and the most is {most_bytes}. Nothing was changed")]
     WouldExceedMemory { needed_bytes: u64, most_bytes: u64 },
 }

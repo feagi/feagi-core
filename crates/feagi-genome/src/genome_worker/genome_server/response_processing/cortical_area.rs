@@ -40,7 +40,8 @@ use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelI
 use super::area_parameters::{area_parameters, narrow_to_memory_area, values_out_of_range, AREA_PARAMETER_CATEGORIES};
 use super::learning::{memory_detail, reset_incoming_weights, set_area_frozen};
 use super::cortical_mapping::{find_cortical_id, rules_between, rules_of_mapping};
-use super::memory_rule::{memory_input_pairs, memory_input_rule};
+use super::learned_rule::learned_pairs;
+use super::memory_rule::memory_input_pairs;
 use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
 
 pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
@@ -122,8 +123,9 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                         let Some(rules) = rules_of_mapping(graph, mapping) else { continue };
                         mappings.entry(id.source.to_base_64()).or_default().insert(id.destination.to_base_64(), rules);
                     }
-                    for (source, destination) in memory_input_pairs(graph) {
-                        mappings.entry(source.to_base_64()).or_default().insert(destination.to_base_64(), vec![memory_input_rule()]);
+                    for (source, destination) in memory_input_pairs(graph).chain(learned_pairs(graph)) {
+                        let Some(rules) = rules_between(graph, source, destination) else { continue };
+                        mappings.entry(source.to_base_64()).or_default().insert(destination.to_base_64(), rules);
                     }
 
                     CorticalAreaResponses::ReadCorticalMapDetailed(Ok(ReadCorticalMapDetailedFeagiRequestMessageResponse {
@@ -1319,7 +1321,7 @@ fn coding_options(unit_area: &UnitArea) -> CorticalIOCodingOptions {
     options
 }
 
-/// The rules from an area to each of the areas it maps to, or feeds as a memory input or its playback
+/// The rules from an area to each of the areas it maps to, or feeds as a memory input, its playback or a learned mapping
 fn rules_by_destination<FIQ: FeagiIndexQuantization>(
     graph: &GenomeDesigner<FIQ>,
     source: CorticalIdentifier,
@@ -1328,7 +1330,7 @@ fn rules_by_destination<FIQ: FeagiIndexQuantization>(
     destinations
         .iter()
         .filter_map(|&destination| {
-            // Inserting a mapping checks its connectivity rules exist, so none should be skipped. A learned mapping has no rules here
+            // Inserting a mapping checks its connectivity rules exist, so none should be skipped
             let rules = rules_between(graph, source, destination)?;
             (!rules.is_empty()).then(|| (destination.to_base_64(), rules))
         })

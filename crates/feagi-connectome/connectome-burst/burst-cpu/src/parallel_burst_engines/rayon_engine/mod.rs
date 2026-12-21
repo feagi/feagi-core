@@ -10,6 +10,8 @@ mod learned_pieces;
 #[cfg(feature = "allow-reshape-edits")]
 mod learned_link_allocator;
 #[cfg(feature = "allow-reshape-edits")]
+mod learned_mapping_edits;
+#[cfg(feature = "allow-reshape-edits")]
 mod memory_allocator;
 mod modulation;
 mod leak_regulation;
@@ -64,6 +66,8 @@ mod learned_slots_tests;
 mod learned_links_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod learned_links_recordings_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod learned_mapping_edits_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod learned_pieces_tests;
 

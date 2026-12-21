@@ -2213,18 +2213,52 @@ fn deleting_an_end_drops_the_learned_mappings_of_the_area_and_resizing_keeps_the
 }
 
 #[test]
-fn a_pair_with_a_learned_mapping_is_not_editable_like_a_memory_input() {
-    let (genome, ids) = learned_genome(None, None);
+fn a_learned_mapping_is_changed_where_it_stands_and_removed_alone_in_the_genome_and_the_engine() {
+    let (genome, ids) = learned_genome(Some(77), None);
     let mut brain = TestBrain::new(genome);
-    let before = brain.designer.learned_mappings.clone();
-    let result = brain.delete_mapping(ids.memory, ids.b);
-    assert!(matches!(result, Err(DeleteMappingError::MemoryInputNotEditable { from, to }) if from == ids.memory && to == ids.b), "{result:?}");
-    let result = block_on_thread(brain.designer.replace_mapping(ids.memory, ids.c, &[rule(2.0)]));
-    assert!(matches!(result, Err(ReplaceMappingError::MemoryInputNotEditable { from, to }) if from == ids.memory && to == ids.c), "{:?}", result.err());
-    let result = block_on_thread(brain.designer.replace_mapping(ids.memory, ids.c, &[]));
-    assert!(matches!(result, Err(ReplaceMappingError::MemoryInputNotEditable { .. })), "{:?}", result.err());
-    assert_eq!(brain.designer.learned_mappings, before);
-    assert!(brain.learned_report(ids.memory, ids.b).is_some());
+    let pair = CorticalMappingLearnedMappingIdentifier { source: ids.memory, destination: ids.b };
+    // Ordinary rules are not for this pair
+    let result = block_on_thread(brain.designer.replace_mapping(ids.memory, ids.b, &[rule(2.0)]));
+    assert!(matches!(result, Err(ReplaceMappingError::MemoryInputNotEditable { from, to }) if from == ids.memory && to == ids.b), "{:?}", result.err());
+
+    assert!(brain.wait_for_links(ids.memory, ids.b, 1), "no link in 20 seconds");
+    block_on_thread(brain.designer.set_memory_area_frozen(ids.memory, true)).unwrap();
+    block_on_thread(brain.designer.set_mapping_frozen(ids.memory, ids.b, true)).unwrap();
+    let before = brain.learned_report(ids.memory, ids.b).unwrap();
+    // The flag is set for whoever leaves it out
+    let mut settings = associative(9, PlasticityMode::CoFiring);
+    settings.rule.is_associative = false;
+    let delay = SynapticDelay::new(4).unwrap();
+    let applied = block_on_thread(brain.designer.set_learned_mapping(ids.memory, ids.b, settings, delay)).unwrap();
+    assert_eq!(applied, MappingApplied::InPlace);
+    let expected = CorticalMappingLearnedMapping { properties: associative(9, PlasticityMode::CoFiring), delay, most_links: NonZeroU32::new(77) };
+    assert_eq!(brain.designer.learned_mappings[&pair], expected);
+    // Its links, its limit and its switch stay
+    assert_eq!(brain.learned_report(ids.memory, ids.b), Some(before));
+    assert!(before.is_learning_frozen && before.most_links == 77 && before.links > 0);
+
+    // Refused before anything changes
+    let mut refused = associative(9, PlasticityMode::CoFiring);
+    refused.rule.learning_rate = 0.0;
+    let result = block_on_thread(brain.designer.set_learned_mapping(ids.memory, ids.b, refused, delay));
+    assert!(matches!(result, Err(SetLearnedMappingError::Settings(_))), "{:?}", result.err());
+    let result = block_on_thread(brain.designer.set_learned_mapping(ids.b, ids.c, associative(3, PlasticityMode::CoFiring), delay));
+    assert!(matches!(result, Err(SetLearnedMappingError::SourceNotMemory(id)) if id == ids.b), "{:?}", result.err());
+    assert_eq!(brain.designer.learned_mappings[&pair], expected);
+
+    // The other mapping out of the same area stays
+    brain.delete_mapping(ids.memory, ids.b).unwrap();
+    assert_eq!(brain.learned_report(ids.memory, ids.b), None);
+    assert!(brain.learned_report(ids.memory, ids.c).is_some());
+    assert_eq!(brain.designer.learned_mappings.keys().map(|id| id.destination).collect::<Vec<_>>(), [ids.c]);
+    assert!(!brain.designer.cortical_areas[&ids.memory].1.outgoing_mappings.contains(&ids.b));
+    assert!(!brain.designer.cortical_areas[&ids.b].1.incoming_mappings.contains(&ids.memory));
+    // An empty list of rules is the same
+    let applied = block_on_thread(brain.designer.replace_mapping(ids.memory, ids.c, &[])).unwrap();
+    assert_eq!(applied, MappingApplied::Rebuilt);
+    assert!(brain.designer.learned_mappings.is_empty() && brain.learned_report(ids.memory, ids.c).is_none());
+    assert!(!brain.designer.is_connected(&ids.memory, &ids.c));
+    brain.check_counts();
     assert!(brain.is_bursting());
     brain.stop();
 }

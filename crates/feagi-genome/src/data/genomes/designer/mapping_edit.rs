@@ -40,8 +40,8 @@ use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
 pub(crate) enum DeleteMappingError<FIQ: FeagiIndexQuantization> {
     #[error("Cortical area of ID {0} does not exist")]
     CorticalAreaNotFound(CorticalIdentifier),
-    /// The playback goes with the memory input it plays back, and the connectome has no step yet that takes a learned mapping away
-    #[error("The connection from {from} to {to} is the playback of a twin or a learned mapping, and those can't be deleted on their own yet")]
+    /// The playback goes with the memory input it plays back
+    #[error("The connection from {from} to {to} is the playback of a twin, which can't be deleted on its own")]
     MemoryInputNotEditable { from: CorticalIdentifier, to: CorticalIdentifier },
     #[error("Cortical area {0} plays back the memory input, and is used by something connected to the brain")]
     TwinUsedByAgent(CorticalIdentifier),
@@ -66,7 +66,7 @@ impl<FIQ: FeagiIndexQuantization> From<GenomeConnectomeEditError<FIQ>> for Delet
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
-    /// Deletes the mapping from one area to another, with every synapse of it, or the memory input with its twin. A pair that has no mapping is left as it is. Everything is
+    /// Deletes the mapping from one area to another, with every synapse of it, or the memory input with its twin and the learned mapping with its links. A pair that has no mapping is left as it is. Everything is
     /// checked first, so a refusal changes nothing. The connectome is paused for the edit, and resumed at the end
     pub(crate) async fn delete_mapping(
         &mut self,
@@ -83,11 +83,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
         let input_id = CorticalMappingMemoryInputIdentifier { source, memory: destination };
         if self.memory_inputs.contains_key(&input_id) {
-            return self.remove_memory_input(input_id).await;
-        }
-        if self.is_memory_input_pair(&source, &destination) {
+            self.remove_memory_input(input_id).await?;
+        } else if self.is_playback(&source, &destination) {
             return Err(DeleteMappingError::MemoryInputNotEditable { from: source, to: destination });
         }
+        // The connectome refuses this only for a list of modulators, which genomes can't hold yet. Once they can, that must be checked before the
+        // memory input above goes
+        self.remove_learned_mapping(source, destination).await?;
         let pair = CorticalMappingVoxelToVoxelIdentifier { source, destination };
         let Some((_, context)) = self.mappings_voxel_to_voxel.get(&pair) else {
             return Ok(());
@@ -133,10 +135,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Whether the connection from one area to another is a memory input, the playback of a twin, or a learned mapping, and not a mapping.
     /// None of them can be given the rules of a mapping
     fn is_memory_input_pair(&self, source: &CorticalIdentifier, destination: &CorticalIdentifier) -> bool {
-        self.memory_inputs
-            .iter()
-            .any(|(input_id, input)| (input_id.source == *source && input_id.memory == *destination) || (input_id.memory == *source && input.twin == Some(*destination)))
+        self.memory_inputs.contains_key(&CorticalMappingMemoryInputIdentifier { source: *source, memory: *destination })
+            || self.is_playback(source, destination)
             || self.learned_mappings.contains_key(&CorticalMappingLearnedMappingIdentifier { source: *source, destination: *destination })
+    }
+
+    /// Whether one area is a memory area, and the other a twin it plays a memory input back to
+    fn is_playback(&self, memory: &CorticalIdentifier, twin: &CorticalIdentifier) -> bool {
+        self.memory_inputs.iter().any(|(input_id, input)| input_id.memory == *memory && input.twin == Some(*twin))
     }
 
     /// Removes one axon bundle from the connectome only
@@ -156,14 +162,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 rule.number_uses = rule.number_uses.saturating_sub(1);
             }
         }
-        if self.is_connected(&pair.source, &pair.destination) {
+        self.forget_connection(&pair.source, &pair.destination);
+    }
+
+    /// Takes the connection noted on both areas away, if nothing connects them any more
+    pub(super) fn forget_connection(&mut self, source: &CorticalIdentifier, destination: &CorticalIdentifier) {
+        if self.is_connected(source, destination) {
             return;
         }
-        if let Some((_, context)) = self.cortical_areas.get_mut(&pair.source) {
-            context.outgoing_mappings.remove(&pair.destination);
+        if let Some((_, context)) = self.cortical_areas.get_mut(source) {
+            context.outgoing_mappings.remove(destination);
         }
-        if let Some((_, context)) = self.cortical_areas.get_mut(&pair.destination) {
-            context.incoming_mappings.remove(&pair.source);
+        if let Some((_, context)) = self.cortical_areas.get_mut(destination) {
+            context.incoming_mappings.remove(source);
         }
     }
 }
@@ -231,7 +242,7 @@ pub(crate) enum MappingApplied {
 pub(crate) enum ReplaceMappingError<FIQ: FeagiIndexQuantization> {
     #[error("Cortical area of ID {0} does not exist")]
     CorticalAreaNotFound(CorticalIdentifier),
-    /// A memory input, the playback of a twin and a learned mapping take no rules of a mapping, and only a memory input can be deleted
+    /// A memory input, the playback of a twin and a learned mapping take no rules of a mapping, and the playback can't be deleted
     #[error("The connection from {from} to {to} is a memory input, the playback of a twin or a learned mapping, and not a mapping")]
     MemoryInputNotEditable { from: CorticalIdentifier, to: CorticalIdentifier },
     #[error("Cortical area {0} plays back the memory input, and is used by something connected to the brain")]
@@ -515,8 +526,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         use ReplaceMappingError as Error;
         let pair = CorticalMappingVoxelToVoxelIdentifier { source, destination };
         if rules.is_empty() {
-            let had_mapping =
-                self.mappings_voxel_to_voxel.contains_key(&pair) || self.memory_inputs.contains_key(&CorticalMappingMemoryInputIdentifier { source, memory: destination });
+            let had_mapping = self.is_connected(&source, &destination);
             self.delete_mapping(source, destination).await?;
             return Ok(if had_mapping { MappingApplied::Rebuilt } else { MappingApplied::InPlace });
         }

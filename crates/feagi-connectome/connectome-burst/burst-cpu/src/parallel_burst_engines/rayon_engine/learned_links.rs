@@ -123,8 +123,7 @@ pub(super) struct RayonLearnedMapping<FIQ: FeagiIndexQuantization> {
     /// Both by area index, never by the place of a neuron: places move when an area is removed
     pub(super) source: Area<FIQ>,
     pub(super) destination: Area<FIQ>,
-    /// Also kept in the entry of the destination area. Here for whoever reads the record
-    #[allow(dead_code)]
+    /// Also kept in the entry of the destination area, which is what the bursts read
     pub(super) delay: SynapticDelay,
     /// Its slot among the learned slots of every neuron of the destination
     pub(super) place: usize,

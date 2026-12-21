@@ -6,6 +6,7 @@ pub mod cortical_area;
 pub mod cortical_mapping;
 pub mod genome;
 mod learning;
+mod learned_rule;
 mod memory_rule;
 pub mod morphology;
 pub mod region;

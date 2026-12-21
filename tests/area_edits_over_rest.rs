@@ -977,6 +977,24 @@ fn learning_is_stopped_and_reset_and_a_memory_area_tells_what_it_holds_over_http
     assert_eq!((status, &detail["total_memory_neuron_ids"], &detail["page_size"]), (200, &json!(0), &json!(20)), "{detail}");
     let (status, detail) = call(address, "GET", &format!("/v1/cortical_area/memory?cortical_id={}", query(&memory)), None);
     assert_eq!((status, &detail["page_size"]), (200, &json!(50)), "{detail}");
+
+    // A connection that the memory area makes itself: added, changed and deleted
+    let mut learned = json!({"src_cortical_area": memory, "dst_cortical_area": to, "mapping_string": [{"morphology_id": "associative_memory",
+        "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1.0, "plasticity_flag": true, "plasticity_constant": 1.0,
+        "ltp_multiplier": 1.0, "ltd_multiplier": 1.0, "plasticity_window": 3, "synaptic_delay_bursts": 1}]});
+    for (window, mode) in [(3, "rebuilt"), (6, "in_place")] {
+        learned["mapping_string"][0]["plasticity_window"] = json!(window);
+        let (status, body) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&learned));
+        assert_eq!((status, &body["apply_mode"]), (200, &json!(mode)), "{body}");
+        let (_, map) = call(address, "GET", "/v1/cortical_area/cortical_map_detailed", None);
+        assert_eq!(map[&memory][&to][0]["plasticity_window"], json!(window), "{map}");
+    }
+    learned["mapping_string"][0]["plasticity_flag"] = json!(false);
+    let (status, body) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&learned));
+    assert_eq!((status, body), (400, json!("LearnedConnectionMustLearn")));
+    learned["mapping_string"] = json!([]);
+    assert_eq!(call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&learned)).0, 200);
+    assert!(call(address, "GET", "/v1/cortical_area/cortical_map_detailed", None).1[&memory].is_null());
     assert_bursting(address);
 
     block_on_thread(brain.stop()).expect("the brain server stops");

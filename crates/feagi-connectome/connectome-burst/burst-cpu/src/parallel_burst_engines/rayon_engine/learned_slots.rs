@@ -5,8 +5,8 @@
 
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
-use crate::parallel_burst_engines::rayon_engine::mapping_allocator::bytes_of_new_rings;
-use crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_input_slot;
+use crate::parallel_burst_engines::rayon_engine::mapping_allocator::{bytes_of_new_rings, InputSlotsPlan};
+use crate::parallel_burst_engines::rayon_engine::memory_limit::{bytes_per_input_slot, Estimate};
 use burst_basis::connectome_reshaping::ConnectomeReshapeError;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -37,28 +37,40 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     ) -> Result<(), ConnectomeReshapeError<FIQ>> {
         let mut learned = self.area_details(destination)?.learned_incoming.clone();
         if place >= learned.len() {
-            // There is no error for a mapping that isn't there, as nothing asks for one yet
             return Err(ConnectomeReshapeError::UnknownFailure);
         }
         learned.remove(place);
-        self.lay_out_with_learned(destination, learned, data)
+        // No check of the memory limit: a removal leaves fewer slots, and learned links may have grown past the limit since
+        let plan = self.plan_input_slots_with(destination, None, &learned, data)?;
+        self.lay_out_input_slots(destination, plan, data)
     }
 
     /// Lays the area out for this list of learned mappings: the index size and the memory limit are checked before the first change
-    fn lay_out_with_learned(
+    pub(super) fn lay_out_with_learned(
         &mut self,
         destination: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
         learned: Vec<SynapticDelay>,
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<(), ConnectomeReshapeError<FIQ>> {
         let plan = self.plan_input_slots_with(destination, None, &learned, data)?;
+        Self::add_layout_bytes(data.estimate_held(), destination, &plan, data).check::<FIQ>(self.most_bytes())?;
+        self.lay_out_input_slots(destination, plan, data)
+    }
+
+    /// Adds what laying the area out by this plan needs
+    pub(super) fn add_layout_bytes(
+        needed: Estimate,
+        destination: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        plan: &InputSlotsPlan,
+        data: &RayonConnectome<FIQ>,
+    ) -> Estimate {
         let old_ring = data.delayed_inputs.ring_length_of(
             data.table_cortical
                 .cortical_lookups
                 .get(*destination)
                 .and_then(|area| area.delayed_inputs),
         );
-        data.estimate_held()
+        needed
             .items(plan.additional_slots, bytes_per_input_slot(plan.level))
             .bytes(bytes_of_new_rings(
                 plan.level,
@@ -67,7 +79,5 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
                 plan.longest_delay,
                 old_ring,
             ))
-            .check::<FIQ>(self.most_bytes())?;
-        self.lay_out_input_slots(destination, plan, data)
     }
 }
