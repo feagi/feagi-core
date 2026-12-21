@@ -2,11 +2,13 @@
 //! come late or never
 
 use super::*;
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelBuilder;
+use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelBuilder, FeagiChannelTransmitter};
 use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstLoopNeuronIo, create_neuron_io_channels};
 use feagi_core::runtimes::brain_server::peripheral_worker::{PeripheralWorker, start_peripheral_worker};
-use feagi_genome::genome_worker::genome_server::unit_areas::{UnitAreasAnswer, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester};
+use feagi_genome::genome_worker::genome_server::unit_areas::{
+    UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
+};
 use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
 use feagi_interop::transport::zenoh::zenoh_worker_builder::ZenohStdWorker;
 use genome::Fiq;
@@ -19,8 +21,7 @@ struct Stand {
     zenoh: ZenohStdWorker,
     peripherals: PeripheralWorker,
     questions: Receiver<UnitAreasQuestion>,
-    /// Only held, so that its channel stays open
-    _answers: Transmitter<UnitAreasAnswer<Fiq>>,
+    answers: Transmitter<UnitAreasAnswer<Fiq>>,
     /// Only held, so that its channels stay open
     _burst_loop: BurstLoopNeuronIo<Fiq>,
 }
@@ -57,7 +58,7 @@ impl Stand {
             zenoh,
             peripherals,
             questions: questions_receiver,
-            _answers: answers,
+            answers,
             _burst_loop: burst_loop,
         }
     }
@@ -139,5 +140,49 @@ fn no_release_is_lost_when_the_genome_manager_is_busy() {
     assert_eq!(stand.next_of_kind(UnitAreasQuestionKind::Release), released);
     assert_eq!(stand.next_of_kind(UnitAreasQuestionKind::Release), second_number);
     assert!(first.join().unwrap().is_err() && second.join().unwrap().is_err());
+    stand.stop();
+}
+
+/// As after a load that replaces the genome
+#[test]
+fn an_agent_registers_again_when_the_areas_changed() {
+    let stand = Stand::start(4);
+    let answer = |number, kind| UnitAreasAnswer {
+        number,
+        kind,
+        areas: Vec::new(),
+        refused: None,
+    };
+    let mut agent = FeagiAgent::new(network(stand.address), id("robot"), &[servo()]).unwrap();
+    let events = std::thread::spawn(move || {
+        let events: Vec<AgentEvent> = (0..3).map(|_| agent.next_event(LIMIT)).collect();
+        agent.stop();
+        events
+    });
+    let first = stand.next_of_kind(UnitAreasQuestionKind::Find);
+    FeagiChannelTransmitter::try_send(&stand.answers, answer(first, UnitAreasAnswerKind::Find))
+        .ok()
+        .unwrap();
+    // Until it is there to hear about it
+    std::thread::sleep(Duration::from_millis(500));
+    FeagiChannelTransmitter::try_send(&stand.answers, answer(0, UnitAreasAnswerKind::AreasChanged))
+        .ok()
+        .unwrap();
+    let mut asked = [stand.next_question(), stand.next_question()];
+    asked.sort_by_key(|question| question.kind == UnitAreasQuestionKind::Find);
+    assert_eq!((asked[0].kind, asked[0].number), (UnitAreasQuestionKind::Release, first));
+    assert_eq!(asked[1].kind, UnitAreasQuestionKind::Find);
+    FeagiChannelTransmitter::try_send(&stand.answers, answer(asked[1].number, UnitAreasAnswerKind::Find))
+        .ok()
+        .unwrap();
+    let events = events.join().unwrap();
+    assert!(
+        matches!(
+            events[..],
+            [AgentEvent::Connected, AgentEvent::Lost(LostReason::AreasChanged), AgentEvent::Connected]
+        ),
+        "{events:?}"
+    );
+    assert_eq!(stand.next_of_kind(UnitAreasQuestionKind::Release), asked[1].number);
     stand.stop();
 }

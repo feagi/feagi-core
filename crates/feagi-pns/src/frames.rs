@@ -109,6 +109,8 @@ pub enum BrainState {
     Replaced = 2,
     /// The last frame of this registration
     Stopping = 3,
+    /// The areas of the brain were replaced. The last frame of this registration. The agent may register again at once
+    AreasChanged = 4,
     /// Of a newer brain
     Unknown = 255,
 }
@@ -120,6 +122,7 @@ impl BrainState {
             1 => Self::Paused,
             2 => Self::Replaced,
             3 => Self::Stopping,
+            4 => Self::AreasChanged,
             _ => Self::Unknown,
         }
     }

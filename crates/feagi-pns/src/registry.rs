@@ -149,6 +149,10 @@ impl<Link> AgentRegistry<Link> {
         self.agents.iter_mut()
     }
 
+    pub fn into_agents(self) -> Vec<RegisteredAgent<Link>> {
+        self.agents
+    }
+
     /// Adds an agent. One of the same name or on the same node makes room for it, and is given back
     pub fn register(
         &mut self,

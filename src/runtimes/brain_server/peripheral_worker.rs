@@ -23,7 +23,9 @@ use feagi_connectome::connectome_burst::burst_basis::neuron_io::{
     BurstInputArea, BurstLoopState, BurstOutput, BurstOutputChoice, NeuronSignal, PeripheralNeuronIo,
 };
 use feagi_genome::basis::cortical_unit::UnitAreaRole;
-use feagi_genome::genome_worker::genome_server::unit_areas::{FoundUnitArea, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester};
+use feagi_genome::genome_worker::genome_server::unit_areas::{
+    FoundUnitArea, UnitAreasAnswerKind, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
+};
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
 use feagi_interop::transport::zenoh::zenoh_worker_builder::{ZenohStdWorker, ZenohWorkerRequests};
 use feagi_interop::transport::zenoh::zenoh_worker_requests::{
@@ -304,6 +306,10 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         let mut busy = false;
         while let Ok(answer) = self.unit_areas.answers.try_recv() {
             busy = true;
+            if answer.kind == UnitAreasAnswerKind::AreasChanged {
+                self.end_all_registrations();
+                continue;
+            }
             // None if it took too long, or the agent left. Its areas are released already
             let Some(index) = self
                 .waiting_registrations
@@ -334,6 +340,15 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             self.ended_sessions.push(waiting.session);
         }
         busy
+    }
+
+    /// The areas the agents know may be gone, or be others. Those that still fit are back as soon as their agents register again
+    fn end_all_registrations(&mut self) {
+        let ended = core::mem::take(&mut self.agents).into_agents();
+        for agent in &ended {
+            self.send_last_frame(agent, BrainState::AreasChanged);
+        }
+        self.forget(&ended);
     }
 
     fn register(

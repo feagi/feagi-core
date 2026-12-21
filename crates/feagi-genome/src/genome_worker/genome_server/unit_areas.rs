@@ -42,8 +42,20 @@ pub struct UnitAreasQuestion {
     pub units: Vec<CorticalUnitSpawnRequest>,
 }
 
+/// What an answer says
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UnitAreasAnswerKind {
+    /// Which areas belong to the units of the question with the same number, or why they could not be found
+    #[default]
+    Find,
+    /// Not an answer to a question. All areas found before may be gone or be others, so they must not be used any more
+    AreasChanged,
+}
+
 pub struct UnitAreasAnswer<FIQ: FeagiIndexQuantization> {
+    /// Of the question. Only for `Find`
     pub number: u32,
+    pub kind: UnitAreasAnswerKind,
     /// All areas of all units, in the order of the units and their area numbers. Empty if `refused`
     pub areas: Vec<FoundUnitArea<FIQ>>,
     /// Why not all areas could be found, if so
@@ -88,12 +100,14 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for UnitAreasAnswer<FIQ> {
     fn new_for_recycler() -> Self {
         Self {
             number: 0,
+            kind: UnitAreasAnswerKind::Find,
             areas: Vec::new(),
             refused: None,
         }
     }
 
     fn recycle_self(&mut self) {
+        self.kind = UnitAreasAnswerKind::Find;
         self.areas.clear();
         self.refused = None;
     }
@@ -147,12 +161,27 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
         };
         let answer = UnitAreasAnswer {
             number: question.number,
+            kind: UnitAreasAnswerKind::Find,
             areas,
             refused,
         };
         // If it doesn't fit, whoever asked gave up on several answers already, and releases the areas when it gives up on this one
         let _ = self.answers.try_send(answer);
         true
+    }
+
+    /// Says that all areas found so far can't be used any more. To be called when the whole genome was replaced, before the next
+    /// question is answered. False if there is no room, and it has to be called again
+    // TODO nothing calls it yet, as no request can replace the genome
+    #[must_use]
+    pub fn tell_areas_changed(&self) -> bool {
+        let answer = UnitAreasAnswer {
+            number: 0,
+            kind: UnitAreasAnswerKind::AreasChanged,
+            areas: Vec::new(),
+            refused: None,
+        };
+        self.answers.try_send(answer).is_ok()
     }
 }
 

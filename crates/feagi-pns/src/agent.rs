@@ -65,6 +65,8 @@ pub enum LostReason {
     Silence,
     /// The brain stops
     BrainStopping,
+    /// The areas of the brain were replaced. This agent registers again by itself, and is refused if its own are gone
+    AreasChanged,
     /// Another agent registered under the same name. This one stays away until [`FeagiAgent::connect_again`], as
     /// both would replace each other for good otherwise
     Replaced,
@@ -518,6 +520,7 @@ impl FeagiAgent {
                     }
                     BrainState::Replaced => Some(self.lose(LostReason::Replaced)),
                     BrainState::Stopping => Some(self.lose(LostReason::BrainStopping)),
+                    BrainState::AreasChanged => Some(self.lose(LostReason::AreasChanged)),
                     BrainState::Paused | BrainState::Unknown => {
                         (core::mem::replace(told, Told::Paused) != Told::Paused).then_some(AgentEvent::Paused)
                     }
