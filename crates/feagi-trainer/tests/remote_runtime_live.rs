@@ -138,10 +138,14 @@ fn stop_brain(mut brain: DesignerBrainServerWorker) {
 
 /// The timing a run gives, see `RunConfig::execute_remote_with_data_from`.
 fn connect(address: SocketAddr, units: Vec<CorticalUnitSpawnRequest>) -> Result<RemoteFeagiRuntime, TrainerError> {
+    connect_as("trainer-test", address, units)
+}
+
+fn connect_as(name: &str, address: SocketAddr, units: Vec<CorticalUnitSpawnRequest>) -> Result<RemoteFeagiRuntime, TrainerError> {
     let burst_period = Duration::from_secs_f64(1.0 / BURSTS_PER_SECOND);
     RemoteFeagiRuntime::connect_and_register(RemoteRuntimeConfig {
         server: address,
-        agent_name: "trainer-test".to_string(),
+        agent_name: name.to_string(),
         units,
         burst_period,
         registration_timeout: burst_period * 200,
@@ -272,5 +276,22 @@ fn what_this_feagi_cannot_do_is_refused_before_the_run() {
     assert!(matches!(runtime.submit_reward(&[reward]), Err(TrainerError::Unsupported(_))));
     runtime.submit_reward(&[]).unwrap();
     runtime.shutdown().unwrap();
+    stop_brain(brain);
+}
+
+#[test]
+fn a_sensor_another_program_feeds_is_refused_until_it_leaves() {
+    let address = free_address();
+    let brain = start_brain(address);
+    let units = || vec![count_input(), count_output()];
+
+    let mut other = connect_as("other-program", address, units()).unwrap();
+    let error = connect(address, units()).err().expect("the sensor is in use");
+    println!("sensor in use: {error}");
+    assert!(error.to_string().contains("other-program"), "{error}");
+    other.step(1).unwrap();
+
+    other.shutdown().unwrap();
+    connect(address, units()).unwrap().shutdown().unwrap();
     stop_brain(brain);
 }
