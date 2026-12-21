@@ -1,7 +1,9 @@
 //! Where input from outside waits for its burst, and what a burst gave back is sent off. Owned by the burst loop, and
 //! never makes it wait
 
-use burst_basis::neuron_io::{BurstEngineNeuronIo, BurstInput, BurstLoopNeuronIo, BurstLoopState, BurstOutput, BurstOutputArea, BurstOutputChoice, NeuronSignal, WatchedArea};
+use burst_basis::neuron_io::{
+    BurstEngineNeuronIo, BurstInput, BurstLoopNeuronIo, BurstLoopState, BurstOutput, BurstOutputArea, BurstOutputChoice, NeuronSignal, WatchedArea,
+};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::target_frequency::TargetFrequency;
@@ -171,12 +173,7 @@ impl<FIQ: FeagiIndexQuantization> NeuronIoStage<FIQ> {
         }
     }
 
-    fn send(
-        &self,
-        state: BurstLoopState,
-        burst_frequency: TargetFrequency,
-        write: impl FnOnce(&[WatchedArea<FIQ>], &mut BurstOutput<FIQ>),
-    ) {
+    fn send(&self, state: BurstLoopState, burst_frequency: TargetFrequency, write: impl FnOnce(&[WatchedArea<FIQ>], &mut BurstOutput<FIQ>)) {
         let (Some(channels), Some(watched)) = (&self.channels, &self.watched) else {
             return;
         };
