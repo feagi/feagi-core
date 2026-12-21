@@ -569,6 +569,115 @@ fn rules_that_learn_are_replaced_over_http_and_only_plasticity_settings_keep_the
     brain.join().expect("the brain server did not panic");
 }
 
+/// Regions are made, changed, filled, nested and deleted with the bodies Brain Visualizer and the MCP server send. The bursts are never touched,
+/// unless areas are deleted with their region
+#[test]
+fn regions_are_made_changed_moved_and_deleted_over_http() {
+    let (mut brain, address) = start_server();
+    let regions = || call(address, "GET", "/v1/region/regions_members", None).1;
+    let find = |title: &str| {
+        let regions = regions();
+        regions.as_object().unwrap().iter().find(|(_, region)| region["title"] == json!(title)).map(|(id, region)| (id.clone(), region.clone())).expect("the region is there")
+    };
+    let parent_of = |id: &str| regions()[id]["parent_region_id"].clone();
+    let root = regions().as_object().unwrap().iter().find(|(_, region)| region["parent_region_id"].is_null()).unwrap().0.clone();
+
+    // As the MCP server makes one, and as Brain Visualizer does
+    let (status, outer) = call(address, "POST", "/v1/region/region", Some(&json!({"title": " Outer ", "parent_region_id": root, "region_type": "Undefined", "coordinate_2d": [1, 2], "coordinate_3d": [3, 4, 5]})));
+    println!("POST region {status} {outer}");
+    assert_eq!((status, &outer["title"], &outer["parent_region_id"], &outer["areas"]), (200, &json!("Outer"), &json!(root), &json!([])));
+    let outer = outer["region_id"].as_str().unwrap().to_string();
+    let area = |region: &str| {
+        let body = json!({"cortical_name": "A", "cortical_dimensions": [2, 2, 2], "coordinates_3d": [0, 0, 0], "brain_region_id": region});
+        let (status, made) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&body));
+        assert_eq!(status, 200, "{made}");
+        made["cortical_id"].as_str().unwrap().to_string()
+    };
+    let moved = area(&outer);
+    let (status, inner) = call(address, "POST", "/v1/region/region", Some(&json!({"title": "Inner", "parent_region_id": outer, "coordinates_2d": [0, 0], "coordinates_3d": [0, 0, 0], "areas": [moved], "regions": []})));
+    assert_eq!((status, &inner["areas"]), (200, &json!([moved])), "{inner}");
+    let inner = inner["region_id"].as_str().unwrap().to_string();
+    assert_eq!(parent_of(&inner), json!(outer));
+    assert_eq!(regions()[&outer]["areas"], json!([]));
+    assert_eq!(geometry(address)[&moved]["parent_region_id"], json!(inner));
+
+    // Changed. A blank title is no change
+    let (status, edited) = call(address, "PUT", "/v1/region/region", Some(&json!({"region_id": inner, "title": "Nested", "description": "Words", "coordinates_3d": [7, 8, 9]})));
+    assert_eq!((status, edited), (200, json!({"message": "Brain region updated", "region_id": inner})));
+    assert_eq!(call(address, "PUT", "/v1/region/region", Some(&json!({"region_id": inner, "title": " "}))).0, 200);
+    let (id, nested) = find("Nested");
+    assert_eq!((id, &nested["description"], &nested["coordinate_3d"]), (inner.clone(), &json!("Words"), &json!([7, 8, 9])));
+
+    // Moved: a region and an area at once, then only a position in the other form of the body
+    let (status, both) = call(address, "PUT", "/v1/region/relocate_members", Some(&json!({
+        &inner: {"parent_region_id": root, "coordinate_2d": [10, 11]},
+        &moved: {"parent_region_id": outer, "coordinate_2d": [12, 13]},
+    })));
+    println!("PUT relocate_members {status} {both}");
+    assert_eq!((status, &both["message"]), (200, &json!("Updated 2 objects")));
+    assert_eq!(parent_of(&inner), json!(root));
+    assert_eq!((&regions()[&inner]["coordinate_2d"], &regions()[&outer]["areas"]), (&json!([10, 11]), &json!([moved])));
+    let (status, position) = call(address, "PUT", "/v1/region/relocate_members", Some(&json!({"regions": {&inner: {"coordinate_3d": [1, 1, 1]}}})));
+    assert_eq!((status, position), (200, json!({"message": "Updated 1 objects", "region_ids": inner})));
+    assert_eq!((&regions()[&inner]["coordinate_3d"], parent_of(&inner)), (&json!([1, 1, 1]), json!(root)));
+
+    // What can't be done is refused, and nothing changes
+    let before = regions();
+    let unknown = "01890000-0000-7000-8000-000000000000";
+    for (method, path, body, wanted) in [
+        ("POST", "region", json!({"title": " ", "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), json!("BlankTitle")),
+        ("POST", "region", json!({"title": "X", "region_id": inner, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), json!("RegionIdTaken")),
+        ("POST", "region", json!({"title": "X", "parent_region_id": unknown, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), json!("ParentRegionNotFound")),
+        ("POST", "region", json!({"title": "X", "parent_region_id": inner, "regions": [inner], "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), json!("RegionInsideItself")),
+        ("PUT", "region", json!({"region_id": unknown, "title": "X"}), json!("RegionNotFound")),
+        ("PUT", "region", json!({"region_id": inner, "title": "X", "designated_inputs": [moved]}), json!({"FieldNotSupported": "DesignatedInputs"})),
+        ("PUT", "relocate_members", json!({}), json!("EmptyRequest")),
+        ("PUT", "relocate_members", json!({&inner: {}}), json!("NothingToChange")),
+        ("PUT", "relocate_members", json!({unknown: {"coordinate_2d": [0, 0]}}), json!("MemberNotFound")),
+        ("PUT", "relocate_members", json!({&root: {"parent_region_id": inner}}), json!("RootRegion")),
+        ("PUT", "relocate_members", json!({&moved: {"parent_region_id": root}}), json!({"AreaNotAllowedInRoot": moved})),
+        // Each is fine alone, but not both
+        ("PUT", "relocate_members", json!({&inner: {"parent_region_id": outer}, &outer: {"parent_region_id": inner}}), json!("RegionInsideItself")),
+        // The area would have to go to the root region
+        ("DELETE", "region", json!({"region_id": outer}), json!({"AreaNotAllowedInRoot": moved})),
+        ("DELETE", "region", json!({"region_id": root}), json!("RootRegion")),
+        ("DELETE", "region_and_members", json!({"region_id": root}), json!("RootRegion")),
+        ("DELETE", "region_and_members", json!({"region_id": unknown}), json!("RegionNotFound")),
+    ] {
+        let (status, error) = call(address, method, &format!("/v1/region/{path}"), Some(&body));
+        println!("{method} {path} {status} {error}");
+        assert_eq!((status, &error), (400, &wanted), "{method} {path} {body}");
+        assert_eq!(regions(), before);
+    }
+    assert_bursting(address);
+
+    // Deleted: what was in it goes up one level
+    assert_eq!(call(address, "PUT", "/v1/region/relocate_members", Some(&json!({&inner: {"parent_region_id": outer}, &moved: {"parent_region_id": inner}}))).0, 200);
+    let (status, deleted) = call(address, "DELETE", "/v1/region/region", Some(&json!({"id": inner})));
+    assert_eq!((status, deleted), (200, json!({"message": "Brain region deleted", "region_id": inner})));
+    assert!(regions().get(&inner).is_none());
+    assert_eq!((&regions()[&outer]["areas"], &geometry(address)[&moved]["parent_region_id"]), (&json!([moved]), &json!(outer)));
+
+    // Deleted with everything in it, two levels deep
+    let (_, deep) = call(address, "POST", "/v1/region/region", Some(&json!({"title": "Deep", "parent_region_id": outer, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]})));
+    let deep = deep["region_id"].as_str().unwrap().to_string();
+    let deep_area = area(&deep);
+    let (status, deleted) = call(address, "DELETE", "/v1/region/region_and_members", Some(&json!({"region_id": outer})));
+    println!("DELETE region_and_members {status} {deleted}");
+    assert_eq!((status, deleted), (200, json!({"message": "Brain region and its members deleted", "region_id": outer})));
+    for id in [&outer, &deep] {
+        assert!(regions().get(id).is_none());
+    }
+    for id in [&moved, &deep_area] {
+        assert!(geometry(address).get(id).is_none());
+    }
+    assert_visualization_follows_areas(address);
+    assert_bursting(address);
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
 /// The lists and counts Studio and the MCP server read, and holding the bursts, in the shapes those programs read
 #[test]
 fn the_brain_is_listed_counted_and_held_over_http() {
