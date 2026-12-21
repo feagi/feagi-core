@@ -23,6 +23,8 @@ use crate::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder, 
 use crate::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_io_units::UnitArea;
+use feagi_connectome::connectome_basis::leak_regulation::LeakRegulationSettings;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutParameters};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
@@ -187,6 +189,7 @@ struct SavedArea<FIQ: FeagiIndexQuantization> {
     parent: BrainRegionID,
     neurogenesis: CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>>,
     unit_area: Option<UnitArea>,
+    leak: Option<LeakRegulationSettings>,
 }
 
 /// A connectivity rule that is not built in, as saved
@@ -209,6 +212,7 @@ struct SavedMappingEntry<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
     destination_layout: NeuronLayoutVoxel<FIQ>,
     synapse: SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorParametersTag>,
+    delay: SynapticDelay,
 }
 
 impl<FIQ: FeagiIndexQuantization> SavedMappingEntry<FIQ> {
@@ -333,6 +337,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
                 parent: area.parent_region,
                 neurogenesis: area.neurogenesis.clone(),
                 unit_area: area.unit_area,
+                leak: area.leak,
             });
         }
 
@@ -346,7 +351,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
         let mut mappings = Vec::new();
         for (_, identifier, container) in sorted_by_key("a cortical mapping", genome.mappings_voxel_to_voxel.iter())? {
             for (_, entry_id, entry) in sorted_by_key("a mapping entry", container.get_mappings().iter())? {
-                mappings.push(Self::saved_mapping_entry(genome, identifier, *entry_id, entry.connectivity_rule_id(), entry.synapse_model_parameters())?);
+                mappings.push(Self::saved_mapping_entry(genome, identifier, *entry_id, entry.connectivity_rule_id(), entry.synapse_model_parameters(), entry.delay())?);
             }
         }
 
@@ -382,6 +387,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
         entry_id: MappingEntryID,
         rule_id: ConnectivityRuleIdentifier,
         synapse: &SMV2VData<feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
+        delay: SynapticDelay,
     ) -> Result<SavedMappingEntry<FIQ>, GenomeFileSaveError> {
         let entry = MappingEntryLocation { source: identifier.source, destination: identifier.destination, entry: entry_id };
         // TODO give the settings of synapses that learn a form of their own in the file. Until then this must
@@ -430,6 +436,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
             source_layout: mapper.source_layout().clone(),
             destination_layout: mapper.destination_layout().clone(),
             synapse: synapse.copy_parameters(),
+            delay,
         })
     }
 }
@@ -475,6 +482,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
                     area.unit_area,
                 )
                 .map_err(|error| GenomeFileLoadError::CorticalArea { area: area.id, error })?;
+            if let Some(leak) = area.leak {
+                builder.set_area_leak(area.id, leak).map_err(|error| GenomeFileLoadError::CorticalArea { area: area.id, error })?;
+            }
             area_contexts.insert(area.id, context);
         }
 
@@ -515,7 +525,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
                     SMV2VData::Plastic(_) => return Err(GenomeFileLoadError::MappingPlasticNotSupported { entry }),
                 };
             builder
-                .add_cortical_mapping_entry_voxel_to_voxel(mapping.source, mapping.destination, mapping.rule, synaptogenesis, Some(mapping.entry))
+                .add_cortical_mapping_entry_voxel_to_voxel(mapping.source, mapping.destination, mapping.rule, synaptogenesis, Some(mapping.entry), mapping.delay)
                 .map_err(|error| GenomeFileLoadError::MappingEntry { entry, error })?;
         }
 

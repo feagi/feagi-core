@@ -349,7 +349,7 @@ fn the_rules_of_a_mapping_are_replaced_over_http_and_what_the_genome_cannot_hold
 
     // What the genome can't hold is refused by name, and the rules stay as they were
     for (changes, name) in [
-        (json!({"synaptic_delay_bursts": 2}), "UnsupportedSynapticDelay"),
+        (json!({"synaptic_delay_bursts": 256}), "UnsupportedSynapticDelay"),
         (json!({"morphology_scalar": [2, 1, 1]}), "UnsupportedMorphologyScalar"),
         (json!({"plasticity_flag": true}), "UnsupportedPlasticity"),
         (json!({"plasticity_mode": "rstdp"}), "UnsupportedRewardGatedPlasticity"),

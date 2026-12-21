@@ -8,6 +8,7 @@ use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxel
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperInitError;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierQuantEnum, V2VMultiplier};
@@ -150,14 +151,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 //region Replacing a mapping
 
 /// The entries of a new mapping that the connectome holds: the connectivity rule, the axon bundle, and what the genome keeps
-type AddedEntries<FIQ> = Vec<(ConnectivityRuleIdentifier, EngineAxonBundleIndex<<FIQ as FeagiIndexQuantization>::AxonBundleIndexCountQuant>, SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>)>;
+type AddedEntries<FIQ> = Vec<(NewMappingRule, EngineAxonBundleIndex<<FIQ as FeagiIndexQuantization>::AxonBundleIndexCountQuant>, SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>)>;
 
-/// One rule of the mapping that replaces another: which connectivity rule, and the multiplier of what passes. Nothing else of a rule is held
-/// by the genome yet
+/// One rule of the mapping that replaces another: which connectivity rule, the multiplier of what passes, and after how many bursts it
+/// arrives. Nothing else of a rule is held by the genome yet
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct NewMappingRule {
     pub rule: ConnectivityRuleIdentifier,
     pub multiplier: f32,
+    pub delay: SynapticDelay,
 }
 
 /// Why a mapping could not be replaced. Each, except `AddRefused`, `Connectome` and `EngineDamaged`, is found before anything is changed.
@@ -216,11 +218,15 @@ impl<FIQ: FeagiIndexQuantization> From<DeleteMappingError<FIQ>> for ReplaceMappi
 }
 
 /// A rule of a stored entry as the request gives it, or None if the entry learns
-fn stored_rule<FIQ: FeagiIndexQuantization>(rule: ConnectivityRuleIdentifier, data: &SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>) -> Option<NewMappingRule> {
-    match data {
+fn stored_rule<FIQ: FeagiIndexQuantization>(entry: &CorticalMappingEntryContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>) -> Option<NewMappingRule> {
+    match entry.synapse_model_parameters() {
         SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) => {
             use feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
-            Some(NewMappingRule { rule, multiplier: generator.axon_bundle_properties().multiplier.quant_to_f32() })
+            Some(NewMappingRule {
+                rule: entry.connectivity_rule_id(),
+                multiplier: generator.axon_bundle_properties().multiplier.quant_to_f32(),
+                delay: entry.delay(),
+            })
         }
         SMV2VData::Plastic(_) => None,
     }
@@ -277,7 +283,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let destination_layout = self.voxel_layout_of(&destination).ok_or(Error::NotVoxelArea(destination))?;
 
         // Every rule, made for the two layouts
-        let mut prepared: Vec<(ConnectivityRuleIdentifier, SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>)> = Vec::new();
+        let mut prepared: Vec<(NewMappingRule, SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>)> = Vec::new();
         for new in rules {
             if !new.multiplier.is_finite() {
                 return Err(Error::MultiplierNotFinite);
@@ -296,7 +302,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                     axon_bundle_variance: (),
                 },
             );
-            prepared.push((new.rule, SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()).into()));
+            prepared.push((*new, SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()).into()));
         }
 
         let pair = CorticalMappingVoxelToVoxelIdentifier { source, destination };
@@ -305,14 +311,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             // The same conversion for what is stored and what is asked
             let mut stored = Vec::new();
             for entry in mapping.get_mappings().values() {
-                let Some(rule) = stored_rule(entry.connectivity_rule_id(), entry.synapse_model_parameters()) else {
+                let Some(rule) = stored_rule(entry) else {
                     return Err(Error::StoredConnectionLearns { from: source, to: destination });
                 };
                 stored.push(rule);
             }
             if stored.len() == rules.len() {
                 let mut unmatched = stored;
-                let all_found = rules.iter().all(|new| match unmatched.iter().position(|old| old.rule == new.rule && old.multiplier == new.multiplier) {
+                let all_found = rules.iter().all(|new| match unmatched.iter().position(|old| old.rule == new.rule && old.multiplier == new.multiplier && old.delay == new.delay) {
                     Some(position) => {
                         unmatched.swap_remove(position);
                         true
@@ -340,7 +346,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let mut refused = None;
         for (rule, data) in prepared {
             let for_genome = data.copy_as_generator();
-            match self.add_mapping_entry_to_connectome(source_index, destination_index, data).await {
+            match self.add_mapping_entry_to_connectome(source_index, destination_index, data, rule.delay).await {
                 Ok(bundle) => added.push((rule, bundle, for_genome)),
                 Err(error) => {
                     refused = Some(error);
@@ -394,11 +400,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     ) {
         let mut entries = HashMap::new();
         let mut context = CorticalMappingDesignerContext { axon_bundle_indexes: HashMap::new() };
-        for (rule, bundle, generator) in added {
+        for (new, bundle, generator) in added {
             let entry = MappingEntryID::new_random();
             context.axon_bundle_indexes.insert(entry, bundle);
-            entries.insert(entry, CorticalMappingEntryContainer::new(rule, generator));
-            if let Some((_, uses)) = self.connectivity_rules.get_mut(&rule) {
+            entries.insert(entry, CorticalMappingEntryContainer::new(new.rule, generator, new.delay));
+            if let Some((_, uses)) = self.connectivity_rules.get_mut(&new.rule) {
                 uses.number_uses += 1;
             }
         }

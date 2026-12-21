@@ -13,6 +13,7 @@
 
 use feagi_basis::create_wrapped_quantized_unsigned_integer;
 use feagi_basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
+use serde::{Deserialize, Serialize};
 
 create_wrapped_quantized_unsigned_integer!(
     /// Which leak regulation the neurons of an area use. 0 is none: a plain leak share
@@ -25,7 +26,9 @@ impl<Q: QuantizedUnsignedIntegerUnwrappedTrait> LeakRegulationIndex<Q> {
 }
 
 /// How the leak follows the firing record
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Genome files store the variant by its place in this list, so the order is part of the file format
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LeakRule {
     /// The leak moves by the gain times the error of the firing rate, every n bursts
     Proportional,
@@ -35,7 +38,9 @@ pub enum LeakRule {
 }
 
 /// What the homeostat drives
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Genome files store the variant by its place in this list, so the order is part of the file format
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LeakTarget {
     /// The leak share of each neuron
     Coefficient,
@@ -44,7 +49,9 @@ pub enum LeakTarget {
 }
 
 /// Where the firing rate that a neuron is held to comes from
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Genome files store the variant by its place in this list, so the order is part of the file format
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LeakSetPoint {
     /// One rate for every neuron of the area
     Area,
@@ -53,7 +60,9 @@ pub enum LeakSetPoint {
 }
 
 /// What to do with a neuron whose own rate, measured while arming, is below the minimum
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Genome files store the variant by its place in this list, so the order is part of the file format
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SilentNeurons {
     /// Its target is 0. Its leak rises above the base when it fires and falls back to the base
     /// (never below) when it is silent
@@ -99,7 +108,9 @@ pub enum LeakRegulationError {
 }
 
 /// What the genome says about the homeostat of an area
-#[derive(Debug, Clone, Copy, PartialEq)]
+///
+/// Genome files store the fields in this order and without their names, so the order is part of the file format
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct LeakHomeostatSettings {
     pub rule: LeakRule,
     pub target: LeakTarget,
@@ -196,7 +207,9 @@ pub struct LeakHomeostatNeuron {
 }
 
 /// What the genome says about the leak of an area besides its leak share: a constant leak, and whether it tunes itself
-#[derive(Debug, Clone, Copy, PartialEq)]
+///
+/// Genome files store the fields in this order and without their names, so the order is part of the file format
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct LeakRegulationSettings {
     /// Charge lost per burst by every neuron, 0 or more
     pub constant_leak: f32,

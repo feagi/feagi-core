@@ -2,6 +2,7 @@
 //! and synapses it holds, which must be what the genome says
 #![allow(dead_code)] // Not every test file uses everything
 
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use super::FIQ;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
@@ -148,7 +149,7 @@ pub fn genome(number_areas: usize, number_mappings: usize, mut next: impl FnMut(
     let mapper = ConnectivityRuleMapperAllToAll::init_generator(power_layout, layout(areas[0].1), ()).unwrap().into_enum();
     let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
     builder
-        .add_cortical_mapping_entry_voxel_to_voxel(power, areas[0].0, ConnectivityRuleIdentifier::AllToAll, SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(), None)
+        .add_cortical_mapping_entry_voxel_to_voxel(power, areas[0].0, ConnectivityRuleIdentifier::AllToAll, SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(), None, SynapticDelay::SHORTEST)
         .unwrap();
     let mut mapped: Vec<(usize, usize)> = Vec::new();
     while mapped.len() < number_mappings {
@@ -160,7 +161,7 @@ pub fn genome(number_areas: usize, number_mappings: usize, mut next: impl FnMut(
         let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout(areas[from].1), layout(areas[to].1), ()).unwrap().into_enum();
         let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
         builder
-            .add_cortical_mapping_entry_voxel_to_voxel(areas[from].0, areas[to].0, ConnectivityRuleIdentifier::AllToAll, SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(), None)
+            .add_cortical_mapping_entry_voxel_to_voxel(areas[from].0, areas[to].0, ConnectivityRuleIdentifier::AllToAll, SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(), None, SynapticDelay::SHORTEST)
             .unwrap();
     }
     (GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite()), Layout { root, region, power, areas })

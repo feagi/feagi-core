@@ -175,7 +175,7 @@ define_request_message_category! {
                 CorticalAreaNotFound: "A cortical area does not exist",
                 InvalidMapping: "The mapping rules are invalid",
                 MappingConflict: "The mapping conflicts with the current connectome",
-                UnsupportedSynapticDelay: "synaptic_delay_bursts must be 1: the genome can't hold other delays yet",
+                UnsupportedSynapticDelay: "synaptic_delay_bursts must be from 1 to 255",
                 UnsupportedMorphologyScalar: "morphology_scalar must be [1, 1, 1]: the genome can't hold other scalars yet",
                 UnsupportedModulators: "modulators must be absent or empty: the genome can't hold modulators yet",
                 UnsupportedPlasticity: "plasticity_flag must be false and plasticity_mode absent or off: the genome can't hold connections that learn yet, and an existing connection that learns can't be rebuilt without losing its weights",

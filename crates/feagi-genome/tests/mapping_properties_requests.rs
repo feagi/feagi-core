@@ -78,6 +78,20 @@ fn a_rule_with_only_the_keys_bv_sends_is_accepted_read_back_and_sent_twice_chang
 }
 
 #[test]
+fn a_delay_is_read_back_sent_twice_changes_nothing_and_another_delay_makes_the_connection_again() {
+    let (mut brain, ids) = brain();
+    let with_delay = |bursts: u64| json!([rule(json!({"synaptic_delay_bursts": bursts}))]);
+    for delay in [6, 7, 255] {
+        brain.edit_mapping_properties(&ids[0], &ids[1], with_delay(delay)).unwrap();
+        let read = brain.mapping_rules(&ids[0], &ids[1]);
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0]["synaptic_delay_bursts"], delay);
+        brain.check_counts();
+    }
+    brain.stop();
+}
+
+#[test]
 fn modulators_are_refused_when_not_empty_and_changes_nothing() {
     let (mut brain, ids) = brain();
     let before = brain.dump(&[]);
@@ -98,7 +112,7 @@ fn every_field_the_genome_cannot_hold_is_refused_by_name_and_changes_nothing() {
     let before = brain.dump(&[]);
     let counts = brain.engine_counts();
     let cases: Vec<(Value, &str)> = vec![
-        (json!({"synaptic_delay_bursts": 2}), "UnsupportedSynapticDelay"),
+        (json!({"synaptic_delay_bursts": 256}), "UnsupportedSynapticDelay"),
         (json!({"synaptic_delay_bursts": 0}), "UnsupportedSynapticDelay"),
         (json!({"morphology_scalar": [2, 1, 1]}), "UnsupportedMorphologyScalar"),
         (json!({"plasticity_flag": true}), "UnsupportedPlasticity"),

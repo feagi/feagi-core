@@ -14,7 +14,7 @@ use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_inde
 use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, VisualizationStructureChangeCounter};
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditResultantEnum};
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
-    ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
+    ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLeakRegulationSet, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
     ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
@@ -25,6 +25,7 @@ use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{Connecti
 use crate::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
 use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use feagi_connectome::connectome_basis::leak_regulation::LeakRegulationSettings;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
@@ -332,7 +333,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Err(CreateCorticalAreaError::CollidingCorticalID(cortical_id));
         }
 
-        let area = CorticalAreaContainer::new(metadata, positioning, parent_region, spawning_request.export_internal_neurogenesis(), None);
+        let area = CorticalAreaContainer::new(metadata, positioning, parent_region, spawning_request.export_internal_neurogenesis(), None, None);
         let edit_paused = self.edit_will_pause();
         // A connectome that may be corrupted stays paused
         let inserted = self.insert_cortical_area(cortical_id, area).await;
@@ -367,6 +368,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let generator = new_area.neurogenesis.copy_neurogenesis_as_generator();
         let added = self.add_cortical_area_to_connectome(new_area.neurogenesis.into_storage_or_generator()).await?;
         self.visualization_change_counter = added.visualization_change_counter;
+        // Reported once the area is in the genome, which the connectome has it in by now
+        let leak_set = match new_area.leak {
+            Some(settings) => self.set_leak_in_connectome(added.new_cortical_index, settings).await,
+            None => Ok(()),
+        };
 
         let parent_region_id = new_area.parent_region.clone();
         let context = CorticalAreaDesignerContext {
@@ -378,18 +384,18 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         };
         self.cortical_areas.insert(
             this_id.clone(),
-            (CorticalAreaContainer::new(new_area.metadata, new_area.positioning, new_area.parent_region, generator, new_area.unit_area), context),
+            (CorticalAreaContainer::new(new_area.metadata, new_area.positioning, new_area.parent_region, generator, new_area.unit_area, new_area.leak), context),
         );
 
         if &parent_region_id == &self.root_brain_region.0.hierarchy.root_id {
             // TODO validity space check
             self.root_brain_region.1.contained_cortical_areas.insert(this_id);
-            return Ok(())
+            return leak_set
         }
         if let Some(parent_region) = self.inner_brain_regions.get_mut(&parent_region_id) {
             // TODO validity space check
             parent_region.1.contained_cortical_areas.insert(this_id.clone());
-            return Ok(())
+            return leak_set
         }
         panic!("Tried to insert area with invalid parent")
 
@@ -403,6 +409,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis.into() };
         match self.request_edit(add.into()).await? {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => Ok(added),
+            _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+        }
+    }
+
+    /// Sets the leak of an area in only the connectome
+    async fn set_leak_in_connectome(
+        &mut self,
+        area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        settings: LeakRegulationSettings,
+    ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        let set = ConnectomeReshapeStepLeakRegulationSet { area, settings: Some(settings) };
+        match self.request_edit(set.into()).await? {
+            ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::LeakRegulationSet(_)) => Ok(()),
             _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
         }
     }
@@ -476,11 +495,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let mut context = CorticalMappingDesignerContext { axon_bundle_indexes: HashMap::new() };
         for (entry_id, entry) in new_mapping.into_mappings() {
             let connectivity_rule_id = entry.connectivity_rule_id();
+            let delay = entry.delay();
             let synaptogenesis = entry.into_synapse_model_parameters();
             let generator = synaptogenesis.copy_as_generator();
-            let axon_bundle_index = self.add_mapping_entry_to_connectome(source_index, destination_index, synaptogenesis).await?;
+            let axon_bundle_index = self.add_mapping_entry_to_connectome(source_index, destination_index, synaptogenesis, delay).await?;
             context.axon_bundle_indexes.insert(entry_id.clone(), axon_bundle_index);
-            genome_entries.insert(entry_id, CorticalMappingEntryContainer::new(connectivity_rule_id, generator));
+            genome_entries.insert(entry_id, CorticalMappingEntryContainer::new(connectivity_rule_id, generator, delay));
         }
         let new_mapping = CorticalMappingVoxelToVoxelContainer::new(genome_entries);
 
@@ -556,8 +576,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
         destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
         synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
+        delay: SynapticDelay,
     ) -> Result<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, GenomeConnectomeEditError<FIQ>> {
-        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { source_index, destination_index, synaptogenesis, delay: SynapticDelay::SHORTEST };
+        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { source_index, destination_index, synaptogenesis, delay };
         match self.request_edit(add.into()).await? {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added)) => Ok(added.mapping_axon_index),
             _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),

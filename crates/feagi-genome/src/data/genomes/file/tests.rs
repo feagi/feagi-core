@@ -47,6 +47,10 @@ use crate::data::genomes::genome_builder::tests::{
     add_interconnect, add_memory_area, builder_with_region, id_of, linear, memory_generator, memory_generator_with_memories, meta,
 };
 use core::num::NonZeroU32;
+use feagi_connectome::connectome_basis::leak_regulation::{
+    LeakHomeostatSettings, LeakRegulationError, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
 
@@ -182,6 +186,58 @@ fn add_rule<CRM: ConnectivityRuleMapperUserDefined<Fiq>>(
     (id, container)
 }
 
+/// The delay of the entry of a number: the longest there is, a short one above the shortest, and else the shortest
+fn delay_of(entry_number: u8) -> SynapticDelay {
+    SynapticDelay::new(match entry_number {
+        60 => 255,
+        40 => 2,
+        _ => 1,
+    })
+    .unwrap()
+}
+
+/// Settings of a homeostat with a different number in every field
+fn homeostat(rule: LeakRule, target: LeakTarget, set_point: LeakSetPoint, silent_neurons: SilentNeurons) -> LeakHomeostatSettings {
+    LeakHomeostatSettings {
+        rule,
+        target,
+        set_point,
+        silent_neurons,
+        target_firing_per_burst: 0.125,
+        rate_ema_tau_bursts: 16.0,
+        gain: 0.25,
+        min: 0.375,
+        max: 0.75,
+        update_every_n_bursts: 3,
+        arm_bursts: 200,
+        arm_tau_bursts: Some(40.0),
+        min_target_firing_per_burst: 0.0625,
+        leak_levels: 5,
+        counter_timeout_bursts: 7,
+    }
+}
+
+/// The leaks of the made up genome, one of each form, by the area that has it: a constant leak only, a homeostat only, and both
+fn made_up_leaks() -> [(CorticalIdentifier, LeakRegulationSettings); 3] {
+    [
+        (area_id::<CSTProcessingInterconnect>(4), LeakRegulationSettings { constant_leak: 0.5, homeostat: None }),
+        (
+            area_id::<CSTSensorUnitArea>(7),
+            LeakRegulationSettings {
+                constant_leak: 0.0,
+                homeostat: Some(homeostat(LeakRule::Proportional, LeakTarget::Coefficient, LeakSetPoint::PerNeuron, SilentNeurons::Unregulated)),
+            },
+        ),
+        (
+            area_id::<CSTMotorUnitArea>(10),
+            LeakRegulationSettings {
+                constant_leak: 2.0,
+                homeostat: Some(homeostat(LeakRule::Counter, LeakTarget::Current, LeakSetPoint::Area, SilentNeurons::OneSided)),
+            },
+        ),
+    ]
+}
+
 /// Adds a mapping entry of the rule between areas of the given sizes
 fn add_entry(
     builder: &mut GenomeBuilder<Fiq>,
@@ -203,7 +259,7 @@ fn add_entry(
     );
     let synaptogenesis = SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()));
     builder
-        .add_cortical_mapping_entry_voxel_to_voxel(source, destination, *rule_id, synaptogenesis, Some(MappingEntryID::from_id_bytes([entry_number; 8])))
+        .add_cortical_mapping_entry_voxel_to_voxel(source, destination, *rule_id, synaptogenesis, Some(MappingEntryID::from_id_bytes([entry_number; 8])), delay_of(entry_number))
         .unwrap();
 }
 
@@ -249,6 +305,9 @@ fn made_up_genome() -> GenomeStorageLiteOrFull<Fiq> {
     add_area!(builder, outer, "Emitter advanced", 8, CSTMotorUnitArea, NMFeagiAdvancedQuantStandard32Bit);
     add_area!(builder, outer, "Emitter simple", 9, CSTMotorUnitArea, NMFeagiSimpleQuantStandard32Bit);
     add_area!(builder, sibling, "Emitter legacy", 10, CSTMotorUnitArea, NMFeagiLegacyQuantStandard32Bit);
+    for (area, leak) in made_up_leaks() {
+        builder.set_area_leak(area, leak).unwrap();
+    }
     // Areas of units, one of each kind of coding, and a motor with channels
     add_unit_area!(
         builder,
@@ -845,6 +904,7 @@ fn a_mapping_with_synapses_that_learn_is_an_error_until_files_can_hold_it() {
     *entry = CorticalMappingEntryContainer::new(
         entry.connectivity_rule_id(),
         SMV2VPlasticQuantEnum::Float32(learning(generator.connectivity_rule().clone())).into(),
+        entry.delay(),
     );
     let error = GenomeStorageLiteOrFull::Lite(genome).to_file_bytes().unwrap_err();
     assert!(matches!(error, GenomeFileSaveError::PlasticMappingNotSupported { entry } if entry == expected), "{error}");
@@ -1039,7 +1099,7 @@ fn clone_region(region: &SavedInnerRegion) -> SavedInnerRegion {
 }
 
 fn clone_area(area: &SavedArea<Fiq>) -> SavedArea<Fiq> {
-    SavedArea { id: area.id, metadata: area.metadata.clone(), positioning: area.positioning, parent: area.parent, neurogenesis: area.neurogenesis.clone(), unit_area: area.unit_area }
+    SavedArea { id: area.id, metadata: area.metadata.clone(), positioning: area.positioning, parent: area.parent, neurogenesis: area.neurogenesis.clone(), unit_area: area.unit_area, leak: area.leak }
 }
 
 fn clone_mapping(mapping: &SavedMappingEntry<Fiq>) -> SavedMappingEntry<Fiq> {
@@ -1051,7 +1111,103 @@ fn clone_mapping(mapping: &SavedMappingEntry<Fiq>) -> SavedMappingEntry<Fiq> {
         source_layout: mapping.source_layout.clone(),
         destination_layout: mapping.destination_layout.clone(),
         synapse: mapping.synapse.clone(),
+        delay: mapping.delay,
     }
+}
+
+//endregion
+
+//region Leak and Delay
+
+/// The bytes the file holds for leak settings. They name no field, so a field or a variant that moved would otherwise load
+/// as another one without an error. Each case sets one of the four choices to its second variant
+#[test]
+fn the_leak_settings_are_these_bytes_in_a_file() {
+    let cases = [
+        (homeostat(LeakRule::Counter, LeakTarget::Coefficient, LeakSetPoint::Area, SilentNeurons::OneSided), [1, 0, 0, 0]),
+        (homeostat(LeakRule::Proportional, LeakTarget::Current, LeakSetPoint::Area, SilentNeurons::OneSided), [0, 1, 0, 0]),
+        (homeostat(LeakRule::Proportional, LeakTarget::Coefficient, LeakSetPoint::PerNeuron, SilentNeurons::OneSided), [0, 0, 1, 0]),
+        (homeostat(LeakRule::Proportional, LeakTarget::Coefficient, LeakSetPoint::Area, SilentNeurons::Unregulated), [0, 0, 0, 1]),
+    ];
+    for (settings, choices) in cases {
+        let leak = LeakRegulationSettings { constant_leak: 0.5, homeostat: Some(settings) };
+        let mut wanted = vec![0, 0, 0, 0x3F, 1];
+        wanted.extend_from_slice(&choices);
+        for number in [0.125f32, 16.0, 0.25, 0.375, 0.75] {
+            wanted.extend_from_slice(&number.to_le_bytes());
+        }
+        // update_every_n_bursts, then arm_bursts as a varint
+        wanted.extend_from_slice(&[3, 0xC8, 0x01, 1]);
+        wanted.extend_from_slice(&40.0f32.to_le_bytes());
+        wanted.extend_from_slice(&0.0625f32.to_le_bytes());
+        wanted.extend_from_slice(&[5, 7]);
+        assert_eq!(postcard::to_allocvec(&leak).unwrap(), wanted, "{choices:?}");
+        assert_eq!(postcard::from_bytes::<LeakRegulationSettings>(&wanted).unwrap(), leak, "{choices:?}");
+    }
+}
+
+#[test]
+fn the_stored_file_holds_every_form_of_leak_and_delays_of_1_2_and_255() {
+    let GenomeStorageLiteOrFull::Lite(genome) = load(STORED_FILE).unwrap() else { unreachable!() };
+    for (area, leak) in made_up_leaks() {
+        assert_eq!(genome.get_cortical_areas()[&area].get_leak(), Some(leak), "{area}");
+    }
+    assert_eq!(genome.get_cortical_areas().values().filter(|area| area.get_leak().is_some()).count(), made_up_leaks().len());
+    let delays: HashSet<u8> = genome.get_mappings_voxel_to_voxel().values().flat_map(|mapping| mapping.get_mappings().values().map(|entry| entry.delay().bursts())).collect();
+    assert_eq!(delays, HashSet::from([1, 2, 255]));
+}
+
+/// The place in the saved form of the area that has the first of the made up leaks
+fn leaking_area(saved: &GenomeStorageSaved<Fiq>) -> usize {
+    saved.areas.iter().position(|area| area.id == made_up_leaks()[0].0).unwrap()
+}
+
+#[test]
+fn a_delay_of_0_in_a_file_is_an_error() {
+    let file = made_up_genome().to_file_bytes().unwrap();
+    let saved = || postcard::from_bytes::<GenomeStorageSaved<Fiq>>(&file[GENOME_FILE_HEADER_LENGTH..]).unwrap();
+    let mut changed = saved();
+    // The byte of the delay of one entry, found by changing it
+    changed.mappings[0].delay = SynapticDelay::new(if changed.mappings[0].delay.bursts() == 200 { 201 } else { 200 }).unwrap();
+    let (before, after) = (postcard::to_allocvec(&saved()).unwrap(), postcard::to_allocvec(&changed).unwrap());
+    let places: Vec<usize> = (0..before.len()).filter(|&place| before[place] != after[place]).collect();
+    assert_eq!(places.len(), 1);
+    let mut content = before;
+    content[places[0]] = 0;
+    assert!(matches!(load(&resealed(&file, &content)), Err(GenomeFileLoadError::Decode(_))));
+}
+
+#[test]
+fn a_leak_the_engine_would_refuse_is_an_error() {
+    let refused = |leak: LeakRegulationSettings| builder_error(damaged_by(|saved| {
+        let area = leaking_area(saved);
+        saved.areas[area].leak = Some(leak);
+    })
+    .err()
+    .unwrap());
+    let mut wrong_way_round = homeostat(LeakRule::Proportional, LeakTarget::Current, LeakSetPoint::Area, SilentNeurons::OneSided);
+    (wrong_way_round.min, wrong_way_round.max) = (2.0, 1.0);
+    assert!(matches!(
+        refused(LeakRegulationSettings { constant_leak: 0.0, homeostat: Some(wrong_way_round) }),
+        GenomeBuilderError::LeakRefused(_, LeakRegulationError::BoundsNotValid)
+    ));
+    for constant_leak in [-0.5, f32::NAN, f32::INFINITY] {
+        assert!(matches!(
+            refused(LeakRegulationSettings { constant_leak, homeostat: None }),
+            GenomeBuilderError::LeakRefused(_, LeakRegulationError::BaseNotValid)
+        ), "{constant_leak}");
+    }
+}
+
+#[test]
+fn a_leak_on_a_power_area_in_a_file_is_an_error() {
+    let error = damaged_by(|saved| {
+        let power = saved.areas.iter().position(|area| area.id == power_id()).unwrap();
+        saved.areas[power].leak = Some(LeakRegulationSettings { constant_leak: 0.5, homeostat: None });
+    })
+    .err()
+    .unwrap();
+    assert!(matches!(builder_error(error), GenomeBuilderError::LeakNotOfThisNeuronModel(id) if id == power_id()));
 }
 
 //endregion

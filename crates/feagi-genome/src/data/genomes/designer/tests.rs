@@ -3,8 +3,14 @@
 
 #![cfg(feature = "std")]
 
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use super::*;
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierDataAxonBundleProperties, V2VMultiplier};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters};
+use feagi_connectome::connectome_basis::leak_regulation::{LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons};
+use feagi_basis::neurons::CorticalAreaNeuronPotential;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
 use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
 use crate::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
 use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
@@ -230,7 +236,7 @@ fn map_all_to_all(builder: &mut GenomeBuilder<F>, from: CorticalIdentifier, from
     let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout(from_dimensions), layout(to_dimensions), ()).unwrap().into_enum();
     let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
     builder
-        .add_cortical_mapping_entry_voxel_to_voxel(from, to, ConnectivityRuleIdentifier::AllToAll, SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(), None)
+        .add_cortical_mapping_entry_voxel_to_voxel(from, to, ConnectivityRuleIdentifier::AllToAll, SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(), None, SynapticDelay::SHORTEST)
         .unwrap();
 }
 
@@ -286,7 +292,7 @@ fn genome_without_mappings(with_x: bool, skipped: &[usize]) -> (GenomeStorageLit
     let mapper = ConnectivityRuleMapperAllToAll::init_generator(power_layout, layout([2, 2, 2]), ()).unwrap().into_enum();
     let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
     builder
-        .add_cortical_mapping_entry_voxel_to_voxel(power, a, ConnectivityRuleIdentifier::AllToAll, SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(), None)
+        .add_cortical_mapping_entry_voxel_to_voxel(power, a, ConnectivityRuleIdentifier::AllToAll, SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(), None, SynapticDelay::SHORTEST)
         .unwrap();
     let mappings = [
         (a, [2, 2, 2], b, [3, 1, 2]),
@@ -307,7 +313,7 @@ fn genome_without_mappings(with_x: bool, skipped: &[usize]) -> (GenomeStorageLit
         let mapper = ConnectivityRuleMapperAllToAll::init_generator(<CSTFoundationPower as CorticalSubType>::NeuronLayoutDefault::<F>::default_neuron_layout(), layout([3, 2, 2]), ()).unwrap().into_enum();
         let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
         builder
-            .add_cortical_mapping_entry_voxel_to_voxel(power, x, ConnectivityRuleIdentifier::AllToAll, SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(), None)
+            .add_cortical_mapping_entry_voxel_to_voxel(power, x, ConnectivityRuleIdentifier::AllToAll, SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(), None, SynapticDelay::SHORTEST)
             .unwrap();
         map_all_to_all(&mut builder, b, [3, 1, 2], x, [3, 2, 2]);
         map_all_to_all(&mut builder, x, [3, 2, 2], a, [2, 2, 2]);
@@ -467,6 +473,7 @@ impl TestBrain {
                 container.positioning,
                 region,
                 container.neurogenesis.copy_neurogenesis_as_generator::<F>(),
+                None,
                 None,
             );
             // Not the areas that only the genome of this test could give a place
@@ -732,7 +739,7 @@ fn deleting_a_mapping_takes_the_pair_its_uses_and_its_connection_notes_and_frees
     let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
     let data: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<F>> = SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into();
     let entry = MappingEntryID::new_random();
-    let mapping = CorticalMappingVoxelToVoxelContainer::new(HashMap::from([(entry, CorticalMappingEntryContainer::new(ConnectivityRuleIdentifier::AllToAll, data))]));
+    let mapping = CorticalMappingVoxelToVoxelContainer::new(HashMap::from([(entry, CorticalMappingEntryContainer::new(ConnectivityRuleIdentifier::AllToAll, data, SynapticDelay::SHORTEST))]));
     block_on_thread(brain.designer.insert_mapping_voxel_to_voxel(pair, mapping)).unwrap();
     block_on_thread(brain.designer.resume_connectome()).unwrap();
     assert_eq!(*brain.designer.mappings_voxel_to_voxel[&pair].1.axon_bundle_indexes.values().next().unwrap(), old_bundle);
@@ -1097,7 +1104,7 @@ fn a_brain_with_an_area_made_and_deleted_again_fires_as_before() {
         let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
         let data: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<F>> = SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into();
         let entry = MappingEntryID::new_random();
-        let mapping = CorticalMappingVoxelToVoxelContainer::new(HashMap::from([(entry, CorticalMappingEntryContainer::new(ConnectivityRuleIdentifier::AllToAll, data))]));
+        let mapping = CorticalMappingVoxelToVoxelContainer::new(HashMap::from([(entry, CorticalMappingEntryContainer::new(ConnectivityRuleIdentifier::AllToAll, data, SynapticDelay::SHORTEST))]));
         block_on_thread(brain.designer.insert_mapping_voxel_to_voxel(CorticalMappingVoxelToVoxelIdentifier { source: from, destination: to }, mapping)).unwrap();
     };
     connect(&mut brain, ids.power, power_layout, created, layout([3, 2, 2]));
@@ -1142,7 +1149,7 @@ fn a_brain_with_mappings_deleted_fires_as_one_loaded_without_them() {
 //region Replacing a mapping
 
 fn rule(multiplier: f32) -> NewMappingRule {
-    NewMappingRule { rule: ConnectivityRuleIdentifier::AllToAll, multiplier }
+    NewMappingRule { rule: ConnectivityRuleIdentifier::AllToAll, multiplier, delay: SynapticDelay::SHORTEST }
 }
 
 impl TestBrain {
@@ -1199,6 +1206,26 @@ fn the_same_rules_send_nothing_and_other_rules_make_every_bundle_again() {
     assert!(brain.designer.cortical_areas[&ids.a].1.outgoing_mappings.contains(&ids.b));
     assert!(brain.designer.cortical_areas[&ids.b].1.incoming_mappings.contains(&ids.a));
     assert!(matches!(brain.designer.state, DesignerGenomeState::Running));
+    brain.check_counts();
+    brain.stop();
+}
+
+#[test]
+fn a_delay_alone_makes_the_connection_again_and_the_same_delay_sends_nothing() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    let delayed = |bursts: u8| NewMappingRule { delay: SynapticDelay::new(bursts).unwrap(), ..rule(1.0) };
+    let pair = CorticalMappingVoxelToVoxelIdentifier { source: ids.a, destination: ids.b };
+    let delays = |brain: &TestBrain| -> Vec<u8> { brain.designer.mappings_voxel_to_voxel[&pair].0.get_mappings().values().map(|entry| entry.delay().bursts()).collect() };
+    brain.steps_sent();
+    // One add and one removal for each new delay, none for the same again
+    for bursts in [6, 7] {
+        brain.replace(ids.a, ids.b, &[delayed(bursts)]).unwrap();
+        assert_eq!(brain.steps_sent(), 2);
+        assert_eq!(delays(&brain), [bursts]);
+        brain.replace(ids.a, ids.b, &[delayed(bursts)]).unwrap();
+        assert_eq!(brain.steps_sent(), 0);
+    }
     brain.check_counts();
     brain.stop();
 }
@@ -1314,7 +1341,7 @@ fn no_rules_delete_the_mapping_and_the_other_refusals_change_nothing() {
         (ids.a, ids.memory, vec![rule(1.0)], "MemoryInputNotEditable"),
         (ids.s, ids.memory, vec![rule(1.0)], "MemoryInputNotEditable"),
         (ids.memory, ids.a, vec![rule(1.0)], "NotVoxelArea"),
-        (ids.a, ids.b, vec![NewMappingRule { rule: user_defined, multiplier: 1.0 }], "UnknownRule"),
+        (ids.a, ids.b, vec![NewMappingRule { rule: user_defined, ..rule(1.0) }], "UnknownRule"),
         (ids.a, ids.b, vec![rule(f32::NAN)], "MultiplierNotFinite"),
         (ids.a, ids.b, vec![rule(f32::INFINITY)], "MultiplierNotFinite"),
     ];
@@ -1340,7 +1367,7 @@ fn a_stored_connection_that_learns_is_refused_and_nothing_is_sent() {
     let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout([2, 3, 1]), layout([1, 1, 4]), ()).unwrap().into_enum();
     let data: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<F>> =
         SMV2VPlasticQuantEnum::Float32(SMV2VPlasticFloat32Definition::default_voxel_to_voxel_synaptogenesis::<F>(mapper).into_storage_or_generator_enum()).into();
-    let mapping = CorticalMappingVoxelToVoxelContainer::new(HashMap::from([(MappingEntryID::new_random(), CorticalMappingEntryContainer::new(ConnectivityRuleIdentifier::AllToAll, data))]));
+    let mapping = CorticalMappingVoxelToVoxelContainer::new(HashMap::from([(MappingEntryID::new_random(), CorticalMappingEntryContainer::new(ConnectivityRuleIdentifier::AllToAll, data, SynapticDelay::SHORTEST))]));
     block_on_thread(brain.designer.insert_mapping_voxel_to_voxel(pair, mapping)).unwrap();
     block_on_thread(brain.designer.resume_connectome()).unwrap();
     assert!(brain.is_bursting());
@@ -1373,6 +1400,197 @@ fn a_corrupted_connectome_refuses_the_replace_of_a_mapping_from_then_on() {
     assert!(matches!(brain.replace(ids.a, ids.b, &[rule(3.0)]), Err(ReplaceMappingError::EngineDamaged)));
     assert_eq!(dump(&brain.designer), before);
     brain.stop();
+}
+
+//endregion
+
+//region Leak and delay, judged by fires
+
+// Power drives the area Driven with 1 in every burst, from burst 1 on. Its neurons have a threshold of 3, no leak share, no
+// rest after a fire, and keep their charge. A neuron that loses L per burst so holds 1 + (n - 1) * (1 - L) in the n-th burst
+// since it fired (or since the start), and fires in the first one with 3 or more.
+//
+// The constant leak is 0.25. The homeostat drives a current between 0.375 and 0.625 that starts in the middle, at 0.5. Its
+// target rate is 0 and its gain is large, so the current stays at 0.5 until the first fire, and is 0.625 from then on. L is so
+// 0.75 before the first fire, which gives it in burst 9, and 0.875 after it, which gives a fire every 17 bursts.
+
+const LEAK_BURSTS: usize = 80;
+const DRIVEN_FIRES: [usize; 5] = [9, 26, 43, 60, 77];
+const DELAYS: [(&str, u8); 3] = [("After 1", 1), ("After 3", 3), ("After 15", 15)];
+
+fn homeostat_current() -> LeakHomeostatSettings {
+    LeakHomeostatSettings {
+        rule: LeakRule::Proportional,
+        target: LeakTarget::Current,
+        set_point: LeakSetPoint::Area,
+        silent_neurons: SilentNeurons::OneSided,
+        target_firing_per_burst: 0.0,
+        rate_ema_tau_bursts: 1000.0,
+        gain: 1.0e6,
+        min: 0.375,
+        max: 0.625,
+        update_every_n_bursts: 1,
+        arm_bursts: 1,
+        arm_tau_bursts: None,
+        min_target_firing_per_burst: 0.0,
+        leak_levels: 2,
+        counter_timeout_bursts: 1,
+    }
+}
+
+const BOTH_LEAKS: f32 = 0.25;
+
+/// An interconnect area of one neuron that has the given threshold, keeps its charge, does not rest after a fire, and gives
+/// every synapse its whole output
+fn one_neuron(threshold: f32) -> CorticalTypedStorageOrGenerator<F> {
+    let mut generator = <NMFeagiLegacyQuantStandard32Bit as crate::basis::cortical_area::CorticalSubTypeNM<CSTProcessingInterconnect>>::spawn_neurogenesis_generator::<
+        F,
+        <CSTProcessingInterconnect as CorticalSubType>::NeuronLayoutDefault<F>,
+    >();
+    generator.neuron_layout = layout([1, 1, 1]);
+    generator.universal_properties.is_psp_uniform = true;
+    generator.cortical_properties.firing_threshold = CorticalAreaNeuronPotential::new(threshold);
+    generator.cortical_properties.refractory_period = Period::QUANT_ZERO;
+    generator.neuron_internal.refractory_countdown = Period::QUANT_ZERO;
+    let neurogenesis = <NMFeagiLegacyQuantStandard32Bit as crate::basis::cortical_area::CorticalSubTypeNM<CSTProcessingInterconnect>>::wrap_for_subtype::<NMNeurogenesisGeneratorTag<F>>(generator);
+    CSTProcessingInterconnect::new_spawning_request::<F, NMNeurogenesisGeneratorTag<F>>(neurogenesis, ()).export_internal_neurogenesis()
+}
+
+/// The genome with the leak `leak` on Driven, and from Driven a mapping of each delay to an area of its own. Saved to a
+/// file and loaded again, so that what is judged is what the file held. `power_multiplier` is the strength of the mapping from
+/// Power, which shares its output among its synapses
+fn leak_genome(leak: LeakRegulationSettings, delays: [u8; 3], power_multiplier: f32) -> (GenomeStorageLite<F>, CorticalIdentifier, [CorticalIdentifier; 3]) {
+    let mut builder = GenomeBuilder::<F>::init_void(
+        GenomeObjectMetadata::new("Leak and delay".to_string(), String::new()),
+        TargetFrequency::new_from_frequency(1000.0).unwrap(),
+        BrainRegionIDBuilder::default(),
+    );
+    let root = *builder.get_root_region_id();
+    let region = builder.add_brain_region(GenomeObjectMetadata::new("Inner".to_string(), String::new()), Default::default(), root, BrainRegionIDBuilder::default()).unwrap();
+    let power = builder
+        .add_cortical_area_with_spawning_request(
+            GenomeObjectMetadata::new("Power".to_string(), String::new()),
+            Default::default(),
+            root,
+            CSTFoundationPower::new_default_spawning_request_for::<F, NMExclusivePowerQuantFloat32>(()),
+        )
+        .unwrap();
+    let add = |builder: &mut GenomeBuilder<F>, name: &str, number: u8, threshold: f32| {
+        builder
+            .add_cortical_area_with_neurogenesis_and_specific_id(GenomeObjectMetadata::new(name.to_string(), String::new()), Default::default(), region, id::<CSTProcessingInterconnect>(number), one_neuron(threshold))
+            .unwrap()
+    };
+    let driven = add(&mut builder, "Driven", 1, 3.0);
+    builder.set_area_leak(driven, leak).unwrap();
+    let power_layout = <CSTFoundationPower as CorticalSubType>::NeuronLayoutDefault::<F>::default_neuron_layout();
+    let map = |builder: &mut GenomeBuilder<F>, from, from_layout: NeuronLayoutVoxel<F>, to, delay: u8, multiplier: f32| {
+        let mapper = ConnectivityRuleMapperAllToAll::init_generator(from_layout, layout([1, 1, 1]), ()).unwrap().into_enum();
+        let synaptogenesis = VoxelToVoxelSynaptogenesisGenerator::<F, SMV2VMultiplierFloat32Definition>::new(
+            mapper,
+            VoxelToVoxelSynaptogenesisGeneratorParameters {
+                axon_bundle_properties: SMV2VMultiplierDataAxonBundleProperties { multiplier: V2VMultiplier::new(multiplier) },
+                axon_bundle_internal: (),
+                axon_bundle_scratch: (),
+                axon_bundle_variance: (),
+            },
+        );
+        builder
+            .add_cortical_mapping_entry_voxel_to_voxel(from, to, ConnectivityRuleIdentifier::AllToAll, SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(), None, SynapticDelay::new(delay).unwrap())
+            .unwrap();
+    };
+    map(&mut builder, power, power_layout, driven, 1, power_multiplier);
+    let mut targets = [driven; 3];
+    for (place, (name, _)) in DELAYS.iter().enumerate() {
+        targets[place] = add(&mut builder, name, 2 + place as u8, 1.0);
+        map(&mut builder, driven, layout([1, 1, 1]), targets[place], delays[place], 1.0);
+    }
+    let bytes = GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite()).to_file_bytes().unwrap();
+    let GenomeStorageLiteOrFull::Lite(loaded) = GenomeStorageLiteOrFull::<F>::from_file_bytes(&bytes).unwrap() else { panic!("not a lite genome") };
+    (loaded, driven, targets)
+}
+
+fn both_leaks() -> LeakRegulationSettings {
+    LeakRegulationSettings { constant_leak: BOTH_LEAKS, homeostat: Some(homeostat_current()) }
+}
+
+/// The bursts in which each area fired, by the name of the area, without Power. Fires of a second neuron are the same
+/// bursts, which `neurons` checks
+fn fired_by_area(fires: &BTreeSet<(usize, String, usize)>, name: &str, neurons: usize) -> Vec<usize> {
+    let of = |neuron: usize| fires.iter().filter(|(_, area, at)| area == name && *at == neuron).map(|(burst, ..)| *burst).collect::<Vec<_>>();
+    for neuron in 1..neurons {
+        assert_eq!(of(0), of(neuron), "neuron {neuron} of {name} fires in other bursts than neuron 0");
+    }
+    of(0)
+}
+
+/// What the areas of a delay fire in, if Driven fires in `driven` and the mappings have the delays `delays`
+fn check_targets(fires: &BTreeSet<(usize, String, usize)>, driven: &[usize], delays: [u8; 3]) {
+    for ((name, _), delay) in DELAYS.iter().zip(delays) {
+        let wanted: Vec<usize> = driven.iter().map(|burst| burst + usize::from(delay)).filter(|burst| *burst < LEAK_BURSTS).collect();
+        assert_eq!(fired_by_area(fires, name, 1), wanted, "{name} with a delay of {delay}");
+    }
+}
+
+fn run_leak_genome(leak: LeakRegulationSettings, delays: [u8; 3]) -> BTreeSet<(usize, String, usize)> {
+    OwnedEngine::new(leak_genome(leak, delays, 1.0).0).fires(LEAK_BURSTS)
+}
+
+#[test]
+fn a_loaded_genome_leaks_and_delays_as_worked_out_by_hand() {
+    let delays = [1, 3, 15];
+    let fires = run_leak_genome(both_leaks(), delays);
+    assert_eq!(fired_by_area(&fires, "Driven", 1), DRIVEN_FIRES);
+    check_targets(&fires, &DRIVEN_FIRES, delays);
+}
+
+#[test]
+fn without_the_constant_leak_the_fires_are_others() {
+    // L is 0.5 until the first fire, in burst 5, and 0.625 after it, which gives a fire every 7 bursts
+    let fires = run_leak_genome(LeakRegulationSettings { constant_leak: 0.0, ..both_leaks() }, [1, 3, 15]);
+    let driven = [5, 12, 19, 26, 33, 40, 47, 54, 61, 68, 75];
+    assert_eq!(fired_by_area(&fires, "Driven", 1), driven);
+}
+
+#[test]
+fn without_the_homeostat_the_fires_are_others() {
+    // L is 0.25, which gives a fire every 4 bursts
+    let fires = run_leak_genome(LeakRegulationSettings { homeostat: None, ..both_leaks() }, [1, 3, 15]);
+    let driven: Vec<usize> = (1..20).map(|fire| 4 * fire).collect();
+    assert_eq!(fired_by_area(&fires, "Driven", 1), driven);
+}
+
+#[test]
+fn each_delay_of_one_burst_instead_fires_its_area_earlier() {
+    for changed in 1..DELAYS.len() {
+        let mut delays = [1, 3, 15];
+        delays[changed] = 1;
+        let fires = run_leak_genome(both_leaks(), delays);
+        check_targets(&fires, &DRIVEN_FIRES, delays);
+        let name = DELAYS[changed].0;
+        assert_ne!(fired_by_area(&fires, name, 1), fired_by_area(&run_leak_genome(both_leaks(), [1, 3, 15]), name, 1));
+    }
+    // The first area has a delay of 1, so its control is the other way round
+    let fires = run_leak_genome(both_leaks(), [2, 3, 15]);
+    check_targets(&fires, &DRIVEN_FIRES, [2, 3, 15]);
+}
+
+#[test]
+fn a_resized_area_keeps_its_leak_and_its_mappings_keep_their_delays() {
+    let delays = [1, 3, 15];
+    // Driven has two neurons once resized, so Power gives twice as much, and each neuron gets 1 as before
+    let (genome, driven, targets) = leak_genome(both_leaks(), delays, 2.0);
+    let mut brain = OwnedEngine::new(genome);
+    // Every mapping is made again: Driven is an end of all four
+    block_on_thread(brain.designer.resize_cortical_area(&driven, [2, 1, 1], None)).unwrap();
+    assert_eq!(brain.designer.cortical_areas[&driven].0.get_leak(), Some(both_leaks()));
+    for (target, delay) in targets.iter().zip(delays) {
+        let pair = CorticalMappingVoxelToVoxelIdentifier { source: driven, destination: *target };
+        let entries: Vec<u8> = brain.designer.mappings_voxel_to_voxel[&pair].0.get_mappings().values().map(|entry| entry.delay().bursts()).collect();
+        assert_eq!(entries, [delay]);
+    }
+    let fires = brain.fires(LEAK_BURSTS);
+    assert_eq!(fired_by_area(&fires, "Driven", 2), DRIVEN_FIRES);
+    check_targets(&fires, &DRIVEN_FIRES, delays);
 }
 
 //endregion

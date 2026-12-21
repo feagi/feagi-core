@@ -27,6 +27,7 @@ pub mod container {
     use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
     use crate::basis::cortical_mapping::voxel_to_voxel::MappingEntryID;
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
     use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
     use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SynaptogenesisTag;
     use serde::{Deserialize, Serialize};
@@ -80,7 +81,7 @@ pub mod container {
                     .mappings
                     .into_iter()
                     .map(|(id, entry)| {
-                        (id, CorticalMappingEntryContainer::new(entry.connectivity_rule_id, convert(entry.synapse_model_parameters)))
+                        (id, CorticalMappingEntryContainer::new(entry.connectivity_rule_id, convert(entry.synapse_model_parameters), entry.delay))
                     })
                     .collect(),
             }
@@ -117,6 +118,8 @@ pub mod container {
     pub struct CorticalMappingEntryContainer<FIQ: FeagiIndexQuantization, SYN: SynaptogenesisTag<FIQ>> {
         connectivity_rule_id: ConnectivityRuleIdentifier,
         synapse_model_parameters: SMV2VData<SYN>,
+        /// How many bursts after its source fired the output of the synapses arrives
+        delay: SynapticDelay,
         #[serde(skip)]
         _p: core::marker::PhantomData<FIQ>,
     }
@@ -126,10 +129,12 @@ pub mod container {
         pub fn new(
             connectivity_rule_id: ConnectivityRuleIdentifier,
             synapse_model_parameters: SMV2VData<SYN>,
+            delay: SynapticDelay,
         ) -> Self {
             Self {
                 connectivity_rule_id,
                 synapse_model_parameters,
+                delay,
                 _p: Default::default()
             }
         }
@@ -140,6 +145,10 @@ pub mod container {
 
         pub fn synapse_model_parameters(&self) -> &SMV2VData<SYN> {
             &self.synapse_model_parameters
+        }
+
+        pub fn delay(&self) -> SynapticDelay {
+            self.delay
         }
 
         pub(crate) fn into_synapse_model_parameters(self) -> SMV2VData<SYN> {
@@ -157,6 +166,7 @@ pub mod container {
             Self {
                 connectivity_rule_id: self.connectivity_rule_id.clone(),
                 synapse_model_parameters: self.synapse_model_parameters.clone(),
+                delay: self.delay,
                 _p: core::marker::PhantomData,
             }
         }
@@ -170,6 +180,7 @@ pub mod container {
             f.debug_struct("CorticalMappingEntryContainer")
                 .field("connectivity_rule_id", &self.connectivity_rule_id)
                 .field("synapse_model_parameters", &self.synapse_model_parameters)
+                .field("delay", &self.delay)
                 .finish()
         }
     }

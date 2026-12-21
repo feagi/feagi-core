@@ -1,3 +1,4 @@
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMKind;
@@ -181,6 +182,7 @@ pub fn builder_with_stored_mapping() -> (GenomeBuilder<FIQ>, CorticalMappingVoxe
             ConnectivityRuleIdentifier::AllToAll,
             stored_synaptogenesis(),
             None,
+            SynapticDelay::SHORTEST,
         )
         .unwrap();
     (builder, CorticalMappingVoxelToVoxelIdentifier { source: power_id, destination: power_id }, entry_id)

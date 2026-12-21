@@ -2,6 +2,7 @@
 
 mod common;
 
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use common::{builder_with_stored_mapping, stand_in_connectome, stored_synaptogenesis, FIQ, MULTIPLIER};
 use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
 use feagi_basis::parallelism::block_on_thread;
@@ -138,7 +139,7 @@ fn detailed_cortical_map_holds_every_rule_of_each_pair() {
     // A second entry between the same areas
     let synaptogenesis = stored_synaptogenesis();
     builder.add_cortical_mapping_entry_voxel_to_voxel(
-        mapping_id.source, mapping_id.destination, ConnectivityRuleIdentifier::AllToAll, synaptogenesis, None,
+        mapping_id.source, mapping_id.destination, ConnectivityRuleIdentifier::AllToAll, synaptogenesis, None, SynapticDelay::new(3).unwrap(),
     ).unwrap();
     let power = mapping_id.source.to_base_64();
 
@@ -161,4 +162,7 @@ fn detailed_cortical_map_holds_every_rule_of_each_pair() {
         assert_eq!(rule["morphology_scalar"], serde_json::json!([1, 1, 1]));
         assert_eq!(rule["postSynapticCurrent_multiplier"], MULTIPLIER);
     }
+    let mut delays: Vec<_> = rules.iter().map(|rule| rule["synaptic_delay_bursts"].as_u64().unwrap()).collect();
+    delays.sort();
+    assert_eq!(delays, [1, 3]);
 }

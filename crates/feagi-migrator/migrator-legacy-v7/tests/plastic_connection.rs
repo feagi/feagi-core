@@ -1,6 +1,7 @@
 //! Reading back a genome with a connection the migrator can't make yet must name it, and not leave it out
 #![cfg(feature = "legacy-genomes")]
 
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_basis::target_frequency::TargetFrequency;
@@ -44,7 +45,7 @@ fn a_connection_whose_synapses_learn_is_an_error_that_names_it() {
     let spawn = CSTFoundationPower::new_default_spawning_request_for::<Fiq, NMExclusivePowerQuantFloat32>(());
     assert_eq!(builder.add_cortical_area_with_spawning_request(metadata("Power"), Default::default(), root, spawn).unwrap(), power);
     let entry_id = builder
-        .add_cortical_mapping_entry_voxel_to_voxel(power, power, ConnectivityRuleIdentifier::AllToAll, SMV2VPlasticQuantEnum::Float32(learning).into(), None)
+        .add_cortical_mapping_entry_voxel_to_voxel(power, power, ConnectivityRuleIdentifier::AllToAll, SMV2VPlasticQuantEnum::Float32(learning).into(), None, SynapticDelay::SHORTEST)
         .unwrap();
 
     let error = built_connections(&builder.export_as_storage_genome_lite()).err().expect("the connection was left out");

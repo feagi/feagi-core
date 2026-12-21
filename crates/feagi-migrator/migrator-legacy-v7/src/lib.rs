@@ -40,6 +40,7 @@ use crate::built::built_connections;
 use crate::rules::{Ends, RuleBook, RuleRequest, Seed, check_connection, spawn_mapper, spec_of, synaptogenesis_of, translate, visit_pairs};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::target_frequency::TargetFrequency;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use feagi_genome::basis::brain_region::BrainRegionID;
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
@@ -580,6 +581,7 @@ fn convert_connection(
             rule_id,
             synaptogenesis_of(mapper.clone(), settings.multiplier),
             Some(entry_id),
+            SynapticDelay::SHORTEST,
         )
         .map_err(|error| MigrateError::Builder {
             what: "a mapping entry",

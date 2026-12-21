@@ -38,6 +38,11 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implemen
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use feagi_connectome::connectome_basis::leak_regulation::{LeakHomeostat, LeakRegulation, LeakRegulationError, LeakRegulationSettings};
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use feagi_basis::prelude::QuantizedDecimalTrait;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
 use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
@@ -195,7 +200,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
                     destination,
                     connectivity_rule,
                     SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(),
-                    None
+                    None,
+                    SynapticDelay::SHORTEST,
                 ).unwrap();
         }
 
@@ -246,7 +252,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         let mut neurogenesis = spawning_request.export_internal_neurogenesis();
         Self::prepare_memory_area(&cortical_id, &mut neurogenesis)?;
 
-        let container = CorticalAreaContainer::new(metadata, positioning, parent_region, neurogenesis, None);
+        let container = CorticalAreaContainer::new(metadata, positioning, parent_region, neurogenesis, None, None);
 
         _ = self.cortical_areas.insert(cortical_id.clone(), container);
 
@@ -320,7 +326,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
                 ..Default::default()
             };
             let metadata = GenomeObjectMetadata::new(new.name().to_string(), String::new());
-            let container = CorticalAreaContainer::new(metadata, positioning, parent_region, spawning_request.export_internal_neurogenesis(), Some(unit_area));
+            let container = CorticalAreaContainer::new(metadata, positioning, parent_region, spawning_request.export_internal_neurogenesis(), Some(unit_area), None);
             prepared.push((cortical_id, container));
         }
 
@@ -368,11 +374,32 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         if let Some(unit_area) = &unit_area {
             self.taken_places.insert(unit_area.place());
         }
-        let container = CorticalAreaContainer::new(metadata, positioning, parent_region, neurogenesis, unit_area);
+        let container = CorticalAreaContainer::new(metadata, positioning, parent_region, neurogenesis, unit_area, None);
 
         _ = self.cortical_areas.insert(cortical_id, container);
 
         Ok(cortical_id)
+    }
+
+    /// Gives an area that was added a leak besides the leak share of its neuron model. Refused
+    /// for whatever the engine would refuse, so a genome that passes can be loaded. Settings with
+    /// no constant leak and no homeostat are held as none, as the engine would leak such an area
+    /// in another phase. Nothing is changed on an error
+    pub fn set_area_leak(&mut self, id: CorticalIdentifier, settings: LeakRegulationSettings) -> Result<(), GenomeBuilderError> {
+        let area = self.cortical_areas.get_mut(&id).ok_or(GenomeBuilderError::MissingCorticalID(id))?;
+        let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)) = area.neurogenesis.copy_neurogenesis_as_generator::<FIQ>().copy_editable_cortical_properties() else {
+            return Err(GenomeBuilderError::LeakNotOfThisNeuronModel(id));
+        };
+        let leak_share = properties.cortical_properties.leak_coefficient.quant_to_f32();
+        settings
+            .homeostat
+            .map(|homeostat| LeakHomeostat::new(&homeostat, leak_share))
+            .transpose()
+            .and_then(|homeostat| LeakRegulation::new(leak_share, settings.constant_leak, homeostat))
+            .map_err(|error| GenomeBuilderError::LeakRefused(id, error))?;
+        let is_nothing = settings.homeostat.is_none() && settings.constant_leak == 0.0;
+        area.leak = (!is_nothing).then_some(settings);
+        Ok(())
     }
 
     /// Of a specific cortical type, spawn cortical area of it
@@ -405,7 +432,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         destination_id: CorticalIdentifier,
         connectivity_rule_id: ConnectivityRuleIdentifier,
         synaptogenesis_enum: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
-        mapping_entry_id: Option<MappingEntryID>
+        mapping_entry_id: Option<MappingEntryID>,
+        delay: SynapticDelay,
     ) -> Result<MappingEntryID, GenomeBuilderError> {
         self.verify_cortical_id_exists(&source_id)?;
         self.verify_cortical_id_exists(&destination_id)?;
@@ -441,7 +469,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
             mapping_entry_id,
             CorticalMappingEntryContainer::new(
                 connectivity_rule_id,
-                synaptogenesis_enum
+                synaptogenesis_enum,
+                delay,
             )
         );
         
@@ -524,7 +553,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
             return Err(GenomeBuilderError::MemoryInputDestinationNotMemory(memory));
         }
 
-        let (metadata, positioning, parent_region, neurogenesis) = {
+        let (metadata, positioning, parent_region, neurogenesis, leak) = {
             let source_area = &self.cortical_areas[&source];
             let memory_area = &self.cortical_areas[&memory];
             let width = match source_area.neurogenesis.get_layout_cortical_context::<FIQ>() {
@@ -537,10 +566,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
             positioning.position_3d = GenomeObjectCoordinate3D::new_from_array([x.saturating_add(width + (width + 3) / 4), *y, *z]);
             let parent_region = if source_area.parent_region == *self.root_region.get_root_id() { memory_area.parent_region } else { source_area.parent_region };
             let metadata = GenomeObjectMetadata::new(format!("{}_twin", source_area.metadata.name.replace(' ', "_")), String::new());
-            (metadata, positioning, parent_region, source_area.neurogenesis.copy_neurogenesis_as_generator::<FIQ>().into_storage_or_generator::<FIQ>())
+            (metadata, positioning, parent_region, source_area.neurogenesis.copy_neurogenesis_as_generator::<FIQ>().into_storage_or_generator::<FIQ>(), source_area.leak)
         };
 
         self.add_cortical_area_with_neurogenesis_and_specific_id(metadata, positioning, parent_region, twin_id, neurogenesis)?;
+        // Checked on the source, which has the same settings
+        self.cortical_areas.get_mut(&twin_id).ok_or(GenomeBuilderError::MissingCorticalID(twin_id))?.leak = leak;
         if let Err(error) = self.add_memory_input(source, memory, Some(twin_id)) {
             self.cortical_areas.remove(&twin_id);
             return Err(error);
@@ -641,6 +672,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
                 area.parent_region,
                 Density::convert_neurogenesis(area.neurogenesis),
                 area.unit_area,
+                area.leak,
             );
 
             cortical_areas.insert(cortical_id, container);
@@ -816,6 +848,10 @@ pub enum GenomeBuilderError {
     MemoryReplayTooManyTwins(CorticalIdentifier),
     #[error("Cortical area {0} is not an Interconnect area, so a twin can't be made from it!")]
     NewTwinSourceNotInterconnect(CorticalIdentifier),
+    #[error("Cortical area {0} has a neuron model that has no leak besides its leak share!")]
+    LeakNotOfThisNeuronModel(CorticalIdentifier),
+    #[error("The leak settings of cortical area {0} are refused: {1}!")]
+    LeakRefused(CorticalIdentifier, LeakRegulationError),
 }
 
 fn unit_area_place_taken(unit_area: &UnitArea) -> GenomeBuilderError {

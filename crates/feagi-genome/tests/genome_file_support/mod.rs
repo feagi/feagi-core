@@ -91,6 +91,8 @@ pub fn assert_same_lite<FIQ: FeagiIndexQuantization>(original: &GenomeStorageLit
     );
     for (id, area) in original.get_cortical_areas() {
         assert_eq!(format!("{area:?}"), format!("{:?}", loaded.get_cortical_areas()[id]), "area {id}");
+        // By name, as the debug text is written by hand and could leave a field out
+        assert_eq!(area.get_leak(), loaded.get_cortical_areas()[id].get_leak(), "leak of area {id}");
     }
 
     same_keys(
@@ -130,6 +132,7 @@ pub fn assert_same_lite<FIQ: FeagiIndexQuantization>(original: &GenomeStorageLit
                 other_entry.connectivity_rule_id(),
                 "rule of entry {entry_id}"
             );
+            assert_eq!(entry.delay(), other_entry.delay(), "delay of entry {entry_id}");
             assert_eq!(
                 format!("{:?}", entry.synapse_model_parameters()),
                 format!("{:?}", other_entry.synapse_model_parameters()),

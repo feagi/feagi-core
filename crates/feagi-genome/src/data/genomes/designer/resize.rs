@@ -85,6 +85,8 @@ struct RebuiltEntry<FIQ: FeagiIndexQuantization> {
     for_connectome: Option<SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>>,
     /// What the genome keeps
     for_genome: SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
+    /// The delay of the entry, which the connectome and the genome keep
+    delay: SynapticDelay,
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
@@ -160,8 +162,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let step = ConnectomeReshapeStepCorticalAreaResize {
             area: area_index,
             cortical_area_neurogenesis: NMEnum::from(new_neurogenesis.clone().into_storage_or_generator::<FIQ>()),
-            // The connectome keeps the delay it has, which is the shortest for every entry the genome makes
-            mappings: rebuilt.iter_mut().filter_map(|entry| Some((entry.bundle, entry.for_connectome.take()?, SynapticDelay::SHORTEST))).collect(),
+            mappings: rebuilt.iter_mut().filter_map(|entry| Some((entry.bundle, entry.for_connectome.take()?, entry.delay))).collect(),
         };
         let edit_paused = self.edit_will_pause();
         let sent = self.request_edit(step.into()).await;
@@ -188,7 +189,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             if let Some((container, _)) = self.mappings_voxel_to_voxel.get_mut(&entry.mapping) {
                 let Some(old) = container.get_mappings().get(&entry.entry) else { continue };
                 let rule = old.connectivity_rule_id();
-                container.get_mappings_mut().insert(entry.entry, CorticalMappingEntryContainer::new(rule, entry.for_genome));
+                container.get_mappings_mut().insert(entry.entry, CorticalMappingEntryContainer::new(rule, entry.for_genome, entry.delay));
             }
         }
         self.move_visualization_starts(moved.freed_start, moved.freed_bytes, moved.visualization_change_counter, Some(id));
@@ -216,7 +217,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 let generated = entry.synapse_model_parameters().copy_parameters().into_generator_with_mapper(mapper);
                 let for_connectome: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>> = generated.into();
                 let for_genome = for_connectome.copy_as_generator();
-                rebuilt.push(RebuiltEntry { mapping: *mapping_id, entry: *entry_id, bundle: *bundle, for_connectome: Some(for_connectome), for_genome });
+                rebuilt.push(RebuiltEntry { mapping: *mapping_id, entry: *entry_id, bundle: *bundle, for_connectome: Some(for_connectome), for_genome, delay: entry.delay() });
             }
         }
         rebuilt.sort_by_key(|entry| entry.bundle.quant_to_usize());

@@ -1,3 +1,4 @@
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
@@ -158,15 +159,12 @@ async fn edit_mapping_properties<FIQ: FeagiIndexQuantization>(
     })
 }
 
-/// The longest synaptic delay, in bursts, that the genome can hold. Delays are not stored yet, so a rule has the shortest one
-const MAX_SYNAPTIC_DELAY_BURSTS: u64 = 1;
-
-/// The one place that decides whether a synaptic delay is accepted: 1 up to `MAX_SYNAPTIC_DELAY_BURSTS`. The shortest delay is 1
-fn check_synaptic_delay(delay_bursts: u64) -> Result<(), EditMappingPropertiesFeagiRequestMessageError> {
-    if delay_bursts == 0 || delay_bursts > MAX_SYNAPTIC_DELAY_BURSTS {
-        return Err(EditMappingPropertiesFeagiRequestMessageError::UnsupportedSynapticDelay);
-    }
-    Ok(())
+/// The one place that decides whether a synaptic delay is accepted: from 1, the shortest, to the longest a `SynapticDelay` holds
+fn check_synaptic_delay(delay_bursts: u64) -> Result<SynapticDelay, EditMappingPropertiesFeagiRequestMessageError> {
+    u8::try_from(delay_bursts)
+        .ok()
+        .and_then(|bursts| SynapticDelay::new(bursts).ok())
+        .ok_or(EditMappingPropertiesFeagiRequestMessageError::UnsupportedSynapticDelay)
 }
 
 /// A rule of the request as the genome holds it: the connectivity rule named by `morphology_id`, and the multiplier with its sign. Each
@@ -176,7 +174,7 @@ fn new_mapping_rule<FIQ: FeagiIndexQuantization>(
     rule: &MappingRule,
 ) -> Result<NewMappingRule, EditMappingPropertiesFeagiRequestMessageError> {
     use EditMappingPropertiesFeagiRequestMessageError as Error;
-    check_synaptic_delay(rule.synaptic_delay_bursts)?;
+    let delay = check_synaptic_delay(rule.synaptic_delay_bursts)?;
     if rule.modulators.as_ref().is_some_and(|modulators| !modulators.is_empty()) {
         return Err(Error::UnsupportedModulators);
     }
@@ -199,7 +197,7 @@ fn new_mapping_rule<FIQ: FeagiIndexQuantization>(
     // The inverse of what the read does: the name of the rule is the morphology_id
     let identifier: ConnectivityRuleIdentifier =
         graph.get_connectivity_rules().iter().find(|(_, (container, _))| container.get_name() == rule.morphology_id).map(|(id, _)| *id).ok_or(Error::InvalidMapping)?;
-    Ok(NewMappingRule { rule: identifier, multiplier: rule.post_synaptic_current_multiplier })
+    Ok(NewMappingRule { rule: identifier, multiplier: rule.post_synaptic_current_multiplier, delay })
 }
 
 /// The ID of the cortical area in the genome with the given base64 text
@@ -240,18 +238,19 @@ pub(super) fn rules_of_mapping<FIQ: FeagiIndexQuantization>(
     let mut rules = mapping.get_mappings().values()
         .map(|entry| {
             let (rule, _) = graph.get_connectivity_rules().get(&entry.connectivity_rule_id())?;
-            Some(mapping_rule(rule.get_name().to_string(), entry.synapse_model_parameters()))
+            Some(mapping_rule(rule.get_name().to_string(), entry.synapse_model_parameters(), entry.delay()))
         })
         .collect::<Option<Vec<MappingRule>>>()?;
     rules.sort_by(|a, b| a.morphology_id.cmp(&b.morphology_id));
     Some(rules)
 }
 
-/// A mapping entry as BV expects it. Scaling and delays do not exist in this genome yet, so they are
-/// given as having no effect
+/// A mapping entry as BV expects it. Scaling does not exist in this genome yet, so it is given as
+/// having no effect
 fn mapping_rule<FIQ: FeagiIndexQuantization>(
     morphology_id: String,
     synaptogenesis: &SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
+    delay: SynapticDelay,
 ) -> MappingRule {
     let without_plasticity = |multiplier: f32| MappingRule {
         morphology_id,
@@ -262,7 +261,7 @@ fn mapping_rule<FIQ: FeagiIndexQuantization>(
         ltp_multiplier: 0,
         ltd_multiplier: 0,
         plasticity_window: 0,
-        synaptic_delay_bursts: 1,
+        synaptic_delay_bursts: u64::from(delay.bursts()),
         modulators: None,
         plasticity_mode: None,
         eligibility_decay_bursts: None,

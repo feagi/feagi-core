@@ -1,7 +1,11 @@
 //! Tests of memory areas and memory inputs in the genome builder: what it refuses, and what it makes
 //! of a twin. Its helpers are shared with the tests of the genome file
 
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use super::*;
+use feagi_connectome::connectome_basis::leak_regulation::{
+    LeakHomeostatSettings, LeakRegulationError, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+};
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
 use crate::basis::cortical_area::processing::memory::{CSTProcessingMemory, CSTProcessingMemoryNMEnum};
 use crate::basis::cortical_area::processing::CTProcessingEnum;
@@ -402,8 +406,9 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
         use ConnectomeReshapeError as Error;
         match error {
             Error::UnknownFailure | Error::InvalidCorticalAreaIndex(_) | Error::ExceedsIndexQuantization | Error::InvalidSynaptogenesis | Error::TooManySynapses => None,
-            // Genomes hold no regulated leak and no modulators yet
-            Error::LeakRegulationRefused(_) | Error::LeakRegulationNeuronModelHasNone(_) => None,
+            Error::LeakRegulationRefused(_) => Some("LeakRefused"),
+            Error::LeakRegulationNeuronModelHasNone(_) => Some("LeakNotOfThisNeuronModel"),
+            // Genomes hold no modulators yet
             Error::ModulationSubscriptionRefused(_)
             | Error::ModulationUnknownMapping(_)
             | Error::ModulationUnknownPrevious(_)
@@ -463,6 +468,8 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             Error::ExceedsIndexQuantization,
             Error::InvalidSynaptogenesis,
             Error::TooManySynapses,
+            Error::LeakRegulationRefused(LeakRegulationError::BaseNotValid),
+            Error::LeakRegulationNeuronModelHasNone(index(0)),
             Error::MemoryInputDestinationNotMemory(index(0)),
             Error::MemoryInputIsOwnSource(index(0)),
             Error::MemoryInputExists,
@@ -480,6 +487,7 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
     // What the builder refused in the tests above, and the one it refuses for too many twins
     let mut refused: HashSet<String> = refusals().iter().map(variant_name).collect();
     refused.insert("MemoryReplayTooManyTwins".to_string()); // `a_memory_area_has_at_most_256_twins`
+    refused.extend(leak_refusals().iter().map(variant_name));
     for error in &engine_errors {
         if let Some(name) = builder_error_before(error) {
             assert!(name == BY_CONSTRUCTION || refused.contains(name), "no test makes the builder refuse with {name} for {error:?}");
@@ -505,13 +513,13 @@ fn a_voxel_mapping_to_or_from_a_memory_area_is_refused() {
         );
         SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()))
     };
-    let error = builder.add_cortical_mapping_entry_voxel_to_voxel(a, m1, rule, synaptogenesis(), None).unwrap_err();
+    let error = builder.add_cortical_mapping_entry_voxel_to_voxel(a, m1, rule, synaptogenesis(), None, SynapticDelay::SHORTEST).unwrap_err();
     assert!(matches!(error, GenomeBuilderError::LinearAreaInVoxelMapping(id) if id == m1), "{error:?}");
-    let error = builder.add_cortical_mapping_entry_voxel_to_voxel(m1, b, rule, synaptogenesis(), None).unwrap_err();
+    let error = builder.add_cortical_mapping_entry_voxel_to_voxel(m1, b, rule, synaptogenesis(), None, SynapticDelay::SHORTEST).unwrap_err();
     assert!(matches!(error, GenomeBuilderError::LinearAreaInVoxelMapping(id) if id == m1), "{error:?}");
     assert!(builder.mappings_voxel_to_voxel.is_empty());
     // The same mapping between areas with voxels is fine
-    builder.add_cortical_mapping_entry_voxel_to_voxel(a, b, rule, synaptogenesis(), None).unwrap();
+    builder.add_cortical_mapping_entry_voxel_to_voxel(a, b, rule, synaptogenesis(), None, SynapticDelay::SHORTEST).unwrap();
 }
 
 /// An all to all mapper between two layouts
@@ -609,6 +617,77 @@ fn a_random_twin_id_is_not_needed() {
     // The twin ID is given, as the converter knows it. This is only to show an ID of the right kind can come from the same place IDs always come from
     let id = CSTProcessingInterconnect::new_default_spawning_request_for::<Fiq, NMFeagiLegacyQuantStandard32Bit>(()).roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD).unwrap();
     assert!(CSTProcessingInterconnect::owns_cortical_identifier(&id));
+}
+
+//endregion
+
+//region Leak
+
+/// One refusal of each kind that `set_area_leak` has about a leak
+fn leak_refusals() -> [GenomeBuilderError; 2] {
+    let Areas { mut builder, a, m1, .. } = areas();
+    [builder.set_area_leak(a, constant_leak(-1.0)).unwrap_err(), builder.set_area_leak(m1, constant_leak(0.5)).unwrap_err()]
+}
+
+fn constant_leak(constant_leak: f32) -> LeakRegulationSettings {
+    LeakRegulationSettings { constant_leak, homeostat: None }
+}
+
+#[test]
+fn a_leak_is_held_as_given_and_none_if_it_does_nothing() {
+    let (mut builder, region) = builder_with_region();
+    let area = add_interconnect(&mut builder, region, "A", 1, [2, 2, 1], [0, 0, 0]);
+    assert_eq!(builder.cortical_areas[&area].get_leak(), None);
+    builder.set_area_leak(area, constant_leak(0.5)).unwrap();
+    assert_eq!(builder.cortical_areas[&area].get_leak(), Some(constant_leak(0.5)));
+    builder.set_area_leak(area, constant_leak(0.0)).unwrap();
+    assert_eq!(builder.cortical_areas[&area].get_leak(), None);
+}
+
+#[test]
+fn a_leak_the_engine_would_refuse_is_refused_and_changes_nothing() {
+    let (mut builder, region) = builder_with_region();
+    let area = add_interconnect(&mut builder, region, "A", 1, [2, 2, 1], [0, 0, 0]);
+    builder.set_area_leak(area, constant_leak(0.5)).unwrap();
+    for bad in [-1.0, f32::NAN] {
+        let error = builder.set_area_leak(area, constant_leak(bad)).unwrap_err();
+        assert!(matches!(error, GenomeBuilderError::LeakRefused(id, LeakRegulationError::BaseNotValid) if id == area), "{error}");
+    }
+    let settings = LeakHomeostatSettings {
+        rule: LeakRule::Counter,
+        target: LeakTarget::Current,
+        set_point: LeakSetPoint::Area,
+        silent_neurons: SilentNeurons::OneSided,
+        target_firing_per_burst: 0.1,
+        rate_ema_tau_bursts: 10.0,
+        gain: 1.0,
+        min: 0.0,
+        max: 1.0,
+        update_every_n_bursts: 1,
+        arm_bursts: 1,
+        arm_tau_bursts: None,
+        min_target_firing_per_burst: 0.0,
+        leak_levels: 1,
+        counter_timeout_bursts: 1,
+    };
+    let error = builder.set_area_leak(area, LeakRegulationSettings { constant_leak: 0.0, homeostat: Some(settings) }).unwrap_err();
+    assert!(matches!(error, GenomeBuilderError::LeakRefused(_, LeakRegulationError::LevelsBelowTwo)), "{error}");
+    assert_eq!(builder.cortical_areas[&area].get_leak(), Some(constant_leak(0.5)));
+
+    let missing = id_of::<CSTProcessingInterconnect>(77);
+    assert!(matches!(builder.set_area_leak(missing, constant_leak(0.5)), Err(GenomeBuilderError::MissingCorticalID(id)) if id == missing));
+    let memory = add_memory_area(&mut builder, region, 2, memory_generator(100)).unwrap();
+    assert!(matches!(builder.set_area_leak(memory, constant_leak(0.5)), Err(GenomeBuilderError::LeakNotOfThisNeuronModel(id)) if id == memory));
+}
+
+#[test]
+fn a_twin_that_is_made_has_the_leak_of_its_source() {
+    let (mut builder, region) = builder_with_region();
+    let source = add_interconnect(&mut builder, region, "A", 1, [2, 2, 1], [0, 0, 0]);
+    let memory = add_memory_area(&mut builder, region, 2, memory_generator(100)).unwrap();
+    builder.set_area_leak(source, constant_leak(0.5)).unwrap();
+    let twin = builder.add_memory_input_with_new_twin(source, memory, id_of::<CSTProcessingInterconnect>(3)).unwrap();
+    assert_eq!(builder.cortical_areas[&twin].get_leak(), Some(constant_leak(0.5)));
 }
 
 //endregion

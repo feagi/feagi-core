@@ -177,7 +177,7 @@ fn five_hundred_edits_with_mapping_deletes_mixed_in_keep_the_genome_and_the_engi
                 5 => (brain.edit_mapping_properties(&all[numbers.next(all.len())].clone(), &all[numbers.next(all.len())].clone(), json!([{"morphology_id": "no such rule", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1.0, "plasticity_flag": false, "plasticity_constant": 0, "ltp_multiplier": 0, "ltd_multiplier": 0, "plasticity_window": 0}])), false, 0),
                 6 => {
                     let mut rule = all_to_all(1.0);
-                    rule["synaptic_delay_bursts"] = json!(2);
+                    rule["synaptic_delay_bursts"] = json!(256);
                     (brain.edit_mapping_properties(&all[numbers.next(all.len())].clone(), &all[numbers.next(all.len())].clone(), json!([rule])), false, 0)
                 }
                 0 => (brain.delete_mapping(&unknown, &all[numbers.next(all.len())].clone()), false, 0),
