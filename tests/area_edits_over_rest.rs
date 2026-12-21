@@ -866,6 +866,67 @@ fn the_health_check_gives_the_real_numbers_and_follows_edits() {
     brain.join().expect("the brain server did not panic");
 }
 
+/// Programs ask for the unit they need each time they start. Asking for one that exists never costs a connection, whatever size is
+/// asked for
+#[test]
+fn asking_for_a_unit_that_exists_keeps_its_size_and_every_connection() {
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(1000.0).unwrap()).export_as_storage_genome_lite();
+    let region = genome.get_inner_brain_regions().keys().next().unwrap().to_uuid_string();
+    let address = free_address();
+    let mut zenoh = ZenohConfigurationBuilder::new();
+    zenoh.set_ws_server_bind(free_address());
+    let builder = DesignerBrainServerWorkerBuilder {
+        rest_server_socket: address,
+        rest_web_page_access: WebPageAccess::default(),
+        zenoh_configuration: zenoh.build().unwrap(),
+        initial_genome: GenomeStorageLiteOrFull::Lite(genome),
+        run_seed: 0,
+    };
+    let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+    assert_bursting(address);
+
+    for (key, cortical_type) in [("imis", "IPU"), ("omis", "OPU")] {
+        let ask = |devices: u32, size: [u32; 3]| {
+            let unit = json!({
+                "cortical_id": key, "cortical_type": cortical_type, "group_id": 0, "device_count": devices, "coordinates_3d": [0, 0, 0],
+                "per_device_dimensions": size, "data_type_configs_by_subunit": {"0": 10},
+            });
+            call(address, "POST", "/v1/cortical_area/cortical_area", Some(&unit))
+        };
+        let (status, made) = ask(1, [4, 1, 10]);
+        assert_eq!(status, 200, "{made}");
+        let id = made["cortical_id"].as_str().unwrap();
+        let custom = json!({"cortical_name": key, "cortical_dimensions": [2, 2, 1], "coordinates_3d": [1, 2, 3], "brain_region_id": region});
+        let (_, other) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&custom));
+        let (from, to) = if cortical_type == "IPU" { (id, other["cortical_id"].as_str().unwrap()) } else { (other["cortical_id"].as_str().unwrap(), id) };
+        let rule = json!([{"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1, "plasticity_flag": false}]);
+        let mapping = json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": rule});
+        let (status, mapped) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&mapping));
+        assert_eq!((status, &mapped["synapse_count"]), (200, &json!(160)), "{mapped}");
+
+        let state = || {
+            let (_, synapses) = call(address, "GET", "/v1/connectome/synapse_count", None);
+            let (_, areas) = call(address, "GET", "/v1/connectome/cortical_areas/list/detailed", None);
+            (synapses, areas)
+        };
+        let before = state();
+        // The last one is as large, but split among two devices
+        for (devices, per_device, size) in [(1, [2, 1, 5], [2, 1, 5]), (1, [8, 1, 10], [8, 1, 10]), (2, [2, 1, 10], [4, 1, 10])] {
+            let (status, refused) = ask(devices, per_device);
+            println!("POST {key} of another size {status} {refused}");
+            let wanted = json!({"ExistsWithOtherSize": {"cortical_id": id, "existing": [4, 1, 10], "existing_device_count": 1, "asked": size, "asked_device_count": devices}});
+            assert_eq!((status, refused), (400, wanted));
+        }
+        let (status, again) = ask(1, [4, 1, 10]);
+        println!("POST {key} again {status} {again}");
+        assert_eq!((status, &again["cortical_id"], &again["cortical_ids"], &again["unit_count"], &again["areas"]), (200, &json!(id), &json!(id), &json!(1), &json!([])));
+        assert_eq!(state(), before);
+    }
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
 const CHANGE_HASHES: [&str; 5] = ["brain_regions_hash", "cortical_areas_hash", "brain_geometry_hash", "morphologies_hash", "cortical_mappings_hash"];
 
 /// The hashes of the health check say which part of the genome an edit changed, so that other programs read it again. Nothing else

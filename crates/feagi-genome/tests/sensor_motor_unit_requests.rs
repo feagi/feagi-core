@@ -155,37 +155,37 @@ fn a_unit_is_made_and_read_back() {
 }
 
 #[test]
-fn asking_again_resizes_or_completes_the_unit() {
+fn asking_again_changes_nothing_or_completes_the_unit() {
     let (mut brain, _) = brain();
     let servo = |channels| unit_message("opse", "OPU", channels, &[(0, UNSIGNED), (1, UNSIGNED | INCREMENTAL), (2, UNSIGNED)]);
     let made = ids(&brain.create_unit(servo(2)).unwrap());
     assert_eq!(made.len(), 3);
 
-    let again = brain.create_unit(servo(2)).unwrap();
-    assert_has(
-        &again,
-        json!({"message": "Created 0 cortical areas", "cortical_id": "", "cortical_ids": "", "unit_count": 0, "areas": []}),
-    );
+    let joined = made.join(", ");
+    let exists = json!({"message": "The unit exists already, nothing was changed", "cortical_id": made[0], "cortical_ids": joined, "unit_count": 3, "areas": []});
+    let _ = brain.steps_sent();
+    assert_eq!(brain.create_unit(servo(2)).unwrap(), exists);
 
-    let wider = brain.create_unit(servo(5)).unwrap();
-    brain.check_counts();
-    assert_has(
-        &wider,
-        json!({"message": "Created 0 cortical areas, resized 3", "unit_count": 3, "areas": []}),
-    );
-    let (mut resized, mut first) = (ids(&wider), made.clone());
-    resized.sort();
-    first.sort();
-    assert_eq!(resized, first);
+    // Another size is refused, with both of them, even if other areas of the unit are missing
+    let refused = |size: [u32; 3], channels: u32| {
+        json!({"ExistsWithOtherSize": {
+            "cortical_id": made[0], "existing": [2, 1, 20], "existing_device_count": 2, "asked": size, "asked_device_count": channels,
+        }})
+    };
+    let existing = brain.area_properties(&made[0])["cortical_dimensions"].clone();
+    assert_eq!(existing, json!([2, 1, 20]));
+    assert_eq!(brain.create_unit(servo(5)).unwrap_err(), refused([5, 1, 20], 5));
+    assert_eq!(brain.steps_sent(), 0);
 
     brain.delete(&made[1]).unwrap();
-    let completed = brain.create_unit(servo(5)).unwrap();
+    assert_eq!(brain.create_unit(servo(5)).unwrap_err(), refused([5, 1, 20], 5));
+    let completed = brain.create_unit(servo(2)).unwrap();
     brain.check_counts();
-    assert_has(&completed, json!({"message": "Created 1 cortical areas", "unit_count": 1}));
-    assert_has(
-        &completed["areas"][0],
-        json!({"subunit_id": 1, "cortical_dimensions": [10, 1, 20], "cortical_dimensions_per_device": [2, 1, 20]}),
-    );
+    assert_has(&completed, json!({"message": "Created 1 cortical areas, 2 exist already", "cortical_id": made[0], "unit_count": 3}));
+    let all = ids(&completed);
+    assert_eq!((&all[0], &all[2]), (&made[0], &made[2]));
+    assert_eq!(completed["areas"].as_array().unwrap().len(), 1);
+    assert_has(&completed["areas"][0], json!({"cortical_id": all[1], "subunit_id": 1, "cortical_dimensions": [4, 1, 20]}));
 
     // Another group and another coding are other units
     let mut other_group = servo(5);
@@ -387,7 +387,7 @@ fn areas_move_to_other_groups_all_or_none_and_keep_their_id_and_mappings() {
     // The unit of a group is now the area that moved there, so asking for it finds that one
     let mut message = unit_message("omot", "OPU", 2, &[(0, SIGNED)]);
     message.unit_id = Some(1);
-    assert_eq!(brain.create_unit(message).unwrap()["unit_count"], 0);
+    assert_eq!(brain.create_unit(message).unwrap()["areas"], json!([]));
 
     let before = brain.dump(&[root, region]);
     for (moves, wanted) in [

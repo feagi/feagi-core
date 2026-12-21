@@ -1,7 +1,6 @@
 //! Making the areas of a sensor or motor unit in the genome and the connectome together
 
-use super::resize::ResizeNeeded;
-use super::{voxel_dimensions, CreateCorticalAreaError, GenomeConnectomeEditError, GenomeDesigner, ResizeCorticalAreaError};
+use super::{voxel_dimensions, CreateCorticalAreaError, GenomeConnectomeEditError, GenomeDesigner};
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
@@ -12,7 +11,9 @@ use crate::basis::cortical_unit::{new_area, CorticalUnitSpawnRequest, RequestErr
 use crate::data::containers::cortical_area::CorticalAreaContainer;
 use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
 use core::num::NonZeroU16;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ResizeMemories;
 
@@ -25,14 +26,16 @@ pub(crate) struct NewUnitPlace {
     pub position_2d: GenomeObjectCoordinate2D,
 }
 
-/// What asking for a unit did. Areas that were there already as asked for are in neither
-#[derive(Debug, Default)]
+/// What asking for a unit did
+#[derive(Debug)]
 pub(crate) struct UnitAreasMade {
+    /// Every area of the unit, in the order of the table of units
+    pub all: Vec<CorticalIdentifier>,
+    /// Those of them that weren't there before
     pub created: Vec<CorticalIdentifier>,
-    pub resized: Vec<CorticalIdentifier>,
 }
 
-/// Why a unit could not be made. Each, except `Connectome` and a `Resize` of the same, is found before anything is changed
+/// Why a unit could not be made. Each, except `Connectome`, is found before anything is changed
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CreateCorticalUnitError<FIQ: FeagiIndexQuantization> {
     #[error(transparent)]
@@ -41,10 +44,13 @@ pub(crate) enum CreateCorticalUnitError<FIQ: FeagiIndexQuantization> {
     AreaTooLarge { area: u8 },
     #[error(transparent)]
     Create(#[from] CreateCorticalAreaError<FIQ>),
-    #[error("Area {id} of the unit, which exists already, can't be resized: {error}")]
-    Resize {
+    #[error("Area {id} of the unit exists already with the size {existing:?}, not {asked:?}, or with other channels")]
+    ExistsWithOtherSize {
         id: CorticalIdentifier,
-        error: ResizeCorticalAreaError<FIQ>,
+        existing: [u32; 3],
+        existing_channels: Option<NonZeroU16>,
+        asked: [u32; 3],
+        asked_channels: Option<NonZeroU16>,
     },
 }
 
@@ -54,16 +60,9 @@ impl<FIQ: FeagiIndexQuantization> From<GenomeConnectomeEditError<FIQ>> for Creat
     }
 }
 
-/// An area of the unit that is in the genome, but not of the size asked for
-struct ToResize {
-    id: CorticalIdentifier,
-    dimensions: [u32; 3],
-    channels: Option<NonZeroU16>,
-}
-
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Makes the areas of a unit, each with `name` if one is given or else its own. An area of the same group and coding that exists
-    /// already is resized to what was asked for, so a unit with some of its areas missing is completed.
+    /// already is never changed: if it has the size asked for, only the areas that are missing are made, and if not, none is.
     ///
     /// All is checked first. If the connectome then fails one area, those before it stay
     pub(crate) async fn create_cortical_unit(
@@ -95,7 +94,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Err(CreateCorticalAreaError::RegionNotAllowed(allowed_regions).into());
         }
 
-        let mut to_resize: Vec<ToResize> = Vec::new();
+        let mut all: Vec<CorticalIdentifier> = Vec::new();
         let mut new_areas: Vec<(CorticalIdentifier, CorticalAreaContainer<FIQ, NMNeurogenesisStorageOrGeneratorTag<FIQ>>)> = Vec::new();
         // The caller says where the unit goes, so it is the first of its row
         for new in checked.areas(0) {
@@ -105,18 +104,21 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 .cortical_areas
                 .iter()
                 .find(|(_, (area, _))| area.unit_area.is_some_and(|other| other.occupies_same_place(&unit_area)));
-            if let Some((&id, _)) = found {
-                if self
-                    .check_resize(&id, dimensions, unit_area.channels(), None, ResizeMemories::Refuse)
-                    .map_err(|error| Error::Resize { id, error })?
-                    != ResizeNeeded::Nothing
-                {
-                    to_resize.push(ToResize {
+            if let Some((&id, (area, _))) = found {
+                let existing = area_size(area);
+                let existing_channels = area.get_unit_area().and_then(|existing| existing.channels());
+                // Channels that aren't known can't be said to differ
+                let has_other_channels = existing_channels.is_some() && existing_channels != unit_area.channels();
+                if existing != Some(dimensions) || has_other_channels {
+                    return Err(Error::ExistsWithOtherSize {
                         id,
-                        dimensions,
-                        channels: unit_area.channels(),
+                        existing: existing.unwrap_or_default(),
+                        existing_channels,
+                        asked: dimensions,
+                        asked_channels: unit_area.channels(),
                     });
                 }
+                all.push(id);
                 continue;
             }
             if voxel_dimensions::<FIQ>(dimensions).is_none() {
@@ -129,6 +131,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             if self.contains_cortical_area_id(&id) || new_areas.iter().any(|(other, _)| *other == id) {
                 return Err(CreateCorticalAreaError::CollidingCorticalID(id).into());
             }
+            all.push(id);
             let [x, y, z] = *anchor.as_data_slice();
             let [dx, dy, dz] = new.position();
             let positioning = GenomeObjectPositioning {
@@ -155,15 +158,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             ));
         }
 
-        let mut made = UnitAreasMade::default();
-        for ToResize { id, dimensions, channels } in to_resize {
-            self.resize_cortical_area(&id, dimensions, channels, None, None, ResizeMemories::Refuse)
-                .await
-                .map_err(|error| Error::Resize { id, error })?;
-            made.resized.push(id);
-        }
+        let mut created = Vec::new();
         if new_areas.is_empty() {
-            return Ok(made);
+            return Ok(UnitAreasMade { all, created });
         }
         // One pause for all of them
         let edit_paused = self.edit_will_pause();
@@ -173,12 +170,23 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             if inserted.is_err() {
                 break;
             }
-            made.created.push(id);
+            created.push(id);
         }
         // A connectome that may be corrupted stays paused
         let resumed = self.resume_after_edit(edit_paused).await;
         inserted?;
         resumed?;
-        Ok(made)
+        Ok(UnitAreasMade { all, created })
+    }
+}
+
+/// None if its neurons aren't in voxels
+fn area_size<FIQ: FeagiIndexQuantization>(area: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>) -> Option<[u32; 3]> {
+    match area.neurogenesis.get_layout_cortical_context::<FIQ>() {
+        CorticalLayoutContextEnum::Voxel(size) => {
+            let size = size.as_slice();
+            Some(core::array::from_fn(|axis| size[axis].quant_to_u32_unchecked()))
+        }
+        CorticalLayoutContextEnum::Linear(_) => None,
     }
 }

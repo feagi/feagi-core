@@ -757,8 +757,14 @@ pub enum CreateCorticalAreaFeagiRequestMessageError {
     UnitRefused(RequestError),
     #[error("Subunit {subunit} would have more neurons than can be indexed")]
     SubunitTooLarge { subunit: u8 },
-    #[error("An area of the unit exists already, and can't be resized: {0}")]
-    ExistingAreaNotResized(EditCorticalAreaFeagiRequestMessageError),
+    #[error("Area {cortical_id} of the unit exists already with the size {existing:?} for {existing_device_count:?} devices. The one asked for is {asked:?} for {asked_device_count:?}. Edit the area to resize it")]
+    ExistsWithOtherSize {
+        cortical_id: CorticalIdentifierBase64,
+        existing: [u32; 3],
+        existing_device_count: Option<u16>,
+        asked: [u32; 3],
+        asked_device_count: Option<u16>,
+    },
     #[error("The brain would need {needs_mb} MB, and the most is {limit_mb} MB")]
     BrainTooLarge { needs_mb: u64, limit_mb: u64 },
     #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
@@ -1027,7 +1033,7 @@ define_request_message_category! {
         },
         "CorticalArea": {
             path: "cortical_area",
-            description: "Create the cortical areas of an IPU (sensory) or OPU (motor) cortical unit in the root brain region, one per sub-unit, with the unit's default topology. An area of the same group and data type that exists already is resized to what is asked for, so asking again completes a unit",
+            description: "Create the cortical areas of an IPU (sensory) or OPU (motor) cortical unit in the root brain region, one per sub-unit, with the unit's default topology. An area of the same group and data type that exists already is never changed. If it has the size asked for, only the missing areas of the unit are created, so asking twice is safe. If not, the request is refused with both sizes",
             alloc_only: true,
             payload: {
                 cortical_id: String, "IPU/OPU type key, e.g. 'isvi' or 'omot'",
@@ -1045,10 +1051,10 @@ define_request_message_category! {
             },
             response: {
                 message: String,
-                cortical_id: String, "ID of the first area created or resized (backward compatibility). Empty if there is none",
-                cortical_ids: String, "IDs of the areas created, then of those resized, separated by a comma and a space",
-                unit_count: u32, "Number of areas created or resized",
-                areas: Vec<CorticalAreaInfo>, "Full details of every created area",
+                cortical_id: String, "ID of the first area of the unit (backward compatibility)",
+                cortical_ids: String, "IDs of all areas of the unit in the order of its sub-units, also of those that existed already, separated by a comma and a space",
+                unit_count: u32, "Number of areas in `cortical_ids`",
+                areas: Vec<CorticalAreaInfo>, "Full details of every created area. Empty if the unit existed already",
             },
             error: CreateCorticalAreaFeagiRequestMessageError,
         },
