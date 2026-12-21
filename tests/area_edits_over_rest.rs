@@ -719,6 +719,11 @@ fn the_brain_is_listed_counted_and_held_over_http() {
     let mapped: usize = connectome("properties/mappings")["mappings"].as_object().unwrap().values().map(|to| to.as_array().unwrap().len()).sum();
     assert_eq!(mapped, pairs["mappings"].as_array().unwrap().len());
 
+    // Studio takes any answer to this one as a sign that FEAGI is alive
+    let version = json!(env!("CARGO_PKG_VERSION"));
+    assert_eq!(call(address, "GET", "/v1/system/version", None), (200, json!({"version": version})));
+    assert_eq!(call(address, "GET", "/v1/system/versions", None), (200, json!({"versions": {"feagi": version}})));
+
     for (hold, held, resume, resumed) in [
         ("hold", None, "resume", None),
         ("control", Some(json!({"action": "pause"})), "control", Some(json!({"action": "resume"}))),

@@ -1,9 +1,10 @@
 use crate::runtimes::brain_server::request_system::{
     ReadCorticalAreaVisualizationSkipRateFeagiRequestMessageResponse, ReadCorticalAreaVisualizationSuppressionThresholdFeagiRequestMessageResponse,
-    ReadHealthCheckFeagiRequestMessageResponse, SystemRequestCategory, SystemRequests, SystemResponses,
+    ReadHealthCheckFeagiRequestMessageResponse, ReadVersionFeagiRequestMessageResponse, ReadVersionsFeagiRequestMessageResponse, SystemRequestCategory, SystemRequests, SystemResponses,
 };
 use crate::runtimes::brain_server::peripheral_worker::{start_peripheral_worker, PeripheralWorker, PeripheralWorkerStartError};
 use core::ops::ControlFlow;
+use std::collections::HashMap;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
@@ -37,6 +38,9 @@ use feagi_interop::transport::zenoh::zenoh_visualization_key::neuron_visualizati
 use feagi_interop::transport::zenoh::zenoh_worker_builder::{FeagiBuildZenohWorkerError, ZenohStdWorker, ZenohWorkerBuilder};
 
 type ChannelBackend = FeagiRequestResponseChannelsAllocBackend;
+
+/// The version of this crate, which every crate of the workspace has
+const FEAGI_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The quantization of the brain server's connectome. Genome files and the migrator use the same one, so that the
 /// server can start from them
@@ -285,6 +289,11 @@ fn system_response(request: &SystemRequests) -> SystemResponses {
         SystemRequests::ReadCorticalAreaVisualizationSuppressionThreshold(_) => SystemResponses::ReadCorticalAreaVisualizationSuppressionThreshold(Ok(
             ReadCorticalAreaVisualizationSuppressionThresholdFeagiRequestMessageResponse { threshold: 1 },
         )),
+        // Programs also ask this to see whether FEAGI is alive, so it is answered without waiting for the brain
+        SystemRequests::ReadVersion(_) => SystemResponses::ReadVersion(Ok(ReadVersionFeagiRequestMessageResponse { version: FEAGI_VERSION.to_string() })),
+        SystemRequests::ReadVersions(_) => SystemResponses::ReadVersions(Ok(ReadVersionsFeagiRequestMessageResponse {
+            versions: HashMap::from([("feagi".to_string(), FEAGI_VERSION.to_string())]),
+        })),
         _ => SystemRequestCategory::not_implemented_response(request),
     }
 }

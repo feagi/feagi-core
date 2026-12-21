@@ -123,10 +123,10 @@ define_request_message_category! {
         },
         "Versions": {
             path: "versions",
-            description: "Get detailed version information for all FEAGI crates and components",
+            description: "Get the version of FEAGI by name. All of its crates have the same version, so there is one",
             alloc_only: true,
             response: {
-                versions: HashMap<String, String>, "Version keyed by crate/component name (includes rust and build_timestamp)",
+                versions: HashMap<String, String>, "Version keyed by name: feagi",
             },
         },
         "Configuration": {
