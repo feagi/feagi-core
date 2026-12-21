@@ -3,6 +3,11 @@
 //! adding / removing cortical areas (these types of edits are considered "reshaping" and require
 //! the flag for this to be enabled and requires alloc).
 
+use crate::memory_inspection::{
+    ConnectomeEditQueryMemories, ConnectomeEditQueryMemory, ConnectomeEditQueryMemoryLinks, ConnectomeEditQueryMemoryNeurons,
+    ConnectomeEditResultantQueryMemories, ConnectomeEditResultantQueryMemory, ConnectomeEditResultantQueryMemoryLinks,
+    ConnectomeEditResultantQueryMemoryNeurons,
+};
 use crate::metrics::BurstEngineMetrics;
 use connectome_basis::neuron_models::model_basis::payload_tag::NMCorticalPropertiesTag;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
@@ -134,6 +139,10 @@ create_step_and_result_enums! {
     CheckAxonBundleRemoval: ConnectomeEditCheckAxonBundleRemoval<FIQ> => ConnectomeEditResultantCheckAxonBundleRemoval,
     QueryLearnedMapping: ConnectomeEditQueryLearnedMapping<FIQ> => ConnectomeEditResultantQueryLearnedMapping,
     QueryMemoryArea: ConnectomeEditQueryMemoryArea<FIQ> => ConnectomeEditResultantQueryMemoryArea,
+    QueryMemories: ConnectomeEditQueryMemories<FIQ> => ConnectomeEditResultantQueryMemories,
+    QueryMemory: ConnectomeEditQueryMemory<FIQ> => ConnectomeEditResultantQueryMemory,
+    QueryMemoryNeurons: ConnectomeEditQueryMemoryNeurons<FIQ> => ConnectomeEditResultantQueryMemoryNeurons,
+    QueryMemoryLinks: ConnectomeEditQueryMemoryLinks<FIQ> => ConnectomeEditResultantQueryMemoryLinks,
     LearningSwitch: ConnectomeEditLearningSwitch<FIQ> => ConnectomeEditResultantLearningSwitch,
     ResetWeights: ConnectomeEditResetWeights<FIQ> => ConnectomeEditResultantResetWeights,
 }
@@ -145,6 +154,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditEnum<FIQ> {
             Self::QueryMetrics(_) | Self::CheckRemovals(_) | Self::CheckAxonBundleRemoval(_) | Self::QueryLearnedMapping(_) | Self::QueryMemoryArea(_) => {
                 false
             }
+            Self::QueryMemories(_) | Self::QueryMemory(_) | Self::QueryMemoryNeurons(_) | Self::QueryMemoryLinks(_) => false,
             Self::Nothing(_) | Self::CorticalAreaProperties(_) | Self::TimeBudget(_) | Self::LearningSwitch(_) | Self::ResetWeights(_) => true,
             #[cfg(feature = "allow-reshape-edits")]
             Self::EditConnectomeStep(_) => true,

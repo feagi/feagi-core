@@ -165,7 +165,7 @@ fn a_memory_area_tells_what_it_holds_and_makes_no_memories_while_it_is_stopped()
     let detail = brain.memory_detail(&memory, None, None).unwrap();
     assert_eq!(
         (&detail["total_memory_neuron_ids"], &detail["page"], &detail["page_size"]),
-        (&json!(0), &json!(0), &json!(50))
+        (&json!(0), &json!(0), &json!(20))
     );
     brain.freeze_area(&memory, false).unwrap();
     assert_eq!(brain.frozen_learning(), json!({"memory_areas": [], "mappings": []}));
@@ -181,7 +181,7 @@ fn a_memory_area_tells_what_it_holds_and_makes_no_memories_while_it_is_stopped()
         count("short_term_neuron_count") + count("long_term_neuron_count"),
         count("total_memory_neuron_ids")
     );
-    assert_eq!((count("page"), count("page_size"), count("upstream_cortical_area_count")), (2, 500, 1));
+    assert_eq!((count("page"), count("page_size"), count("upstream_cortical_area_count")), (2, 32, 1));
     assert_eq!((&detail["memory_neuron_ids"], &detail["has_more"]), (&json!([]), &json!(false)));
     assert_eq!(
         detail["upstream_cortical_area_indices"],

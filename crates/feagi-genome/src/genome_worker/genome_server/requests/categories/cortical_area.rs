@@ -244,6 +244,21 @@ pub(crate) struct MemoryCorticalAreaParameters {
     pub mp_learning_enabled: bool,
 }
 
+/// One memory of a memory area. Its ages are in bursts
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct MemoryItem {
+    /// Its number in the area, from 1. Never given to another memory
+    pub number: u64,
+    pub is_long_term: bool,
+    /// How often its pattern came again after it was formed. Not counted while learning is stopped
+    pub times_recalled: u32,
+    /// Null if it was never recalled
+    pub bursts_since_last_recall: Option<u32>,
+    pub bursts_since_formed: u32,
+    /// Bursts until it is forgotten, unless it is recalled before. Null if it is long-term
+    pub bursts_left: Option<u32>,
+}
+
 /// Runtime state reset outcome for one cortical area
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CorticalAreaResetItem {
@@ -937,12 +952,12 @@ define_request_message_category! {
         },
         "Memory": {
             path: "memory",
-            description: "Get runtime stats, genome memory parameters, upstream wiring, synapse counts and paginated memory neuron IDs of a memory cortical area",
+            description: "Get runtime stats, genome memory parameters, upstream wiring, synapse counts and the memories, in pages, of a memory cortical area",
             alloc_only: true,
             payload: {
                 cortical_id: CorticalIdentifierBase64, "Base64 ID of a memory cortical area",
-                page: Option<u32>, "0-based page of memory_neuron_ids (default 0)",
-                page_size: Option<u32>, "Page size for memory_neuron_ids (default 50, max 500)",
+                page: Option<u32>, "0-based page of memories (default 0)",
+                page_size: Option<u32>, "Memories on a page (default 20, max 32)",
             },
             response: {
                 cortical_id: CorticalIdentifierBase64,
@@ -956,10 +971,11 @@ define_request_message_category! {
                 upstream_pattern_cache_size: u64, "Distinct temporal patterns cached for this area",
                 incoming_synapse_count: u64,
                 outgoing_synapse_count: u64,
-                total_memory_neuron_ids: u64,
+                total_memory_neuron_ids: u64, "Memories the area holds, on all pages",
                 page: u32,
                 page_size: u32,
-                memory_neuron_ids: Vec<u64>, "This page of memory neuron IDs. Always empty: memories have no IDs yet",
+                memory_neuron_ids: Vec<u64>, "Always empty, for programs of the old core: a memory is named by its area and its number",
+                memories: Vec<MemoryItem>, "This page of memories, the one recalled or formed most recently first",
                 has_more: bool, "True when further pages exist",
             },
             error: {

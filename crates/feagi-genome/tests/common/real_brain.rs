@@ -642,6 +642,13 @@ impl RealBrain {
         as_json(result)
     }
 
+    /// One memory of a memory area, by its number
+    pub fn memory_neuron(&mut self, id: &str, number: u64, page: Option<u32>) -> Result<serde_json::Value, serde_json::Value> {
+        let request = ConnectomeRequests::ReadMemoryNeuron(ReadMemoryNeuronFeagiRequestMessage { cortical_id: id.parse().unwrap(), number, page });
+        let ConnectomeResponses::ReadMemoryNeuron(result) = block_on_thread(self.requesters.connectome.make_request(request)).unwrap() else { panic!("wrong response") };
+        as_json(result)
+    }
+
     /// What a memory area holds
     pub fn memory_detail(&mut self, id: &str, page: Option<u32>, page_size: Option<u32>) -> Result<serde_json::Value, serde_json::Value> {
         let request = CorticalAreaRequests::ReadMemory(ReadMemoryFeagiRequestMessage { cortical_id: id.parse().unwrap(), page, page_size });

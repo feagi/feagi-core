@@ -5,6 +5,7 @@ pub mod connectome;
 pub mod cortical_area;
 pub mod cortical_mapping;
 pub mod genome;
+mod memory_inspection;
 mod learned_rule;
 mod learning;
 mod memory_rule;

@@ -2,6 +2,7 @@
 
 use super::cortical_area::cortical_area_info;
 use super::cortical_mapping::find_cortical_id;
+use super::memory_inspection::memory_item;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::CorticalSubType;
@@ -10,10 +11,11 @@ use crate::genome_worker::genome_server::requests::categories::cortical_area::{C
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use feagi_connectome::connectome_burst::burst_basis::memory_inspection::MOST_PER_MEMORY_PAGE;
 
-/// Neuron IDs on a page of the detail of a memory area, if the request doesn't say, and at most
-const PAGE_SIZE: u32 = 50;
-const LARGEST_PAGE_SIZE: u32 = 500;
+/// Memories on a page of the detail of a memory area, if the request doesn't say, and at most
+const PAGE_SIZE: u32 = 20;
+const LARGEST_PAGE_SIZE: u32 = MOST_PER_MEMORY_PAGE as u32;
 
 pub(super) async fn learning_frozen<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
@@ -156,7 +158,8 @@ pub(super) async fn reset_incoming_weights<FIQ: FeagiIndexQuantization>(
     })
 }
 
-/// What a memory area holds. The page of memory neuron IDs is always empty: the memories of this core have no IDs that programs could use
+/// What a memory area holds, with a page of its memories. The page of memory neuron IDs is always empty: the memories of this core are named
+/// by their number
 pub(super) async fn memory_detail<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     request: &ReadMemoryFeagiRequestMessage,
@@ -167,7 +170,16 @@ pub(super) async fn memory_detail<FIQ: FeagiIndexQuantization>(
         return Err(Error::NotAMemoryArea);
     }
     let info = cortical_area_info(graph, &id).ok_or(Error::CorticalAreaNotFound)?;
-    let report = graph.query_memory_area(&id).await.ok().flatten().ok_or(Error::IntrospectionUnavailable)?;
+    let page = request.page.unwrap_or(0);
+    let page_size = request.page_size.unwrap_or(PAGE_SIZE).clamp(1, LARGEST_PAGE_SIZE);
+    let skip = page.saturating_mul(page_size);
+    let held = graph
+        .query_memories(&id, skip, page_size)
+        .await
+        .ok()
+        .flatten()
+        .ok_or(Error::IntrospectionUnavailable)?;
+    let report = held.area;
     let (links_in, links_out) = links_of(graph, id).await.map_err(|_| Error::IntrospectionUnavailable)?;
     let mut upstream: Vec<u32> = graph
         .memory_inputs
@@ -196,10 +208,11 @@ pub(super) async fn memory_detail<FIQ: FeagiIndexQuantization>(
         incoming_synapse_count: info.incoming_synapse_count + links_in,
         outgoing_synapse_count: info.outgoing_synapse_count + links_out,
         total_memory_neuron_ids: u64::from(report.memories),
-        page: request.page.unwrap_or(0),
-        page_size: request.page_size.unwrap_or(PAGE_SIZE).clamp(1, LARGEST_PAGE_SIZE),
+        page,
+        page_size,
         memory_neuron_ids: Vec::new(),
-        has_more: false,
+        has_more: skip.saturating_add(page_size) < report.memories,
+        memories: held.memories.iter().map(memory_item).collect(),
     })
 }
 

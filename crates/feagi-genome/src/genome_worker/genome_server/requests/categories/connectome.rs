@@ -4,7 +4,7 @@
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
-use super::cortical_area::CorticalAreaInfo;
+use super::cortical_area::{CorticalAreaInfo, MemoryItem};
 
 /// All cortical areas of one cortical subtype
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -15,6 +15,50 @@ pub struct ConnectomeCorticalTypeGroup {
     pub cortical_ids: Vec<CorticalIdentifierBase64>,
     /// Group IDs used by this subtype, sorted
     pub group_ids: Vec<u16>,
+}
+
+/// A neuron of a source that fired in the pattern of a memory
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct MemoryPatternNeuronItem {
+    /// None if the source has no voxels
+    pub voxel: Option<[u32; 3]>,
+    /// How many bursts before the last one of the pattern it fired
+    pub bursts_before_last: u16,
+}
+
+/// What a memory learned from one source
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct MemorySourceItem {
+    pub cortical_id: CorticalIdentifierBase64,
+    pub cortical_name: String,
+    /// If the core keeps which neurons fired there. It only does for a source it can play back into a twin. Of any other it keeps a
+    /// fingerprint, from which the neurons can't be told
+    pub neurons_kept: bool,
+    /// All that are kept. 0 if none fired there, if the memory is older than this connection, or if they are not kept
+    pub neuron_count: u32,
+    /// The requested page of them, the earliest burst first
+    pub neurons: Vec<MemoryPatternNeuronItem>,
+}
+
+/// A learned connection of a memory
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct MemoryLinkItem {
+    /// The memory at the other end, if that is a memory area
+    pub number: Option<u64>,
+    /// The voxel at the other end, if it is any other area
+    pub voxel: Option<[u32; 3]>,
+    pub weight: f32,
+}
+
+/// The learned connections of a memory with one area
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct MemoryLinksItem {
+    pub cortical_id: CorticalIdentifierBase64,
+    pub cortical_name: String,
+    /// All of them, not only those of the page
+    pub link_count: u32,
+    /// The requested page of them, the strongest first
+    pub links: Vec<MemoryLinkItem>,
 }
 
 define_request_message_category! {
@@ -107,36 +151,31 @@ define_request_message_category! {
                 properties: HashMap<CorticalIdentifierBase64, serde_json::Value>,
             },
         },
-        "MemoryNeuron": { // cannot be implemented
+        "MemoryNeuron": {
             path: "memory_neuron",
-            description: "Get the plasticity lifecycle record and synapses of a memory neuron",
+            description: "Get one memory of a memory area: its age and use, what it learned from and its learned connections",
             alloc_only: true,
             payload: {
-                neuron_id: u32, "Global memory neuron ID (reserved range, typically 50_000_000+)",
+                cortical_id: CorticalIdentifierBase64, "Base64 ID of a memory cortical area",
+                number: u64, "Number of the memory in its area, from 1, as cortical_area/memory lists it. Never given to another memory",
+                page: Option<u32>, "0-based page of the neurons of each source and of the connections with each area (default 0)",
             },
             response: {
-                neuron_id: u64,
-                cortical_idx: u32,
-                cortical_id: String,
+                cortical_id: CorticalIdentifierBase64,
                 cortical_name: String,
-                pattern_hash: Option<u64>,
-                is_longterm_memory: bool,
-                is_active: bool,
-                lifespan_current: u32,
-                lifespan_initial: u32,
-                lifespan_growth_rate: f32,
-                creation_burst: u64,
-                last_activation_burst: u64,
-                activation_count: u32,
-                outgoing_synapse_count: u64,
-                incoming_synapse_count: u64,
-                outgoing_synapses: serde_json::Value,
-                incoming_synapses: serde_json::Value,
+                memory: MemoryItem,
+                page: u32,
+                page_size: u32, "Most neurons per source, and connections per area, on a page",
+                learned_from: Vec<MemorySourceItem>, "The areas the memory area learns from now, by name",
+                outgoing: Vec<MemoryLinksItem>, "Learned connections from the memory, per area, by name",
+                incoming: Vec<MemoryLinksItem>, "Learned connections to the memory, per area, by name",
             },
             error: {
-                InvalidNeuronId: "The neuron ID is not in the memory neuron range",
-                NeuronNotFound: "No memory neuron has that ID",
-                IntrospectionUnavailable: "The NPU cannot report memory neuron details",
+                CorticalAreaNotFound: "No cortical area has that ID",
+                NotAMemoryArea: "The cortical area is not a memory area",
+                MemoryForgotten: "The area formed that memory and has forgotten it since. Its number is not used again",
+                MemoryNeverFormed: "The area has not formed a memory with that number",
+                IntrospectionUnavailable: "The engine cannot provide memory runtime detail",
             },
         },
         "LearningFrozen": {

@@ -976,7 +976,9 @@ fn learning_is_stopped_and_reset_and_a_memory_area_tells_what_it_holds_over_http
     let (status, detail) = call(address, "GET", &format!("/v1/cortical_area/memory?cortical_id={}&page=0&page_size=20", query(&memory)), None);
     assert_eq!((status, &detail["total_memory_neuron_ids"], &detail["page_size"]), (200, &json!(0), &json!(20)), "{detail}");
     let (status, detail) = call(address, "GET", &format!("/v1/cortical_area/memory?cortical_id={}", query(&memory)), None);
-    assert_eq!((status, &detail["page_size"]), (200, &json!(50)), "{detail}");
+    assert_eq!((status, &detail["page_size"], &detail["memories"]), (200, &json!(20), &json!([])), "{detail}");
+    let (status, refused) = call(address, "GET", &format!("/v1/connectome/memory_neuron?cortical_id={}&number=1", query(&memory)), None);
+    assert!(status != 200 && refused.to_string().contains("MemoryNeverFormed"), "{status} {refused}");
 
     // A connection that the memory area makes itself: added, changed and deleted
     let mut learned = json!({"src_cortical_area": memory, "dst_cortical_area": to, "mapping_string": [{"morphology_id": "associative_memory",

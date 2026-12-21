@@ -517,7 +517,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// The layout of the voxels of an area. None if it has none, or does not exist
-    fn voxel_layout_of(&self, id: &CorticalIdentifier) -> Option<NeuronLayoutVoxel<FIQ>> {
+    pub(super) fn voxel_layout_of(&self, id: &CorticalIdentifier) -> Option<NeuronLayoutVoxel<FIQ>> {
         match self.cortical_areas.get(id)?.0.neurogenesis.get_layout_cortical_context::<FIQ>() {
             CorticalLayoutContextEnum::Voxel(dimensions) => Some(NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(dimensions)),
             CorticalLayoutContextEnum::Linear(_) => None,

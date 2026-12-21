@@ -1,8 +1,9 @@
-//! Requests about what the brain holds: lists and counts of its areas, neurons and synapses. All but the learning switches are answered
-//! from the genome, which knows them without asking the connectome
+//! Requests about what the brain holds: lists and counts of its areas, neurons and synapses. All but the learning switches and
+//! single memories are answered from the genome, which knows them without asking the connectome
 
 use super::cortical_area::{cortical_area_info, neuron_count_of};
 use super::learning::learning_frozen;
+use super::memory_inspection::memory_neuron;
 use crate::data::genomes::designer::GenomeDesigner;
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::genome_worker::genome_server::requests::unit_codes;
@@ -54,6 +55,7 @@ pub(crate) async fn connectome_response<FIQ: FeagiIndexQuantization>(
                 count: i64::try_from(graph.total_synapse_count()).unwrap_or(i64::MAX),
             })),
             ConnectomeRequests::ReadLearningFrozen(_) => ConnectomeResponses::ReadLearningFrozen(learning_frozen(graph).await),
+            ConnectomeRequests::ReadMemoryNeuron(request) => ConnectomeResponses::ReadMemoryNeuron(memory_neuron(graph, request).await),
             _ => ConnectomeRequestCategory::not_implemented_response(&request),
         })
         .await

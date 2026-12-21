@@ -4,6 +4,7 @@ mod connectome;
 mod allocator;
 mod memory;
 mod memory_edits;
+mod memory_inspection;
 mod learning_edits;
 mod learned_links;
 mod learned_pieces;
@@ -54,6 +55,8 @@ mod area_removal_tests;
 mod memory_input_removal_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod learning_edits_tests;
+#[cfg(test)]
+mod memory_inspection_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod firing_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]

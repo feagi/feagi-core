@@ -143,6 +143,21 @@ impl<'a> ReplayPool<'a> {
         }
     }
 
+    /// Calls `on_neuron(burst, source, neuron)` for everything stored for a slot, in no specified order
+    pub fn for_each_stored(&self, slot: u32, mut on_neuron: impl FnMut(u16, u8, u32)) {
+        let Some(&first) = self.first_of_slot.get(slot as usize) else {
+            return;
+        };
+        let mut at = first;
+        while at != NO_REPLAY_BLOCK {
+            let block = &self.blocks.records()[at as usize];
+            for &neuron in &block.neurons[..usize::from(block.used)] {
+                on_neuron(block.burst, block.source, neuron);
+            }
+            at = block.next;
+        }
+    }
+
     /// Gives all blocks of a slot back to the free list
     pub fn forget(&mut self, slot: u32) {
         let Some(first) = self.first_of_slot.get_mut(slot as usize) else {
