@@ -1,6 +1,6 @@
 use crate::parallel_burst_engines::rayon_engine::connectome::{RayonConnectome, RayonNeuronModel};
 use burst_basis::connectome_editing::{
-    ConnectomeAllocator, ConnectomeEditCheckRemovals, ConnectomeEditResultantCheckRemovals, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing,
+    ConnectomeAllocator, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditCheckRemovals, ConnectomeEditResultantCheckAxonBundleRemoval, ConnectomeEditResultantCheckRemovals, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing,
     ConnectomeEditQueryMetrics, ConnectomeEditResultantCorticalAreaProperties, ConnectomeEditResultantNothing,
     ConnectomeEditResultantQueryMetrics, ConnectomeEditResultantTimeBudget, ConnectomeEditStep, ConnectomeEditTimeBudget,
 };
@@ -266,6 +266,25 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCheck
             Some(burst_basis::connectome_editing::CorticalAreaRemovalRefusal::AreaMissing)
         };
         Ok(ConnectomeEditResultantCheckRemovals(refusal))
+    }
+}
+
+/// Answers if removing an axon bundle would be refused. Changes nothing
+impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCheckAxonBundleRemoval<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
+    async fn handle_edit(
+        &mut self,
+        edit: ConnectomeEditCheckAxonBundleRemoval<FIQ>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<<ConnectomeEditCheckAxonBundleRemoval<FIQ> as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
+        #[cfg(feature = "allow-reshape-edits")]
+        let refusal = self.bundle_removal_refusal(&edit.bundle, data);
+        // Axon bundles can only be added by reshaping, so without it there are none
+        #[cfg(not(feature = "allow-reshape-edits"))]
+        let refusal = {
+            let _ = (&edit, &data);
+            Some(burst_basis::connectome_editing::AxonBundleRemovalRefusal::Missing)
+        };
+        Ok(ConnectomeEditResultantCheckAxonBundleRemoval(refusal))
     }
 }
 

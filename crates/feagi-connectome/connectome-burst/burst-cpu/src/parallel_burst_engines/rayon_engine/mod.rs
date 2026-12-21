@@ -13,6 +13,8 @@ mod mapping_allocator;
 mod area_removal;
 #[cfg(feature = "allow-reshape-edits")]
 mod area_resize;
+#[cfg(feature = "allow-reshape-edits")]
+mod bundle_removal;
 mod memory_limit;
 mod delayed_inputs;
 mod neuron_io;
@@ -31,6 +33,8 @@ mod area_removal_tests;
 mod firing_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod area_resize_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod bundle_removal_tests;
 
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditHandler, ConnectomeEditStep};

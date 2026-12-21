@@ -3,7 +3,7 @@
 
 #![cfg(feature = "allow-reshape-edits")]
 
-use crate::connectome_editing::{CorticalAreaRemovalRefusal, ConnectomeEditEnum, ConnectomeEditResultantEnum, EngineConnectomeData};
+use crate::connectome_editing::{AxonBundleRemovalRefusal, CorticalAreaRemovalRefusal, ConnectomeEditEnum, ConnectomeEditResultantEnum, EngineConnectomeData};
 use connectome_basis::leak_regulation::{LeakRegulationError, LeakRegulationSettings};
 use connectome_basis::modulation::{
     MappingModulationIndex, MemoryModulationIndex, ModulatorIndex, ModulatorSettings, NeuronModulationIndex, Subscription, SubscriptionError,
@@ -118,6 +118,7 @@ create_step_and_result_enums! {
     LeakRegulationSet: ConnectomeReshapeStepLeakRegulationSet<FIQ> => ConnectomeReshapeResultantLeakRegulationSet,
     CorticalAreaRemove: ConnectomeReshapeStepCorticalAreaRemove<FIQ> => ConnectomeReshapeResultantVisualizationMoved<FIQ>,
     CorticalAreaResize: ConnectomeReshapeStepCorticalAreaResize<FIQ> => ConnectomeReshapeResultantCorticalAreaResize<FIQ>,
+    AxonBundleRemove: ConnectomeReshapeStepAxonBundleRemove<FIQ> => ConnectomeReshapeResultantAxonBundleRemove,
 }
 
 //region Steps
@@ -156,6 +157,21 @@ pub struct ConnectomeReshapeResultantVisualizationMoved<FIQ: FeagiIndexQuantizat
     pub new_start: Option<NeuronVisualizationVoxelByteIndex<FIQ::NeuronIndexCountQuant>>,
     pub visualization_change_counter: VisualizationStructureChangeCounter,
 }
+
+//endregion
+
+//region Remove Axon Bundle
+
+/// Removes one axon bundle: its synapses are cut out of every array, its slot and its synapse model's slot are freed, and it leaves the
+/// lists of both its areas. The destination's input slots are laid out again and the source's outputs counted again. Neurons, areas and
+/// other axon bundles keep their indexes. Every check comes before the first change, so an error changes nothing
+pub struct ConnectomeReshapeStepAxonBundleRemove<FIQ: FeagiIndexQuantization> {
+    pub bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>,
+}
+
+/// Nothing to tell: the axon bundle is gone
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantAxonBundleRemove;
 
 //endregion
 
@@ -355,6 +371,10 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     RemoveAreaHasModulatorList(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Cortical area {0} can't be removed, as an axon bundle of it has a list of modulators. Nothing was changed")]
     RemoveBundleHasMappingList(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Axon bundle {0} can't be removed, as it does not exist. Nothing was changed")]
+    RemoveAxonBundleMissing(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
+    #[error("Axon bundle {0} can't be removed, as it has a list of modulators. Nothing was changed")]
+    RemoveAxonBundleHasMappingList(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
     #[error("Cortical area {0} can't be resized, as it does not exist. Nothing was changed")]
     ResizeAreaMissing(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Cortical area {0} can't be resized to another neuron model. Nothing was changed")]
@@ -394,6 +414,14 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeError<FIQ> {
             CorticalAreaRemovalRefusal::AreaDrivesModulator => Self::RemoveAreaDrivesModulator(area),
             CorticalAreaRemovalRefusal::AreaHasModulatorList => Self::RemoveAreaHasModulatorList(area),
             CorticalAreaRemovalRefusal::BundleHasMappingList => Self::RemoveBundleHasMappingList(area),
+        }
+    }
+
+    /// What a refusal to remove `bundle` is as an error
+    pub fn from_bundle_removal_refusal(bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, refusal: AxonBundleRemovalRefusal) -> Self {
+        match refusal {
+            AxonBundleRemovalRefusal::Missing => Self::RemoveAxonBundleMissing(bundle),
+            AxonBundleRemovalRefusal::HasMappingList => Self::RemoveAxonBundleHasMappingList(bundle),
         }
     }
 

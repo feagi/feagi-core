@@ -6,6 +6,7 @@
 use crate::metrics::BurstEngineMetrics;
 use connectome_basis::neuron_models::model_basis::payload_tag::NMCorticalPropertiesTag;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use core::time::Duration;
@@ -130,13 +131,14 @@ create_step_and_result_enums! {
     QueryMetrics: ConnectomeEditQueryMetrics => ConnectomeEditResultantQueryMetrics,
     TimeBudget: ConnectomeEditTimeBudget => ConnectomeEditResultantTimeBudget,
     CheckRemovals: ConnectomeEditCheckRemovals<FIQ> => ConnectomeEditResultantCheckRemovals,
+    CheckAxonBundleRemoval: ConnectomeEditCheckAxonBundleRemoval<FIQ> => ConnectomeEditResultantCheckAxonBundleRemoval,
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeEditEnum<FIQ> {
     /// Only commands that change nothing may return false. Lists every command, so a new one has to decide
     pub fn pauses_bursting(&self) -> bool {
         match self {
-            Self::QueryMetrics(_) | Self::CheckRemovals(_) => false,
+            Self::QueryMetrics(_) | Self::CheckRemovals(_) | Self::CheckAxonBundleRemoval(_) => false,
             Self::Nothing(_) | Self::CorticalAreaProperties(_) | Self::TimeBudget(_) => true,
             #[cfg(feature = "allow-reshape-edits")]
             Self::EditConnectomeStep(_) => true,
@@ -220,6 +222,24 @@ pub struct ConnectomeEditCheckRemovals<FIQ: FeagiIndexQuantization> {
 /// None: the engine would remove it
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectomeEditResultantCheckRemovals(pub Option<CorticalAreaRemovalRefusal>);
+
+/// Why the engine would not remove one axon bundle. Nothing is changed in any case
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AxonBundleRemovalRefusal {
+    Missing,
+    /// It carries a list of modulators
+    HasMappingList,
+}
+
+/// Asks if the engine would refuse to remove one axon bundle. Changes nothing, so bursting does not pause for it
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectomeEditCheckAxonBundleRemoval<FIQ: FeagiIndexQuantization> {
+    pub bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>,
+}
+
+/// None: the engine would remove it
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectomeEditResultantCheckAxonBundleRemoval(pub Option<AxonBundleRemovalRefusal>);
 
 //endregion
 

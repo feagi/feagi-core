@@ -220,7 +220,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     }
 
     /// Frees axon bundles whose synapses were cut: their slots, their dynamics, and their place in the lists of their areas
-    fn free_bundles(&mut self, cuts: &[CutBundle<FIQ>], data: &mut RayonConnectome<FIQ>) -> Result<(), ConnectomeReshapeError<FIQ>> {
+    pub(super) fn free_bundles(&mut self, cuts: &[CutBundle<FIQ>], data: &mut RayonConnectome<FIQ>) -> Result<(), ConnectomeReshapeError<FIQ>> {
         let mut places: Vec<usize> = cuts.iter().map(|cut| cut.bundle.quant_to_usize()).collect();
         places.sort_unstable();
         data.phase_4_axon_bundle_dynamics
