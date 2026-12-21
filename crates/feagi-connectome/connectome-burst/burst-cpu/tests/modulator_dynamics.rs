@@ -3,7 +3,8 @@
 
 use burst_cpu::modulator_dynamics::{step_modulator, LeakModulation, MappingModulation, MemoryModulation, ModulationLevels, ModulatorSignal};
 use connectome_basis::modulation::{
-    FiringFactors, ModulatedStrength, ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorState, ModulatorStrength, ModulatorTiming,
+    FiringFactors, ModulatedStrength, ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorState, ModulatorStrength,
+    ModulatorTiming,
 };
 use serde::Deserialize;
 
@@ -62,13 +63,7 @@ fn settings_of(m: &TraceModulator) -> ModulatorSettings {
     } else {
         ModulatorStrength::Fixed
     };
-    ModulatorSettings::new(
-        kind_of(&m.kind),
-        m.magnitude_percent,
-        strength,
-        ModulatorTiming::EVERY_FIRE,
-    )
-    .unwrap()
+    ModulatorSettings::new(kind_of(&m.kind), m.magnitude_percent, strength, ModulatorTiming::EVERY_FIRE).unwrap()
 }
 
 type List = ModulatorListIndex<u32>;
@@ -81,7 +76,10 @@ fn on_one_list<T>(signals: &[ModulatorSignal], read: impl Fn(ModulationLevels<'_
 
 /// Modulators whose drivers all fire
 fn active(modulators: &[(ModulatorKind, f32)]) -> Vec<ModulatorSignal> {
-    let signal = |&(kind, percent): &(ModulatorKind, f32)| ModulatorSignal { kind, signal: plain(kind, percent).signal(true, 1.0) };
+    let signal = |&(kind, percent): &(ModulatorKind, f32)| ModulatorSignal {
+        kind,
+        signal: plain(kind, percent).signal(true, 1.0),
+    };
     modulators.iter().map(signal).collect()
 }
 
@@ -160,7 +158,15 @@ fn settings_are_checked() {
     assert_eq!(make(ModulatorKind::Gate, f32::NAN, fixed, follows), Err(E::MagnitudeNotFinite));
     assert_eq!(make(ModulatorKind::MemoryFreeze, 0.0, fixed, follows), Err(E::FreezeMagnitudeNotPositive));
     assert_eq!(
-        make(ModulatorKind::Gate, 50.0, fixed, ModulatorTiming { duration_bursts: 0, pause_bursts: 0 }),
+        make(
+            ModulatorKind::Gate,
+            50.0,
+            fixed,
+            ModulatorTiming {
+                duration_bursts: 0,
+                pause_bursts: 0
+            }
+        ),
         Err(E::DurationZero)
     );
     assert_eq!(
@@ -189,9 +195,18 @@ fn signal_is_magnitude_times_strength() {
 
 /// Which bursts are in effect, written as 1, for a driver that fires where `fires` has an x
 fn effect(duration_bursts: u16, pause_bursts: u16, fires: &str) -> String {
-    let timing = ModulatorTiming { duration_bursts, pause_bursts };
+    let timing = ModulatorTiming {
+        duration_bursts,
+        pause_bursts,
+    };
     let mut state = ModulatorState::IDLE;
-    let mut burst = |fired: char| if step_modulator(&mut state, timing, (fired == 'x').then_some(1.0)) { '1' } else { '_' };
+    let mut burst = |fired: char| {
+        if step_modulator(&mut state, timing, (fired == 'x').then_some(1.0)) {
+            '1'
+        } else {
+            '_'
+        }
+    };
     fires.chars().map(&mut burst).collect()
 }
 
@@ -283,13 +298,24 @@ fn effects_last_as_long_as_the_drivers_of_the_previous_engine_fired() {
     let mut bursts_in_effect = 0;
     for driver in 0..2_000 {
         let (limit, rest, chance) = (1 + next(50) as u16, next(6) as u16, 1 + next(100));
-        let mut previous = PreviousDriver { limit: limit.into(), snooze: rest.into(), ..Default::default() };
-        let timing = ModulatorTiming { duration_bursts: limit, pause_bursts: rest.max(1) };
+        let mut previous = PreviousDriver {
+            limit: limit.into(),
+            snooze: rest.into(),
+            ..Default::default()
+        };
+        let timing = ModulatorTiming {
+            duration_bursts: limit,
+            pause_bursts: rest.max(1),
+        };
         let mut state = ModulatorState::IDLE;
         for burst in 0..300 {
             let fired = next(100) < chance;
             let is_in_effect = step_modulator(&mut state, timing, fired.then_some(1.0));
-            assert_eq!(is_in_effect, previous.burst(fired), "driver {driver}, duration {limit}, rest {rest}, burst {burst}");
+            assert_eq!(
+                is_in_effect,
+                previous.burst(fired),
+                "driver {driver}, duration {limit}, rest {rest}, burst {burst}"
+            );
             bursts_in_effect += usize::from(is_in_effect);
         }
     }
@@ -300,7 +326,10 @@ fn effects_last_as_long_as_the_drivers_of_the_previous_engine_fired() {
 #[test]
 fn an_effect_holds_the_strength_of_its_first_burst() {
     let make = |magnitude: f32| {
-        let timing = ModulatorTiming { duration_bursts: 4, pause_bursts: 1 };
+        let timing = ModulatorTiming {
+            duration_bursts: 4,
+            pause_bursts: 1,
+        };
         ModulatorSettings::new(ModulatorKind::Reward, magnitude, ModulatorStrength::Graded { full_scale: 1.0 }, timing).unwrap()
     };
     let mut state = ModulatorState::IDLE;
@@ -336,17 +365,35 @@ fn learning_signal_is_reward_times_learning_rate_when_the_mapping_waits_for_rewa
 
 #[test]
 fn list_zero_and_kinds_for_other_targets_change_nothing() {
-    let signals = active(&[(ModulatorKind::Gate, 50.0), (ModulatorKind::Leak, 50.0), (ModulatorKind::MemoryFreeze, 50.0)]);
-    let of_none = on_one_list(&signals, |levels, _| (levels.mapping(List::NONE), levels.leak(List::NONE), levels.memory(List::NONE)));
+    let signals = active(&[
+        (ModulatorKind::Gate, 50.0),
+        (ModulatorKind::Leak, 50.0),
+        (ModulatorKind::MemoryFreeze, 50.0),
+    ]);
+    let of_none = on_one_list(&signals, |levels, _| {
+        (levels.mapping(List::NONE), levels.leak(List::NONE), levels.memory(List::NONE))
+    });
     assert_eq!(of_none, (MappingModulation::NONE, LeakModulation::NONE, MemoryModulation::NONE));
     let only_gate = on_one_list(&signals[..1], |levels, list| (levels.leak(list), levels.memory(list)));
     assert_eq!(only_gate, (LeakModulation::NONE, MemoryModulation::NONE));
     // Only a gate closes a connection. One that lists just a reward stays open, whether the reward comes or not
     for signal in [0.0, 1.0] {
-        let rewarded = on_one_list(&[ModulatorSignal { kind: ModulatorKind::Reward, signal }], |levels, list| levels.mapping(list));
+        let rewarded = on_one_list(
+            &[ModulatorSignal {
+                kind: ModulatorKind::Reward,
+                signal,
+            }],
+            |levels, list| levels.mapping(list),
+        );
         assert_eq!(rewarded.transmission(), ModulatedStrength::Open);
     }
-    let silent_gate = on_one_list(&[ModulatorSignal { kind: ModulatorKind::Gate, signal: 0.0 }], |levels, list| levels.mapping(list));
+    let silent_gate = on_one_list(
+        &[ModulatorSignal {
+            kind: ModulatorKind::Gate,
+            signal: 0.0,
+        }],
+        |levels, list| levels.mapping(list),
+    );
     assert!(silent_gate.transmission().is_closed());
 }
 
@@ -365,11 +412,29 @@ fn factors_of_an_area_are_only_there_for_the_kinds_it_lists() {
         (ModulatorKind::FiringThreshold, 50.0),
     ]);
     let (leak, firing) = on_one_list(&signals, |levels, list| (levels.leak(list), levels.firing(list)));
-    assert_eq!((leak.modulate_leak(0.1), leak.modulate_leak(0.5), leak.modulate_constant_leak(2.0)), (0.5, 1.0, 0.0));
-    assert_eq!(firing, FiringFactors { threshold: Some(3.0), chance: None });
+    assert_eq!(
+        (leak.modulate_leak(0.1), leak.modulate_leak(0.5), leak.modulate_constant_leak(2.0)),
+        (0.5, 1.0, 0.0)
+    );
+    assert_eq!(
+        firing,
+        FiringFactors {
+            threshold: Some(3.0),
+            chance: None
+        }
+    );
     // Listed and silent is a factor of 1, not none
-    let silent = [ModulatorSignal { kind: ModulatorKind::FiringProbability, signal: 0.0 }];
-    assert_eq!(on_one_list(&silent, |levels, list| levels.firing(list)), FiringFactors { threshold: None, chance: Some(1.0) });
+    let silent = [ModulatorSignal {
+        kind: ModulatorKind::FiringProbability,
+        signal: 0.0,
+    }];
+    assert_eq!(
+        on_one_list(&silent, |levels, list| levels.firing(list)),
+        FiringFactors {
+            threshold: None,
+            chance: Some(1.0)
+        }
+    );
     assert_eq!(LeakModulation::NONE.modulate_leak(0.25), 0.25);
 }
 
@@ -438,7 +503,11 @@ fn a_list_is_read_in_its_order() {
     };
     let expected = |percents: [f32; 3]| percents.iter().fold(1.0f32, |product, percent| product * (1.0 + percent / 100.0));
     let backwards = [percents[2], percents[1], percents[0]];
-    assert_ne!(expected(percents).to_bits(), expected(backwards).to_bits(), "an example in which the order shows");
+    assert_ne!(
+        expected(percents).to_bits(),
+        expected(backwards).to_bits(),
+        "an example in which the order shows"
+    );
     assert_eq!(product(percents).to_bits(), expected(percents).to_bits());
     assert_eq!(product(backwards).to_bits(), expected(backwards).to_bits());
 }

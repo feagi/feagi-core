@@ -133,10 +133,7 @@ pub struct MemoryModulation {
 }
 
 impl MemoryModulation {
-    pub const NONE: Self = Self {
-        formation: 1.0,
-        freeze: 0.0,
-    };
+    pub const NONE: Self = Self { formation: 1.0, freeze: 0.0 };
 
     /// Closed: the area forms no new memory neurons. Known patterns still fire
     pub fn formation(&self) -> ModulatedStrength {
@@ -183,9 +180,7 @@ impl<'a> ModulationLevels<'a> {
         let list = list.quant_to_usize();
         let (start, end) = (self.list_starts[list] as usize, self.list_starts[list + 1] as usize);
         let signals = self.signals;
-        self.entries[start..end]
-            .iter()
-            .map(move |modulator| signals[modulator.quant_to_usize()])
+        self.entries[start..end].iter().map(move |modulator| signals[modulator.quant_to_usize()])
     }
 
     /// What a mapping entry gets. Kinds that act on other targets change nothing, so a list without a gate leaves it open

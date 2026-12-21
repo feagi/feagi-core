@@ -19,7 +19,16 @@ type Legacy = NMFeagiLegacyQuantStandard32Bit;
 type Generator = NeurogenesisGeneratorUniformDefault<Fiq, Legacy>;
 
 fn settings(kind: ModulatorKind) -> ModulatorSettings {
-    ModulatorSettings::new(kind, 50.0, ModulatorStrength::Fixed, ModulatorTiming { duration_bursts: 3, pause_bursts: 1 }).unwrap()
+    ModulatorSettings::new(
+        kind,
+        50.0,
+        ModulatorStrength::Fixed,
+        ModulatorTiming {
+            duration_bursts: 3,
+            pause_bursts: 1,
+        },
+    )
+    .unwrap()
 }
 
 fn driver_neurogenesis(change: impl FnOnce(&mut Generator)) -> CorticalTypedStorageOrGenerator<Fiq> {
@@ -45,31 +54,68 @@ fn scene() -> Scene {
     let (mut builder, region) = builder_with_region();
     let [from, to, watched] = [1, 2, 3].map(|number| add_interconnect(&mut builder, region, &format!("Area {number}"), number, [1, 1, 1], [0, 0, 0]));
     let memory = add_memory_area(&mut builder, region, 4, memory_generator(8)).unwrap();
-    Scene { builder, region, from, to, watched, memory }
+    Scene {
+        builder,
+        region,
+        from,
+        to,
+        watched,
+        memory,
+    }
 }
 
 impl Scene {
     fn modulator(&mut self, kind: ModulatorKind, driver: Option<CorticalIdentifier>) -> ModulatorID {
-        self.builder.add_modulator(None, format!("Modulator {}", self.builder.modulators.len()), settings(kind), driver).unwrap()
+        self.builder
+            .add_modulator(None, format!("Modulator {}", self.builder.modulators.len()), settings(kind), driver)
+            .unwrap()
     }
 
-    fn own_driver(&mut self, number: u16, name: &str, region: BrainRegionID, neurogenesis: CorticalTypedStorageOrGenerator<Fiq>) -> Result<ModulatorID, GenomeBuilderError> {
+    fn own_driver(
+        &mut self,
+        number: u16,
+        name: &str,
+        region: BrainRegionID,
+        neurogenesis: CorticalTypedStorageOrGenerator<Fiq>,
+    ) -> Result<ModulatorID, GenomeBuilderError> {
         let id = id_of::<CSTProcessingModulatorDriver>(number);
         let settings = settings(ModulatorKind::Reward);
-        self.builder.add_modulator_with_own_driver(None, name.to_string(), settings, id, meta("Driver"), Default::default(), region, neurogenesis)
+        self.builder.add_modulator_with_own_driver(
+            None,
+            name.to_string(),
+            settings,
+            id,
+            meta("Driver"),
+            Default::default(),
+            region,
+            neurogenesis,
+        )
     }
 
     /// A mapping entry from one area to another, which learns or not
     fn connect(&mut self, from: CorticalIdentifier, to: CorticalIdentifier, learns: bool) -> Result<MappingEntryID, GenomeBuilderError> {
-        let layout = || NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([1, 1, 1, 1]));
-        let mapper = self.builder.connectivity_rules[&ConnectivityRuleIdentifier::AllToAll].spawn_mapper(layout(), layout()).unwrap();
+        let layout = || {
+            NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([
+                1, 1, 1, 1,
+            ]))
+        };
+        let mapper = self.builder.connectivity_rules[&ConnectivityRuleIdentifier::AllToAll]
+            .spawn_mapper(layout(), layout())
+            .unwrap();
         let data = if learns {
             let parameters = plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(learning(false)).unwrap();
-            SMV2VPlasticQuantEnum::Float32(VoxelToVoxelSynaptogenesisGenerator::<Fiq, SMV2VPlasticFloat32Definition>::new(mapper, parameters).into_storage_or_generator_enum()).into()
+            SMV2VPlasticQuantEnum::Float32(
+                VoxelToVoxelSynaptogenesisGenerator::<Fiq, SMV2VPlasticFloat32Definition>::new(mapper, parameters).into_storage_or_generator_enum(),
+            )
+            .into()
         } else {
-            SMV2VMultiplierQuantEnum::Float32(SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum()).into()
+            SMV2VMultiplierQuantEnum::Float32(
+                SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum(),
+            )
+            .into()
         };
-        self.builder.add_cortical_mapping_entry_voxel_to_voxel(from, to, ConnectivityRuleIdentifier::AllToAll, data, None, SynapticDelay::SHORTEST)
+        self.builder
+            .add_cortical_mapping_entry_voxel_to_voxel(from, to, ConnectivityRuleIdentifier::AllToAll, data, None, SynapticDelay::SHORTEST)
     }
 }
 
@@ -99,18 +145,36 @@ fn a_modulator_watches_any_area_or_nothing_but_not_the_driver_of_another() {
         scene.modulator(ModulatorKind::Gate, driver);
     }
     let unknown = id_of::<CSTProcessingInterconnect>(99);
-    let error = scene.builder.add_modulator(None, "New".to_string(), settings(ModulatorKind::Gate), Some(unknown)).unwrap_err();
+    let error = scene
+        .builder
+        .add_modulator(None, "New".to_string(), settings(ModulatorKind::Gate), Some(unknown))
+        .unwrap_err();
     assert!(matches!(error, GenomeBuilderError::MissingCorticalID(id) if id == unknown), "{error}");
     let root = *scene.builder.get_root_region_id();
     scene.own_driver(7, "Own", root, driver_neurogenesis(|_| {})).unwrap();
     let own = id_of::<CSTProcessingModulatorDriver>(7);
-    let error = scene.builder.add_modulator(None, "New".to_string(), settings(ModulatorKind::Gate), Some(own)).unwrap_err();
-    assert!(matches!(error, GenomeBuilderError::ModulatorDriverIsOfAnother(id) if id == own), "{error}");
-    let same_name = scene.builder.add_modulator(None, "Own".to_string(), settings(ModulatorKind::Gate), None).unwrap_err();
+    let error = scene
+        .builder
+        .add_modulator(None, "New".to_string(), settings(ModulatorKind::Gate), Some(own))
+        .unwrap_err();
+    assert!(
+        matches!(error, GenomeBuilderError::ModulatorDriverIsOfAnother(id) if id == own),
+        "{error}"
+    );
+    let same_name = scene
+        .builder
+        .add_modulator(None, "Own".to_string(), settings(ModulatorKind::Gate), None)
+        .unwrap_err();
     assert!(matches!(same_name, GenomeBuilderError::CollidingModulatorName(_)), "{same_name}");
     let id = *scene.builder.modulators.keys().next().unwrap();
-    let same_id = scene.builder.add_modulator(Some(id), "New".to_string(), settings(ModulatorKind::Gate), None).unwrap_err();
-    assert!(matches!(same_id, GenomeBuilderError::CollidingModulatorID(same) if same == id), "{same_id}");
+    let same_id = scene
+        .builder
+        .add_modulator(Some(id), "New".to_string(), settings(ModulatorKind::Gate), None)
+        .unwrap_err();
+    assert!(
+        matches!(same_id, GenomeBuilderError::CollidingModulatorID(same) if same == id),
+        "{same_id}"
+    );
     assert_eq!(scene.builder.modulators.len(), 5);
 }
 
@@ -123,7 +187,9 @@ fn a_driver_of_its_own_comes_only_with_its_modulator_and_has_no_timing() {
         ("a pause", |generator| generator.cortical_properties.snooze_period = Period::new(1.0)),
         ("a rest", |generator| generator.cortical_properties.refractory_period = Period::new(1.0)),
         ("two neurons", |generator| {
-            generator.neuron_layout = NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([2, 1, 1, 1]));
+            generator.neuron_layout = NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(
+                DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([2, 1, 1, 1]),
+            );
         }),
     ];
     for (what, change) in refused {
@@ -132,19 +198,38 @@ fn a_driver_of_its_own_comes_only_with_its_modulator_and_has_no_timing() {
     }
     // By the ways for all other areas
     let id = id_of::<CSTProcessingModulatorDriver>(1);
-    let error = scene.builder.add_cortical_area_with_neurogenesis_and_specific_id(meta("Alone"), Default::default(), root, id, driver_neurogenesis(|_| {})).unwrap_err();
+    let error = scene
+        .builder
+        .add_cortical_area_with_neurogenesis_and_specific_id(meta("Alone"), Default::default(), root, id, driver_neurogenesis(|_| {}))
+        .unwrap_err();
     assert!(matches!(error, GenomeBuilderError::ModulatorDriverWithoutModulator(_)), "{error}");
     let request = CSTProcessingModulatorDriver::new_default_spawning_request_for::<Fiq, Legacy>(());
-    let error = scene.builder.add_cortical_area_with_spawning_request(meta("Alone"), Default::default(), root, request).unwrap_err();
+    let error = scene
+        .builder
+        .add_cortical_area_with_spawning_request(meta("Alone"), Default::default(), root, request)
+        .unwrap_err();
     assert!(matches!(error, GenomeBuilderError::ModulatorDriverWithoutModulator(_)), "{error}");
     // An area of another subtype
     let ordinary = id_of::<CSTProcessingInterconnect>(50);
     let error = scene
         .builder
-        .add_modulator_with_own_driver(None, "Own".to_string(), settings(ModulatorKind::Gate), ordinary, meta("Driver"), Default::default(), root, driver_neurogenesis(|_| {}))
+        .add_modulator_with_own_driver(
+            None,
+            "Own".to_string(),
+            settings(ModulatorKind::Gate),
+            ordinary,
+            meta("Driver"),
+            Default::default(),
+            root,
+            driver_neurogenesis(|_| {}),
+        )
         .unwrap_err();
     assert!(matches!(error, GenomeBuilderError::NotAModulatorDriver(_)), "{error}");
-    assert_eq!((scene.builder.modulators.len(), scene.builder.cortical_areas.len()), (0, areas), "nothing of a refused one stays");
+    assert_eq!(
+        (scene.builder.modulators.len(), scene.builder.cortical_areas.len()),
+        (0, areas),
+        "nothing of a refused one stays"
+    );
     // The root region and an inner one
     scene.own_driver(1, "In the root region", root, driver_neurogenesis(|_| {})).unwrap();
     scene.own_driver(2, "In an inner region", inner, driver_neurogenesis(|_| {})).unwrap();
@@ -164,7 +249,10 @@ fn a_list_holds_known_modulators_once_that_act_on_what_lists_them() {
             CSTProcessingInterconnect::new_default_spawning_request_for::<Fiq, feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit>(()),
         )
         .unwrap();
-    scene.builder.add_learned_mapping(memory, to, learning(true), SynapticDelay::SHORTEST, None).unwrap();
+    scene
+        .builder
+        .add_learned_mapping(memory, to, learning(true), SynapticDelay::SHORTEST, None)
+        .unwrap();
     let kinds = [
         ModulatorKind::FiringThreshold,
         ModulatorKind::Leak,
@@ -190,21 +278,35 @@ fn a_list_holds_known_modulators_once_that_act_on_what_lists_them() {
         let on = |first: usize, last: usize| (first..=last).contains(&number);
         assert_eq!(taken, [on(0, 3), false, on(4, 7), on(4, 7), on(8, 9)], "{kind:?}");
     }
-    let (gate, gain) = (scene.modulator(ModulatorKind::Gate, None), scene.modulator(ModulatorKind::TransmissionGain, None));
+    let (gate, gain) = (
+        scene.modulator(ModulatorKind::Gate, None),
+        scene.modulator(ModulatorKind::TransmissionGain, None),
+    );
     let unknown = ModulatorID::new_random();
     scene.builder.set_mapping_entry_modulators(from, to, entry, vec![gain, gate]).unwrap();
-    for (list, expected) in [(vec![gate, unknown], ModulatorListError::Unknown(unknown)), (vec![gate, gain, gate], ModulatorListError::ListedTwice(gate))] {
+    for (list, expected) in [
+        (vec![gate, unknown], ModulatorListError::Unknown(unknown)),
+        (vec![gate, gain, gate], ModulatorListError::ListedTwice(gate)),
+    ] {
         let error = scene.builder.set_mapping_entry_modulators(from, to, entry, list).unwrap_err();
-        assert!(matches!(error, GenomeBuilderError::ModulatorListRefused(error) if error == expected), "{error}");
+        assert!(
+            matches!(error, GenomeBuilderError::ModulatorListRefused(error) if error == expected),
+            "{error}"
+        );
     }
-    let kept = scene.builder.mappings_voxel_to_voxel.values().next().unwrap().get_mappings()[&entry].modulators().to_vec();
+    let kept = scene.builder.mappings_voxel_to_voxel.values().next().unwrap().get_mappings()[&entry]
+        .modulators()
+        .to_vec();
     assert_eq!(kept, [gain, gate], "a refusal changes nothing, and the order stays");
     // Things that are not there
     let error = scene.builder.set_mapping_entry_modulators(to, from, entry, vec![gate]).unwrap_err();
     assert!(matches!(error, GenomeBuilderError::MissingMappingEntry(_)), "{error}");
     let error = scene.builder.set_learned_mapping_modulators(memory, from, vec![gate]).unwrap_err();
     assert!(matches!(error, GenomeBuilderError::MissingLearnedMapping(..)), "{error}");
-    let error = scene.builder.set_area_modulators(id_of::<CSTProcessingInterconnect>(99), vec![]).unwrap_err();
+    let error = scene
+        .builder
+        .set_area_modulators(id_of::<CSTProcessingInterconnect>(99), vec![])
+        .unwrap_err();
     assert!(matches!(error, GenomeBuilderError::MissingCorticalID(_)), "{error}");
 }
 
@@ -220,12 +322,21 @@ fn nothing_that_learns_ends_at_the_area_that_gives_the_reward_of_something_that_
     let (from, to, watched, memory) = (scene.from, scene.to, scene.watched, scene.memory);
     let (learns, plain) = (scene.connect(from, to, true).unwrap(), scene.connect(from, to, false).unwrap());
     let into_driver = scene.connect(from, watched, true).unwrap();
-    let (reward, rate) = (scene.modulator(ModulatorKind::Reward, Some(watched)), scene.modulator(ModulatorKind::LearningRate, Some(watched)));
+    let (reward, rate) = (
+        scene.modulator(ModulatorKind::Reward, Some(watched)),
+        scene.modulator(ModulatorKind::LearningRate, Some(watched)),
+    );
     refused(scene.builder.set_mapping_entry_modulators(from, to, learns, vec![rate, reward]), watched);
-    refused(scene.builder.set_mapping_entry_modulators(from, watched, into_driver, vec![reward]), watched);
+    refused(
+        scene.builder.set_mapping_entry_modulators(from, watched, into_driver, vec![reward]),
+        watched,
+    );
     scene.builder.set_mapping_entry_modulators(from, to, plain, vec![reward]).unwrap();
     scene.builder.set_mapping_entry_modulators(from, to, learns, vec![rate]).unwrap();
-    scene.builder.add_learned_mapping(memory, to, learning(true), SynapticDelay::SHORTEST, None).unwrap();
+    scene
+        .builder
+        .add_learned_mapping(memory, to, learning(true), SynapticDelay::SHORTEST, None)
+        .unwrap();
     refused(scene.builder.set_learned_mapping_modulators(memory, to, vec![reward]), watched);
 
     // The connection last
@@ -234,6 +345,11 @@ fn nothing_that_learns_ends_at_the_area_that_gives_the_reward_of_something_that_
     let reward = scene.modulator(ModulatorKind::Reward, Some(watched));
     scene.builder.set_mapping_entry_modulators(from, to, learns, vec![reward]).unwrap();
     refused(scene.connect(from, watched, true).map(|_| ()), watched);
-    refused(scene.builder.add_learned_mapping(memory, watched, learning(true), SynapticDelay::SHORTEST, None), watched);
+    refused(
+        scene
+            .builder
+            .add_learned_mapping(memory, watched, learning(true), SynapticDelay::SHORTEST, None),
+        watched,
+    );
     scene.connect(from, watched, false).unwrap();
 }

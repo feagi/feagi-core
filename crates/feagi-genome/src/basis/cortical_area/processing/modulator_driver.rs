@@ -41,7 +41,8 @@ impl CorticalSubType for CSTProcessingModulatorDriver {
     type NeuronLayoutTag = NeuronLayoutTagVoxel;
 
     type NeuronLayoutDefault<FIQ: FeagiIndexQuantization> = SizedVoxelLayoutDefault<FIQ, SpatialIndexerWriterIncrementing, 1, 1, 1, 1>;
-    type NeuronLayoutGateKeeper<FIQ: FeagiIndexQuantization> = NeuronLayoutGateKeeperVoxelBounded<FIQ, Self::NeuronLayoutDefault<FIQ>, SpatialIndexerWriterIncrementing, 1, 1, 1, 1, 2, 2, 2, 2>;
+    type NeuronLayoutGateKeeper<FIQ: FeagiIndexQuantization> =
+        NeuronLayoutGateKeeperVoxelBounded<FIQ, Self::NeuronLayoutDefault<FIQ>, SpatialIndexerWriterIncrementing, 1, 1, 1, 1, 2, 2, 2, 2>;
     type InnerCorticalIDEncoder = CorticalIdentifierInnerEncoderRandom;
     const ALLOWED_REGIONS: CorticalAllowedRegions = CorticalAllowedRegions::RootOrInner;
     const ALLOWED_TO_BE_ADDED_BY_AUGMENT: bool = false;
@@ -101,7 +102,10 @@ impl CorticalSubType for CSTProcessingModulatorDriver {
         match self {
             CSTProcessingModulatorDriver::FeagiLegacy(kind) => match kind {
                 NMFeagiLegacyQuantKind::Standard32Bit(_) => {
-                    <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutDefault<FIQ>>()
+                    <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<
+                        FIQ,
+                        Self::NeuronLayoutDefault<FIQ>,
+                    >()
                 }
             },
         }

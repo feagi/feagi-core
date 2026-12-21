@@ -60,7 +60,9 @@ impl LeftOut<'_> {
         match self {
             Self::Nothing => false,
             Self::Areas(areas) => areas.contains(source) || areas.contains(destination),
-            Self::Mappings(mappings) => mappings.iter().any(|mapping| mapping.source == *source && mapping.destination == *destination),
+            Self::Mappings(mappings) => mappings
+                .iter()
+                .any(|mapping| mapping.source == *source && mapping.destination == *destination),
         }
     }
 }
@@ -70,8 +72,14 @@ impl LeftOut<'_> {
 pub(crate) enum ModulatorUser {
     Area(CorticalIdentifier),
     /// One entry of the mapping between two areas
-    Mapping { source: CorticalIdentifier, destination: CorticalIdentifier },
-    LearnedMapping { source: CorticalIdentifier, destination: CorticalIdentifier },
+    Mapping {
+        source: CorticalIdentifier,
+        destination: CorticalIdentifier,
+    },
+    LearnedMapping {
+        source: CorticalIdentifier,
+        destination: CorticalIdentifier,
+    },
 }
 
 /// Why an edit of a modulator, or of who lists it, was refused. Each, except `Connectome`, is found before anything is changed
@@ -104,7 +112,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Everything that lists a modulator, areas first, in the same order each time
     pub(crate) fn users_of_modulator(&self, id: &ModulatorID) -> Vec<ModulatorUser> {
-        let mut areas: Vec<CorticalIdentifier> = self.cortical_areas.iter().filter(|(_, (area, _))| area.modulators.contains(id)).map(|(id, _)| *id).collect();
+        let mut areas: Vec<CorticalIdentifier> = self
+            .cortical_areas
+            .iter()
+            .filter(|(_, (area, _))| area.modulators.contains(id))
+            .map(|(id, _)| *id)
+            .collect();
         areas.sort_by_key(|area| area.to_bytes());
         let mut mappings = Vec::new();
         for (mapping_id, (mapping, _)) in &self.mappings_voxel_to_voxel {
@@ -117,14 +130,22 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         for pairs in [&mut mappings, &mut learned] {
             pairs.sort_by_key(|(source, destination)| (source.to_bytes(), destination.to_bytes()));
         }
-        let mappings = mappings.into_iter().map(|(source, destination)| ModulatorUser::Mapping { source, destination });
-        let learned = learned.into_iter().map(|(source, destination)| ModulatorUser::LearnedMapping { source, destination });
+        let mappings = mappings
+            .into_iter()
+            .map(|(source, destination)| ModulatorUser::Mapping { source, destination });
+        let learned = learned
+            .into_iter()
+            .map(|(source, destination)| ModulatorUser::LearnedMapping { source, destination });
         areas.into_iter().map(ModulatorUser::Area).chain(mappings).chain(learned).collect()
     }
 
     /// The modulators that watch one of these areas, by name
     pub(super) fn modulators_watching(&self, areas: &[CorticalIdentifier]) -> Vec<ModulatorID> {
-        let mut watching: Vec<_> = self.modulators.iter().filter(|(_, modulator)| modulator.driver.is_some_and(|driver| areas.contains(&driver))).collect();
+        let mut watching: Vec<_> = self
+            .modulators
+            .iter()
+            .filter(|(_, modulator)| modulator.driver.is_some_and(|driver| areas.contains(&driver)))
+            .collect();
         watching.sort_by(|(_, left), (_, right)| left.name.cmp(&right.name));
         watching.into_iter().map(|(id, _)| *id).collect()
     }
@@ -143,12 +164,18 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// The names of the modulators of a list
     pub(crate) fn modulator_names(&self, list: &[ModulatorID]) -> Vec<String> {
-        list.iter().filter_map(|id| self.modulators.get(id)).map(|modulator| modulator.name.clone()).collect()
+        list.iter()
+            .filter_map(|id| self.modulators.get(id))
+            .map(|modulator| modulator.name.clone())
+            .collect()
     }
 
     /// The modulators of these names. None if the genome has none of one of them
     pub(crate) fn modulators_named(&self, names: &[String]) -> Option<Vec<ModulatorID>> {
-        names.iter().map(|name| self.modulators.iter().find(|(_, modulator)| modulator.name == *name).map(|(id, _)| *id)).collect()
+        names
+            .iter()
+            .map(|name| self.modulators.iter().find(|(_, modulator)| modulator.name == *name).map(|(id, _)| *id))
+            .collect()
     }
 
     //endregion
@@ -161,42 +188,58 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Whether any kind of modulator acts on the area
     pub(crate) fn can_have_modulators(&self, area: &CorticalIdentifier) -> bool {
-        self.get_editable_cortical_properties(area).is_some_and(|properties| modulator_target_of_area(area, &properties).is_some())
+        self.get_editable_cortical_properties(area)
+            .is_some_and(|properties| modulator_target_of_area(area, &properties).is_some())
     }
 
     /// Whether these modulators can act on the area
     pub(crate) fn check_area_modulators(&self, area: &CorticalIdentifier, list: &[ModulatorID]) -> Result<(), EditModulatorError<FIQ>> {
-        let properties = self.get_editable_cortical_properties(area).ok_or(EditModulatorError::CorticalAreaNotFound(*area))?;
-        self.check_list(list, modulator_target_of_area(area, &properties)).map_err(EditModulatorError::List)
+        let properties = self
+            .get_editable_cortical_properties(area)
+            .ok_or(EditModulatorError::CorticalAreaNotFound(*area))?;
+        self.check_list(list, modulator_target_of_area(area, &properties))
+            .map_err(EditModulatorError::List)
     }
 
     /// The area, if any, that something learns into while it gives a reward to something that learns. With the mapping of `replaced`, if
     /// given, as something else: a mapping that has these lists on what learns
-    pub(super) fn learning_into_reward_driver(&self, replaced: Option<(CorticalMappingVoxelToVoxelIdentifier, &[&[ModulatorID]])>) -> Option<CorticalIdentifier> {
+    pub(super) fn learning_into_reward_driver(
+        &self,
+        replaced: Option<(CorticalMappingVoxelToVoxelIdentifier, &[&[ModulatorID]])>,
+    ) -> Option<CorticalIdentifier> {
         let is_replaced = |source: CorticalIdentifier, destination: CorticalIdentifier| {
             replaced.is_some_and(|(mapping, _)| mapping.source == source && mapping.destination == destination)
         };
         let learned = self.learned_mappings.iter().filter(|(id, _)| !is_replaced(id.source, id.destination));
-        let mut learners: Vec<(CorticalIdentifier, &[ModulatorID])> = learned.map(|(id, learned)| (id.destination, &learned.modulators[..])).collect();
+        let mut learners: Vec<(CorticalIdentifier, &[ModulatorID])> =
+            learned.map(|(id, learned)| (id.destination, &learned.modulators[..])).collect();
         for (id, (mapping, _)) in &self.mappings_voxel_to_voxel {
             if is_replaced(id.source, id.destination) {
                 continue;
             }
-            let learning = mapping.get_mappings().values().filter(|entry| matches!(entry.synapse_model_parameters(), SMV2VData::Plastic(_)));
+            let learning = mapping
+                .get_mappings()
+                .values()
+                .filter(|entry| matches!(entry.synapse_model_parameters(), SMV2VData::Plastic(_)));
             learners.extend(learning.map(|entry| (id.destination, entry.modulators())));
         }
         if let Some((id, lists)) = replaced {
             learners.extend(lists.iter().map(|list| (id.destination, *list)));
         }
         let listed = learners.iter().flat_map(|(_, list)| list.iter()).filter_map(|id| self.modulators.get(id));
-        let mut drivers = listed.filter(|modulator| modulator.settings.kind() == ModulatorKind::Reward).filter_map(|modulator| modulator.driver);
+        let mut drivers = listed
+            .filter(|modulator| modulator.settings.kind() == ModulatorKind::Reward)
+            .filter_map(|modulator| modulator.driver);
         drivers.find(|driver| learners.iter().any(|(destination, _)| destination == driver))
     }
 
     /// Whether the connectome can number the lists there are with this many more. Asked before an edit that ends with sending them
     pub(super) fn check_lists_fit(&self, more: usize) -> Result<(), GenomeConnectomeEditError<FIQ>> {
         let areas = self.cortical_areas.values().filter(|(area, _)| !area.modulators.is_empty()).count();
-        let entries = self.mappings_voxel_to_voxel.values().flat_map(|(mapping, _)| mapping.get_mappings().values());
+        let entries = self
+            .mappings_voxel_to_voxel
+            .values()
+            .flat_map(|(mapping, _)| mapping.get_mappings().values());
         let learned = self.learned_mappings.values().filter(|learned| !learned.modulators.is_empty()).count();
         // Counts equal lists more than once, so it can only be too strict
         match areas + entries.filter(|entry| !entry.modulators().is_empty()).count() + learned + more > most_lists::<FIQ>() {
@@ -213,7 +256,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// go on. The genome is unchanged on an error
     pub(crate) async fn set_area_modulators(&mut self, area: &CorticalIdentifier, list: Vec<ModulatorID>) -> Result<(), EditModulatorError<FIQ>> {
         self.check_area_modulators(area, &list)?;
-        let Some((container, _)) = self.cortical_areas.get_mut(area) else { return Err(EditModulatorError::CorticalAreaNotFound(*area)) };
+        let Some((container, _)) = self.cortical_areas.get_mut(area) else {
+            return Err(EditModulatorError::CorticalAreaNotFound(*area));
+        };
         if container.modulators == list {
             return Ok(());
         }
@@ -274,7 +319,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let modulator = self.modulators.get(id).ok_or(Error::ModulatorNotFound(*id))?.clone();
         let users = self.users_of_modulator(id);
         if let Some(first) = users.first() {
-            return Err(Error::InUse { users: users.len(), first: *first });
+            return Err(Error::InUse {
+                users: users.len(),
+                first: *first,
+            });
         }
         if self.is_engine_damaged {
             return Err(GenomeConnectomeEditError::EngineDamaged.into());
@@ -317,13 +365,20 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Whether a modulator watches or acts on any of it
     pub(super) fn has_modulators(&self, of: LeftOut<'_>) -> bool {
-        self.modulators.values().any(|modulator| modulator.driver.is_some_and(|driver| of.has_area(&driver)))
-            || self.cortical_areas.iter().any(|(id, (area, _))| !area.modulators.is_empty() && of.has_area(id))
-            || self.learned_mappings.iter().any(|(id, learned)| !learned.modulators.is_empty() && of.has_connection(&id.source, &id.destination))
+        self.modulators
+            .values()
+            .any(|modulator| modulator.driver.is_some_and(|driver| of.has_area(&driver)))
             || self
-                .mappings_voxel_to_voxel
+                .cortical_areas
                 .iter()
-                .any(|(id, (mapping, _))| of.has_connection(&id.source, &id.destination) && mapping.get_mappings().values().any(|entry| !entry.modulators().is_empty()))
+                .any(|(id, (area, _))| !area.modulators.is_empty() && of.has_area(id))
+            || self
+                .learned_mappings
+                .iter()
+                .any(|(id, learned)| !learned.modulators.is_empty() && of.has_connection(&id.source, &id.destination))
+            || self.mappings_voxel_to_voxel.iter().any(|(id, (mapping, _))| {
+                of.has_connection(&id.source, &id.destination) && mapping.get_mappings().values().any(|entry| !entry.modulators().is_empty())
+            })
     }
 
     /// Sends all modulators again after an edit that some were left out for. If that fails, the connectome may never burst again: without its
@@ -370,24 +425,43 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             ModulatorPlacement {
                 settings: modulator.settings,
                 driver: modulator.driver.as_ref().filter(|driver| !left_out.has_area(driver)).map(index_of),
-                previous: self.modulator_places.get(id).map(|place| ModulatorIndex::quant_from_usize_unchecked(*place)),
+                previous: self
+                    .modulator_places
+                    .get(id)
+                    .map(|place| ModulatorIndex::quant_from_usize_unchecked(*place)),
             }
         });
 
-        let mut lists = ModulatorLists { places, numbers: HashMap::new(), lists: Vec::new() };
+        let mut lists = ModulatorLists {
+            places,
+            numbers: HashMap::new(),
+            lists: Vec::new(),
+        };
         let mut areas = Vec::new();
-        for (_, (area, context)) in self.cortical_areas.iter().filter(|(id, (area, _))| !area.modulators.is_empty() && !left_out.has_area(id)) {
+        for (_, (area, context)) in self
+            .cortical_areas
+            .iter()
+            .filter(|(id, (area, _))| !area.modulators.is_empty() && !left_out.has_area(id))
+        {
             areas.push((context.cortical_area_index, lists.number_of(&area.modulators)));
         }
         let mut mappings = Vec::new();
-        for (_, (mapping, context)) in self.mappings_voxel_to_voxel.iter().filter(|(id, _)| !left_out.has_connection(&id.source, &id.destination)) {
+        for (_, (mapping, context)) in self
+            .mappings_voxel_to_voxel
+            .iter()
+            .filter(|(id, _)| !left_out.has_connection(&id.source, &id.destination))
+        {
             for (entry, container) in mapping.get_mappings().iter().filter(|(_, container)| !container.modulators().is_empty()) {
                 mappings.push((context.axon_bundle_indexes[entry], lists.number_of(container.modulators())));
             }
         }
         let mut learned_mappings = Vec::new();
         let is_sent = |id: &CorticalMappingLearnedMappingIdentifier| !left_out.has_connection(&id.source, &id.destination);
-        for (id, learned) in self.learned_mappings.iter().filter(|(id, learned)| !learned.modulators.is_empty() && is_sent(id)) {
+        for (id, learned) in self
+            .learned_mappings
+            .iter()
+            .filter(|(id, learned)| !learned.modulators.is_empty() && is_sent(id))
+        {
             learned_mappings.push((id, lists.number_of(&learned.modulators)));
         }
 
@@ -397,9 +471,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
         Ok(ConnectomeReshapeStepModulationReplace {
             modulators: modulators.collect(),
-            lists: lists.lists.into_iter().map(|list| list.into_iter().map(ModulatorIndex::quant_from_usize_unchecked).collect()).collect(),
-            areas: areas.into_iter().map(|(area, list)| (area, ModulatorListIndex::quant_from_usize_unchecked(list))).collect(),
-            mappings: mappings.into_iter().map(|(mapping, list)| (mapping, ModulatorListIndex::quant_from_usize_unchecked(list))).collect(),
+            lists: lists
+                .lists
+                .into_iter()
+                .map(|list| list.into_iter().map(ModulatorIndex::quant_from_usize_unchecked).collect())
+                .collect(),
+            areas: areas
+                .into_iter()
+                .map(|(area, list)| (area, ModulatorListIndex::quant_from_usize_unchecked(list)))
+                .collect(),
+            mappings: mappings
+                .into_iter()
+                .map(|(mapping, list)| (mapping, ModulatorListIndex::quant_from_usize_unchecked(list)))
+                .collect(),
             learned_mappings: learned_mappings
                 .into_iter()
                 .map(|(id, list)| LearnedMappingModulation {

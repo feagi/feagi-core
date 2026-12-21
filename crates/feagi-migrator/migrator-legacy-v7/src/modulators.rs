@@ -91,19 +91,30 @@ fn timing_of(driver: OwnDriverTiming) -> Result<ModulatorTiming, &'static str> {
     if !driver.has_spike_train {
         // It fires as it is stimulated, like an existing area, and rests after each fire. A limit would make it pause after a run of fires, which is no duration
         return match driver.fire_limit {
-            0 => Ok(ModulatorTiming { duration_bursts: 1, pause_bursts: driver.rest_bursts }),
+            0 => Ok(ModulatorTiming {
+                duration_bursts: 1,
+                pause_bursts: driver.rest_bursts,
+            }),
             _ => Err(SKIP_MODULATOR_DRIVER_LIMIT),
         };
     }
-    let duration_bursts = u16::try_from(driver.fire_limit).ok().filter(|limit| *limit > 0).ok_or(SKIP_MODULATOR_SETTINGS)?;
+    let duration_bursts = u16::try_from(driver.fire_limit)
+        .ok()
+        .filter(|limit| *limit > 0)
+        .ok_or(SKIP_MODULATOR_SETTINGS)?;
     // After the last fire of a train the old driver was silent for at least one burst
-    Ok(ModulatorTiming { duration_bursts, pause_bursts: driver.rest_bursts.max(1) })
+    Ok(ModulatorTiming {
+        duration_bursts,
+        pause_bursts: driver.rest_bursts.max(1),
+    })
 }
 
 fn settings_of(raw: &ModulatorV7, kind: ModulatorKind, timing: ModulatorTiming) -> Result<ModulatorSettings, &'static str> {
     let percent = read(&raw.magnitude_percent).ok_or(SKIP_MODULATOR_SETTINGS)? as f32;
     let strength = match read(&raw.graded) {
-        Some(true) => ModulatorStrength::Graded { full_scale: read(&raw.full_scale_potential).ok_or(SKIP_MODULATOR_SETTINGS)? as f32 },
+        Some(true) => ModulatorStrength::Graded {
+            full_scale: read(&raw.full_scale_potential).ok_or(SKIP_MODULATOR_SETTINGS)? as f32,
+        },
         _ => ModulatorStrength::Fixed,
     };
     ModulatorSettings::new(kind, percent, strength, timing).map_err(|_| SKIP_MODULATOR_SETTINGS)
@@ -112,14 +123,19 @@ fn settings_of(raw: &ModulatorV7, kind: ModulatorKind, timing: ModulatorTiming) 
 /// The modulators that a classifier takes its reward from
 fn named_by_classifiers(genome: &GenomeV7) -> BTreeSet<&str> {
     let classifiers = genome.classifiers.as_ref().and_then(Lenient::get);
-    let lists = classifiers.into_iter().flat_map(|classifiers| classifiers.values()).filter_map(|classifier| classifier.reward_modulator_ids.as_ref());
+    let lists = classifiers
+        .into_iter()
+        .flat_map(|classifiers| classifiers.values())
+        .filter_map(|classifier| classifier.reward_modulator_ids.as_ref());
     lists.filter_map(ModulatorsV7::names).flatten().collect()
 }
 
 /// Reads every modulator of the genome. `driver_area` says what the area of an old id is
 pub fn plan_modulators(genome: &GenomeV7, driver_area: impl Fn(&str) -> DriverArea) -> ModulatorPlan {
     let mut plan = ModulatorPlan::default();
-    let Some(modulators) = genome.modulators.as_ref().and_then(Lenient::get) else { return plan };
+    let Some(modulators) = genome.modulators.as_ref().and_then(Lenient::get) else {
+        return plan;
+    };
     let of_classifiers = named_by_classifiers(genome);
     let mut taken: BTreeSet<[u8; 8]> = BTreeSet::new();
     for (name, raw) in modulators {
@@ -145,7 +161,10 @@ pub fn plan_modulators(genome: &GenomeV7, driver_area: impl Fn(&str) -> DriverAr
                 }
                 PlannedModulator::Carried(carried)
             }
-            Err(reason) => PlannedModulator::LeftOut { reason, target: Some(kind.map_or(ModulatorTarget::MemoryArea, ModulatorKind::target)) },
+            Err(reason) => PlannedModulator::LeftOut {
+                reason,
+                target: Some(kind.map_or(ModulatorTarget::MemoryArea, ModulatorKind::target)),
+            },
         };
         plan.modulators.insert(name.clone(), planned);
     }
@@ -179,12 +198,20 @@ fn carry(
             }
             let runs = timing_of(timing)?;
             if let Some(duration) = said[0].filter(|duration| *duration != u64::from(runs.duration_bursts)) {
-                notes.push(format!("the modulator says its effect lasts {duration} bursts and its driver area {}, which is what the old core runs", runs.duration_bursts));
+                notes.push(format!(
+                    "the modulator says its effect lasts {duration} bursts and its driver area {}, which is what the old core runs",
+                    runs.duration_bursts
+                ));
             }
             (PlannedDriver::Own(old_id.to_string()), runs)
         }
     };
-    Ok(CarriedModulator { id, settings: settings_of(raw, kind, timing)?, driver, notes })
+    Ok(CarriedModulator {
+        id,
+        settings: settings_of(raw, kind, timing)?,
+        driver,
+        notes,
+    })
 }
 
 impl ModulatorPlan {
@@ -203,14 +230,18 @@ impl ModulatorPlan {
         for name in list.and_then(ModulatorsV7::names).into_iter().flatten() {
             let (of_kind, id) = match self.modulators.get(name) {
                 None => {
-                    converted.notes.push(format!("it names the modulator {name:?}, which is not in the file, and runs without it, as in the old core"));
+                    converted.notes.push(format!(
+                        "it names the modulator {name:?}, which is not in the file, and runs without it, as in the old core"
+                    ));
                     continue;
                 }
                 Some(PlannedModulator::LeftOut { target, .. }) => (*target, None),
                 Some(PlannedModulator::Carried(carried)) => (Some(carried.settings.kind().target()), Some(carried.id)),
             };
             if of_kind.is_some() && of_kind != target {
-                converted.notes.push(format!("the modulator {name:?} it names acts on something else, and is not on its list here"));
+                converted.notes.push(format!(
+                    "the modulator {name:?} it names acts on something else, and is not on its list here"
+                ));
                 continue;
             }
             match id {
@@ -218,7 +249,9 @@ impl ModulatorPlan {
                     converted.misses_one = true;
                     converted.notes.push(format!("the modulator {name:?} it names is not carried"));
                 }
-                Some(id) if converted.ids.contains(&id) => converted.notes.push(format!("it names the modulator {name:?} twice, and lists it once here")),
+                Some(id) if converted.ids.contains(&id) => converted
+                    .notes
+                    .push(format!("it names the modulator {name:?} twice, and lists it once here")),
                 Some(id) => converted.ids.push(id),
             }
         }
@@ -229,11 +262,11 @@ impl ModulatorPlan {
     pub fn reward_drivers<'a>(&'a self, list: Option<&'a ModulatorsV7>) -> impl Iterator<Item = &'a str> {
         let names = list.and_then(ModulatorsV7::names).into_iter().flatten();
         names.filter_map(|name| match self.modulators.get(name) {
-            Some(PlannedModulator::Carried(CarriedModulator { settings, driver: PlannedDriver::Existing(area) | PlannedDriver::Own(area), .. }))
-                if settings.kind() == ModulatorKind::Reward =>
-            {
-                Some(area.as_str())
-            }
+            Some(PlannedModulator::Carried(CarriedModulator {
+                settings,
+                driver: PlannedDriver::Existing(area) | PlannedDriver::Own(area),
+                ..
+            })) if settings.kind() == ModulatorKind::Reward => Some(area.as_str()),
             _ => None,
         })
     }

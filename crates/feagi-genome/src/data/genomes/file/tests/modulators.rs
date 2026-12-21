@@ -37,7 +37,16 @@ pub(super) fn add_made_up_modulators(builder: &mut GenomeBuilder<Fiq>) {
     let (root, region) = (*builder.get_root_region_id(), region_id(5));
     for (number, kind, percent, graded, (duration_bursts, pause_bursts), driver) in made_up_modulators() {
         let strength = graded.map_or(ModulatorStrength::Fixed, |full_scale| ModulatorStrength::Graded { full_scale });
-        let settings = ModulatorSettings::new(kind, percent, strength, ModulatorTiming { duration_bursts, pause_bursts }).unwrap();
+        let settings = ModulatorSettings::new(
+            kind,
+            percent,
+            strength,
+            ModulatorTiming {
+                duration_bursts,
+                pause_bursts,
+            },
+        )
+        .unwrap();
         let (id, name) = (modulator_id(number), format!("Modulator {number}"));
         let own = driver.filter(CSTProcessingModulatorDriver::owns_cortical_identifier);
         match own {
@@ -46,25 +55,43 @@ pub(super) fn add_made_up_modulators(builder: &mut GenomeBuilder<Fiq>) {
                 let place = i64::from(number);
                 // In the root region and in an inner one
                 let parent = if number % 2 == 1 { root } else { region };
-                let area = CSTProcessingModulatorDriver::new_default_spawning_request_for::<Fiq, NMFeagiLegacyQuantStandard32Bit>(()).export_internal_neurogenesis();
-                builder.add_modulator_with_own_driver(Some(id), name, settings, own, metadata("Driver"), position(place), parent, area).unwrap()
+                let area = CSTProcessingModulatorDriver::new_default_spawning_request_for::<Fiq, NMFeagiLegacyQuantStandard32Bit>(())
+                    .export_internal_neurogenesis();
+                builder
+                    .add_modulator_with_own_driver(Some(id), name, settings, own, metadata("Driver"), position(place), parent, area)
+                    .unwrap()
             }
         };
     }
     let list = |numbers: &[u8]| numbers.iter().map(|number| modulator_id(*number)).collect::<Vec<_>>();
     // Not in the order of the IDs, which has to stay
-    builder.set_area_modulators(area_id::<CSTProcessingInterconnect>(LEGACY), list(&[4, 1, 3, 2])).unwrap();
+    builder
+        .set_area_modulators(area_id::<CSTProcessingInterconnect>(LEGACY), list(&[4, 1, 3, 2]))
+        .unwrap();
     builder.set_area_modulators(driver_id(5), list(&[1])).unwrap();
     builder.set_area_modulators(made_up_area("memory"), list(&[10, 9])).unwrap();
     let (big, small) = (made_up_area("big"), made_up_area("small"));
-    builder.set_mapping_entry_modulators(big, small, MappingEntryID::from_id_bytes([30; 8]), list(&[6, 5])).unwrap();
-    builder.set_mapping_entry_modulators(big, small, MappingEntryID::from_id_bytes([made_up_plastic_properties()[0].0; 8]), list(&[8, 7])).unwrap();
-    builder.set_learned_mapping_modulators(made_up_area("memory"), small, list(&[7, 5, 8])).unwrap();
+    builder
+        .set_mapping_entry_modulators(big, small, MappingEntryID::from_id_bytes([30; 8]), list(&[6, 5]))
+        .unwrap();
+    builder
+        .set_mapping_entry_modulators(
+            big,
+            small,
+            MappingEntryID::from_id_bytes([made_up_plastic_properties()[0].0; 8]),
+            list(&[8, 7]),
+        )
+        .unwrap();
+    builder
+        .set_learned_mapping_modulators(made_up_area("memory"), small, list(&[7, 5, 8]))
+        .unwrap();
 }
 
 #[test]
 fn every_field_of_every_modulator_survives_a_save_and_a_load() {
-    let GenomeStorageLiteOrFull::Lite(genome) = load(&made_up_genome().to_file_bytes().unwrap()).unwrap() else { unreachable!() };
+    let GenomeStorageLiteOrFull::Lite(genome) = load(&made_up_genome().to_file_bytes().unwrap()).unwrap() else {
+        unreachable!()
+    };
     assert_eq!(genome.get_modulators().len(), 10);
     for (number, kind, percent, graded, (duration_bursts, pause_bursts), driver) in made_up_modulators() {
         let modulator = &genome.get_modulators()[&modulator_id(number)];
@@ -72,8 +99,17 @@ fn every_field_of_every_modulator_survives_a_save_and_a_load() {
         assert_eq!(modulator.get_driver(), driver);
         let settings = modulator.get_settings();
         assert_eq!((settings.kind(), settings.magnitude_percent()), (kind, percent));
-        assert_eq!(settings.timing(), ModulatorTiming { duration_bursts, pause_bursts });
-        assert_eq!(settings.strength(), graded.map_or(ModulatorStrength::Fixed, |full_scale| ModulatorStrength::Graded { full_scale }));
+        assert_eq!(
+            settings.timing(),
+            ModulatorTiming {
+                duration_bursts,
+                pause_bursts
+            }
+        );
+        assert_eq!(
+            settings.strength(),
+            graded.map_or(ModulatorStrength::Fixed, |full_scale| ModulatorStrength::Graded { full_scale })
+        );
     }
     let own = driver_id(7);
     assert!(genome.get_cortical_areas().contains_key(&own), "its driver is an area of the genome");
@@ -87,13 +123,20 @@ fn every_field_of_every_modulator_survives_a_save_and_a_load() {
 fn a_driver_is_saved_once_and_the_modulators_in_order() {
     let file = made_up_genome().to_file_bytes().unwrap();
     let saved = postcard::from_bytes::<GenomeStorageSaved<Fiq>>(&file[GENOME_FILE_HEADER_LENGTH..]).unwrap();
-    assert!(!saved.areas.iter().any(|area| CSTProcessingModulatorDriver::owns_cortical_identifier(&area.id)));
+    assert!(!saved
+        .areas
+        .iter()
+        .any(|area| CSTProcessingModulatorDriver::owns_cortical_identifier(&area.id)));
     let ids: Vec<ModulatorID> = saved.modulators.iter().map(|modulator| modulator.id).collect();
     assert_eq!(ids, (1..=10).map(modulator_id).collect::<Vec<_>>());
 }
 
 fn at(saved: &mut GenomeStorageSaved<Fiq>, number: u8) -> &mut SavedModulator<Fiq> {
-    saved.modulators.iter_mut().find(|modulator| modulator.id == modulator_id(number)).unwrap()
+    saved
+        .modulators
+        .iter_mut()
+        .find(|modulator| modulator.id == modulator_id(number))
+        .unwrap()
 }
 
 fn error_of(change: impl FnOnce(&mut GenomeStorageSaved<Fiq>)) -> GenomeFileLoadError {
@@ -106,10 +149,22 @@ fn settings_that_are_not_possible_are_an_error_at_load() {
         GenomeFileLoadError::ModulatorSettings { modulator, error } if modulator == modulator_id(2) => error,
         other => panic!("{other}"),
     };
-    assert_eq!(settings_error(|modulator| modulator.strength_percent = f32::NAN), ModulatorSettingsError::MagnitudeNotFinite);
-    assert_eq!(settings_error(|modulator| modulator.strength_percent = -100.5), ModulatorSettingsError::MagnitudeBelowMinus100);
-    assert_eq!(settings_error(|modulator| modulator.graded = Some(0.0)), ModulatorSettingsError::FullScaleNotPositive);
-    assert_eq!(settings_error(|modulator| modulator.timing.duration_bursts = 0), ModulatorSettingsError::DurationZero);
+    assert_eq!(
+        settings_error(|modulator| modulator.strength_percent = f32::NAN),
+        ModulatorSettingsError::MagnitudeNotFinite
+    );
+    assert_eq!(
+        settings_error(|modulator| modulator.strength_percent = -100.5),
+        ModulatorSettingsError::MagnitudeBelowMinus100
+    );
+    assert_eq!(
+        settings_error(|modulator| modulator.graded = Some(0.0)),
+        ModulatorSettingsError::FullScaleNotPositive
+    );
+    assert_eq!(
+        settings_error(|modulator| modulator.timing.duration_bursts = 0),
+        ModulatorSettingsError::DurationZero
+    );
     let freeze = |modulator: &mut SavedModulator<Fiq>| (modulator.kind, modulator.strength_percent) = (ModulatorKind::MemoryFreeze, 0.0);
     assert_eq!(settings_error(freeze), ModulatorSettingsError::FreezeMagnitudeNotPositive);
 }
@@ -121,12 +176,19 @@ fn drivers_that_are_not_possible_are_an_error_at_load() {
     let unknown = refused(|saved| at(saved, 1).driver = SavedModulatorDriver::Area(id_of::<CSTProcessingInterconnect>(60_000)));
     assert!(matches!(unknown, GenomeBuilderError::MissingCorticalID(_)), "{unknown}");
     let of_another = refused(|saved| at(saved, 6).driver = SavedModulatorDriver::Area(driver_id(5)));
-    assert!(matches!(of_another, GenomeBuilderError::ModulatorDriverIsOfAnother(id) if id == driver_id(5)), "{of_another}");
+    assert!(
+        matches!(of_another, GenomeBuilderError::ModulatorDriverIsOfAnother(id) if id == driver_id(5)),
+        "{of_another}"
+    );
     let own = |saved: &mut GenomeStorageSaved<Fiq>, change: fn(&mut SavedArea<Fiq>)| {
-        let SavedModulatorDriver::Own(area) = &mut at(saved, 5).driver else { panic!("it made its driver") };
+        let SavedModulatorDriver::Own(area) = &mut at(saved, 5).driver else {
+            panic!("it made its driver")
+        };
         change(area);
     };
-    let error = builder_error(error_of(|saved| own(saved, |area| area.id = area_id::<CSTProcessingInterconnect>(LEGACY))));
+    let error = builder_error(error_of(|saved| {
+        own(saved, |area| area.id = area_id::<CSTProcessingInterconnect>(LEGACY))
+    }));
     assert!(matches!(error, GenomeBuilderError::NotAModulatorDriver(_)), "{error}");
     let error = builder_error(error_of(|saved| own(saved, |area| area.id = driver_id(7))));
     assert!(matches!(error, GenomeBuilderError::CollidingCorticalID(_)), "{error}");
@@ -134,13 +196,20 @@ fn drivers_that_are_not_possible_are_an_error_at_load() {
     assert!(matches!(error, GenomeBuilderError::NonexistentParentBrainRegionID(_)), "{error}");
     // A driver among the areas, without a modulator
     let error = builder_error(error_of(|saved| {
-        let SavedModulatorDriver::Own(area) = std::mem::replace(&mut at(saved, 5).driver, SavedModulatorDriver::Nothing) else { panic!("it made its driver") };
+        let SavedModulatorDriver::Own(area) = std::mem::replace(&mut at(saved, 5).driver, SavedModulatorDriver::Nothing) else {
+            panic!("it made its driver")
+        };
         saved.areas.push(area);
     }));
-    assert!(matches!(error, GenomeBuilderError::ModulatorDriverWithoutModulator(id) if id == driver_id(5)), "{error}");
+    assert!(
+        matches!(error, GenomeBuilderError::ModulatorDriverWithoutModulator(id) if id == driver_id(5)),
+        "{error}"
+    );
     // Nothing to watch is fine
     let loaded = damaged_by(|saved| at(saved, 1).driver = SavedModulatorDriver::Nothing);
-    let GenomeStorageLiteOrFull::Lite(genome) = loaded.unwrap() else { unreachable!() };
+    let GenomeStorageLiteOrFull::Lite(genome) = loaded.unwrap() else {
+        unreachable!()
+    };
     assert_eq!(genome.get_modulators()[&modulator_id(1)].get_driver(), None);
 }
 
@@ -155,13 +224,32 @@ fn modulators_and_lists_that_do_not_fit_are_an_error_at_load() {
         other => panic!("{other}"),
     };
     fn area(saved: &mut GenomeStorageSaved<Fiq>) -> &mut Vec<ModulatorID> {
-        &mut saved.areas.iter_mut().find(|area| area.id == area_id::<CSTProcessingInterconnect>(LEGACY)).unwrap().modulators
+        &mut saved
+            .areas
+            .iter_mut()
+            .find(|area| area.id == area_id::<CSTProcessingInterconnect>(LEGACY))
+            .unwrap()
+            .modulators
     }
-    assert_eq!(list_error(|saved| area(saved).push(modulator_id(77))), ModulatorListError::Unknown(modulator_id(77)));
-    assert_eq!(list_error(|saved| area(saved).push(modulator_id(4))), ModulatorListError::ListedTwice(modulator_id(4)));
-    assert_eq!(list_error(|saved| area(saved).push(modulator_id(6))), ModulatorListError::WrongTarget(modulator_id(6)));
+    assert_eq!(
+        list_error(|saved| area(saved).push(modulator_id(77))),
+        ModulatorListError::Unknown(modulator_id(77))
+    );
+    assert_eq!(
+        list_error(|saved| area(saved).push(modulator_id(4))),
+        ModulatorListError::ListedTwice(modulator_id(4))
+    );
+    assert_eq!(
+        list_error(|saved| area(saved).push(modulator_id(6))),
+        ModulatorListError::WrongTarget(modulator_id(6))
+    );
     let first_entry = |saved: &mut GenomeStorageSaved<Fiq>| saved.mappings[0].modulators = vec![modulator_id(1)];
     assert_eq!(list_error(first_entry), ModulatorListError::WrongTarget(modulator_id(1)));
-    let GenomeFileLoadError::LearnedMapping { error, .. } = error_of(|saved| saved.learned_mappings[0].modulators = vec![modulator_id(9)]) else { panic!() };
-    assert!(matches!(error, GenomeBuilderError::ModulatorListRefused(ModulatorListError::WrongTarget(_))), "{error}");
+    let GenomeFileLoadError::LearnedMapping { error, .. } = error_of(|saved| saved.learned_mappings[0].modulators = vec![modulator_id(9)]) else {
+        panic!()
+    };
+    assert!(
+        matches!(error, GenomeBuilderError::ModulatorListRefused(ModulatorListError::WrongTarget(_))),
+        "{error}"
+    );
 }

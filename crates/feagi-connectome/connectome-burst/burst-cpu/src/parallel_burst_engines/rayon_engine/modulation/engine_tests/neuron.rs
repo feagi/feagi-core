@@ -45,7 +45,10 @@ fn modulated_target(
 }
 
 fn record(rig: &mut Rig, target: Area, driver: Area, bursts: usize) -> Record {
-    let mut record = Record { target: Vec::new(), driver: Vec::new() };
+    let mut record = Record {
+        target: Vec::new(),
+        driver: Vec::new(),
+    };
     for _ in 0..bursts {
         rig.run_burst();
         record.target.push(rig.fires(target));
@@ -80,8 +83,14 @@ fn threshold_is_scaled_from_the_threshold_with_its_offset() {
         let record = record(&mut rig, target, driver, 12);
         let (with, without) = record.split_by_driver();
         assert_eq!(with.len(), 3, "the driver fired three times and each had a burst after it");
-        assert!(with.iter().all(|fires| **fires == expected_in_window), "with a factor ({magnitude}%): {with:?}");
-        assert!(without.iter().all(|fires| **fires == vec![true, false]), "without it, only the first neuron fires: {without:?}");
+        assert!(
+            with.iter().all(|fires| **fires == expected_in_window),
+            "with a factor ({magnitude}%): {with:?}"
+        );
+        assert!(
+            without.iter().all(|fires| **fires == vec![true, false]),
+            "without it, only the first neuron fires: {without:?}"
+        );
     }
 }
 
@@ -104,7 +113,13 @@ fn an_area_with_only_a_leak_modulator_keeps_its_negative_threshold() {
     let run = |with_modulator: bool| {
         let mut rig = Rig::new(1);
         let source = rig.add_power(-0.5);
-        let target = rig.add_legacy(Legacy { threshold: -1.0, ..Legacy::default() }, None);
+        let target = rig.add_legacy(
+            Legacy {
+                threshold: -1.0,
+                ..Legacy::default()
+            },
+            None,
+        );
         rig.connect(source, target, 1.0);
         let driver = rig.add_driver_that_fires_in(&DRIVER_BURSTS, 1.0);
         if with_modulator {
@@ -116,7 +131,10 @@ fn an_area_with_only_a_leak_modulator_keeps_its_negative_threshold() {
         record(&mut rig, target, driver, 12).target
     };
     let (plain, with_leak_modulator) = (run(false), run(true));
-    assert!(plain.iter().skip(1).all(|fires| *fires == vec![true]), "the plain area fires on its negative threshold: {plain:?}");
+    assert!(
+        plain.iter().skip(1).all(|fires| *fires == vec![true]),
+        "the plain area fires on its negative threshold: {plain:?}"
+    );
     assert_eq!(plain, with_leak_modulator);
 }
 
@@ -128,7 +146,13 @@ fn an_edit_of_the_properties_keeps_the_area_modulated() {
     let (mut rig, target, driver) = modulated_target(ModulatorKind::FiringThreshold, 200.0, 2.0, 1, 0.0, &DRIVER_BURSTS);
     let mut first = record(&mut rig, target, driver, 5);
     let element = rig.engine.rayon_data.cortical_model_data.feagi_legacy_32_bit.get(
-        rig.engine.rayon_data.table_cortical.cortical_lookups.get(target).unwrap().model_cortical_quant_start,
+        rig.engine
+            .rayon_data
+            .table_cortical
+            .cortical_lookups
+            .get(target)
+            .unwrap()
+            .model_cortical_quant_start,
     );
     let element = element.unwrap();
     let mut properties = NeuronModelEditableCorticalProperties::<NMFeagiLegacyQuantStandard32Bit> {
@@ -160,17 +184,40 @@ fn an_area_that_lost_its_list_uses_its_own_threshold() {
     let (mut rig, target, driver) = modulated_target(ModulatorKind::FiringThreshold, 100.0, 1.5, 1, 0.0, &[3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     let factors = |rig: &Rig| {
         let table = rig.engine.rayon_data.table_cortical.cortical_lookups.get(target).unwrap();
-        rig.engine.rayon_data.cortical_model_data.feagi_legacy_32_bit.get(table.model_cortical_quant_start).unwrap().scratch.firing_factors
+        rig.engine
+            .rayon_data
+            .cortical_model_data
+            .feagi_legacy_32_bit
+            .get(table.model_cortical_quant_start)
+            .unwrap()
+            .scratch
+            .firing_factors
     };
     for _ in 0..6 {
         rig.run_burst();
     }
-    assert_eq!(factors(&rig), Some(FiringFactors { threshold: Some(2.0), chance: None }), "modulated while the driver fires");
-    assert_eq!(rig.engine.rayon_data.phase_1_cortical_dynamics.cortical_indexes_dynamics.store(), &[target]);
+    assert_eq!(
+        factors(&rig),
+        Some(FiringFactors {
+            threshold: Some(2.0),
+            chance: None
+        }),
+        "modulated while the driver fires"
+    );
+    assert_eq!(
+        rig.engine.rayon_data.phase_1_cortical_dynamics.cortical_indexes_dynamics.store(),
+        &[target]
+    );
     assert!(!rig.fires(target)[0], "the factor 2 keeps 1.5 under the threshold");
     // The same modulator, but no area lists it any more
-    let modulator = settings(ModulatorKind::FiringThreshold, 100.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE);
-    rig.replace(plan(vec![placement(modulator, driver, Some(0))], vec![vec![0]], vec![])).unwrap();
+    let modulator = settings(
+        ModulatorKind::FiringThreshold,
+        100.0,
+        ModulatorStrength::Fixed,
+        ModulatorTiming::EVERY_FIRE,
+    );
+    rig.replace(plan(vec![placement(modulator, driver, Some(0))], vec![vec![0]], vec![]))
+        .unwrap();
     assert_eq!(factors(&rig), None);
     assert!(rig.engine.rayon_data.phase_1_cortical_dynamics.cortical_indexes_dynamics.is_empty());
     rig.run_burst();
@@ -179,14 +226,41 @@ fn an_area_that_lost_its_list_uses_its_own_threshold() {
 
 /// A target with these properties that gets `input` in every burst and lists one modulator, whose driver fires in every burst from the second
 /// on or never. Gives how often it fired over the bursts in which that shows
-fn fires_of(properties: impl Fn(&mut NMFeagiLegacyDataCorticalProperties<NMFeagiLegacyQuantStandard32Bit>), input: f32, kind: ModulatorKind, percent: f32, is_active: bool, bursts: usize) -> usize {
+fn fires_of(
+    properties: impl Fn(&mut NMFeagiLegacyDataCorticalProperties<NMFeagiLegacyQuantStandard32Bit>),
+    input: f32,
+    kind: ModulatorKind,
+    percent: f32,
+    is_active: bool,
+    bursts: usize,
+) -> usize {
     let mut rig = Rig::new(3);
     let source = rig.add_power(input);
     let target = rig.add_legacy(Legacy::default(), None);
     rig.connect(source, target, 1.0);
-    let driver = if is_active { rig.add_driver_fed_by_power() } else { rig.add_legacy(Legacy::default(), None) };
-    let table = rig.engine.rayon_data.table_cortical.cortical_lookups.get(target).unwrap().model_cortical_quant_start;
-    properties(&mut rig.engine.rayon_data.cortical_model_data.feagi_legacy_32_bit.get_mut(table).unwrap().properties);
+    let driver = if is_active {
+        rig.add_driver_fed_by_power()
+    } else {
+        rig.add_legacy(Legacy::default(), None)
+    };
+    let table = rig
+        .engine
+        .rayon_data
+        .table_cortical
+        .cortical_lookups
+        .get(target)
+        .unwrap()
+        .model_cortical_quant_start;
+    properties(
+        &mut rig
+            .engine
+            .rayon_data
+            .cortical_model_data
+            .feagi_legacy_32_bit
+            .get_mut(table)
+            .unwrap()
+            .properties,
+    );
     let modulator = settings(kind, percent, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE);
     let mut step = plan(vec![placement(modulator, driver, None)], vec![vec![0]], vec![]);
     step.areas = vec![(target, ModulatorListIndex::new(1))];
@@ -212,12 +286,24 @@ fn a_modulated_threshold_never_goes_below_zero_and_the_upper_limit_stays() {
     };
     use ModulatorKind::{FiringProbability, FiringThreshold};
     // -0.5 is above a threshold of -1, but not above 0
-    assert_eq!(fires_of(threshold(-1.0, 0.0), -0.5, FiringProbability, 0.0, false, 10), 10, "no modulator of the threshold");
-    assert_eq!(fires_of(threshold(-1.0, 0.0), -0.5, FiringThreshold, 50.0, false, 10), 0, "listed, with a factor of 1");
+    assert_eq!(
+        fires_of(threshold(-1.0, 0.0), -0.5, FiringProbability, 0.0, false, 10),
+        10,
+        "no modulator of the threshold"
+    );
+    assert_eq!(
+        fires_of(threshold(-1.0, 0.0), -0.5, FiringThreshold, 50.0, false, 10),
+        0,
+        "listed, with a factor of 1"
+    );
     assert_eq!(fires_of(threshold(-1.0, 0.0), -0.5, FiringThreshold, 50.0, true, 10), 0);
     // 3 is above the limit of 2, whatever the threshold is. 2 is not
     for (input, percent, fires) in [(3.0, -50.0, 0), (3.0, 100.0, 0), (2.0, -50.0, 10), (2.0, 90.0, 10), (2.0, 110.0, 0)] {
-        assert_eq!(fires_of(threshold(1.0, 2.0), input, FiringThreshold, percent, true, 10), fires, "input {input}, {percent}%");
+        assert_eq!(
+            fires_of(threshold(1.0, 2.0), input, FiringThreshold, percent, true, 10),
+            fires,
+            "input {input}, {percent}%"
+        );
     }
 }
 
@@ -233,9 +319,20 @@ fn a_modulated_chance_is_the_share_of_fires() {
     for (own, percent, expected) in [(0.5, 50.0, 0.75f64), (0.8, -75.0, 0.2), (0.3, 0.0, 0.3)] {
         let share = fires_of(chance(own), 1.0, ModulatorKind::FiringProbability, percent, true, BURSTS) as f64 / BURSTS as f64;
         let deviation = (expected * (1.0 - expected) / BURSTS as f64).sqrt();
-        assert!((share - expected).abs() < 3.0 * deviation, "{own} with {percent}%: {share}, expected {expected} within {deviation}");
+        assert!(
+            (share - expected).abs() < 3.0 * deviation,
+            "{own} with {percent}%: {share}, expected {expected} within {deviation}"
+        );
     }
-    assert_eq!(fires_of(chance(0.6), 1.0, ModulatorKind::FiringProbability, 100.0, true, BURSTS), BURSTS, "above 1 is 1");
-    assert_eq!(fires_of(chance(0.3998), 1.0, ModulatorKind::FiringProbability, 150.0, true, BURSTS), BURSTS, "0.9995");
+    assert_eq!(
+        fires_of(chance(0.6), 1.0, ModulatorKind::FiringProbability, 100.0, true, BURSTS),
+        BURSTS,
+        "above 1 is 1"
+    );
+    assert_eq!(
+        fires_of(chance(0.3998), 1.0, ModulatorKind::FiringProbability, 150.0, true, BURSTS),
+        BURSTS,
+        "0.9995"
+    );
     assert_eq!(fires_of(chance(0.9), 1.0, ModulatorKind::FiringProbability, -100.0, true, BURSTS), 0);
 }

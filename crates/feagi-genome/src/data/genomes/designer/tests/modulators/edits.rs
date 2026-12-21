@@ -21,10 +21,19 @@ impl Rig {
     }
 
     fn resize(&mut self, area: CorticalIdentifier, dimensions: [u32; 3]) -> Result<(), ResizeCorticalAreaError<F>> {
-        block_on_thread(self.designer.resize_cortical_area(&area, dimensions, None, None, None, ResizeMemories::Forget)).map(|_| ())
+        block_on_thread(
+            self.designer
+                .resize_cortical_area(&area, dimensions, None, None, None, ResizeMemories::Forget),
+        )
+        .map(|_| ())
     }
 
-    fn replace(&mut self, from: CorticalIdentifier, to: CorticalIdentifier, rules: &[NewMappingRule]) -> Result<MappingApplied, ReplaceMappingError<F>> {
+    fn replace(
+        &mut self,
+        from: CorticalIdentifier,
+        to: CorticalIdentifier,
+        rules: &[NewMappingRule],
+    ) -> Result<MappingApplied, ReplaceMappingError<F>> {
         block_on_thread(self.designer.replace_mapping(from, to, rules))
     }
 
@@ -38,7 +47,9 @@ impl Rig {
 
     /// Runs bursts up to this one, and gives the fires of the areas in each of them, as pairs of a burst and an area
     fn run(&mut self, from: usize, to: usize) -> Vec<(usize, CorticalIdentifier)> {
-        (from..to).flat_map(|burst| self.burst().into_iter().map(move |area| (burst, area)).collect::<Vec<_>>()).collect()
+        (from..to)
+            .flat_map(|burst| self.burst().into_iter().map(move |area| (burst, area)).collect::<Vec<_>>())
+            .collect()
     }
 }
 
@@ -48,7 +59,10 @@ fn of(fires: &[(usize, CorticalIdentifier)], area: CorticalIdentifier) -> Vec<us
 }
 
 fn with_modulators(multiplier: f32, modulators: &[ModulatorID]) -> NewMappingRule {
-    NewMappingRule { modulators: modulators.to_vec(), ..rule(multiplier) }
+    NewMappingRule {
+        modulators: modulators.to_vec(),
+        ..rule(multiplier)
+    }
 }
 
 /// The parts of a scene a test needs after it is loaded
@@ -91,13 +105,23 @@ fn watched_scene() -> (Rig, Parts, ModulatorID, ModulatorID) {
     let mut scene = scene();
     let builder = &mut scene.builder;
     let clock = Some(scene.clock);
-    let gate = builder.add_modulator(None, "Direct".to_string(), settings(ModulatorKind::Gate, 100.0, LONG as u16, 0), clock).unwrap();
-    let reward = builder.add_modulator(None, "Reward".to_string(), settings(ModulatorKind::Reward, 100.0, LONG as u16, 0), clock).unwrap();
-    let leak = builder.add_modulator(None, "Leak".to_string(), settings(ModulatorKind::Leak, 100.0, LONG as u16, 0), clock).unwrap();
-    builder.set_mapping_entry_modulators(scene.power, scene.gated, scene.gated_entry, vec![gate]).unwrap();
+    let gate = builder
+        .add_modulator(None, "Direct".to_string(), settings(ModulatorKind::Gate, 100.0, LONG as u16, 0), clock)
+        .unwrap();
+    let reward = builder
+        .add_modulator(None, "Reward".to_string(), settings(ModulatorKind::Reward, 100.0, LONG as u16, 0), clock)
+        .unwrap();
+    let leak = builder
+        .add_modulator(None, "Leak".to_string(), settings(ModulatorKind::Leak, 100.0, LONG as u16, 0), clock)
+        .unwrap();
+    builder
+        .set_mapping_entry_modulators(scene.power, scene.gated, scene.gated_entry, vec![gate])
+        .unwrap();
     builder.set_area_modulators(scene.held, vec![leak]).unwrap();
     let learned = learning(builder, scene.gated, scene.held);
-    builder.set_mapping_entry_modulators(scene.gated, scene.held, learned, vec![reward]).unwrap();
+    builder
+        .set_mapping_entry_modulators(scene.gated, scene.held, learned, vec![reward])
+        .unwrap();
     let mut parts = parts(&scene);
     parts.gate = gate;
     (scene.load(), parts, reward, leak)
@@ -105,11 +129,15 @@ fn watched_scene() -> (Rig, Parts, ModulatorID, ModulatorID) {
 
 /// A mapping between single neurons that learns
 fn learning(builder: &mut GenomeBuilder<F>, from: CorticalIdentifier, to: CorticalIdentifier) -> MappingEntryID {
-    let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout([1, 1, 1]), layout([1, 1, 1]), ()).unwrap().into_enum();
+    let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout([1, 1, 1]), layout([1, 1, 1]), ())
+        .unwrap()
+        .into_enum();
     let parameters = plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(learns(1, 1, 1, 3, 1.0)).unwrap();
     let generator = VoxelToVoxelSynaptogenesisGenerator::<F, SMV2VPlasticFloat32Definition>::new(mapper, parameters);
     let data = SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into();
-    builder.add_cortical_mapping_entry_voxel_to_voxel(from, to, ConnectivityRuleIdentifier::AllToAll, data, None, SynapticDelay::SHORTEST).unwrap()
+    builder
+        .add_cortical_mapping_entry_voxel_to_voxel(from, to, ConnectivityRuleIdentifier::AllToAll, data, None, SynapticDelay::SHORTEST)
+        .unwrap()
 }
 
 //region Deleting
@@ -118,16 +146,34 @@ fn learning(builder: &mut GenomeBuilder<F>, from: CorticalIdentifier, to: Cortic
 fn a_modulator_in_use_can_not_be_deleted_and_the_refusal_names_its_users() {
     let (mut rig, it) = load();
     let before = dump(&rig.designer);
-    let gated = ModulatorUser::Mapping { source: it.power, destination: it.gated };
+    let gated = ModulatorUser::Mapping {
+        source: it.power,
+        destination: it.gated,
+    };
     assert!(matches!(rig.delete_modulator(it.gate), Err(EditError::InUse { users: 1, first }) if first == gated));
     assert!(matches!(rig.delete_modulator(it.hold), Err(EditError::InUse { users: 1, first: ModulatorUser::Area(area) }) if area == it.held));
     assert_eq!(dump(&rig.designer), before);
     // Every entry of a mapping is a user of its own. Areas come first
     rig.list_on_area(it.gated, &[it.hold]).unwrap();
-    rig.replace(it.gear, it.clock, &[with_modulators(1.0, &[]), with_modulators(1.0, &[it.gate]), with_modulators(2.0, &[it.gate])]).unwrap();
-    let clock = ModulatorUser::Mapping { source: it.gear, destination: it.clock };
+    rig.replace(
+        it.gear,
+        it.clock,
+        &[
+            with_modulators(1.0, &[]),
+            with_modulators(1.0, &[it.gate]),
+            with_modulators(2.0, &[it.gate]),
+        ],
+    )
+    .unwrap();
+    let clock = ModulatorUser::Mapping {
+        source: it.gear,
+        destination: it.clock,
+    };
     assert_eq!(rig.designer.users_of_modulator(&it.gate), [clock, clock, gated]);
-    assert_eq!(rig.designer.users_of_modulator(&it.hold), [ModulatorUser::Area(it.gated), ModulatorUser::Area(it.held)]);
+    assert_eq!(
+        rig.designer.users_of_modulator(&it.hold),
+        [ModulatorUser::Area(it.gated), ModulatorUser::Area(it.held)]
+    );
     assert!(matches!(rig.delete_modulator(it.gate), Err(EditError::InUse { users: 3, first }) if first == clock));
     let unknown = ModulatorID::new_random();
     assert!(matches!(rig.delete_modulator(unknown), Err(EditError::ModulatorNotFound(id)) if id == unknown));
@@ -137,10 +183,17 @@ fn a_modulator_in_use_can_not_be_deleted_and_the_refusal_names_its_users() {
 fn an_unused_modulator_takes_the_driver_it_made_with_it_and_leaves_an_area_that_was_there() {
     let (mut rig, it) = load();
     rig.run(0, 5);
-    assert_eq!(rig.replace(it.power, it.gated, &[with_modulators(FEED, &[])]).unwrap(), MappingApplied::InPlace);
+    assert_eq!(
+        rig.replace(it.power, it.gated, &[with_modulators(FEED, &[])]).unwrap(),
+        MappingApplied::InPlace
+    );
     rig.delete_modulator(it.gate).unwrap();
     assert!(!rig.designer.cortical_areas.contains_key(&it.gate_driver));
-    assert!(!rig.designer.mappings_voxel_to_voxel.keys().any(|mapping| mapping.destination == it.gate_driver));
+    assert!(!rig
+        .designer
+        .mappings_voxel_to_voxel
+        .keys()
+        .any(|mapping| mapping.destination == it.gate_driver));
     rig.list_on_area(it.held, &[]).unwrap();
     rig.delete_modulator(it.hold).unwrap();
     assert!(rig.designer.modulators.is_empty() && rig.designer.cortical_areas.contains_key(&it.clock));
@@ -157,23 +210,40 @@ fn a_driver_that_a_modulator_made_goes_stays_and_changes_only_with_it() {
     let before = dump(&rig.designer);
     for areas in [vec![it.gate_driver], vec![it.held, it.gate_driver]] {
         let error = rig.delete(&areas).unwrap_err();
-        assert!(matches!(error, DeleteCorticalAreasError::AreaBelongsToModulator { area, modulator } if area == it.gate_driver && modulator == it.gate));
+        assert!(
+            matches!(error, DeleteCorticalAreasError::AreaBelongsToModulator { area, modulator } if area == it.gate_driver && modulator == it.gate)
+        );
     }
     assert!(matches!(rig.resize(it.gate_driver, [2, 1, 1]), Err(ResizeCorticalAreaError::AreaBelongsToModulator(area)) if area == it.gate_driver));
-    let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(plain)) = rig.designer.get_editable_cortical_properties(&it.gate_driver).unwrap() else { panic!("legacy") };
+    let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(plain)) = rig.designer.get_editable_cortical_properties(&it.gate_driver).unwrap()
+    else {
+        panic!("legacy")
+    };
     let mut timed = [plain.clone(), plain.clone(), plain.clone()];
     timed[0].cortical_properties.consecutive_fire_count_max = 5;
     timed[1].cortical_properties.snooze_period = Period::new(1.0);
     timed[2].cortical_properties.refractory_period = Period::new(1.0);
     let set = |rig: &mut Rig, properties| {
-        block_on_thread(rig.designer.set_editable_cortical_properties(&it.gate_driver, NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)), ResizeMemories::Refuse))
+        block_on_thread(rig.designer.set_editable_cortical_properties(
+            &it.gate_driver,
+            NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)),
+            ResizeMemories::Refuse,
+        ))
     };
     for properties in timed {
-        assert!(matches!(set(&mut rig, properties), Err(SetCorticalPropertiesError::TimingBelongsToModulator(_))));
+        assert!(matches!(
+            set(&mut rig, properties),
+            Err(SetCorticalPropertiesError::TimingBelongsToModulator(_))
+        ));
     }
     let request = CSTProcessingModulatorDriver::new_default_spawning_request_for::<F, NMFeagiLegacyQuantStandard32Bit>(());
     let root = *rig.designer.get_root_brain_region_id();
-    let made = block_on_thread(rig.designer.create_cortical_area(GenomeObjectMetadata::new("Alone".to_string(), String::new()), Default::default(), root, request));
+    let made = block_on_thread(rig.designer.create_cortical_area(
+        GenomeObjectMetadata::new("Alone".to_string(), String::new()),
+        Default::default(),
+        root,
+        request,
+    ));
     assert!(matches!(made, Err(CreateCorticalAreaError::DriverWithoutModulator(_))));
     assert_eq!(dump(&rig.designer), before);
     // Its other settings can change. This one makes it never fire, so the gate stays closed
@@ -198,20 +268,41 @@ fn a_watched_area_can_always_be_deleted_and_its_modulators_stay_silent() {
         assert_eq!(names, ["Direct", "Hold", "Leak", "Reward"]);
         assert!(without.iter().all(|id| rig.designer.modulators[id].driver.is_none()));
         // All that list them still do
-        assert_eq!(rig.designer.users_of_modulator(&it.gate), [ModulatorUser::Mapping { source: it.power, destination: it.gated }]);
+        assert_eq!(
+            rig.designer.users_of_modulator(&it.gate),
+            [ModulatorUser::Mapping {
+                source: it.power,
+                destination: it.gated
+            }]
+        );
         assert_eq!(rig.designer.users_of_modulator(&leak), [ModulatorUser::Area(it.held)]);
         let mut late = Vec::new();
         for burst in deleted_before..deleted_before + 30 {
             if rig.burst().contains(&it.gated) {
                 late.push(burst);
             }
-            assert!([it.gate, reward, leak].iter().all(|modulator| rig.signal(*modulator) == 0.0), "burst {burst}");
+            assert!(
+                [it.gate, reward, leak].iter().all(|modulator| rig.signal(*modulator) == 0.0),
+                "burst {burst}"
+            );
         }
         // What passed the gate in the last burst before still arrives
-        assert_eq!(late, if deleted_before == 13 { vec![13] } else { vec![] }, "deleted before burst {deleted_before}");
+        assert_eq!(
+            late,
+            if deleted_before == 13 { vec![13] } else { vec![] },
+            "deleted before burst {deleted_before}"
+        );
 
         // Now nothing watches or uses the area, and a new one in its place, or with its ID, starts nothing
-        let area = CorticalAreaContainer::new(GenomeObjectMetadata::new("Clock".to_string(), String::new()), Default::default(), rig.designer.cortical_areas[&it.held].0.parent_region, one_neuron(1.0), None, None, Vec::new());
+        let area = CorticalAreaContainer::new(
+            GenomeObjectMetadata::new("Clock".to_string(), String::new()),
+            Default::default(),
+            rig.designer.cortical_areas[&it.held].0.parent_region,
+            one_neuron(1.0),
+            None,
+            None,
+            Vec::new(),
+        );
         block_on_thread(rig.designer.insert_cortical_area(it.clock, area)).unwrap();
         block_on_thread(rig.designer.resume_connectome()).unwrap();
         rig.replace(it.gear, it.clock, &[rule(1.0)]).unwrap();
@@ -261,10 +352,16 @@ fn a_region_takes_the_modulators_whose_drivers_it_holds_unless_something_outside
     let mut scene = scene();
     let root = *scene.builder.get_root_region_id();
     let named = |name: &str| GenomeObjectMetadata::new(name.to_string(), String::new());
-    let bells = scene.builder.add_brain_region(named("Bells"), Default::default(), root, BrainRegionIDBuilder::default()).unwrap();
+    let bells = scene
+        .builder
+        .add_brain_region(named("Bells"), Default::default(), root, BrainRegionIDBuilder::default())
+        .unwrap();
     let it = parts(&scene);
     let mut rig = scene.load();
-    let to = |parent| MemberRelocation { parent: Some(parent), ..Default::default() };
+    let to = |parent| MemberRelocation {
+        parent: Some(parent),
+        ..Default::default()
+    };
     let moved = HashMap::from([(RegionMember::Area(it.gate_driver), to(bells)), (RegionMember::Area(it.clock), to(bells))]);
     rig.designer.relocate_members(&moved).unwrap();
     let before = dump(&rig.designer);
@@ -273,21 +370,30 @@ fn a_region_takes_the_modulators_whose_drivers_it_holds_unless_something_outside
     assert!(refused(error));
     assert_eq!(dump(&rig.designer), before);
     // With the target of the gated connection in the region too, everything that uses the gate goes with it
-    rig.designer.relocate_members(&HashMap::from([(RegionMember::Area(it.gated), to(bells))])).unwrap();
+    rig.designer
+        .relocate_members(&HashMap::from([(RegionMember::Area(it.gated), to(bells))]))
+        .unwrap();
     rig.run(0, 13);
     let without_driver = block_on_thread(rig.designer.delete_brain_region_and_members(&bells)).unwrap();
     assert_eq!(without_driver, [it.hold]);
     assert_eq!(rig.designer.modulators.keys().copied().collect::<Vec<_>>(), [it.hold]);
-    assert!([it.gate_driver, it.clock, it.gated].iter().all(|area| !rig.designer.cortical_areas.contains_key(area)));
+    assert!([it.gate_driver, it.clock, it.gated]
+        .iter()
+        .all(|area| !rig.designer.cortical_areas.contains_key(area)));
     // Hold watches nothing any more, and did not hold Held back in the last burst
     assert_eq!(of(&rig.run(13, 30), it.held), (13..30).collect::<Vec<_>>());
 
     // The region alone goes at any time, as its areas go to the one above
     let mut scene = self::scene();
-    let bells = scene.builder.add_brain_region(named("Bells"), Default::default(), root_of(&scene), BrainRegionIDBuilder::default()).unwrap();
+    let bells = scene
+        .builder
+        .add_brain_region(named("Bells"), Default::default(), root_of(&scene), BrainRegionIDBuilder::default())
+        .unwrap();
     let it = parts(&scene);
     let mut rig = scene.load();
-    rig.designer.relocate_members(&HashMap::from([(RegionMember::Area(it.gate_driver), to(bells))])).unwrap();
+    rig.designer
+        .relocate_members(&HashMap::from([(RegionMember::Area(it.gate_driver), to(bells))]))
+        .unwrap();
     rig.designer.delete_brain_region(&bells).unwrap();
     assert_eq!(of(&rig.run(0, BURSTS), it.gated), gated_fires(BURSTS));
 }
@@ -318,7 +424,10 @@ fn a_copy_of_an_area_has_the_same_modulators_and_so_have_its_connections() {
         rig.replace(it.power, it.gear, &[rule(FEED * 2.0)]).unwrap();
         let fires = rig.run(before, BURSTS);
         for burst in of(&fires, gated) {
-            assert!(gated_fires(BURSTS).contains(&burst) || burst == before, "the copy fires in burst {burst}, when the gate is closed");
+            assert!(
+                gated_fires(BURSTS).contains(&burst) || burst == before,
+                "the copy fires in burst {burst}, when the gate is closed"
+            );
         }
         assert!(of(&fires, gated).len() >= 6, "the copy gets through too");
     }
@@ -335,7 +444,13 @@ fn a_connection_keeps_its_modulators_when_its_connectivity_rule_changes() {
         block_on_thread(rig.designer.redefine_connectivity_rule(all_to_all, all_to_all, old.clone())).unwrap();
         let expected: Vec<usize> = gated_fires(BURSTS).into_iter().filter(|burst| *burst >= before).collect();
         assert_eq!(of(&rig.run(before, BURSTS), it.gated), expected, "changed before burst {before}");
-        assert_eq!(rig.designer.users_of_modulator(&it.gate), [ModulatorUser::Mapping { source: it.power, destination: it.gated }]);
+        assert_eq!(
+            rig.designer.users_of_modulator(&it.gate),
+            [ModulatorUser::Mapping {
+                source: it.power,
+                destination: it.gated
+            }]
+        );
     }
 }
 
@@ -363,7 +478,11 @@ fn an_edit_that_does_not_concern_a_gate_leaves_its_effect_as_it_is() {
             rig.delete(&[it.held]).unwrap();
         });
         assert_eq!(of(&fires, it.gated), of(&expected, it.gated), "Held deleted before burst {before}");
-        let (expected, fires, _) = around(before, |rig, it| rig.list_on_area(it.gated, &[it.hold]).and_then(|()| rig.list_on_area(it.gated, &[])).unwrap());
+        let (expected, fires, _) = around(before, |rig, it| {
+            rig.list_on_area(it.gated, &[it.hold])
+                .and_then(|()| rig.list_on_area(it.gated, &[]))
+                .unwrap()
+        });
         assert_eq!(fires, expected, "lists changed and changed back before burst {before}");
     }
 }
@@ -373,7 +492,10 @@ fn an_edit_that_does_not_concern_a_gate_leaves_its_effect_as_it_is() {
 fn a_gate_keeps_its_state_while_its_connection_is_made_again() {
     for before in 21..32 {
         let (expected, fires, it) = around(before, |rig, it| {
-            assert_eq!(rig.replace(it.power, it.gated, &[with_modulators(FEED + 0.5, &[it.gate])]).unwrap(), MappingApplied::Rebuilt);
+            assert_eq!(
+                rig.replace(it.power, it.gated, &[with_modulators(FEED + 0.5, &[it.gate])]).unwrap(),
+                MappingApplied::Rebuilt
+            );
         });
         assert_eq!(fires, expected, "connection made again before burst {before}");
         let (expected, fires, it2) = around(before, |rig, it| rig.resize(it.gated, [2, 1, 1]).unwrap());
@@ -390,7 +512,9 @@ fn resizing_a_watched_area_ends_a_running_effect_and_keeps_it_watched() {
     rig.run(0, 13);
     assert!(rig.signal(it.gate) > 0.0);
     rig.resize(it.clock, [2, 1, 1]).unwrap();
-    assert!([it.gate, reward, leak].iter().all(|modulator| rig.designer.modulators[modulator].driver == Some(it.clock)));
+    assert!([it.gate, reward, leak]
+        .iter()
+        .all(|modulator| rig.designer.modulators[modulator].driver == Some(it.clock)));
     rig.burst();
     assert!([it.gate, reward, leak].iter().all(|modulator| rig.signal(*modulator) == 0.0));
     let fires = rig.run(14, 40);
@@ -407,11 +531,17 @@ fn a_gate_that_is_put_on_a_running_connection_closes_it_and_taking_it_off_opens_
     // Without a modulator Held keeps firing. The connection to it gets the gate, which is closed
     rig.list_on_area(it.held, &[]).unwrap();
     let bundle = |rig: &Rig| {
-        let (_, context) = &rig.designer.mappings_voxel_to_voxel[&CorticalMappingVoxelToVoxelIdentifier { source: it.power, destination: it.held }];
+        let (_, context) = &rig.designer.mappings_voxel_to_voxel[&CorticalMappingVoxelToVoxelIdentifier {
+            source: it.power,
+            destination: it.held,
+        }];
         context.axon_bundle_indexes.clone()
     };
     let before = bundle(&rig);
-    assert_eq!(rig.replace(it.power, it.held, &[with_modulators(FEED, &[it.gate])]).unwrap(), MappingApplied::InPlace);
+    assert_eq!(
+        rig.replace(it.power, it.held, &[with_modulators(FEED, &[it.gate])]).unwrap(),
+        MappingApplied::InPlace
+    );
     assert_eq!(bundle(&rig), before);
     let fires = rig.run(5, 30);
     let through_the_gate: Vec<usize> = gated_fires(30).into_iter().filter(|burst| *burst > 5).collect();
@@ -419,7 +549,10 @@ fn a_gate_that_is_put_on_a_running_connection_closes_it_and_taking_it_off_opens_
     // What reached Held in the burst before
     assert_eq!(of(&fires, it.held), [vec![5], through_the_gate].concat());
     // The same rules again change nothing
-    assert_eq!(rig.replace(it.power, it.held, &[with_modulators(FEED, &[it.gate])]).unwrap(), MappingApplied::InPlace);
+    assert_eq!(
+        rig.replace(it.power, it.held, &[with_modulators(FEED, &[it.gate])]).unwrap(),
+        MappingApplied::InPlace
+    );
     rig.replace(it.power, it.held, &[with_modulators(FEED, &[])]).unwrap();
     assert_eq!(of(&rig.run(30, 40), it.held), (31..40).collect::<Vec<_>>());
 }
@@ -430,8 +563,19 @@ fn equal_rules_are_told_apart_by_their_modulators() {
     let (mut rig, it) = load();
     let gain = settings(ModulatorKind::TransmissionGain, 50.0, 1, 0);
     let gain_id = ModulatorID::new_random();
-    rig.designer.modulators.insert(gain_id, ModulatorContainer { name: "Gain".to_string(), settings: gain, driver: None });
-    let [open, gated, stronger] = [with_modulators(2.0, &[]), with_modulators(2.0, &[it.gate]), with_modulators(2.0, &[gain_id])];
+    rig.designer.modulators.insert(
+        gain_id,
+        ModulatorContainer {
+            name: "Gain".to_string(),
+            settings: gain,
+            driver: None,
+        },
+    );
+    let [open, gated, stronger] = [
+        with_modulators(2.0, &[]),
+        with_modulators(2.0, &[it.gate]),
+        with_modulators(2.0, &[gain_id]),
+    ];
     rig.replace(it.gear, it.clock, &[open.clone(), gated.clone(), stronger.clone()]).unwrap();
     let before = dump(&rig.designer);
     for rules in [[stronger.clone(), open.clone(), gated.clone()], [gated.clone(), stronger, open.clone()]] {
@@ -452,12 +596,18 @@ fn equal_rules_are_told_apart_by_their_modulators() {
 /// lists a leak. The memory area lists a freeze
 fn memory_rig() -> (Rig, Ids, [ModulatorID; 4]) {
     let (mut builder, ids) = builder_without_mappings(false, &[]);
-    let add = |builder: &mut GenomeBuilder<F>, name: &str, kind, driver| builder.add_modulator(None, name.to_string(), settings(kind, 100.0, 5, 0), driver).unwrap();
+    let add = |builder: &mut GenomeBuilder<F>, name: &str, kind, driver| {
+        builder
+            .add_modulator(None, name.to_string(), settings(kind, 100.0, 5, 0), driver)
+            .unwrap()
+    };
     let gate = add(&mut builder, "Gate", ModulatorKind::Gate, Some(ids.twin));
     let leak = add(&mut builder, "Leak", ModulatorKind::Leak, Some(ids.e));
     let freeze = add(&mut builder, "Freeze", ModulatorKind::MemoryFreeze, Some(ids.e));
     let reward = add(&mut builder, "Reward", ModulatorKind::Reward, Some(ids.b));
-    builder.add_learned_mapping(ids.memory, ids.c, associative(3, PlasticityMode::CoFiring), SynapticDelay::SHORTEST, None).unwrap();
+    builder
+        .add_learned_mapping(ids.memory, ids.c, associative(3, PlasticityMode::CoFiring), SynapticDelay::SHORTEST, None)
+        .unwrap();
     builder.set_learned_mapping_modulators(ids.memory, ids.c, vec![gate]).unwrap();
     builder.set_area_modulators(ids.twin, vec![leak]).unwrap();
     builder.set_area_modulators(ids.memory, vec![freeze]).unwrap();
@@ -481,7 +631,13 @@ fn a_memory_input_goes_with_a_twin_that_is_watched_and_has_a_list() {
     assert_eq!(rig.designer.without_driver_among(&watching), [gate]);
     assert_eq!(rig.designer.users_of_modulator(&leak), []);
     assert_eq!(rig.designer.users_of_modulator(&freeze), [ModulatorUser::Area(ids.memory)]);
-    assert_eq!(rig.designer.users_of_modulator(&gate), [ModulatorUser::LearnedMapping { source: ids.memory, destination: ids.c }]);
+    assert_eq!(
+        rig.designer.users_of_modulator(&gate),
+        [ModulatorUser::LearnedMapping {
+            source: ids.memory,
+            destination: ids.c
+        }]
+    );
     rig.run(0, 3);
 }
 
@@ -506,7 +662,10 @@ fn a_learned_mapping_takes_changes_and_loses_its_modulators_while_the_brain_runs
     let (mut rig, ids, [gate, leak, _, reward]) = memory_rig();
     let set = |rig: &mut Rig, to, window, list: &[ModulatorID]| {
         let settings = associative(window, PlasticityMode::CoFiring);
-        block_on_thread(rig.designer.set_learned_mapping(ids.memory, to, settings, SynapticDelay::SHORTEST, list.to_vec()))
+        block_on_thread(
+            rig.designer
+                .set_learned_mapping(ids.memory, to, settings, SynapticDelay::SHORTEST, list.to_vec()),
+        )
     };
     let listed = |rig: &Rig, to| rig.designer.learned_mapping(ids.memory, to).unwrap().modulators.clone();
     assert_eq!(set(&mut rig, ids.c, 3, &[gate, reward]).unwrap(), MappingApplied::InPlace);
@@ -519,7 +678,13 @@ fn a_learned_mapping_takes_changes_and_loses_its_modulators_while_the_brain_runs
     assert!(matches!(set(&mut rig, ids.c, 3, &[leak]), Err(SetLearnedMappingError::Modulators(ModulatorListError::WrongTarget(id))) if id == leak));
     assert_eq!(dump(&rig.designer), before);
     assert_eq!(set(&mut rig, ids.e, 3, &[gate]).unwrap(), MappingApplied::Rebuilt);
-    assert_eq!(rig.designer.users_of_modulator(&gate), [ModulatorUser::LearnedMapping { source: ids.memory, destination: ids.e }]);
+    assert_eq!(
+        rig.designer.users_of_modulator(&gate),
+        [ModulatorUser::LearnedMapping {
+            source: ids.memory,
+            destination: ids.e
+        }]
+    );
     rig.run(0, 3);
     rig.refuse(&[Refused::LearnedMappingRemoval]);
     let before = dump(&rig.designer);
@@ -539,7 +704,11 @@ fn every_list_that_can_not_work_is_refused_and_changes_nothing() {
     let (mut rig, it) = load();
     let before = dump(&rig.designer);
     let unknown = ModulatorID::new_random();
-    let cases = [(vec![unknown], ModulatorListError::Unknown(unknown)), (vec![it.gate, it.gate], ModulatorListError::ListedTwice(it.gate)), (vec![it.hold], ModulatorListError::WrongTarget(it.hold))];
+    let cases = [
+        (vec![unknown], ModulatorListError::Unknown(unknown)),
+        (vec![it.gate, it.gate], ModulatorListError::ListedTwice(it.gate)),
+        (vec![it.hold], ModulatorListError::WrongTarget(it.hold)),
+    ];
     for (list, expected) in cases {
         let error = rig.replace(it.gear, it.clock, &[rule(1.0), with_modulators(1.0, &list)]).unwrap_err();
         assert!(matches!(error, ReplaceMappingError::Modulators(error) if error == expected));
@@ -565,12 +734,18 @@ fn every_list_that_can_not_work_is_refused_and_changes_nothing() {
 fn nothing_learns_into_an_area_that_starts_a_reward_for_learning() {
     let (mut rig, it, reward, _) = watched_scene();
     let before = dump(&rig.designer);
-    let learning_rule = |modulators: &[ModulatorID]| NewMappingRule { modulators: modulators.to_vec(), ..learning_rule(learns(1, 1, 1, 3, 1.0)) };
+    let learning_rule = |modulators: &[ModulatorID]| NewMappingRule {
+        modulators: modulators.to_vec(),
+        ..learning_rule(learns(1, 1, 1, 3, 1.0))
+    };
     let refused = |result: Result<MappingApplied, ReplaceMappingError<F>>, area| matches!(result, Err(ReplaceMappingError::LearningIntoRewardDriver(into)) if into == area);
     assert!(refused(rig.replace(it.gear, it.clock, &[learning_rule(&[])]), it.clock));
     assert_eq!(dump(&rig.designer), before);
     // Fine as long as nothing that learns has the reward. Also not one that is switched off, as it keeps its weights
-    let switched = NewMappingRule { modulators: vec![reward], ..NewMappingRule::fixed(ConnectivityRuleIdentifier::AllToAll, 1.0, SynapticDelay::SHORTEST) };
+    let switched = NewMappingRule {
+        modulators: vec![reward],
+        ..NewMappingRule::fixed(ConnectivityRuleIdentifier::AllToAll, 1.0, SynapticDelay::SHORTEST)
+    };
     rig.replace(it.gated, it.held, &[learning_rule(&[])]).unwrap();
     rig.replace(it.gear, it.clock, &[learning_rule(&[])]).unwrap();
     let before = dump(&rig.designer);
@@ -595,9 +770,15 @@ fn an_edit_that_is_refused_in_the_middle_leaves_the_brain_as_it_was() {
         (Refused::AreaRemoval, |rig, it| rig.delete(&[it.gated]).is_err()),
         (Refused::AreaRemoval, |rig, it| rig.delete(&[it.held]).is_err()),
         (Refused::AreaResize, |rig, it| rig.resize(it.gated, [2, 1, 1]).is_err()),
-        (Refused::MappingAdd, |rig, it| rig.replace(it.power, it.gated, &[with_modulators(FEED + 1.0, &[])]).is_err()),
-        (Refused::MappingRemoval, |rig, it| block_on_thread(rig.designer.delete_mapping(it.power, it.gated)).is_err()),
-        (Refused::Modulators, |rig, it| rig.replace(it.power, it.gated, &[with_modulators(FEED, &[])]).is_err()),
+        (Refused::MappingAdd, |rig, it| {
+            rig.replace(it.power, it.gated, &[with_modulators(FEED + 1.0, &[])]).is_err()
+        }),
+        (Refused::MappingRemoval, |rig, it| {
+            block_on_thread(rig.designer.delete_mapping(it.power, it.gated)).is_err()
+        }),
+        (Refused::Modulators, |rig, it| {
+            rig.replace(it.power, it.gated, &[with_modulators(FEED, &[])]).is_err()
+        }),
         (Refused::Modulators, |rig, it| rig.list_on_area(it.held, &[]).is_err()),
     ];
     for before in [15, 23, 25, 29] {
@@ -641,7 +822,9 @@ fn a_brain_whose_lists_can_not_be_put_back_stays_paused() {
     let edits: [(Refused, fn(&mut Rig, Parts)); 3] = [
         (Refused::AreaRemoval, |rig, it| assert!(rig.delete(&[it.gated]).is_err())),
         (Refused::AreaResize, |rig, it| assert!(rig.resize(it.gated, [2, 1, 1]).is_err())),
-        (Refused::MappingRemoval, |rig, it| assert!(block_on_thread(rig.designer.delete_mapping(it.power, it.gated)).is_err())),
+        (Refused::MappingRemoval, |rig, it| {
+            assert!(block_on_thread(rig.designer.delete_mapping(it.power, it.gated)).is_err())
+        }),
     ];
     for (refused, edit) in edits {
         let (mut rig, it) = load();
@@ -649,7 +832,10 @@ fn a_brain_whose_lists_can_not_be_put_back_stays_paused() {
         edit(&mut rig, it);
         assert!(rig.designer.is_engine_damaged() && matches!(rig.designer.state, DesignerGenomeState::Paused));
         assert!(matches!(rig.delete(&[it.held]), Err(DeleteCorticalAreasError::EngineDamaged)));
-        assert!(matches!(rig.list_on_area(it.held, &[]), Err(EditError::Connectome(GenomeConnectomeEditError::EngineDamaged))));
+        assert!(matches!(
+            rig.list_on_area(it.held, &[]),
+            Err(EditError::Connectome(GenomeConnectomeEditError::EngineDamaged))
+        ));
     }
 }
 
