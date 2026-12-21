@@ -9,6 +9,7 @@ extern crate alloc;
 pub mod frames;
 pub mod keys;
 pub mod registration;
+pub mod safe_stop;
 
 #[cfg(feature = "alloc")]
 pub mod registry;

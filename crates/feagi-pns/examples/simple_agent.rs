@@ -11,6 +11,7 @@ use feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfigurationBui
 use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, RequestError, SensorUnit, Unit};
 use feagi_pns::agent::{AgentEvent, FeagiAgent, FeagiAgentError};
 use feagi_pns::registration::{FeagiAgentIdentifier, FeagiAgentIdentifierError};
+use feagi_pns::safe_stop::SafeStop;
 
 const DEFAULT_BRAIN_ADDRESS: &str = "127.0.0.1:7446";
 const DEFAULT_AGENT_NAME: &str = "simple_agent";
@@ -45,7 +46,7 @@ fn main() -> Result<(), ExampleError> {
         CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity)).with_channel_size(0, [1, 1, DEPTH])?,
         CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo)).with_channel_size(0, [1, 1, DEPTH])?,
     ];
-    let mut agent = FeagiAgent::new(zenoh_config.build()?, FeagiAgentIdentifier::try_new(&agent_name)?, &units)?;
+    let mut agent = FeagiAgent::new(zenoh_config.build()?, FeagiAgentIdentifier::try_new(&agent_name)?, &units, SafeStop::LeftToController)?;
 
     let mut step = 0u32;
     loop {
@@ -54,7 +55,9 @@ fn main() -> Result<(), ExampleError> {
             AgentEvent::Connected => println!("Connected"),
             AgentEvent::NotConnected(error) => println!("Not connected: {error}"),
             AgentEvent::Paused => println!("The brain is paused"),
-            AgentEvent::Lost(reason) => println!("Lost the brain: {reason:?}. A real robot goes to a safe state now"),
+            // `SafeStop::LeftToController`: the library only reports this. The controller of a real robot has to bring it to a
+            // safe state here
+            AgentEvent::Lost(reason) => println!("Lost the brain: {reason:?}. The library moves no motor now, the controller has to act"),
             // Once per burst, so this is the pace of the brain
             AgentEvent::Burst(report) => {
                 if let Some((frame, error)) = report.refused {

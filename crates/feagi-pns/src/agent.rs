@@ -7,6 +7,7 @@ use crate::connection::{Connection, ConnectionError};
 use crate::frames::{place_of, BrainHeader, BrainState, FrameAreas, FrameError, FrameWriter, SensorHeader, SENSOR_HEADER_BYTES};
 use crate::registration::{check_units, AcceptedRegistration, FeagiAgentIdentifier, UnitsError, MAX_UNITS_OF_AGENT};
 use crate::registry::is_newer;
+use crate::safe_stop::SafeStop;
 use core::time::Duration;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
 use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, PercentageLayout, ServoLayout, ServoState, Unit, UnitCoder, Voxel};
@@ -293,12 +294,16 @@ enum Told {
 }
 
 impl FeagiAgent {
-    /// Connects to the first brain it finds, the first time [`Self::next_event`] is called
+    /// Connects to the first brain it finds, the first time [`Self::next_event`] is called. `safe_stop` says who brings the
+    /// body to a safe state when no brain controls it
     pub fn new(
         zenoh_config: ZenohConfiguration,
         agent_id: FeagiAgentIdentifier,
         units: &[CorticalUnitSpawnRequest],
+        safe_stop: SafeStop,
     ) -> Result<Self, FeagiAgentError> {
+        // Nothing to do for the only choice there is. Another one doesn't compile until it is handled
+        let SafeStop::LeftToController = safe_stop;
         let requests = heapless::Vec::from_slice(units).map_err(|_| FeagiAgentError::TooManyUnits)?;
         let max_bytes = SENSOR_HEADER_BYTES + usize::try_from(check_units(units)?).expect("the number of voxels is limited");
         let units = units

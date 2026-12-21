@@ -132,7 +132,7 @@ fn an_area_stays_locked_until_the_last_agent_left() {
     let brain = Brain::start();
     let (sensor, motor) = (brain.sensor(), brain.motor());
     let mut both = new_agent(brain.zenoh, "both");
-    let mut watching = FeagiAgent::new(network(brain.zenoh), id("watching"), &[servo()]).unwrap();
+    let mut watching = FeagiAgent::new(network(brain.zenoh), id("watching"), &[servo()], SafeStop::LeftToController).unwrap();
     next_burst(&mut both);
     next_burst(&mut watching);
     both.stop();
@@ -151,7 +151,7 @@ fn a_replaced_agent_only_leaves_what_the_new_one_does_not_use() {
     let (sensor, motor) = (brain.sensor(), brain.motor());
     let mut first = new_agent(brain.zenoh, "same");
     next_burst(&mut first);
-    let mut second = FeagiAgent::new(network(brain.zenoh), id("same"), &[servo()]).unwrap();
+    let mut second = FeagiAgent::new(network(brain.zenoh), id("same"), &[servo()], SafeStop::LeftToController).unwrap();
     next_burst(&mut second);
     brain.assert_gets_free(&sensor);
     brain.assert_stays_locked(&motor);
@@ -305,7 +305,7 @@ fn the_second_program_gets_the_sensor_once_the_first_was_replaced_without_it() {
     next_burst(&mut first);
     let mut second = new_agent(brain.zenoh, "second");
     wait_until_refused(&mut second);
-    let mut without_sensor = FeagiAgent::new(network(brain.zenoh), id("first"), &[servo()]).unwrap();
+    let mut without_sensor = FeagiAgent::new(network(brain.zenoh), id("first"), &[servo()], SafeStop::LeftToController).unwrap();
     next_burst(&mut without_sensor);
     wait_until_connected(&mut second);
     next_burst(&mut without_sensor);

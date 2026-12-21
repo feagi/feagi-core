@@ -24,6 +24,7 @@ use feagi_pns::agent::{AgentEvent, BurstReport, FeagiAgent, LostReason};
 use feagi_pns::connection::{Connection, ConnectionError};
 use feagi_pns::frames::{FrameError, FrameWriter, SensorHeader, FRAME_VERSION};
 use feagi_pns::registration::{AgentRegistrationReply, FeagiAgentIdentifier, RegistrationRefusal};
+use feagi_pns::safe_stop::SafeStop;
 use genome::{proximity, sensor_to_motor_genome, servo, DEPTH};
 use std::collections::HashMap;
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -82,7 +83,7 @@ fn id(name: &str) -> FeagiAgentIdentifier {
 }
 
 fn new_agent(address: SocketAddr, name: &str) -> FeagiAgent {
-    FeagiAgent::new(network(address), id(name), &[proximity(), servo()]).unwrap()
+    FeagiAgent::new(network(address), id(name), &[proximity(), servo()], SafeStop::LeftToController).unwrap()
 }
 
 fn connection(address: SocketAddr, name: &str, units: &[CorticalUnitSpawnRequest]) -> Result<Connection, ConnectionError> {
@@ -617,7 +618,7 @@ fn two_agents_get_the_same_motor_values() {
     let address = free_address();
     let brain = start_brain(address);
     let mut sensing = new_agent(address, "sensing");
-    let mut watching = FeagiAgent::new(network(address), id("watching"), &[servo()]).unwrap();
+    let mut watching = FeagiAgent::new(network(address), id("watching"), &[servo()], SafeStop::LeftToController).unwrap();
     next_burst(&mut sensing);
     next_burst(&mut watching);
     let value = &old_core_values()[0];

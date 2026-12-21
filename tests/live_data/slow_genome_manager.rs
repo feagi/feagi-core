@@ -153,7 +153,7 @@ fn an_agent_registers_again_when_the_areas_changed() {
         areas: Vec::new(),
         refused: None,
     };
-    let mut agent = FeagiAgent::new(network(stand.address), id("robot"), &[servo()]).unwrap();
+    let mut agent = FeagiAgent::new(network(stand.address), id("robot"), &[servo()], SafeStop::LeftToController).unwrap();
     let events = std::thread::spawn(move || {
         let events: Vec<AgentEvent> = (0..3).map(|_| agent.next_event(LIMIT)).collect();
         agent.stop();
